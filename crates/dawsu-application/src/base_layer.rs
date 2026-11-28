@@ -2033,7 +2033,10 @@ mod tests {
                     version: "Normal".into(),
                     path: moved_dir.join("Map [Normal].osu").to_string_lossy().into_owned(),
                     mode: 0,
+                    stars: 0.0,
+                    matched: true,
                 }],
+                ranked: false,
             },
             songs_index::SongMapsetEntry {
                 set_id: 2,
@@ -2046,7 +2049,10 @@ mod tests {
                     version: "Hard".into(),
                     path: renamed_diff_b.to_string_lossy().into_owned(),
                     mode: 0,
+                    stars: 0.0,
+                    matched: true,
                 }],
+                ranked: false,
             },
         ];
         // `file_matches` (score 3) beats `folder_matches` (score 2) when exact folder moved.
