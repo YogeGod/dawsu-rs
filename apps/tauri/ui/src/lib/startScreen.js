@@ -191,6 +191,15 @@ export function songCardKey(set) {
   return `${set?.folder ?? ""}|${first?.path ?? ""}`;
 }
 
+// The mapset panel picks its default reference difficulty from the first in the list, so it
+// gets the set's difficulties in name order, as before the filters, not in card order.
+export function intakeDifficulties(diffs) {
+  return [...(Array.isArray(diffs) ? diffs : [])].sort((a, b) => {
+    const byName = String(a?.version ?? "").toLowerCase().localeCompare(String(b?.version ?? "").toLowerCase());
+    return byName || String(a?.path ?? "").toLowerCase().localeCompare(String(b?.path ?? "").toLowerCase());
+  });
+}
+
 export function starsText(stars) {
   const n = Number(stars);
   // Floored, not rounded, as osu!lazer shows it and as `stars=` compares it.

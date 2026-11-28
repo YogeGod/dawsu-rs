@@ -22,6 +22,7 @@ import {
   songsFilterRequest,
   starsRangeLabel,
   starsText,
+  intakeDifficulties,
   dismissSetupChecklist,
   isAudioOutputReady,
   isHitsoundVersion,
@@ -557,4 +558,22 @@ test("StartScreen renders the labelled Songs filter row and a Clear filters way 
   assert.match(svelte, /aria-expanded=\{group\.title === songsOpenGroup\}/);
   assert.match(svelte, /\{#each songsMatches as set \(songCardKey\(set\)\)\}/);
   assert.match(svelte, /query \? 120 : 50/);
+});
+
+test("the mapset panel gets a card's difficulties in name order, so its default reference is unchanged", async () => {
+  // Cards list the shown difficulties first, easiest first; the panel defaults to the first osu! diff.
+  const diffs = [
+    { version: "Easy", path: "s/e.osu", matched: true },
+    { version: "Insane", path: "s/i.osu", matched: true },
+    { version: "Hard", path: "s/h.osu", matched: false },
+  ];
+  assert.deepEqual(intakeDifficulties(diffs).map(d => d.version), ["Easy", "Hard", "Insane"]);
+  assert.deepEqual(diffs.map(d => d.version), ["Easy", "Insane", "Hard"], "the card's own list is not reordered");
+  assert.deepEqual(intakeDifficulties(undefined), []);
+  const { readFileSync } = await import("node:fs");
+  const svelte = readFileSync(new URL("../src/parts/StartScreen.svelte", import.meta.url), "utf8");
+  assert.doesNotMatch(svelte, /difficulties: set\.diffs \?\? \[\]/);
+  assert.equal(svelte.match(/difficulties: intakeDifficulties\(set\.diffs\)/g)?.length, 4);
+  // A dragged star handle snaps back to the clamped value.
+  assert.match(svelte, /input\.value = String\(which === "min" \? next\.starsMin : next\.starsMax\);/);
 });

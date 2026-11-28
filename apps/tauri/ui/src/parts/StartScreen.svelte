@@ -34,6 +34,7 @@
     songsFilterRequest,
     starsRangeLabel,
     starsText,
+    intakeDifficulties,
   } from "../lib/startScreen.js";
 
   const MODE_LABELS = { 1: "taiko", 2: "catch", 3: "mania" };
@@ -99,7 +100,7 @@
     const set = found ?? songsMatches[0];
     if (!set) return null;
     const backgroundUrl = bgUrls[set.folder] || getCachedBackground(set.folder) || "";
-    return { ...set, difficulties: set.diffs ?? [], backgroundUrl };
+    return { ...set, difficulties: intakeDifficulties(set.diffs), backgroundUrl };
   });
 
   $effect(() => {
@@ -117,7 +118,7 @@
     selectedCardKey = songCardKey(set);
     const payload = {
       ...set,
-      difficulties: set.diffs ?? [],
+      difficulties: intakeDifficulties(set.diffs),
       backgroundUrl: bgUrls[set.folder] || getCachedBackground(set.folder) || "",
     };
     if (typeof window !== "undefined" && window.innerWidth < 1020) {
@@ -175,6 +176,13 @@
 
   function setSongsFilter(field, value) {
     setSongsFilters({ ...songsFilters, [field]: value });
+  }
+
+  // A handle dragged past the other stops 0.1 short; put the thumb where the value is.
+  function moveStars(input, which) {
+    const next = setStarsBound(songsFilters, which, input.value);
+    input.value = String(which === "min" ? next.starsMin : next.starsMax);
+    setSongsFilters(next);
   }
 
   function clearSongsFilters() {
@@ -379,10 +387,10 @@
         <span>Stars</span>
         <input id="home-songs-stars-min" type="range" min="0" max="10" step="0.1"
           aria-label="Lowest star rating" disabled={busy} value={songsFilters.starsMin}
-          oninput={e => setSongsFilters(setStarsBound(songsFilters, "min", e.currentTarget.value))}>
+          oninput={e => moveStars(e.currentTarget, "min")}>
         <input id="home-songs-stars-max" type="range" min="0" max={STARS_MAX} step="0.1"
           aria-label="Highest star rating" disabled={busy} value={songsFilters.starsMax}
-          oninput={e => setSongsFilters(setStarsBound(songsFilters, "max", e.currentTarget.value))}>
+          oninput={e => moveStars(e.currentTarget, "max")}>
         <output for="home-songs-stars-min home-songs-stars-max">{starsRangeLabel(songsFilters)}</output>
       </div>
       <label class="home-songs-field">
@@ -485,7 +493,7 @@
                   <!-- The rest are one click away in the mapset panel, which lists every difficulty. -->
                   <button type="button" class="home-song-diff home-song-more" title="Show every difficulty in this mapset"
                     disabled={busy}
-                    onclick={() => send("openMapsetIntake", { ...set, difficulties: set.diffs ?? [], backgroundUrl: bgUrl })}>
+                    onclick={() => send("openMapsetIntake", { ...set, difficulties: intakeDifficulties(set.diffs), backgroundUrl: bgUrl })}>
                     +{cardDiffs(set.diffs).hidden} more
                   </button>
                 {/if}
@@ -493,7 +501,7 @@
                   <button type="button" class="home-song-diff home-song-create-hs"
                     title="Choose how to start hitsounding this mapset"
                     disabled={busy}
-                    onclick={() => send("openMapsetIntake", { ...set, difficulties: set.diffs ?? [], backgroundUrl: bgUrl })}>
+                    onclick={() => send("openMapsetIntake", { ...set, difficulties: intakeDifficulties(set.diffs), backgroundUrl: bgUrl })}>
                     + Hitsounds
                   </button>
                 {/if}
