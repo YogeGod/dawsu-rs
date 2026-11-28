@@ -277,3 +277,11 @@ test("the Mixer's Master output wraps the device name instead of cutting it off"
   assert.doesNotMatch(rule, /nowrap|ellipsis/);
   assert.match(rule, /overflow-wrap:\s*anywhere;/);
 });
+
+test("a Mixer strip's footer shows the sample set without ' · skin', which the tooltip keeps", async () => {
+  // In the 84 px strip "Normal · skin" and "Drum · skin" were cut off.
+  const { render } = await import("svelte/server");
+  const { default: MixerStrip } = await import("../src/parts/MixerStrip.svelte");
+  const html = render(MixerStrip, { props: { label: "Normal", name: "Normal", set: "Normal · skin", number: "1", icon: "" } }).body;
+  assert.match(html, /<span class="set[^"]*" title="Normal · skin"><svg[^>]*>.*?<\/svg>Normal<\/span>/);
+});
