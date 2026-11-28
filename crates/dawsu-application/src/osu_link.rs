@@ -60,6 +60,17 @@ fn candidate_songs_folders(songs_folder: Option<&Path>) -> Vec<PathBuf> {
     out
 }
 
+/// True when `rel` is a plain path below a Songs folder: only ordinary names, no root, drive,
+/// share, `.`/`..` or `:` (a drive-relative name or a data stream on Windows).
+#[cfg(windows)]
+fn is_songs_relative(rel: &str) -> bool {
+    !rel.is_empty()
+        && !rel.contains(':')
+        && Path::new(rel)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+}
+
 #[cfg(windows)]
 fn resolve_in_songs(
     folder: &str,
@@ -71,6 +82,13 @@ fn resolve_in_songs(
     if candidates.is_empty() {
         return Err(format!(
             "Set the osu! Songs folder in Preferences so dawsu! can locate {client}'s map."
+        ));
+    }
+    // The pipe's names are another process's text: refuse any that leave Songs before touching the
+    // disk, so no outside, drive or network path is ever probed. The canonical check below stays for links.
+    if !is_songs_relative(folder) || !is_songs_relative(osu_file) || osu_file.contains(['/', '\\']) {
+        return Err(format!(
+            "{client} reported '{folder}/{osu_file}', which is not inside a Songs folder."
         ));
     }
     for songs in &candidates {
@@ -783,6 +801,27 @@ mod tests {
     /// "osu!  - Ludicin - Echoes of Memoria (Shinjuko) [Eternal Reflections of Memory].osu".
     /// The folder ("2217155 Ludicin - Echoes of Memoria") never holds "(Shinjuko)", so matching the
     /// title's last " - " part against folder names found nothing and Open from osu! failed.
+    #[cfg(windows)]
+    #[test]
+    fn mtipc_names_that_leave_the_songs_folder_are_refused_before_any_file_check() {
+        // The pipe's folder and file names were joined onto Songs and checked with is_file() before
+        // the containment check, so "C:\x", "\\server\share" or "..\x" probed paths outside Songs.
+        for inside in ["1234 Artist - Title", "pack\\1234 Artist - Title", "Artist - Title (Mapper) [Hard].osu"] {
+            assert!(is_songs_relative(inside), "{inside}");
+        }
+        for outside in ["", "C:\\Windows", "C:x", "\\\\server\\share", "/etc", "..\\outside", "set\\..\\..\\x", "a:stream", "."] {
+            assert!(!is_songs_relative(outside), "{outside}");
+        }
+        let songs = std::env::temp_dir().join(format!("dawsu-mtipc-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&songs);
+        fs::create_dir_all(songs.join("Songs")).unwrap();
+        fs::create_dir_all(songs.join("outside")).unwrap();
+        fs::write(songs.join("outside").join("x.osu"), "osu file format v14\n").unwrap();
+        let refused = resolve_in_songs("..\\outside", "x.osu", Some(&songs.join("Songs")), "osu! (MTIPC)");
+        let _ = fs::remove_dir_all(&songs);
+        assert!(refused.is_err());
+    }
+
     #[cfg(windows)]
     #[test]
     fn open_from_osu_finds_the_editor_window_s_exact_osu_file_even_when_the_folder_lacks_the_creator() {
