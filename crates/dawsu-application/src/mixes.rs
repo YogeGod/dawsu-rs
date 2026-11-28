@@ -636,10 +636,7 @@ impl MixFiles {
                 .filter(|index| *index > 1)
                 .map(|index| index as u32),
         );
-        let mut sections = None;
-        let mut clips = HashMap::new();
-        let mut by_layers = HashMap::<&[(SampleIdentity, i32)], (u32, i32)>::new();
-        let mut by_files = HashMap::<String, u32>::new();
+        let mut roles = RoleMerges::default();
         for problem in problems {
             let moment = *mix_place(problem.place)
                 .and_then(|id| moments.get(&id))
@@ -650,45 +647,55 @@ impl MixFiles {
             let ProblemKind::NeedsSampleMix(layers) = &problem.kind else {
                 return Err("Expected a sample mix plan".into());
             };
-            let merge = merge_roles(layers);
-            let (index, volume) = match by_layers.get(layers.as_slice()) {
-                Some(found) => *found,
-                None => {
-                    let (volume, files) = assets.render_merge(&merge, target, &mut clips, cancel)?;
-                    let key: String = files
-                        .iter()
-                        .map(|(set, role, extension, bytes)| format!("{}.{extension}={};", export_settings::slot_name(*set, *role), sha256_hex(bytes)))
-                        .collect();
-                    let index = match by_files.get(&key) {
-                        Some(index) => *index,
-                        None => {
-                            let (index, reuse) = indexes.allocate_roles(root, pending, &files)?;
-                            self.stage_roles(
-                                root,
-                                files.into_iter().map(|(set, role, ext, bytes)| (set, role, ext, bytes, 0.0)),
-                                index,
-                                reuse,
-                            );
-                            by_files.insert(key, index);
-                            index
-                        }
-                    };
-                    by_layers.insert(layers.as_slice(), (index, volume));
-                    (index, volume)
-                }
-            };
-            // The problem moment kept its old line, so its hitnormal shows the object's normal set.
-            // A sample file has no set: its object's hitnormal then comes from the timing line.
-            let object_normal = match target.moment(moment).hits().find_map(|lane| match lane {
-                SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Normal), .. } => Some(*set),
-                _ => None,
-            }) {
-                Some(set) => set,
-                None => timing_set(&expected, root, pending, &mut sections, problem.place)?,
-            };
-            replace_moment(target, moment, merge.hits(index, object_normal));
-            target.set_volume(moment, volume);
+            self.merge_moment(&mut roles, &assets, &mut indexes, target, moment, problem.place, layers, &expected, cancel)?;
         }
+        Ok(())
+    }
+
+    /// Merges one moment per role at one shared index and points the moment at those files.
+    #[allow(clippy::too_many_arguments)]
+    fn merge_moment<'l>(
+        &mut self, roles: &mut RoleMerges<'l>, assets: &Assets, indexes: &mut IndexedMixes, target: &mut Hitsounds,
+        moment: MomentId, place: Place, layers: &'l [(SampleIdentity, i32)], expected: &OsuFile, cancel: &dyn Fn() -> bool,
+    ) -> Result<(), String> {
+        let merge = merge_roles(layers);
+        let (index, volume) = match roles.by_layers.get(layers) {
+            Some(found) => *found,
+            None => {
+                let (volume, files) = assets.render_merge(&merge, target, &mut roles.clips, cancel)?;
+                let key: String = files
+                    .iter()
+                    .map(|(set, role, extension, bytes)| format!("{}.{extension}={};", export_settings::slot_name(*set, *role), sha256_hex(bytes)))
+                    .collect();
+                let index = match roles.by_files.get(&key) {
+                    Some(index) => *index,
+                    None => {
+                        let (index, reuse) = indexes.allocate_roles(assets.root, assets.pending, &files)?;
+                        self.stage_roles(
+                            assets.root,
+                            files.into_iter().map(|(set, role, ext, bytes)| (set, role, ext, bytes, 0.0)),
+                            index,
+                            reuse,
+                        );
+                        roles.by_files.insert(key, index);
+                        index
+                    }
+                };
+                roles.by_layers.insert(layers, (index, volume));
+                (index, volume)
+            }
+        };
+        // The problem moment kept its old line, so its hitnormal shows the object's normal set.
+        // A sample file has no set: its object's hitnormal then comes from the timing line.
+        let object_normal = match target.moment(moment).hits().find_map(|lane| match lane {
+            SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Normal), .. } => Some(*set),
+            _ => None,
+        }) {
+            Some(set) => set,
+            None => timing_set(expected, assets.root, assets.pending, &mut roles.sections, place)?,
+        };
+        replace_moment(target, moment, merge.hits(index, object_normal));
+        target.set_volume(moment, volume);
         Ok(())
     }
 
@@ -725,9 +732,17 @@ impl MixFiles {
             .enumerate()
             .filter_map(|(index, moment)| Some((mix_place(moment.place())?, MomentId(index))))
             .collect();
+        // A moment with an addition is merged per role, as Save does (Yoge 2026-11-20), so osu!'s
+        // editor still shows its whistle, finish and clap; other moments are mixed into one file.
+        // The "addition-only normal: silent" option's synthetic silent hitnormal keeps its own mixing.
+        let has_addition = |layers: &[(SampleIdentity, i32)]| {
+            layers.iter().any(|(lane, _)| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(role), .. } if *role != Hitsound::Normal))
+                && !layers.iter().any(|(lane, _)| is_synthetic_silent_normal(lane, silent_normal_index))
+        };
+        let per_role = |problem: &SaveProblem| matches!(&problem.kind, ProblemKind::NeedsSampleMix(layers) if has_addition(layers));
         let mut indexes = if problems
             .iter()
-            .any(|problem| matches!(problem.place, Place::SliderNode { .. }))
+            .any(|problem| matches!(problem.place, Place::SliderNode { .. }) || per_role(problem))
         {
             let mut idx = IndexedMixes::read_with_schema(
                 root,
@@ -751,6 +766,8 @@ impl MixFiles {
         };
         let mut clips = HashMap::new();
         let mut rendered = HashMap::<(bool, &[(SampleIdentity, i32)]), SampleIdentity>::new();
+        let assets = Assets { source, root, pending, defaults, defaults_list: defaults_list.clone() };
+        let mut roles = RoleMerges::default();
 
         for problem in problems {
             let moment = *mix_place(problem.place)
@@ -762,6 +779,12 @@ impl MixFiles {
             let ProblemKind::NeedsSampleMix(layers) = &problem.kind else {
                 return Err("Expected a sample mix plan".into());
             };
+            // shortcut: per-role files skip Auto-fix's leading-silence trim, as Save's do.
+            if has_addition(layers) {
+                let indexes = indexes.as_mut().ok_or("Sample mix indexes are missing")?;
+                self.merge_moment(&mut roles, &assets, indexes, target, moment, problem.place, layers, &expected, cancel)?;
+                continue;
+            }
             let slider = matches!(problem.place, Place::SliderNode { .. });
             let key = (slider, layers.as_slice());
             let sample = if let Some(sample) = rendered.get(&key) {
@@ -1110,6 +1133,16 @@ pub(super) fn stage_timed_copy_with_options(
 
 /// One file Save writes: its set, role, extension and bytes.
 type RoleOutput = (SampleSet, Hitsound, String, Vec<u8>);
+
+/// What per-role merging remembers across one difficulty's moments: the same layers, or the
+/// same files, get the same index.
+#[derive(Default)]
+struct RoleMerges<'l> {
+    by_layers: HashMap<&'l [(SampleIdentity, i32)], (u32, i32)>,
+    by_files: HashMap<String, u32>,
+    clips: HashMap<SampleIdentity, Arc<AudioClip>>,
+    sections: Option<HashMap<dawsu_osu_format::LineId, Option<String>>>,
+}
 
 struct Assets<'a> {
     source: &'a Hitsounds,
@@ -2007,6 +2040,42 @@ mod tests {
             previous, 2, MixFormat::Wav16, &Pending::default(), &|| false,
         ).unwrap();
         (file, mixes.staged)
+    }
+
+    /// Copy's mixes (no export settings): Save's per-role rule (Yoge 2026-11-20) holds for Export
+    /// too, so osu!'s editor still shows the circle's Finish.
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn copy_mixes_a_hitnormal_and_a_finish_per_role_and_keeps_the_finish_flag() {
+        let scratch = dawsu_test_support::Scratch::new("copy-mix-per-role");
+        let map = scratch.path("Artist - Song (Mapper) [Hard].osu");
+        fs::write(&map, b"osu file format v14\n[General]\nMode:0\n[Metadata]\nVersion:Hard\n[TimingPoints]\n0,500,4,2,0,75,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n").unwrap();
+        fs::write(scratch.path("soft-hitnormal3.wav"), tiny_wav(4096)).unwrap();
+        fs::write(scratch.path("normal-hitfinish3.wav"), tiny_wav(8192)).unwrap();
+        let normal = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(3) };
+        let finish = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Finish), index: CustomIndex::new(3) };
+        let mut document = crate::Document::read(&map).unwrap();
+        document.composer.apply("Hits", |h| h.set_moment_state(MomentId(0), 75, [(normal, 75), (finish, 41)]));
+        let hits = document.composer.hitsounds();
+        let Compiled::Done { file, problems } = compile(&document.file, hits, Placement::GreenLines, &|| false, &mut |_, _| {}) else {
+            panic!("cancelled");
+        };
+        assert!(matches!(problems.as_slice(), [SaveProblem { kind: ProblemKind::NeedsSampleMix(_), .. }]), "{problems:?}");
+        let expected = fs::read(&map).unwrap();
+        let (file, mixes) = stage_in_file_with_options(
+            hits, file, &problems, map.parent().unwrap(), Path::new(""), &expected, Placement::GreenLines, &[], None, &[], 100,
+            MixFormat::Wav16, &Pending::default(), false, crate::export_manifest::SingleSampleFormat::default(), &BTreeMap::new(), None, &|| false,
+        ).unwrap();
+        let mut names = staged_names(&mixes.staged);
+        names.sort();
+        assert_eq!(names, ["normal-hitfinish100.wav", "soft-hitnormal100.wav"], "one file per role, not one fused file");
+        let circle = String::from_utf8(file.to_bytes()).unwrap().lines().last().unwrap().to_string();
+        let fields: Vec<&str> = circle.split(',').collect();
+        assert_eq!(fields[4].parse::<i32>().unwrap() & 4, 4, "the Finish flag stays: {circle}");
+        let sample: Vec<&str> = fields[5].split(':').collect();
+        // The hitnormal's soft set comes from the timing line (0 = inherit); the additions are normal.
+        assert_eq!((sample[0], sample[1], sample[2]), ("0", "1", "100"), "{circle}");
+        assert!(!circle.contains(PREFIX), "{circle}");
     }
 
     fn tiny_wav(frame: i16) -> Vec<u8> {
