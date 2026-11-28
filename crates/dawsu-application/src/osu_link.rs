@@ -246,7 +246,7 @@ fn find_osu_window_title() -> Option<String> {
             let title = OsString::from_wide(&buf[..len as usize])
                 .to_string_lossy()
                 .into_owned();
-            if title.starts_with("osu!  - ") || title.starts_with("osu! - ") {
+            if strip_osu_window_prefix(&title).is_some() {
                 let slot = &mut *(lparam as *mut Option<String>);
                 *slot = Some(title);
                 return 0;
@@ -274,9 +274,7 @@ fn is_plain_osu_file_name(name: &str) -> bool {
 #[cfg(windows)]
 fn match_window_title_in_songs(title: &str, songs_folder: Option<&Path>) -> Option<PathBuf> {
     // osu! window titles look like: "osu!  - Artist - Title [Difficulty]"
-    let rest = title
-        .strip_prefix("osu!  - ")
-        .or_else(|| title.strip_prefix("osu! - "))?;
+    let rest = strip_osu_window_prefix(title)?;
     // The editor's title is the .osu file name itself ("Artist - Title (Creator) [Diff].osu"):
     // look for that exact file first, since the folder name need not hold the creator.
     let file_name = rest.trim();
@@ -420,10 +418,15 @@ fn normalize_title_part(text: &str) -> String {
         .join(" ")
 }
 
+/// The text after an osu!stable (`osu!  - `) or un!stable (`un!stable <build> - `) title prefix.
 fn strip_osu_window_prefix(title: &str) -> Option<&str> {
     title
         .strip_prefix("osu!  - ")
         .or_else(|| title.strip_prefix("osu! - "))
+        .or_else(|| {
+            let (build, rest) = title.strip_prefix("un!stable ")?.split_once(" - ")?;
+            (!build.is_empty() && !build.contains(char::is_whitespace)).then_some(rest)
+        })
 }
 
 /// True when an osu!stable window title (`osu!  - Artist - Title [Diff]`, or
@@ -899,6 +902,25 @@ mod tests {
         assert!(!matches("osu!  - Artist - Song (TV Size) (Mapper) [Insane].osu"));
         assert!(!matches("osu!  - Artist - Song (a) b (c) [Insane]"));
         assert!(!matches("Notepad"));
+    }
+
+    #[test]
+    fn osu_link_matches_un_stable_window_titles() {
+        let id = identity("Jakub Zytecki", "Satya's Diary (feat. Piotr Gibner)", "a");
+        let matches = |t: &str| window_title_matches_identity(t, &id);
+        // Live title of an un!stable editor (2026-11-28).
+        assert!(matches(
+            "un!stable master-6625bea - Jakub Zytecki - Satya's Diary (feat. Piotr Gibner) (nhlx) [a].osu"
+        ));
+        assert!(!matches(
+            "un!stable master-6625bea - Jakub Zytecki - Satya's Diary (feat. Piotr Gibner) (nhlx) [b].osu"
+        ));
+        assert!(!matches(
+            "un!stable - Jakub Zytecki - Satya's Diary (feat. Piotr Gibner) (nhlx) [a].osu"
+        ));
+        assert!(!matches(
+            "un!stable two words - Jakub Zytecki - Satya's Diary (feat. Piotr Gibner) (nhlx) [a].osu"
+        ));
     }
 
     #[test]
