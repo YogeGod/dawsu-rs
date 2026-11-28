@@ -604,13 +604,16 @@ pub fn build_songs_index_from_cache(
         osu_db: osu_db_fp.clone(),
     };
     let cached = load_cache_file(&cache_file_path(cache_root, songs_dir), songs_dir);
+    // A v2 record has no separate Unicode artist/title, source or stats: it only tells which
+    // folders hold locally made difficulties, and is read again instead of reused.
+    let cached_is_current = cached.as_ref().is_some_and(|c| c.version == CACHE_VERSION);
 
     // 1. WarmDb: `.sidx` already matches live `osu!.db`; only delta-scan new/changed folders.
     if !force_refresh
         && let Some(db_fp) = osu_db_fp.as_ref()
         && let Some(c) = cached.as_ref()
         && c.source_kind == SOURCE_OSU_DB
-        && c.version == CACHE_VERSION
+        && cached_is_current
         && c.osu_db.as_ref().is_some_and(|prev| db_fp_matches(prev, db_fp))
     {
         let (records, changed) = reconcile_cached_records(&c.records, &subfolders);
@@ -669,7 +672,7 @@ pub fn build_songs_index_from_cache(
                         && !prev.from_osu_db
                         && has_extra_diffs(prev, db_rec)
                     {
-                        if !force_refresh && prev.folder_mtime == live.mtime {
+                        if !force_refresh && cached_is_current && prev.folder_mtime == live.mtime {
                             // Keep the local diffs, but osu!.db's fresh stats win for the
                             // diffs it knows.
                             let mut kept = prev.clone();
@@ -684,6 +687,7 @@ pub fn build_songs_index_from_cache(
                         locally_newer.push(live.clone());
                     }
                 } else if !force_refresh
+                    && cached_is_current
                     && let Some(prev) = cached_by_key.remove(key)
                     && prev.folder_mtime == live.mtime
                 {
@@ -747,7 +751,7 @@ pub fn build_songs_index_from_cache(
 
         // C3: On `!force_refresh`, rescue from `.sidx` and stamp the LIVE observed `osu!.db`
         // fingerprint in RAM so typing does not re-read and re-fail a corrupt DB per keystroke.
-        if !force_refresh && let Some(c) = cached {
+        if !force_refresh && cached_is_current && let Some(c) = cached {
             let (records, changed) = reconcile_cached_records(&c.records, &subfolders);
             let index = finalize_songs_index(
                 songs_dir,
@@ -763,7 +767,7 @@ pub fn build_songs_index_from_cache(
     }
 
     // 3. WarmScan (`osu!.db` absent, valid `.sidx`, `!force_refresh`).
-    if !force_refresh && osu_db_fp.is_none() && let Some(c) = cached {
+    if !force_refresh && osu_db_fp.is_none() && cached_is_current && let Some(c) = cached {
         let (records, changed) = reconcile_cached_records(&c.records, &subfolders);
         let index = finalize_songs_index(
             songs_dir,
@@ -3332,17 +3336,19 @@ BeatmapSetID:42000
     /// (folder, folder mtime, from osu!.db, [(version, file)])
     type V2Record<'a> = (&'a str, (i64, u32), bool, &'a [(&'a str, &'a str)]);
 
-    fn v2_cache(songs_dir: &Path, db_fp: &OsuDbFingerprint, recs: &[V2Record]) -> Vec<u8> {
+    fn v2_cache(songs_dir: &Path, db_fp: Option<&OsuDbFingerprint>, recs: &[V2Record]) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(CACHE_MAGIC);
         out.extend_from_slice(&2u32.to_le_bytes());
         write_cache_string(&mut out, &clean_path_for_compare(songs_dir));
-        out.push(SOURCE_OSU_DB);
-        out.push(1);
-        write_cache_string(&mut out, &db_fp.path.to_string_lossy());
-        out.extend_from_slice(&db_fp.stamp.len.to_le_bytes());
-        out.extend_from_slice(&db_fp.stamp.mtime_secs.to_le_bytes());
-        out.extend_from_slice(&db_fp.stamp.mtime_nanos.to_le_bytes());
+        out.push(if db_fp.is_some() { SOURCE_OSU_DB } else { SOURCE_FOLDER_SCAN });
+        out.push(u8::from(db_fp.is_some()));
+        if let Some(db_fp) = db_fp {
+            write_cache_string(&mut out, &db_fp.path.to_string_lossy());
+            out.extend_from_slice(&db_fp.stamp.len.to_le_bytes());
+            out.extend_from_slice(&db_fp.stamp.mtime_secs.to_le_bytes());
+            out.extend_from_slice(&db_fp.stamp.mtime_nanos.to_le_bytes());
+        }
         out.extend_from_slice(&0i64.to_le_bytes());
         out.extend_from_slice(&0u32.to_le_bytes());
         out.extend_from_slice(&(recs.len() as u32).to_le_bytes());
@@ -3374,8 +3380,12 @@ BeatmapSetID:42000
         let dir = songs_dir.join(folder);
         fs::create_dir_all(&dir).unwrap();
         for v in ["Hard", "Hitsounds"] {
-            fs::write(dir.join(format!("{v}.osu")), format!("[Metadata]\nArtist:A\nTitle:T\nVersion:{v}\n")).unwrap();
+            fs::write(dir.join(format!("{v}.osu")), format!("[Metadata]\nArtist:A\nArtistUnicode:かめりあ\nTitle:T\nVersion:{v}\n")).unwrap();
         }
+        // A folder osu!.db does not list, header-scanned by the previous build.
+        let unlisted = songs_dir.join("2 B - U");
+        fs::create_dir_all(&unlisted).unwrap();
+        fs::write(unlisted.join("Easy.osu"), "[Metadata]\nArtist:B\nTitle:U\nTitleUnicode:ゴースト\nVersion:Easy\n").unwrap();
         // osu!.db is written after the [Hitsounds] diff but never scanned it.
         let write_db = |stars: f64| {
             let mut db = Vec::new();
@@ -3390,7 +3400,10 @@ BeatmapSetID:42000
         let cache_root = scratch.path("data");
         let cache = cache_file_path(&cache_root, &songs_dir);
         fs::create_dir_all(cache.parent().unwrap()).unwrap();
-        let v2 = v2_cache(&songs_dir, &db_fp, &[(folder, folder_mtime(&dir), false, &[("Hard", "Hard.osu"), ("Hitsounds", "Hitsounds.osu")])]);
+        let v2 = v2_cache(&songs_dir, Some(&db_fp), &[
+            (folder, folder_mtime(&dir), false, &[("Hard", "Hard.osu"), ("Hitsounds", "Hitsounds.osu")]),
+            ("2 B - U", folder_mtime(&unlisted), false, &[("Easy", "Easy.osu")]),
+        ]);
         fs::write(&cache, v2).unwrap();
 
         let stars_of = |idx: &SongsIndex| -> Vec<(String, f64)> {
@@ -3401,6 +3414,9 @@ BeatmapSetID:42000
         assert_eq!(idx.source, "osu!.db");
         assert_eq!(stars_of(&idx), [("Hard".to_string(), 5.5), ("Hitsounds".to_string(), 0.0)]);
         assert!(idx.mapsets[0].entry.ranked);
+        // A v2 record has no separate Unicode artist/title: it is read again, not reused.
+        assert_eq!(idx.search("かめりあ", 10, false).len(), 1);
+        assert_eq!(idx.search("ゴースト", 10, false).len(), 1);
 
         // osu!stable rewrites osu!.db with a new rating: the fresh stats win, the local diff stays.
         std::thread::sleep(Duration::from_millis(30));
@@ -3419,6 +3435,34 @@ BeatmapSetID:42000
         let warm = load_or_build_songs_index(&songs_dir, &cache_root, false);
         assert!(stars_of(&warm).contains(&("Hard".to_string(), 6.25)), "{:?}", stars_of(&warm));
         assert_eq!(warm.mapsets[0].diff_stats.iter().find(|s| s.stars[0] == 6.25).unwrap().last_played_ms, Some(1_735_689_600_000));
+    }
+
+    #[test]
+    fn a_v2_folder_scan_sidx_is_rescanned_so_unicode_search_survives_the_upgrade() {
+        let scratch = Scratch::new("songs-index-v2-folder-scan");
+        let songs_dir = scratch.path("Songs");
+        let dir = songs_dir.join("1 A - T");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("Hard.osu"), "[Metadata]\nArtist:A\nArtistUnicode:かめりあ\nTitle:T\nVersion:Hard\n").unwrap();
+        let cache_root = scratch.path("data");
+        let cache = cache_file_path(&cache_root, &songs_dir);
+        fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        fs::write(&cache, v2_cache(&songs_dir, None, &[("1 A - T", folder_mtime(&dir), false, &[("Hard", "Hard.osu")])])).unwrap();
+
+        let idx = load_or_build_songs_index(&songs_dir, &cache_root, false);
+        assert_eq!(idx.search("かめりあ", 10, false).len(), 1);
+        // The rebuilt cache is v3 and warm-loads with the Unicode fields.
+        let warm = load_or_build_songs_index(&songs_dir, &cache_root, false);
+        assert_eq!(warm.source, "cache");
+        assert_eq!(warm.search("かめりあ", 10, false).len(), 1);
+
+        // An unreadable osu!.db does not rescue from a v2 cache either: the folders are scanned.
+        fs::write(scratch.path("osu!.db"), b"not a valid osu db").unwrap();
+        let db_fp = stat_osu_db(&scratch.path("osu!.db")).unwrap();
+        fs::write(&cache, v2_cache(&songs_dir, Some(&db_fp), &[("1 A - T", folder_mtime(&dir), true, &[("Hard", "Hard.osu")])])).unwrap();
+        let rescued = load_or_build_songs_index(&songs_dir, &cache_root, false);
+        assert_eq!(rescued.source, "folder-scan");
+        assert_eq!(rescued.search("かめりあ", 10, false).len(), 1);
     }
 
     /// Read-only check against a real osu!stable install. Never writes the file.

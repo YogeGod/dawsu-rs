@@ -202,7 +202,12 @@ test("Songs folder Hide offline maps toggle persists, labels the count and asks 
   const { readFileSync } = await import("node:fs");
   const svelte = readFileSync(new URL("../src/parts/StartScreen.svelte", import.meta.url), "utf8");
   assert.match(svelte, /invoke\("songs_index_search", \{ query, refresh, onlineOnly, filters \}\)/);
-  assert.match(svelte, /\$effect\(\(\) => \{\s*const folder = songsFolder;\s*const query = songsQuery;\s*const onlineOnly = songsHideOffline;\s*const filters = songsFilterRequest\(songsFilters, songsOpenGroup\);/);
+  assert.match(svelte, /\$effect\(\(\) => \{\s*const folder = songsFolder;\s*const query = songsQuery;\s*const onlineOnly = songsHideOffline;\s*const filters = songsFilterRequest\(songsFilters, songsWantedGroup\);/);
+  // The open group a result reports must not feed the search effect, or each grouped search runs twice.
+  assert.match(svelte, /songsOpenGroup = res\?\.openGroup \?\? "";/);
+  assert.match(svelte, /onclick=\{\(\) => \{ songsWantedGroup = group\.title; \}\}/);
+  // "Clear filters" also leaves the My maps group, which the empty message names as a filter.
+  assert.match(svelte, /group: songsFilters\.group === "myMaps" \? "none" : songsFilters\.group/);
   assert.match(svelte, /runSongsSearch\(query, false, onlineOnly, filters\)/);
 });
 
@@ -482,6 +487,13 @@ test("Songs filters: the request leaves a slider at its end unbounded and only s
   // The handles keep 0.1 apart, as in osu!lazer.
   assert.equal(setStarsBound({ ...DEFAULT_SONGS_FILTERS, starsMax: 4 }, "min", 7).starsMin, 3.9);
   assert.equal(setStarsBound({ ...DEFAULT_SONGS_FILTERS, starsMin: 5 }, "max", 1).starsMax, 5.1);
+  // A 0.1 gap survives the request and the save (5.1 - 5 is a hair under 0.1 in floating point).
+  for (const [starsMin, starsMax] of [[5, 5.1], [4.5, 4.6], [3, 3.1], [9.9, 10]]) {
+    const req = songsFilterRequest({ ...DEFAULT_SONGS_FILTERS, starsMin, starsMax });
+    assert.deepEqual([req.starsMin, req.starsMax], [starsMin, starsMax]);
+  }
+  assert.equal(songsFilterRequest({ ...DEFAULT_SONGS_FILTERS, starsMin: 10, starsMax: STARS_MAX }).starsMin, 10);
+  assert.deepEqual(normalizeSongsFilters({ starsMin: 5, starsMax: 5 }), DEFAULT_SONGS_FILTERS);
   assert.equal(starsRangeLabel(DEFAULT_SONGS_FILTERS), "0.0 to no limit");
   assert.equal(starsRangeLabel({ starsMin: 2, starsMax: 6.5 }), "2.0 to 6.5");
   assert.equal(STARS_MAX, 10.1);
@@ -490,7 +502,10 @@ test("Songs filters: the request leaves a slider at its end unbounded and only s
     ["osu!taiko", "stars 4.0 to no limit", 'collection "tech"']);
   assert.equal(skippedKeywordsNote([]), "");
   assert.equal(skippedKeywordsNote(["ranked", "divisor"]), "Skipped ranked=, divisor=: osu!stable does not store ranked dates or the beat divisor.");
-  assert.equal(starsText(5.256), "5.26★");
+  // Floored like osu!lazer, so the chip agrees with `stars=5.25` (which floors too).
+  assert.equal(starsText(5.256), "5.25★");
+  assert.equal(starsText(6.999), "6.99★");
+  assert.equal(starsText(5.29), "5.29★");
   assert.equal(starsText(0), "");
 });
 

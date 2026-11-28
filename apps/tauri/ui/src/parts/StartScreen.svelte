@@ -67,6 +67,8 @@
   let songsError = $state("");
   // Sort, group, mode, converts, collection and stars persist; the open group does not.
   let songsFilters = $state(loadSongsFilters(storage()));
+  // The group header the user clicked (sent with the search) and the group the last result opened.
+  let songsWantedGroup = $state("");
   let songsOpenGroup = $state("");
   let songsGroups = $state.raw([]);
   let songsCollections = $state.raw([]);
@@ -127,7 +129,7 @@
     query,
     refresh = false,
     onlineOnly = songsHideOffline,
-    filters = songsFilterRequest(songsFilters, songsOpenGroup),
+    filters = songsFilterRequest(songsFilters, songsWantedGroup),
   ) {
     if (typeof window === "undefined" || !window.__TAURI__?.core?.invoke) return;
     if (!songsFolder) {
@@ -166,7 +168,7 @@
   }
 
   function setSongsFilters(next) {
-    if (next.group !== songsFilters.group) songsOpenGroup = "";
+    if (next.group !== songsFilters.group) songsWantedGroup = "";
     songsFilters = next;
     saveSongsFilters(storage(), next);
   }
@@ -176,14 +178,18 @@
   }
 
   function clearSongsFilters() {
-    setSongsFilters({ ...DEFAULT_SONGS_FILTERS, sort: songsFilters.sort, group: songsFilters.group });
+    setSongsFilters({
+      ...DEFAULT_SONGS_FILTERS,
+      sort: songsFilters.sort,
+      group: songsFilters.group === "myMaps" ? "none" : songsFilters.group,
+    });
   }
 
   $effect(() => {
     const folder = songsFolder;
     const query = songsQuery;
     const onlineOnly = songsHideOffline;
-    const filters = songsFilterRequest(songsFilters, songsOpenGroup);
+    const filters = songsFilterRequest(songsFilters, songsWantedGroup);
     if (!folder) {
       songsMatches = [];
       songsTotal = 0;
@@ -430,7 +436,7 @@
           {#if group}
             <button type="button" class="home-songs-group" disabled={busy}
               aria-expanded={group.title === songsOpenGroup}
-              onclick={() => { songsOpenGroup = group.title; }}>
+              onclick={() => { songsWantedGroup = group.title; }}>
               <strong>{group.title}</strong>
               <span>{group.count.toLocaleString()} {group.count === 1 ? "card" : "cards"}</span>
             </button>

@@ -193,7 +193,8 @@ export function songCardKey(set) {
 
 export function starsText(stars) {
   const n = Number(stars);
-  return n > 0 ? `${n.toFixed(2)}★` : "";
+  // Floored, not rounded, as osu!lazer shows it and as `stars=` compares it.
+  return n > 0 ? `${(Math.floor(n * 100) / 100).toFixed(2)}★` : "";
 }
 
 // osu!lazer song select's Sort and Group menus, less what osu!stable data cannot back
@@ -259,7 +260,8 @@ export function normalizeSongsFilters(raw) {
   const d = DEFAULT_SONGS_FILTERS;
   let starsMin = starValue(f.starsMin, d.starsMin);
   let starsMax = starValue(f.starsMax, d.starsMax);
-  if (starsMax - starsMin < STARS_MIN_GAP) [starsMin, starsMax] = [d.starsMin, d.starsMax];
+  // In tenths: 5.1 - 5 is a hair under 0.1 in floating point.
+  if (Math.round((starsMax - starsMin) * 10) < 1) [starsMin, starsMax] = [d.starsMin, d.starsMax];
   return {
     sort: known(SORT_OPTIONS, f.sort, d.sort),
     group: known(GROUP_OPTIONS, f.group, d.group),
