@@ -944,6 +944,21 @@
   :global(#home .home-recent-row .home-recent-map strong) {
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
   }
+  /* legacy-chrome.css cuts the name off on one line: a long one wraps instead. */
+  :global(#home .home-recent-row .home-recent-map > strong) {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :global(#home .home-recent-row .home-recent-map > span) {
+    flex: 0 1 auto;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :global(#home .home-recent-row .home-recent-map) {
+    padding-block: 6px;
+  }
   :global(#home .home-recent-row .home-recent-bg) {
     position: absolute;
     inset: 0;

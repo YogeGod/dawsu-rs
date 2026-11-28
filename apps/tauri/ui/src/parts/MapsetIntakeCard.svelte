@@ -457,11 +457,11 @@
     opacity: 0.45;
     cursor: not-allowed;
   }
+  /* A pack's long difficulty names wrap instead of cutting off. */
   .intake-diff-name {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .intake-badge-hs {
     color: var(--editor-accent);

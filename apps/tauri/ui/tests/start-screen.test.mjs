@@ -366,3 +366,27 @@ test("a Songs card's mapset title and mapper wrap instead of cutting off the son
     assert.match(rule, /white-space:\s*normal;/, selector);
   }
 });
+
+test("a Recent map's mapset name and difficulty wrap instead of cutting off", async () => {
+  // "Camellia - crystallized" showed as "Camellia - crystal..." in the Recent list.
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/parts/StartScreen.svelte", import.meta.url), "utf8").split("<style>")[1];
+  for (const selector of ["strong", "span"]) {
+    const rule = css.match(new RegExp(String.raw`:global\(#home \.home-recent-row \.home-recent-map > ${selector}\)\s*\{([^}]*)\}`))?.[1] ?? "";
+    assert.ok(rule, `${selector} rule found`);
+    // legacy-chrome.css gives the name nowrap + ellipsis; this rule must win with wrapping.
+    assert.match(rule, /white-space:\s*normal;/, selector);
+    assert.match(rule, /overflow-wrap:\s*anywhere;/, selector);
+    assert.match(rule, /min-width:\s*0;/, selector);
+  }
+});
+
+test("a mapset's difficulty names wrap in the open-mapset card instead of cutting off", async () => {
+  // A pack's "(TECH) Reluctantly Accepting Temporary Overexhaustion ..." showed cut off.
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/parts/MapsetIntakeCard.svelte", import.meta.url), "utf8").split("<style>")[1];
+  const rule = css.match(/\.intake-diff-name\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.doesNotMatch(rule, /nowrap|ellipsis/);
+  assert.match(rule, /overflow-wrap:\s*anywhere;/);
+  assert.match(rule, /white-space:\s*normal;/, "the name sits in a <button>: it inherits white-space:nowrap");
+});
