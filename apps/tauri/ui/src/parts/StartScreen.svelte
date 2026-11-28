@@ -19,6 +19,7 @@
     setupChecklistState,
     songsCountLabel,
     songsSourceTooltip,
+    cardDiffs,
   } from "../lib/startScreen.js";
 
   const MODE_LABELS = { 1: "taiko", 2: "catch", 3: "mania" };
@@ -344,7 +345,7 @@
                 </button>
               </div>
               <div class="home-song-diffs">
-                {#each set.diffs as diff (diff.path)}
+                {#each cardDiffs(set.diffs).shown as diff (diff.path)}
                   <button type="button" class="home-song-diff" title={diff.path} disabled={busy}
                     onclick={() => send("openPath", diff.path)}>
                     <span>{diff.version}</span>
@@ -356,6 +357,14 @@
                     {/if}
                   </button>
                 {/each}
+                {#if cardDiffs(set.diffs).hidden}
+                  <!-- The rest are one click away in the mapset panel, which lists every difficulty. -->
+                  <button type="button" class="home-song-diff home-song-more" title="Show every difficulty in this mapset"
+                    disabled={busy}
+                    onclick={() => send("openMapsetIntake", { ...set, difficulties: set.diffs ?? [], backgroundUrl: bgUrl })}>
+                    +{cardDiffs(set.diffs).hidden} more
+                  </button>
+                {/if}
                 {#if set.diffs?.length}
                   <button type="button" class="home-song-diff home-song-create-hs"
                     title="Choose how to start hitsounding this mapset"

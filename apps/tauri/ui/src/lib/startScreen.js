@@ -175,3 +175,10 @@ export function setupChecklistState(view, dismissed = false, { practiceTried = f
     steps,
   };
 }
+
+// A Songs card lists at most a few difficulties; the mapset panel (intake) lists them all.
+export const CARD_DIFF_LIMIT = 6;
+export function cardDiffs(diffs, limit = CARD_DIFF_LIMIT) {
+  const all = Array.isArray(diffs) ? diffs : [];
+  return { shown: all.slice(0, limit), hidden: Math.max(0, all.length - limit) };
+}

@@ -6,6 +6,7 @@ import {
   PRACTICE_TRIED_KEY,
   SETUP_CHECKLIST_DISMISSED_KEY,
   SONGS_RANKED_ONLY_KEY,
+  cardDiffs,
   dismissSetupChecklist,
   isAudioOutputReady,
   isHitsoundVersion,
@@ -416,4 +417,18 @@ test("a Songs card's mapset title and mapper wrap instead of cutting off the son
     // Both sit in a <button>, which inherits white-space:nowrap from legacy-chrome.css.
     assert.match(rule, /white-space:\s*normal;/, selector);
   }
+});
+
+test("a Songs card shows at most 6 difficulty chips and a '+N more' chip, not a wall of every diff", async () => {
+  // A scratch mapset with ~50 copies of one diff filled a card with chips ("300%", "300%!", "(copy)", ...).
+  const diffs = Array.from({ length: 50 }, (_, i) => ({ version: `D${i}`, path: `x/${i}.osu`, mode: 0 }));
+  const capped = cardDiffs(diffs);
+  assert.deepEqual(capped.shown.map(d => d.version), ["D0", "D1", "D2", "D3", "D4", "D5"]);
+  assert.equal(capped.hidden, 44);
+  assert.deepEqual(cardDiffs(diffs.slice(0, 6)), { shown: diffs.slice(0, 6), hidden: 0 });
+  assert.deepEqual(cardDiffs(undefined), { shown: [], hidden: 0 });
+  const { readFileSync } = await import("node:fs");
+  const part = readFileSync(new URL("../src/parts/StartScreen.svelte", import.meta.url), "utf8");
+  assert.match(part, /\{#each cardDiffs\(set\.diffs\)\.shown as diff \(diff\.path\)\}/);
+  assert.match(part, /\+\{cardDiffs\(set\.diffs\)\.hidden\} more/);
 });
