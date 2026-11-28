@@ -31,6 +31,9 @@ add_executable(dawsu_vst3_host
     ${SDK_ROOT}/public.sdk/source/vst/hosting/plugprovider.cpp
     ${SDK_ROOT}/public.sdk/source/common/memorystream.cpp
 )
+# The SDK's CMake sends executables to build/bin/<config>; the release workflow and
+# tools/package-release.ps1 look for build/<config>/dawsu_vst3_host.exe (multi-config adds <config>).
+set_target_properties(dawsu_vst3_host PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_compile_features(dawsu_vst3_host PRIVATE cxx_std_17)
 target_compile_definitions(dawsu_vst3_host PRIVATE UNICODE _UNICODE)
 target_link_libraries(dawsu_vst3_host PRIVATE sdk_hosting ole32 crypt32 avrt)
