@@ -1,7 +1,11 @@
 use crate::Application;
 use crate::bounce_plan::{OszBudgetSummary, calculate_osz_budget};
 use crate::sample_fingerprint::SampleFingerprintIndex;
-use crate::songs_index::{SongsIndex, SongsSearchResult, build_songs_index_from_cache};
+use crate::songs_filter::{Collection, CollectionSummary, SongsFilterOptions};
+use crate::songs_index::{
+    OsuDbFingerprint, SongsIndex, SongsSearchResult, build_songs_index_from_cache,
+    collection_db_stamp, read_collection_db,
+};
 use dawsu_audio::{OutputBackend, OutputDevice};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -404,6 +408,8 @@ pub struct SongsIndexCache {
     data_root: PathBuf,
     inner: Arc<(Mutex<CacheState>, Condvar)>,
     write_lock: Arc<Mutex<()>>,
+    /// `collection.db`, re-read only when its size or mtime changes.
+    collections: Arc<Mutex<Option<(OsuDbFingerprint, Arc<Vec<Collection>>)>>>,
 }
 
 struct BuildGuard<'a> {
@@ -434,6 +440,7 @@ impl SongsIndexCache {
             data_root,
             inner: Arc::new((Mutex::new(CacheState::default()), Condvar::new())),
             write_lock: Arc::new(Mutex::new(())),
+            collections: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -466,9 +473,9 @@ impl SongsIndexCache {
         query: &str,
         limit: usize,
         refresh: bool,
-        ranked_only: bool,
+        filters: &SongsFilterOptions,
     ) -> SongsSearchResult {
-        self.search_with(songs_dir, query, limit, refresh, ranked_only, build_songs_index_from_cache)
+        self.search_with(songs_dir, query, limit, refresh, filters, build_songs_index_from_cache)
     }
 
     fn search_with<F>(
@@ -477,20 +484,45 @@ impl SongsIndexCache {
         query: &str,
         limit: usize,
         refresh: bool,
-        ranked_only: bool,
+        filters: &SongsFilterOptions,
         builder: F,
     ) -> SongsSearchResult
     where
         F: FnOnce(&Path, &Path, bool) -> (SongsIndex, bool),
     {
         let index = self.get_or_build_with(songs_dir, refresh, builder);
+        let collections = self.collections_for(songs_dir);
+        let outcome = index.search_on_disk(query, filters, &collections, limit);
         SongsSearchResult {
             total_mapsets: index.mapsets.len(),
             total_diffs: index.total_diffs,
             ranked_mapsets: index.mapsets.iter().filter(|m| m.entry.ranked).count(),
             source: index.source,
-            matches: index.search_on_disk(query, limit, ranked_only),
+            matches: outcome.matches,
+            matching: outcome.matching,
+            groups: outcome.groups,
+            open_group: outcome.open_group,
+            collections: collections
+                .iter()
+                .map(|c| CollectionSummary { name: c.name.clone(), count: c.md5s.len() })
+                .collect(),
+            skipped: outcome.skipped,
         }
+    }
+
+    fn collections_for(&self, songs_dir: &Path) -> Arc<Vec<Collection>> {
+        let Some(stamp) = collection_db_stamp(songs_dir) else {
+            return Arc::default();
+        };
+        let mut slot = self.collections.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((prev, list)) = slot.as_ref()
+            && *prev == stamp
+        {
+            return list.clone();
+        }
+        let list = Arc::new(read_collection_db(&stamp.path));
+        *slot = Some((stamp, list.clone()));
+        list
     }
 
     fn get_or_build_with<F>(&self, songs_dir: &Path, refresh: bool, builder: F) -> Arc<SongsIndex>
@@ -977,7 +1009,7 @@ mod songs_index_cache_tests {
         let entered1 = Arc::clone(&entered);
         let release1 = Arc::clone(&release);
         let t1 = std::thread::spawn(move || {
-            c1.search_with(&s1, "", 50, false, false, |dir, data, force| {
+            c1.search_with(&s1, "", 50, false, &SongsFilterOptions::default(), |dir, data, force| {
                 b1.fetch_add(1, Ordering::SeqCst);
                 entered1.wait();
                 release1.wait();
@@ -990,7 +1022,7 @@ mod songs_index_cache_tests {
         let s2 = songs.clone();
         let b2 = Arc::clone(&builds);
         let t2 = std::thread::spawn(move || {
-            c2.search_with(&s2, "", 50, false, false, |dir, data, force| {
+            c2.search_with(&s2, "", 50, false, &SongsFilterOptions::default(), |dir, data, force| {
                 b2.fetch_add(1, Ordering::SeqCst);
                 build_songs_index_from_cache(dir, data, force)
             })
@@ -1030,7 +1062,7 @@ mod songs_index_cache_tests {
         let r1 = Arc::clone(&release_panic);
         let t1 = std::thread::spawn(move || {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                c1.search_with(&s1, "", 50, false, false, |_dir, _data, _force| -> (SongsIndex, bool) {
+                c1.search_with(&s1, "", 50, false, &SongsFilterOptions::default(), |_dir, _data, _force| -> (SongsIndex, bool) {
                     e1.wait();
                     r1.wait();
                     panic!("simulated scan panic");
@@ -1043,7 +1075,7 @@ mod songs_index_cache_tests {
         let c2 = cache.clone();
         let s2 = songs.clone();
         let t2 = std::thread::spawn(move || {
-            let res = c2.search(&s2, "", 50, false, false);
+            let res = c2.search(&s2, "", 50, false, &SongsFilterOptions::default());
             let _ = done_tx.send(res);
         });
 
@@ -1088,7 +1120,7 @@ mod songs_index_cache_tests {
         let e1 = Arc::clone(&entered);
         let r1 = Arc::clone(&release);
         let t1 = std::thread::spawn(move || {
-            c1.search_with(&sa, "", 50, false, false, |dir, d, force| {
+            c1.search_with(&sa, "", 50, false, &SongsFilterOptions::default(), |dir, d, force| {
                 e1.wait();
                 r1.wait();
                 build_songs_index_from_cache(dir, d, force)
@@ -1109,7 +1141,7 @@ mod songs_index_cache_tests {
             .unwrap_or(0);
         assert_eq!(entries_in_cache_dir, 0);
 
-        let b_res = cache.search(&songs_b, "", 50, false, false);
+        let b_res = cache.search(&songs_b, "", 50, false, &SongsFilterOptions::default());
         assert_eq!(b_res.total_mapsets, 1);
         assert_eq!(b_res.matches[0].artist, "NewB");
 
@@ -1137,7 +1169,7 @@ mod songs_index_cache_tests {
         .unwrap();
 
         let cache = SongsIndexCache::new(data.clone());
-        let initial = cache.search(&songs, "", 50, false, false);
+        let initial = cache.search(&songs, "", 50, false, &SongsFilterOptions::default());
         assert_eq!(initial.total_diffs, 1);
 
         assert!(!cache.patch_mapset_folder(&songs, &outside));
@@ -1149,7 +1181,7 @@ mod songs_index_cache_tests {
         .unwrap();
         assert!(cache.patch_mapset_folder(&songs, &map_dir));
 
-        let updated = cache.search(&songs, "Hitsounds", 50, false, false);
+        let updated = cache.search(&songs, "Hitsounds", 50, false, &SongsFilterOptions::default());
         assert_eq!(updated.total_diffs, 2);
         assert_eq!(updated.matches.len(), 1);
 
@@ -1165,7 +1197,7 @@ mod songs_index_cache_tests {
             "[Metadata]\nArtist:Another\nTitle:Song\nVersion:Normal\n",
         )
         .unwrap();
-        let reloaded = cache.search(&songs, "", 50, false, false);
+        let reloaded = cache.search(&songs, "", 50, false, &SongsFilterOptions::default());
         assert_eq!(reloaded.total_mapsets, 2);
 
         let _: fn(&[SongMapsetEntry], &Path) -> Option<PathBuf> =
@@ -1174,6 +1206,8 @@ mod songs_index_cache_tests {
             version: String::new(),
             path: String::new(),
             mode: 0,
+            stars: 0.0,
+            matched: true,
         };
         let _ = SongMapsetEntry {
             set_id: -1,
@@ -1203,7 +1237,7 @@ mod songs_index_cache_tests {
         .unwrap();
 
         let cache = SongsIndexCache::new(data.clone());
-        let seeded = cache.search(&songs, "", 50, false, false);
+        let seeded = cache.search(&songs, "", 50, false, &SongsFilterOptions::default());
         assert_eq!(seeded.total_diffs, 1);
 
         let _ = std::fs::remove_dir_all(data.join("songs-index"));

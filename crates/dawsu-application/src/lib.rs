@@ -120,6 +120,7 @@ mod refusals;
 mod roll_back;
 pub mod sample_checks;
 pub mod sample_fingerprint;
+pub mod songs_filter;
 pub mod songs_index;
 pub(crate) mod sound_groups;
 mod sound_sets;
