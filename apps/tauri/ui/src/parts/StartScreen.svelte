@@ -12,9 +12,12 @@
     isHitsoundVersion,
     isPracticeTried,
     isSetupChecklistDismissed,
+    isSongsRankedOnly,
     recentItems,
     recoveryState,
+    setSongsRankedOnly,
     setupChecklistState,
+    songsCountLabel,
     songsSourceTooltip,
   } from "../lib/startScreen.js";
 
@@ -42,6 +45,8 @@
   let songsQuery = $state("");
   let songsMatches = $state.raw([]);
   let songsTotal = $state(0);
+  let songsRanked = $state(0);
+  let songsRankedOnly = $state(isSongsRankedOnly(storage()));
   let songsSource = $state("");
   let songsLoading = $state(false);
   let songsError = $state("");
@@ -96,7 +101,7 @@
     }
   }
 
-  async function runSongsSearch(query, refresh = false) {
+  async function runSongsSearch(query, refresh = false, rankedOnly = songsRankedOnly) {
     if (typeof window === "undefined" || !window.__TAURI__?.core?.invoke) return;
     if (!songsFolder) {
       songsMatches = [];
@@ -109,10 +114,11 @@
     songsLoading = true;
     songsError = "";
     try {
-      const res = await invoke("songs_index_search", { query, refresh });
+      const res = await invoke("songs_index_search", { query, refresh, rankedOnly });
       if (seq !== searchSeq) return;
       songsMatches = res?.matches ?? [];
       songsTotal = res?.totalMapsets ?? 0;
+      songsRanked = res?.rankedMapsets ?? 0;
       songsSource = res?.source ?? "";
     } catch (err) {
       if (seq !== searchSeq) return;
@@ -123,9 +129,15 @@
     }
   }
 
+  function toggleRankedOnly(event) {
+    songsRankedOnly = event.currentTarget.checked;
+    setSongsRankedOnly(storage(), songsRankedOnly);
+  }
+
   $effect(() => {
     const folder = songsFolder;
     const query = songsQuery;
+    const rankedOnly = songsRankedOnly;
     if (!folder) {
       songsMatches = [];
       songsTotal = 0;
@@ -135,7 +147,7 @@
     }
     clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
-      runSongsSearch(query, false);
+      runSongsSearch(query, false, rankedOnly);
     }, query ? 120 : 0);
     return () => clearTimeout(debounceTimer);
   });
@@ -276,8 +288,12 @@
     <div class="home-songs-head">
       <h2 id="home-songs-title">Songs folder</h2>
       {#if songsTotal > 0}
-        <span class="home-songs-count" title={songsSourceTooltip(songsSource) || undefined}>{songsTotal.toLocaleString()} mapsets</span>
+        <span class="home-songs-count" title={songsSourceTooltip(songsSource) || undefined}>{songsCountLabel(songsTotal, songsRanked, songsRankedOnly)}</span>
       {/if}
+      <label class="home-songs-ranked" title="Show only mapsets that are Ranked or Approved on osu!">
+        <input id="home-songs-ranked" type="checkbox" checked={songsRankedOnly} disabled={busy} onchange={toggleRankedOnly}>
+        Ranked only
+      </label>
       <button id="home-songs-refresh" type="button" class="home-songs-refresh"
         disabled={busy || songsLoading} onclick={() => runSongsSearch(songsQuery, true)}>
         {songsLoading ? "Indexing…" : "Refresh"}
@@ -298,7 +314,11 @@
       {:else if songsLoading && !songsMatches.length}
         <p class="home-songs-empty">Indexing Songs folder…</p>
       {:else if !songsMatches.length}
-        <p class="home-songs-empty">{songsQuery.trim() ? "No matching mapsets" : "No mapsets found in Songs folder"}</p>
+        <p class="home-songs-empty">{songsQuery.trim()
+          ? "No matching mapsets"
+          : songsRankedOnly
+            ? "No ranked mapsets found. Turn off Ranked only to see every mapset."
+            : "No mapsets found in Songs folder"}</p>
       {:else}
         {#each songsMatches as set (set.folder)}
           {@const bgUrl = bgUrls[set.folder] || getCachedBackground(set.folder) || ""}
@@ -689,8 +709,20 @@
     font-size: 12px;
     color: var(--editor-muted);
   }
-  .home-songs-refresh {
+  .home-songs-ranked {
     margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    font-size: 12px;
+    color: var(--editor-secondary);
+    cursor: pointer;
+  }
+  .home-songs-ranked input {
+    margin: 0;
+  }
+  .home-songs-refresh {
     flex: none;
     min-height: 26px;
     padding: 0 10px;

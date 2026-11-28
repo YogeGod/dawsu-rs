@@ -97,6 +97,29 @@ export function markPracticeTried(storage) {
   }
 }
 
+export const SONGS_RANKED_ONLY_KEY = "dawsu.songsRankedOnly";
+
+export function isSongsRankedOnly(storage) {
+  try {
+    return storage?.getItem?.(SONGS_RANKED_ONLY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function setSongsRankedOnly(storage, on) {
+  try {
+    storage?.setItem?.(SONGS_RANKED_ONLY_KEY, on ? "1" : "0");
+  } catch {
+    // Ignore storage errors in restricted environments.
+  }
+}
+
+export function songsCountLabel(total, ranked, rankedOnly) {
+  const all = `${total.toLocaleString()} mapsets`;
+  return rankedOnly ? `${ranked.toLocaleString()} ranked of ${all}` : all;
+}
+
 export function isAudioOutputReady(outputDevice) {
   const name = String(outputDevice ?? "").trim();
   return Boolean(name) && name.toLowerCase() !== "audio unavailable";

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const CACHE_MAGIC: &[u8; 8] = b"DWSIDX01";
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 pub const SOURCE_OSU_DB: u8 = 1;
 pub const SOURCE_FOLDER_SCAN: u8 = 2;
 
@@ -46,6 +46,8 @@ pub struct SongMapsetEntry {
     pub tags: String,
     pub folder: String,
     pub diffs: Vec<SongDiffEntry>,
+    /// osu! ranked status is Ranked or Approved (osu!.db only; folder-scan sets stay false).
+    pub ranked: bool,
 }
 
 /// Search response returned to the UI.
@@ -54,6 +56,7 @@ pub struct SongMapsetEntry {
 pub struct SongsSearchResult {
     pub total_mapsets: usize,
     pub total_diffs: usize,
+    pub ranked_mapsets: usize,
     pub source: &'static str,
     pub matches: Vec<SongMapsetEntry>,
 }
@@ -140,6 +143,7 @@ impl IndexedMapset {
             tags: record.tags,
             folder: record.folder,
             diffs,
+            ranked: record.ranked,
         };
         let search_haystack = build_search_haystack(&entry, &record.unicode_terms);
         Self {
@@ -174,6 +178,7 @@ impl IndexedMapset {
             folder: self.entry.folder.clone(),
             folder_mtime: self.folder_mtime,
             from_osu_db: self.from_osu_db,
+            ranked: self.entry.ranked,
             set_id: self.entry.set_id,
             artist: self.entry.artist.clone(),
             title: self.entry.title.clone(),
@@ -200,22 +205,15 @@ pub struct SongsIndex {
 
 impl SongsIndex {
     /// Multi-word case-insensitive search with zero per-mapset heap allocations.
-    pub fn search(&self, query: &str, limit: usize) -> Vec<SongMapsetEntry> {
+    /// `ranked_only` drops non-ranked sets before `limit` is applied.
+    pub fn search(&self, query: &str, limit: usize, ranked_only: bool) -> Vec<SongMapsetEntry> {
         if limit == 0 {
             return Vec::new();
         }
         let tokens = query_tokens(query);
-        if tokens.is_empty() {
-            return self
-                .mapsets
-                .iter()
-                .take(limit)
-                .map(|m| m.entry.clone())
-                .collect();
-        }
         let mut matches = Vec::new();
         for mapset in &self.mapsets {
-            if mapset.matches_tokens(&tokens) {
+            if (!ranked_only || mapset.entry.ranked) && mapset.matches_tokens(&tokens) {
                 matches.push(mapset.entry.clone());
                 if matches.len() >= limit {
                     break;
@@ -283,7 +281,9 @@ impl SongsIndex {
             name: folder_name,
             mtime: folder_mtime(mapset_folder),
         };
-        let scanned = scan_single_folder(&info);
+        let mut scanned = scan_single_folder(&info);
+        // `.osu` headers carry no ranked status: keep the one osu!.db gave this folder.
+        scanned.ranked = existing_pos.is_some_and(|pos| self.mapsets[pos].entry.ranked);
 
         if scanned.diffs.is_empty() {
             if let Some(pos) = existing_pos {
@@ -449,6 +449,12 @@ pub fn build_songs_index_from_cache(
             && let Ok(mut db_map) = parse_osu_db_records(&bytes, &subfolders)
             && !db_map.is_empty()
         {
+            // osu!.db alone knows ranked status, whichever record (db, cache, rescan) wins below.
+            let db_ranked: HashSet<String> = db_map
+                .iter()
+                .filter(|(_, r)| r.ranked)
+                .map(|(key, _)| key.clone())
+                .collect();
             let mut empty_records = Vec::new();
             let mut cached_by_key: HashMap<String, &FolderRecord> = cached
                 .as_ref()
@@ -515,6 +521,9 @@ pub fn build_songs_index_from_cache(
                 }
             }
 
+            for (key, rec) in &mut db_map {
+                rec.ranked = db_ranked.contains(key);
+            }
             let mut records: Vec<FolderRecord> = db_map.into_values().collect();
             records.extend(empty_records);
             let index = finalize_songs_index(
@@ -596,6 +605,7 @@ fn reconcile_cached_records(
     let mut kept = Vec::with_capacity(cached_records.len().min(subfolders.len()));
     let mut deleted_any = false;
     let mut to_scan = Vec::new();
+    let mut ranked_rescans = HashSet::new();
 
     for rec in cached_records {
         let key = rec.folder.to_lowercase();
@@ -607,6 +617,9 @@ fn reconcile_cached_records(
             kept_keys.insert(key);
             kept.push(rec.clone());
         } else {
+            if rec.ranked {
+                ranked_rescans.insert(key.clone());
+            }
             kept_keys.insert(key);
             to_scan.push(live.clone());
         }
@@ -620,7 +633,11 @@ fn reconcile_cached_records(
 
     let changed = deleted_any || !to_scan.is_empty();
     if !to_scan.is_empty() {
-        kept.extend(scan_folders_parallel(&to_scan));
+        // `.osu` headers carry no ranked status: rescans keep the cached one.
+        kept.extend(scan_folders_parallel(&to_scan).into_iter().map(|mut rec| {
+            rec.ranked = ranked_rescans.contains(&rec.folder.to_lowercase());
+            rec
+        }));
     }
     (kept, changed)
 }
@@ -950,6 +967,7 @@ struct FolderRecord {
     folder: String,
     folder_mtime: (i64, u32),
     from_osu_db: bool,
+    ranked: bool,
     set_id: i32,
     artist: String,
     title: String,
@@ -1046,8 +1064,9 @@ fn parse_osu_db_records(
         reader.skip_osu_string()?; // md5_hash
         let osu_filename = reader.read_osu_string()?;
 
-        // ranked_status(1) + hit circle(2) + slider(2) + spinner(2) + last_modified(8)
-        reader.skip(15)?;
+        let ranked_status = reader.read_u8()?;
+        // hit circle(2) + slider(2) + spinner(2) + last_modified(8)
+        reader.skip(14)?;
         // AR, CS, HP, OD
         if version < 20140609 {
             reader.skip(4)?;
@@ -1120,6 +1139,7 @@ fn parse_osu_db_records(
             folder: actual_folder.name.clone(),
             folder_mtime: actual_folder.mtime,
             from_osu_db: true,
+            ranked: false,
             set_id,
             artist: artist.clone(),
             title: title.clone(),
@@ -1128,6 +1148,8 @@ fn parse_osu_db_records(
             unicode_terms: String::new(),
             diffs: Vec::new(),
         });
+        // A set counts as ranked when any of its osu!.db diffs is Ranked (4) or Approved (5).
+        entry.ranked |= matches!(ranked_status, 4 | 5);
         if entry.set_id <= 0 && set_id > 0 {
             entry.set_id = set_id;
         }
@@ -1250,6 +1272,7 @@ fn scan_single_folder_with_buf(folder: &SubfolderInfo, line_buf: &mut Vec<u8>) -
             folder: folder.name.clone(),
             folder_mtime: folder.mtime,
             from_osu_db: false,
+            ranked: false,
             set_id,
             artist,
             title,
@@ -1306,6 +1329,7 @@ fn scan_single_folder_with_buf(folder: &SubfolderInfo, line_buf: &mut Vec<u8>) -
         folder: folder.name.clone(),
         folder_mtime: folder.mtime,
         from_osu_db: false,
+        ranked: false,
         set_id,
         artist,
         title,
@@ -1563,6 +1587,7 @@ fn encode_cache_bytes(index: &SongsIndex) -> Vec<u8> {
             folder: folder.clone(),
             folder_mtime: *mtime,
             from_osu_db: false,
+            ranked: false,
             set_id: -1,
             artist: String::new(),
             title: String::new(),
@@ -1581,6 +1606,7 @@ fn write_cache_record(out: &mut Vec<u8>, rec: &FolderRecord) {
     out.extend_from_slice(&rec.folder_mtime.0.to_le_bytes());
     out.extend_from_slice(&rec.folder_mtime.1.to_le_bytes());
     out.push(u8::from(rec.from_osu_db));
+    out.push(u8::from(rec.ranked));
     out.extend_from_slice(&rec.set_id.to_le_bytes());
     write_cache_string(out, &rec.artist);
     write_cache_string(out, &rec.title);
@@ -1653,6 +1679,11 @@ fn decode_cache_bytes(bytes: &[u8], expected_songs_dir: &Path) -> Option<LoadedC
             1 => true,
             _ => return None,
         };
+        let ranked = match reader.read_u8().ok()? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
         let set_id = reader.read_i32().ok()?;
         let artist = reader.read_cache_string().ok()?;
         let title = reader.read_cache_string().ok()?;
@@ -1681,6 +1712,7 @@ fn decode_cache_bytes(bytes: &[u8], expected_songs_dir: &Path) -> Option<LoadedC
                 folder,
                 folder_mtime,
                 from_osu_db,
+                ranked,
                 set_id,
                 artist,
                 title,
@@ -1875,6 +1907,7 @@ mod tests {
         tags: &str,
         folder: &str,
         use_f32_stars: bool,
+        ranked_status: u8,
     ) {
         if version < 20191106 {
             out.extend_from_slice(&0i32.to_le_bytes());
@@ -1888,7 +1921,8 @@ mod tests {
         write_osu_string(out, "audio.mp3");
         write_osu_string(out, "deadbeef");
         write_osu_string(out, osu_file);
-        out.extend_from_slice(&[0u8; 15]); // ranked + counts + last_modified
+        out.push(ranked_status);
+        out.extend_from_slice(&[0u8; 14]); // counts + last_modified
         if version < 20140609 {
             out.extend_from_slice(&[5u8; 4]);
         } else {
@@ -1958,6 +1992,7 @@ mod tests {
             "edm bass tech",
             "123456 Camellia - Ghost",
             use_f32_stars,
+            0,
         );
         // Duplicate filename in same folder should be deduped.
         push_synthetic_beatmap(
@@ -1975,6 +2010,7 @@ mod tests {
             "edm bass tech",
             "123456 Camellia - Ghost",
             use_f32_stars,
+            0,
         );
         push_synthetic_beatmap(
             &mut out,
@@ -1991,6 +2027,7 @@ mod tests {
             "edm bass tech",
             "123456 Camellia - Ghost",
             use_f32_stars,
+            0,
         );
         // Path traversal filename must be rejected cleanly.
         push_synthetic_beatmap(
@@ -2008,6 +2045,7 @@ mod tests {
             "",
             "123456 Camellia - Ghost",
             use_f32_stars,
+            0,
         );
         // Entry whose folder does not exist on disk should be skipped cleanly.
         push_synthetic_beatmap(
@@ -2025,6 +2063,7 @@ mod tests {
             "gone",
             "999999 Missing - Deleted Map",
             use_f32_stars,
+            0,
         );
         out
     }
@@ -2243,7 +2282,7 @@ BeatmapSetID:42000
         assert!(first.empty_folders.contains_key("failed"));
         assert!(cache_file_path(&nested_cache, &songs_dir).is_file());
         // Unicode CJK query matches in `SongsIndex::search`.
-        assert_eq!(first.search("かめりあ ゴースト", 10).len(), 1);
+        assert_eq!(first.search("かめりあ ゴースト", 10, false).len(), 1);
 
         // 2. Warm load uses `.sidx`, detects added & deleted folders without re-reading unchanged ones.
         let added = songs_dir.join("777 New - Song");
@@ -2376,6 +2415,106 @@ BeatmapSetID:42000
     }
 
     #[test]
+    fn ranked_only_keeps_osu_db_ranked_and_approved_sets_through_sidx_and_rescans() {
+        let scratch = Scratch::new("songs-index-ranked");
+        let songs_dir = scratch.path("Songs");
+        let osu = |version: &str| format!("[Metadata]\nArtist:A\nTitle:T\nVersion:{version}\n");
+        // osu!stable ranked_status per diff: 2 graveyard/pending, 4 ranked, 5 approved, 7 loved.
+        let sets: [(&str, &[(&str, u8)]); 4] = [
+            ("1 Ranked - Set", &[("Easy", 2), ("Hard", 4)]),
+            ("2 Approved - Set", &[("Hard", 5)]),
+            ("3 Loved - Set", &[("Hard", 7)]),
+            ("4 Graveyard - Set", &[("Hard", 2)]),
+        ];
+        let mut db = Vec::new();
+        db.extend_from_slice(&20250107i32.to_le_bytes());
+        db.extend_from_slice(&4i32.to_le_bytes()); // folder_count
+        db.push(1); // account_unlocked
+        db.extend_from_slice(&0i64.to_le_bytes()); // unlock_date
+        write_osu_string(&mut db, "Yoge");
+        db.extend_from_slice(&5i32.to_le_bytes()); // beatmap_count
+        for (folder, diffs) in sets {
+            let dir = songs_dir.join(folder);
+            fs::create_dir_all(&dir).unwrap();
+            for (diff, status) in diffs {
+                let file = format!("{diff}.osu");
+                fs::write(dir.join(&file), osu(diff)).unwrap();
+                push_synthetic_beatmap(
+                    &mut db, 20250107, folder, "", "T", "", "M", diff, &file, 1, 0, "", folder,
+                    true, *status,
+                );
+            }
+        }
+        // A folder osu! has no record of: status unknown, so the filter hides it.
+        let local = songs_dir.join("5 Local - Only");
+        fs::create_dir_all(&local).unwrap();
+        fs::write(local.join("Normal.osu"), osu("Normal")).unwrap();
+        fs::write(scratch.path("osu!.db"), &db).unwrap();
+
+        let ranked_sets = ["1 Ranked - Set", "2 Approved - Set"];
+        let parsed = parse_osu_db(&db, &songs_dir).unwrap();
+        let parsed_ranked: Vec<&str> =
+            parsed.iter().filter(|e| e.ranked).map(|e| e.folder.as_str()).collect();
+        assert_eq!(parsed_ranked, ranked_sets);
+
+        let folders = |sets: Vec<SongMapsetEntry>| -> Vec<String> {
+            let mut names: Vec<String> = sets.into_iter().map(|s| s.folder).collect();
+            names.sort_unstable();
+            names
+        };
+        let cache_root = scratch.path("data");
+        let mut idx = load_or_build_songs_index(&songs_dir, &cache_root, false);
+        assert_eq!(idx.source, "osu!.db");
+        assert_eq!(idx.search("", 50, false).len(), 5);
+        assert_eq!(folders(idx.search("", 50, true)), ranked_sets);
+        assert_eq!(folders(idx.search("set", 50, true)), ranked_sets);
+        // The filter runs before the limit, so the first page is never empty.
+        assert_eq!(folders(idx.search("", 1, true)), ["1 Ranked - Set"]);
+
+        // `.sidx` round-trip keeps the flag; a version 1 cache (no flag) is rejected and rebuilt.
+        let bytes = encode_cache_bytes(&idx);
+        let decoded = decode_cache_bytes(&bytes, &songs_dir).unwrap();
+        let mut cached_ranked: Vec<&str> = decoded
+            .records
+            .iter()
+            .filter(|r| r.ranked)
+            .map(|r| r.folder.as_str())
+            .collect();
+        cached_ranked.sort_unstable();
+        assert_eq!(cached_ranked, ranked_sets);
+        let mut old = bytes.clone();
+        old[8..12].copy_from_slice(&1u32.to_le_bytes());
+        assert!(decode_cache_bytes(&old, &songs_dir).is_none());
+
+        // Folder rescans keep the status: patch_folder after adding a Hitsounds diff...
+        let ranked_dir = songs_dir.join("1 Ranked - Set");
+        fs::write(ranked_dir.join("HS.osu"), osu("Hitsounds")).unwrap();
+        assert!(idx.patch_folder(&ranked_dir));
+        assert_eq!(folders(idx.search("", 50, true)), ranked_sets);
+        idx.save_to_cache(&cache_root).unwrap();
+
+        // ...a warm `.sidx` load that rescans a changed folder...
+        std::thread::sleep(Duration::from_millis(30));
+        fs::write(songs_dir.join("2 Approved - Set").join("HS.osu"), osu("Hitsounds")).unwrap();
+        let warm = load_or_build_songs_index(&songs_dir, &cache_root, false);
+        assert_eq!(warm.source, "osu!.db");
+        assert_eq!(folders(warm.search("", 50, true)), ranked_sets);
+
+        // ...and osu!stable rewriting `osu!.db` afterwards.
+        std::thread::sleep(Duration::from_millis(30));
+        fs::write(scratch.path("osu!.db"), &db).unwrap();
+        let reparsed = load_or_build_songs_index(&songs_dir, &cache_root, false);
+        assert_eq!(reparsed.source, "osu!.db");
+        assert_eq!(reparsed.mapsets.len(), 5);
+        assert_eq!(folders(reparsed.search("", 50, true)), ranked_sets);
+
+        // Refresh re-parses osu!.db and rescans the locally patched folders.
+        let refreshed = load_or_build_songs_index(&songs_dir, &cache_root, true);
+        assert_eq!(refreshed.source, "osu!.db");
+        assert_eq!(folders(refreshed.search("", 50, true)), ranked_sets);
+    }
+
+    #[test]
     fn pre_1970_timestamps_order_monotonically() {
         let t_earlier = UNIX_EPOCH - Duration::from_millis(1200);
         let t_later = UNIX_EPOCH - Duration::from_millis(200);
@@ -2429,6 +2568,7 @@ BeatmapSetID:42000
                     "electronic rhythm benchmark",
                     &folder,
                     true,
+                    0,
                 );
             }
             folders.push((folder, (1_700_000_000i64, m as u32)));
@@ -2446,6 +2586,7 @@ BeatmapSetID:42000
                 folder: e.folder,
                 folder_mtime: (1_700_000_000, 0),
                 from_osu_db: true,
+                ranked: e.ranked,
                 set_id: e.set_id,
                 artist: e.artist,
                 title: e.title,
@@ -2487,7 +2628,7 @@ BeatmapSetID:42000
         assert_eq!(decoded.records.len(), MAPSETS);
 
         let start_search = Instant::now();
-        let found = idx.search("Artist4321 Expert", 50);
+        let found = idx.search("Artist4321 Expert", 50, false);
         let search_ms = start_search.elapsed();
         assert_eq!(found.len(), 1);
 
@@ -2545,6 +2686,7 @@ BeatmapSetID:42000
                     "bench",
                     &folder,
                     true,
+                    0,
                 );
             }
         }
@@ -2592,6 +2734,7 @@ BeatmapSetID:42000
                     path: "Songs/123456 Camellia - Ghost/expert.osu".into(),
                     mode: 0,
                 }],
+                ranked: false,
             },
             SongMapsetEntry {
                 set_id: 42000,
@@ -2605,6 +2748,7 @@ BeatmapSetID:42000
                     path: "Songs/42000 xi - Freedom Dive/fd.osu".into(),
                     mode: 0,
                 }],
+                ranked: false,
             },
         ];
 

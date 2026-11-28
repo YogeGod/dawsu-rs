@@ -5,16 +5,20 @@ import { bridge } from "../src/lib/bridge.svelte.js";
 import {
   PRACTICE_TRIED_KEY,
   SETUP_CHECKLIST_DISMISSED_KEY,
+  SONGS_RANKED_ONLY_KEY,
   dismissSetupChecklist,
   isAudioOutputReady,
   isHitsoundVersion,
   isPracticeTried,
   isSetupChecklistDismissed,
+  isSongsRankedOnly,
   markPracticeTried,
   recentItems,
   recentMapName,
   recoveryState,
+  setSongsRankedOnly,
   setupChecklistState,
+  songsCountLabel,
   songsSourceTooltip,
 } from "../src/lib/startScreen.js";
 import { sameUiView } from "../src/lib/view.js";
@@ -137,6 +141,53 @@ test("StartScreen shows Songs folder search when songsFolder is configured", () 
   assert.match(html, /id="home-songs-refresh"/);
   assert.match(html, /id="home-songs-list"/);
   assert.doesNotMatch(html, /\sstyle=/);
+});
+
+test("Songs folder Ranked only toggle persists, labels the count and asks Rust to hide unranked mapsets", async () => {
+  const store = new Map();
+  const storage = {
+    getItem: key => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, String(value)),
+  };
+  assert.equal(isSongsRankedOnly(storage), false);
+  setSongsRankedOnly(storage, true);
+  assert.equal(store.get(SONGS_RANKED_ONLY_KEY), "1");
+  assert.equal(isSongsRankedOnly(storage), true);
+  setSongsRankedOnly(storage, false);
+  assert.equal(isSongsRankedOnly(storage), false);
+  assert.equal(isSongsRankedOnly(null), false);
+
+  assert.equal(songsCountLabel(5142, 312, false), `${(5142).toLocaleString()} mapsets`);
+  assert.equal(songsCountLabel(5142, 312, true), `312 ranked of ${(5142).toLocaleString()} mapsets`);
+
+  const previousStorage = globalThis.localStorage;
+  globalThis.localStorage = storage;
+  try {
+    bridge.set({ busy: false, hasDocument: false, showHome: true, recent: [], songsFolder: "C:\\osu!\\Songs" }, null);
+    const toggle = /<label class="home-songs-ranked[^"]*"[^>]*>\s*<input id="home-songs-ranked" type="checkbox"([^>]*?)\/?>\s*Ranked only\s*<\/label>/;
+    let html = render(StartScreen).body;
+    assert.match(html, toggle);
+    assert.doesNotMatch(html.match(toggle)[1], /checked/);
+    // The header keeps the toggle between the count and Refresh.
+    assert.match(html, /id="home-songs-ranked"[\s\S]*?id="home-songs-refresh"/);
+    assert.match(html, /No mapsets found in Songs folder/);
+
+    store.set(SONGS_RANKED_ONLY_KEY, "1");
+    html = render(StartScreen).body;
+    assert.match(html.match(toggle)[1], /checked/);
+    assert.match(html, /No ranked mapsets found\. Turn off Ranked only to see every mapset\./);
+  } finally {
+    if (previousStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previousStorage;
+  }
+
+  // Rust filters before its 50-result limit, so the search request carries the toggle,
+  // and the debounced search effect reads it so flipping the toggle searches again.
+  const { readFileSync } = await import("node:fs");
+  const svelte = readFileSync(new URL("../src/parts/StartScreen.svelte", import.meta.url), "utf8");
+  assert.match(svelte, /invoke\("songs_index_search", \{ query, refresh, rankedOnly \}\)/);
+  assert.match(svelte, /\$effect\(\(\) => \{\s*const folder = songsFolder;\s*const query = songsQuery;\s*const rankedOnly = songsRankedOnly;/);
+  assert.match(svelte, /runSongsSearch\(query, false, rankedOnly\)/);
 });
 
 test("Songs folder grid uses max-content rows and never collapses 50+ cards inside max-height", async () => {
