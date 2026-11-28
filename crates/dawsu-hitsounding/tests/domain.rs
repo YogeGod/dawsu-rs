@@ -360,6 +360,27 @@ fn a_slider_node_s_volume_goes_on_a_green_line_with_a_restoring_line() {
     assert_eq!(after.bodies().iter().map(body_key).collect::<Vec<_>>(), dec(&file).bodies().iter().map(body_key).collect::<Vec<_>>(), "the body keeps its volume and times");
 }
 
+#[test]
+fn a_green_line_goes_just_after_a_mapper_s_line_in_the_5_ms_before_the_lookup() {
+    // The tail ends at about 2428.6 ms and osu! reads it at 2433.6; the mapper's line at 2430 sits
+    // between, so a green line at 2428.6 would be overridden. One at 2431 is still read by the tail.
+    let object = "100,100,1000,2,0,L|300:100,2,200,0|0|0,0:0|0:0|0:0,0:0:0:0:";
+    let file = read(format!("osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n2430,-100,4,2,1,60,0,0\r\n\r\n[HitObjects]\r\n{object}\r\n").as_bytes());
+    let mut h = dec(&file);
+    let tail = h.moments().iter().position(|m| m.place() == Place::SliderNode { object: m_object(&h), node: 2 }).unwrap();
+    h.set_volume(MomentId(tail), 80);
+    let (out, problems) = comp(&file, &h, Placement::GreenLines);
+    assert!(problems.is_empty(), "{problems:?}");
+    let after = dec(&reopen(&out));
+    for (b, a) in h.moments().iter().zip(after.moments()) {
+        assert_eq!((a.time(), a.volume()), (b.time(), b.volume()), "only the tail changes");
+    }
+    let lines: Vec<String> = String::from_utf8(out.to_bytes()).unwrap().lines().skip_while(|l| *l != "[TimingPoints]").skip(1).take_while(|l| !l.is_empty()).map(String::from).collect();
+    let times: Vec<f64> = lines.iter().map(|l| l.split(',').next().unwrap().parse().unwrap()).collect();
+    assert_eq!(times[..3], [0.0, 2430.0, 2431.0], "{lines:?}");
+    assert!((times[3] - 2434.571).abs() < 0.01, "the restoring line stays just after the lookup: {lines:?}");
+}
+
 /// A body without its object id, which changes when lines are added before it.
 fn body_key(b: &dawsu_hitsounding::SliderBody) -> String {
     format!("{:?} {:?} {} {:?} {} {:?} {:?}", b.start(), b.end(), b.volume(), b.slide(), b.whistle(), b.ticks(), b.tick())

@@ -323,9 +323,9 @@ fn a_node_written_by_one_save_keeps_those_fields_when_the_next_save_leaves_it_ou
 /// Under a timing line with custom index 2, a circle cannot ask for the skin's index 0 on its own
 /// line: it needs a green line of its own.
 const INDEXED_MAP: &[u8] = b"osu file format v14\r\n\r\n[General]\r\nSampleSet: Soft\r\n\r\n[TimingPoints]\r\n0,500,4,2,2,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n";
-/// [`INDEXED_MAP`] with a green line at 3002 ms: a circle at 3000 ms has no room for a green line of
+/// [`INDEXED_MAP`] with a green line at 3005 ms, where a circle at 3000 ms is read: it has no room for a green line of
 /// its own (ADR 0042 point 4), so Save leaves index 0 there out.
-const LEFT_OUT_INDEXED_MAP: &[u8] = b"osu file format v14\r\n\r\n[General]\r\nSampleSet: Soft\r\n\r\n[TimingPoints]\r\n0,500,4,2,2,70,1,0\r\n3002,-100,4,2,2,70,0,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n";
+const LEFT_OUT_INDEXED_MAP: &[u8] = b"osu file format v14\r\n\r\n[General]\r\nSampleSet: Soft\r\n\r\n[TimingPoints]\r\n0,500,4,2,2,70,1,0\r\n3005,-100,4,2,2,70,0,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n";
 
 fn record_json(app: &Application) -> serde_json::Value {
     serde_json::to_value(stored(app).unwritten).unwrap()

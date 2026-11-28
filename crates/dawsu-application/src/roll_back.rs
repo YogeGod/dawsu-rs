@@ -369,12 +369,12 @@ mod tests {
     /// Under a timing line with custom index 2, a circle cannot ask for the skin's index 0 on its
     /// own line: that needs a green line of its own.
     const INDEXED: &str = "osu file format v14\r\n\r\n[General]\r\nSampleSet: Soft\r\n\r\n[TimingPoints]\r\n0,500,4,2,2,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n";
-    /// [`INDEXED`] with a green line at 3002 ms: a circle at 3000 ms has no room for a green line of
+    /// [`INDEXED`] with a green line at 3005 ms, where a circle at 3000 ms is read: it has no room for a green line of
     /// its own before it (ADR 0042 point 4), so index 0 there is left out.
-    const CROWDED_INDEXED: &str = "osu file format v14\r\n\r\n[General]\r\nSampleSet: Soft\r\n\r\n[TimingPoints]\r\n0,500,4,2,2,70,1,0\r\n3002,-100,4,2,2,70,0,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n";
-    /// [`MAP`] with a green line at 2003 ms, inside the slider head's and body's lookups: a body
+    const CROWDED_INDEXED: &str = "osu file format v14\r\n\r\n[General]\r\nSampleSet: Soft\r\n\r\n[TimingPoints]\r\n0,500,4,2,2,70,1,0\r\n3005,-100,4,2,2,70,0,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n";
+    /// [`MAP`] with a green line at 2005 ms, at the slider head's and body's lookups: a body
     /// volume has no room for its green line.
-    const CROWDED_HEAD: &str = "osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n2003,-100,4,1,0,70,0,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n100,100,2000,2,0,L|200:100,1,140\r\n";
+    const CROWDED_HEAD: &str = "osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n2005,-100,4,1,0,70,0,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n100,100,2000,2,0,L|200:100,1,140\r\n";
 
     fn read(text: &str) -> OsuFile {
         OsuFile::read(text.as_bytes().to_vec()).file
