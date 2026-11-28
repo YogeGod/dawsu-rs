@@ -11,7 +11,7 @@
 use crate::compile::{compile, mix_problem, Compiled, Placement, SaveProblem};
 use crate::decompile::{decompile, Decompiled};
 use crate::index_packing::AdditionOnlyNormal;
-use crate::lazer::control_points::{offset_for, ControlPoints};
+use crate::lazer::control_points::{offset_for, ControlPoints, CONTROL_POINT_LENIENCY};
 use crate::model::{Hitsounds, LaneSource, Moment, MomentId, ObjectId, Place};
 use crate::rules::{played_volume, MINIMUM_PLAYED_VOLUME};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound};
@@ -630,8 +630,10 @@ fn plan_target(ctx: &CopyContext<'_>, target: &OsuFile, is_silent: &mut dyn FnMu
             return None;
         }
         let time = target_times[i];
-        let target_state = state_at(&target_cp, time + target_offset);
-        let source_state = state_at(&source_cp, time + source_offset);
+        // osu! reads a hit's sample state 5 ms after it (rules.rs), so both states are read there:
+        // a hit just before a green line plays that line.
+        let target_state = state_at(&target_cp, time + target_offset + CONTROL_POINT_LENIENCY);
+        let source_state = state_at(&source_cp, time + source_offset + CONTROL_POINT_LENIENCY);
         let current: Vec<SampleIdentity> = m.hits().cloned().collect();
         let preserve_volume = options.copy_volumes
             && options.always_preserve_5_volume && m.volume() == MINIMUM_PLAYED_VOLUME;

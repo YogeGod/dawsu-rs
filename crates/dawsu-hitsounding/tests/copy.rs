@@ -184,6 +184,19 @@ fn overwrite_everything_clears_unmatched_moments_and_only_defined_keeps_them() {
 }
 
 #[test]
+fn an_unmatched_moment_just_before_a_green_line_takes_the_state_osu_reads_there() {
+    // osu! reads a hit's sample state 5 ms after it, so the circle at 1000 plays the line at 1002
+    // (index 2), in both maps. Clearing it to the source's state there needs no new green line,
+    // which the line at 1002 would leave no room for.
+    let timing = "0,500,4,2,1,60,1,0\r\n1002,-100,4,2,2,60,0,0";
+    let source = map_with("osu file format v14", timing, "256,192,2000,1,0,0:0:0:0:");
+    let target = map_with("osu file format v14", timing, "100,100,1000,1,8,0:0:0:0:\r\n100,100,2000,1,0,0:0:0:0:");
+    let p = plan(&source, &target, &CopyOptions::default());
+    assert_eq!(p.problems, vec![], "no green line is needed");
+    assert_eq!(moments(&p.file)[0].1, vec![std(SampleSet::Soft, Hitsound::Normal, 2)], "the hitnormal osu! plays there");
+}
+
+#[test]
 fn without_copying_sample_sets_the_target_s_set_and_index_are_kept() {
     let source = map_with("osu file format v14", "0,500,4,3,2,60,1,0", "256,192,1000,1,8,0:0:0:0:");
     let target = map("100,100,1000,1,0,0:0:0:0:");
