@@ -489,7 +489,7 @@ impl SongsIndexCache {
             total_diffs: index.total_diffs,
             ranked_mapsets: index.mapsets.iter().filter(|m| m.entry.ranked).count(),
             source: index.source,
-            matches: index.search(query, limit, ranked_only),
+            matches: index.search_on_disk(query, limit, ranked_only),
         }
     }
 

@@ -223,6 +223,20 @@ impl SongsIndex {
         matches
     }
 
+    /// [`search`](Self::search) without the difficulties whose `.osu` file is gone: osu!stable can
+    /// write a deleted difficulty back into osu!.db. A page holds `limit` sets, so this is a
+    /// handful of file checks; a set left with no difficulty is left out.
+    pub fn search_on_disk(&self, query: &str, limit: usize, ranked_only: bool) -> Vec<SongMapsetEntry> {
+        self.search(query, limit, ranked_only)
+            .into_iter()
+            .filter_map(|mut entry| {
+                let had = !entry.diffs.is_empty();
+                entry.diffs.retain(|d| Path::new(&d.path).is_file());
+                (!had || !entry.diffs.is_empty()).then_some(entry)
+            })
+            .collect()
+    }
+
     /// Cheap filesystem staleness check (at most 2 `stat` calls).
     pub fn is_fresh(&self) -> bool {
         if folder_mtime(&self.songs_dir) != self.fingerprint.songs_dir_mtime {
@@ -2512,6 +2526,40 @@ BeatmapSetID:42000
         let refreshed = load_or_build_songs_index(&songs_dir, &cache_root, true);
         assert_eq!(refreshed.source, "osu!.db");
         assert_eq!(folders(refreshed.search("", 50, true)), ranked_sets);
+    }
+
+    #[test]
+    fn search_leaves_out_a_difficulty_osu_db_lists_whose_file_is_gone() {
+        // osu!stable keeps a deleted difficulty in memory and writes it back into osu!.db, so the
+        // database can name an .osu file that is no longer in the folder.
+        let scratch = Scratch::new("songs-index-ghost-diff");
+        let songs_dir = scratch.path("Songs");
+        let folder = "1 A - T";
+        let dir = songs_dir.join(folder);
+        fs::create_dir_all(&dir).unwrap();
+        let mut db = Vec::new();
+        db.extend_from_slice(&20250107i32.to_le_bytes());
+        db.extend_from_slice(&1i32.to_le_bytes()); // folder_count
+        db.push(1); // account_unlocked
+        db.extend_from_slice(&0i64.to_le_bytes()); // unlock_date
+        write_osu_string(&mut db, "Yoge");
+        db.extend_from_slice(&2i32.to_le_bytes()); // beatmap_count
+        for diff in ["Hard", "Hitsounds"] {
+            let file = format!("{diff}.osu");
+            fs::write(dir.join(&file), format!("[Metadata]\nArtist:A\nTitle:T\nVersion:{diff}\n")).unwrap();
+            push_synthetic_beatmap(&mut db, 20250107, folder, "", "T", "", "M", diff, &file, 1, 0, "", folder, true, 4);
+        }
+        fs::remove_file(dir.join("Hitsounds.osu")).unwrap();
+        // The database is written after the delete, so the folder looks unchanged since.
+        std::thread::sleep(Duration::from_millis(30));
+        fs::write(scratch.path("osu!.db"), &db).unwrap();
+        let idx = load_or_build_songs_index(&songs_dir, &scratch.path("data"), false);
+        let found = idx.search_on_disk("", 50, false);
+        let versions: Vec<&str> = found[0].diffs.iter().map(|d| d.version.as_str()).collect();
+        assert_eq!(versions, ["Hard"]);
+        // A set whose every difficulty is gone is not offered at all.
+        fs::remove_file(dir.join("Hard.osu")).unwrap();
+        assert!(idx.search_on_disk("", 50, false).is_empty());
     }
 
     #[test]
