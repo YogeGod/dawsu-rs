@@ -1286,6 +1286,25 @@ fn add_lane_registers_a_new_sample_before_the_watcher_runs() {
 }
 
 #[test]
+fn a_hitsounds_diff_with_no_project_opens_in_hs_mode_with_grid_snap() {
+    // A fresh install (or another PC) has no project for the mapper's [Hitsounds] diff: it is
+    // still a Hitsounds diff, not a gameplay diff whose objects bound where hits can go.
+    for (version, hs) in [("Hitsounds", true), ("hitsounds 2", true), ("Hitsounds Extra", false), ("HitsoundsX", false), ("Insane", false)] {
+        let fixture = Scratch::new("hs-diff-no-project");
+        let path = fixture.path("map.osu");
+        let map = format!("osu file format v14\n[Metadata]\nVersion:{version}\n[TimingPoints]\n0,500,4,1,0,80,1,0\n[HitObjects]\n256,192,1000,1,8,0:0:0:0:\n");
+        std::fs::write(&path, map).unwrap();
+        let mut app = Application::headless();
+        app.project_root = Some(fixture.path("projects"));
+        open(&mut app, path);
+        let doc = app.document().unwrap();
+        assert_eq!(doc.hs_mode, hs, "{version}");
+        let snap = if hs { dawsu_editor::tempo::SnapMode::Grid } else { dawsu_editor::tempo::SnapMode::Objects };
+        assert_eq!(doc.composer.snap_mode, snap, "{version}");
+    }
+}
+
+#[test]
 fn fresh_gameplay_diff_opens_with_objects_snap_and_used_lanes_only_and_persists_overrides() {
     let fixture = Scratch::new("task1-path3-defaults");
     let path = fixture.path("map.osu");

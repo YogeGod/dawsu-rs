@@ -2863,7 +2863,14 @@ pub(crate) fn load(
         });
     }
     document.lane_layout = project.as_ref().and_then(|p| p.settings.lane_layout.clone());
-    document.hs_mode = project.as_ref().and_then(|p| p.settings.hs_mode).unwrap_or(false);
+    // With no saved choice, a diff named as Generate names it ("Hitsounds", "Hitsounds 2") is a
+    // Hitsounds diff, so a fresh install opens it as one.
+    document.hs_mode = project.as_ref().and_then(|p| p.settings.hs_mode).unwrap_or_else(|| {
+        let version = document.version();
+        let name = dawsu_hitsounding::generate::HITSOUNDS_VERSION;
+        let rest = version.get(..name.len()).filter(|start| start.eq_ignore_ascii_case(name)).map(|_| &version[name.len()..]);
+        rest.is_some_and(|rest| rest.is_empty() || rest.strip_prefix(' ').is_some_and(|n| n.parse::<u32>().is_ok()))
+    });
     document.starter_mode = project.as_ref().and_then(|p| p.settings.starter_mode);
     if let Some(mode) = project.as_ref().and_then(|p| p.settings.snap_mode) {
         document.composer.snap_mode = mode.into();
