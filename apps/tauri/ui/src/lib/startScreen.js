@@ -177,8 +177,166 @@ export function setupChecklistState(view, dismissed = false, { practiceTried = f
 }
 
 // A Songs card lists at most a few difficulties; the mapset panel (intake) lists them all.
+// Only the difficulties that pass the filters (`matched`) go on the card.
 export const CARD_DIFF_LIMIT = 6;
 export function cardDiffs(diffs, limit = CARD_DIFF_LIMIT) {
-  const all = Array.isArray(diffs) ? diffs : [];
+  const all = (Array.isArray(diffs) ? diffs : []).filter(d => d?.matched !== false);
   return { shown: all.slice(0, limit), hidden: Math.max(0, all.length - limit) };
+}
+
+// A split card (sorted or grouped by difficulty) shares its folder with the set's other cards.
+export function songCardKey(set) {
+  const first = (set?.diffs ?? []).find(d => d?.matched !== false);
+  return `${set?.folder ?? ""}|${first?.path ?? ""}`;
+}
+
+export function starsText(stars) {
+  const n = Number(stars);
+  return n > 0 ? `${n.toFixed(2)}★` : "";
+}
+
+// osu!lazer song select's Sort and Group menus, less what osu!stable data cannot back
+// (ranked and submitted dates, favourites, mania key variants).
+export const SORT_OPTIONS = [
+  { value: "artist", label: "Artist" },
+  { value: "author", label: "Mapper" },
+  { value: "bpm", label: "BPM" },
+  { value: "dateAdded", label: "Date added" },
+  { value: "difficulty", label: "Difficulty" },
+  { value: "lastPlayed", label: "Last played" },
+  { value: "length", label: "Length" },
+  { value: "source", label: "Source" },
+  { value: "title", label: "Title" },
+];
+export const GROUP_OPTIONS = [
+  { value: "none", label: "No groups" },
+  { value: "artist", label: "Artist" },
+  { value: "author", label: "Mapper" },
+  { value: "bpm", label: "BPM" },
+  { value: "collections", label: "Collections" },
+  { value: "dateAdded", label: "Date added" },
+  { value: "difficulty", label: "Difficulty" },
+  { value: "lastPlayed", label: "Last played" },
+  { value: "length", label: "Length" },
+  { value: "myMaps", label: "My maps" },
+  { value: "rankAchieved", label: "Rank achieved" },
+  { value: "rankedStatus", label: "Ranked status" },
+  { value: "source", label: "Source" },
+  { value: "title", label: "Title" },
+];
+export const MODE_OPTIONS = [
+  { value: "", label: "All modes" },
+  { value: "0", label: "osu!" },
+  { value: "1", label: "osu!taiko" },
+  { value: "2", label: "osu!catch" },
+  { value: "3", label: "osu!mania" },
+];
+
+// The star slider runs 0 to 10; the top stop (10.1, as in osu!lazer) means "no limit".
+export const STARS_MAX = 10.1;
+export const STARS_MIN_GAP = 0.1;
+export const DEFAULT_SONGS_FILTERS = Object.freeze({
+  sort: "artist",
+  group: "none",
+  mode: "",
+  converts: true,
+  collection: "",
+  starsMin: 0,
+  starsMax: STARS_MAX,
+});
+export const SONGS_FILTERS_KEY = "dawsu.songsFilters";
+
+const known = (list, value, fallback) => (list.some(o => o.value === value) ? value : fallback);
+const starValue = (value, fallback) => {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.round(Math.min(STARS_MAX, Math.max(0, n)) * 10) / 10 : fallback;
+};
+
+// Saved choices from older or newer builds, or a hand-edited value, fall back to the defaults.
+export function normalizeSongsFilters(raw) {
+  const f = raw && typeof raw === "object" ? raw : {};
+  const d = DEFAULT_SONGS_FILTERS;
+  let starsMin = starValue(f.starsMin, d.starsMin);
+  let starsMax = starValue(f.starsMax, d.starsMax);
+  if (starsMax - starsMin < STARS_MIN_GAP) [starsMin, starsMax] = [d.starsMin, d.starsMax];
+  return {
+    sort: known(SORT_OPTIONS, f.sort, d.sort),
+    group: known(GROUP_OPTIONS, f.group, d.group),
+    mode: known(MODE_OPTIONS, String(f.mode ?? ""), d.mode),
+    converts: typeof f.converts === "boolean" ? f.converts : d.converts,
+    collection: typeof f.collection === "string" ? f.collection : d.collection,
+    starsMin,
+    starsMax,
+  };
+}
+
+export function loadSongsFilters(storage) {
+  try {
+    return normalizeSongsFilters(JSON.parse(storage?.getItem?.(SONGS_FILTERS_KEY) ?? "null"));
+  } catch {
+    return { ...DEFAULT_SONGS_FILTERS };
+  }
+}
+
+export function saveSongsFilters(storage, filters) {
+  try {
+    storage?.setItem?.(SONGS_FILTERS_KEY, JSON.stringify(normalizeSongsFilters(filters)));
+  } catch {
+    // Ignore storage errors in restricted environments.
+  }
+}
+
+// Moving one star handle never pushes past the other: the gap stays at least 0.1.
+export function setStarsBound(filters, which, value) {
+  const v = starValue(value, which === "min" ? 0 : STARS_MAX);
+  if (which === "min") {
+    return { ...filters, starsMin: Math.min(v, Math.round((filters.starsMax - STARS_MIN_GAP) * 10) / 10) };
+  }
+  return { ...filters, starsMax: Math.max(v, Math.round((filters.starsMin + STARS_MIN_GAP) * 10) / 10) };
+}
+
+export function starsRangeLabel(filters) {
+  const max = filters.starsMax >= STARS_MAX ? "no limit" : filters.starsMax.toFixed(1);
+  return `${filters.starsMin.toFixed(1)} to ${max}`;
+}
+
+// The `filters` argument of songs_index_search. A slider at its end sends no bound.
+export function songsFilterRequest(filters, openGroup = "") {
+  const f = normalizeSongsFilters(filters);
+  return {
+    sort: f.sort,
+    group: f.group,
+    openGroup: f.group !== "none" && openGroup ? openGroup : null,
+    mode: f.mode === "" ? null : Number(f.mode),
+    converts: f.converts,
+    collection: f.collection || null,
+    starsMin: f.starsMin > 0 ? f.starsMin : null,
+    starsMax: f.starsMax < STARS_MAX ? f.starsMax : null,
+  };
+}
+
+// Plain names of the filters that can hide mapsets, for the empty list message.
+export function activeSongsFilters(filters) {
+  const f = normalizeSongsFilters(filters);
+  const names = [];
+  if (f.mode !== "") names.push(MODE_OPTIONS.find(o => o.value === f.mode).label);
+  if (f.starsMin > 0 || f.starsMax < STARS_MAX) names.push(`stars ${starsRangeLabel(f)}`);
+  if (f.collection) names.push(`collection "${f.collection}"`);
+  if (f.group === "myMaps") names.push("My maps");
+  return names;
+}
+
+const SKIPPED_WHY = {
+  ranked: "ranked dates",
+  created: "submitted dates",
+  submitted: "submitted dates",
+  divisor: "the beat divisor",
+};
+
+// Search keywords osu!stable cannot back, as one sentence for under the search box.
+export function skippedKeywordsNote(skipped) {
+  const keys = [...new Set(Array.isArray(skipped) ? skipped : [])].filter(k => SKIPPED_WHY[k]);
+  if (!keys.length) return "";
+  const what = [...new Set(keys.map(k => SKIPPED_WHY[k]))].join(" or ");
+  return `Skipped ${keys.map(k => `${k}=`).join(", ")}: osu!stable does not store ${what}.`;
 }

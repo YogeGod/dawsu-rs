@@ -3308,7 +3308,10 @@ BeatmapSetID:42000
     }
 
     /// A v2 `.sidx` (before osu!.db stats), as the previous build wrote it.
-    fn v2_cache(songs_dir: &Path, db_fp: &OsuDbFingerprint, recs: &[(&str, (i64, u32), bool, &[(&str, &str)])]) -> Vec<u8> {
+    /// (folder, folder mtime, from osu!.db, [(version, file)])
+    type V2Record<'a> = (&'a str, (i64, u32), bool, &'a [(&'a str, &'a str)]);
+
+    fn v2_cache(songs_dir: &Path, db_fp: &OsuDbFingerprint, recs: &[V2Record]) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(CACHE_MAGIC);
         out.extend_from_slice(&2u32.to_le_bytes());

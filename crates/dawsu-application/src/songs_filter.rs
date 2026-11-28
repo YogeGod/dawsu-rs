@@ -941,7 +941,7 @@ fn apply_search_text(c: &mut Criteria, value: &str) {
 
 /// Native star rating of a difficulty (lazer filters and sorts converts by it too).
 pub fn native_stars(mode: u8, stats: &DiffStats) -> f64 {
-    f64::from(stats.stars[usize::from(mode.min(3))])
+    stats.stars[usize::from(mode.min(3))]
 }
 
 fn floor2(v: f64) -> f64 {

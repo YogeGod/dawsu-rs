@@ -6,7 +6,22 @@ import {
   PRACTICE_TRIED_KEY,
   SETUP_CHECKLIST_DISMISSED_KEY,
   SONGS_RANKED_ONLY_KEY,
+  SONGS_FILTERS_KEY,
+  DEFAULT_SONGS_FILTERS,
+  GROUP_OPTIONS,
+  SORT_OPTIONS,
+  STARS_MAX,
+  activeSongsFilters,
   cardDiffs,
+  loadSongsFilters,
+  normalizeSongsFilters,
+  saveSongsFilters,
+  setStarsBound,
+  skippedKeywordsNote,
+  songCardKey,
+  songsFilterRequest,
+  starsRangeLabel,
+  starsText,
   dismissSetupChecklist,
   isAudioOutputReady,
   isHitsoundVersion,
@@ -186,9 +201,9 @@ test("Songs folder Ranked only toggle persists, labels the count and asks Rust t
   // and the debounced search effect reads it so flipping the toggle searches again.
   const { readFileSync } = await import("node:fs");
   const svelte = readFileSync(new URL("../src/parts/StartScreen.svelte", import.meta.url), "utf8");
-  assert.match(svelte, /invoke\("songs_index_search", \{ query, refresh, rankedOnly \}\)/);
-  assert.match(svelte, /\$effect\(\(\) => \{\s*const folder = songsFolder;\s*const query = songsQuery;\s*const rankedOnly = songsRankedOnly;/);
-  assert.match(svelte, /runSongsSearch\(query, false, rankedOnly\)/);
+  assert.match(svelte, /invoke\("songs_index_search", \{ query, refresh, rankedOnly, filters \}\)/);
+  assert.match(svelte, /\$effect\(\(\) => \{\s*const folder = songsFolder;\s*const query = songsQuery;\s*const rankedOnly = songsRankedOnly;\s*const filters = songsFilterRequest\(songsFilters, songsOpenGroup\);/);
+  assert.match(svelte, /runSongsSearch\(query, false, rankedOnly, filters\)/);
 });
 
 test("Songs folder grid uses max-content rows and never collapses 50+ cards inside max-height", async () => {
@@ -431,4 +446,100 @@ test("a Songs card shows at most 6 difficulty chips and a '+N more' chip, not a 
   const part = readFileSync(new URL("../src/parts/StartScreen.svelte", import.meta.url), "utf8");
   assert.match(part, /\{#each cardDiffs\(set\.diffs\)\.shown as diff \(diff\.path\)\}/);
   assert.match(part, /\+\{cardDiffs\(set\.diffs\)\.hidden\} more/);
+});
+
+test("Songs filters: lazer's Sort/Group menus minus what osu!stable cannot back, saved choices checked on load", () => {
+  assert.deepEqual(SORT_OPTIONS.map(o => o.label), [
+    "Artist", "Mapper", "BPM", "Date added", "Difficulty", "Last played", "Length", "Source", "Title",
+  ]);
+  const groups = GROUP_OPTIONS.map(o => o.label);
+  assert.equal(groups[0], "No groups");
+  for (const missing of ["Date ranked", "Date submitted", "Favourites"]) assert.ok(!groups.includes(missing), missing);
+  for (const kept of ["Collections", "My maps", "Rank achieved", "Ranked status"]) assert.ok(groups.includes(kept), kept);
+
+  const store = new Map();
+  const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
+  assert.deepEqual(loadSongsFilters(storage), DEFAULT_SONGS_FILTERS);
+  saveSongsFilters(storage, { ...DEFAULT_SONGS_FILTERS, sort: "bpm", group: "collections", mode: "1", converts: false, collection: "good", starsMin: 3.25 });
+  assert.deepEqual(loadSongsFilters(storage), { ...DEFAULT_SONGS_FILTERS, sort: "bpm", group: "collections", mode: "1", converts: false, collection: "good", starsMin: 3.3 });
+  // Broken or unknown saved values fall back instead of leaving an empty list.
+  store.set(SONGS_FILTERS_KEY, "{not json");
+  assert.deepEqual(loadSongsFilters(storage), DEFAULT_SONGS_FILTERS);
+  store.set(SONGS_FILTERS_KEY, JSON.stringify({ sort: "dateRanked", group: "favourites", mode: 7, starsMin: 9, starsMax: 2 }));
+  assert.deepEqual(loadSongsFilters(storage), DEFAULT_SONGS_FILTERS);
+  assert.deepEqual(normalizeSongsFilters(null), DEFAULT_SONGS_FILTERS);
+  assert.deepEqual(loadSongsFilters({ getItem() { throw new Error("denied"); } }), DEFAULT_SONGS_FILTERS);
+});
+
+test("Songs filters: the request leaves a slider at its end unbounded and only sends an open group while grouping", () => {
+  assert.deepEqual(songsFilterRequest(DEFAULT_SONGS_FILTERS, "A"), {
+    sort: "artist", group: "none", openGroup: null, mode: null, converts: true, collection: null, starsMin: null, starsMax: null,
+  });
+  const f = { ...DEFAULT_SONGS_FILTERS, group: "artist", mode: "3", collection: "tech", starsMin: 2.5, starsMax: 6 };
+  assert.deepEqual(songsFilterRequest(f, "C"), {
+    sort: "artist", group: "artist", openGroup: "C", mode: 3, converts: true, collection: "tech", starsMin: 2.5, starsMax: 6,
+  });
+  // The handles keep 0.1 apart, as in osu!lazer.
+  assert.equal(setStarsBound({ ...DEFAULT_SONGS_FILTERS, starsMax: 4 }, "min", 7).starsMin, 3.9);
+  assert.equal(setStarsBound({ ...DEFAULT_SONGS_FILTERS, starsMin: 5 }, "max", 1).starsMax, 5.1);
+  assert.equal(starsRangeLabel(DEFAULT_SONGS_FILTERS), "0.0 to no limit");
+  assert.equal(starsRangeLabel({ starsMin: 2, starsMax: 6.5 }), "2.0 to 6.5");
+  assert.equal(STARS_MAX, 10.1);
+  assert.deepEqual(activeSongsFilters(DEFAULT_SONGS_FILTERS), []);
+  assert.deepEqual(activeSongsFilters({ ...DEFAULT_SONGS_FILTERS, mode: "1", starsMin: 4, collection: "tech" }),
+    ["osu!taiko", "stars 4.0 to no limit", 'collection "tech"']);
+  assert.equal(skippedKeywordsNote([]), "");
+  assert.equal(skippedKeywordsNote(["ranked", "divisor"]), "Skipped ranked=, divisor=: osu!stable does not store ranked dates or the beat divisor.");
+  assert.equal(starsText(5.256), "5.26★");
+  assert.equal(starsText(0), "");
+});
+
+test("a Songs card shows only the difficulties that pass the filters, keyed per card", () => {
+  const set = {
+    folder: "1 A - T",
+    diffs: [
+      { version: "Expert", path: "x/e.osu", matched: true },
+      { version: "Easy", path: "x/a.osu", matched: false },
+    ],
+  };
+  assert.deepEqual(cardDiffs(set.diffs).shown.map(d => d.version), ["Expert"]);
+  assert.equal(songCardKey(set), "1 A - T|x/e.osu");
+  // An older backend sends no `matched`: every difficulty shows.
+  assert.equal(cardDiffs([{ version: "Old", path: "o.osu" }]).shown.length, 1);
+});
+
+test("StartScreen renders the labelled Songs filter row and a Clear filters way out of an empty list", async () => {
+  const store = new Map();
+  const previousStorage = globalThis.localStorage;
+  globalThis.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
+  try {
+    bridge.set({ busy: false, hasDocument: false, showHome: true, recent: [], songsFolder: "C:\\osu!\\Songs" }, null);
+    let html = render(StartScreen).body;
+    for (const id of ["home-songs-mode", "home-songs-converts", "home-songs-stars-min", "home-songs-stars-max", "home-songs-sort", "home-songs-group", "home-songs-collection"]) {
+      assert.match(html, new RegExp(`id="${id}"`), id);
+    }
+    for (const label of ["Mode", "Show converted maps", "Stars", "Sort by", "Group by", "Collection"]) {
+      assert.match(html, new RegExp(`>\\s*${label}\\b`), label);
+    }
+    assert.match(html, /id="home-songs-converts"[^>]*disabled/, "converts waits for a mode");
+    assert.match(html, /title="Pick a mode first"/);
+    assert.match(html, /0\.0 to no limit/);
+    assert.match(html, /All mapsets/);
+    assert.doesNotMatch(html, /id="home-songs-clear"/);
+
+    store.set(SONGS_FILTERS_KEY, JSON.stringify({ mode: "1", starsMin: 4 }));
+    html = render(StartScreen).body;
+    assert.match(html, /No mapsets match these filters: osu!taiko, stars 4\.0 to no limit\./);
+    assert.match(html, /id="home-songs-clear"[^>]*>Clear filters</);
+    assert.doesNotMatch(html, /id="home-songs-converts"[^>]*disabled/);
+  } finally {
+    if (previousStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previousStorage;
+  }
+  const { readFileSync } = await import("node:fs");
+  const svelte = readFileSync(new URL("../src/parts/StartScreen.svelte", import.meta.url), "utf8");
+  // Group headers open one group at a time; cards are keyed per card, not per folder.
+  assert.match(svelte, /aria-expanded=\{group\.title === songsOpenGroup\}/);
+  assert.match(svelte, /\{#each songsMatches as set \(songCardKey\(set\)\)\}/);
+  assert.match(svelte, /query \? 120 : 50/);
 });

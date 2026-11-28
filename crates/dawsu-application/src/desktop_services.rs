@@ -402,6 +402,8 @@ struct CacheState {
     in_flight: Option<(u64, PathBuf)>,
 }
 
+type StampedCollections = (OsuDbFingerprint, Arc<Vec<Collection>>);
+
 /// Thread-safe, generation-guarded single-flight cache for the Start Screen Songs index.
 #[derive(Clone)]
 pub struct SongsIndexCache {
@@ -409,7 +411,7 @@ pub struct SongsIndexCache {
     inner: Arc<(Mutex<CacheState>, Condvar)>,
     write_lock: Arc<Mutex<()>>,
     /// `collection.db`, re-read only when its size or mtime changes.
-    collections: Arc<Mutex<Option<(OsuDbFingerprint, Arc<Vec<Collection>>)>>>,
+    collections: Arc<Mutex<Option<StampedCollections>>>,
 }
 
 struct BuildGuard<'a> {

@@ -20,6 +20,20 @@
     songsCountLabel,
     songsSourceTooltip,
     cardDiffs,
+    DEFAULT_SONGS_FILTERS,
+    GROUP_OPTIONS,
+    MODE_OPTIONS,
+    SORT_OPTIONS,
+    STARS_MAX,
+    activeSongsFilters,
+    loadSongsFilters,
+    saveSongsFilters,
+    setStarsBound,
+    skippedKeywordsNote,
+    songCardKey,
+    songsFilterRequest,
+    starsRangeLabel,
+    starsText,
   } from "../lib/startScreen.js";
 
   const MODE_LABELS = { 1: "taiko", 2: "catch", 3: "mania" };
@@ -51,7 +65,14 @@
   let songsSource = $state("");
   let songsLoading = $state(false);
   let songsError = $state("");
-  let selectedMapsetFolder = $state("");
+  // Sort, group, mode, converts, collection and stars persist; the open group does not.
+  let songsFilters = $state(loadSongsFilters(storage()));
+  let songsOpenGroup = $state("");
+  let songsGroups = $state.raw([]);
+  let songsCollections = $state.raw([]);
+  let songsSkipped = $state.raw([]);
+  const songsFilterNames = $derived(activeSongsFilters(songsFilters));
+  let selectedCardKey = $state("");
   let bgUrls = $state({});
   let searchSeq = 0;
   let debounceTimer = null;
@@ -70,8 +91,8 @@
 
   const selectedMapset = $derived.by(() => {
     if (!songsMatches.length) return null;
-    const found = selectedMapsetFolder
-      ? songsMatches.find(s => s.folder === selectedMapsetFolder)
+    const found = selectedCardKey
+      ? songsMatches.find(s => songCardKey(s) === selectedCardKey)
       : null;
     const set = found ?? songsMatches[0];
     if (!set) return null;
@@ -91,7 +112,7 @@
   });
 
   function openIntakeForSet(set) {
-    selectedMapsetFolder = set.folder;
+    selectedCardKey = songCardKey(set);
     const payload = {
       ...set,
       difficulties: set.diffs ?? [],
@@ -102,7 +123,12 @@
     }
   }
 
-  async function runSongsSearch(query, refresh = false, rankedOnly = songsRankedOnly) {
+  async function runSongsSearch(
+    query,
+    refresh = false,
+    rankedOnly = songsRankedOnly,
+    filters = songsFilterRequest(songsFilters, songsOpenGroup),
+  ) {
     if (typeof window === "undefined" || !window.__TAURI__?.core?.invoke) return;
     if (!songsFolder) {
       songsMatches = [];
@@ -115,12 +141,16 @@
     songsLoading = true;
     songsError = "";
     try {
-      const res = await invoke("songs_index_search", { query, refresh, rankedOnly });
+      const res = await invoke("songs_index_search", { query, refresh, rankedOnly, filters });
       if (seq !== searchSeq) return;
       songsMatches = res?.matches ?? [];
       songsTotal = res?.totalMapsets ?? 0;
       songsRanked = res?.rankedMapsets ?? 0;
       songsSource = res?.source ?? "";
+      songsGroups = res?.groups ?? [];
+      songsOpenGroup = res?.openGroup ?? "";
+      songsCollections = res?.collections ?? [];
+      songsSkipped = res?.skipped ?? [];
     } catch (err) {
       if (seq !== searchSeq) return;
       songsError = String(err || "Could not read Songs folder.");
@@ -135,10 +165,25 @@
     setSongsRankedOnly(storage(), songsRankedOnly);
   }
 
+  function setSongsFilters(next) {
+    if (next.group !== songsFilters.group) songsOpenGroup = "";
+    songsFilters = next;
+    saveSongsFilters(storage(), next);
+  }
+
+  function setSongsFilter(field, value) {
+    setSongsFilters({ ...songsFilters, [field]: value });
+  }
+
+  function clearSongsFilters() {
+    setSongsFilters({ ...DEFAULT_SONGS_FILTERS, sort: songsFilters.sort, group: songsFilters.group });
+  }
+
   $effect(() => {
     const folder = songsFolder;
     const query = songsQuery;
     const rankedOnly = songsRankedOnly;
+    const filters = songsFilterRequest(songsFilters, songsOpenGroup);
     if (!folder) {
       songsMatches = [];
       songsTotal = 0;
@@ -147,9 +192,10 @@
       return;
     }
     clearTimeout(debounceTimer);
+    // A star-slider drag fires many changes; wait for it to settle (osu!lazer waits 50 ms).
     debounceTimer = setTimeout(() => {
-      runSongsSearch(query, false, rankedOnly);
-    }, query ? 120 : 0);
+      runSongsSearch(query, false, rankedOnly, filters);
+    }, query ? 120 : 50);
     return () => clearTimeout(debounceTimer);
   });
 
@@ -304,28 +350,97 @@
       id="home-songs-search"
       class="home-songs-search"
       type="search"
-      placeholder="Search artist, title, mapper, diff, tags, or BeatmapSetID…"
+      placeholder="Search, or filter like osu!: stars>5 bpm>180 length<3:00 mapper=name"
       aria-label="Search Songs folder"
       disabled={busy}
       bind:value={songsQuery}
     />
+    <div id="home-songs-filters" class="home-songs-filters" role="group" aria-label="Songs filters">
+      <label class="home-songs-field">
+        Mode
+        <select id="home-songs-mode" disabled={busy} value={songsFilters.mode}
+          onchange={e => setSongsFilter("mode", e.currentTarget.value)}>
+          {#each MODE_OPTIONS as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+        </select>
+      </label>
+      <label class="home-songs-check" title={songsFilters.mode === "" ? "Pick a mode first" : "Also list osu! maps converted to this mode"}>
+        <input id="home-songs-converts" type="checkbox" checked={songsFilters.converts}
+          disabled={busy || songsFilters.mode === ""}
+          onchange={e => setSongsFilter("converts", e.currentTarget.checked)}>
+        Show converted maps
+      </label>
+      <div class="home-songs-stars" role="group" aria-label="Star rating">
+        <span>Stars</span>
+        <input id="home-songs-stars-min" type="range" min="0" max="10" step="0.1"
+          aria-label="Lowest star rating" disabled={busy} value={songsFilters.starsMin}
+          oninput={e => setSongsFilters(setStarsBound(songsFilters, "min", e.currentTarget.value))}>
+        <input id="home-songs-stars-max" type="range" min="0" max={STARS_MAX} step="0.1"
+          aria-label="Highest star rating" disabled={busy} value={songsFilters.starsMax}
+          oninput={e => setSongsFilters(setStarsBound(songsFilters, "max", e.currentTarget.value))}>
+        <output for="home-songs-stars-min home-songs-stars-max">{starsRangeLabel(songsFilters)}</output>
+      </div>
+      <label class="home-songs-field">
+        Sort by
+        <select id="home-songs-sort" disabled={busy} value={songsFilters.sort}
+          onchange={e => setSongsFilter("sort", e.currentTarget.value)}>
+          {#each SORT_OPTIONS as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+        </select>
+      </label>
+      <label class="home-songs-field">
+        Group by
+        <select id="home-songs-group" disabled={busy} value={songsFilters.group}
+          onchange={e => setSongsFilter("group", e.currentTarget.value)}>
+          {#each GROUP_OPTIONS as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+        </select>
+      </label>
+      <label class="home-songs-field">
+        Collection
+        <select id="home-songs-collection" disabled={busy} value={songsFilters.collection}
+          onchange={e => setSongsFilter("collection", e.currentTarget.value)}>
+          <option value="">All mapsets</option>
+          {#if songsFilters.collection && !songsCollections.some(c => c.name === songsFilters.collection)}
+            <option value={songsFilters.collection}>{songsFilters.collection} (not found)</option>
+          {/if}
+          {#each songsCollections as c (c.name)}<option value={c.name}>{c.name} ({c.count})</option>{/each}
+        </select>
+      </label>
+    </div>
+    {#if skippedKeywordsNote(songsSkipped)}
+      <p id="home-songs-skipped" class="home-songs-note">{skippedKeywordsNote(songsSkipped)}</p>
+    {/if}
     <div id="home-songs-list" class="home-songs-list">
       {#if songsError}
         <p class="home-songs-empty">{songsError}</p>
       {:else if songsLoading && !songsMatches.length}
         <p class="home-songs-empty">Indexing Songs folder…</p>
-      {:else if !songsMatches.length}
+      {:else if !songsMatches.length && !songsGroups.length}
         <p class="home-songs-empty">{songsQuery.trim()
           ? "No matching mapsets"
-          : songsRankedOnly
-            ? "No ranked mapsets found. Turn off Ranked only to see every mapset."
-            : "No mapsets found in Songs folder"}</p>
+          : songsFilterNames.length
+            ? `No mapsets match these filters: ${songsFilterNames.join(", ")}.`
+            : songsRankedOnly
+              ? "No ranked mapsets found. Turn off Ranked only to see every mapset."
+              : "No mapsets found in Songs folder"}</p>
+        {#if songsFilterNames.length}
+          <button id="home-songs-clear" type="button" class="home-songs-refresh home-songs-clear"
+            disabled={busy} onclick={clearSongsFilters}>Clear filters</button>
+        {/if}
       {:else}
-        {#each songsMatches as set (set.folder)}
+        {#each songsGroups.length ? songsGroups : [null] as group (group?.title ?? "")}
+          {#if group}
+            <button type="button" class="home-songs-group" disabled={busy}
+              aria-expanded={group.title === songsOpenGroup}
+              onclick={() => { songsOpenGroup = group.title; }}>
+              <strong>{group.title}</strong>
+              <span>{group.count.toLocaleString()} {group.count === 1 ? "card" : "cards"}</span>
+            </button>
+          {/if}
+          {#if !group || group.title === songsOpenGroup}
+        {#each songsMatches as set (songCardKey(set))}
           {@const bgUrl = bgUrls[set.folder] || getCachedBackground(set.folder) || ""}
           <div
             class="home-song-set"
-            class:selected={selectedMapset?.folder === set.folder}
+            class:selected={selectedMapset && songCardKey(selectedMapset) === songCardKey(set)}
             use:observeMapsetBg={{ key: set.folder, osuPath: primaryDiffPath(set), onLoad: recordBgUrl }}
           >
             <div class="home-song-backdrop {coverTone(set.folder)}" aria-hidden="true">
@@ -355,6 +470,9 @@
                     {#if MODE_LABELS[diff.mode]}
                       <small>{MODE_LABELS[diff.mode]}</small>
                     {/if}
+                    {#if starsText(diff.stars)}
+                      <small class="home-song-stars">{starsText(diff.stars)}</small>
+                    {/if}
                   </button>
                 {/each}
                 {#if cardDiffs(set.diffs).hidden}
@@ -376,6 +494,8 @@
               </div>
             </div>
           </div>
+        {/each}
+          {/if}
         {/each}
       {/if}
     </div>
@@ -755,6 +875,76 @@
     background: var(--editor-canvas);
     color: var(--editor-text);
     font-size: 13px;
+  }
+  .home-songs-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    font-size: 12px;
+    color: var(--editor-secondary);
+  }
+  .home-songs-field,
+  .home-songs-check,
+  .home-songs-stars {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .home-songs-check {
+    cursor: pointer;
+  }
+  .home-songs-check input {
+    margin: 0;
+  }
+  .home-songs-field select {
+    min-height: 26px;
+    padding: 0 6px;
+    border: 1px solid var(--editor-border);
+    border-radius: var(--radius-6);
+    background: var(--editor-control);
+    color: var(--editor-text);
+    font-size: 12px;
+  }
+  .home-songs-stars input[type="range"] {
+    width: 96px;
+    margin: 0;
+    accent-color: var(--editor-accent);
+  }
+  .home-songs-stars output {
+    min-width: 76px;
+    color: var(--editor-text);
+  }
+  .home-songs-note {
+    margin: 0;
+    font-size: 12px;
+    color: var(--editor-muted);
+  }
+  .home-songs-clear {
+    justify-self: start;
+    grid-column: 1 / -1;
+  }
+  .home-songs-group {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-height: 30px;
+    padding: 4px 10px;
+    border: 1px solid var(--editor-border);
+    border-radius: var(--radius-6);
+    background: var(--editor-chrome);
+    color: var(--editor-text);
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .home-songs-group[aria-expanded="true"] {
+    border-color: var(--editor-accent);
+  }
+  .home-songs-group span {
+    color: var(--editor-muted);
+    font-size: 11.5px;
   }
   .home-songs-list {
     display: grid;
