@@ -72,8 +72,9 @@ pub struct SongsFilterOptions {
     /// Star slider bounds, inclusive; `None` when the slider sits at its end.
     pub stars_min: Option<f64>,
     pub stars_max: Option<f64>,
-    /// The existing "Ranked only" box: the set has a Ranked or Approved difficulty.
-    pub ranked_only: bool,
+    /// "Hide offline maps": the set has an online beatmap set id. (Not ranked status: osu!stable
+    /// stops calling a ranked set ranked once its files change locally.)
+    pub online_only: bool,
 }
 
 /// An unknown or malformed value (an older or newer UI, a hand-edited setting) becomes the
@@ -98,7 +99,7 @@ impl Default for SongsFilterOptions {
             collection: None,
             stars_min: None,
             stars_max: None,
-            ranked_only: false,
+            online_only: false,
         }
     }
 }
@@ -1345,7 +1346,7 @@ impl SongsIndex {
 
         let mut cards = Vec::new();
         for (set_idx, set) in self.mapsets.iter().enumerate() {
-            if opts.ranked_only && !set.entry.ranked {
+            if opts.online_only && set.entry.set_id <= 0 {
                 continue;
             }
             let mut matched: Vec<usize> =
@@ -1902,7 +1903,7 @@ mod filter_tests {
     }
 
     #[test]
-    fn mode_converts_ranked_only_star_slider_and_limit() {
+    fn mode_converts_hide_offline_star_slider_and_limit() {
         let idx = fixture();
         let taiko = SongsFilterOptions { mode: Some(1), ..opts() };
         assert_eq!(cards(&run(&idx, "", &taiko)), [
@@ -1914,8 +1915,8 @@ mod filter_tests {
         assert_eq!(cards(&run(&idx, "", &no_converts)), ["Ghost: Oni"]);
         let osu = SongsFilterOptions { mode: Some(0), ..opts() };
         assert_eq!(cards(&run(&idx, "", &osu)), ["Ghost: Easy, Expert", "Freedom Dive: Four Dimensions", "Local: Hitsounds"]);
-        let ranked = SongsFilterOptions { ranked_only: true, ..opts() };
-        assert_eq!(cards(&run(&idx, "", &ranked)), ["Ghost: Easy, Expert, Oni"]);
+        let online = SongsFilterOptions { online_only: true, ..opts() };
+        assert_eq!(cards(&run(&idx, "", &online)), ["Ghost: Easy, Expert, Oni", "Freedom Dive: Four Dimensions, 7K Another"]);
         // The slider is inclusive on the raw rating; unrated diffs drop out under a minimum.
         let slider = SongsFilterOptions { stars_min: Some(4.5), stars_max: Some(6.8), ..opts() };
         assert_eq!(cards(&run(&idx, "", &slider)), ["Ghost: Expert, Oni", "Freedom Dive: 7K Another"]);

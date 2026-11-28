@@ -274,7 +274,7 @@ pub(crate) fn songs_dialog(window: &tauri::WebviewWindow, state: &Editor) -> Res
 pub(crate) async fn songs_index_search(
     query: String,
     refresh: bool,
-    ranked_only: bool,
+    online_only: bool,
     // Sort, group, mode, converts, collection and star range; absent from an older UI.
     filters: Option<SongsFilterOptions>,
     state: State<'_, Editor>,
@@ -284,7 +284,7 @@ pub(crate) async fn songs_index_search(
         return Ok(SongsSearchResult {
             total_mapsets: 0,
             total_diffs: 0,
-            ranked_mapsets: 0,
+            online_mapsets: 0,
             source: "none",
             matches: Vec::new(),
             matching: 0,
@@ -294,7 +294,7 @@ pub(crate) async fn songs_index_search(
             skipped: Vec::new(),
         });
     };
-    let filters = SongsFilterOptions { ranked_only, ..filters.unwrap_or_default() };
+    let filters = SongsFilterOptions { online_only, ..filters.unwrap_or_default() };
     let cache = cache.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         const SEARCH_LIMIT: usize = 50;

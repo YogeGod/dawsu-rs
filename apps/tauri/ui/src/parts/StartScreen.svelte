@@ -12,10 +12,10 @@
     isHitsoundVersion,
     isPracticeTried,
     isSetupChecklistDismissed,
-    isSongsRankedOnly,
+    isSongsHideOffline,
     recentItems,
     recoveryState,
-    setSongsRankedOnly,
+    setSongsHideOffline,
     setupChecklistState,
     songsCountLabel,
     songsSourceTooltip,
@@ -60,8 +60,8 @@
   let songsQuery = $state("");
   let songsMatches = $state.raw([]);
   let songsTotal = $state(0);
-  let songsRanked = $state(0);
-  let songsRankedOnly = $state(isSongsRankedOnly(storage()));
+  let songsOnline = $state(0);
+  let songsHideOffline = $state(isSongsHideOffline(storage()));
   let songsSource = $state("");
   let songsLoading = $state(false);
   let songsError = $state("");
@@ -126,7 +126,7 @@
   async function runSongsSearch(
     query,
     refresh = false,
-    rankedOnly = songsRankedOnly,
+    onlineOnly = songsHideOffline,
     filters = songsFilterRequest(songsFilters, songsOpenGroup),
   ) {
     if (typeof window === "undefined" || !window.__TAURI__?.core?.invoke) return;
@@ -141,11 +141,11 @@
     songsLoading = true;
     songsError = "";
     try {
-      const res = await invoke("songs_index_search", { query, refresh, rankedOnly, filters });
+      const res = await invoke("songs_index_search", { query, refresh, onlineOnly, filters });
       if (seq !== searchSeq) return;
       songsMatches = res?.matches ?? [];
       songsTotal = res?.totalMapsets ?? 0;
-      songsRanked = res?.rankedMapsets ?? 0;
+      songsOnline = res?.onlineMapsets ?? 0;
       songsSource = res?.source ?? "";
       songsGroups = res?.groups ?? [];
       songsOpenGroup = res?.openGroup ?? "";
@@ -160,9 +160,9 @@
     }
   }
 
-  function toggleRankedOnly(event) {
-    songsRankedOnly = event.currentTarget.checked;
-    setSongsRankedOnly(storage(), songsRankedOnly);
+  function toggleHideOffline(event) {
+    songsHideOffline = event.currentTarget.checked;
+    setSongsHideOffline(storage(), songsHideOffline);
   }
 
   function setSongsFilters(next) {
@@ -182,7 +182,7 @@
   $effect(() => {
     const folder = songsFolder;
     const query = songsQuery;
-    const rankedOnly = songsRankedOnly;
+    const onlineOnly = songsHideOffline;
     const filters = songsFilterRequest(songsFilters, songsOpenGroup);
     if (!folder) {
       songsMatches = [];
@@ -194,7 +194,7 @@
     clearTimeout(debounceTimer);
     // A star-slider drag fires many changes; wait for it to settle (osu!lazer waits 50 ms).
     debounceTimer = setTimeout(() => {
-      runSongsSearch(query, false, rankedOnly, filters);
+      runSongsSearch(query, false, onlineOnly, filters);
     }, query ? 120 : 50);
     return () => clearTimeout(debounceTimer);
   });
@@ -335,11 +335,11 @@
     <div class="home-songs-head">
       <h2 id="home-songs-title">Songs folder</h2>
       {#if songsTotal > 0}
-        <span class="home-songs-count" title={songsSourceTooltip(songsSource) || undefined}>{songsCountLabel(songsTotal, songsRanked, songsRankedOnly)}</span>
+        <span class="home-songs-count" title={songsSourceTooltip(songsSource) || undefined}>{songsCountLabel(songsTotal, songsOnline, songsHideOffline)}</span>
       {/if}
-      <label class="home-songs-ranked" title="Show only mapsets that are Ranked or Approved on osu!">
-        <input id="home-songs-ranked" type="checkbox" checked={songsRankedOnly} disabled={busy} onchange={toggleRankedOnly}>
-        Ranked only
+      <label class="home-songs-offline" title="Hide mapsets that were never submitted to osu!: test maps and maps that only exist on this computer">
+        <input id="home-songs-offline" type="checkbox" checked={songsHideOffline} disabled={busy} onchange={toggleHideOffline}>
+        Hide offline maps
       </label>
       <button id="home-songs-refresh" type="button" class="home-songs-refresh"
         disabled={busy || songsLoading} onclick={() => runSongsSearch(songsQuery, true)}>
@@ -418,8 +418,8 @@
           ? "No matching mapsets"
           : songsFilterNames.length
             ? `No mapsets match these filters: ${songsFilterNames.join(", ")}.`
-            : songsRankedOnly
-              ? "No ranked mapsets found. Turn off Ranked only to see every mapset."
+            : songsHideOffline
+              ? "No online mapsets found. Turn off Hide offline maps to see every mapset."
               : "No mapsets found in Songs folder"}</p>
         {#if songsFilterNames.length}
           <button id="home-songs-clear" type="button" class="home-songs-refresh home-songs-clear"
@@ -838,7 +838,7 @@
     font-size: 12px;
     color: var(--editor-muted);
   }
-  .home-songs-ranked {
+  .home-songs-offline {
     margin-left: auto;
     display: inline-flex;
     align-items: center;
@@ -848,7 +848,7 @@
     color: var(--editor-secondary);
     cursor: pointer;
   }
-  .home-songs-ranked input {
+  .home-songs-offline input {
     margin: 0;
   }
   .home-songs-refresh {

@@ -97,27 +97,28 @@ export function markPracticeTried(storage) {
   }
 }
 
-export const SONGS_RANKED_ONLY_KEY = "dawsu.songsRankedOnly";
+// Hide sets with no online beatmap set id: never-submitted test maps and local-only maps.
+export const SONGS_HIDE_OFFLINE_KEY = "dawsu.songsHideOffline";
 
-export function isSongsRankedOnly(storage) {
+export function isSongsHideOffline(storage) {
   try {
-    return storage?.getItem?.(SONGS_RANKED_ONLY_KEY) === "1";
+    return storage?.getItem?.(SONGS_HIDE_OFFLINE_KEY) === "1";
   } catch {
     return false;
   }
 }
 
-export function setSongsRankedOnly(storage, on) {
+export function setSongsHideOffline(storage, on) {
   try {
-    storage?.setItem?.(SONGS_RANKED_ONLY_KEY, on ? "1" : "0");
+    storage?.setItem?.(SONGS_HIDE_OFFLINE_KEY, on ? "1" : "0");
   } catch {
     // Ignore storage errors in restricted environments.
   }
 }
 
-export function songsCountLabel(total, ranked, rankedOnly) {
+export function songsCountLabel(total, online, hideOffline) {
   const all = `${total.toLocaleString()} mapsets`;
-  return rankedOnly ? `${ranked.toLocaleString()} ranked of ${all}` : all;
+  return hideOffline ? `${online.toLocaleString()} online of ${all}` : all;
 }
 
 export function isAudioOutputReady(outputDevice) {

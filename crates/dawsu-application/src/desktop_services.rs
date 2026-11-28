@@ -498,7 +498,7 @@ impl SongsIndexCache {
         SongsSearchResult {
             total_mapsets: index.mapsets.len(),
             total_diffs: index.total_diffs,
-            ranked_mapsets: index.mapsets.iter().filter(|m| m.entry.ranked).count(),
+            online_mapsets: index.mapsets.iter().filter(|m| m.entry.set_id > 0).count(),
             source: index.source,
             matches: outcome.matches,
             matching: outcome.matching,
