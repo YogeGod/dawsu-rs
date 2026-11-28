@@ -114,7 +114,7 @@
     <button type="button" id="drum-map-setup" class="add-lane-row drum-setup-row" class:compact={!names}
       aria-label="Drum map setup" title={headers.drumName ? headers.drumName + " (Presets and Setup)" : "Drum map setup"}
       disabled={headers.busy} onclick={() => bridge.callAction("openDrumMapSetup")}>
-      {#if names && headers.drumName}<span class="drum-name">{headers.drumName}</span><span class="drum-action">Setup…</span>{:else if names}<span>Drum map setup…</span>{:else}<span>Setup</span>{/if}
+      {#if names && headers.drumName}<span class="drum-name">{headers.drumName.replace(/\s*\([^()]*\)\s*$/, "")}</span><span class="drum-action">Setup…</span>{:else if names}<span>Drum map setup…</span>{:else}<span>Setup</span>{/if}
     </button>
     {#if drumView}
       <!-- One click from the lane column; Drum Map Setup has the same switch and Auto-detect. -->
