@@ -466,9 +466,9 @@ impl SongsIndexCache {
         query: &str,
         limit: usize,
         refresh: bool,
-        ranked_only: bool,
+        online_only: bool,
     ) -> SongsSearchResult {
-        self.search_with(songs_dir, query, limit, refresh, ranked_only, build_songs_index_from_cache)
+        self.search_with(songs_dir, query, limit, refresh, online_only, build_songs_index_from_cache)
     }
 
     fn search_with<F>(
@@ -477,7 +477,7 @@ impl SongsIndexCache {
         query: &str,
         limit: usize,
         refresh: bool,
-        ranked_only: bool,
+        online_only: bool,
         builder: F,
     ) -> SongsSearchResult
     where
@@ -487,9 +487,9 @@ impl SongsIndexCache {
         SongsSearchResult {
             total_mapsets: index.mapsets.len(),
             total_diffs: index.total_diffs,
-            ranked_mapsets: index.mapsets.iter().filter(|m| m.entry.ranked).count(),
+            online_mapsets: index.mapsets.iter().filter(|m| m.entry.set_id > 0).count(),
             source: index.source,
-            matches: index.search_on_disk(query, limit, ranked_only),
+            matches: index.search_on_disk(query, limit, online_only),
         }
     }
 

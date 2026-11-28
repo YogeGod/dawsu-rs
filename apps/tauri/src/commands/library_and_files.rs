@@ -273,7 +273,7 @@ pub(crate) fn songs_dialog(window: &tauri::WebviewWindow, state: &Editor) -> Res
 pub(crate) async fn songs_index_search(
     query: String,
     refresh: bool,
-    ranked_only: bool,
+    online_only: bool,
     state: State<'_, Editor>,
     cache: State<'_, SongsIndexCache>,
 ) -> Result<SongsSearchResult, String> {
@@ -281,7 +281,7 @@ pub(crate) async fn songs_index_search(
         return Ok(SongsSearchResult {
             total_mapsets: 0,
             total_diffs: 0,
-            ranked_mapsets: 0,
+            online_mapsets: 0,
             source: "none",
             matches: Vec::new(),
         });
@@ -289,7 +289,7 @@ pub(crate) async fn songs_index_search(
     let cache = cache.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         const SEARCH_LIMIT: usize = 50;
-        Ok(cache.search(&songs_dir, &query, SEARCH_LIMIT, refresh, ranked_only))
+        Ok(cache.search(&songs_dir, &query, SEARCH_LIMIT, refresh, online_only))
     })
     .await
     .map_err(|e| e.to_string())?

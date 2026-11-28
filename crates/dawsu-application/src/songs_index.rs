@@ -56,7 +56,7 @@ pub struct SongMapsetEntry {
 pub struct SongsSearchResult {
     pub total_mapsets: usize,
     pub total_diffs: usize,
-    pub ranked_mapsets: usize,
+    pub online_mapsets: usize,
     pub source: &'static str,
     pub matches: Vec<SongMapsetEntry>,
 }
@@ -205,15 +205,17 @@ pub struct SongsIndex {
 
 impl SongsIndex {
     /// Multi-word case-insensitive search with zero per-mapset heap allocations.
-    /// `ranked_only` drops non-ranked sets before `limit` is applied.
-    pub fn search(&self, query: &str, limit: usize, ranked_only: bool) -> Vec<SongMapsetEntry> {
+    /// `online_only` drops sets with no online beatmap set id (never submitted, or a local test
+    /// map) before `limit` is applied. Ranked status is no test: osu!stable stops calling a ranked
+    /// set ranked once its files change locally, which is exactly when a mapper is editing it.
+    pub fn search(&self, query: &str, limit: usize, online_only: bool) -> Vec<SongMapsetEntry> {
         if limit == 0 {
             return Vec::new();
         }
         let tokens = query_tokens(query);
         let mut matches = Vec::new();
         for mapset in &self.mapsets {
-            if (!ranked_only || mapset.entry.ranked) && mapset.matches_tokens(&tokens) {
+            if (!online_only || mapset.entry.set_id > 0) && mapset.matches_tokens(&tokens) {
                 matches.push(mapset.entry.clone());
                 if matches.len() >= limit {
                     break;
@@ -226,8 +228,8 @@ impl SongsIndex {
     /// [`search`](Self::search) without the difficulties whose `.osu` file is gone: osu!stable can
     /// write a deleted difficulty back into osu!.db. A page holds `limit` sets, so this is a
     /// handful of file checks; a set left with no difficulty is left out.
-    pub fn search_on_disk(&self, query: &str, limit: usize, ranked_only: bool) -> Vec<SongMapsetEntry> {
-        self.search(query, limit, ranked_only)
+    pub fn search_on_disk(&self, query: &str, limit: usize, online_only: bool) -> Vec<SongMapsetEntry> {
+        self.search(query, limit, online_only)
             .into_iter()
             .filter_map(|mut entry| {
                 let had = !entry.diffs.is_empty();
@@ -296,8 +298,13 @@ impl SongsIndex {
             mtime: folder_mtime(mapset_folder),
         };
         let mut scanned = scan_single_folder(&info);
-        // `.osu` headers carry no ranked status: keep the one osu!.db gave this folder.
+        // `.osu` headers carry no ranked status, and may lack a set id: keep what this folder had.
         scanned.ranked = existing_pos.is_some_and(|pos| self.mapsets[pos].entry.ranked);
+        if scanned.set_id <= 0
+            && let Some(pos) = existing_pos
+        {
+            scanned.set_id = self.mapsets[pos].entry.set_id;
+        }
 
         if scanned.diffs.is_empty() {
             if let Some(pos) = existing_pos {
@@ -469,6 +476,12 @@ pub fn build_songs_index_from_cache(
                 .filter(|(_, r)| r.ranked)
                 .map(|(key, _)| key.clone())
                 .collect();
+            // An .osu file without a BeatmapSetID header gives a rescan no online id: keep osu!.db's.
+            let db_set_ids: HashMap<String, i32> = db_map
+                .iter()
+                .filter(|(_, r)| r.set_id > 0)
+                .map(|(key, r)| (key.clone(), r.set_id))
+                .collect();
             let mut empty_records = Vec::new();
             let mut cached_by_key: HashMap<String, &FolderRecord> = cached
                 .as_ref()
@@ -537,6 +550,11 @@ pub fn build_songs_index_from_cache(
 
             for (key, rec) in &mut db_map {
                 rec.ranked = db_ranked.contains(key);
+                if rec.set_id <= 0
+                    && let Some(&id) = db_set_ids.get(key)
+                {
+                    rec.set_id = id;
+                }
             }
             let mut records: Vec<FolderRecord> = db_map.into_values().collect();
             records.extend(empty_records);
@@ -620,6 +638,7 @@ fn reconcile_cached_records(
     let mut deleted_any = false;
     let mut to_scan = Vec::new();
     let mut ranked_rescans = HashSet::new();
+    let mut set_id_rescans = HashMap::new();
 
     for rec in cached_records {
         let key = rec.folder.to_lowercase();
@@ -634,6 +653,9 @@ fn reconcile_cached_records(
             if rec.ranked {
                 ranked_rescans.insert(key.clone());
             }
+            if rec.set_id > 0 {
+                set_id_rescans.insert(key.clone(), rec.set_id);
+            }
             kept_keys.insert(key);
             to_scan.push(live.clone());
         }
@@ -647,9 +669,15 @@ fn reconcile_cached_records(
 
     let changed = deleted_any || !to_scan.is_empty();
     if !to_scan.is_empty() {
-        // `.osu` headers carry no ranked status: rescans keep the cached one.
+        // `.osu` headers carry no ranked status and may lack a set id: rescans keep the cached ones.
         kept.extend(scan_folders_parallel(&to_scan).into_iter().map(|mut rec| {
-            rec.ranked = ranked_rescans.contains(&rec.folder.to_lowercase());
+            let key = rec.folder.to_lowercase();
+            rec.ranked = ranked_rescans.contains(&key);
+            if rec.set_id <= 0
+                && let Some(&id) = set_id_rescans.get(&key)
+            {
+                rec.set_id = id;
+            }
             rec
         }));
     }
@@ -2429,43 +2457,49 @@ BeatmapSetID:42000
     }
 
     #[test]
-    fn ranked_only_keeps_osu_db_ranked_and_approved_sets_through_sidx_and_rescans() {
-        let scratch = Scratch::new("songs-index-ranked");
+    fn online_only_hides_sets_without_an_online_id_through_sidx_and_rescans() {
+        let scratch = Scratch::new("songs-index-online");
         let songs_dir = scratch.path("Songs");
         let osu = |version: &str| format!("[Metadata]\nArtist:A\nTitle:T\nVersion:{version}\n");
-        // osu!stable ranked_status per diff: 2 graveyard/pending, 4 ranked, 5 approved, 7 loved.
-        let sets: [(&str, &[(&str, u8)]); 4] = [
-            ("1 Ranked - Set", &[("Easy", 2), ("Hard", 4)]),
-            ("2 Approved - Set", &[("Hard", 5)]),
-            ("3 Loved - Set", &[("Hard", 7)]),
-            ("4 Graveyard - Set", &[("Hard", 2)]),
+        // osu!stable ranked_status per diff: 0 unknown, 2 graveyard/pending, 4 ranked, 5 approved,
+        // 7 loved. osu!stable drops a ranked set to 2 once its files change locally, so a set the
+        // mapper is editing keeps only its online id. -1 is a set that was never submitted.
+        // (folder, online set id, [(difficulty, ranked status)])
+        type Set = (&'static str, i32, &'static [(&'static str, u8)]);
+        let sets: [Set; 5] = [
+            ("1 Ranked - Set", 1, &[("Easy", 2), ("Hard", 4)]),
+            ("2 Approved - Set", 2, &[("Hard", 5)]),
+            ("3 Loved - Set", 3, &[("Hard", 7)]),
+            ("4 Edited - Ranked", 4, &[("Hard", 2)]),
+            ("5 Offline - Set", -1, &[("Hard", 0)]),
         ];
         let mut db = Vec::new();
         db.extend_from_slice(&20250107i32.to_le_bytes());
-        db.extend_from_slice(&4i32.to_le_bytes()); // folder_count
+        db.extend_from_slice(&5i32.to_le_bytes()); // folder_count
         db.push(1); // account_unlocked
         db.extend_from_slice(&0i64.to_le_bytes()); // unlock_date
         write_osu_string(&mut db, "Yoge");
-        db.extend_from_slice(&5i32.to_le_bytes()); // beatmap_count
-        for (folder, diffs) in sets {
+        db.extend_from_slice(&6i32.to_le_bytes()); // beatmap_count
+        for (folder, set_id, diffs) in sets {
             let dir = songs_dir.join(folder);
             fs::create_dir_all(&dir).unwrap();
             for (diff, status) in diffs {
                 let file = format!("{diff}.osu");
                 fs::write(dir.join(&file), osu(diff)).unwrap();
                 push_synthetic_beatmap(
-                    &mut db, 20250107, folder, "", "T", "", "M", diff, &file, 1, 0, "", folder,
+                    &mut db, 20250107, folder, "", "T", "", "M", diff, &file, set_id, 0, "", folder,
                     true, *status,
                 );
             }
         }
-        // A folder osu! has no record of: status unknown, so the filter hides it.
-        let local = songs_dir.join("5 Local - Only");
+        // A folder osu! has no record of and whose .osu names no set id: offline, so it is hidden.
+        let local = songs_dir.join("6 Local - Only");
         fs::create_dir_all(&local).unwrap();
         fs::write(local.join("Normal.osu"), osu("Normal")).unwrap();
         fs::write(scratch.path("osu!.db"), &db).unwrap();
 
         let ranked_sets = ["1 Ranked - Set", "2 Approved - Set"];
+        let online_sets = ["1 Ranked - Set", "2 Approved - Set", "3 Loved - Set", "4 Edited - Ranked"];
         let parsed = parse_osu_db(&db, &songs_dir).unwrap();
         let parsed_ranked: Vec<&str> =
             parsed.iter().filter(|e| e.ranked).map(|e| e.folder.as_str()).collect();
@@ -2479,9 +2513,9 @@ BeatmapSetID:42000
         let cache_root = scratch.path("data");
         let mut idx = load_or_build_songs_index(&songs_dir, &cache_root, false);
         assert_eq!(idx.source, "osu!.db");
-        assert_eq!(idx.search("", 50, false).len(), 5);
-        assert_eq!(folders(idx.search("", 50, true)), ranked_sets);
-        assert_eq!(folders(idx.search("set", 50, true)), ranked_sets);
+        assert_eq!(idx.search("", 50, false).len(), 6);
+        assert_eq!(folders(idx.search("", 50, true)), online_sets);
+        assert_eq!(folders(idx.search("set", 50, true)), ["1 Ranked - Set", "2 Approved - Set", "3 Loved - Set"]);
         // The filter runs before the limit, so the first page is never empty.
         assert_eq!(folders(idx.search("", 1, true)), ["1 Ranked - Set"]);
 
@@ -2504,7 +2538,7 @@ BeatmapSetID:42000
         let ranked_dir = songs_dir.join("1 Ranked - Set");
         fs::write(ranked_dir.join("HS.osu"), osu("Hitsounds")).unwrap();
         assert!(idx.patch_folder(&ranked_dir));
-        assert_eq!(folders(idx.search("", 50, true)), ranked_sets);
+        assert_eq!(folders(idx.search("", 50, true)), online_sets);
         idx.save_to_cache(&cache_root).unwrap();
 
         // ...a warm `.sidx` load that rescans a changed folder...
@@ -2512,20 +2546,20 @@ BeatmapSetID:42000
         fs::write(songs_dir.join("2 Approved - Set").join("HS.osu"), osu("Hitsounds")).unwrap();
         let warm = load_or_build_songs_index(&songs_dir, &cache_root, false);
         assert_eq!(warm.source, "osu!.db");
-        assert_eq!(folders(warm.search("", 50, true)), ranked_sets);
+        assert_eq!(folders(warm.search("", 50, true)), online_sets);
 
         // ...and osu!stable rewriting `osu!.db` afterwards.
         std::thread::sleep(Duration::from_millis(30));
         fs::write(scratch.path("osu!.db"), &db).unwrap();
         let reparsed = load_or_build_songs_index(&songs_dir, &cache_root, false);
         assert_eq!(reparsed.source, "osu!.db");
-        assert_eq!(reparsed.mapsets.len(), 5);
-        assert_eq!(folders(reparsed.search("", 50, true)), ranked_sets);
+        assert_eq!(reparsed.mapsets.len(), 6);
+        assert_eq!(folders(reparsed.search("", 50, true)), online_sets);
 
         // Refresh re-parses osu!.db and rescans the locally patched folders.
         let refreshed = load_or_build_songs_index(&songs_dir, &cache_root, true);
         assert_eq!(refreshed.source, "osu!.db");
-        assert_eq!(folders(refreshed.search("", 50, true)), ranked_sets);
+        assert_eq!(folders(refreshed.search("", 50, true)), online_sets);
     }
 
     #[test]
