@@ -1294,6 +1294,7 @@ fn a_hitsounds_diff_with_no_project_opens_in_hs_mode_with_grid_snap() {
         let path = fixture.path("map.osu");
         let map = format!("osu file format v14\n[Metadata]\nVersion:{version}\n[TimingPoints]\n0,500,4,1,0,80,1,0\n[HitObjects]\n256,192,1000,1,8,0:0:0:0:\n");
         std::fs::write(&path, map).unwrap();
+        wav(&fixture.path("soft-hitwhistle2.wav"), 1000);
         let mut app = Application::headless();
         app.project_root = Some(fixture.path("projects"));
         open(&mut app, path);
@@ -1301,6 +1302,11 @@ fn a_hitsounds_diff_with_no_project_opens_in_hs_mode_with_grid_snap() {
         assert_eq!(doc.hs_mode, hs, "{version}");
         let snap = if hs { dawsu_editor::tempo::SnapMode::Grid } else { dawsu_editor::tempo::SnapMode::Objects };
         assert_eq!(doc.composer.snap_mode, snap, "{version}");
+        let visible: Vec<_> = doc.composer.hitsounds().lanes().iter()
+            .filter(|l| !doc.composer.hitsounds().is_lane_hidden(&l.identity))
+            .map(|l| crate::lane_name(&l.identity))
+            .collect();
+        assert_eq!(visible, vec!["normal-hitnormal", "normal-hitclap"], "{version}: only the lanes with hits");
     }
 }
 

@@ -2865,7 +2865,8 @@ pub(crate) fn load(
     document.lane_layout = project.as_ref().and_then(|p| p.settings.lane_layout.clone());
     // With no saved choice, a diff named as Generate names it ("Hitsounds", "Hitsounds 2") is a
     // Hitsounds diff, so a fresh install opens it as one.
-    document.hs_mode = project.as_ref().and_then(|p| p.settings.hs_mode).unwrap_or_else(|| {
+    let saved_hs = project.as_ref().and_then(|p| p.settings.hs_mode);
+    document.hs_mode = saved_hs.unwrap_or_else(|| {
         let version = document.version();
         let name = dawsu_hitsounding::generate::HITSOUNDS_VERSION;
         let rest = version.get(..name.len()).filter(|start| start.eq_ignore_ascii_case(name)).map(|_| &version[name.len()..]);
@@ -2878,13 +2879,16 @@ pub(crate) fn load(
     let has_saved_file = project.as_ref().is_some_and(|p| p.has_saved_file);
     if recovery.is_none()
         && !has_saved_file
-        && !document.hs_mode
+        && (saved_hs.is_none() || !document.hs_mode)
         && !document.composer.hitsounds().moments().is_empty()
     {
         // Path 3 first open (editing an existing gameplay difficulty directly):
         // default to Objects snap and show only lanes that currently have hits
         // (keeping normal-hitnormal Index 0 visible if no lane has hits yet).
-        document.composer.snap_mode = dawsu_editor::tempo::SnapMode::Objects;
+        // A Hitsounds diff found by its name keeps Grid snap: its objects are its hits.
+        if !document.hs_mode {
+            document.composer.snap_mode = dawsu_editor::tempo::SnapMode::Objects;
+        }
         let used: std::collections::BTreeSet<SampleIdentity> = document
             .composer
             .hitsounds()
