@@ -2112,6 +2112,55 @@ pub fn parse_collection_db(bytes: &[u8]) -> Result<Vec<crate::songs_filter::Coll
     Ok(out)
 }
 
+/// A mapset for tests elsewhere in the crate (`FolderRecord` stays private).
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct TestSet {
+    pub folder: &'static str,
+    pub artist: &'static str,
+    pub artist_unicode: &'static str,
+    pub title: &'static str,
+    pub creator: &'static str,
+    pub tags: &'static str,
+    pub source: &'static str,
+    pub set_id: i32,
+    pub ranked: bool,
+    /// (version, mode, stats)
+    pub diffs: Vec<(&'static str, u8, DiffStats)>,
+}
+
+#[cfg(test)]
+pub(crate) fn test_index(sets: Vec<TestSet>, player_name: &str) -> SongsIndex {
+    let records = sets
+        .into_iter()
+        .map(|t| FolderRecord {
+            folder: t.folder.into(),
+            from_osu_db: true,
+            ranked: t.ranked,
+            set_id: t.set_id,
+            artist: t.artist.into(),
+            artist_unicode: t.artist_unicode.into(),
+            title: t.title.into(),
+            creator: t.creator.into(),
+            tags: t.tags.into(),
+            source: t.source.into(),
+            diffs: t
+                .diffs
+                .into_iter()
+                .map(|(version, mode, stats)| CachedDiff {
+                    version: version.into(),
+                    filename: format!("{version}.osu"),
+                    mode,
+                    stats,
+                })
+                .collect(),
+            ..FolderRecord::default()
+        })
+        .collect();
+    let fp = SongsFingerprint { songs_dir: PathBuf::from("Songs"), songs_dir_mtime: (0, 0), osu_db: None };
+    finalize_songs_index(Path::new("Songs"), "osu!.db", SOURCE_OSU_DB, fp, None, records, player_name.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3387,6 +3436,21 @@ BeatmapSetID:42000
         let years = |ms: i64| 1970 + ms / (365 * 24 * 3_600_000);
         let added: Vec<i64> = diffs.iter().map(|d| d.stats.added_ms).filter(|&m| m > 0).collect();
         println!("added years {}..{}", years(*added.iter().min().unwrap()), years(*added.iter().max().unwrap()));
+        let fp = SongsFingerprint { songs_dir: songs.clone(), songs_dir_mtime: (0, 0), osu_db: None };
+        let idx = finalize_songs_index(&songs, "osu!.db", SOURCE_OSU_DB, fp, None, recs.values().cloned().collect(), player.clone());
+        use crate::songs_filter::{GroupMode, SongsFilterOptions, SortMode};
+        for (q, sort, group) in [
+            ("", SortMode::Artist, GroupMode::None),
+            ("a", SortMode::Title, GroupMode::None),
+            ("stars>4 bpm>150", SortMode::Bpm, GroupMode::Artist),
+            ("", SortMode::Difficulty, GroupMode::Difficulty),
+            ("\"the\" length<3:00", SortMode::LastPlayed, GroupMode::RankedStatus),
+        ] {
+            let opts = SongsFilterOptions { sort, group, ..SongsFilterOptions::default() };
+            let t = Instant::now();
+            let out = idx.filter(q, &opts, &[], 50);
+            println!("filter {q:?} {sort:?}/{group:?}: {} cards, {} groups, {:?}", out.matching, out.groups.len(), t.elapsed());
+        }
         if let Ok(bytes) = fs::read(path.with_file_name("collection.db")) {
             let cols = parse_collection_db(&bytes).unwrap();
             let md5s: HashSet<&str> = diffs.iter().map(|d| d.stats.md5.as_str()).collect();
