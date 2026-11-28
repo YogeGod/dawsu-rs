@@ -2856,7 +2856,7 @@ Mode:0
 
     /// A circle and a slider, with a green line 3 ms after the slider's tail: it sits inside the
     /// 6 ms a green line for the tail would need (ADR 0042 point 4).
-    const CROWDED_TAIL_MAP: &[u8] = b"osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n2503,-100,4,1,0,70,0,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n100,100,2000,2,0,L|200:100,1,140\r\n";
+    const CROWDED_TAIL_MAP: &[u8] = b"osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n2505,-100,4,1,0,70,0,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n100,100,2000,2,0,L|200:100,1,140\r\n";
 
     /// HS mode; a set placed on a slider tail that also has a soft clap. Beside the set's drum
     /// sounds that needs a mix with an index of its own, and the green line for it has no room
