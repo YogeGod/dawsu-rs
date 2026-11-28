@@ -6,6 +6,9 @@ if(NOT VST3_SDK_ROOT)
     message(FATAL_ERROR "Set VST3_SDK_ROOT to a VST 3 SDK 3.8+ checkout (base, pluginterfaces, public.sdk, cmake).")
 endif()
 
+# A Windows path ("D:\a\...") written into try_compile's scratch project reads as escapes ("\a")
+# and fails the compiler check under CMake 4.x: use CMake's forward-slash form everywhere.
+file(TO_CMAKE_PATH "${VST3_SDK_ROOT}" VST3_SDK_ROOT)
 list(APPEND CMAKE_MODULE_PATH "${VST3_SDK_ROOT}/cmake/modules")
 include(SMTG_VST3_SDK)
 project(dawsu_vst3_host LANGUAGES CXX)
