@@ -778,7 +778,8 @@ export function attachLanes(ctx) {
 
       const label = env.document.createElement("span");
       label.textContent = row.name;
-      label.style.flex = "1 1 auto";
+      // Grows but never shrinks below its text: a "+2 merged" badge squeezed "Kick" to "Kic / k".
+      label.style.flex = "1 0 auto";
       // Unassigned rows stay readable: a muted colour, never a faded smudge.
       if (!row.assigned) label.style.color = "var(--editor-secondary)";
 
