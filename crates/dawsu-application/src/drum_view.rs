@@ -556,18 +556,19 @@ impl DrumView {
         groups
     }
 
-    /// Computes the lane -> MIDI note routing table.
+    /// Computes the lane -> MIDI note routing table. With no drum map the skin's lanes play their
+    /// General MIDI notes; with one, only the lanes its rows name do, and the rest keep their samples.
     pub fn routed_midi_notes(&self, app: &Application) -> HashMap<SampleIdentity, u8> {
         let mut notes = HashMap::new();
         let Some(document) = app.document() else {
             return notes;
         };
-        for lane in &document.composer.lanes {
-            if let Some(note) = crate::drum_vst::default_skin_midi_note(lane) {
-                notes.insert(lane.clone(), note);
-            }
-        }
         let Some(kit) = self.kit_for(document) else {
+            for lane in &document.composer.lanes {
+                if let Some(note) = crate::drum_vst::default_skin_midi_note(lane) {
+                    notes.insert(lane.clone(), note);
+                }
+            }
             return notes;
         };
         let lanes = visible_lanes(app);
