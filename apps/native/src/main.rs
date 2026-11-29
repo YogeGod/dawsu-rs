@@ -5,6 +5,7 @@
 //! `dawsu-native [path/to/map.osu]`
 
 mod input;
+mod inspector;
 mod lanes;
 mod tools;
 mod theme;
@@ -27,7 +28,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None }))
     }))
 }
 
@@ -41,6 +42,8 @@ struct Native {
     transport: transport::Transport,
     last_playhead: f64,
     token: Option<dawsu_application::ViewStateToken>,
+    inspector: inspector::Inspector,
+    scene: Option<dawsu_application::view::SceneSnapshot>,
 }
 
 impl eframe::App for Native {
@@ -49,13 +52,14 @@ impl eframe::App for Native {
         self.app.poll();
         let path = self.app.document().map(|d| d.path.clone());
         // Edits, undo and mutes change the view state: the lanes are read again when it does.
+        // The scene (lanes, selection, snap, coverage) is built once per view state and shared.
         let token = self.app.view_state_token();
-        if path == self.rows_for && self.token != Some(token) {
-            self.lanes = timeline::lanes(&self.app);
+        if self.token != Some(token) {
+            self.scene = dawsu_application::view::snapshot_view(&self.app, true).scene;
+            self.lanes = self.scene.as_ref().map_or_else(timeline::Lanes::default, timeline::lanes_of);
         }
         self.token = Some(token);
         if path != self.rows_for {
-            self.lanes = timeline::lanes(&self.app);
             self.song = timeline::song(&self.app);
             self.rows_for = path;
             // Open where the hits start, not at 0:00 (Pan's first object is at 0:29.582).
@@ -97,12 +101,17 @@ impl eframe::App for Native {
             ui.horizontal(|ui| {
                 transport::show(ui, &mut self.app, &mut self.transport);
                 ui.separator();
-                tools::show(ui, &mut self.app);
+                tools::show(ui, &mut self.app, self.scene.as_ref());
             });
         });
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(self.app.error().unwrap_or(self.app.status()));
+            });
+        });
+        egui::Panel::right("inspector").exact_size(290.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                inspector::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.inspector);
             });
         });
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
@@ -126,13 +135,11 @@ impl eframe::App for Native {
                 timeline::Action::Mute(key) => {
                     if let Ok(lane) = dawsu_application::presentation::lane_by_key(&self.app, &key) {
                         self.app.mute(lane);
-                        self.lanes = timeline::lanes(&self.app);
                     }
                 }
                 timeline::Action::Solo(key) => {
                     if let Ok(lane) = dawsu_application::presentation::lane_by_key(&self.app, &key) {
                         self.app.solo(lane);
-                        self.lanes = timeline::lanes(&self.app);
                     }
                 }
             } }

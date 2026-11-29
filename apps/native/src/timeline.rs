@@ -3,7 +3,7 @@
 //! overview strip of the whole song, and the playhead.
 
 use crate::lanes::{HeaderRow, header_rows, lane_sound};
-use dawsu_application::{Application, view::snapshot_view};
+use dawsu_application::{Application, view::SceneSnapshot};
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Shape, Stroke};
 
 /// What part of the song the timeline shows: its left edge and its zoom, and whether a press that
@@ -64,8 +64,13 @@ pub struct Lanes {
 
 /// The lanes that have at least one hit, in the scene's order (the same view snapshot the Tauri app
 /// draws from, MAP.md W0-2), named and foldered as the Tauri lane headers do (MAP.md W1-3).
+#[cfg(test)]
 pub fn lanes(app: &Application) -> Lanes {
-    let Some(scene) = snapshot_view(app, true).scene else { return Lanes::default() };
+    dawsu_application::view::snapshot_view(app, true).scene.as_ref().map_or_else(Lanes::default, lanes_of)
+}
+
+/// [`lanes`] from a scene already built (the app keeps one per view state, `main.rs`).
+pub fn lanes_of(scene: &SceneSnapshot) -> Lanes {
     let layout = scene.lane_layout.as_ref();
     let mut rows: Vec<Row> = scene
         .lanes

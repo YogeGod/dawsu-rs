@@ -2,7 +2,7 @@
 //! events the timeline sends to the editor's tools. The tools themselves are the editor's
 //! (`Application::pointer_in_view`), the same ones the Tauri canvas drives.
 
-use dawsu_application::{Application, PointerPhase, view::snapshot_view};
+use dawsu_application::{Application, PointerPhase, view::SceneSnapshot};
 use dawsu_editor::{
     tempo::SnapMode,
     tools::{PointerButton, PointerInput, PointerSurface, ToolKind},
@@ -21,7 +21,7 @@ const PILLS: [(ToolKind, &str, &str); 4] = [
 /// Grid divisions the Snap menu offers (1/1 to 1/16).
 const DIVISORS: [u32; 8] = [1, 2, 3, 4, 6, 8, 12, 16];
 
-pub fn show(ui: &mut egui::Ui, app: &mut Application) {
+pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>) {
     ui.add_enabled_ui(app.document().is_some(), |ui| {
         let tool = app.tool();
         for (kind, label, key) in PILLS {
@@ -30,7 +30,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application) {
             }
         }
         ui.separator();
-        let Some(scene) = snapshot_view(app, true).scene else { return };
+        let Some(scene) = scene else { return };
         let mode = match scene.snap_mode {
             "objects" => SnapMode::Objects,
             "relative" => SnapMode::GridRelative,

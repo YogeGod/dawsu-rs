@@ -1,0 +1,210 @@
+//! The Inspector (MAP.md W2-2): the selection (start, volume, sample set, additions, audition,
+//! duplicate, delete), the difficulty's coverage, and the bookmarks. Every change goes through the
+//! same `Application` calls the Tauri Inspector's actions make.
+
+use crate::timeline::Lanes;
+use crate::transport::{clock, parse_time};
+use dawsu_application::{Application, TimelineEdit, view::SceneSnapshot};
+use dawsu_foundation::{Hitsound, SampleSet};
+use eframe::egui::{self, RichText};
+
+/// What the Inspector holds between frames: the start time being typed.
+#[derive(Default)]
+pub struct Inspector {
+    start: Option<String>,
+}
+
+/// The volume range of the selected hits ("60–80%", or "80%" when they agree), from the lanes.
+pub fn selected_volume_range(lanes: &Lanes) -> Option<(i32, i32)> {
+    let volumes = lanes.rows.iter().flat_map(|row| row.volumes.iter().zip(&row.selected).filter(|(_, s)| **s).filter_map(|(v, _)| *v));
+    volumes.fold(None, |range, v| Some(range.map_or((v, v), |(lo, hi): (i32, i32)| (lo.min(v), hi.max(v)))))
+}
+
+/// The selected lanes' names ("Clap (Soft)", "Normal (Soft) +1"), as the Tauri summary shows them.
+pub fn selected_sounds(lanes: &Lanes) -> String {
+    let names: Vec<String> = lanes
+        .rows
+        .iter()
+        .filter(|row| row.selected.iter().any(|s| *s))
+        .map(|row| format!("{} ({})", row.name, row.set.split(" · ").next().unwrap_or(&row.set)))
+        .collect();
+    match names.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, rest @ ..] => format!("{first} +{}", rest.len()),
+    }
+}
+
+pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, lanes: &Lanes, state: &mut Inspector) {
+    let Some(scene) = scene else {
+        ui.label(RichText::new("Open a difficulty to start").weak());
+        return;
+    };
+    let path = app.document().map(|d| d.path.clone());
+
+    egui::CollapsingHeader::new("Selection").default_open(true).show(ui, |ui| {
+        let Some(selection) = scene.selection.as_ref().filter(|s| s.count > 0) else {
+            ui.label(RichText::new("Nothing selected").weak());
+            let mut insert = scene.insert_volume;
+            if ui.add(egui::Slider::new(&mut insert, 5..=100).text("Insert volume %")).changed() {
+                app.set_insert_volume(insert);
+            }
+            return;
+        };
+        let sounds = selected_sounds(lanes);
+        let plural = if selection.count == 1 { "" } else { "s" };
+        ui.label(format!("{} hit{plural} selected{}", selection.count, if sounds.is_empty() { String::new() } else { format!(" · {sounds}") }));
+
+        // Start: type a time and press Enter to move the selection there (as the Tauri Move button does).
+        ui.horizontal(|ui| {
+            ui.label("Start");
+            let text = state.start.get_or_insert_with(|| clock(selection.start));
+            let edit = ui.add(egui::TextEdit::singleline(text).desired_width(96.0).font(egui::TextStyle::Monospace));
+            if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                if let (Some(ms), Some(path)) = (parse_time(text), path.clone()) {
+                    app.apply_timeline_edit(&path, TimelineEdit::MoveSelectionStart(ms));
+                }
+                state.start = None;
+            } else if !edit.has_focus() {
+                state.start = Some(clock(selection.start));
+            }
+        });
+
+        // Volume: the selected hits' range; the slider sets them all, -5 and +5 move them together.
+        if let Some((lo, hi)) = selected_volume_range(lanes) {
+            ui.horizontal(|ui| {
+                ui.label("Volume");
+                ui.monospace(if lo == hi { format!("{lo}%") } else { format!("{lo}–{hi}%") });
+                if ui.small_button("−5").clicked() {
+                    app.selection_volume(-5, true);
+                }
+                if ui.small_button("+5").clicked() {
+                    app.selection_volume(5, true);
+                }
+                if ui.small_button("▶").on_hover_text("Audition the selection").clicked() {
+                    app.audition_selection();
+                }
+            });
+            let mut volume = hi;
+            let slider = ui.add(egui::Slider::new(&mut volume, 5..=100).suffix("%"));
+            if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
+                app.selection_volume(volume, false);
+            }
+        }
+
+        // Sample set and additions, lit when every selected hit has them.
+        ui.horizontal(|ui| {
+            for (label, set) in [("Soft", SampleSet::Soft), ("Normal", SampleSet::Normal), ("Drum", SampleSet::Drum)] {
+                let on = selection.sample_set.is_some_and(|s| s.eq_ignore_ascii_case(label));
+                if ui.selectable_label(on, label).on_hover_text(format!("Set sample set to {label}")).clicked() {
+                    app.set_selection_sample_set(set);
+                }
+            }
+        });
+        if let Some(additions) = &selection.additions {
+            ui.horizontal(|ui| {
+                for (label, title, state, sound) in [
+                    ("W", "Whistle", additions.whistle, Hitsound::Whistle),
+                    ("F", "Finish", additions.finish, Hitsound::Finish),
+                    ("C", "Clap", additions.clap, Hitsound::Clap),
+                ] {
+                    let text = if state == "mixed" { format!("{label}*") } else { label.to_string() };
+                    if ui.selectable_label(state == "on", text).on_hover_text(title).clicked() {
+                        app.toggle_selection_addition(sound);
+                    }
+                }
+            });
+        }
+        ui.label(RichText::new(format!("On object: {}", selection.object)).weak());
+        ui.horizontal(|ui| {
+            if ui.button("Duplicate").clicked() {
+                app.command("duplicate");
+            }
+            if ui.button("Delete").clicked() {
+                app.command("delete");
+            }
+        });
+    });
+
+    egui::CollapsingHeader::new("Difficulty").default_open(true).show(ui, |ui| {
+        let c = &scene.coverage;
+        let clear = c.empty == 0 && c.orphaned == 0;
+        ui.horizontal(|ui| {
+            ui.label("Coverage");
+            if clear {
+                ui.label(RichText::new("All clear").color(crate::theme::DARK.play));
+            } else {
+                ui.label(RichText::new(format!("{} of {} objects without hitsounds", c.empty, c.total_objects)).color(crate::theme::DARK.warning));
+            }
+        });
+        for difficulty in &scene.difficulties {
+            let name = difficulty.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let current = path.as_deref() == Some(difficulty.as_path());
+            if ui.selectable_label(current, name).clicked() && !current {
+                app.request_open(difficulty.clone());
+            }
+        }
+    });
+
+    egui::CollapsingHeader::new("Bookmarks").default_open(true).show(ui, |ui| {
+        let bookmarks: Vec<(f64, Option<String>)> =
+            app.document().map(|d| d.bookmarks().iter().map(|b| (b.time.ms(), b.label.clone())).collect()).unwrap_or_default();
+        if bookmarks.is_empty() {
+            ui.label(RichText::new("No bookmarks").weak());
+        }
+        for (time, label) in bookmarks {
+            ui.horizontal(|ui| {
+                if ui.link(clock(time)).on_hover_text("Go to").clicked() {
+                    app.jump_to_bookmark(time);
+                }
+                if let Some(label) = label {
+                    ui.label(label);
+                }
+            });
+        }
+        if ui.button("+ Bookmark at the playhead").clicked()
+            && let Err(error) = app.add_bookmark(None)
+        {
+            app.set_error(Some(error));
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::timeline::Row;
+
+    fn row(name: &str, set: &str, volumes: &[Option<i32>], selected: &[bool]) -> Row {
+        Row {
+            scene_row: 0,
+            key: String::new(),
+            name: name.into(),
+            set: set.into(),
+            group: None,
+            muted: false,
+            solo: false,
+            hits_ms: vec![0.0; volumes.len()],
+            volumes: volumes.to_vec(),
+            selected: selected.to_vec(),
+        }
+    }
+
+    #[test]
+    fn the_summary_reads_the_selected_hits() {
+        let lanes = Lanes {
+            rows: vec![
+                row("Clap", "Soft", &[Some(60), Some(80), Some(100)], &[true, true, false]),
+                row("Normal", "Soft · skin", &[Some(40)], &[false]),
+                row("Whistle", "Drum", &[None, Some(70)], &[true, true]),
+            ],
+            header: Vec::new(),
+        };
+        // The muted hit (None) counts for no volume; the unselected 100% and 40% stay out.
+        assert_eq!(selected_volume_range(&lanes), Some((60, 80)));
+        assert_eq!(selected_sounds(&lanes), "Clap (Soft) +1");
+        let none = Lanes { rows: vec![row("Clap", "Soft", &[Some(60)], &[false])], header: Vec::new() };
+        assert_eq!(selected_volume_range(&none), None);
+        assert_eq!(selected_sounds(&none), "");
+    }
+}
