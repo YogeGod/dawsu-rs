@@ -23,15 +23,16 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
-        Ok(Box::new(Native { app, view: timeline::View::default(), rows: Vec::new(), rows_for: None }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), rows: Vec::new(), song: timeline::Song::default(), rows_for: None }))
     }))
 }
 
 struct Native {
     app: Application,
     view: timeline::View,
-    /// The rows of the open map, rebuilt when another map opens.
+    /// The rows and song row of the open map, rebuilt when another map opens.
     rows: Vec<timeline::Row>,
+    song: timeline::Song,
     rows_for: Option<PathBuf>,
 }
 
@@ -42,10 +43,15 @@ impl eframe::App for Native {
         let path = self.app.document().map(|d| d.path.clone());
         if path != self.rows_for {
             self.rows = timeline::rows(&self.app);
+            self.song = timeline::song(&self.app);
             self.rows_for = path;
             // Open where the hits start, not at 0:00 (Pan's first object is at 0:29.582).
             let first = self.rows.iter().filter_map(|r| r.hits_ms.first().copied()).fold(f64::INFINITY, f64::min);
             self.view = timeline::View { start_ms: if first.is_finite() { first - 1000.0 } else { 0.0 }, ..timeline::View::default() };
+        }
+        // The waveform arrives after the map opens: refresh the song row when it does.
+        if self.song.peaks.len() != self.app.active_waveform().len() {
+            self.song = timeline::song(&self.app);
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Space)) && self.app.document().is_some() {
             self.app.play_pause();
@@ -83,7 +89,7 @@ impl eframe::App for Native {
                     self.view.start_ms = playhead - width * 0.1;
                 }
             }
-            if let Some(ms) = timeline::show(ui, &self.rows, &mut self.view, playhead) {
+            if let Some(ms) = timeline::show(ui, &self.app, &self.rows, &self.song, &mut self.view, playhead) {
                 self.app.seek(ms);
             }
         });

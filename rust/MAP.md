@@ -19,7 +19,7 @@ with its test and screenshot results. Stop after each wave (ADR-007).
 
 | Unit | What | State |
 | --- | --- | --- |
-| W1-1 | Timeline painter: ruler, grid and snap lines, lanes, hits, waveform, playhead, objects overview (from `editor/canvas.js`, `lib/view.js`, `lib/rollPaint.js`) | open |
+| W1-1 | Timeline painter: ruler, grid and snap lines, lanes, hits, waveform, playhead, objects overview (from `editor/canvas.js`, `lib/view.js`, `lib/rollPaint.js`) | done 2026-11-29: bar/beat ruler (the tempo map's `ruler_ticks`, bars from `editor_bar_at`), song row (waveform, circles, slider bodies and spinners), overview strip (moments in `overviewVolumeHex`'s bands; a click moves the view). Tests 7/7 (ticks and bar numbers on a 120 BPM map, song row objects and moments, overview bands at their JS edges); clippy clean ([screens/w1-1-side-by-side.png](screens/w1-1-side-by-side.png)). Left for later: combo numbers and colours on the circles, the waveform's low/mid/high colours |
 | W1-2 | Transport bar: play, stop, loop, time, BPM, go to time | open |
 | W1-3 | Lane headers: mute, solo, names, folders, height | open |
 

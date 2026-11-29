@@ -1,6 +1,6 @@
-//! The read-only hitsound timeline (MAP.md W0-1): one row per lane that has hits, each hit drawn
-//! as a diamond at its time, a seconds ruler and the playhead. Wave 1 replaces the ruler with
-//! bars and beats from the timing points and adds the waveform and object overview.
+//! The hitsound timeline (MAP.md W0-1, W1-1): the bar ruler, the song row (waveform and the map's
+//! objects), one row per lane that has hits with each hit a diamond in its volume's colour, the
+//! overview strip of the whole song, and the playhead.
 
 use dawsu_application::{Application, view::snapshot_view};
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Shape, Stroke};
@@ -57,68 +57,171 @@ pub fn rows(app: &Application) -> Vec<Row> {
     rows
 }
 
+/// The song row and the overview's data, read once when a map opens.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Song {
+    pub duration_ms: f64,
+    /// The waveform's peaks, evenly spread over `duration_ms`.
+    pub peaks: Vec<f32>,
+    /// Circles and slider heads (`kind`, time), and slider bodies and spinners (start, end).
+    pub objects: Vec<(&'static str, f64)>,
+    pub spans: Vec<(f64, f64)>,
+    /// Every moment's time and volume, for the overview strip.
+    pub moments: Vec<(f64, i32)>,
+}
+
+pub fn song(app: &Application) -> Song {
+    let Some(document) = app.document() else { return Song::default() };
+    let overlay = dawsu_application::presentation::gameplay_overlay(document);
+    Song {
+        duration_ms: app.duration_ms().max(document.duration_ms()),
+        peaks: app.active_waveform().iter().map(|bin| bin.peak).collect(),
+        objects: overlay.points.iter().map(|&(kind, time, _)| (kind, time)).collect(),
+        spans: overlay.spans.iter().map(|&(_, start, end, _)| (start, end)).collect(),
+        moments: document.composer.hitsounds().moments().iter().map(|m| (m.time().ms(), m.volume())).collect(),
+    }
+}
+
+/// The ruler's ticks in `view` over `width` px: each tick's time, and its bar number when it starts
+/// a bar. Beats or bars by zoom, as the tempo map spaces them (`TempoMap::ruler_ticks`); bar numbers
+/// follow the editor's time signatures (`Document::editor_bar_at`).
+pub fn ticks(app: &Application, view: &View, width: f32) -> Vec<(f64, Option<i64>)> {
+    let Some(document) = app.document() else { return Vec::new() };
+    let end = view.ms_of(width);
+    document
+        .composer
+        .tempo
+        .ruler_ticks(view.start_ms.max(0.0), end, 1.0 / view.ms_per_px)
+        .map(|time| {
+            let (bar_beat, _) = document.editor_bar_at(time);
+            (time.ms(), (bar_beat.beat == 1 && bar_beat.beat_fraction < 1e-6).then_some(bar_beat.bar))
+        })
+        .collect()
+}
+
+/// An overview dot's colour: three volume bands, as `overviewVolumeHex` in `ui/src/editor/canvas.js`.
+pub fn overview_colour(volume: i32) -> egui::Color32 {
+    match volume {
+        75.. => egui::Color32::from_rgb(0xff, 0x6b, 0x81),
+        45.. => egui::Color32::from_rgb(0xb3, 0x88, 0xff),
+        _ => egui::Color32::from_rgb(0x64, 0xb5, 0xf6),
+    }
+}
+
 const HEADER_W: f32 = 180.0;
 const RULER_H: f32 = 24.0;
+const SONG_H: f32 = 64.0;
 const ROW_H: f32 = 30.0;
+const OVERVIEW_H: f32 = 28.0;
 
-/// Draws the timeline into the rest of `ui` and handles its scrolling and zoom: plain wheel
-/// scrolls the rows, Shift+wheel pans time, Ctrl+wheel zooms time at the pointer (dawsu!'s DAW
-/// preset, `.claude/skills/daw-ui-presets`). Returns the time a click on the lanes or the ruler
-/// asks the playhead to move to.
-pub fn show(ui: &mut egui::Ui, rows: &[Row], view: &mut View, playhead_ms: f64) -> Option<f64> {
+/// Draws the timeline into the rest of `ui`: the bar ruler, the song row (waveform and objects),
+/// the lanes, and the overview strip of the whole song. Plain wheel scrolls the rows, Shift+wheel
+/// pans time, Ctrl+wheel zooms time at the pointer (dawsu!'s DAW preset); a click on the overview
+/// moves the view there. Returns the time a click on the ruler, the song row or the lanes asks
+/// the playhead to move to.
+pub fn show(ui: &mut egui::Ui, app: &Application, rows: &[Row], song: &Song, view: &mut View, playhead_ms: f64) -> Option<f64> {
+    let p = &crate::theme::DARK;
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-    let lanes = Rect::from_min_max(Pos2::new(rect.left() + HEADER_W, rect.top() + RULER_H), rect.max);
-    let seek = response
-        .clicked()
-        .then(|| response.interact_pointer_pos())
-        .flatten()
-        .filter(|p| p.x >= lanes.left())
-        .map(|p| view.ms_of(p.x - lanes.left()).max(0.0));
+    let time_left = rect.left() + HEADER_W;
+    let overview = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), rect.max);
+    let main = Rect::from_min_max(rect.min, Pos2::new(rect.right(), overview.top()));
+    let song_row = Rect::from_min_max(Pos2::new(time_left, main.top() + RULER_H), Pos2::new(main.right(), main.top() + RULER_H + SONG_H));
+    let lanes = Rect::from_min_max(Pos2::new(time_left, song_row.bottom()), main.max);
+    let width = main.right() - time_left;
+
     if response.hovered() {
         let (scroll, zoom, shift) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.modifiers.shift));
         if zoom != 1.0 {
-            let x = ui.input(|i| i.pointer.hover_pos()).map_or(0.0, |p| p.x - lanes.left());
+            let x = ui.input(|i| i.pointer.hover_pos()).map_or(0.0, |p| p.x - time_left);
             view.zoom_at(x, 1.0 / f64::from(zoom));
         } else if shift || scroll.x != 0.0 {
             let dx = if shift { scroll.y + scroll.x } else { scroll.x };
             view.start_ms -= f64::from(dx) * view.ms_per_px;
         }
     }
+    let mut seek = None;
+    if let Some(pos) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged()) {
+        if overview.contains(pos) && song.duration_ms > 0.0 {
+            // Centre the view on the clicked part of the song.
+            let at = f64::from((pos.x - overview.left()) / overview.width()) * song.duration_ms;
+            view.start_ms = at - f64::from(width) * view.ms_per_px / 2.0;
+        } else if response.clicked() && pos.x >= time_left {
+            seek = Some(view.ms_of(pos.x - time_left).max(0.0));
+        }
+    }
     view.start_ms = view.start_ms.max(-1000.0);
 
     let painter = ui.painter_at(rect);
-    let visuals = ui.visuals();
-    painter.rect_filled(rect, 0.0, crate::theme::DARK.canvas);
-    painter.rect_filled(Rect::from_min_max(rect.min, Pos2::new(lanes.left(), rect.bottom())), 0.0, visuals.panel_fill);
+    painter.rect_filled(rect, 0.0, p.canvas);
+    painter.rect_filled(Rect::from_min_max(main.min, Pos2::new(time_left, main.bottom())), 0.0, p.panel);
+    painter.rect_filled(Rect::from_min_max(Pos2::new(time_left, main.top()), Pos2::new(main.right(), main.top() + RULER_H)), 0.0, p.chrome);
+    painter.rect_filled(song_row, 0.0, p.grid);
 
-    // Seconds ruler: a tick every 1, 5 or 10 s, whichever keeps ticks at least 60 px apart.
-    let step = [1000.0, 5000.0, 10000.0, 30000.0, 60000.0].into_iter().find(|s| s / view.ms_per_px >= 60.0).unwrap_or(60000.0);
-    let mut t = (view.start_ms / step).floor() * step;
-    while view.x_of(t) < lanes.width() {
-        let x = lanes.left() + view.x_of(t);
-        if x >= lanes.left() {
-            painter.line_segment([Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())], Stroke::new(1.0, visuals.faint_bg_color));
-            let secs = (t / 1000.0).round() as i64;
-            painter.text(Pos2::new(x + 3.0, rect.top() + 4.0), Align2::LEFT_TOP, format!("{}:{:02}", secs / 60, secs % 60), FontId::monospace(11.0), visuals.weak_text_color());
+    // Bars and beats: bar lines run through every row and carry the bar number in the ruler. A red
+    // line restarts the bar count, so two bars can start a pixel apart: the later label is skipped.
+    let mut last_label = f32::NEG_INFINITY;
+    for (ms, bar) in ticks(app, view, width) {
+        let x = time_left + view.x_of(ms);
+        if x < time_left {
+            continue;
         }
-        t += step;
+        let colour = if bar.is_some() { p.major } else { p.grid };
+        painter.line_segment([Pos2::new(x, main.top() + if bar.is_some() { 0.0 } else { RULER_H - 6.0 }), Pos2::new(x, main.bottom())], Stroke::new(1.0, colour));
+        if let Some(bar) = bar.filter(|_| x - last_label >= 24.0) {
+            last_label = x;
+            painter.text(Pos2::new(x + 3.0, main.top() + 4.0), Align2::LEFT_TOP, bar.to_string(), FontId::proportional(12.0), p.secondary);
+        }
+    }
+
+    // The song row: the waveform, slider bodies and spinners as bands, circles and slider heads.
+    painter.text(Pos2::new(rect.left() + 10.0, song_row.center().y), Align2::LEFT_CENTER, "Song · objects", FontId::proportional(13.0), p.text);
+    if song.duration_ms > 0.0 && !song.peaks.is_empty() {
+        let ms_per_bin = song.duration_ms / song.peaks.len() as f64;
+        let mid = song_row.center().y;
+        for column in 0..width as usize {
+            let from = view.ms_of(column as f32) / ms_per_bin;
+            let to = view.ms_of(column as f32 + 1.0) / ms_per_bin;
+            let (a, b) = (from.max(0.0) as usize, (to.ceil().max(0.0) as usize).min(song.peaks.len()));
+            if a >= b {
+                continue;
+            }
+            let peak = song.peaks[a..b].iter().copied().fold(0.0f32, f32::max).min(1.0);
+            let h = peak * (SONG_H / 2.0 - 4.0);
+            let x = time_left + column as f32;
+            painter.line_segment([Pos2::new(x, mid - h), Pos2::new(x, mid + h)], Stroke::new(1.0, p.teal.gamma_multiply(0.45)));
+        }
+    }
+    let object_y = song_row.center().y;
+    for &(start, end) in &song.spans {
+        let (a, b) = (time_left + view.x_of(start), time_left + view.x_of(end));
+        if b < time_left || a > main.right() {
+            continue;
+        }
+        painter.rect_filled(Rect::from_min_max(Pos2::new(a.max(time_left), object_y - 8.0), Pos2::new(b.min(main.right()), object_y + 8.0)), 8.0, OBJECT.gamma_multiply(0.55));
+    }
+    for &(_, time) in &song.objects {
+        let x = time_left + view.x_of(time);
+        if x < time_left - 10.0 || x > main.right() + 10.0 {
+            continue;
+        }
+        painter.circle(Pos2::new(x, object_y), 9.0, OBJECT, Stroke::new(1.5, p.text));
     }
 
     for (i, row) in rows.iter().enumerate() {
         let top = lanes.top() + i as f32 * ROW_H;
-        if top > rect.bottom() {
+        if top > lanes.bottom() {
             break;
         }
         let mid = top + ROW_H / 2.0;
-        painter.line_segment([Pos2::new(rect.left(), top + ROW_H), Pos2::new(rect.right(), top + ROW_H)], Stroke::new(1.0, visuals.faint_bg_color));
-        painter.text(Pos2::new(rect.left() + 10.0, mid), Align2::LEFT_CENTER, &row.name, FontId::proportional(13.0), visuals.text_color());
+        painter.line_segment([Pos2::new(rect.left(), top + ROW_H), Pos2::new(main.right(), top + ROW_H)], Stroke::new(1.0, p.grid));
+        painter.text(Pos2::new(rect.left() + 10.0, mid), Align2::LEFT_CENTER, &row.name, FontId::proportional(13.0), p.text);
         for (&ms, &volume) in row.hits_ms.iter().zip(&row.volumes) {
-            // Hit diamonds take their volume's colour; muted hits are grey (as the Tauri timeline draws them).
-            let colour = volume.map_or(crate::theme::MUTED_HIT, crate::theme::volume_colour);
-            let x = lanes.left() + view.x_of(ms);
-            if x < lanes.left() - 6.0 || x > lanes.right() + 6.0 {
+            let x = time_left + view.x_of(ms);
+            if x < time_left - 6.0 || x > main.right() + 6.0 {
                 continue;
             }
+            // Hit diamonds take their volume's colour; muted hits are grey (as the Tauri timeline draws them).
+            let colour = volume.map_or(crate::theme::MUTED_HIT, crate::theme::volume_colour);
             let r = 6.0;
             painter.add(Shape::convex_polygon(
                 vec![Pos2::new(x, mid - r), Pos2::new(x + r, mid), Pos2::new(x, mid + r), Pos2::new(x - r, mid)],
@@ -128,12 +231,29 @@ pub fn show(ui: &mut egui::Ui, rows: &[Row], view: &mut View, playhead_ms: f64) 
         }
     }
 
-    let px = lanes.left() + view.x_of(playhead_ms);
-    if (lanes.left()..=lanes.right()).contains(&px) {
-        painter.line_segment([Pos2::new(px, rect.top()), Pos2::new(px, rect.bottom())], Stroke::new(1.5, crate::theme::DARK.text));
+    // Overview: every moment of the song as a dot in its volume band, and the part in view.
+    painter.rect_filled(overview, 0.0, p.panel);
+    painter.text(Pos2::new(overview.left() + 10.0, overview.center().y), Align2::LEFT_CENTER, "Overview", FontId::proportional(11.0), p.muted);
+    let strip = Rect::from_min_max(Pos2::new(time_left, overview.top() + 4.0), Pos2::new(overview.right() - 8.0, overview.bottom() - 4.0));
+    if song.duration_ms > 0.0 {
+        let x_of = |ms: f64| strip.left() + (ms / song.duration_ms) as f32 * strip.width();
+        for &(time, volume) in &song.moments {
+            painter.circle_filled(Pos2::new(x_of(time), strip.center().y), 1.5, overview_colour(volume));
+        }
+        let window = Rect::from_min_max(Pos2::new(x_of(view.start_ms), strip.top()), Pos2::new(x_of(view.ms_of(width)), strip.bottom()));
+        painter.rect_stroke(window, 2.0, Stroke::new(1.0, p.secondary), egui::StrokeKind::Inside);
+        painter.line_segment([Pos2::new(x_of(playhead_ms), strip.top()), Pos2::new(x_of(playhead_ms), strip.bottom())], Stroke::new(1.0, p.text));
+    }
+
+    let px = time_left + view.x_of(playhead_ms);
+    if (time_left..=main.right()).contains(&px) {
+        painter.line_segment([Pos2::new(px, main.top()), Pos2::new(px, main.bottom())], Stroke::new(1.5, p.text));
     }
     seek
 }
+
+/// Object circles: the dark red of the Tauri timeline's song row.
+const OBJECT: egui::Color32 = egui::Color32::from_rgb(0xa8, 0x3a, 0x3a);
 
 #[cfg(test)]
 mod tests {
@@ -170,5 +290,63 @@ mod tests {
         assert_eq!(names, ["normal-hitnormal", "normal-hitwhistle"], "{rows:?}");
         assert_eq!(rows[0].hits_ms, [1000.0, 1500.0]);
         assert_eq!(rows[1].hits_ms, [1000.0]);
+    }
+
+    fn open_test_map(name: &str) -> (Scratch, Application) {
+        let scratch = Scratch::new(name);
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        std::fs::write(&map, "osu file format v14
+
+[General]
+Mode:0
+
+[Metadata]
+Version:Hard
+
+[TimingPoints]
+0,500,4,1,0,100,1,0
+
+[HitObjects]
+256,192,1000,1,2,0:0:0:0:
+256,192,1500,1,0,0:0:0:0:
+").unwrap();
+        let mut app = Application::with_data_root(scratch.path("data"));
+        app.request_open(map);
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        (scratch, app)
+    }
+
+    #[test]
+    fn ticks_fall_on_beats_and_number_the_bars() {
+        let (_scratch, app) = open_test_map("native-ticks");
+        // 120 BPM 4/4 from 0 ms; 5 ms a pixel puts a beat every 100 px, so every beat is a tick.
+        let ticks = ticks(&app, &View { start_ms: 0.0, ms_per_px: 5.0 }, 1000.0);
+        let times: Vec<f64> = ticks.iter().map(|t| t.0).collect();
+        assert_eq!(times, [0.0, 500.0, 1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 3500.0, 4000.0, 4500.0, 5000.0]);
+        let bars: Vec<(f64, i64)> = ticks.iter().filter_map(|&(t, bar)| bar.map(|b| (t, b))).collect();
+        assert_eq!(bars, [(0.0, 1), (2000.0, 2), (4000.0, 3)]);
+        assert!(super::ticks(&Application::with_data_root(_scratch.path("other")), &View::default(), 500.0).is_empty(), "no map: no ticks");
+    }
+
+    #[test]
+    fn the_song_row_has_the_objects_and_the_overview_every_moment() {
+        let (_scratch, app) = open_test_map("native-song");
+        let song = song(&app);
+        assert_eq!(song.objects, [("circle", 1000.0), ("circle", 1500.0)]);
+        assert_eq!(song.moments, [(1000.0, 100), (1500.0, 100)]);
+        assert!(song.duration_ms >= 1500.0);
+    }
+
+    /// The three bands of `overviewVolumeHex` (ui/src/editor/canvas.js), at their edges.
+    #[test]
+    fn overview_dots_take_the_js_volume_bands() {
+        use egui::Color32;
+        let (pink, purple, blue) = (Color32::from_rgb(0xff, 0x6b, 0x81), Color32::from_rgb(0xb3, 0x88, 0xff), Color32::from_rgb(0x64, 0xb5, 0xf6));
+        for (volume, colour) in [(100, pink), (75, pink), (74, purple), (45, purple), (44, blue), (5, blue), (0, blue)] {
+            assert_eq!(overview_colour(volume), colour, "volume {volume}");
+        }
     }
 }
