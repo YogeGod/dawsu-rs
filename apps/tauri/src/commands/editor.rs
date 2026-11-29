@@ -9,6 +9,18 @@ use crate::{Editor, Request, ask, folders, osu_link};
 
 static LAST_MAIN_WINDOW_TITLE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
+/// "Song [Difficulty] — dawsu!" from the map's own title (the scene's `title` already ends in
+/// the difficulty); `None` keeps the current title.
+pub(crate) fn main_window_title(snapshot: &crate::scene::ViewSnapshot) -> Option<String> {
+    if let Some(scene) = &snapshot.scene {
+        Some(dawsu_application::presentation::format_editor_window_title(&scene.map_title, &scene.version, &scene.path))
+    } else if !snapshot.has_document {
+        Some("dawsu!".to_string())
+    } else {
+        None
+    }
+}
+
 #[tauri::command]
 pub(crate) fn editor_view(
     window: tauri::WebviewWindow,
@@ -20,27 +32,7 @@ pub(crate) fn editor_view(
 ) -> Result<ViewResponse, String> {
     let view = ask(&state, |tx| Request::View(scene, action, fresh.unwrap_or(false), tick_rev, tx))?;
     if let ViewResponse::View(snapshot) = &view {
-        let next_title = if let Some(scene_val) = &snapshot.scene {
-            let map_title = scene_val.title.as_str();
-            let version = scene_val.version.as_str();
-            let file_stem = scene_val
-                .path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("");
-            Some(if !version.is_empty() && !map_title.is_empty() {
-                format!("{map_title} [{version}] — dawsu!")
-            } else if !file_stem.is_empty() {
-                format!("{file_stem} — dawsu!")
-            } else {
-                "dawsu!".to_string()
-            })
-        } else if !snapshot.has_document {
-            Some("dawsu!".to_string())
-        } else {
-            None
-        };
-        if let Some(title) = next_title {
+        if let Some(title) = main_window_title(snapshot) {
             let changed = LAST_MAIN_WINDOW_TITLE
                 .lock()
                 .map(|mut last| {
