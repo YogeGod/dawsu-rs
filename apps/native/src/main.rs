@@ -7,6 +7,9 @@
 mod input;
 mod inspector;
 mod lanes;
+mod menus;
+mod menus_data;
+mod palette;
 mod tools;
 mod theme;
 mod timeline;
@@ -28,7 +31,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default() }))
     }))
 }
 
@@ -44,6 +47,7 @@ struct Native {
     token: Option<dawsu_application::ViewStateToken>,
     inspector: inspector::Inspector,
     scene: Option<dawsu_application::view::SceneSnapshot>,
+    palette: palette::Palette,
 }
 
 impl eframe::App for Native {
@@ -72,7 +76,10 @@ impl eframe::App for Native {
         }
         // Keys run the editor's keymap (the Tauri app's shortcuts: tools 1-4, Delete, Ctrl+Z, Space...),
         // except while the time readout holds typed text.
-        if self.app.document().is_some() && !transport::typing(&self.transport) && !ctx.egui_wants_keyboard_input() {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {
+            self.palette.open();
+        }
+        if self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !ctx.egui_wants_keyboard_input() {
             let presses: Vec<_> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
                 egui::Event::Key { key, pressed: true, modifiers, .. } => input::chord(*key, *modifiers),
                 _ => None,
@@ -84,14 +91,15 @@ impl eframe::App for Native {
 
         egui::Panel::top("menu").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
-                ui.menu_button("File", |ui| {
-                    if ui.button("Open…").clicked() {
-                        ui.close();
+                match menus::show(ui, &mut self.app) {
+                    Some(menus::Ask::OpenMap) => {
                         if let Some(map) = rfd::FileDialog::new().add_filter("osu! difficulty", &["osu"]).pick_file() {
                             self.app.request_open(map);
                         }
                     }
-                });
+                    Some(menus::Ask::Palette) => self.palette.open(),
+                    None => {}
+                }
                 ui.separator();
                 let title = self.app.document().map(|d| d.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
                 ui.label(title.unwrap_or_else(|| "No map open".into()));
@@ -145,6 +153,7 @@ impl eframe::App for Native {
             } }
         });
 
+        palette::show(&ctx, &mut self.app, &mut self.palette);
         if self.app.is_playing() || self.app.is_busy() {
             ctx.request_repaint_after(Duration::from_millis(16));
         } else {
