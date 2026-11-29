@@ -1,11 +1,12 @@
 # Handoff: dawsu! to a pure Rust app
 
-Where it stands (2026-11-29): wave 0 is done and stopped for Yoge's go-ahead (ADR-007).
-- W0-1: `apps/native` (dawsu-native, eframe 0.37) opens a map, draws its hitsound lanes and hits, seeks on click, plays with Space.
-- W0-2: the view snapshot lives in `dawsu_application::view`; both apps read it.
-- W0-3: dawsu!'s palette, fonts and the volume colours of hit diamonds.
+Where it stands (2026-11-29): waves 0 and 1 are done; stopped for Yoge's go-ahead (ADR-007).
+- W0: dawsu-native opens a map and plays; the view snapshot is shared (`dawsu_application::view`); dawsu!'s theme.
+- W1-1: bar ruler, song row (waveform, objects), overview strip.
+- W1-2: transport bar and go-to-time readout.
+- W1-3: lane headers in sample-set folders, lane names as the Tauri app gives them, mute and solo.
 
-Next: wave 1 (MAP.md), starting with W1-1, the timeline painter (bar ruler from the timing points, waveform, objects row, overview), then W1-2 transport and W1-3 lane headers (which ports the lane display names from `editor/lanes.js`).
+Next: wave 2, editing (MAP.md): W2-1 tools (select, draw, erase, snap), W2-2 the Inspector, W2-3 menus and the command palette, W2-4 the browser panel.
 
 Build and run (own target dir; never share it with another worktree):
 

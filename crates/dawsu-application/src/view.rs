@@ -203,6 +203,17 @@ pub struct SceneLaneLayout {
     plain_list: bool,
 }
 
+impl SceneLaneLayout {
+    /// The sample-set folders in the mapper's order (`normal`, `soft`, `drum`).
+    pub fn folder_order(&self) -> &[String] {
+        &self.folder_order
+    }
+    /// The mapper's own lane names, by `SceneLane::colour_key`.
+    pub fn lane_name(&self, colour_key: &str) -> Option<&str> {
+        self.lane_names.get(colour_key).map(String::as_str)
+    }
+}
+
 impl From<&LaneLayout> for SceneLaneLayout {
     fn from(layout: &LaneLayout) -> Self {
         Self {

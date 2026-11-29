@@ -2,6 +2,7 @@
 //! objects), one row per lane that has hits with each hit a diamond in its volume's colour, the
 //! overview strip of the whole song, and the playhead.
 
+use crate::lanes::{HeaderRow, header_rows, lane_sound};
 use dawsu_application::{Application, view::snapshot_view};
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Shape, Stroke};
 
@@ -36,17 +37,40 @@ impl View {
 /// One lane with its hits' times, in the composer's lane order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
+    /// The scene's lane key, which mute and solo name the lane by.
+    pub key: String,
+    /// The header's name ("Clap 2", or the mapper's own name) and tag ("Soft", "File").
     pub name: String,
+    pub set: String,
+    pub group: Option<&'static str>,
+    pub muted: bool,
+    pub solo: bool,
     pub hits_ms: Vec<f64>,
     /// Each hit's volume (its own gain, else its moment's), or `None` when it is muted.
     pub volumes: Vec<Option<i32>>,
 }
 
-/// The lanes that have at least one hit, in the scene's order: the same view snapshot the Tauri
-/// app draws from (`dawsu_application::view`, MAP.md W0-2).
-pub fn rows(app: &Application) -> Vec<Row> {
-    let Some(scene) = snapshot_view(app, true).scene else { return Vec::new() };
-    let mut rows: Vec<Row> = scene.lanes.iter().map(|lane| Row { name: lane.name.clone(), hits_ms: Vec::new(), volumes: Vec::new() }).collect();
+/// The lanes that have hits and the header rows that lay them out in sample-set folders.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Lanes {
+    pub rows: Vec<Row>,
+    pub header: Vec<HeaderRow>,
+}
+
+/// The lanes that have at least one hit, in the scene's order (the same view snapshot the Tauri app
+/// draws from, MAP.md W0-2), named and foldered as the Tauri lane headers do (MAP.md W1-3).
+pub fn lanes(app: &Application) -> Lanes {
+    let Some(scene) = snapshot_view(app, true).scene else { return Lanes::default() };
+    let layout = scene.lane_layout.as_ref();
+    let mut rows: Vec<Row> = scene
+        .lanes
+        .iter()
+        .map(|lane| {
+            let sound = lane_sound(&lane.name, lane.group, lane.index, lane.family.as_deref());
+            let name = layout.and_then(|l| l.lane_name(&lane.colour_key)).map_or(sound.name, str::to_string);
+            Row { key: lane.key.clone(), name, set: sound.set, group: lane.group, muted: lane.muted, solo: lane.solo, hits_ms: Vec::new(), volumes: Vec::new() }
+        })
+        .collect();
     for (time, volume, hits) in scene.moments.hits_by_time() {
         for (row, gain, muted) in hits {
             rows[row].hits_ms.push(time);
@@ -54,7 +78,19 @@ pub fn rows(app: &Application) -> Vec<Row> {
         }
     }
     rows.retain(|row| !row.hits_ms.is_empty());
-    rows
+    let default_order = ["normal", "soft", "drum"].map(String::from);
+    let order: Vec<&str> = layout.map_or(&default_order[..], |l| l.folder_order()).iter().map(String::as_str).collect();
+    let groups: Vec<Option<&str>> = rows.iter().map(|r| r.group).collect();
+    let header = header_rows(&groups, &order);
+    Lanes { rows, header }
+}
+
+/// What a click on the timeline asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    Seek(f64),
+    Mute(String),
+    Solo(String),
 }
 
 /// The song row and the overview's data, read once when a map opens.
@@ -119,7 +155,7 @@ const OVERVIEW_H: f32 = 28.0;
 /// pans time, Ctrl+wheel zooms time at the pointer (dawsu!'s DAW preset); a click on the overview
 /// moves the view there. Returns the time a click on the ruler, the song row or the lanes asks
 /// the playhead to move to.
-pub fn show(ui: &mut egui::Ui, app: &Application, rows: &[Row], song: &Song, view: &mut View, playhead_ms: f64) -> Option<f64> {
+pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Song, view: &mut View, playhead_ms: f64) -> Option<Action> {
     let p = &crate::theme::DARK;
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     let time_left = rect.left() + HEADER_W;
@@ -139,14 +175,14 @@ pub fn show(ui: &mut egui::Ui, app: &Application, rows: &[Row], song: &Song, vie
             view.start_ms -= f64::from(dx) * view.ms_per_px;
         }
     }
-    let mut seek = None;
+    let mut action = None;
     if let Some(pos) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged()) {
         if overview.contains(pos) && song.duration_ms > 0.0 {
             // Centre the view on the clicked part of the song.
             let at = f64::from((pos.x - overview.left()) / overview.width()) * song.duration_ms;
             view.start_ms = at - f64::from(width) * view.ms_per_px / 2.0;
         } else if response.clicked() && pos.x >= time_left {
-            seek = Some(view.ms_of(pos.x - time_left).max(0.0));
+            action = Some(Action::Seek(view.ms_of(pos.x - time_left).max(0.0)));
         }
     }
     view.start_ms = view.start_ms.max(-1000.0);
@@ -207,21 +243,39 @@ pub fn show(ui: &mut egui::Ui, app: &Application, rows: &[Row], song: &Song, vie
         painter.circle(Pos2::new(x, object_y), 9.0, OBJECT, Stroke::new(1.5, p.text));
     }
 
-    for (i, row) in rows.iter().enumerate() {
+    for (i, header_row) in lanes_data.header.iter().enumerate() {
         let top = lanes.top() + i as f32 * ROW_H;
         if top > lanes.bottom() {
             break;
         }
         let mid = top + ROW_H / 2.0;
         painter.line_segment([Pos2::new(rect.left(), top + ROW_H), Pos2::new(main.right(), top + ROW_H)], Stroke::new(1.0, p.grid));
-        painter.text(Pos2::new(rect.left() + 10.0, mid), Align2::LEFT_CENTER, &row.name, FontId::proportional(13.0), p.text);
+        let row = match header_row {
+            HeaderRow::Folder { group, count } => {
+                // A sample-set folder: its name and how many lanes it holds, on a band across the row.
+                painter.rect_filled(Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(main.right(), top + ROW_H)), 0.0, p.chrome);
+                painter.text(Pos2::new(rect.left() + 10.0, mid), Align2::LEFT_CENTER, crate::lanes::folder_name(group), FontId::proportional(13.0), p.text);
+                painter.text(Pos2::new(time_left - 10.0, mid), Align2::RIGHT_CENTER, count.to_string(), FontId::proportional(11.0), p.muted);
+                continue;
+            }
+            HeaderRow::Lane(index) => &lanes_data.rows[*index],
+        };
+        // Mute and solo, then the lane's name with its tag ("Soft", "File") under it.
+        for (slot, (label, on, ask)) in [("M", row.muted, Action::Mute(row.key.clone())), ("S", row.solo, Action::Solo(row.key.clone()))].into_iter().enumerate() {
+            let button = Rect::from_min_size(Pos2::new(rect.left() + 8.0 + slot as f32 * 24.0, mid - 10.0), egui::vec2(20.0, 20.0));
+            if ui.put(button, egui::Button::selectable(on, label).small()).on_hover_text(if slot == 0 { "Mute" } else { "Solo" }).clicked() {
+                action = Some(ask);
+            }
+        }
+        painter.text(Pos2::new(rect.left() + 60.0, mid - 6.0), Align2::LEFT_CENTER, &row.name, FontId::proportional(13.0), if row.muted { p.muted } else { p.text });
+        painter.text(Pos2::new(rect.left() + 60.0, mid + 8.0), Align2::LEFT_CENTER, &row.set, FontId::proportional(10.0), p.muted);
         for (&ms, &volume) in row.hits_ms.iter().zip(&row.volumes) {
             let x = time_left + view.x_of(ms);
             if x < time_left - 6.0 || x > main.right() + 6.0 {
                 continue;
             }
             // Hit diamonds take their volume's colour; muted hits are grey (as the Tauri timeline draws them).
-            let colour = volume.map_or(crate::theme::MUTED_HIT, crate::theme::volume_colour);
+            let colour = volume.filter(|_| !row.muted).map_or(crate::theme::MUTED_HIT, crate::theme::volume_colour);
             let r = 6.0;
             painter.add(Shape::convex_polygon(
                 vec![Pos2::new(x, mid - r), Pos2::new(x + r, mid), Pos2::new(x, mid + r), Pos2::new(x - r, mid)],
@@ -249,7 +303,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, rows: &[Row], song: &Song, vie
     if (time_left..=main.right()).contains(&px) {
         painter.line_segment([Pos2::new(px, main.top()), Pos2::new(px, main.bottom())], Stroke::new(1.5, p.text));
     }
-    seek
+    action
 }
 
 /// Object circles: the dark red of the Tauri timeline's song row.
@@ -279,17 +333,18 @@ mod tests {
         // A whistle object at 1000 ms (hitnormal + hitwhistle) and a plain one at 1500 ms.
         std::fs::write(&map, "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,2,0:0:0:0:\n256,192,1500,1,0,0:0:0:0:\n").unwrap();
         let mut app = Application::with_data_root(scratch.path("data"));
-        assert!(rows(&app).is_empty(), "no map open: no rows");
+        assert!(lanes(&app).rows.is_empty(), "no map open: no rows");
         app.request_open(map);
         while app.is_busy() {
             app.poll();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        let rows = rows(&app);
-        let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
-        assert_eq!(names, ["normal-hitnormal", "normal-hitwhistle"], "{rows:?}");
+        let Lanes { rows, header } = lanes(&app);
+        let names: Vec<(&str, &str)> = rows.iter().map(|r| (r.name.as_str(), r.set.as_str())).collect();
+        assert_eq!(names, [("Normal", "Normal · skin"), ("Whistle", "Normal · skin")], "{rows:?}");
         assert_eq!(rows[0].hits_ms, [1000.0, 1500.0]);
         assert_eq!(rows[1].hits_ms, [1000.0]);
+        assert_eq!(header, [HeaderRow::Folder { group: "normal".into(), count: 2 }, HeaderRow::Lane(0), HeaderRow::Lane(1)]);
     }
 
     fn open_test_map(name: &str) -> (Scratch, Application) {

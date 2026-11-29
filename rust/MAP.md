@@ -21,7 +21,7 @@ with its test and screenshot results. Stop after each wave (ADR-007).
 | --- | --- | --- |
 | W1-1 | Timeline painter: ruler, grid and snap lines, lanes, hits, waveform, playhead, objects overview (from `editor/canvas.js`, `lib/view.js`, `lib/rollPaint.js`) | done 2026-11-29: bar/beat ruler (the tempo map's `ruler_ticks`, bars from `editor_bar_at`), song row (waveform, circles, slider bodies and spinners), overview strip (moments in `overviewVolumeHex`'s bands; a click moves the view). Tests 7/7 (ticks and bar numbers on a 120 BPM map, song row objects and moments, overview bands at their JS edges); clippy clean ([screens/w1-1-side-by-side.png](screens/w1-1-side-by-side.png)). Left for later: combo numbers and colours on the circles, the waveform's low/mid/high colours |
 | W1-2 | Transport bar: play, stop, loop, time, BPM, go to time | done 2026-11-29: first/last, cycle, stop, play through the command catalogue (`app.command`, as the Tauri keys and menus run them); the time readout (click, type, Enter) with `clock` and `parseTime` ported from `lib/transport.js` (35 cases recorded from the JS, quirks kept); bar.beat, BPM and meter from the shared `musical_position_text`; the view follows a jump. Tests 9/9; at 2:20.120 the ruler shows bars 78-81 where the Tauri app does ([screens/w1-2-side-by-side.png](screens/w1-2-side-by-side.png)). Left: MIDI record (with W3-2 keysounds), drawn icons instead of emoji glyphs |
-| W1-3 | Lane headers: mute, solo, names, folders, height | open |
+| W1-3 | Lane headers: mute, solo, names, folders, height | done 2026-11-29: sample-set folders in the mapper's folder order with lane counts, lanes named and tagged as the Tauri headers do (`laneSound`, `mixSampleName` ported; 13 cases recorded by running `editor/lanes.js` in Node), the mapper's own lane names, mute and solo through `Application::mute`/`solo` (muted lanes grey). Tests 12/12; clippy clean ([screens/w1-3-side-by-side.png](screens/w1-3-side-by-side.png), [screens/w1-3-mute.png](screens/w1-3-mute.png)). Left: numbered-layer families folding under their main lane, collapsing folders, lane heights, colours, add/delete lane, the 'Show default lanes' row |
 
 ## Wave 2: editing
 
@@ -72,4 +72,3 @@ dependency (ADR-006).
 
 ## Open questions
 
-- Lane display names ("Soft set › Normal", "Clap 2", the "skin"/"File" tags) are built in JS (`editor/lanes.js`: `laneSound`, `folderHeaderModel`, `sampleFolderNames`), not in the scene: they move to Rust with W1-3 (lane headers), through rust-anything record/diff/gate.
