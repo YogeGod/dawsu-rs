@@ -6,6 +6,7 @@
 
 mod theme;
 mod timeline;
+mod transport;
 
 use dawsu_application::Application;
 use eframe::egui;
@@ -23,7 +24,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
-        Ok(Box::new(Native { app, view: timeline::View::default(), rows: Vec::new(), song: timeline::Song::default(), rows_for: None }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), rows: Vec::new(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0 }))
     }))
 }
 
@@ -34,6 +35,8 @@ struct Native {
     rows: Vec<timeline::Row>,
     song: timeline::Song,
     rows_for: Option<PathBuf>,
+    transport: transport::Transport,
+    last_playhead: f64,
 }
 
 impl eframe::App for Native {
@@ -53,8 +56,8 @@ impl eframe::App for Native {
         if self.song.peaks.len() != self.app.active_waveform().len() {
             self.song = timeline::song(&self.app);
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Space)) && self.app.document().is_some() {
-            self.app.play_pause();
+        if ctx.input(|i| i.key_pressed(egui::Key::Space)) && self.app.document().is_some() && !transport::typing(&self.transport) {
+            self.app.command("play");
         }
 
         egui::Panel::top("menu").show(ui, |ui| {
@@ -72,18 +75,21 @@ impl eframe::App for Native {
                 ui.label(title.unwrap_or_else(|| "No map open".into()));
             });
         });
+        egui::Panel::top("transport").show(ui, |ui| {
+            transport::show(ui, &mut self.app, &mut self.transport);
+        });
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
-                let ms = self.app.position_ms().max(0.0);
-                ui.monospace(format!("{:02}:{:02}.{:03}", (ms / 60000.0) as u64, (ms / 1000.0) as u64 % 60, ms as u64 % 1000));
-                ui.separator();
                 ui.label(self.app.error().unwrap_or(self.app.status()));
             });
         });
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             let playhead = self.app.position_ms();
-            if self.app.is_playing() {
-                // Follow the playhead: page when it leaves the visible part.
+            // Follow the playhead while playing, and after a jump (go to time, first, last): page when
+            // it leaves the visible part.
+            let jumped = (playhead - self.last_playhead).abs() > 1.0;
+            self.last_playhead = playhead;
+            if self.app.is_playing() || jumped {
                 let width = f64::from(ui.available_width() - 180.0) * self.view.ms_per_px;
                 if playhead > self.view.start_ms + width * 0.9 || playhead < self.view.start_ms {
                     self.view.start_ms = playhead - width * 0.1;
