@@ -126,6 +126,38 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         });
     });
 
+    egui::CollapsingHeader::new("Lane").default_open(true).show(ui, |ui| {
+        // The active lane (click a lane's name to change it): its name, mute, solo, audition and
+        // its sample, which a file from disk can replace.
+        let active = app.active_lane();
+        let Some(row) = lanes.rows.iter().find(|r| r.scene_row == active) else {
+            ui.label(RichText::new("Click a lane's name to pick it").weak());
+            return;
+        };
+        ui.label(format!("{} · {}", row.name, row.set));
+        let lane = app.document().and_then(|d| d.composer.lanes.get(active).cloned());
+        ui.horizontal(|ui| {
+            if let Some(lane) = &lane {
+                if ui.selectable_label(row.muted, "Mute").clicked() {
+                    app.mute(lane.clone());
+                }
+                if ui.selectable_label(row.solo, "Solo").clicked() {
+                    app.solo(lane.clone());
+                }
+                if ui.button("▶").on_hover_text("Audition the lane's sample").clicked() {
+                    app.audition(lane);
+                }
+            }
+        });
+        if ui.button("Replace sample…").clicked()
+            && let (Some(lane), Some(map)) = (lane, path.clone())
+            && let Some(file) = rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()
+            && let Err(error) = app.replace_lane_sample(&map, &lane, &file)
+        {
+            app.set_error(Some(error));
+        }
+    });
+
     egui::CollapsingHeader::new("Difficulty").default_open(true).show(ui, |ui| {
         let c = &scene.coverage;
         let clear = c.empty == 0 && c.orphaned == 0;

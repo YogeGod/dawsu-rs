@@ -13,11 +13,14 @@ pub struct View {
     pub start_ms: f64,
     pub ms_per_px: f64,
     pub pressing: bool,
+    /// Where the pointer was last frame while pressing: any change is a move, however slow (egui's
+    /// velocity is zero for moves that come far apart).
+    pub last_pointer: Option<Pos2>,
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None }
     }
 }
 
@@ -98,6 +101,14 @@ pub fn lanes_of(scene: &SceneSnapshot) -> Lanes {
     Lanes { rows, header }
 }
 
+/// Each time with a hit, and its loudest unmuted hit's volume, for the volume lane.
+pub fn moment_volumes(lanes: &Lanes) -> Vec<(f64, i32)> {
+    let mut by_time: Vec<(f64, i32)> = lanes.rows.iter().flat_map(|r| r.hits_ms.iter().copied().zip(r.volumes.iter().copied())).filter_map(|(t, v)| v.map(|v| (t, v))).collect();
+    by_time.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
+    by_time.dedup_by(|later, earlier| later.0 == earlier.0);
+    by_time
+}
+
 /// What a click on the timeline asks for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -106,7 +117,17 @@ pub enum Action {
     Solo(String),
     /// A press, move or release on the lanes, for the editor's tools (`Application::pointer_in_view`):
     /// the time and scene row under the pointer (-1 off the lanes), and the rows on screen in order.
-    Pointer { phase: dawsu_application::PointerPhase, ms: f64, row: i32, x: f64, y: f64, right: bool, clicks: u32, visible_rows: Vec<usize> },
+    Pointer { phase: dawsu_application::PointerPhase, ms: f64, row: i32, x: f64, y: f64, right: bool, clicks: u32, visible_rows: Vec<usize>, value: Option<f64> },
+    /// A click or drag in the volume lane: the moment at `ms` takes `value` (the Tauri MomentVolume).
+    MomentVolume { ms: f64, value: i32 },
+    /// A click on a lane's name makes it the active lane (the Inspector's Lane section).
+    Activate(usize),
+}
+
+/// The volume (5 to 100) at `y` in a volume lane from `top` to `top + height`: 100 at the top.
+pub fn volume_at(y: f32, top: f32, height: f32) -> i32 {
+    let ratio = 1.0 - ((y - top) / height.max(1.0)).clamp(0.0, 1.0);
+    ((ratio * 100.0).round() as i32).clamp(5, 100)
 }
 
 /// The song row and the overview's data, read once when a map opens.
@@ -165,6 +186,7 @@ const RULER_H: f32 = 24.0;
 const SONG_H: f32 = 64.0;
 const ROW_H: f32 = 30.0;
 const OVERVIEW_H: f32 = 28.0;
+const VOLUME_H: f32 = 110.0;
 
 /// Draws the timeline into the rest of `ui`: the bar ruler, the song row (waveform and objects),
 /// the lanes, and the overview strip of the whole song. Plain wheel scrolls the rows, Shift+wheel
@@ -176,7 +198,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     let time_left = rect.left() + HEADER_W;
     let overview = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), rect.max);
-    let main = Rect::from_min_max(rect.min, Pos2::new(rect.right(), overview.top()));
+    let volume_lane = Rect::from_min_max(Pos2::new(rect.left() + HEADER_W, overview.top() - VOLUME_H), Pos2::new(rect.right(), overview.top()));
+    let main = Rect::from_min_max(rect.min, Pos2::new(rect.right(), volume_lane.top()));
     let song_row = Rect::from_min_max(Pos2::new(time_left, main.top() + RULER_H), Pos2::new(main.right(), main.top() + RULER_H + SONG_H));
     let lanes = Rect::from_min_max(Pos2::new(time_left, song_row.bottom()), main.max);
     let width = main.right() - time_left;
@@ -212,10 +235,12 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             _ => -1,
         }
     };
-    let (pos, pressed_left, pressed_right, released, moved, double) = ui.input(|i| {
-        (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.secondary_pressed(), i.pointer.any_released(), i.pointer.is_moving(),
+    let (pos, pressed_left, pressed_right, released, double) = ui.input(|i| {
+        (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.secondary_pressed(), i.pointer.any_released(),
          i.pointer.button_double_clicked(egui::PointerButton::Primary))
     });
+    let moved = pos.is_some() && pos != view.last_pointer;
+    view.last_pointer = pos;
     if let Some(pos) = pos {
         let ms = view.ms_of(pos.x - time_left).max(0.0);
         let pointer = |phase, clicks| Action::Pointer {
@@ -227,9 +252,26 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             right: pressed_right,
             clicks,
             visible_rows: visible_rows.clone(),
+            value: volume_lane.contains(pos).then(|| f64::from(volume_at(pos.y, volume_lane.top(), volume_lane.height()))),
         };
         let on_lanes = lanes.contains(pos) && response.hovered();
-        if (pressed_left || pressed_right) && on_lanes {
+        let on_volume = volume_lane.contains(pos) && response.hovered();
+        let ramp = app.tool() == dawsu_editor::tools::ToolKind::Ramp || ui.input(|i| i.modifiers.shift);
+        let value = volume_at(pos.y, volume_lane.top(), volume_lane.height());
+        if on_volume && !ramp && (pressed_left || (view.pressing && moved)) {
+            // Plain clicks and drags set the moment under the pointer, as the Tauri volume lane does.
+            view.pressing = true;
+            actions.push(Action::MomentVolume { ms, value });
+        } else if on_volume && ramp && (pressed_left || pressed_right) {
+            // Ramp (or Shift): the editor's own tool draws the ramp across the value lane.
+            view.pressing = true;
+            let mut down = pointer(dawsu_application::PointerPhase::Down, 1);
+            if let Action::Pointer { value: v, row, .. } = &mut down {
+                *v = Some(f64::from(value));
+                *row = -1;
+            }
+            actions.push(down);
+        } else if (pressed_left || pressed_right) && on_lanes {
             view.pressing = true;
             actions.push(pointer(dawsu_application::PointerPhase::Down, 1));
         } else if double && on_lanes {
@@ -317,12 +359,21 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             }
             HeaderRow::Lane(index) => &lanes_data.rows[*index],
         };
+        // The active lane's header is lit (drawn first, so the buttons stay on top of it).
+        if row.scene_row == app.active_lane() {
+            painter.rect_filled(Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H)), 0.0, p.selected);
+            painter.line_segment([Pos2::new(rect.left() + 1.0, top), Pos2::new(rect.left() + 1.0, top + ROW_H)], Stroke::new(2.0, p.accent));
+        }
         // Mute and solo, then the lane's name with its tag ("Soft", "File") under it.
         for (slot, (label, on, ask)) in [("M", row.muted, Action::Mute(row.key.clone())), ("S", row.solo, Action::Solo(row.key.clone()))].into_iter().enumerate() {
             let button = Rect::from_min_size(Pos2::new(rect.left() + 8.0 + slot as f32 * 24.0, mid - 10.0), egui::vec2(20.0, 20.0));
             if ui.put(button, egui::Button::selectable(on, label).small()).on_hover_text(if slot == 0 { "Mute" } else { "Solo" }).clicked() {
                 actions.push(ask);
             }
+        }
+        let name_rect = Rect::from_min_max(Pos2::new(rect.left() + 56.0, top), Pos2::new(time_left, top + ROW_H));
+        if ui.interact(name_rect, ui.scope_id().with(("lane-name", row.scene_row)), Sense::click()).clicked() {
+            actions.push(Action::Activate(row.scene_row));
         }
         painter.text(Pos2::new(rect.left() + 60.0, mid - 6.0), Align2::LEFT_CENTER, &row.name, FontId::proportional(13.0), if row.muted { p.muted } else { p.text });
         painter.text(Pos2::new(rect.left() + 60.0, mid + 8.0), Align2::LEFT_CENTER, &row.set, FontId::proportional(10.0), p.muted);
@@ -342,6 +393,26 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 if selected { Stroke::new(2.0, egui::Color32::WHITE) } else { Stroke::NONE },
             ));
         }
+    }
+
+    // The volume lane: each moment's loudest hit as a bar in its volume colour, over 0-100 guides.
+    let volume_header = Rect::from_min_max(Pos2::new(rect.left(), volume_lane.top()), Pos2::new(time_left, volume_lane.bottom()));
+    painter.rect_filled(volume_header, 0.0, p.panel);
+    painter.rect_filled(volume_lane, 0.0, p.canvas);
+    painter.text(Pos2::new(rect.left() + 10.0, volume_lane.top() + 12.0), Align2::LEFT_CENTER, "Volume", FontId::proportional(13.0), p.text);
+    painter.text(Pos2::new(rect.left() + 10.0, volume_lane.top() + 30.0), Align2::LEFT_CENTER, "Shift or Ramp tool: draw a ramp", FontId::proportional(10.0), p.muted);
+    for guide in [25.0, 50.0, 75.0, 100.0] {
+        let y = volume_lane.bottom() - volume_lane.height() * guide / 100.0;
+        painter.line_segment([Pos2::new(time_left, y), Pos2::new(volume_lane.right(), y)], Stroke::new(1.0, p.grid));
+        painter.text(Pos2::new(time_left - 4.0, y), Align2::RIGHT_CENTER, format!("{guide}"), FontId::proportional(9.0), p.muted);
+    }
+    for (ms, volume) in moment_volumes(lanes_data) {
+        let x = time_left + view.x_of(ms);
+        if x < time_left || x > volume_lane.right() {
+            continue;
+        }
+        let h = volume_lane.height() * volume as f32 / 100.0;
+        painter.line_segment([Pos2::new(x, volume_lane.bottom()), Pos2::new(x, volume_lane.bottom() - h)], Stroke::new(3.0, crate::theme::volume_colour(volume)));
     }
 
     // Overview: every moment of the song as a dot in its volume band, and the part in view.

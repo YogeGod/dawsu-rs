@@ -142,9 +142,13 @@ impl eframe::App for Native {
             }
             for action in timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead) { match action {
                 timeline::Action::Seek(ms) => self.app.seek(ms),
-                timeline::Action::Pointer { phase, ms, row, x, y, right, clicks, visible_rows } => {
-                    tools::pointer(&mut self.app, phase, ms, row, (x, y), right, clicks, ctx.input(|i| i.modifiers), &visible_rows);
+                timeline::Action::Pointer { phase, ms, row, x, y, right, clicks, visible_rows, value } => {
+                    tools::pointer(&mut self.app, phase, ms, row, (x, y), right, clicks, ctx.input(|i| i.modifiers), &visible_rows, value);
                 }
+                timeline::Action::MomentVolume { ms, value } => {
+                    self.app.set_moment_volume_at_scoped(ms, value, None);
+                }
+                timeline::Action::Activate(row) => self.app.set_active_lane(row),
                 // Mute and solo toggle the lane as the Tauri lane headers do, then the rows show it.
                 timeline::Action::Mute(key) => {
                     if let Ok(lane) = dawsu_application::presentation::lane_by_key(&self.app, &key) {

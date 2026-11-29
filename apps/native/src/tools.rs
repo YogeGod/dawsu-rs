@@ -10,13 +10,18 @@ use dawsu_editor::{
 use dawsu_foundation::SongTime;
 use eframe::egui;
 
-/// The tools the Tauri tool pills offer, in their order, with their keys in the DAW preset.
-const PILLS: [(ToolKind, &str, &str); 4] = [
-    (ToolKind::Select, "Select", "1"),
-    (ToolKind::Range, "Range", "2"),
-    (ToolKind::Draw, "Draw", "3"),
-    (ToolKind::Erase, "Erase", "4"),
-];
+/// The tool pills: every tool of the editor, in its own order.
+pub fn pills() -> [(ToolKind, &'static str); 7] {
+    ToolKind::ALL.map(|kind| (kind, match kind {
+        ToolKind::Select => "Select",
+        ToolKind::Grab => "Grab",
+        ToolKind::Range => "Range",
+        ToolKind::Draw => "Draw",
+        ToolKind::Erase => "Erase",
+        ToolKind::Mute => "Mute",
+        ToolKind::Ramp => "Ramp",
+    }))
+}
 
 /// Grid divisions the Snap menu offers (1/1 to 1/16).
 const DIVISORS: [u32; 8] = [1, 2, 3, 4, 6, 8, 12, 16];
@@ -24,8 +29,18 @@ const DIVISORS: [u32; 8] = [1, 2, 3, 4, 6, 8, 12, 16];
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>) {
     ui.add_enabled_ui(app.document().is_some(), |ui| {
         let tool = app.tool();
-        for (kind, label, key) in PILLS {
-            if ui.selectable_label(tool == kind, label).on_hover_text(format!("{label} ({key})")).clicked() {
+        // Each tool's description and key come from its catalogue command, so the key preset applies.
+        let shortcuts = app.shortcuts();
+        let hint = |kind: ToolKind| {
+            let id = kind.command().id;
+            shortcuts.iter().find(|(c, _, _)| *c == id).map(|(_, about, keys)| match keys.first() {
+                Some(key) => format!("{about} ({key})"),
+                None => about.to_string(),
+            })
+        };
+        let hints: Vec<Option<String>> = pills().iter().map(|(kind, _)| hint(*kind)).collect();
+        for ((kind, label), hint) in pills().into_iter().zip(hints) {
+            if ui.selectable_label(tool == kind, label).on_hover_text(hint.unwrap_or_default()).clicked() {
                 app.set_tool(kind);
             }
         }
@@ -66,12 +81,13 @@ pub fn pointer(
     clicks: u32,
     modifiers: egui::Modifiers,
     visible_rows: &[usize],
+    value: Option<f64>,
 ) {
     let input = PointerInput {
         time: SongTime::from_ms(ms.max(0.0)),
         row,
-        row_value: None,
-        surface: PointerSurface::Grid,
+        row_value: value,
+        surface: if value.is_some() { PointerSurface::ValueLane } else { PointerSurface::Grid },
         button: if right { PointerButton::Right } else { PointerButton::Left },
         mods: crate::input::mods(modifiers),
         click_count: clicks,
@@ -92,6 +108,52 @@ mod tests {
 
     /// The pointer reaches the editor's own tools: Draw places a hit where the lane is pressed, on
     /// the snap grid, and Erase takes it away again.
+    /// The Ramp tool in the volume lane ramps every hit between the press and the release.
+    #[test]
+    fn a_ramp_in_the_volume_lane_ramps_the_hits_between() {
+        let scratch = Scratch::new("native-ramp");
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        std::fs::write(&map, "osu file format v14
+
+[General]
+Mode:0
+
+[Metadata]
+Version:Hard
+
+[TimingPoints]
+0,500,4,1,0,100,1,0
+
+[HitObjects]
+256,192,1000,1,0,0:0:0:0:
+256,192,1500,1,0,0:0:0:0:
+256,192,2000,1,0,0:0:0:0:
+").unwrap();
+        let mut app = Application::with_data_root(scratch.path("data"));
+        app.request_open(map);
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        app.set_tool(ToolKind::Ramp);
+        let none = egui::Modifiers::NONE;
+        let rows = [crate::timeline::lanes(&app).rows[0].scene_row];
+        pointer(&mut app, PointerPhase::Down, 1000.0, -1, (0.0, 0.0), false, 1, none, &rows, Some(100.0));
+        pointer(&mut app, PointerPhase::Move, 2000.0, -1, (0.0, 0.0), false, 1, none, &rows, Some(20.0));
+        pointer(&mut app, PointerPhase::Up, 2000.0, -1, (0.0, 0.0), false, 1, none, &rows, Some(20.0));
+        assert_eq!(crate::timeline::lanes(&app).rows[0].volumes, [Some(100), Some(60), Some(20)]);
+    }
+
+    #[test]
+    fn the_pills_are_every_tool_with_the_keymaps_keys() {
+        let scratch = Scratch::new("native-pills");
+        let app = Application::with_data_root(scratch.path("data"));
+        let names: Vec<&str> = pills().iter().map(|(_, name)| *name).collect();
+        assert_eq!(names, ["Select", "Grab", "Range", "Draw", "Erase", "Mute", "Ramp"]);
+        let draw = app.shortcuts().into_iter().find(|(id, _, _)| *id == ToolKind::Draw.command().id).unwrap();
+        assert_eq!(draw.2.first().map(String::as_str), Some("3"), "the DAW preset's Draw key");
+    }
+
     #[test]
     fn draw_places_a_snapped_hit_and_erase_removes_it() {
         let scratch = Scratch::new("native-tools");
@@ -109,12 +171,19 @@ mod tests {
         app.set_tool(ToolKind::Draw);
         let none = egui::Modifiers::NONE;
         // 1490 ms snaps to the 1/4 grid line at 1500 ms (125 ms steps at 120 BPM).
-        pointer(&mut app, PointerPhase::Down, 1490.0, row as i32, (0.0, 0.0), false, 1, none, &[row]);
-        pointer(&mut app, PointerPhase::Up, 1490.0, row as i32, (0.0, 0.0), false, 1, none, &[row]);
+        pointer(&mut app, PointerPhase::Down, 1490.0, row as i32, (0.0, 0.0), false, 1, none, &[row], None);
+        pointer(&mut app, PointerPhase::Up, 1490.0, row as i32, (0.0, 0.0), false, 1, none, &[row], None);
         assert_eq!(hits_on(&app, row), [1000.0, 1500.0, 2000.0]);
         app.set_tool(ToolKind::Erase);
-        pointer(&mut app, PointerPhase::Down, 1500.0, row as i32, (0.0, 0.0), false, 1, none, &[row]);
-        pointer(&mut app, PointerPhase::Up, 1500.0, row as i32, (0.0, 0.0), false, 1, none, &[row]);
+        pointer(&mut app, PointerPhase::Down, 1500.0, row as i32, (0.0, 0.0), false, 1, none, &[row], None);
+        pointer(&mut app, PointerPhase::Up, 1500.0, row as i32, (0.0, 0.0), false, 1, none, &[row], None);
         assert_eq!(hits_on(&app, row), [1000.0, 2000.0]);
+
+        // The volume lane: a click sets the moment's volume (MomentVolume), and Undo restores it.
+        assert!(app.set_moment_volume_at_scoped(2000.0, 40, None));
+        let volume_at_2000 = |app: &Application| crate::timeline::lanes(app).rows[0].volumes[1];
+        assert_eq!(volume_at_2000(&app), Some(40));
+        app.command("undo");
+        assert_eq!(volume_at_2000(&app), Some(100));
     }
 }

@@ -42,6 +42,59 @@ pub fn parse_time(text: &str) -> Option<f64> {
     Some((head.parse::<f64>().ok()? * 1000.0).round())
 }
 
+/// The transport's drawn icons (the Tauri bar's glyphs, drawn rather than taken from a font).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Icon {
+    First,
+    Last,
+    Cycle,
+    Stop,
+    Play,
+    Pause,
+}
+
+/// A 28 x 24 button with `kind` drawn in it; lit when `on` (cycle on, playing).
+fn icon(ui: &mut egui::Ui, kind: Icon, on: bool) -> egui::Response {
+    use egui::{Pos2, Shape, Stroke, pos2, vec2};
+    let (rect, response) = ui.allocate_exact_size(vec2(28.0, 24.0), egui::Sense::click());
+    let p = &crate::theme::DARK;
+    let fill = if on { p.selected } else if response.hovered() { p.hover } else { p.control };
+    let ink = if on { p.accent } else if ui.is_enabled() { p.text } else { p.disabled };
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 6.0, fill);
+    let c = rect.center();
+    let tri = |dir: f32, at: Pos2| Shape::convex_polygon(vec![pos2(at.x - 4.0 * dir, at.y - 5.0), pos2(at.x + 4.0 * dir, at.y), pos2(at.x - 4.0 * dir, at.y + 5.0)], ink, Stroke::NONE);
+    match kind {
+        Icon::Play => {
+            painter.add(Shape::convex_polygon(vec![pos2(c.x - 4.0, c.y - 6.0), pos2(c.x + 6.0, c.y), pos2(c.x - 4.0, c.y + 6.0)], ink, Stroke::NONE));
+        }
+        Icon::Pause => {
+            for dx in [-3.0, 3.0] {
+                painter.rect_filled(egui::Rect::from_center_size(pos2(c.x + dx, c.y), vec2(3.0, 11.0)), 1.0, ink);
+            }
+        }
+        Icon::Stop => {
+            painter.rect_filled(egui::Rect::from_center_size(c, vec2(10.0, 10.0)), 1.5, ink);
+        }
+        Icon::First => {
+            painter.rect_filled(egui::Rect::from_center_size(pos2(c.x - 5.0, c.y), vec2(2.0, 10.0)), 0.0, ink);
+            painter.add(tri(-1.0, pos2(c.x + 1.0, c.y)));
+        }
+        Icon::Last => {
+            painter.add(tri(1.0, pos2(c.x - 1.0, c.y)));
+            painter.rect_filled(egui::Rect::from_center_size(pos2(c.x + 5.0, c.y), vec2(2.0, 10.0)), 0.0, ink);
+        }
+        Icon::Cycle => {
+            // Two arrows chasing round a loop.
+            let r = 5.5;
+            painter.circle_stroke(c, r, Stroke::new(1.6, ink));
+            painter.add(Shape::convex_polygon(vec![pos2(c.x + r - 3.0, c.y - 1.0), pos2(c.x + r + 3.0, c.y - 1.0), pos2(c.x + r, c.y + 3.0)], ink, Stroke::NONE));
+            painter.add(Shape::convex_polygon(vec![pos2(c.x - r - 3.0, c.y + 1.0), pos2(c.x - r + 3.0, c.y + 1.0), pos2(c.x - r, c.y - 3.0)], ink, Stroke::NONE));
+        }
+    }
+    response
+}
+
 /// What the readout is doing: showing the time, or holding the text being typed.
 #[derive(Default)]
 pub struct Transport {
@@ -52,21 +105,21 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Transport) {
     let has_map = app.document().is_some();
     ui.add_enabled_ui(has_map, |ui| {
         ui.horizontal(|ui| {
-            if ui.button("⏮").on_hover_text("First object or hit (Z); twice: song start").clicked() {
+            if icon(ui, Icon::First, false).on_hover_text("First object or hit (Z); twice: song start").clicked() {
                 app.command("first");
             }
-            if ui.button("⏭").on_hover_text("Last object or hit (V); twice: song end").clicked() {
+            if icon(ui, Icon::Last, false).on_hover_text("Last object or hit (V); twice: song end").clicked() {
                 app.command("last");
             }
             let cycle = app.cycle_enabled();
-            if ui.selectable_label(cycle, "🔁").on_hover_text("Cycle between the locators").clicked() {
+            if icon(ui, Icon::Cycle, cycle).on_hover_text("Cycle between the locators").clicked() {
                 app.set_cycle(!cycle);
             }
-            if ui.button("⏹").on_hover_text("Stop; when stopped, go to start").clicked() {
+            if icon(ui, Icon::Stop, false).on_hover_text("Stop; when stopped, go to start").clicked() {
                 app.command("stop");
             }
             let playing = app.is_playing();
-            let play = ui.selectable_label(playing, if playing { "⏸" } else { "▶" }).on_hover_text("Play or pause (Space)");
+            let play = icon(ui, if playing { Icon::Pause } else { Icon::Play }, playing).on_hover_text("Play or pause (Space)");
             if play.clicked() {
                 app.command("play");
             }
