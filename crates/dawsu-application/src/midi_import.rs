@@ -263,7 +263,7 @@ pub fn apply_midi_import_bytes(
     })
 }
 
-fn read_midi_bytes(path: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read_midi_bytes(path: &Path) -> Result<Vec<u8>, String> {
     let meta = std::fs::metadata(path)
         .map_err(|e| format!("Could not read MIDI file {}: {e}", path.display()))?;
     if meta.len() > MAX_MIDI_FILE_BYTES {

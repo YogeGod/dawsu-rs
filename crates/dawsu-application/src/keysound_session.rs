@@ -1117,6 +1117,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
     let mutating = matches!(
         kind,
         "add_track"
+            | "import_midi"
             | "delete_track"
             | "rename_track"
             | "snap_notes_to_grid"
@@ -1317,6 +1318,28 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let plugin = payload.get("vst3Plugin").and_then(|v| v.as_str());
             let new_id = app.keysounds_add_track(name, plugin);
             app.keysound_history.active_track_id = Some(new_id);
+        }
+        // One track per MIDI track and channel (TDD Keysounding 7); the first becomes active.
+        "import_midi" => {
+            let path = payload.get("path").and_then(|v| v.as_str()).ok_or("Missing MIDI path")?;
+            let bytes = crate::midi_import::read_midi_bytes(Path::new(path))?;
+            let timed = dawsu_foundation::TimedMidi::parse(&bytes)
+                .map_err(|e| format!("Could not read MIDI file: {e}"))?;
+            let mut first = None;
+            for mut track in dawsu_keysounding::import_midi_tracks(&timed) {
+                if track.notes.is_empty() {
+                    continue;
+                }
+                track.id = app.keysounds.document.add_track(track.name.clone(), track.channel, track.is_drum);
+                if let Some(slot) = app.keysounds.document.tracks.iter_mut().find(|t| t.id == track.id) {
+                    first.get_or_insert(track.id);
+                    *slot = track;
+                }
+            }
+            let Some(first) = first else {
+                return Err("This MIDI file has no notes.".into());
+            };
+            app.keysound_history.active_track_id = Some(first);
         }
         "delete_track" => {
             if let Some(id) = track_id {
@@ -2773,6 +2796,39 @@ mod tests {
             "WAV preview ({preview_peak:.2} dBFS) and committed WAV ({actual_peak_dbfs:.2} dBFS) must match"
         );
         let _ = generated;
+    }
+
+    // Keysounds › Import .mid… makes one track per MIDI track and channel (TDD Keysounding 7),
+    // with the notes at their song times; one undo takes the import back.
+    #[test]
+    fn import_midi_adds_one_keysound_track_per_midi_channel_with_undo() {
+        let (scratch, _map_dir, mut app) =
+            setup_mapset("keysound-midi-import", "256,192,1000,1,0,0:0:0:0:\r\n");
+        // 120 BPM, 480 ticks a quarter: channel 0 plays C4 at 0 ms, channel 1 plays E4 at 500 ms.
+        let track: Vec<u8> = [
+            &[0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20][..],
+            &[0x00, 0x90, 60, 100, 0x83, 0x60, 0x80, 60, 0][..],
+            &[0x00, 0x91, 64, 90, 0x83, 0x60, 0x81, 64, 0, 0x00, 0xFF, 0x2F, 0x00][..],
+        ]
+        .concat();
+        let mut bytes = b"MThd\0\0\0\x06\0\0\0\x01\x01\xE0MTrk".to_vec();
+        bytes.extend_from_slice(&(track.len() as u32).to_be_bytes());
+        bytes.extend_from_slice(&track);
+        let mid = scratch.path("melody.mid");
+        fs::write(&mid, bytes).unwrap();
+
+        let view = handle(&mut app, &json!({ "kind": "import_midi", "path": mid.to_string_lossy() })).unwrap();
+        let tracks = view["tracks"].as_array().unwrap();
+        assert_eq!(tracks.len(), 2, "one track per channel");
+        let starts: Vec<(f64, u64)> = tracks
+            .iter()
+            .flat_map(|t| t["notes"].as_array().unwrap().iter().map(|n| (n["startMs"].as_f64().unwrap(), n["pitch"].as_u64().unwrap())))
+            .collect();
+        assert_eq!(starts, [(0.0, 60), (500.0, 64)]);
+        assert_eq!(view["activeTrackId"], tracks[0]["id"]);
+
+        handle(&mut app, &json!({ "kind": "undo" })).unwrap();
+        assert!(app.keysounds.document.tracks.is_empty(), "one undo removes the import");
     }
 
     #[test]
