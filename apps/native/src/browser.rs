@@ -1,0 +1,158 @@
+//! The samples browser (MAP.md W2-4): the map folder's samples (the lanes' sample files) and the
+//! hitsound library, folder by folder. A click auditions a sample; a library sample can be added as
+//! a lane. The same `Application` calls as the Tauri Browser's.
+
+use dawsu_application::{Application, library::Location, view::SceneSnapshot};
+use eframe::egui::{self, RichText};
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+/// `byFolderThenName` (ui/src/editor/helpers.js): folders first, then names as JS `localeCompare`
+/// orders them, which for ASCII names means case is ignored first and lowercase goes first on a tie.
+/// Differs from ICU on accented letters and some punctuation (`é` sorts after `z` here).
+pub fn compare_entries((a, a_folder): (&str, bool), (b, b_folder): (&str, bool)) -> Ordering {
+    let fold = |s: &str| -> Vec<char> { s.chars().flat_map(char::to_lowercase).collect() };
+    b_folder.cmp(&a_folder).then_with(|| fold(a).cmp(&fold(b))).then_with(|| {
+        a.chars().zip(b.chars()).find(|(x, y)| x != y).map_or(a.len().cmp(&b.len()), |(x, y)| x.is_uppercase().cmp(&y.is_uppercase()))
+    })
+}
+
+/// The map folder's samples: each lane's sample file once, with the first lane that plays it.
+pub fn mapset_samples(scene: &SceneSnapshot) -> Vec<(String, usize)> {
+    let mut samples: Vec<(String, usize)> = Vec::new();
+    for (row, lane) in scene.lanes.iter().enumerate() {
+        if let Some(sample) = &lane.sample
+            && !samples.iter().any(|(s, _)| s == sample)
+        {
+            samples.push((sample.clone(), row));
+        }
+    }
+    samples.sort_by(|a, b| compare_entries((&a.0, false), (&b.0, false)));
+    samples
+}
+
+#[derive(Default, PartialEq)]
+enum Tab {
+    #[default]
+    Mapset,
+    Library,
+}
+
+#[derive(Default)]
+pub struct Browser {
+    tab: Tab,
+    search: String,
+    /// The library folder shown, relative to the library root, and what each folder held.
+    folder: PathBuf,
+    listed: HashMap<PathBuf, Result<Vec<(String, bool)>, String>>,
+    selected: Option<PathBuf>,
+}
+
+pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser) {
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut state.tab, Tab::Mapset, "Mapset");
+        ui.selectable_value(&mut state.tab, Tab::Library, "Library");
+    });
+    ui.add(egui::TextEdit::singleline(&mut state.search).hint_text("Search samples"));
+    let search = state.search.to_lowercase();
+    let matches = |name: &str| search.is_empty() || name.to_lowercase().contains(&search);
+    ui.separator();
+    match state.tab {
+        Tab::Mapset => {
+            let samples = scene.map(mapset_samples).unwrap_or_default();
+            if samples.is_empty() {
+                ui.label(RichText::new("No samples in this folder.").weak());
+            }
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                for (sample, row) in samples.into_iter().filter(|(s, _)| matches(s)) {
+                    if ui.selectable_label(false, &sample).on_hover_text("Click to audition").clicked()
+                        && let Some(lane) = app.document().and_then(|d| d.composer.lanes.get(row).cloned())
+                    {
+                        app.audition(&lane);
+                    }
+                }
+            });
+        }
+        Tab::Library => library(ui, app, state, &matches),
+    }
+}
+
+fn library(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, matches: &dyn Fn(&str) -> bool) {
+    let Some(root) = app.preferences().hitsound_library.clone() else {
+        ui.label(RichText::new("No hitsound library folder yet.").weak());
+        if ui.button("Choose a library folder…").clicked()
+            && let Some(folder) = rfd::FileDialog::new().set_title("Hitsound library").pick_folder()
+        {
+            app.update_preferences(|p| p.hitsound_library = Some(folder));
+            state.listed.clear();
+        }
+        return;
+    };
+    ui.horizontal(|ui| {
+        if ui.add_enabled(state.folder.parent().is_some(), egui::Button::new("⬆")).on_hover_text("Up a folder").clicked() {
+            state.folder.pop();
+        }
+        ui.label(RichText::new(format!("{}", root.join(&state.folder).display())).weak().small());
+    });
+    let location = Location::new(root.clone(), state.folder.clone());
+    let entries = state.listed.entry(state.folder.clone()).or_insert_with(|| {
+        location.entries(Some(&root)).map(|mut list| {
+            list.sort_by(|a, b| compare_entries((&a.0, a.1), (&b.0, b.1)));
+            list
+        })
+    });
+    let mut open = None;
+    egui::ScrollArea::vertical().max_height(ui.available_height() - 40.0).show(ui, |ui| match entries {
+        Err(error) => {
+            ui.label(RichText::new(error.as_str()).color(crate::theme::DARK.error));
+        }
+        Ok(list) => {
+            for (name, folder) in list.iter().filter(|(n, f)| *f || matches(n)) {
+                let path = state.folder.join(name);
+                let label = if *folder { format!("📁 {name}") } else { name.clone() };
+                if ui.selectable_label(state.selected.as_deref() == Some(path.as_path()), label).clicked() {
+                    if *folder {
+                        open = Some(path);
+                    } else {
+                        state.selected = Some(path.clone());
+                        let sample = Location::new(root.clone(), path).sample(Some(&root));
+                        if let Err(error) = sample.and_then(|s| app.audition_sample_file(&s)) {
+                            app.set_error(Some(error));
+                        }
+                    }
+                }
+            }
+        }
+    });
+    if let Some(folder) = open {
+        state.folder = folder;
+    }
+    let map = app.document().map(|d| d.path.clone());
+    let chosen = state.selected.clone().filter(|_| map.is_some());
+    if ui.add_enabled(chosen.is_some(), egui::Button::new("+ Add as lane")).clicked()
+        && let (Some(path), Some(map)) = (chosen, map)
+    {
+        let added = Location::new(root.clone(), path).sample(Some(&root)).and_then(|s| app.add_lane_from_file(&map, &s));
+        if let Err(error) = added {
+            app.set_error(Some(error));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Recorded from the original: `byFolderThenName` in ui/src/editor/helpers.js sorting these
+    /// entries with Node (2026-11-30). Folders are the names without an extension here.
+    #[test]
+    fn entries_sort_as_the_js_does() {
+        let want = ["Drums", "hats", "sfx", "(old) clap.wav", "808 kick.wav", "a.wav", "B.wav", "drum-hitnormal10.wav", "drum-hitnormal2.wav", "kick 2.wav", "kick.wav", "Kick.wav", "normal-hitwhistle.wav", "Normal-hitwhistle.wav", "sfx/boom.wav", "Snare.ogg", "snare.wav", "soft-hitclap.wav", "soft-hitclap2.wav", "zz.mp3"];
+        let folder = |n: &str| ["Drums", "hats", "sfx"].contains(&n);
+        let mut got: Vec<&str> = want.to_vec();
+        got.reverse();
+        got.sort_by(|a, b| compare_entries((a, folder(a)), (b, folder(b))));
+        assert_eq!(got, want);
+    }
+}

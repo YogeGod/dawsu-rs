@@ -4,6 +4,7 @@
 //!
 //! `dawsu-native [path/to/map.osu]`
 
+mod browser;
 mod input;
 mod inspector;
 mod lanes;
@@ -31,7 +32,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default() }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default() }))
     }))
 }
 
@@ -48,6 +49,7 @@ struct Native {
     inspector: inspector::Inspector,
     scene: Option<dawsu_application::view::SceneSnapshot>,
     palette: palette::Palette,
+    browser: browser::Browser,
 }
 
 impl eframe::App for Native {
@@ -116,6 +118,10 @@ impl eframe::App for Native {
             ui.horizontal(|ui| {
                 ui.label(self.app.error().unwrap_or(self.app.status()));
             });
+        });
+        egui::Panel::left("browser").exact_size(240.0).show(ui, |ui| {
+            ui.heading("Browser");
+            browser::show(ui, &mut self.app, self.scene.as_ref(), &mut self.browser);
         });
         egui::Panel::right("inspector").exact_size(290.0).show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
