@@ -1537,3 +1537,14 @@ fn drum_view_imports_a_cubase_drm_map() {
     assert_eq!(kit.name, "GGD Kit");
     assert_eq!(kit.rows.iter().map(|r| (r.name.as_str(), r.midi_note)).collect::<Vec<_>>(), [("Kick", Some(24)), ("Snare", Some(26))]);
 }
+
+/// Drum hit detection's Apply changes the map from its own window, so it tells the main window to
+/// redraw, as the node graph's Apply does: before, the timeline kept the old hits until the next edit.
+#[test]
+fn drum_detection_apply_tells_the_main_window_to_redraw() {
+    let commands = include_str!("../commands/drum_and_graph.rs");
+    let apply = commands.split("fn drum_apply(").nth(1).unwrap().split("\n}\n").next().unwrap();
+    assert!(apply.contains("emit_to(\"main\", \"timeline-refresh\""), "drum_apply does not tell the main window to redraw");
+    let boot = include_str!("../../ui/src/editor/boot.js");
+    assert!(boot.contains("event.listen(\"timeline-refresh\""), "the main window does not listen for timeline-refresh");
+}
