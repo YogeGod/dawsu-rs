@@ -62,11 +62,13 @@
       {/each}
     {/each}
     {#if actions.length}
-      <hr />
-      {#each actions as action (action.key)}
-        <button type="button" role="menuitem" class="inst-action" disabled={action.disabled}
-          onclick={() => onaction?.(action.key)}>{action.label}</button>
-      {/each}
+      <!-- Pinned to the list's bottom edge, so a long instrument list never hides them. -->
+      <div class="inst-actions">
+        {#each actions as action (action.key)}
+          <button type="button" role="menuitem" class="inst-action" disabled={action.disabled}
+            onclick={() => onaction?.(action.key)}>{action.label}</button>
+        {/each}
+      </div>
     {/if}
   </div>
 {/if}
@@ -129,9 +131,12 @@
   .inst-tick { width: 16px; flex: none; text-align: center; }
   .inst-name { flex: 1 1 auto; }
   .inst-item small { color: var(--editor-muted); font-size: 10px; font-weight: 400; }
-  hr {
-    margin: 6px 0;
-    border: 0;
+  .inst-actions {
+    position: sticky;
+    bottom: -6px;
+    margin: 6px -6px -6px;
+    padding: 4px 6px 6px;
     border-top: 1px solid var(--editor-border);
+    background: var(--editor-panel);
   }
 </style>
