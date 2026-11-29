@@ -6,16 +6,18 @@ use crate::lanes::{HeaderRow, header_rows, lane_sound};
 use dawsu_application::{Application, view::snapshot_view};
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Shape, Stroke};
 
-/// What part of the song the timeline shows: its left edge and its zoom.
+/// What part of the song the timeline shows: its left edge and its zoom, and whether a press that
+/// started on the lanes is still held (its moves and release go to the editor's tools).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
     pub start_ms: f64,
     pub ms_per_px: f64,
+    pub pressing: bool,
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0 }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false }
     }
 }
 
@@ -37,6 +39,8 @@ impl View {
 /// One lane with its hits' times, in the composer's lane order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
+    /// The lane's row in the scene (`SceneSnapshot::lanes`), which the editor's tools take.
+    pub scene_row: usize,
     /// The scene's lane key, which mute and solo name the lane by.
     pub key: String,
     /// The header's name ("Clap 2", or the mapper's own name) and tag ("Soft", "File").
@@ -48,6 +52,7 @@ pub struct Row {
     pub hits_ms: Vec<f64>,
     /// Each hit's volume (its own gain, else its moment's), or `None` when it is muted.
     pub volumes: Vec<Option<i32>>,
+    pub selected: Vec<bool>,
 }
 
 /// The lanes that have hits and the header rows that lay them out in sample-set folders.
@@ -65,16 +70,19 @@ pub fn lanes(app: &Application) -> Lanes {
     let mut rows: Vec<Row> = scene
         .lanes
         .iter()
-        .map(|lane| {
+        .enumerate()
+        .map(|(scene_row, lane)| {
             let sound = lane_sound(&lane.name, lane.group, lane.index, lane.family.as_deref());
             let name = layout.and_then(|l| l.lane_name(&lane.colour_key)).map_or(sound.name, str::to_string);
-            Row { key: lane.key.clone(), name, set: sound.set, group: lane.group, muted: lane.muted, solo: lane.solo, hits_ms: Vec::new(), volumes: Vec::new() }
+            Row { scene_row, key: lane.key.clone(), name, set: sound.set, group: lane.group, muted: lane.muted, solo: lane.solo, hits_ms: Vec::new(), volumes: Vec::new(), selected: Vec::new() }
         })
         .collect();
     for (time, volume, hits) in scene.moments.hits_by_time() {
-        for (row, gain, muted) in hits {
-            rows[row].hits_ms.push(time);
-            rows[row].volumes.push((!muted).then_some(gain.unwrap_or(volume)));
+        for hit in hits {
+            let row = &mut rows[hit.row];
+            row.hits_ms.push(time);
+            row.volumes.push((!hit.muted).then_some(hit.gain.unwrap_or(volume)));
+            row.selected.push(hit.selected);
         }
     }
     rows.retain(|row| !row.hits_ms.is_empty());
@@ -91,6 +99,9 @@ pub enum Action {
     Seek(f64),
     Mute(String),
     Solo(String),
+    /// A press, move or release on the lanes, for the editor's tools (`Application::pointer_in_view`):
+    /// the time and scene row under the pointer (-1 off the lanes), and the rows on screen in order.
+    Pointer { phase: dawsu_application::PointerPhase, ms: f64, row: i32, x: f64, y: f64, right: bool, clicks: u32, visible_rows: Vec<usize> },
 }
 
 /// The song row and the overview's data, read once when a map opens.
@@ -155,7 +166,7 @@ const OVERVIEW_H: f32 = 28.0;
 /// pans time, Ctrl+wheel zooms time at the pointer (dawsu!'s DAW preset); a click on the overview
 /// moves the view there. Returns the time a click on the ruler, the song row or the lanes asks
 /// the playhead to move to.
-pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Song, view: &mut View, playhead_ms: f64) -> Option<Action> {
+pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Song, view: &mut View, playhead_ms: f64) -> Vec<Action> {
     let p = &crate::theme::DARK;
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     let time_left = rect.left() + HEADER_W;
@@ -175,14 +186,55 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             view.start_ms -= f64::from(dx) * view.ms_per_px;
         }
     }
-    let mut action = None;
+    let mut actions = Vec::new();
     if let Some(pos) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged()) {
         if overview.contains(pos) && song.duration_ms > 0.0 {
             // Centre the view on the clicked part of the song.
             let at = f64::from((pos.x - overview.left()) / overview.width()) * song.duration_ms;
             view.start_ms = at - f64::from(width) * view.ms_per_px / 2.0;
-        } else if response.clicked() && pos.x >= time_left {
-            action = Some(Action::Seek(view.ms_of(pos.x - time_left).max(0.0)));
+        } else if response.clicked() && pos.x >= time_left && pos.y < lanes.top() {
+            // The ruler and the song row move the playhead; the lanes belong to the tools.
+            actions.push(Action::Seek(view.ms_of(pos.x - time_left).max(0.0)));
+        }
+    }
+
+    // The lanes: presses, moves and releases go to the editor's tools as the Tauri canvas sends them.
+    let visible_rows: Vec<usize> = lanes_data.header.iter().filter_map(|h| match h { HeaderRow::Lane(i) => Some(lanes_data.rows[*i].scene_row), _ => None }).collect();
+    let row_at = |y: f32| -> i32 {
+        let slot = ((y - lanes.top()) / ROW_H).floor();
+        match (slot >= 0.0).then(|| lanes_data.header.get(slot as usize)).flatten() {
+            Some(HeaderRow::Lane(i)) => lanes_data.rows[*i].scene_row as i32,
+            _ => -1,
+        }
+    };
+    let (pos, pressed_left, pressed_right, released, moved, double) = ui.input(|i| {
+        (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.secondary_pressed(), i.pointer.any_released(), i.pointer.is_moving(),
+         i.pointer.button_double_clicked(egui::PointerButton::Primary))
+    });
+    if let Some(pos) = pos {
+        let ms = view.ms_of(pos.x - time_left).max(0.0);
+        let pointer = |phase, clicks| Action::Pointer {
+            phase,
+            ms,
+            row: row_at(pos.y),
+            x: f64::from(pos.x - time_left),
+            y: f64::from(pos.y - lanes.top()),
+            right: pressed_right,
+            clicks,
+            visible_rows: visible_rows.clone(),
+        };
+        let on_lanes = lanes.contains(pos) && response.hovered();
+        if (pressed_left || pressed_right) && on_lanes {
+            view.pressing = true;
+            actions.push(pointer(dawsu_application::PointerPhase::Down, 1));
+        } else if double && on_lanes {
+            actions.push(pointer(dawsu_application::PointerPhase::Down, 2));
+            actions.push(pointer(dawsu_application::PointerPhase::Up, 2));
+        } else if view.pressing && released {
+            view.pressing = false;
+            actions.push(pointer(dawsu_application::PointerPhase::Up, 1));
+        } else if view.pressing && moved {
+            actions.push(pointer(dawsu_application::PointerPhase::Move, 1));
         }
     }
     view.start_ms = view.start_ms.max(-1000.0);
@@ -264,23 +316,25 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         for (slot, (label, on, ask)) in [("M", row.muted, Action::Mute(row.key.clone())), ("S", row.solo, Action::Solo(row.key.clone()))].into_iter().enumerate() {
             let button = Rect::from_min_size(Pos2::new(rect.left() + 8.0 + slot as f32 * 24.0, mid - 10.0), egui::vec2(20.0, 20.0));
             if ui.put(button, egui::Button::selectable(on, label).small()).on_hover_text(if slot == 0 { "Mute" } else { "Solo" }).clicked() {
-                action = Some(ask);
+                actions.push(ask);
             }
         }
         painter.text(Pos2::new(rect.left() + 60.0, mid - 6.0), Align2::LEFT_CENTER, &row.name, FontId::proportional(13.0), if row.muted { p.muted } else { p.text });
         painter.text(Pos2::new(rect.left() + 60.0, mid + 8.0), Align2::LEFT_CENTER, &row.set, FontId::proportional(10.0), p.muted);
-        for (&ms, &volume) in row.hits_ms.iter().zip(&row.volumes) {
+        for (hit_index, (&ms, &volume)) in row.hits_ms.iter().zip(&row.volumes).enumerate() {
             let x = time_left + view.x_of(ms);
             if x < time_left - 6.0 || x > main.right() + 6.0 {
                 continue;
             }
             // Hit diamonds take their volume's colour; muted hits are grey (as the Tauri timeline draws them).
             let colour = volume.filter(|_| !row.muted).map_or(crate::theme::MUTED_HIT, crate::theme::volume_colour);
-            let r = 6.0;
+            // A selected hit is larger, with the white selection ring (dawsu!'s selection colour).
+            let selected = row.selected.get(hit_index).copied().unwrap_or(false);
+            let r = if selected { 7.5 } else { 6.0 };
             painter.add(Shape::convex_polygon(
                 vec![Pos2::new(x, mid - r), Pos2::new(x + r, mid), Pos2::new(x, mid + r), Pos2::new(x - r, mid)],
                 colour,
-                Stroke::NONE,
+                if selected { Stroke::new(2.0, egui::Color32::WHITE) } else { Stroke::NONE },
             ));
         }
     }
@@ -303,7 +357,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     if (time_left..=main.right()).contains(&px) {
         painter.line_segment([Pos2::new(px, main.top()), Pos2::new(px, main.bottom())], Stroke::new(1.5, p.text));
     }
-    action
+    actions
 }
 
 /// Object circles: the dark red of the Tauri timeline's song row.
@@ -316,7 +370,7 @@ mod tests {
 
     #[test]
     fn a_time_and_its_x_round_trip_and_zoom_keeps_the_time_under_the_pointer() {
-        let mut view = View { start_ms: 1000.0, ms_per_px: 4.0 };
+        let mut view = View { start_ms: 1000.0, ms_per_px: 4.0, ..View::default() };
         assert_eq!(view.x_of(1400.0), 100.0);
         assert_eq!(view.ms_of(100.0), 1400.0);
         view.zoom_at(100.0, 0.5);
@@ -378,7 +432,7 @@ Version:Hard
     fn ticks_fall_on_beats_and_number_the_bars() {
         let (_scratch, app) = open_test_map("native-ticks");
         // 120 BPM 4/4 from 0 ms; 5 ms a pixel puts a beat every 100 px, so every beat is a tick.
-        let ticks = ticks(&app, &View { start_ms: 0.0, ms_per_px: 5.0 }, 1000.0);
+        let ticks = ticks(&app, &View { start_ms: 0.0, ms_per_px: 5.0, ..View::default() }, 1000.0);
         let times: Vec<f64> = ticks.iter().map(|t| t.0).collect();
         assert_eq!(times, [0.0, 500.0, 1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 3500.0, 4000.0, 4500.0, 5000.0]);
         let bars: Vec<(f64, i64)> = ticks.iter().filter_map(|&(t, bar)| bar.map(|b| (t, b))).collect();

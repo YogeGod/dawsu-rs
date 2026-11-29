@@ -103,6 +103,15 @@ impl serde::Serialize for SceneHit {
     }
 }
 
+/// One hit as [`SceneMoments::hits_by_time`] hands it out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneHitView {
+    pub row: usize,
+    pub gain: Option<i32>,
+    pub muted: bool,
+    pub selected: bool,
+}
+
 pub struct SceneMomentEntry {
     time: f64,
     volume: i32,
@@ -118,10 +127,13 @@ pub struct SceneMoments {
 
 impl SceneMoments {
     /// Each moment's time and volume with its hits: the row (an index into `SceneSnapshot::lanes`),
-    /// the hit's own gain when it has one, and whether it is muted. What a native frontend draws,
-    /// read without the JSON tuples the WebView gets.
-    pub fn hits_by_time(&self) -> impl Iterator<Item = (f64, i32, impl Iterator<Item = (usize, Option<i32>, bool)> + '_)> + '_ {
-        self.moments.iter().map(|m| (m.time, m.volume, self.hits[m.hits_start..m.hits_end].iter().map(|h| (h.row, h.gain, h.muted))))
+    /// the hit's own gain when it has one, whether it is muted and whether it is selected. What a
+    /// native frontend draws, read without the JSON tuples the WebView gets.
+    pub fn hits_by_time(&self) -> impl Iterator<Item = (f64, i32, impl Iterator<Item = SceneHitView> + '_)> + '_ {
+        self.moments.iter().map(|m| {
+            let hits = self.hits[m.hits_start..m.hits_end].iter();
+            (m.time, m.volume, hits.map(|h| SceneHitView { row: h.row, gain: h.gain, muted: h.muted, selected: h.selected }))
+        })
     }
 }
 

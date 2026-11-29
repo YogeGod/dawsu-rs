@@ -4,7 +4,9 @@
 //!
 //! `dawsu-native [path/to/map.osu]`
 
+mod input;
 mod lanes;
+mod tools;
 mod theme;
 mod timeline;
 mod transport;
@@ -25,7 +27,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0 }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None }))
     }))
 }
 
@@ -38,6 +40,7 @@ struct Native {
     rows_for: Option<PathBuf>,
     transport: transport::Transport,
     last_playhead: f64,
+    token: Option<dawsu_application::ViewStateToken>,
 }
 
 impl eframe::App for Native {
@@ -45,6 +48,12 @@ impl eframe::App for Native {
         let ctx = ui.ctx().clone();
         self.app.poll();
         let path = self.app.document().map(|d| d.path.clone());
+        // Edits, undo and mutes change the view state: the lanes are read again when it does.
+        let token = self.app.view_state_token();
+        if path == self.rows_for && self.token != Some(token) {
+            self.lanes = timeline::lanes(&self.app);
+        }
+        self.token = Some(token);
         if path != self.rows_for {
             self.lanes = timeline::lanes(&self.app);
             self.song = timeline::song(&self.app);
@@ -57,8 +66,16 @@ impl eframe::App for Native {
         if self.song.peaks.len() != self.app.active_waveform().len() {
             self.song = timeline::song(&self.app);
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Space)) && self.app.document().is_some() && !transport::typing(&self.transport) {
-            self.app.command("play");
+        // Keys run the editor's keymap (the Tauri app's shortcuts: tools 1-4, Delete, Ctrl+Z, Space...),
+        // except while the time readout holds typed text.
+        if self.app.document().is_some() && !transport::typing(&self.transport) && !ctx.egui_wants_keyboard_input() {
+            let presses: Vec<_> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
+                egui::Event::Key { key, pressed: true, modifiers, .. } => input::chord(*key, *modifiers),
+                _ => None,
+            }).collect());
+            for chord in presses {
+                self.app.key(chord);
+            }
         }
 
         egui::Panel::top("menu").show(ui, |ui| {
@@ -77,7 +94,11 @@ impl eframe::App for Native {
             });
         });
         egui::Panel::top("transport").show(ui, |ui| {
-            transport::show(ui, &mut self.app, &mut self.transport);
+            ui.horizontal(|ui| {
+                transport::show(ui, &mut self.app, &mut self.transport);
+                ui.separator();
+                tools::show(ui, &mut self.app);
+            });
         });
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -96,23 +117,25 @@ impl eframe::App for Native {
                     self.view.start_ms = playhead - width * 0.1;
                 }
             }
-            match timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead) {
-                Some(timeline::Action::Seek(ms)) => self.app.seek(ms),
+            for action in timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead) { match action {
+                timeline::Action::Seek(ms) => self.app.seek(ms),
+                timeline::Action::Pointer { phase, ms, row, x, y, right, clicks, visible_rows } => {
+                    tools::pointer(&mut self.app, phase, ms, row, (x, y), right, clicks, ctx.input(|i| i.modifiers), &visible_rows);
+                }
                 // Mute and solo toggle the lane as the Tauri lane headers do, then the rows show it.
-                Some(timeline::Action::Mute(key)) => {
+                timeline::Action::Mute(key) => {
                     if let Ok(lane) = dawsu_application::presentation::lane_by_key(&self.app, &key) {
                         self.app.mute(lane);
                         self.lanes = timeline::lanes(&self.app);
                     }
                 }
-                Some(timeline::Action::Solo(key)) => {
+                timeline::Action::Solo(key) => {
                     if let Ok(lane) = dawsu_application::presentation::lane_by_key(&self.app, &key) {
                         self.app.solo(lane);
                         self.lanes = timeline::lanes(&self.app);
                     }
                 }
-                None => {}
-            }
+            } }
         });
 
         if self.app.is_playing() || self.app.is_busy() {

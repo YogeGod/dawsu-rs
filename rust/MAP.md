@@ -27,7 +27,7 @@ with its test and screenshot results. Stop after each wave (ADR-007).
 
 | Unit | What | State |
 | --- | --- | --- |
-| W2-1 | Tools: select, draw, erase, quasimodes, snap (from `lib/quasimode.js`, `lib/tools.js`) | open |
+| W2-1 | Tools: select, draw, erase, quasimodes, snap (from `lib/quasimode.js`, `lib/tools.js`) | done 2026-11-30: tool pills (Select, Range, Draw, Erase), Snap on/off, divisor and Objects mode; presses, moves and releases on the lanes go to the editor's own tools (`Application::pointer_in_view`, as the Tauri canvas sends them); keys run the editor's keymap (`Application::key`: tool keys, Ctrl+Z, Delete...); selected hits drawn with the selection ring; lanes re-read when `view_state_token` changes. Tests 14/14 (Draw places a hit snapped to 1/4, Erase removes it; key mapping); clippy clean; live: key 3 picks Draw, a click toggles the hit under Objects snap, Ctrl+Z undoes ([screens/w2-1-draw-undo.png](screens/w2-1-draw-undo.png)). Left: Grab, Mute and Ramp tool pills, the volume lane (value-lane pointer surface), box-select rectangle drawing, cursors |
 | W2-2 | Inspector: selection, lane, difficulty, bookmarks, map preview | open |
 | W2-3 | Menus, command palette, key presets (from `lib/commands.js`, `lib/commandPalette.js`) | open |
 | W2-4 | Browser panel: mapset and library samples | open |

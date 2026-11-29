@@ -1627,6 +1627,7 @@ name = "dawsu-native"
 version = "0.1.0"
 dependencies = [
  "dawsu-application",
+ "dawsu-editor",
  "dawsu-foundation",
  "dawsu-test-support",
  "eframe",

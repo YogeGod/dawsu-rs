@@ -376,6 +376,7 @@ pub enum PlatformRequest {
     OpenSongs,
     OpenFolder(PathBuf),
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerPhase {
     Down,
     Move,
