@@ -22,7 +22,9 @@
   let instrumentMenu = $state(false);
   let slotButton = $state(null);
   // The track's instrument as the slot shows it ("Kontakt 7 (vst3-2)" loses its instance id).
-  const instrumentName = $derived((track?.instrument || "No instrument").replace(/ \(vst3-[^)]*\)$/, ""));
+  // A new track carries its own name until a VST3 or SoundFont is on it.
+  const instrumentName = $derived(track?.hasVst3 || track?.isSoundfont
+    ? String(track.instrument).replace(/ \(vst3-[^)]*\)$/, "") : "No instrument");
   const instrumentGroups = $derived([{
     title: "VST3 instruments",
     items: (model?.instruments ?? []).map(choice => ({

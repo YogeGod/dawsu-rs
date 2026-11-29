@@ -16,11 +16,16 @@
   let menu = $state(null);
   let top = $state(0);
   let left = $state(0);
+  let maxHeight = $state(560);
 
+  // Under the slot, or above it when the slot sits low (the Inspector's): never past the window.
   $effect(() => {
     if (!open || !anchor?.getBoundingClientRect) return;
     const r = anchor.getBoundingClientRect();
-    top = Math.round(r.bottom + 4);
+    const height = globalThis.innerHeight ?? 1080;
+    const below = height - r.bottom - 12, above = r.top - 12;
+    maxHeight = Math.round(Math.min(560, Math.max(below, above)));
+    top = Math.round(below >= Math.min(560, above) ? r.bottom + 4 : r.top - 4 - maxHeight);
     left = Math.round(Math.max(8, Math.min(r.left, (globalThis.innerWidth ?? 1920) - 340)));
   });
 
@@ -41,7 +46,7 @@
 <svelte:window onpointerdown={outside} onkeydowncapture={key} />
 
 {#if open}
-  <div class="inst-menu" role="menu" aria-label={label} bind:this={menu} style:top="{top}px" style:left="{left}px">
+  <div class="inst-menu" role="menu" aria-label={label} bind:this={menu} style:top="{top}px" style:left="{left}px" style:max-height="{maxHeight}px">
     {#if status}<p class="inst-status" aria-live="polite">{status}</p>{/if}
     {#each groups as group (group.title)}
       <p class="inst-group">{group.title}</p>
@@ -71,7 +76,6 @@
     position: fixed;
     z-index: 60;
     width: 320px;
-    max-height: min(560px, 70vh);
     overflow: auto;
     padding: 6px;
     border: 1px solid var(--editor-border);

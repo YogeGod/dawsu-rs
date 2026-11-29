@@ -270,7 +270,7 @@ test("Keysounds mode shows its section in Selection's place and hides Selection 
 test("the Keysounds section holds every control the two old bars had", () => {
   const html = keysoundsShown(keysoundsModel());
   for (const label of [
-    "Active keysound track", "Track instrument: Vital", "Edit instrument", "Scale root", "Scale", "Fold rows to scale",
+    "Active keysound track", "Track instrument: No instrument", "Edit instrument", "Scale root", "Scale", "Fold rows to scale",
     "Transpose down an octave", "Transpose down a semitone", "Transpose up a semitone", "Transpose up an octave",
     "Delete Lead", "More Generate options",
   ]) assert.match(html, new RegExp(`aria-label="${label}"`), label);
