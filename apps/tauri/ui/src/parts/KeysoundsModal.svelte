@@ -12,7 +12,7 @@
   } from "../lib/midi.js";
   import { keysoundsStatus, selectionAfterDelete } from "../lib/keysounds.js";
   import {
-    createMusicalTypingState, handleMusicalTypingKeyDown, handleMusicalTypingKeyUp,
+    createMusicalTypingState, handleMusicalTypingKeyDown, handleMusicalTypingKeyUp, typedNoteRecords,
   } from "../lib/musicalTyping.js";
   import { readDrumVst3, writeDrumVst3 } from "../lib/drumVst3.js";
   import ChordResolverPopover from "./ChordResolverPopover.svelte";
@@ -466,7 +466,8 @@
         typingState = result.state;
         if (result.action === "note") {
           preview(result.pitch, result.velocity);
-          if ((bridge.view?.tapRecordingArmed ?? bridge.latestView?.tapRecordingArmed) && trackId != null) {
+          const live = bridge.view ?? bridge.latestView;
+          if (typedNoteRecords({ armed: live?.tapRecordingArmed, playing: live?.playing, trackId })) {
             const playheadMs = bridge.currentPositionMs();
             send(keysoundsAddNote(trackId, playheadMs, result.pitch, result.velocity));
           }
