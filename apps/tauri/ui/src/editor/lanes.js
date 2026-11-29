@@ -1308,21 +1308,28 @@ export function attachLanes(ctx) {
   }
 
   function syncDrumVst3Button() {
+    // The piano slot names the instrument playing the kit and opens the list; the Edit instrument
+    // icon beside it opens the loaded VST3's own window (as in Cubase).
     const btn = $("drums-vst3-toggle");
-    const menuBtn = $("drums-vst3-menu");
+    const editBtn = $("drums-vst3-edit");
     if (!btn) return;
     const live = state.view.drumVst;
     const inDrums = !!state.view.drumView?.enabled;
     const visible = inDrums || !!live?.loaded;
     btn.hidden = !visible;
-    if (menuBtn) menuBtn.hidden = !visible;
     const active = Boolean(live?.loaded && live.enabled);
     btn.ariaPressed = String(active);
-    btn.title = !live?.loaded
-      ? "Click to load a VST3 drum instrument"
-      : active
-        ? `Drum VST3: Live (${live.pluginName}, ${live.mappedLanes ?? 0} lanes) — click to switch back to samples`
-        : `Drum VST3: Off (${live.pluginName} loaded) — click to turn live routing back on`;
+    const name = active ? live.pluginName : "Samples";
+    const label = $("drums-vst3-name");
+    if (label) label.textContent = name;
+    btn.title = active
+      ? `Drum instrument: ${live.pluginName} plays ${live.mappedLanes ?? 0} lanes. Click to choose another`
+      : "Drum instrument: the lanes' samples play. Click to choose a VST3 instrument";
+    if (editBtn) {
+      editBtn.hidden = !visible;
+      editBtn.disabled = !live?.loaded;
+      editBtn.title = live?.loaded ? `Open ${live.pluginName}'s window` : "Load a VST3 instrument first";
+    }
   }
 
   function bindLanes() {
@@ -1357,25 +1364,15 @@ export function attachLanes(ctx) {
     if (vst3Btn) {
       vst3Btn.addEventListener("click", () => {
         if (!state.scene || state.view.busy || state.drag) return;
-        const live = state.view.drumVst;
-        if (!live?.loaded) {
-          if (modals.openDrumStudio ?? globalThis.openDrumStudio) openModal("openDrumStudio");
-          else openDrumVstModal();
-          return;
-        }
-        ctx.run(async () => {
-          await invoke("drum_vst_action", { payload: { kind: "toggle", enabled: !live.enabled } });
-          await ctx.update(null, true);
-          syncDrumVst3Button();
-        });
-      });
-    }
-    const vst3MenuBtn = $("drums-vst3-menu");
-    if (vst3MenuBtn) {
-      vst3MenuBtn.addEventListener("click", () => {
-        if (!state.scene || state.view.busy || state.drag) return;
         if (modals.openDrumStudio ?? globalThis.openDrumStudio) openModal("openDrumStudio");
         else openDrumVstModal();
+      });
+    }
+    const editBtn = $("drums-vst3-edit");
+    if (editBtn) {
+      editBtn.addEventListener("click", () => {
+        if (!state.scene || !state.view.drumVst?.loaded) return;
+        ctx.run(() => invoke("drum_vst_action", { payload: { kind: "open_editor" } }));
       });
     }
   }

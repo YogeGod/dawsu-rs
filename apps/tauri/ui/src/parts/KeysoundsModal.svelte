@@ -367,6 +367,9 @@
     importMidi,
     setPlugin,
     loadVst3,
+    // The Inspector's piano slot: a pick from its list loads at once; its Edit icon opens the window.
+    pickVst3: id => { if (loading) return; setPlugin(id); loadVst3(); },
+    editInstrument: () => { if (!loading && trackId != null) send({ kind: "open_editor", trackId }); },
     scan: () => { if (!loading) send(keysoundsScan()); },
     loadSoundfont,
     selectPreset: selectSoundfontPreset,
