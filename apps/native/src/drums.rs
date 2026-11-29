@@ -178,7 +178,17 @@ pub struct DrumUi {
     plugins: Option<Vec<Choice>>,
     sidecar: bool,
     scanning: bool,
+    /// The MIDI notes being typed, by row, for the drum view's revision they were typed in: a move,
+    /// a preset or a file changes which drum a row is, so the old text is dropped.
     notes: HashMap<usize, String>,
+    notes_rev: u64,
+}
+
+impl DrumUi {
+    /// A drum window is open: the timeline's keys wait (Tauri `setModalOpen("drum-studio")`).
+    pub fn modal(&self) -> bool {
+        self.setup || self.editor
+    }
 }
 
 fn report(app: &mut Application, result: Result<(), String>) {
@@ -351,6 +361,10 @@ pub fn windows(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView,
         state.editor = false;
         return;
     };
+    if state.notes_rev != drums.revision() {
+        state.notes.clear();
+        state.notes_rev = drums.revision();
+    }
     let mut setup = state.setup;
     egui::Window::new("Drum Map Setup").open(&mut setup).resizable(true).default_width(760.0).show(ctx, |ui| map_setup(ui, app, drums, view, scene, state));
     state.setup = setup;

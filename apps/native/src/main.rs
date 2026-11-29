@@ -110,7 +110,7 @@ impl eframe::App for Native {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {
             self.palette.open();
         }
-        if self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !ctx.egui_wants_keyboard_input() {
+        if self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !ctx.egui_wants_keyboard_input() {
             let presses: Vec<_> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
                 egui::Event::Key { key, pressed: true, modifiers, .. } => input::chord(*key, *modifiers),
                 _ => None,
