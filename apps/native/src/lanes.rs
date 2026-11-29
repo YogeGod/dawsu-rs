@@ -83,6 +83,8 @@ pub fn folder_name(group: &str) -> &str {
 pub enum HeaderRow {
     Folder { group: String, count: usize },
     Lane(usize),
+    /// The Drums view's drum with no lane: its name, and its row in Drum Map Setup.
+    Drum { name: String, index: Option<usize> },
 }
 
 /// `groupedLaneRows` without folding: each folder in `folder_order` that has lanes, followed by its

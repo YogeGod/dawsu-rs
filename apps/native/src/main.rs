@@ -6,6 +6,7 @@
 
 mod browser;
 mod colour;
+mod drums;
 mod input;
 mod inspector;
 mod lanes;
@@ -33,7 +34,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default() }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default() }))
     }))
 }
 
@@ -51,6 +52,18 @@ struct Native {
     scene: Option<dawsu_application::view::SceneSnapshot>,
     palette: palette::Palette,
     browser: browser::Browser,
+    /// The Drums view (`drum_view` in the backend, as the Tauri app keeps it): its kits, the
+    /// snapshot drawn from it, its revision when the scene was last built, and its windows.
+    drums: dawsu_application::drum_view::DrumView,
+    drum_view: Option<dawsu_application::drum_view::DrumViewSnapshot>,
+    drum_rev: u64,
+    drum_ui: drums::DrumUi,
+}
+
+fn mix(app: &mut Application, keys: &[String], operation: &str) {
+    let lanes: Vec<_> = keys.iter().filter_map(|k| dawsu_application::presentation::lane_by_key(app, k).ok()).collect();
+    let clicked = lanes.first().cloned();
+    dawsu_application::presentation::mix_lanes(app, lanes, operation, clicked);
 }
 
 impl eframe::App for Native {
@@ -60,10 +73,25 @@ impl eframe::App for Native {
         let path = self.app.document().map(|d| d.path.clone());
         // Edits, undo and mutes change the view state: the lanes are read again when it does.
         // The scene (lanes, selection, snap, coverage) is built once per view state and shared.
+        // A new map or an edit can change the drum rows (Tauri `sync_on_document_open` each tick).
+        self.drums.sync_on_document_open(&mut self.app);
         let token = self.app.view_state_token();
-        if self.token != Some(token) {
+        if self.token != Some(token) || self.drum_rev != self.drums.revision() {
+            self.drum_rev = self.drums.revision();
             self.scene = dawsu_application::view::snapshot_view(&self.app, true).scene;
-            self.lanes = self.scene.as_ref().map_or_else(timeline::Lanes::default, timeline::lanes_of);
+            // The drum rows decorate the scene as the Tauri `DrumView::decorate` does.
+            let keys: Vec<(String, String)> = self.scene.as_ref().map(|s| s.lanes.iter().map(|l| (l.key.clone(), l.source_key.clone())).collect()).unwrap_or_default();
+            let decorated = self.scene.as_ref().and_then(|s| self.drums.build_decorated_view(&self.app, Some((s.lane_order.as_slice(), keys.as_slice()))));
+            self.drum_view = decorated.as_ref().map(|d| d.drum_view.clone());
+            if let (Some(scene), Some(rows)) = (self.scene.as_mut(), decorated.and_then(|d| d.drum_rows)) {
+                scene.drum_rows = Some(rows);
+            }
+            let drum_rows = self.scene.as_ref().and_then(|s| s.drum_rows.as_ref()).filter(|_| self.drum_view.as_ref().is_some_and(|v| v.enabled));
+            self.lanes = match (self.scene.as_ref(), drum_rows) {
+                (Some(scene), Some(rows)) => timeline::drum_lanes_of(scene, rows),
+                (Some(scene), None) => timeline::lanes_of(scene),
+                _ => timeline::Lanes::default(),
+            };
         }
         self.token = Some(token);
         if path != self.rows_for {
@@ -112,6 +140,8 @@ impl eframe::App for Native {
             ui.horizontal(|ui| {
                 transport::show(ui, &mut self.app, &mut self.transport);
                 ui.separator();
+                drums::mode_bar(ui, &mut self.app, &mut self.drums, self.drum_view.as_ref(), &mut self.drum_ui);
+                ui.separator();
                 tools::show(ui, &mut self.app, self.scene.as_ref());
             });
         });
@@ -152,19 +182,14 @@ impl eframe::App for Native {
                 timeline::Action::Activate(row) => self.app.set_active_lane(row),
                 timeline::Action::Colour { colour_key, colour } => inspector::set_lane_colour(&mut self.app, &colour_key, colour, true),
                 // Mute and solo toggle the lane as the Tauri lane headers do, then the rows show it.
-                timeline::Action::Mute(key) => {
-                    if let Ok(lane) = dawsu_application::presentation::lane_by_key(&self.app, &key) {
-                        self.app.mute(lane);
-                    }
-                }
-                timeline::Action::Solo(key) => {
-                    if let Ok(lane) = dawsu_application::presentation::lane_by_key(&self.app, &key) {
-                        self.app.solo(lane);
-                    }
-                }
+                // Mute and solo the row's lanes together, as the Tauri lane headers do (`mix_lanes`).
+                timeline::Action::Mute(keys) => mix(&mut self.app, &keys, "mute"),
+                timeline::Action::Solo(keys) => mix(&mut self.app, &keys, "solo"),
+                timeline::Action::DrumSetup(_) => self.drum_ui.setup = true,
             } }
         });
 
+        drums::windows(&ctx, &mut self.app, &mut self.drums, self.drum_view.as_ref(), self.scene.as_ref(), &mut self.drum_ui);
         palette::show(&ctx, &mut self.app, &mut self.palette);
         if self.app.is_playing() || self.app.is_busy() {
             ctx.request_repaint_after(Duration::from_millis(16));

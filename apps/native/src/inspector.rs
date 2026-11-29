@@ -158,7 +158,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             ui.label(RichText::new("Click a lane's name to pick it").weak());
             return;
         };
-        ui.label(format!("{} · {}", row.name, row.set));
+        ui.label(if row.set.is_empty() { row.name.clone() } else { format!("{} · {}", row.name, row.set) });
         // The lane's colour: grey until picked; the swatches, a custom colour, or clear it.
         ui.horizontal(|ui| {
             let shown = row.colour.clone().unwrap_or_else(crate::colour::lane_grey);
@@ -272,6 +272,8 @@ mod tests {
         Row {
             scene_row: 0,
             key: String::new(),
+            members: vec![0],
+            keys: Vec::new(),
             colour_key: String::new(),
             colour: None,
             name: name.into(),

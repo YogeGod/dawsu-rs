@@ -1629,6 +1629,7 @@ dependencies = [
  "dawsu-application",
  "dawsu-editor",
  "dawsu-foundation",
+ "dawsu-hitsounding",
  "dawsu-test-support",
  "eframe",
  "rfd",

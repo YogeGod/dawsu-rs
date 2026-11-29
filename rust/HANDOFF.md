@@ -1,11 +1,19 @@
 # Handoff: dawsu! to a pure Rust app
 
-Where it stands (2026-11-30): waves 0, 1 and 2 are done; stopped for Yoge's go-ahead (ADR-007).
+Where it stands (2026-11-30): waves 0, 1 and 2 are done with their gaps filled, and W3-1 (Drums) is done; wave 3 runs as a chain (Drums, Keysounds, Mixer) on Yoge's go-ahead.
 - W0: dawsu-native opens a map and plays; the view snapshot is shared (`dawsu_application::view`); dawsu!'s theme.
 - W1: bar ruler, song row and overview; transport and go-to-time; lane headers with mute and solo.
 - W2: editing through the editor's own tools, snap and keymap; the Inspector; the menu bar and the Ctrl+K palette; the samples browser.
 
-Next: wave 3, modes (MAP.md): W3-1 Drums view with the drum instrument slot and Drum Map Setup, W3-2 Keysounds (piano roll, tracks, typing, chord resolver), W3-3 the mixer and FX.
+- W3-1: the Drums view from the backend's `drum_view` (native keeps a `DrumView` as the Tauri app does), the drum instrument slot with its Edit icon, Drum Map Setup and the Drum Map Editor.
+
+Next: W3-2 Keysounds (piano roll, tracks, typing, chord resolver), then W3-3 the mixer and FX (MAP.md).
+
+Live checks: the VST3 host sidecar is not in this worktree; point `DAWSU_VST3_HOST` at
+`E:\dawsu-build\vst3-host-build\bin\dawsu_vst3_host.exe`. A recent Tauri build for side-by-sides is
+`E:\dawsu-build\wt\capture-v5\target\debug\dawsu-tauri.exe` (read-only; it opens maps through its
+file dialog). Run both with `LOCALAPPDATA` set to a scratch folder, and kill `dawsu_vst3_host.exe` with
+the apps, or the next build of the exe fails with "Access is denied".
 Draft PR: https://github.com/YogeGod/dawsu-rs/pull/171 (not for merging until the native app covers every feature).
 
 Build and run (own target dir; never share it with another worktree):

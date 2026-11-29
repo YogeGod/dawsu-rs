@@ -3,7 +3,7 @@
 //! overview strip of the whole song, and the playhead.
 
 use crate::lanes::{HeaderRow, header_rows, lane_sound};
-use dawsu_application::{Application, view::SceneSnapshot};
+use dawsu_application::{Application, drum_view::DrumRowSnapshot, view::SceneSnapshot};
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Shape, Stroke};
 
 /// What part of the song the timeline shows: its left edge and its zoom, and whether a press that
@@ -50,6 +50,9 @@ pub struct Row {
     pub scene_row: usize,
     /// The scene's lane key, which mute and solo name the lane by.
     pub key: String,
+    /// The lanes the row shows (one, or a drum's merged lanes) as scene rows and lane keys.
+    pub members: Vec<usize>,
+    pub keys: Vec<String>,
     /// The lane layout's key for this lane's colour and name, and the colour the mapper picked.
     pub colour_key: String,
     pub colour: Option<String>,
@@ -82,6 +85,55 @@ pub fn lanes(app: &Application) -> Lanes {
 /// [`lanes`] from a scene already built (the app keeps one per view state, `main.rs`).
 pub fn lanes_of(scene: &SceneSnapshot) -> Lanes {
     let layout = scene.lane_layout.as_ref();
+    let mut rows = lane_rows(scene);
+    rows.retain(|row| !row.hits_ms.is_empty());
+    let default_order = ["normal", "soft", "drum"].map(String::from);
+    let order: Vec<&str> = layout.map_or(&default_order[..], |l| l.folder_order()).iter().map(String::as_str).collect();
+    let groups: Vec<Option<&str>> = rows.iter().map(|r| r.group).collect();
+    let header = header_rows(&groups, &order);
+    Lanes { rows, header }
+}
+
+/// The Drums view's rows, as the backend's drum view decided them (`SceneSnapshot::drum_rows`):
+/// one row per drum with its lanes' hits on it, and a name-only row for a drum with no lane. The
+/// view adds no lanes; turning it off shows the lanes again.
+pub fn drum_lanes_of(scene: &SceneSnapshot, drums: &[DrumRowSnapshot]) -> Lanes {
+    let all = lane_rows(scene);
+    let (mut rows, mut header) = (Vec::new(), Vec::new());
+    for drum in drums {
+        let Some(primary) = drum.row.filter(|&r| r < all.len()) else {
+            header.push(HeaderRow::Drum { name: drum.name.clone().unwrap_or_default(), index: drum.drum_row_index });
+            continue;
+        };
+        let members: Vec<usize> = if drum.rows.is_empty() { vec![primary] } else { drum.rows.iter().copied().filter(|&r| r < all.len()).collect() };
+        let mut hits: Vec<(f64, Option<i32>, bool)> = members.iter().flat_map(|&m| {
+            let lane = &all[m];
+            lane.hits_ms.iter().zip(&lane.volumes).zip(&lane.selected).map(|((&t, &v), &s)| (t, v, s))
+        }).collect();
+        hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let lane = &all[primary];
+        let row = Row {
+            name: drum.name.clone().unwrap_or_else(|| lane.name.clone()),
+            set: String::new(),
+            colour: members.iter().find_map(|&m| all[m].colour.clone()),
+            muted: members.iter().all(|&m| all[m].muted),
+            solo: members.iter().any(|&m| all[m].solo),
+            keys: members.iter().map(|&m| all[m].key.clone()).collect(),
+            hits_ms: hits.iter().map(|h| h.0).collect(),
+            volumes: hits.iter().map(|h| h.1).collect(),
+            selected: hits.iter().map(|h| h.2).collect(),
+            members,
+            ..lane.clone()
+        };
+        header.push(HeaderRow::Lane(rows.len()));
+        rows.push(row);
+    }
+    Lanes { rows, header }
+}
+
+/// One row per scene lane, in scene order, with its hits.
+fn lane_rows(scene: &SceneSnapshot) -> Vec<Row> {
+    let layout = scene.lane_layout.as_ref();
     let mut rows: Vec<Row> = scene
         .lanes
         .iter()
@@ -90,7 +142,7 @@ pub fn lanes_of(scene: &SceneSnapshot) -> Lanes {
             let sound = lane_sound(&lane.name, lane.group, lane.index, lane.family.as_deref());
             let name = layout.and_then(|l| l.lane_name(&lane.colour_key)).map_or(sound.name, str::to_string);
             let colour = layout.and_then(|l| l.lane_colour(&lane.colour_key)).map(str::to_string);
-            Row { scene_row, key: lane.key.clone(), colour_key: lane.colour_key.clone(), colour, name, set: sound.set, group: lane.group, muted: lane.muted, solo: lane.solo, hits_ms: Vec::new(), volumes: Vec::new(), selected: Vec::new() }
+            Row { scene_row, key: lane.key.clone(), members: vec![scene_row], keys: vec![lane.key.clone()], colour_key: lane.colour_key.clone(), colour, name, set: sound.set, group: lane.group, muted: lane.muted, solo: lane.solo, hits_ms: Vec::new(), volumes: Vec::new(), selected: Vec::new() }
         })
         .collect();
     for (time, volume, hits) in scene.moments.hits_by_time() {
@@ -101,12 +153,7 @@ pub fn lanes_of(scene: &SceneSnapshot) -> Lanes {
             row.selected.push(hit.selected);
         }
     }
-    rows.retain(|row| !row.hits_ms.is_empty());
-    let default_order = ["normal", "soft", "drum"].map(String::from);
-    let order: Vec<&str> = layout.map_or(&default_order[..], |l| l.folder_order()).iter().map(String::as_str).collect();
-    let groups: Vec<Option<&str>> = rows.iter().map(|r| r.group).collect();
-    let header = header_rows(&groups, &order);
-    Lanes { rows, header }
+    rows
 }
 
 /// Each time with a hit, and its loudest unmuted hit's volume, for the volume lane.
@@ -121,8 +168,11 @@ pub fn moment_volumes(lanes: &Lanes) -> Vec<(f64, i32)> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Seek(f64),
-    Mute(String),
-    Solo(String),
+    /// Mute or solo a row's lanes together (the first is the lane clicked).
+    Mute(Vec<String>),
+    Solo(Vec<String>),
+    /// A click on a drum with no lane: Drum Map Setup, at that drum's row.
+    DrumSetup(Option<usize>),
     /// A press, move or release on the lanes, for the editor's tools (`Application::pointer_in_view`):
     /// the time and scene row under the pointer (-1 off the lanes), and the rows on screen in order.
     Pointer { phase: dawsu_application::PointerPhase, ms: f64, row: i32, x: f64, y: f64, right: bool, clicks: u32, visible_rows: Vec<usize>, value: Option<f64> },
@@ -394,12 +444,21 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 painter.text(Pos2::new(time_left - 10.0, mid), Align2::RIGHT_CENTER, count.to_string(), FontId::proportional(11.0), p.muted);
                 continue;
             }
+            HeaderRow::Drum { name, index } => {
+                // A drum with no lane yet: its name, greyed; a click opens Drum Map Setup.
+                let band = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H));
+                painter.text(Pos2::new(rect.left() + 12.0, mid), Align2::LEFT_CENTER, format!("{name} · Unassigned"), FontId::proportional(13.0), p.muted);
+                if ui.interact(band, ui.scope_id().with(("drum-row", i)), Sense::click()).on_hover_text(format!("{name} · Unassigned. Click to set it up")).clicked() {
+                    actions.push(Action::DrumSetup(*index));
+                }
+                continue;
+            }
             HeaderRow::Lane(index) => &lanes_data.rows[*index],
         };
         // The header in the lane's shades (grey until the mapper picks a colour, ADR 0068), lit when
         // active, with its colour strip; drawn first, so the buttons stay on top of it.
         let shades = crate::colour::lane_shades(row.colour.as_deref());
-        let active = row.scene_row == app.active_lane();
+        let active = row.members.contains(&app.active_lane());
         let header_rect = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H));
         painter.rect_filled(header_rect, 0.0, crate::colour::colour32(if active { &shades.selected } else { &shades.header }, 255));
         painter.rect_filled(Rect::from_min_max(header_rect.min, Pos2::new(rect.left() + 4.0, top + ROW_H)), 0.0, crate::colour::colour32(&shades.strip, 255));
@@ -411,7 +470,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             actions.push(Action::Colour { colour_key: row.colour_key.clone(), colour: crate::colour::cycle_lane_colour(row.colour.as_deref(), step) });
         }
         // Mute and solo, then the lane's name with its tag ("Soft", "File") under it.
-        for (slot, (label, on, ask)) in [("M", row.muted, Action::Mute(row.key.clone())), ("S", row.solo, Action::Solo(row.key.clone()))].into_iter().enumerate() {
+        for (slot, (label, on, ask)) in [("M", row.muted, Action::Mute(row.keys.clone())), ("S", row.solo, Action::Solo(row.keys.clone()))].into_iter().enumerate() {
             let button = Rect::from_min_size(Pos2::new(rect.left() + 8.0 + slot as f32 * 24.0, mid - 10.0), egui::vec2(20.0, 20.0));
             if ui.put(button, egui::Button::selectable(on, label).small()).on_hover_text(if slot == 0 { "Mute" } else { "Solo" }).clicked() {
                 actions.push(ask);

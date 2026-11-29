@@ -10,6 +10,7 @@ description = "dawsu! with a native egui UI: the Rust frontend that replaces the
 dawsu-application = { path = "../../crates/dawsu-application" }
 dawsu-editor = { path = "../../crates/dawsu-editor" }
 dawsu-foundation = { path = "../../crates/dawsu-foundation" }
+dawsu-hitsounding = { path = "../../crates/dawsu-hitsounding" }
 eframe = "0.37.0"
 rfd = "=0.17.2"
 
