@@ -53,6 +53,10 @@ pub fn trim_and_fade_tail(
 ) -> Vec<f32> {
     let trimmed = trim_silence_tail(interleaved_stereo, threshold);
     let mut out: Vec<f32> = trimmed.iter().copied().map(sanitize_f32).collect();
+    // A silent render keeps one silent frame: a WAV with no frames does not decode.
+    if out.is_empty() && interleaved_stereo.len() >= 2 {
+        return vec![0.0, 0.0];
+    }
     if fade_out_ms <= 0.0 || !fade_out_ms.is_finite() || sample_rate == 0 || out.is_empty() {
         return out;
     }
@@ -366,6 +370,14 @@ mod tests {
         for (got, exp) in decoded.samples.iter().zip(&expected) {
             assert!((got - exp).abs() < 1e-3, "got {got}, expected {exp}");
         }
+    }
+
+    // A note the instrument doesn't map renders silence; trimming it to nothing wrote a WAV with no
+    // frames, which the decoder refuses, and that aborted the whole kit bounce preview.
+    #[test]
+    fn trim_and_fade_tail_keeps_one_silent_frame_of_a_silent_render() {
+        assert_eq!(trim_and_fade_tail(&[0.0; 400], 0.001, 48_000, 5.0), vec![0.0, 0.0]);
+        assert!(trim_and_fade_tail(&[], 0.001, 48_000, 5.0).is_empty());
     }
 
     #[test]
