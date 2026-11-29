@@ -220,8 +220,13 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     if response.hovered() {
         let (scroll, zoom, shift) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.modifiers.shift));
         let hover = ui.input(|i| i.pointer.hover_pos());
-        if zoom != 1.0 && hover.is_some_and(|p| p.x < time_left) {
-            header_wheel = hover.map(|p| (p.y, if zoom < 1.0 { 1 } else { -1 }));
+        // One wheel notch is one step: read the raw wheel events, not the (possibly smoothed) zoom.
+        let notch = ui.input(|i| i.events.iter().find_map(|e| match e {
+            egui::Event::MouseWheel { delta, modifiers, .. } if modifiers.command && delta.y != 0.0 => Some(delta.y),
+            _ => None,
+        }));
+        if hover.is_some_and(|p| p.x < time_left) {
+            header_wheel = hover.zip(notch).map(|(p, dy)| (p.y, if dy < 0.0 { 1 } else { -1 }));
         } else if zoom != 1.0 {
             let x = ui.input(|i| i.pointer.hover_pos()).map_or(0.0, |p| p.x - time_left);
             view.zoom_at(x, 1.0 / f64::from(zoom));

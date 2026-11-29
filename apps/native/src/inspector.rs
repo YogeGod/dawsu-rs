@@ -12,11 +12,13 @@ use eframe::egui::{self, RichText};
 #[derive(Default)]
 pub struct Inspector {
     start: Option<String>,
+    /// A custom lane colour was dragged: the layout is saved once the pointer is released.
+    colour_unsaved: bool,
 }
 
-/// Gives the lane with layout key `colour_key` a colour (or none) and saves the layout with the
-/// session, as the Tauri lane colour dialog does (`set_lane_layout`, then `save_session`).
-pub fn set_lane_colour(app: &mut Application, colour_key: &str, colour: Option<String>) {
+/// Gives the lane with layout key `colour_key` a colour (or none) and, with `persist`, saves the
+/// layout with the session, as the Tauri lane colour dialog does (`set_lane_layout`, `save_session`).
+pub fn set_lane_colour(app: &mut Application, colour_key: &str, colour: Option<String>, persist: bool) {
     if colour_key.is_empty() {
         return;
     }
@@ -25,7 +27,7 @@ pub fn set_lane_colour(app: &mut Application, colour_key: &str, colour: Option<S
         Some(colour) => layout.lane_colours.insert(colour_key.to_string(), colour),
         None => layout.lane_colours.remove(colour_key),
     };
-    if let Err(error) = app.set_lane_layout(layout).and_then(|()| app.save_session()) {
+    if let Err(error) = app.set_lane_layout(layout).and_then(|()| if persist { app.save_session() } else { Ok(()) }) {
         app.set_error(Some(error));
     }
 }
@@ -52,6 +54,12 @@ pub fn selected_sounds(lanes: &Lanes) -> String {
 }
 
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, lanes: &Lanes, state: &mut Inspector) {
+    if state.colour_unsaved && !ui.input(|i| i.pointer.any_down()) {
+        state.colour_unsaved = false;
+        if let Err(error) = app.save_session() {
+            app.set_error(Some(error));
+        }
+    }
     let Some(scene) = scene else {
         ui.label(RichText::new("Open a difficulty to start").weak());
         return;
@@ -166,7 +174,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             ui.painter().rect_stroke(cell, 2.0, egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Inside);
                         }
                         if response.on_hover_text(&hex).clicked() {
-                            set_lane_colour(app, &row.colour_key, Some(hex));
+                            set_lane_colour(app, &row.colour_key, Some(hex), true);
                             ui.close();
                         }
                         if i % 18 == 17 {
@@ -177,12 +185,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 ui.horizontal(|ui| {
                     let mut rgb = crate::colour::colour32(&shown, 255);
                     if ui.color_edit_button_srgba(&mut rgb).changed() {
-                        set_lane_colour(app, &row.colour_key, Some(format!("#{:02x}{:02x}{:02x}", rgb.r(), rgb.g(), rgb.b())));
+                        set_lane_colour(app, &row.colour_key, Some(format!("#{:02x}{:02x}{:02x}", rgb.r(), rgb.g(), rgb.b())), false);
+                        state.colour_unsaved = true;
                     }
                     ui.label("Custom colour");
                 });
                 if row.colour.is_some() && ui.button("Clear colour").clicked() {
-                    set_lane_colour(app, &row.colour_key, None);
+                    set_lane_colour(app, &row.colour_key, None, true);
                     ui.close();
                 }
             });
