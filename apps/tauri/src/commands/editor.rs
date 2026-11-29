@@ -31,22 +31,22 @@ pub(crate) fn editor_view(
     tick_rev: Option<u64>,
 ) -> Result<ViewResponse, String> {
     let view = ask(&state, |tx| Request::View(scene, action, fresh.unwrap_or(false), tick_rev, tx))?;
-    if let ViewResponse::View(snapshot) = &view {
-        if let Some(title) = main_window_title(snapshot) {
-            let changed = LAST_MAIN_WINDOW_TITLE
-                .lock()
-                .map(|mut last| {
-                    if last.as_deref() == Some(title.as_str()) {
-                        false
-                    } else {
-                        *last = Some(title.clone());
-                        true
-                    }
-                })
-                .unwrap_or(true);
-            if changed {
-                let _ = window.set_title(&title);
-            }
+    if let ViewResponse::View(snapshot) = &view
+        && let Some(title) = main_window_title(snapshot)
+    {
+        let changed = LAST_MAIN_WINDOW_TITLE
+            .lock()
+            .map(|mut last| {
+                if last.as_deref() == Some(title.as_str()) {
+                    false
+                } else {
+                    *last = Some(title.clone());
+                    true
+                }
+            })
+            .unwrap_or(true);
+        if changed {
+            let _ = window.set_title(&title);
         }
     }
     Ok(view)
