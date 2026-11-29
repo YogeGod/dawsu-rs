@@ -31,3 +31,13 @@ test("DrumMapEditorModal renders Pad Test, MIDI Learn, and Choke Group selectors
   assert.match(html, /▶ Test/);
   assert.match(html, /MIDI Learn/);
 });
+
+// The preset menu names the map the timeline uses, even one that is not a preset (the kit
+// auto-detected from the mapset), instead of showing the first preset as if it were active.
+test("DrumMapEditorModal shows the active drum map in its preset menu", () => {
+  const html = render(DrumMapEditorModal, {
+    props: { open: true, activePreset: "Auto-detected kit", presets: [{ name: "Full kit, all 12 samples" }], rows: [] },
+  }).body;
+  assert.match(html, /<option[^>]*selected[^>]*>Auto-detected kit<\/option>/);
+  assert.match(html, /General MIDI/, "says what to do when Test plays nothing");
+});

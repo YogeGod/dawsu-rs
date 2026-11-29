@@ -97,10 +97,12 @@ pub(crate) enum Request {
         PathBuf,
         mpsc::Sender<Result<dawsu_application::ManiaImportReport, String>>,
     ),
+    /// Starts a VST3 scan on its own thread; `Vst3ScanPoll` reads its result.
     Vst3Scan {
         retry_blocked: bool,
-        response: mpsc::Sender<Result<dawsu_application::Vst3ScanReport, String>>,
+        response: mpsc::Sender<()>,
     },
+    Vst3ScanPoll(mpsc::Sender<Option<Result<dawsu_application::Vst3ScanReport, String>>>),
     DrumVstAction(Value, mpsc::Sender<Result<Value, String>>),
     MixerFx(MixerFxAction, mpsc::Sender<Result<Value, String>>),
     KeysoundsAction(Value, mpsc::Sender<Result<Value, String>>),
@@ -786,15 +788,15 @@ fn editor_thread_with_cache(
                     let _ = response.send(reply);
                 }
                 Ok(Request::Vst3Scan { retry_blocked, response }) => {
-                    let result = guard(&mut app, &mut fault, |app| {
-                        if retry_blocked {
-                            app.retry_blocked_vst3_plugins()
-                        } else {
-                            app.scan_vst3_plugins(&[])
-                        }
-                    })
-                    .and_then(|r| r);
-                    tick_cache.invalidate();
+                    // Scanning launches every plug-in (minutes): never on this thread.
+                    app.spawn_vst3_scan(retry_blocked);
+                    let _ = response.send(());
+                }
+                Ok(Request::Vst3ScanPoll(response)) => {
+                    let result = app.poll_vst3_scan().map(|r| r.map_err(|e| e.to_string()));
+                    if result.is_some() {
+                        tick_cache.invalidate();
+                    }
                     let _ = response.send(result);
                 }
                 Ok(Request::DrumVstAction(payload, response)) => {

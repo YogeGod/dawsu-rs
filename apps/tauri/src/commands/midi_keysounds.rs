@@ -4,9 +4,10 @@ use dawsu_hitsounding::drums::DrumMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
+use std::time::Duration;
 use tauri::State;
 
-use crate::{Editor, Request, ask, folders};
+use crate::{Editor, Request, ask, ask_within, folders};
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -181,15 +182,28 @@ pub(crate) fn import_mania_hitsounds(
     ask(&state, |tx| Request::ImportManiaHitsounds(path, tx))?.map(Some)
 }
 
+/// The scan runs on its own thread (it launches every plug-in, which takes minutes); this waits
+/// for it off the window's thread, asking the editor for the result between short sleeps.
 #[tauri::command]
-pub(crate) fn vst3_scan(
+pub(crate) async fn vst3_scan(
     retry_blocked: Option<bool>,
     state: State<'_, Editor>,
 ) -> Result<dawsu_application::Vst3ScanReport, String> {
-    ask(&state, |tx| Request::Vst3Scan {
-        retry_blocked: retry_blocked.unwrap_or(false),
-        response: tx,
-    })?
+    let editor = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        ask_within(&editor, Duration::from_secs(7), |tx| Request::Vst3Scan {
+            retry_blocked: retry_blocked.unwrap_or(false),
+            response: tx,
+        })?;
+        loop {
+            if let Some(result) = ask_within(&editor, Duration::from_secs(7), Request::Vst3ScanPoll)? {
+                return result;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

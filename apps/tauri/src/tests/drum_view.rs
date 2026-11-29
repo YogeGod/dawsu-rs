@@ -1516,3 +1516,24 @@ fn drum_view_draw_and_vertical_drag_on_existing_object_preserve_sibling_volumes(
     assert_eq!(m1.hit_volume(&kick_lane), 100);
     assert!(m1.hit_volume(clap1) < 80, "vertical drag in Drum View should lower only the new hit: {}", m1.hit_volume(clap1));
 }
+
+// The Import dialog offers Cubase `.drm` maps (ADR 0046): one reads as rows with their notes and
+// no lanes, under the map's name.
+#[test]
+fn drum_view_imports_a_cubase_drm_map() {
+    let fixture = Fixture::new("drum-view-drm");
+    let path = fixture.0.join("Hard.osu");
+    fs::write(&path, b"osu file format v14\n\n[General]\nMode:0\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,8,0:0:0:0:\n").unwrap();
+    let drm = fixture.0.join("GGD.drm");
+    let item = |i: i32, o: i32, n: &str| format!("<item><int name=\"INote\" value=\"{i}\"/><int name=\"ONote\" value=\"{o}\"/><int name=\"Channel\" value=\"9\"/><float name=\"Length\" value=\"200\"/><int name=\"DisplayNote\" value=\"{i}\"/><string name=\"Name\" value=\"{n}\" wide=\"true\"/></item>");
+    fs::write(&drm, format!("<?xml version=\"1.0\" encoding=\"utf-8\"?><DrumMap><string name=\"Name\" value=\"GGD Kit\" wide=\"true\"/><list name=\"Map\" type=\"list\">{}{}</list></DrumMap>", item(0, 24, "Kick"), item(1, 26, "Snare"))).unwrap();
+
+    let mut app = Application::headless();
+    let mut drums = crate::drum_view::DrumView::default();
+    open(&mut app, &path);
+    let expected = app.document().unwrap().path.clone();
+    drums.load(&app, &expected, &drm).unwrap();
+    let kit = drums.active_map(&app).unwrap();
+    assert_eq!(kit.name, "GGD Kit");
+    assert_eq!(kit.rows.iter().map(|r| (r.name.as_str(), r.midi_note)).collect::<Vec<_>>(), [("Kick", Some(24)), ("Snare", Some(26))]);
+}

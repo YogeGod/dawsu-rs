@@ -1,10 +1,11 @@
 use dawsu_application::Application;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tauri::{Emitter, State};
 
 use crate::scene::ViewResponse;
-use crate::{Editor, Request, ask, drum_view, drum_window};
+use crate::{Editor, Request, ask, ask_within, drum_view, drum_window};
 
 pub(crate) fn ask_drum(state: &Editor, request: drum_window::DrumRequest) -> Result<Value, String> {
     ask(state, |tx| Request::Drum(request, tx))?
@@ -175,7 +176,8 @@ pub(crate) fn drum_map_action(
 }
 
 
-#[tauri::command]
+// Off the window's thread: loading a plug-in such as Kontakt takes seconds.
+#[tauri::command(async)]
 pub(crate) fn drum_vst_action(
     window: tauri::WebviewWindow,
     mut payload: Value,
@@ -292,6 +294,8 @@ pub(crate) fn drum_vst_action(
                 Ok(json!({ "exported": false }))
             }
         }
+        // A large sampler (Kontakt with a drum library) takes more than `ask`'s 7 s to load.
+        Some("load") => ask_within(&state.0, Duration::from_secs(120), |tx| Request::DrumVstAction(payload, tx))?,
         _ => ask(&state, |tx| Request::DrumVstAction(payload, tx))?,
     }
 }

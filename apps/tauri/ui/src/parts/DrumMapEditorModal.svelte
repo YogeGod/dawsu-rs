@@ -5,6 +5,7 @@
   let {
     open = false,
     presets = [],
+    activePreset = "",
     rows = [],
     onselectpreset = null,
     ontest = null,
@@ -18,6 +19,7 @@
 
   let learningRow = $state(null);
   const grouped = $derived(groupDrumPresets(presets));
+  const activeIsPreset = $derived(presets.some(preset => (preset.id ?? preset.name) === activePreset));
 
   function cancelLearn() {
     if (learningRow !== null) {
@@ -58,17 +60,20 @@
       <header class="dme-head">
         <h2>Drum Map Editor</h2>
         <select aria-label="Drum map preset" onchange={e => onselectpreset?.(e.currentTarget.value)}>
+          {#if activePreset && !activeIsPreset}
+            <option value={activePreset} selected disabled>{activePreset}</option>
+          {/if}
           {#if grouped.free.length}
             <optgroup label="Free &amp; Standard">
               {#each grouped.free as preset (preset.id ?? preset.name)}
-                <option value={preset.id ?? preset.name}>{preset.name}</option>
+                <option value={preset.id ?? preset.name} selected={(preset.id ?? preset.name) === activePreset}>{preset.name}</option>
               {/each}
             </optgroup>
           {/if}
           {#if grouped.pro.length}
             <optgroup label="GGD &amp; Pro">
               {#each grouped.pro as preset (preset.id ?? preset.name)}
-                <option value={preset.id ?? preset.name}>{preset.name}</option>
+                <option value={preset.id ?? preset.name} selected={(preset.id ?? preset.name) === activePreset}>{preset.name}</option>
               {/each}
             </optgroup>
           {/if}
@@ -77,6 +82,7 @@
         <button type="button" disabled={!onexport} onclick={() => onexport?.()}>Save .dawsudrum…</button>
         <button type="button" aria-label="Close" onclick={closeModal}>✕</button>
       </header>
+      <p class="dme-hint">Test plays nothing? Set your drum plug-in's note mapping to General MIDI, or use MIDI Learn.</p>
       <div class="dme-table">
         {#each rows as row, index (row.id ?? index)}
           <div class="dme-row">
@@ -110,6 +116,11 @@
     display: grid;
     place-items: center;
     background: rgba(0, 0, 0, 0.65);
+  }
+  .dme-hint {
+    margin: 0 0 8px;
+    color: var(--editor-muted);
+    font-size: 12px;
   }
   .dme-modal {
     width: min(720px, 94vw);

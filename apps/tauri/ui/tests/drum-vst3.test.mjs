@@ -113,8 +113,8 @@ test("vst3InstrumentOptions filters to instruments and sorts by name for both vs
     ],
   };
   assert.deepEqual(vst3InstrumentOptions(report), [
-    { id: "1", name: "Addictive Drums 2", vendor: "XLN", path: "C:/VST3/AD2.vst3" },
-    { id: "2", name: "Superior Drummer 3", vendor: "Toontrack", path: "C:/VST3/SD3.vst3" },
+    { id: "1", uid: "1", name: "Addictive Drums 2", vendor: "XLN", path: "C:/VST3/AD2.vst3" },
+    { id: "2", uid: "2", name: "Superior Drummer 3", vendor: "Toontrack", path: "C:/VST3/SD3.vst3" },
   ]);
   assert.equal(vst3InstrumentOptions(null).length, 0);
 });

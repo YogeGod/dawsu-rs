@@ -387,3 +387,13 @@ test("scale helpers, fold-to-scale pitch mapping, strum/humanise/velocity ramp p
   assert.match(readFileSync(new URL("../src/lib/rollPaint.js", import.meta.url), "utf8"), /model\.sustainSpans/);
   assert.match(source("keysounds/KeysoundVelocitySurface.svelte"), /event\.shiftKey/);
 });
+
+// Typed notes are recorded like a MIDI keyboard's: only while armed AND playing. Stopped, they
+// only sound; recording them all at the playhead stacked every tap into one chord at 0 ms.
+test("typed notes record only while armed and playing", async () => {
+  const { typedNoteRecords } = await import("../src/lib/musicalTyping.js");
+  assert.equal(typedNoteRecords({ armed: true, playing: true, trackId: 1 }), true);
+  assert.equal(typedNoteRecords({ armed: true, playing: false, trackId: 1 }), false);
+  assert.equal(typedNoteRecords({ armed: false, playing: true, trackId: 1 }), false);
+  assert.equal(typedNoteRecords({ armed: true, playing: true, trackId: null }), false);
+});

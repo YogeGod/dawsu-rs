@@ -102,3 +102,9 @@ export function handleMusicalTypingKeyUp(heldCodes, code) {
   if (!heldCodes || !code) return false;
   return heldCodes.delete(code);
 }
+
+// A typed note is recorded like a MIDI keyboard's note: only while recording is armed and the
+// song plays. Stopped, it only sounds.
+export function typedNoteRecords({ armed, playing, trackId }) {
+  return Boolean(armed && playing && trackId != null);
+}
