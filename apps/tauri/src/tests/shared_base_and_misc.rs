@@ -690,3 +690,16 @@ fn discard_recovery_action_removes_the_start_screen_card() {
     assert_eq!(offers(&app), 0);
     assert!(data.join("recovery/archive").join(&copy.id).is_file());
 }
+
+// The window title names the song and difficulty once: the scene's title already ends in
+// "[Version]", and the title used to add it again ("Paper Moon [Hard] [Hard]").
+#[test]
+fn the_window_title_names_the_difficulty_once() {
+    let fixture = Fixture::new("window-title");
+    let path = fixture.0.join("Hard.osu");
+    fs::write(&path, b"osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nTitle:Paper Moon\nArtist:Plini\nVersion:Selenium Heart\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n").unwrap();
+    let mut app = Application::headless();
+    open(&mut app, &path);
+    let view = crate::scene::snapshot_view(&app, true);
+    assert_eq!(crate::commands::editor::main_window_title(&view).as_deref(), Some("Paper Moon [Selenium Heart] — dawsu!"));
+}

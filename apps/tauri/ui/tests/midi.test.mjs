@@ -397,3 +397,13 @@ test("typed notes record only while armed and playing", async () => {
   assert.equal(typedNoteRecords({ armed: false, playing: true, trackId: 1 }), false);
   assert.equal(typedNoteRecords({ armed: true, playing: true, trackId: null }), false);
 });
+
+// Keysounds › Import .mid… puts the file's notes on keysound tracks (one per MIDI track and
+// channel); it used to leave the mode for File › Import MIDI…, which writes hitsound lanes.
+test("Keysounds Import .mid… imports into keysound tracks", () => {
+  const modal = source("KeysoundsModal.svelte");
+  const body = modal.slice(modal.indexOf("function importMidi"), modal.indexOf("function importMidi") + 400);
+  assert.match(body, /invoke\("pick_midi_file"\)/);
+  assert.match(body, /kind: "import_midi", path/);
+  assert.doesNotMatch(body, /openMidiImport/);
+});

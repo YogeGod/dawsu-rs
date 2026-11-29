@@ -347,10 +347,12 @@
     else closeKeysounds();
   }
 
-  // Leaves the mode first: Import MIDI… writes hitsound lanes, which this mode covers.
-  function importMidi() {
-    closeModal();
-    bridge.openModal("openMidiImport");
+  // One keysound track per MIDI track and channel. File › Import MIDI… is the one that writes
+  // hitsound lanes.
+  async function importMidi() {
+    if (loading) return;
+    const path = await invoke("pick_midi_file").catch(() => null);
+    if (path) await send({ kind: "import_midi", path });
   }
 
   // Every control of this mode that sits outside this part (Inspector section, toolbar pills, File
