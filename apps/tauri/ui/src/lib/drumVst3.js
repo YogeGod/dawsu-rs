@@ -109,6 +109,7 @@ export function vst3InstrumentOptions(reportOrPlugins) {
     .filter(plugin => Boolean(plugin?.is_instrument ?? plugin?.isInstrument))
     .map(plugin => ({
       id: String(plugin.uid ?? plugin.id ?? plugin.path ?? plugin.name ?? ""),
+      uid: plugin.uid ?? plugin.id ?? null,
       name: String(plugin.name ?? "VST3 Instrument"),
       vendor: String(plugin.vendor ?? ""),
       path: String(plugin.path ?? ""),

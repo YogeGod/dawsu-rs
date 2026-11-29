@@ -160,6 +160,25 @@ impl Application {
         self.async_jobs.vst3_scan_result.take()
     }
 
+    /// The finished scan's report, or `None` while it runs. With no scan running and no result
+    /// left (a second caller of the same scan, after the first took it), the plug-ins the last
+    /// scan cached.
+    pub fn poll_vst3_scan(&mut self) -> Option<Result<Vst3ScanReport, Vst3Error>> {
+        if let Some(result) = self.async_jobs.vst3_scan_result.take() {
+            return Some(result);
+        }
+        if self.async_jobs.vst3_scan.is_some() {
+            return None;
+        }
+        Some(Ok(Vst3ScanReport {
+            discovered_paths: Vec::new(),
+            plugins: self.vst3.scanned_plugins().to_vec(),
+            skipped: Vec::new(),
+            blocked: Vec::new(),
+            sidecar_available: self.vst3.is_sidecar_available(),
+        }))
+    }
+
     pub fn spawn_drum_vst_bounce(
         &mut self,
         mode: VelocityExportMode,
@@ -1111,6 +1130,13 @@ Version: Normal
         poll_until(&mut app, |a| !a.has_active_background_jobs());
         let scan = app.take_vst3_scan_result().expect("scan result").expect("ok");
         assert!(scan.plugins.is_empty());
+        // A second caller that started the same scan polls after the first took the result.
+        let again = app.poll_vst3_scan().expect("no scan runs, so the cached list answers").expect("ok");
+        assert!(again.plugins.is_empty());
+        app.spawn_vst3_scan(false);
+        assert!(app.poll_vst3_scan().is_none(), "a running scan has no answer yet");
+        poll_until(&mut app, |a| !a.has_active_background_jobs());
+        assert!(app.poll_vst3_scan().expect("finished").is_ok());
 
         // 2. Non-blocking keysounds preview & immediate cancellation
         let tid = app.keysounds_add_track("Piano", None);

@@ -5,7 +5,7 @@ use dawsu_hitsounding::{
     Lane,
     drums::{
         BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumMap, DrumViewRow, MAX_DAWSUDRUM_BYTES,
-        drum_rows, lane_for_key, lane_key, read_dawsudrum,
+        drum_rows, lane_for_key, lane_key, read_dawsudrum, read_drm,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -291,19 +291,30 @@ impl DrumView {
 
     pub fn load(&mut self, app: &Application, expected_map: &Path, path: &Path) -> Result<(), String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
-        if !path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("dawsudrum"))
-        {
-            return Err("Choose a .dawsudrum file.".into());
-        }
+        let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or("").to_ascii_lowercase();
+        // A Cubase drum map (ADR 0046) may be larger than a .dawsudrum; each reader checks its own limit.
+        let limit = match ext.as_str() {
+            "dawsudrum" => MAX_DAWSUDRUM_BYTES,
+            "drm" => 16 * 1024 * 1024,
+            _ => return Err("Choose a .dawsudrum or Cubase .drm file.".into()),
+        };
         let file = File::open(path).map_err(|error| format!("Opening drum map: {error}"))?;
-        let mut limited = file.take(MAX_DAWSUDRUM_BYTES as u64 + 1);
+        let mut limited = file.take(limit as u64 + 1);
         let mut text = String::new();
         limited
             .read_to_string(&mut text)
             .map_err(|error| format!("Reading drum map: {error}"))?;
-        let mut preset = read_dawsudrum(&text).map_err(|error| error.to_string())?;
+        let mut preset = if ext == "drm" {
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Drum map");
+            let mut n = 0u64;
+            let mut new_id = || {
+                n += 1;
+                format!("d0000002-0000-4000-8000-{n:012x}")
+            };
+            read_drm(&text, stem, &mut new_id).map_err(|error| error.to_string())?
+        } else {
+            read_dawsudrum(&text).map_err(|error| error.to_string())?
+        };
         // This view uses only the instrument order and settings. Embedded audio stays in the selected file.
         preset.audio = Vec::new();
         self.per_diff.remove(expected_map);

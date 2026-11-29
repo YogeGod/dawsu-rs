@@ -11,6 +11,8 @@
   let bounceOpen = $state(false);
   let busy = $state(false);
   let plugins = $state([]);
+  let scanning = $state(false);
+  let sidecarAvailable = $state(true);
   let bounceSamples = $state([]);
   let baseBytes = $state(0);
   let bouncedBytes = $state(0);
@@ -36,19 +38,27 @@
     bridge.showToast({ tone: "error", title, body: String(err) });
   }
 
-  async function scanPlugins() {
+  // Shows the plug-ins the last scan found at once; a scan launches every plug-in to learn which
+  // are instruments, which takes minutes, so it runs only with nothing cached or when asked.
+  async function scanPlugins({ force = false } = {}) {
+    if (scanning) return;
+    if (!force) {
+      const cached = await invoke("keysounds_action", { payload: { kind: "view" } }).catch(() => null);
+      if (cached?.vst3Plugins?.length) {
+        plugins = cached.vst3Plugins;
+        return;
+      }
+    }
+    scanning = true;
     try {
-      const res = await invoke("drum_vst_action", { payload: { kind: "list_installed" } });
-      plugins = (res?.plugins ?? []).map(p => ({
-        id: p.uid || p.path || p.name,
-        name: p.name,
-        vendor: p.vendor || "VST3",
-        path: p.path,
-        uid: p.uid ?? null,
-      }));
+      const report = await invoke("vst3_scan");
+      plugins = report?.plugins ?? [];
+      sidecarAvailable = report?.sidecar_available !== false;
     } catch (err) {
       plugins = [];
       reportError("Scan VST3", err);
+    } finally {
+      scanning = false;
     }
   }
 
@@ -85,6 +95,14 @@
       bridge.callAction("act", null, true);
     } catch (err) {
       reportError("Drum Map Preset", err);
+    }
+  }
+
+  async function openPluginWindow() {
+    try {
+      await invoke("drum_vst_action", { payload: { kind: "open_editor" } });
+    } catch (err) {
+      reportError("Plug-in window", err);
     }
   }
 
@@ -228,12 +246,15 @@
       open={barOpen}
       {plugins}
       {activeInstrumentId}
-      sidecarAvailable={true}
+      {sidecarAvailable}
+      {scanning}
+      loading={busy}
       onselect={selectInstrument}
-      onscan={scanPlugins}
+      onscan={() => scanPlugins({ force: true })}
       onopenmap={openMapEditor}
       onadvanced={() => bridge.openModal("openDrumVstModal")}
       onopenbounce={openBounce}
+      onopenwindow={openPluginWindow}
       onclose={() => { barOpen = false; }}
     />
   </div>
@@ -242,6 +263,7 @@
 <DrumMapEditorModal
   open={mapEditorOpen}
   {presets}
+  activePreset={drumView?.name ?? ""}
   {rows}
   onselectpreset={selectPreset}
   ontest={testRow}

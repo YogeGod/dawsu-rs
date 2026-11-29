@@ -6,12 +6,15 @@
     plugins = [],
     activeInstrumentId = "builtin:stock",
     sidecarAvailable = true,
+    scanning = false,
+    loading = false,
     blockFrames = 512,
     sampleRate = 48000,
     onselect = null,
     onscan = null,
     onopenmap = null,
     onopenbounce = null,
+    onopenwindow = null,
     onadvanced = null,
     onclose = null,
   } = $props();
@@ -24,8 +27,11 @@
   <section class="drum-inst-bar" aria-label="Drum instrument loader">
     <div class="dib-head">
       <strong>Drum Instrument</strong>
-      <span class="dib-status">{sidecarAvailable ? `Host ready · ${latencyText}` : "Built-in mode"}</span>
-      <button type="button" class="dib-btn" onclick={() => onscan?.()}>Scan VST3</button>
+      <span class="dib-status" aria-live="polite">{scanning ? "Scanning VST3 plug-ins… the first scan takes a few minutes" : loading ? "Loading the instrument…" : sidecarAvailable ? `Host ready · ${latencyText}` : "Built-in mode"}</span>
+      <button type="button" class="dib-btn" disabled={scanning} onclick={() => onscan?.()}>{scanning ? "Scanning…" : "Scan VST3"}</button>
+      {#if onopenwindow && !String(activeInstrumentId).startsWith("builtin:")}
+        <button type="button" class="dib-btn" onclick={() => onopenwindow?.()}>Show plug-in window</button>
+      {/if}
       <button type="button" class="dib-btn" onclick={() => onopenmap?.()}>Drum Map…</button>
       {#if onadvanced}
         <button type="button" class="dib-btn" onclick={() => onadvanced?.()}>VST3 Settings &amp; State…</button>
