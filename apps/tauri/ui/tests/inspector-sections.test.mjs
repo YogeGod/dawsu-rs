@@ -270,18 +270,27 @@ test("Keysounds mode shows its section in Selection's place and hides Selection 
 test("the Keysounds section holds every control the two old bars had", () => {
   const html = keysoundsShown(keysoundsModel());
   for (const label of [
-    "Active keysound track", "VST3 instrument", "Scale root", "Scale", "Fold rows to scale",
+    "Active keysound track", "Track instrument: No instrument", "Edit instrument", "Scale root", "Scale", "Fold rows to scale",
     "Transpose down an octave", "Transpose down a semitone", "Transpose up a semitone", "Transpose up an octave",
     "Delete Lead", "More Generate options",
   ]) assert.match(html, new RegExp(`aria-label="${label}"`), label);
   for (const text of [
-    "Load VST3", "Scan VST3", "Load SFZ / SF2…", "Delete track", "Snap to grid", "Trim overlaps", "Strum", "Humanise",
+    "Delete track", "Snap to grid", "Trim overlaps", "Strum", "Humanise",
     "Sync to objects", "Generate [Keysounds]",
   ]) assert.ok(button(html, text), text);
   assert.match(html, /1 · Lead<\/option>[^]*2 · Bass<\/option>/);
   assert.match(html, /Vital · 128 notes/);
   assert.match(html, /VST3 host ready · 1 instrument loaded\./);
   assert.doesNotMatch(html, /Quantize 125 ms|Use VST3 sounds for drum map/);
+  // Cubase-like: the piano slot's list holds the VST3s, Load SFZ / SF2… and Scan VST3 (closed until
+  // clicked), and the Edit instrument icon opens a loaded VST3's window, off until there is one.
+  const part = source("keysounds/InspectorKeysounds");
+  assert.match(part, /\{ key: "loadSoundfont", label: "Load SFZ \/ SF2…" \}/);
+  assert.match(part, /\{ key: "scan", label: "Scan VST3" \}/);
+  assert.match(html, /aria-label="Edit instrument"[^>]*\sdisabled/);
+  const vst = keysoundsShown(keysoundsModel({ track: { id: 4, name: "Lead", instrument: "Vital (vst3-2)", noteCount: 2, hasVst3: true } }));
+  assert.match(vst, /aria-label="Track instrument: Vital"/, "the slot hides the instance id");
+  assert.doesNotMatch(vst, /aria-label="Edit instrument"[^>]*\sdisabled/);
   // A SoundFont track with more than one preset adds its preset row.
   const soundfont = { id: 4, name: "Lead", instrument: "Piano.sf2", noteCount: 2, isSoundfont: true,
     soundfontPresets: ["Grand", "Upright"], soundfontPreset: 1 };
@@ -310,7 +319,7 @@ test("the Keysounds section greys out what cannot run", () => {
   assert.ok(disabled(button(none, "Delete track").tag));
   // Before the mode's first answer every control is off.
   const loading = keysoundsShown(null);
-  assert.ok(disabled(button(loading, "Scan VST3").tag));
+  assert.match(loading, /aria-label="Track instrument: [^"]*"[^>]*\sdisabled/);
   assert.ok(disabled(button(loading, "Generate [Keysounds]").tag));
 });
 
@@ -335,11 +344,14 @@ test("each Keysounds control sends the action the host runs by that name", () =>
   const host = source("KeysoundsModal");
   const names = new Set([...part.matchAll(/\bon\("(\w+)"/g)].map(match => match[1]));
   for (const name of [
-    "selectTrack", "addTrack", "setPlugin", "selectPreset", "loadVst3", "scan", "loadSoundfont", "deleteTrack", "snapToGrid",
+    "selectTrack", "addTrack", "pickVst3", "editInstrument", "selectPreset", "deleteTrack", "snapToGrid",
     "trim", "strum", "humanise", "syncToObjects", "transpose", "setScaleRoot", "setScaleKind", "toggleFold", "openChords",
     "generate", "openBounce",
   ]) assert.ok(names.has(name), name);
   const handlers = host.slice(host.indexOf("const ui = {"), host.indexOf("$effect(() => {\n    bridge.keysounds"));
+  // The slot's list actions reach the host by their key.
+  for (const [, key] of part.matchAll(/\{ key: "(\w+)", label:/g)) names.add(key);
+  assert.ok(names.has("scan") && names.has("loadSoundfont"));
   for (const name of names) assert.match(handlers, new RegExp(`\\b${name}\\b`), name);
 });
 

@@ -221,6 +221,9 @@ aside section > :last-child { margin-bottom:0; }
 #song-mute[aria-pressed=true] { background:var(--mute-on); color:var(--editor-ink); }
 #song-solo[aria-pressed=true] { background:var(--solo-on); color:var(--editor-ink); }
 #drums-vst3-toggle[aria-pressed="true"] { border-color:var(--hi); background:rgba(90,200,250,.22); color:var(--hi); font-weight:600; }
+/* The drum kit's piano slot (name + list) and its Edit instrument icon, as in Cubase. */
+#drums-vst3-toggle .lane-mode-label { max-width:140px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#drums-vst3-edit:disabled { opacity:.45; cursor:default; }
 .tint-palette { display:grid; grid-template-columns:repeat(18,minmax(0,1fr)); gap:8px; padding:8px 0 16px; }
 .tint-palette input { appearance:none; width:100%; min-width:0; height:16px; margin:0; border:1px solid transparent; border-radius:4px; cursor:pointer; }
 .tint-palette input:checked { outline:2px solid #f1f1f1; outline-offset:1px; }

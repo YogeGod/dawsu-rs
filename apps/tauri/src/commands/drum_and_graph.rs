@@ -37,8 +37,11 @@ pub(crate) fn drum_listen_stop(state: State<'_, Editor>) -> Result<Value, String
 }
 
 #[tauri::command]
-pub(crate) fn drum_apply(state: State<'_, Editor>, map: PathBuf, review: String, ticked: Vec<String>) -> Result<Value, String> {
-    ask_drum(&state, drum_window::DrumRequest::Apply { map, review, ticked })
+pub(crate) fn drum_apply(app: tauri::AppHandle, state: State<'_, Editor>, map: PathBuf, review: String, ticked: Vec<String>) -> Result<Value, String> {
+    let view = ask_drum(&state, drum_window::DrumRequest::Apply { map, review, ticked })?;
+    // The hits changed from this window: the main window redraws its timeline.
+    let _ = app.emit_to("main", "timeline-refresh", true);
+    Ok(view)
 }
 
 /// A drum stem file, picked in a dialog over the drum detection window.
@@ -53,7 +56,7 @@ pub(crate) fn emit_node_graph_sync(app: &tauri::AppHandle, view: &Value, refresh
     let viewer = view.get("viewer").cloned().unwrap_or(Value::Null);
     let _ = app.emit_to("main", "node-graph-viewer", viewer);
     if refresh_timeline {
-        let _ = app.emit_to("main", "node-graph-applied", true);
+        let _ = app.emit_to("main", "timeline-refresh", true);
     }
 }
 

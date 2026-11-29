@@ -23,7 +23,8 @@
 
   const drumView = $derived(bridge.view?.drumView ?? null);
   const drumVst = $derived(bridge.view?.drumVst ?? null);
-  const activeInstrumentId = $derived(drumVst?.loaded ? (drumVst.pluginUid || drumVst.pluginPath || "vst3") : "builtin:stock");
+  const loadedId = $derived(drumVst?.loaded ? (drumVst.pluginUid || drumVst.pluginPath || "vst3") : null);
+  const activeInstrumentId = $derived(loadedId && drumVst.enabled ? loadedId : "builtin:stock");
   const presets = $derived((drumView?.presets ?? []).map(name => ({ id: name, name })));
   const rows = $derived(drumView?.rows ?? []);
 
@@ -64,10 +65,13 @@
 
   async function selectInstrument(choice) {
     if (!choice) return;
-    if (choice.kind === "builtin") {
+    // The samples, or the VST3 already loaded: only the live switch changes, nothing reloads.
+    const sameVst = choice.kind !== "builtin" && loadedId && (choice.uid ?? choice.id) === loadedId;
+    if (choice.kind === "builtin" || sameVst) {
       try {
-        await invoke("drum_vst_action", { payload: { kind: "toggle", enabled: false } });
+        if (drumVst?.loaded) await invoke("drum_vst_action", { payload: { kind: "toggle", enabled: Boolean(sameVst) } });
         bridge.callAction("act", null, true);
+        barOpen = false;
       } catch (err) {
         reportError("Drum Instrument", err);
       }
@@ -80,6 +84,7 @@
         payload: { kind: "load", pluginPath: choice.path, pluginUid: choice.uid ?? null },
       });
       bridge.callAction("act", null, true);
+      barOpen = false;
     } catch (err) {
       reportError("Load Drum VST3", err);
     } finally {
@@ -98,13 +103,6 @@
     }
   }
 
-  async function openPluginWindow() {
-    try {
-      await invoke("drum_vst_action", { payload: { kind: "open_editor" } });
-    } catch (err) {
-      reportError("Plug-in window", err);
-    }
-  }
 
   async function testRow(index) {
     const note = rows[index]?.midiNote ?? 36;
@@ -215,7 +213,9 @@
 
   function openStudio() {
     if (!bridge.scene) return;
-    barOpen = true;
+    // The toolbar's piano slot opens and closes the list.
+    barOpen = !barOpen;
+    if (!barOpen) return;
     if (!plugins.length) scanPlugins();
   }
 
@@ -241,23 +241,21 @@
 </script>
 
 {#if bridge.scene && barOpen}
-  <div class="ds-bar-dock">
-    <DrumInstrumentBar
-      open={barOpen}
-      {plugins}
-      {activeInstrumentId}
-      {sidecarAvailable}
-      {scanning}
-      loading={busy}
-      onselect={selectInstrument}
-      onscan={() => scanPlugins({ force: true })}
-      onopenmap={openMapEditor}
-      onadvanced={() => bridge.openModal("openDrumVstModal")}
-      onopenbounce={openBounce}
-      onopenwindow={openPluginWindow}
-      onclose={() => { barOpen = false; }}
-    />
-  </div>
+  <DrumInstrumentBar
+    open={barOpen}
+    anchor={document.getElementById("drums-vst3-toggle")}
+    {plugins}
+    {activeInstrumentId}
+    {sidecarAvailable}
+    {scanning}
+    loading={busy}
+    onselect={selectInstrument}
+    onscan={() => scanPlugins({ force: true })}
+    onopenmap={openMapEditor}
+    onadvanced={() => bridge.openModal("openDrumVstModal")}
+    onopenbounce={openBounce}
+    onclose={() => { barOpen = false; }}
+  />
 {/if}
 
 <DrumMapEditorModal
@@ -289,17 +287,3 @@
   oncommit={commitBounce}
   onclose={() => { bounceOpen = false; }}
 />
-
-<style>
-  .ds-bar-dock {
-    position: fixed;
-    left: 12px;
-    right: 12px;
-    bottom: 34px;
-    z-index: 32;
-    border: 1px solid var(--editor-border);
-    border-radius: 10px;
-    overflow: hidden;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-  }
-</style>

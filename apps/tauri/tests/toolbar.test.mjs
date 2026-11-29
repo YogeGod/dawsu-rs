@@ -81,6 +81,14 @@ test("the toolbar holds the tool pills, Snap, Audition, the Playhead group and t
   assert.doesNotMatch(ribbon, /data-command="revert"/);
 });
 
+// Cubase-like drum instrument: a piano slot naming the instrument opens the list, and an Edit
+// instrument icon beside it opens the loaded VST3's window. The old VST3 / ▾ pair is gone.
+test("the Drums toolbar has a piano instrument slot and an Edit instrument icon", () => {
+  assert.match(ribbon, /id="drums-vst3-toggle"[^>]*aria-haspopup="menu"[^>]*aria-label="Drum instrument"[^>]*>.*<svg.*id="drums-vst3-name"/);
+  assert.match(ribbon, /id="drums-vst3-edit"[^>]*aria-label="Edit instrument"[^>]*disabled/);
+  assert.doesNotMatch(ribbon, /id="drums-vst3-menu"|>VST3<\/span>/);
+});
+
 test("the old tool buttons and the old Follow and Return toggles left style.css", () => {
   assert.ok(toolbarCss.length > 0, "toolbar CSS block");
   assert.doesNotMatch(css, /#tools\b|editor-tool-button|ribbon-tool-label/);

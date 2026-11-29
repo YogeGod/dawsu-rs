@@ -1,8 +1,13 @@
 <script>
   import { autoMatchDrumPreset, formatHostLatency, groupDrumInstruments } from "../lib/drumVst3.js";
+  import InstrumentMenu from "./InstrumentMenu.svelte";
 
+  // The drum kit's instrument list, under the toolbar's piano slot (#drums-vst3-toggle): the
+  // built-in kits and every scanned VST3 instrument, then Scan, the drum map, settings and Bounce.
+  // The plug-in's own window opens from the Edit instrument icon beside the slot, as in Cubase.
   let {
     open = false,
+    anchor = null,
     plugins = [],
     activeInstrumentId = "builtin:stock",
     sidecarAvailable = true,
@@ -14,104 +19,29 @@
     onscan = null,
     onopenmap = null,
     onopenbounce = null,
-    onopenwindow = null,
     onadvanced = null,
     onclose = null,
   } = $props();
 
   const grouped = $derived(groupDrumInstruments(plugins));
   const latencyText = $derived(formatHostLatency(blockFrames, sampleRate));
+  const status = $derived(scanning ? "Scanning VST3 plug-ins… the first scan takes a few minutes"
+    : loading ? "Loading the instrument…" : sidecarAvailable ? `Host ready · ${latencyText}` : "Built-in mode");
+  const item = choice => ({ key: choice.id, name: choice.name, detail: choice.vendor || "VST3", active: activeInstrumentId === choice.id, disabled: loading, choice });
+  const groups = $derived([
+    { title: "Built-in", items: grouped.builtin.map(item) },
+    { title: "VST3 instruments", items: grouped.vst3.map(item), empty: scanning ? "Scanning…" : "None found: Scan VST3" },
+  ]);
+  const actions = $derived([
+    { key: "scan", label: scanning ? "Scanning…" : "Scan VST3", disabled: scanning },
+    { key: "map", label: "Drum Map…" },
+    ...(onadvanced ? [{ key: "advanced", label: "VST3 Settings & State…" }] : []),
+    { key: "bounce", label: "Bounce VST3 Kit…" },
+  ]);
+  const run = { scan: () => onscan?.(), map: () => onopenmap?.(), advanced: () => onadvanced?.(), bounce: () => onopenbounce?.() };
 </script>
 
-{#if open}
-  <section class="drum-inst-bar" aria-label="Drum instrument loader">
-    <div class="dib-head">
-      <strong>Drum Instrument</strong>
-      <span class="dib-status" aria-live="polite">{scanning ? "Scanning VST3 plug-ins… the first scan takes a few minutes" : loading ? "Loading the instrument…" : sidecarAvailable ? `Host ready · ${latencyText}` : "Built-in mode"}</span>
-      <button type="button" class="dib-btn" disabled={scanning} onclick={() => onscan?.()}>{scanning ? "Scanning…" : "Scan VST3"}</button>
-      {#if onopenwindow && !String(activeInstrumentId).startsWith("builtin:")}
-        <button type="button" class="dib-btn" onclick={() => onopenwindow?.()}>Show plug-in window</button>
-      {/if}
-      <button type="button" class="dib-btn" onclick={() => onopenmap?.()}>Drum Map…</button>
-      {#if onadvanced}
-        <button type="button" class="dib-btn" onclick={() => onadvanced?.()}>VST3 Settings &amp; State…</button>
-      {/if}
-      <button type="button" class="dib-btn primary" onclick={() => onopenbounce?.()}>Bounce VST3 Kit…</button>
-      <button type="button" class="dib-close" aria-label="Hide drum instrument bar" onclick={() => onclose?.()}>✕</button>
-    </div>
-    <div class="dib-grid">
-      {#each grouped.builtin as kit (kit.id)}
-        <button type="button" class="dib-card" class:active={activeInstrumentId === kit.id}
-          onclick={() => onselect?.({ ...kit, preset: autoMatchDrumPreset(kit.name) })}>
-          <strong>{kit.name}</strong>
-          <small>{kit.vendor}</small>
-        </button>
-      {/each}
-      {#each grouped.vst3 as plugin (plugin.id)}
-        <button type="button" class="dib-card" class:active={activeInstrumentId === plugin.id}
-          onclick={() => onselect?.({ ...plugin, preset: autoMatchDrumPreset(plugin.name) })}>
-          <strong>{plugin.name}</strong>
-          <small>{plugin.vendor || "VST3"}</small>
-        </button>
-      {/each}
-    </div>
-  </section>
-{/if}
-
-<style>
-  .drum-inst-bar {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--editor-border);
-    background: var(--editor-panel);
-    color: var(--editor-text);
-    font-size: 12px;
-  }
-  .dib-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .dib-status {
-    margin-right: auto;
-    color: var(--editor-muted);
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
-  }
-  .dib-btn, .dib-close {
-    min-height: 24px;
-    padding: 0 8px;
-    border: 1px solid var(--editor-border);
-    border-radius: 6px;
-    background: var(--editor-chrome);
-    color: var(--editor-text);
-    font-size: 11px;
-    cursor: pointer;
-  }
-  .dib-grid {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .dib-card {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    padding: 6px 10px;
-    border: 1px solid var(--editor-border);
-    border-radius: 8px;
-    background: var(--editor-chrome);
-    color: var(--editor-text);
-    cursor: pointer;
-  }
-  .dib-card.active {
-    border-color: var(--editor-accent);
-    background: var(--editor-selected);
-  }
-  .dib-card small {
-    color: var(--editor-muted);
-    font-size: 10px;
-  }
-</style>
+<InstrumentMenu {open} {anchor} label="Drum instruments" {status} {groups} {actions}
+  onpick={picked => onselect?.({ ...picked.choice, preset: autoMatchDrumPreset(picked.choice.name) })}
+  onaction={key => { onclose?.(); run[key]?.(); }}
+  {onclose} />

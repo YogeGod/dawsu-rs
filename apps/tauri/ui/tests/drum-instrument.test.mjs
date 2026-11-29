@@ -37,11 +37,15 @@ test("DrumInstrumentBar renders built-in kits, scanned VST3 plugins, and fallbac
   assert.match(html, /Built-in mode/);
 });
 
-// Once a VST3 is loaded the bar offers its window, where a drum library's kit is chosen.
-test("DrumInstrumentBar offers the loaded plug-in's window", () => {
+// Cubase-like: the toolbar's piano slot opens this list, with the instrument playing ticked; the
+// plug-in's own window opens from the Edit instrument icon beside the slot, not from the list.
+test("DrumInstrumentBar is the piano slot's list: instruments ticked, then the kit's actions", () => {
   const plugins = [{ uid: "K7", name: "Kontakt 7", vendor: "NI", path: "C:/VST3/Kontakt 7.vst3", is_instrument: true }];
-  const loaded = render(DrumInstrumentBar, { props: { open: true, plugins, activeInstrumentId: "K7", onopenwindow: () => {} } }).body;
-  assert.match(loaded, /Show plug-in window/);
-  const builtin = render(DrumInstrumentBar, { props: { open: true, plugins, activeInstrumentId: "builtin:stock", onopenwindow: () => {} } }).body;
-  assert.doesNotMatch(builtin, /Show plug-in window/);
+  const loaded = render(DrumInstrumentBar, { props: { open: true, plugins, activeInstrumentId: "K7", onadvanced: () => {} } }).body;
+  assert.match(loaded, /role="menu"/);
+  assert.match(loaded, /aria-checked="true"[^>]*><span[^>]*>✓<\/span> <span[^>]*>Kontakt 7</);
+  assert.match(loaded, /aria-checked="false"[^>]*><span[^>]*><\/span> <span[^>]*>dawsu! Stock Kit</);
+  for (const action of ["Scan VST3", "Drum Map…", "VST3 Settings &amp; State…", "Bounce VST3 Kit…"]) assert.ok(loaded.includes(action), action);
+  assert.doesNotMatch(loaded, /plug-in window/);
+  assert.equal(render(DrumInstrumentBar, { props: { open: false, plugins } }).body.includes("role=\"menu\""), false);
 });

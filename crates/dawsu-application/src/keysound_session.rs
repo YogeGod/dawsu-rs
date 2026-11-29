@@ -1079,6 +1079,8 @@ pub(crate) fn summary(app: &mut Application) -> Value {
                 "noteCount": t.notes.len(),
                 "instrument": t.instrument.name,
                 "vst3Path": t.instrument.soundfont_path,
+                // A loaded VST3 instance: the Inspector's Edit instrument icon opens its window.
+                "hasVst3": app.keysound_history.track_instances.contains_key(&t.id),
                 "isSoundfont": is_soundfont,
                 "soundfontPreset": t.instrument.program.unwrap_or(0),
                 "soundfontPresets": sf_presets,
@@ -1842,6 +1844,16 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
         }
         "scan_vst3" => {
             app.scan_vst3_plugins(&[])?;
+        }
+        "open_editor" => {
+            let id = track_id.ok_or("Missing trackId")?;
+            let instance = app
+                .keysound_history
+                .track_instances
+                .get(&id)
+                .cloned()
+                .ok_or("Load a VST3 instrument on this track first.")?;
+            app.vst3.open_editor(&instance).map_err(|e| e.to_string())?;
         }
         "load_vst3" => {
             let id = track_id.ok_or("Missing trackId")?;
@@ -3432,5 +3444,26 @@ mod tests {
         app.set_snap_options(false, 1, 4, dawsu_editor::tempo::SnapMode::Grid);
         let err = handle(&mut app, &json!({ "kind": "snap_notes_to_grid", "trackId": tid })).unwrap_err();
         assert_eq!(err, "Snap is off");
+    }
+
+    // The Inspector's Edit instrument icon: a track says whether it has a VST3 window to open, and
+    // open_editor opens that track's own plug-in, never another track's.
+    #[test]
+    fn a_track_with_a_vst3_can_open_its_window_and_one_without_cannot() {
+        let (_scratch, _map_dir, mut app) =
+            setup_mapset("keysound-open-editor", "256,192,1000,1,0,0:0:0:0:\r\n");
+        let res = handle(&mut app, &json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+        let tid = res["tracks"][0]["id"].as_u64().unwrap();
+        assert_eq!(res["tracks"][0]["hasVst3"], json!(false));
+        let err = handle(&mut app, &json!({ "kind": "open_editor", "trackId": tid })).unwrap_err();
+        assert_eq!(err, "Load a VST3 instrument on this track first.");
+
+        app.keysound_history.track_instances.insert(tid, "inst-lead".into());
+        let res = handle(&mut app, &json!({ "kind": "view" })).unwrap();
+        assert_eq!(res["tracks"][0]["hasVst3"], json!(true));
+        // No sidecar host runs in tests: the request reaches the host and fails there, not before.
+        let err = handle(&mut app, &json!({ "kind": "open_editor", "trackId": tid })).unwrap_err();
+        assert_ne!(err, "Load a VST3 instrument on this track first.");
+        assert!(handle(&mut app, &json!({ "kind": "open_editor" })).is_err(), "trackId is required");
     }
 }

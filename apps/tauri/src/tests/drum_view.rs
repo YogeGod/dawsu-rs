@@ -1537,3 +1537,53 @@ fn drum_view_imports_a_cubase_drm_map() {
     assert_eq!(kit.name, "GGD Kit");
     assert_eq!(kit.rows.iter().map(|r| (r.name.as_str(), r.midi_note)).collect::<Vec<_>>(), [("Kick", Some(24)), ("Snare", Some(26))]);
 }
+
+/// Drum hit detection's Apply changes the map from its own window, so it tells the main window to
+/// redraw, as the node graph's Apply does: before, the timeline kept the old hits until the next edit.
+#[test]
+fn drum_detection_apply_tells_the_main_window_to_redraw() {
+    let commands = include_str!("../commands/drum_and_graph.rs");
+    let apply = commands.split("fn drum_apply(").nth(1).unwrap().split("\n}\n").next().unwrap();
+    assert!(apply.contains("emit_to(\"main\", \"timeline-refresh\""), "drum_apply does not tell the main window to redraw");
+    let boot = include_str!("../../ui/src/editor/boot.js");
+    assert!(boot.contains("event.listen(\"timeline-refresh\""), "the main window does not listen for timeline-refresh");
+}
+
+/// With a drum map in use, only the lanes its rows name play through the VST3. Lanes no row names
+/// (Unassigned in Drum Map Setup) keep their samples: before, the skin defaults still sent every
+/// object's hitnormal to note 36, so Bounce VST3 Kit rendered a kick on every object.
+#[test]
+fn with_a_drum_map_only_its_rows_lanes_play_through_the_vst3() {
+    use dawsu_hitsounding::drums::{DrumMap, DrumRow, write_dawsudrum};
+
+    let fixture = Fixture::new("drum-vst-unassigned");
+    let path = fixture.0.join("Hard.osu");
+    fs::write(&path, b"osu file format v14\n\n[General]\nMode:0\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,2,0:0:0:0:\n256,192,1500,1,0,0:0:0:0:\n").unwrap();
+    let kit = DrumMap {
+        id: "bbbbbbbb-0000-4000-8000-000000000002".into(),
+        name: "Kick only".into(),
+        rows: vec![DrumRow {
+            id: "aaaaaaaa-0000-4000-8000-000000000001".into(),
+            name: "Kick".into(),
+            lane: Some("Skin|normal-hitwhistle".into()),
+            slot: None,
+            midi_note: Some(36),
+            choke_group: None,
+        }],
+        audio: Vec::new(),
+    };
+    let preset = fixture.0.join("Kick.dawsudrum");
+    fs::write(&preset, write_dawsudrum(&kit).unwrap()).unwrap();
+
+    let mut app = Application::headless();
+    let mut drums = crate::drum_view::DrumView::default();
+    // No drum map: the skin defaults route the plain lanes (normal-hitnormal -> 36).
+    open(&mut app, &path);
+    assert!(drums.routed_midi_notes(&app).values().any(|&n| n == 36));
+    let expected = app.document().unwrap().path.clone();
+    drums.load(&app, &expected, &preset).unwrap();
+    let routed = drums.routed_midi_notes(&app);
+    let names: Vec<String> = routed.iter().map(|(lane, note)| format!("{lane:?}={note}")).collect();
+    assert_eq!(routed.len(), 1, "only the Kick row's lane is routed: {names:?}");
+    assert!(names[0].contains("Whistle") && names[0].ends_with("=36"), "{names:?}");
+}

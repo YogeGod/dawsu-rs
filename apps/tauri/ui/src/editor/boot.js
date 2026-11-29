@@ -687,7 +687,8 @@ export function createEditor(env = globalThis, { ui = null, autoStart = true, ex
     ctx.act({ kind: "key", key: " ", code: "Space", ctrl: false, shift: false, alt: false });
   });
 
-  env.window.__TAURI__.event.listen("node-graph-applied", () => {
+  // The drum detection and node graph windows changed the map: redraw it.
+  env.window.__TAURI__.event.listen("timeline-refresh", () => {
     ctx.update(null, true);
   });
 
