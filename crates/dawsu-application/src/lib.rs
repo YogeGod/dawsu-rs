@@ -12,6 +12,7 @@ pub mod mixer_fx;
 pub mod osu_link;
 pub mod practice;
 pub mod presentation;
+pub mod view;
 pub mod selection;
 pub mod skin_textures;
 pub mod stem_separation;

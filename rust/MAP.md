@@ -12,7 +12,7 @@ with its test and screenshot results. Stop after each wave (ADR-007).
 | Unit | What | State |
 | --- | --- | --- |
 | W0-1 | `apps/native` shell: eframe window, opens a .osu with `dawsu-application`, draws the hitsound lanes and hits read-only on a scrollable, zoomable timeline, Space plays and stops | done 2026-11-29: `cargo test -p dawsu-native` 2/2, clippy `-D warnings` clean; live on Plini - Pan: lanes and hits match the Tauri app, click seeks, Space plays with sound ([screens/w0-1-side-by-side.png](screens/w0-1-side-by-side.png)) |
-| W0-2 | `crates/dawsu-view`: move the Tauri-free view model out of `apps/tauri/src` (scene.rs snapshot, action.rs dispatch, drum_view.rs, drum_window.rs); untangle `home`, `selection`, `osu_link`, `keyboard`, `library` and the IPC channel. Both apps use it | open |
+| W0-2 | Shared view model: the scene snapshot (`SceneSnapshot`, `ViewSnapshot`, `snapshot_view`) and the recent-maps meta moved from `apps/tauri/src/scene.rs` into `dawsu_application::view` (the existing shared crate, beside `presentation`; most of the rest was already shared since Slice 0), plus `image_data_url` into `dawsu_application::skin_textures`. The Tauri crate re-exports them and keeps its IPC telemetry push | done 2026-11-29: 842 lines moved, no behaviour change: `cargo test -p dawsu-tauri` 116 passed, `-p dawsu-application` 581 passed, clippy `-D warnings` clean on all three crates; dawsu-native now reads its rows from the shared scene (same rows, tests 2/2, same screen) |
 | W0-3 | Theme: dawsu!'s colours and spacing as an egui `Visuals`/`Style` (tokens from `ui/src/lib/theme.js` and the CSS) | open |
 
 ## Wave 1: the timeline
@@ -70,4 +70,4 @@ dependency (ADR-006).
 
 ## Open questions
 
-- W0-1 shows raw lane names (`soft-hitnormal`); the Tauri app groups them as "Soft set › Normal". That grouping comes with W0-2 (the shared view model).
+- Lane display names ("Soft set › Normal", "Clap 2", the "skin"/"File" tags) are built in JS (`editor/lanes.js`: `laneSound`, `folderHeaderModel`, `sampleFolderNames`), not in the scene: they move to Rust with W1-3 (lane headers), through rust-anything record/diff/gate.

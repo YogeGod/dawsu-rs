@@ -9,7 +9,7 @@ use std::time::Duration;
 use tauri::State;
 
 use crate::action::{Action, SampleTarget};
-use crate::scene::{RecentMetaSnapshot, ViewResponse};
+use crate::scene::ViewResponse;
 use crate::{Editor, Request, ask, ask_within, folders, library, skin_textures};
 
 #[tauri::command]
@@ -36,50 +36,12 @@ pub(crate) fn pick_map(
 /// `.osu` files in the same folder if e.g. `osu_path` is a blank `[Hitsounds]` diff),
 /// with a small in-memory folder cache.
 pub(crate) use dawsu_application::desktop_services::{
-    BackgroundPathCache, PreviewSource, SampleFingerprintCache, SongsIndexCache, is_osu_hs_diff,
+    PreviewSource, SampleFingerprintCache, SongsIndexCache,
 };
 #[cfg(test)]
 pub(crate) use dawsu_application::desktop_services::{PREVIEW_BARS, resolve_osu_background_path};
 
-pub(crate) fn resolve_mapset_background_path(osu_path: &Path) -> Option<PathBuf> {
-    static CACHE: std::sync::OnceLock<BackgroundPathCache> = std::sync::OnceLock::new();
-    CACHE.get_or_init(BackgroundPathCache::new).resolve(osu_path)
-}
-
-pub(crate) fn recent_osu_meta(path: &Path) -> (Option<String>, bool) {
-    let is_hs = is_osu_hs_diff(path);
-    let background = resolve_mapset_background_path(path)
-        .as_deref()
-        .and_then(skin_textures::image_data_url);
-    (background, is_hs)
-}
-
-pub(crate) fn cached_recent_meta(path: &Path) -> RecentMetaSnapshot {
-    type RecentMetaCache = std::collections::HashMap<PathBuf, (Option<String>, bool)>;
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<RecentMetaCache>> =
-        std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-    if let Ok(guard) = cache.lock()
-        && let Some((background, is_hs)) = guard.get(path) {
-            return RecentMetaSnapshot {
-                path: path.to_path_buf(),
-                background: background.clone(),
-                is_hs: *is_hs,
-            };
-        }
-    let (background, is_hs) = recent_osu_meta(path);
-    if let Ok(mut guard) = cache.lock() {
-        if guard.len() >= 64 {
-            guard.clear();
-        }
-        guard.insert(path.to_path_buf(), (background.clone(), is_hs));
-    }
-    RecentMetaSnapshot {
-        path: path.to_path_buf(),
-        background,
-        is_hs,
-    }
-}
+pub(crate) use dawsu_application::view::resolve_mapset_background_path;
 
 #[tauri::command]
 pub(crate) fn pick_map_folder(window: tauri::WebviewWindow, state: State<'_, Editor>) -> Result<Option<PathBuf>, String> {

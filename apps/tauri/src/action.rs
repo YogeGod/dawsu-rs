@@ -20,8 +20,8 @@ use crate::{keyboard, library};
 use crate::RECOVERY_SMOKE_DATA;
 
 pub(crate) use dawsu_application::presentation::{
-    PlaybackStart, RulerGesture, group_mix, lane_by_key, lane_header_rows, map_path, mix_lanes,
-    sample_set_name, scene_lane_key,
+    PlaybackStart, RulerGesture, group_mix, lane_by_key, map_path, mix_lanes,
+    scene_lane_key,
 };
 #[cfg(test)]
 pub(crate) use dawsu_application::presentation::family_order;

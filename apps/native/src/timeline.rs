@@ -2,7 +2,7 @@
 //! as a diamond at its time, a seconds ruler and the playhead. Wave 1 replaces the ruler with
 //! bars and beats from the timing points and adds the waveform and object overview.
 
-use dawsu_application::{Application, lane_name};
+use dawsu_application::{Application, view::snapshot_view};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke};
 
 /// What part of the song the timeline shows: its left edge and its zoom.
@@ -40,17 +40,14 @@ pub struct Row {
     pub hits_ms: Vec<f64>,
 }
 
-/// The lanes that have at least one hit, in the composer's order (as the Tauri app lists them
-/// before "Show default lanes").
+/// The lanes that have at least one hit, in the scene's order: the same view snapshot the Tauri
+/// app draws from (`dawsu_application::view`, MAP.md W0-2).
 pub fn rows(app: &Application) -> Vec<Row> {
-    let Some(document) = app.document() else { return Vec::new() };
-    let composer = &document.composer;
-    let mut rows: Vec<Row> = composer.lanes.iter().map(|lane| Row { name: lane_name(lane), hits_ms: Vec::new() }).collect();
-    for moment in composer.hitsounds().moments() {
-        for hit in moment.hits() {
-            if let Some(i) = composer.lanes.iter().position(|lane| lane == hit) {
-                rows[i].hits_ms.push(moment.time().ms());
-            }
+    let Some(scene) = snapshot_view(app, true).scene else { return Vec::new() };
+    let mut rows: Vec<Row> = scene.lanes.iter().map(|lane| Row { name: lane.name.clone(), hits_ms: Vec::new() }).collect();
+    for (time, lanes) in scene.moments.rows_by_time() {
+        for row in lanes {
+            rows[row].hits_ms.push(time);
         }
     }
     rows.retain(|row| !row.hits_ms.is_empty());

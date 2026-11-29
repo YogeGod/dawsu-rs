@@ -11,7 +11,6 @@ mod keyboard;
 mod library;
 mod osu_link;
 mod scene;
-mod selection;
 mod skin_textures;
 mod updater;
 

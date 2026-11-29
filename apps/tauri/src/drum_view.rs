@@ -1,5 +1,5 @@
 use dawsu_application::Application;
-pub(super) use dawsu_application::drum_view::{DrumMapAction, DrumRowSnapshot, DrumViewSnapshot};
+pub(super) use dawsu_application::drum_view::DrumMapAction;
 use dawsu_hitsounding::drums::DrumMap;
 #[cfg(test)]
 pub(super) use dawsu_hitsounding::drums::DEFAULT_OSU_KIT_NAME;
