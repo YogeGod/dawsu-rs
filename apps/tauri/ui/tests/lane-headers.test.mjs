@@ -203,5 +203,7 @@ test("the drum map row keeps 'Setup…' in sight; only the kit's name gives way"
   bridge.view = { drumView: null };
   bridge.lanes = { names: true, busy: false, rows: [lane()], drum: true, drumName: "Default osu! kit (12 skin sounds)" };
   const html = render(LaneHeaders).body;
-  assert.match(html, /<span class="drum-name[^"]*">Default osu! kit \(12 skin sounds\)<\/span><span class="drum-action[^"]*">Setup…<\/span>/);
+  // The kit's trailing note goes to the tooltip, so the name fits the 250 px column whole.
+  assert.match(html, /<span class="drum-name[^"]*">Default osu! kit<\/span><span class="drum-action[^"]*">Setup…<\/span>/);
+  assert.match(html, /title="Default osu! kit \(12 skin sounds\) \(Presets and Setup\)"/);
 });

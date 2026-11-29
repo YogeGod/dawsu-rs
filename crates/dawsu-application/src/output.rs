@@ -2160,12 +2160,12 @@ fn copy_after(
                         cancel,
                     )
                 } else {
-                    Err(format!("{} sample-mix or placement fixes needed before Copy", target.problems.len()))
+                    Err(format!("{} hits need a sample mix or green-line fix before Copy", target.problems.len()))
                 };
                 let (mut file, mixes) = match staged {
                     Ok(staged) => staged,
                     Err(error) => {
-                        refused.get_or_insert_with(|| format!("{}: {error}", path.display()));
+                        refused.get_or_insert_with(|| format!("{}: {error}", difficulty_label(&original, &path)));
                         diagnostics.extend(target.problems.iter().map(|problem| {
                             let diagnostic = OutputProblem::new(problem, &path, &path);
                             if can_mix { diagnostic.with_message(&error) } else { diagnostic }
@@ -2369,9 +2369,25 @@ pub(super) fn export_report(
     Ok(export)
 }
 
+/// The name a mapper knows a difficulty by: its `Version`, else its file name.
+fn difficulty_label(file: &OsuFile, path: &Path) -> String {
+    file.value("Metadata", "Version")
+        .filter(|version| !version.trim().is_empty())
+        .unwrap_or_else(|| path.file_stem().map_or_else(|| path.display().to_string(), |stem| stem.to_string_lossy().into_owned()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_copy_target_is_named_by_its_difficulty_not_its_path() {
+        let path = Path::new(r"\\?\F:\osu!\Songs\1 A - B\A - B (C) [Insane].osu");
+        let named = OsuFile::read(b"osu file format v14\n[Metadata]\nVersion:Akitoshi's Insane\n".to_vec()).file;
+        assert_eq!(difficulty_label(&named, path), "Akitoshi's Insane");
+        let unnamed = OsuFile::read(b"osu file format v14\n[Metadata]\nVersion: \n".to_vec()).file;
+        assert_eq!(difficulty_label(&unnamed, path), "A - B (C) [Insane]");
+    }
 
     #[test]
     fn volume_clarity_lines_reports_created_and_reused_mixes() {

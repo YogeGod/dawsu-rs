@@ -39,7 +39,8 @@
     <span class="box peak {peak === null ? 'off' : ''}">{peakText}</span>
   </div>
   <div class="foot">
-    <span class="set"><svg viewBox="0 0 16 16" aria-hidden="true">{@html icon}</svg>{set}</span>
+    <!-- 84 px holds the set's name, not "· skin": the tooltip keeps the whole label. -->
+    <span class="set" title={set}><svg viewBox="0 0 16 16" aria-hidden="true">{@html icon}</svg>{set.replace(/ · skin$/, "")}</span>
     <span>{number}</span>
   </div>
   <div class="label">{name}</div>
