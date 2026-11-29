@@ -652,11 +652,19 @@ impl Context {
 
     /// Adds a green line at `g.lookup - 5 ms` giving its readers `g.index` and `g.volume`, with the
     /// sample set, slider velocity, meter and effects already in force there, and a line
-    /// `g.restore_after` later restoring what was in force before.
+    /// `g.restore_after` later restoring what was in force before. A mapper's line between that
+    /// place and the lookup would override it, so the green line goes 1 ms after the mapper's line
+    /// instead, while that is still at or before the lookup (ADR 0042 point 2 as amended).
     fn place_green(&self, trial: &mut OsuFile, cp: &ControlPoints, own: LineId, g: &Green) -> Result<(), ProblemKind> {
-        let at = g.lookup - CONTROL_POINT_LENIENCY;
+        let mut at = g.lookup - CONTROL_POINT_LENIENCY;
         let restore_at = at + g.restore_after;
         let lines = trial.timing_points();
+        if let Some(last) = lines.iter().map(|t| t.time() + self.offset).filter(|&t| t > at && t <= g.lookup).reduce(f64::max) {
+            at = last + 1.0;
+            if at > g.lookup {
+                return Err(ProblemKind::LookupWindowTaken);
+            }
+        }
         if lines.iter().any(|t| {
             let time = t.time() + self.offset;
             time > at && time <= restore_at

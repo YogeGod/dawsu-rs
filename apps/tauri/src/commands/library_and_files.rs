@@ -1,5 +1,6 @@
 use dawsu_application::Application;
 use dawsu_application::sample_fingerprint::MAX_QUERY_RESULTS;
+use dawsu_application::songs_filter::SongsFilterOptions;
 use dawsu_application::songs_index::SongsSearchResult;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -273,6 +274,9 @@ pub(crate) fn songs_dialog(window: &tauri::WebviewWindow, state: &Editor) -> Res
 pub(crate) async fn songs_index_search(
     query: String,
     refresh: bool,
+    online_only: bool,
+    // Sort, group, mode, converts, collection and star range; absent from an older UI.
+    filters: Option<SongsFilterOptions>,
     state: State<'_, Editor>,
     cache: State<'_, SongsIndexCache>,
 ) -> Result<SongsSearchResult, String> {
@@ -280,14 +284,21 @@ pub(crate) async fn songs_index_search(
         return Ok(SongsSearchResult {
             total_mapsets: 0,
             total_diffs: 0,
+            online_mapsets: 0,
             source: "none",
             matches: Vec::new(),
+            matching: 0,
+            groups: Vec::new(),
+            open_group: None,
+            collections: Vec::new(),
+            skipped: Vec::new(),
         });
     };
+    let filters = SongsFilterOptions { online_only, ..filters.unwrap_or_default() };
     let cache = cache.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         const SEARCH_LIMIT: usize = 50;
-        Ok(cache.search(&songs_dir, &query, SEARCH_LIMIT, refresh))
+        Ok(cache.search(&songs_dir, &query, SEARCH_LIMIT, refresh, &filters))
     })
     .await
     .map_err(|e| e.to_string())?
