@@ -1,0 +1,16 @@
+[package]
+name = "dawsu-native"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "dawsu! with a native egui UI: the Rust frontend that replaces the Tauri/Svelte one (rust/DECISIONS.md ADR-002, ADR-003)."
+
+[dependencies]
+dawsu-application = { path = "../../crates/dawsu-application" }
+dawsu-foundation = { path = "../../crates/dawsu-foundation" }
+eframe = "0.37.0"
+rfd = "=0.17.2"
+
+[dev-dependencies]
+dawsu-test-support = { path = "../../crates/dawsu-test-support" }

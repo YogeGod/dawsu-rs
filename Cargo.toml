@@ -15,6 +15,7 @@ members = [
     "crates/dawsu-editor-nodal",
     "crates/dawsu-application",
     "apps/tauri",
+    "apps/native",
 ]
 default-members = ["apps/tauri"]
 

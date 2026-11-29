@@ -1,0 +1,73 @@
+# MAP: dawsu! to a pure Rust app
+
+Goal: `apps/native` (egui) does everything the Tauri app does; then Yoge decides the cutover and
+the Svelte/JS frontend is deleted. Decisions: [DECISIONS.md](DECISIONS.md) (ADR-001 to ADR-007).
+Inventory and risks from `rust-anything analyze`: [research/analyze-2026-11-29.md](research/analyze-2026-11-29.md).
+
+A session claims one unit before it starts (`claimed by <session> <date>`), and marks it `done`
+with its test and screenshot results. Stop after each wave (ADR-007).
+
+## Wave 0: foundation
+
+| Unit | What | State |
+| --- | --- | --- |
+| W0-1 | `apps/native` shell: eframe window, opens a .osu with `dawsu-application`, draws the hitsound lanes and hits read-only on a scrollable, zoomable timeline, Space plays and stops | done 2026-11-29: `cargo test -p dawsu-native` 2/2, clippy `-D warnings` clean; live on Plini - Pan: lanes and hits match the Tauri app, click seeks, Space plays with sound ([screens/w0-1-side-by-side.png](screens/w0-1-side-by-side.png)) |
+| W0-2 | `crates/dawsu-view`: move the Tauri-free view model out of `apps/tauri/src` (scene.rs snapshot, action.rs dispatch, drum_view.rs, drum_window.rs); untangle `home`, `selection`, `osu_link`, `keyboard`, `library` and the IPC channel. Both apps use it | open |
+| W0-3 | Theme: dawsu!'s colours and spacing as an egui `Visuals`/`Style` (tokens from `ui/src/lib/theme.js` and the CSS) | open |
+
+## Wave 1: the timeline
+
+| Unit | What | State |
+| --- | --- | --- |
+| W1-1 | Timeline painter: ruler, grid and snap lines, lanes, hits, waveform, playhead, objects overview (from `editor/canvas.js`, `lib/view.js`, `lib/rollPaint.js`) | open |
+| W1-2 | Transport bar: play, stop, loop, time, BPM, go to time | open |
+| W1-3 | Lane headers: mute, solo, names, folders, height | open |
+
+## Wave 2: editing
+
+| Unit | What | State |
+| --- | --- | --- |
+| W2-1 | Tools: select, draw, erase, quasimodes, snap (from `lib/quasimode.js`, `lib/tools.js`) | open |
+| W2-2 | Inspector: selection, lane, difficulty, bookmarks, map preview | open |
+| W2-3 | Menus, command palette, key presets (from `lib/commands.js`, `lib/commandPalette.js`) | open |
+| W2-4 | Browser panel: mapset and library samples | open |
+
+## Wave 3: modes
+
+| Unit | What | State |
+| --- | --- | --- |
+| W3-1 | Drums view, drum instrument slot (piano icon + list + Edit instrument), Drum Map Setup | open |
+| W3-2 | Keysounds: piano roll, tracks, typing, chord resolver | open |
+| W3-3 | Mixer and FX | open |
+
+## Wave 4: windows and dialogs
+
+| Unit | What | State |
+| --- | --- | --- |
+| W4-1 | Save review, export window | open |
+| W4-2 | Drum hit detection window, AI stem separation | open |
+| W4-3 | Node graph window | open |
+| W4-4 | Bounce dialogs (VST3 kit, keysounds), preferences, start screen, quick start | open |
+
+## Wave 5: parity and cutover
+
+| Unit | What | State |
+| --- | --- | --- |
+| W5-1 | Every UI test ported and green; side-by-side screenshot review of every screen | open |
+| W5-2 | Packaging, updater, crash reporting for the native binary | open |
+| W5-3 | Cutover (Yoge decides), then delete `apps/tauri/ui` and the Tauri shell | open |
+
+## Logic modules through rust-anything
+
+`rust-anything` treats `ui/src/lib` as one 6.6k-line unit marked "keep". Its pure logic is ported
+inside the wave that first needs it, with recorded cases from the JS where a function has no DOM
+dependency (ADR-006).
+
+## Out of scope
+
+- The C++ VST3 host (ADR-004).
+- `tools/` test harness scripts (everyday-check, mv-oracle): they test the Tauri app and retire with it.
+
+## Open questions
+
+- W0-1 shows raw lane names (`soft-hitnormal`); the Tauri app groups them as "Soft set › Normal". That grouping comes with W0-2 (the shared view model).
