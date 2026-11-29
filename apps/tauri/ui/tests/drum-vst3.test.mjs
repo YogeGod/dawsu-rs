@@ -243,8 +243,12 @@ test("DrumDetectWindow, Preferences and Drum Map Setup expose the Use VST3 sound
 
   const lanes = readFileSync(new URL("../src/editor/lanes.js", import.meta.url), "utf8");
   assert.match(lanes, /Use VST3 sounds for drum map/);
-  assert.match(lanes, /kind:\s*"list_installed"/);
   assert.match(lanes, /kind:\s*"browse"/);
+  // Drum Map Setup lists scanned instruments (with class ids), not the plain file listing, which
+  // had effects too and passed a path where a class id belongs.
+  const setup = lanes.slice(lanes.indexOf("const scanVst3 = async"), lanes.indexOf("const scanBtn"));
+  assert.match(setup, /vst3InstrumentOptions\(plugins\)/);
+  assert.doesNotMatch(setup, /list_installed/);
   assert.match(lanes, /syncDrumVst3Track/);
 });
 

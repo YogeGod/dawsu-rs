@@ -814,7 +814,7 @@ export function attachLanes(ctx) {
 
       const select = env.document.createElement("select");
       select.setAttribute("aria-label", "Sample lane for " + row.name);
-      select.style.minWidth = "210px";
+      select.style.minWidth = "290px"; // "Normal Normal (normal-hitnormal.wav)" in full
       select.append(
         new OptionCtor("Unassigned", ""),
         ...laneChoices.map(choice => new OptionCtor(choice.label, choice.key)),
@@ -895,7 +895,7 @@ export function attachLanes(ctx) {
 
     const fillVst3Select = () => {
       vst3Select.innerHTML = "";
-      vst3Select.append(new OptionCtor(vst3Plugins.length ? "Select VST3 drum instrument…" : "No VST3 instruments scanned", ""));
+      vst3Select.append(new OptionCtor(vst3Plugins.length ? "Select VST3 drum instrument…" : drumVst3.enabled ? "No VST3 instruments scanned" : "Off: the lanes' samples play", ""));
       for (const choice of vst3Plugins) {
         vst3Select.append(new OptionCtor(choice.name + (choice.vendor ? " · " + choice.vendor : ""), choice.id));
       }
@@ -929,15 +929,16 @@ export function attachLanes(ctx) {
     };
 
     const scanVst3 = async (andSync = false) => {
-      vst3Status.textContent = "Reading VST3 folder…";
+      vst3Status.textContent = "Reading VST3 instruments…";
       try {
-        const res = await invoke("drum_vst_action", { payload: { kind: "list_installed" } });
-        vst3Plugins = (res?.plugins ?? []).map(p => ({
-          id: p.path || "",
-          name: p.name || p.path || "",
-          vendor: "",
-          path: p.path || "",
-        })).filter(p => p.path);
+        // Instruments only, each with its class id (the file listing had effects too and no ids):
+        // the last scan's list, else a scan, which launches every plug-in the first time.
+        let plugins = (await invoke("keysounds_action", { payload: { kind: "view" } }).catch(() => null))?.vst3Plugins ?? [];
+        if (!plugins.length) {
+          vst3Status.textContent = "Scanning VST3 plug-ins… the first scan takes a few minutes";
+          plugins = (await invoke("vst3_scan"))?.plugins ?? [];
+        }
+        vst3Plugins = vst3InstrumentOptions(plugins);
         if (drumVst3.enabled && !drumVst3.pluginId && vst3Plugins.length) {
           drumVst3 = writeDrumVst3(storage, {
             enabled: true,
@@ -948,8 +949,8 @@ export function attachLanes(ctx) {
         }
         fillVst3Select();
         vst3Status.textContent = vst3Plugins.length
-          ? `Found ${vst3Plugins.length} installed VST3 ${vst3Plugins.length === 1 ? "plug-in" : "plug-ins"}.`
-          : "No VST3 plug-ins found in the system VST3 folder.";
+          ? `Found ${vst3Plugins.length} VST3 ${vst3Plugins.length === 1 ? "instrument" : "instruments"}.`
+          : "No VST3 instruments found in the system VST3 folder.";
         if (andSync && drumVst3.enabled) await syncVst3();
       } catch (err) {
         vst3Status.textContent = String(err);
@@ -998,6 +999,10 @@ export function attachLanes(ctx) {
       [["Done", () => ctx.closeModal(), true]],
     );
     if (drumVst3.enabled) ctx.run(() => scanVst3(false));
+    // An instrument loaded from the VST3 bar already plays the kit live: say so here.
+    invoke("drum_vst_action", { payload: { kind: "status" } }).then(live => {
+      if (live?.loaded && !drumVst3.enabled) vst3Status.textContent = `${live.pluginName} plays the kit live (VST3 in the lane bar).`;
+    }).catch(() => {});
     focusedSelect?.focus?.();
   }
 
