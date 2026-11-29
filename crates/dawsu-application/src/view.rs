@@ -117,10 +117,11 @@ pub struct SceneMoments {
 }
 
 impl SceneMoments {
-    /// Each moment's time with the rows (indexes into `SceneSnapshot::lanes`) it has hits on:
-    /// what a native frontend draws, read without the JSON tuples the WebView gets.
-    pub fn rows_by_time(&self) -> impl Iterator<Item = (f64, impl Iterator<Item = usize> + '_)> + '_ {
-        self.moments.iter().map(|m| (m.time, self.hits[m.hits_start..m.hits_end].iter().map(|h| h.row)))
+    /// Each moment's time and volume with its hits: the row (an index into `SceneSnapshot::lanes`),
+    /// the hit's own gain when it has one, and whether it is muted. What a native frontend draws,
+    /// read without the JSON tuples the WebView gets.
+    pub fn hits_by_time(&self) -> impl Iterator<Item = (f64, i32, impl Iterator<Item = (usize, Option<i32>, bool)> + '_)> + '_ {
+        self.moments.iter().map(|m| (m.time, m.volume, self.hits[m.hits_start..m.hits_end].iter().map(|h| (h.row, h.gain, h.muted))))
     }
 }
 

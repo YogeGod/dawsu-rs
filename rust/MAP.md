@@ -13,7 +13,7 @@ with its test and screenshot results. Stop after each wave (ADR-007).
 | --- | --- | --- |
 | W0-1 | `apps/native` shell: eframe window, opens a .osu with `dawsu-application`, draws the hitsound lanes and hits read-only on a scrollable, zoomable timeline, Space plays and stops | done 2026-11-29: `cargo test -p dawsu-native` 2/2, clippy `-D warnings` clean; live on Plini - Pan: lanes and hits match the Tauri app, click seeks, Space plays with sound ([screens/w0-1-side-by-side.png](screens/w0-1-side-by-side.png)) |
 | W0-2 | Shared view model: the scene snapshot (`SceneSnapshot`, `ViewSnapshot`, `snapshot_view`) and the recent-maps meta moved from `apps/tauri/src/scene.rs` into `dawsu_application::view` (the existing shared crate, beside `presentation`; most of the rest was already shared since Slice 0), plus `image_data_url` into `dawsu_application::skin_textures`. The Tauri crate re-exports them and keeps its IPC telemetry push | done 2026-11-29: 842 lines moved, no behaviour change: `cargo test -p dawsu-tauri` 116 passed, `-p dawsu-application` 581 passed, clippy `-D warnings` clean on all three crates; dawsu-native now reads its rows from the shared scene (same rows, tests 2/2, same screen) |
-| W0-3 | Theme: dawsu!'s colours and spacing as an egui `Visuals`/`Style` (tokens from `ui/src/lib/theme.js` and the CSS) | open |
+| W0-3 | Theme: dawsu!'s palette, sizes and fonts (Inter, Roboto Mono) as an egui style (`apps/native/src/theme.rs`), and hit diamonds in their volume colour (`volumePalette` of `editor/helpers.js` ported to Rust; muted hits grey) | done 2026-11-29: palette test parses tokens.css (24 tokens equal); volume colours equal the JS at all 101 volumes (recorded with Node); clippy `-D warnings` clean on dawsu-native, dawsu-application, dawsu-tauri; tests: native 4/4, tauri 116/116 ([screens/w0-3-side-by-side.png](screens/w0-3-side-by-side.png)) |
 
 ## Wave 1: the timeline
 
@@ -58,6 +58,8 @@ with its test and screenshot results. Stop after each wave (ADR-007).
 | W5-3 | Cutover (Yoge decides), then delete `apps/tauri/ui` and the Tauri shell | open |
 
 ## Logic modules through rust-anything
+
+W0-3's `volume_colour` was the first: its 101 recorded cases come from running the JS original with Node, the same proof `rust-anything record` gives, at function size (the tool's units are whole directories).
 
 `rust-anything` treats `ui/src/lib` as one 6.6k-line unit marked "keep". Its pure logic is ported
 inside the wave that first needs it, with recorded cases from the JS where a function has no DOM

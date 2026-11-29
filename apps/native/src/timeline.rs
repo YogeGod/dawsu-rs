@@ -3,7 +3,7 @@
 //! bars and beats from the timing points and adds the waveform and object overview.
 
 use dawsu_application::{Application, view::snapshot_view};
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke};
+use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Shape, Stroke};
 
 /// What part of the song the timeline shows: its left edge and its zoom.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,16 +38,19 @@ impl View {
 pub struct Row {
     pub name: String,
     pub hits_ms: Vec<f64>,
+    /// Each hit's volume (its own gain, else its moment's), or `None` when it is muted.
+    pub volumes: Vec<Option<i32>>,
 }
 
 /// The lanes that have at least one hit, in the scene's order: the same view snapshot the Tauri
 /// app draws from (`dawsu_application::view`, MAP.md W0-2).
 pub fn rows(app: &Application) -> Vec<Row> {
     let Some(scene) = snapshot_view(app, true).scene else { return Vec::new() };
-    let mut rows: Vec<Row> = scene.lanes.iter().map(|lane| Row { name: lane.name.clone(), hits_ms: Vec::new() }).collect();
-    for (time, lanes) in scene.moments.rows_by_time() {
-        for row in lanes {
+    let mut rows: Vec<Row> = scene.lanes.iter().map(|lane| Row { name: lane.name.clone(), hits_ms: Vec::new(), volumes: Vec::new() }).collect();
+    for (time, volume, hits) in scene.moments.hits_by_time() {
+        for (row, gain, muted) in hits {
             rows[row].hits_ms.push(time);
+            rows[row].volumes.push((!muted).then_some(gain.unwrap_or(volume)));
         }
     }
     rows.retain(|row| !row.hits_ms.is_empty());
@@ -85,7 +88,7 @@ pub fn show(ui: &mut egui::Ui, rows: &[Row], view: &mut View, playhead_ms: f64) 
 
     let painter = ui.painter_at(rect);
     let visuals = ui.visuals();
-    painter.rect_filled(rect, 0.0, visuals.extreme_bg_color);
+    painter.rect_filled(rect, 0.0, crate::theme::DARK.canvas);
     painter.rect_filled(Rect::from_min_max(rect.min, Pos2::new(lanes.left(), rect.bottom())), 0.0, visuals.panel_fill);
 
     // Seconds ruler: a tick every 1, 5 or 10 s, whichever keeps ticks at least 60 px apart.
@@ -109,8 +112,9 @@ pub fn show(ui: &mut egui::Ui, rows: &[Row], view: &mut View, playhead_ms: f64) 
         let mid = top + ROW_H / 2.0;
         painter.line_segment([Pos2::new(rect.left(), top + ROW_H), Pos2::new(rect.right(), top + ROW_H)], Stroke::new(1.0, visuals.faint_bg_color));
         painter.text(Pos2::new(rect.left() + 10.0, mid), Align2::LEFT_CENTER, &row.name, FontId::proportional(13.0), visuals.text_color());
-        let colour = Color32::from_rgb(230, 72, 120);
-        for &ms in &row.hits_ms {
+        for (&ms, &volume) in row.hits_ms.iter().zip(&row.volumes) {
+            // Hit diamonds take their volume's colour; muted hits are grey (as the Tauri timeline draws them).
+            let colour = volume.map_or(crate::theme::MUTED_HIT, crate::theme::volume_colour);
             let x = lanes.left() + view.x_of(ms);
             if x < lanes.left() - 6.0 || x > lanes.right() + 6.0 {
                 continue;
@@ -126,7 +130,7 @@ pub fn show(ui: &mut egui::Ui, rows: &[Row], view: &mut View, playhead_ms: f64) 
 
     let px = lanes.left() + view.x_of(playhead_ms);
     if (lanes.left()..=lanes.right()).contains(&px) {
-        painter.line_segment([Pos2::new(px, rect.top()), Pos2::new(px, rect.bottom())], Stroke::new(1.5, Color32::WHITE));
+        painter.line_segment([Pos2::new(px, rect.top()), Pos2::new(px, rect.bottom())], Stroke::new(1.5, crate::theme::DARK.text));
     }
     seek
 }

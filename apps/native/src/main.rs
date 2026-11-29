@@ -4,6 +4,7 @@
 //!
 //! `dawsu-native [path/to/map.osu]`
 
+mod theme;
 mod timeline;
 
 use dawsu_application::Application;
@@ -20,7 +21,10 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default().with_title("dawsu!").with_inner_size([1600.0, 900.0]),
         ..Default::default()
     };
-    eframe::run_native("dawsu!", options, Box::new(|_| Ok(Box::new(Native { app, view: timeline::View::default(), rows: Vec::new(), rows_for: None }))))
+    eframe::run_native("dawsu!", options, Box::new(|cc| {
+        theme::apply(&cc.egui_ctx);
+        Ok(Box::new(Native { app, view: timeline::View::default(), rows: Vec::new(), rows_for: None }))
+    }))
 }
 
 struct Native {

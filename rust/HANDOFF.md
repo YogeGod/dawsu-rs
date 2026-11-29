@@ -1,13 +1,11 @@
 # Handoff: dawsu! to a pure Rust app
 
-Where it stands (2026-11-29): the plan is settled ([DECISIONS.md](DECISIONS.md), ADR-001 to
-ADR-007) and wave 0 has started. W0-1 is done: `apps/native` (dawsu-native, eframe 0.37) opens a
-map, draws its hitsound lanes and hits, seeks on click and plays with Space. See [MAP.md](MAP.md)
-for every unit and its state.
+Where it stands (2026-11-29): wave 0 is done and stopped for Yoge's go-ahead (ADR-007).
+- W0-1: `apps/native` (dawsu-native, eframe 0.37) opens a map, draws its hitsound lanes and hits, seeks on click, plays with Space.
+- W0-2: the view snapshot lives in `dawsu_application::view`; both apps read it.
+- W0-3: dawsu!'s palette, fonts and the volume colours of hit diamonds.
 
-Next unit: W0-2, the shared view model (`crates/dawsu-view`), so the native app gets the same lane
-grouping, names and scene data as the Tauri app. Then W0-3 (theme), then stop for Yoge's go-ahead
-(ADR-007: after each wave).
+Next: wave 1 (MAP.md), starting with W1-1, the timeline painter (bar ruler from the timing points, waveform, objects row, overview), then W1-2 transport and W1-3 lane headers (which ports the lane display names from `editor/lanes.js`).
 
 Build and run (own target dir; never share it with another worktree):
 
