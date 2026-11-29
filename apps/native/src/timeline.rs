@@ -16,11 +16,15 @@ pub struct View {
     /// Where the pointer was last frame while pressing: any change is a move, however slow (egui's
     /// velocity is zero for moves that come far apart).
     pub last_pointer: Option<Pos2>,
+    /// Where a press on the lanes started (its time and screen y), for the box-select rectangle.
+    pub press_at: Option<(f64, f32)>,
+    /// The last lane the held press passed over (the row the editor's tools get on a folder row).
+    pub last_row: Option<i32>,
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None }
     }
 }
 
@@ -46,6 +50,9 @@ pub struct Row {
     pub scene_row: usize,
     /// The scene's lane key, which mute and solo name the lane by.
     pub key: String,
+    /// The lane layout's key for this lane's colour and name, and the colour the mapper picked.
+    pub colour_key: String,
+    pub colour: Option<String>,
     /// The header's name ("Clap 2", or the mapper's own name) and tag ("Soft", "File").
     pub name: String,
     pub set: String,
@@ -82,7 +89,8 @@ pub fn lanes_of(scene: &SceneSnapshot) -> Lanes {
         .map(|(scene_row, lane)| {
             let sound = lane_sound(&lane.name, lane.group, lane.index, lane.family.as_deref());
             let name = layout.and_then(|l| l.lane_name(&lane.colour_key)).map_or(sound.name, str::to_string);
-            Row { scene_row, key: lane.key.clone(), name, set: sound.set, group: lane.group, muted: lane.muted, solo: lane.solo, hits_ms: Vec::new(), volumes: Vec::new(), selected: Vec::new() }
+            let colour = layout.and_then(|l| l.lane_colour(&lane.colour_key)).map(str::to_string);
+            Row { scene_row, key: lane.key.clone(), colour_key: lane.colour_key.clone(), colour, name, set: sound.set, group: lane.group, muted: lane.muted, solo: lane.solo, hits_ms: Vec::new(), volumes: Vec::new(), selected: Vec::new() }
         })
         .collect();
     for (time, volume, hits) in scene.moments.hits_by_time() {
@@ -122,6 +130,8 @@ pub enum Action {
     MomentVolume { ms: f64, value: i32 },
     /// A click on a lane's name makes it the active lane (the Inspector's Lane section).
     Activate(usize),
+    /// Ctrl+wheel on a lane's header: the lane (by its layout key) takes this colour, or none.
+    Colour { colour_key: String, colour: Option<String> },
 }
 
 /// The volume (5 to 100) at `y` in a volume lane from `top` to `top + height`: 100 at the top.
@@ -204,9 +214,15 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let lanes = Rect::from_min_max(Pos2::new(time_left, song_row.bottom()), main.max);
     let width = main.right() - time_left;
 
+    // Ctrl+wheel over the lane headers cycles that lane's colour (down: the next swatch), as the
+    // Tauri lane number does; over the timeline it zooms.
+    let mut header_wheel = None;
     if response.hovered() {
         let (scroll, zoom, shift) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.modifiers.shift));
-        if zoom != 1.0 {
+        let hover = ui.input(|i| i.pointer.hover_pos());
+        if zoom != 1.0 && hover.is_some_and(|p| p.x < time_left) {
+            header_wheel = hover.map(|p| (p.y, if zoom < 1.0 { 1 } else { -1 }));
+        } else if zoom != 1.0 {
             let x = ui.input(|i| i.pointer.hover_pos()).map_or(0.0, |p| p.x - time_left);
             view.zoom_at(x, 1.0 / f64::from(zoom));
         } else if shift || scroll.x != 0.0 {
@@ -228,11 +244,15 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
 
     // The lanes: presses, moves and releases go to the editor's tools as the Tauri canvas sends them.
     let visible_rows: Vec<usize> = lanes_data.header.iter().filter_map(|h| match h { HeaderRow::Lane(i) => Some(lanes_data.rows[*i].scene_row), _ => None }).collect();
-    let row_at = |y: f32| -> i32 {
+    // The lane at `y`, as the Tauri pointer finds it: `clamp` keeps a drag on the first or last row
+    // when it leaves the lanes; a folder row has no lane.
+    let lane_at = |y: f32, clamp: bool| -> Option<i32> {
         let slot = ((y - lanes.top()) / ROW_H).floor();
-        match (slot >= 0.0).then(|| lanes_data.header.get(slot as usize)).flatten() {
-            Some(HeaderRow::Lane(i)) => lanes_data.rows[*i].scene_row as i32,
-            _ => -1,
+        let last = lanes_data.header.len().checked_sub(1)?;
+        let slot = if clamp { (slot.max(0.0) as usize).min(last) } else if slot < 0.0 { return None } else { slot as usize };
+        match lanes_data.header.get(slot) {
+            Some(HeaderRow::Lane(i)) => Some(lanes_data.rows[*i].scene_row as i32),
+            _ => None,
         }
     };
     let (pos, pressed_left, pressed_right, released, double) = ui.input(|i| {
@@ -243,10 +263,18 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     view.last_pointer = pos;
     if let Some(pos) = pos {
         let ms = view.ms_of(pos.x - time_left).max(0.0);
+        // A press starts a new gesture; its row is the last lane it passed over (-1 until one).
+        if pressed_left || pressed_right {
+            view.last_row = None;
+        }
+        if let Some(row) = lane_at(pos.y, true) {
+            view.last_row = Some(row);
+        }
+        let row = view.last_row.unwrap_or(-1);
         let pointer = |phase, clicks| Action::Pointer {
             phase,
             ms,
-            row: row_at(pos.y),
+            row,
             x: f64::from(pos.x - time_left),
             y: f64::from(pos.y - lanes.top()),
             right: pressed_right,
@@ -254,7 +282,9 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             visible_rows: visible_rows.clone(),
             value: volume_lane.contains(pos).then(|| f64::from(volume_at(pos.y, volume_lane.top(), volume_lane.height()))),
         };
-        let on_lanes = lanes.contains(pos) && response.hovered();
+        // Select and Range can start a box anywhere on the lanes; the other tools need a lane.
+        let boxes = !pressed_right && matches!(app.tool(), dawsu_editor::tools::ToolKind::Select | dawsu_editor::tools::ToolKind::Range);
+        let on_lanes = lanes.contains(pos) && response.hovered() && (boxes || lane_at(pos.y, false).is_some());
         let on_volume = volume_lane.contains(pos) && response.hovered();
         let ramp = app.tool() == dawsu_editor::tools::ToolKind::Ramp || ui.input(|i| i.modifiers.shift);
         let value = volume_at(pos.y, volume_lane.top(), volume_lane.height());
@@ -273,12 +303,14 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             actions.push(down);
         } else if (pressed_left || pressed_right) && on_lanes {
             view.pressing = true;
+            view.press_at = Some((ms, pos.y));
             actions.push(pointer(dawsu_application::PointerPhase::Down, 1));
         } else if double && on_lanes {
             actions.push(pointer(dawsu_application::PointerPhase::Down, 2));
             actions.push(pointer(dawsu_application::PointerPhase::Up, 2));
         } else if view.pressing && released {
             view.pressing = false;
+            view.press_at = None;
             actions.push(pointer(dawsu_application::PointerPhase::Up, 1));
         } else if view.pressing && moved {
             actions.push(pointer(dawsu_application::PointerPhase::Move, 1));
@@ -359,10 +391,19 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             }
             HeaderRow::Lane(index) => &lanes_data.rows[*index],
         };
-        // The active lane's header is lit (drawn first, so the buttons stay on top of it).
-        if row.scene_row == app.active_lane() {
-            painter.rect_filled(Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H)), 0.0, p.selected);
-            painter.line_segment([Pos2::new(rect.left() + 1.0, top), Pos2::new(rect.left() + 1.0, top + ROW_H)], Stroke::new(2.0, p.accent));
+        // The header in the lane's shades (grey until the mapper picks a colour, ADR 0068), lit when
+        // active, with its colour strip; drawn first, so the buttons stay on top of it.
+        let shades = crate::colour::lane_shades(row.colour.as_deref());
+        let active = row.scene_row == app.active_lane();
+        let header_rect = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H));
+        painter.rect_filled(header_rect, 0.0, crate::colour::colour32(if active { &shades.selected } else { &shades.header }, 255));
+        painter.rect_filled(Rect::from_min_max(header_rect.min, Pos2::new(rect.left() + 4.0, top + ROW_H)), 0.0, crate::colour::colour32(&shades.strip, 255));
+        // The row across the timeline takes the picked colour at 8 %, 16 % when active (v3).
+        if let Some(colour) = &row.colour {
+            painter.rect_filled(Rect::from_min_max(Pos2::new(time_left, top), Pos2::new(main.right(), top + ROW_H)), 0.0, crate::colour::colour32(colour, if active { 0x29 } else { 0x14 }));
+        }
+        if let Some((_, step)) = header_wheel.filter(|(y, _)| (top..top + ROW_H).contains(y)) {
+            actions.push(Action::Colour { colour_key: row.colour_key.clone(), colour: crate::colour::cycle_lane_colour(row.colour.as_deref(), step) });
         }
         // Mute and solo, then the lane's name with its tag ("Soft", "File") under it.
         for (slot, (label, on, ask)) in [("M", row.muted, Action::Mute(row.key.clone())), ("S", row.solo, Action::Solo(row.key.clone()))].into_iter().enumerate() {
@@ -429,12 +470,38 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         painter.line_segment([Pos2::new(x_of(playhead_ms), strip.top()), Pos2::new(x_of(playhead_ms), strip.bottom())], Stroke::new(1.0, p.text));
     }
 
+    // The box-select (and Range) rectangle while the editor's tool draws one, from the press to the
+    // pointer, as the Tauri canvas draws it.
+    let marquee = matches!(app.document().map(|d| d.composer.preview), Some(dawsu_editor::tools::ToolPreview::Marquee { .. } | dawsu_editor::tools::ToolPreview::RangeBand { .. }));
+    if let (true, Some((ms, y)), Some(to)) = (marquee && view.pressing, view.press_at, view.last_pointer) {
+        let from = Pos2::new(time_left + view.x_of(ms), y);
+        if from.distance(to) > 3.0 {
+            let boxed = Rect::from_two_pos(from, to).intersect(lanes);
+            painter.rect_filled(boxed, 0.0, MARQUEE.gamma_multiply(0.08));
+            painter.rect_stroke(boxed, 0.0, Stroke::new(1.0, MARQUEE), egui::StrokeKind::Inside);
+        }
+    }
+
+    // Each tool's cursor over the lanes (shortcut: egui has no image cursors, so Draw and Erase
+    // show the crosshair the other tools use instead of the Tauri pencil and eraser).
+    if response.hovered() && ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| lanes.contains(p)) {
+        use dawsu_editor::tools::ToolKind;
+        ui.ctx().set_cursor_icon(match app.tool() {
+            ToolKind::Select => egui::CursorIcon::Default,
+            ToolKind::Grab => egui::CursorIcon::PointingHand,
+            _ => egui::CursorIcon::Crosshair,
+        });
+    }
+
     let px = time_left + view.x_of(playhead_ms);
     if (time_left..=main.right()).contains(&px) {
         painter.line_segment([Pos2::new(px, main.top()), Pos2::new(px, main.bottom())], Stroke::new(1.5, p.text));
     }
     actions
 }
+
+/// The box-select rectangle's blue (#77bdfa, filled at 8 %).
+const MARQUEE: egui::Color32 = egui::Color32::from_rgb(0x77, 0xbd, 0xfa);
 
 /// Object circles: the dark red of the Tauri timeline's song row.
 const OBJECT: egui::Color32 = egui::Color32::from_rgb(0xa8, 0x3a, 0x3a);

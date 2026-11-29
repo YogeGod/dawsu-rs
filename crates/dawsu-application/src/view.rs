@@ -224,6 +224,10 @@ impl SceneLaneLayout {
     pub fn lane_name(&self, colour_key: &str) -> Option<&str> {
         self.lane_names.get(colour_key).map(String::as_str)
     }
+    /// The colour the mapper picked for a lane (`#rrggbb`), by `SceneLane::colour_key`.
+    pub fn lane_colour(&self, colour_key: &str) -> Option<&str> {
+        self.lane_colours.get(colour_key).map(String::as_str)
+    }
 }
 
 impl From<&LaneLayout> for SceneLaneLayout {

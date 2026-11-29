@@ -14,6 +14,22 @@ pub struct Inspector {
     start: Option<String>,
 }
 
+/// Gives the lane with layout key `colour_key` a colour (or none) and saves the layout with the
+/// session, as the Tauri lane colour dialog does (`set_lane_layout`, then `save_session`).
+pub fn set_lane_colour(app: &mut Application, colour_key: &str, colour: Option<String>) {
+    if colour_key.is_empty() {
+        return;
+    }
+    let mut layout = app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
+    match colour {
+        Some(colour) => layout.lane_colours.insert(colour_key.to_string(), colour),
+        None => layout.lane_colours.remove(colour_key),
+    };
+    if let Err(error) = app.set_lane_layout(layout).and_then(|()| app.save_session()) {
+        app.set_error(Some(error));
+    }
+}
+
 /// The volume range of the selected hits ("60–80%", or "80%" when they agree), from the lanes.
 pub fn selected_volume_range(lanes: &Lanes) -> Option<(i32, i32)> {
     let volumes = lanes.rows.iter().flat_map(|row| row.volumes.iter().zip(&row.selected).filter(|(_, s)| **s).filter_map(|(v, _)| *v));
@@ -135,6 +151,42 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             return;
         };
         ui.label(format!("{} · {}", row.name, row.set));
+        // The lane's colour: grey until picked; the swatches, a custom colour, or clear it.
+        ui.horizontal(|ui| {
+            let shown = row.colour.clone().unwrap_or_else(crate::colour::lane_grey);
+            let (swatch, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+            ui.painter().rect_filled(swatch, 3.0, crate::colour::colour32(&shown, 255));
+            ui.label(row.colour.as_deref().map_or("No colour", crate::colour::tint_name));
+            ui.menu_button("Colour…", |ui| {
+                egui::Grid::new("lane-swatches").spacing(egui::vec2(2.0, 2.0)).min_col_width(14.0).show(ui, |ui| {
+                    for (i, hex) in crate::colour::palette().into_iter().enumerate() {
+                        let (cell, response) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
+                        ui.painter().rect_filled(cell, 2.0, crate::colour::colour32(&hex, 255));
+                        if row.colour.as_deref() == Some(hex.as_str()) {
+                            ui.painter().rect_stroke(cell, 2.0, egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Inside);
+                        }
+                        if response.on_hover_text(&hex).clicked() {
+                            set_lane_colour(app, &row.colour_key, Some(hex));
+                            ui.close();
+                        }
+                        if i % 18 == 17 {
+                            ui.end_row();
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    let mut rgb = crate::colour::colour32(&shown, 255);
+                    if ui.color_edit_button_srgba(&mut rgb).changed() {
+                        set_lane_colour(app, &row.colour_key, Some(format!("#{:02x}{:02x}{:02x}", rgb.r(), rgb.g(), rgb.b())));
+                    }
+                    ui.label("Custom colour");
+                });
+                if row.colour.is_some() && ui.button("Clear colour").clicked() {
+                    set_lane_colour(app, &row.colour_key, None);
+                    ui.close();
+                }
+            });
+        });
         let lane = app.document().and_then(|d| d.composer.lanes.get(active).cloned());
         ui.horizontal(|ui| {
             if let Some(lane) = &lane {
@@ -211,6 +263,8 @@ mod tests {
         Row {
             scene_row: 0,
             key: String::new(),
+            colour_key: String::new(),
+            colour: None,
             name: name.into(),
             set: set.into(),
             group: None,

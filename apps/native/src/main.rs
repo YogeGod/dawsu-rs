@@ -5,6 +5,7 @@
 //! `dawsu-native [path/to/map.osu]`
 
 mod browser;
+mod colour;
 mod input;
 mod inspector;
 mod lanes;
@@ -149,6 +150,7 @@ impl eframe::App for Native {
                     self.app.set_moment_volume_at_scoped(ms, value, None);
                 }
                 timeline::Action::Activate(row) => self.app.set_active_lane(row),
+                timeline::Action::Colour { colour_key, colour } => inspector::set_lane_colour(&mut self.app, &colour_key, colour),
                 // Mute and solo toggle the lane as the Tauri lane headers do, then the rows show it.
                 timeline::Action::Mute(key) => {
                     if let Ok(lane) = dawsu_application::presentation::lane_by_key(&self.app, &key) {
