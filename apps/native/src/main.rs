@@ -302,7 +302,8 @@ impl eframe::App for Native {
             let now = ctx.input(|i| i.time) * 1000.0;
             let tool_keys = quasimode::build_tool_key_map(&self.app.shortcuts());
             let key_events: Vec<(egui::Key, bool, bool, egui::Modifiers)> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
-                egui::Event::Key { key, pressed, repeat, modifiers, .. } if !over_graph => Some((*key, *pressed, *repeat, *modifiers)),
+                // Key-ups always end a held key, wherever the pointer is (Tauri listens on the window).
+                egui::Event::Key { key, pressed, repeat, modifiers, .. } if !over_graph || !*pressed => Some((*key, *pressed, *repeat, *modifiers)),
                 _ => None,
             }).collect());
             let mut host = quasimode::AppHost { app: &mut self.app, dragging: self.stroke };
