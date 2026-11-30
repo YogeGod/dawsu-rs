@@ -1,6 +1,6 @@
 # Handoff: dawsu! to a pure Rust app
 
-Where it stands (2026-11-30): waves 0 to 3 are done; wave 4 runs as a chain (W4-1 to W4-4).
+Where it stands (2026-11-30): waves 0 to 4 are done (wave 4 ran as a chain, W4-1 to W4-4); stopped for Yoge's go-ahead on wave 5.
 - W0: dawsu-native opens a map and plays; the view snapshot is shared (`dawsu_application::view`); dawsu!'s theme.
 - W1: bar ruler, song row and overview; transport and go-to-time; lane headers with mute and solo.
 - W2: editing through the editor's own tools, snap and keymap; the Inspector; the menu bar and the Ctrl+K palette; the samples browser.
@@ -17,7 +17,9 @@ Where it stands (2026-11-30): waves 0 to 3 are done; wave 4 runs as a chain (W4-
 
 - W4-3: the node graph window (`graph_window.rs`) over the ported `node-graph.js` helpers (`node_graph.rs`).
 
-Next: W4-4 bounce dialogs, preferences, start screen, quick start (MAP.md).
+- W4-4: the bounce dialogs and Generate [Keysounds] (`bounce.rs`), Preferences (`prefs.rs`), the start screen (`start.rs`), the Quick start tour (`quick_start.rs`).
+
+Next: wave 5 (MAP.md); each unit's Left column lists what wave 4 left out.
 
 Live checks: the VST3 host sidecar is not in this worktree; point `DAWSU_VST3_HOST` at
 `E:\dawsu-build\vst3-host-build\bin\dawsu_vst3_host.exe`. A recent Tauri build for side-by-sides is

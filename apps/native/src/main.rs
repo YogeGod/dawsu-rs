@@ -22,6 +22,7 @@ mod menus_data;
 mod palette;
 mod prefs;
 mod prompts;
+mod quick_start;
 mod roll;
 mod start;
 mod stems;
@@ -46,7 +47,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default() }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default() }))
     }))
 }
 
@@ -93,6 +94,8 @@ struct Native {
     prefs: prefs::Prefs,
     /// The start screen.
     start: start::Start,
+    /// The Quick start tour.
+    quick: quick_start::QuickStart,
 }
 
 /// Keysounds mode's keys (Tauri `KeysoundsModal` `onKeydown`): Ctrl+Z and Ctrl+Y undo and redo the
@@ -257,6 +260,7 @@ impl eframe::App for Native {
                     Some(menus::Ask::Window("folders")) => self.prefs.show_tab("folders"),
                     Some(menus::Ask::Window("startScreen")) => self.start.home = true,
                     Some(menus::Ask::Window("export")) => self.export.open = true,
+                    Some(menus::Ask::Window("quickStart")) => self.quick.open(),
                     Some(menus::Ask::Window("attachDrumStem")) => {
                         if let Some(file) = rfd::FileDialog::new().set_title("Attach drum stem").add_filter("Audio", &["wav", "ogg", "mp3", "flac"]).pick_file() {
                             self.app.load_drum_stem(file);
@@ -396,6 +400,9 @@ impl eframe::App for Native {
         }
         bounce::kit_window(&ctx, &mut self.app, &mut self.drums, &mut self.kit_bounce);
         prefs::window(&ctx, &mut self.app, &mut self.prefs);
+        let draw = dawsu_editor::tools::ToolKind::Draw.command().id;
+        let draw_key = self.app.shortcuts().into_iter().find(|(id, _, _)| *id == draw).and_then(|s| s.2.first().cloned());
+        quick_start::show(&ctx, &self.app, self.start.home, draw_key.as_deref(), &mut self.quick);
         bounce::keys_window(&ctx, &mut self.app, &mut self.roll, &mut self.key_bounce);
         self.prompt_open = prompts::show(&ctx, &mut self.app);
         if self.keys_mode {

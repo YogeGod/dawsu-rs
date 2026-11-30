@@ -16,10 +16,10 @@ pub enum Ask {
 }
 
 /// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
-pub const WINDOWS: [&str; 9] = ["drumDetection", "separateDrumsAi", "attachDrumStem", "clearDrumStem", "nodeGraph", "preferences", "folders", "startScreen", "export"];
+pub const WINDOWS: [&str; 10] = ["drumDetection", "separateDrumsAi", "attachDrumStem", "clearDrumStem", "nodeGraph", "preferences", "folders", "startScreen", "export", "quickStart"];
 
 /// The rows that work with no difficulty open.
-const WITHOUT_MAP: [&str; 2] = ["preferences", "folders"];
+const WITHOUT_MAP: [&str; 3] = ["preferences", "folders", "quickStart"];
 
 pub fn show(ui: &mut egui::Ui, app: &mut Application) -> Option<Ask> {
     let mut ask = None;
