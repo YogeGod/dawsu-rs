@@ -10,6 +10,11 @@ use dawsu_editor::{
 use dawsu_foundation::SongTime;
 use eframe::egui;
 
+/// A tool's name as its pill shows it.
+pub fn name(kind: ToolKind) -> &'static str {
+    pills().into_iter().find(|(k, _)| *k == kind).map_or("Select", |(_, name)| name)
+}
+
 /// The tool pills: every tool of the editor, in its own order.
 pub fn pills() -> [(ToolKind, &'static str); 7] {
     ToolKind::ALL.map(|kind| (kind, match kind {
@@ -23,22 +28,16 @@ pub fn pills() -> [(ToolKind, &'static str); 7] {
     }))
 }
 
-/// Grid divisions the Snap menu offers (1/1 to 1/16).
-const DIVISORS: [u32; 8] = [1, 2, 3, 4, 6, 8, 12, 16];
-
 /// The tool pills and Snap. In Keysounds mode only Select, Draw and Erase: the roll treats the
 /// other tools as Select (Tauri `rollTool`).
-pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, keys: bool) {
+pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, keys: bool, group: Option<crate::snap::Group>) {
     ui.add_enabled_ui(app.document().is_some(), |ui| {
         let tool = app.tool();
         // Each tool's description and key come from its catalogue command, so the key preset applies.
         let shortcuts = app.shortcuts();
         let hint = |kind: ToolKind| {
             let id = kind.command().id;
-            shortcuts.iter().find(|(c, _, _)| *c == id).map(|(_, about, keys)| match keys.first() {
-                Some(key) => format!("{about} ({key})"),
-                None => about.to_string(),
-            })
+            shortcuts.iter().find(|(c, _, _)| *c == id).map(|(_, about, keys)| crate::status::tool_title(about, keys.first().map(String::as_str)))
         };
         let hints: Vec<Option<String>> = pills().iter().map(|(kind, _)| hint(*kind)).collect();
         for ((kind, label), hint) in pills().into_iter().zip(hints).filter(|((kind, _), _)| !keys || matches!(kind, ToolKind::Select | ToolKind::Draw | ToolKind::Erase)) {
@@ -53,20 +52,23 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             "relative" => SnapMode::GridRelative,
             _ => SnapMode::Grid,
         };
-        let (mut on, mut divisor, mut objects) = (scene.snap, scene.divisor, mode == SnapMode::Objects);
-        ui.checkbox(&mut on, "Snap");
-        egui::ComboBox::from_id_salt("snap-divisor")
-            .selected_text(format!("1/{divisor}"))
-            .width(56.0)
-            .show_ui(ui, |ui| {
-                for d in DIVISORS {
-                    ui.selectable_value(&mut divisor, d, format!("1/{d}"));
-                }
-            });
-        ui.toggle_value(&mut objects, "Objects").on_hover_text("Snap to hit objects instead of the grid");
+        let (mut on, mut objects) = (scene.snap, mode == SnapMode::Objects);
+        let beats = scene.beats.max(1);
+        // Tauri `followGroup`: the wheel's group while it has the snap, else the snap's own.
+        let group = crate::snap::next_group(group, beats, scene.divisor);
+        let picked = ui.horizontal(|ui| {
+            ui.checkbox(&mut on, "Snap");
+            let picked = crate::snap::slider(ui, beats, scene.divisor, scene.snap, group);
+            let title = if objects { "Snapping to beatmap objects — click to switch to beat grid" } else { "Snapping to beat grid — click to snap to beatmap objects" };
+            let pill = if objects { "Objects" } else { "Grid" };
+            ui.toggle_value(&mut objects, pill).on_hover_text(title);
+            picked
+        }).inner;
         let new_mode = if objects { SnapMode::Objects } else if mode == SnapMode::Objects { SnapMode::Grid } else { mode };
-        if (on, divisor, new_mode) != (scene.snap, scene.divisor, mode) {
-            app.set_snap_options(on, scene.beats.max(1), divisor, new_mode);
+        // A stop is 1/x, so a pick sets beats to 1 (`snapAction`).
+        let (beats, divisor) = picked.map_or((beats, scene.divisor), |d| (1, d));
+        if (on, divisor, new_mode) != (scene.snap, scene.divisor, mode) || beats != scene.beats.max(1) {
+            app.set_snap_options(on, beats, divisor, new_mode);
         }
     });
 }

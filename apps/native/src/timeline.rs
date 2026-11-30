@@ -22,11 +22,13 @@ pub struct View {
     pub last_row: Option<i32>,
     /// The Mixer tab is open in the bottom panel, in the volume (or velocity) lane's place.
     pub mixer: bool,
+    /// The snap group the wheel steps through (Tauri keeps it beside the snap slider).
+    pub snap_group: Option<crate::snap::Group>,
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, snap_group: None }
     }
 }
 
@@ -177,6 +179,10 @@ pub struct Keys<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Seek(f64),
+    /// The wheel stepped the snap to 1/x.
+    Snap(u32),
+    /// The wheel ran an editor command (seekBack, seekForward and their Far forms).
+    Command(&'static str),
     /// Mute or solo a row's lanes together (the first is the lane clicked).
     Mute(Vec<String>),
     Solo(Vec<String>),
@@ -262,9 +268,8 @@ const OVERVIEW_H: f32 = 28.0;
 const VOLUME_H: f32 = 110.0;
 
 /// Draws the timeline into the rest of `ui`: the bar ruler, the song row (waveform and objects),
-/// the lanes, and the overview strip of the whole song. Plain wheel scrolls the rows, Shift+wheel
-/// pans time, Ctrl+wheel zooms time at the pointer (dawsu!'s DAW preset); a click on the overview
-/// moves the view there. Returns the time a click on the ruler, the song row or the lanes asks
+/// the lanes, and the overview strip of the whole song. The wheel follows the key preset
+/// (`status::wheel_intent`); a click on the overview moves the view there. Returns the time a click on the ruler, the song row or the lanes asks
 /// the playhead to move to.
 #[expect(clippy::too_many_arguments, reason = "the editor's state the timeline draws, each owned elsewhere")]
 pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Song, view: &mut View, playhead_ms: f64, mut keys: Option<Keys<'_>>, viewer: Option<&dawsu_application::ViewerOverlay>) -> Vec<Action> {
@@ -282,8 +287,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     // Ctrl+wheel over the lane headers cycles that lane's colour (down: the next swatch), as the
     // Tauri lane number does; over the timeline it zooms.
     let mut header_wheel = None;
+    let mut actions = Vec::new();
     if response.hovered() {
-        let (scroll, zoom, shift) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.modifiers.shift));
         let hover = ui.input(|i| i.pointer.hover_pos());
         // One wheel notch is one step: read the raw wheel events, not the (possibly smoothed) zoom.
         let notch = ui.input(|i| i.events.iter().find_map(|e| match e {
@@ -294,16 +299,61 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             header_wheel = hover.zip(notch).map(|(p, dy)| (p.y, if dy < 0.0 { 1 } else { -1 }));
         } else if keys.as_ref().is_some_and(|k| k.roll.wants_wheel()) {
             // A velocity ramp is being drawn: the wheel bends it.
-        } else if zoom != 1.0 && !(keys.is_some() && shift) {
-            // Ctrl+Shift+wheel over the keysound roll sets its row height instead.
-            let x = ui.input(|i| i.pointer.hover_pos()).map_or(0.0, |p| p.x - time_left);
-            view.zoom_at(x, 1.0 / f64::from(zoom));
-        } else if shift || scroll.x != 0.0 {
-            let dx = if shift { scroll.y + scroll.x } else { scroll.x };
-            view.start_ms -= f64::from(dx) * view.ms_per_px;
+        } else {
+            // The preset's wheel gestures (Tauri `wheelIntent`): DAW zooms with Ctrl, steps the
+            // snap with Alt and pans with Shift; osu! seeks with the plain wheel, zooms with Alt and
+            // steps the snap with Ctrl.
+            let wheel = ui.input(|i| {
+                i.events.iter().fold((0.0f32, 0.0f32, egui::Modifiers::NONE), |(dx, dy, m), e| match e {
+                    egui::Event::MouseWheel { unit, delta, modifiers, .. } => {
+                        let per = match unit {
+                            egui::MouseWheelUnit::Point => 1.0,
+                            egui::MouseWheelUnit::Line => 40.0,
+                            egui::MouseWheelUnit::Page => width,
+                        };
+                        (dx + delta.x * per, dy + delta.y * per, *modifiers)
+                    }
+                    _ => (dx, dy, m),
+                })
+            });
+            let (dx, dy, mods) = wheel;
+            let ctrl = mods.ctrl || mods.command;
+            // Over the keysound roll the plain wheel and Ctrl+Shift+wheel are the roll's.
+            let roll_owns = keys.is_some() && ((!ctrl && !mods.shift && !mods.alt) || (ctrl && mods.shift));
+            if (dx != 0.0 || dy != 0.0) && !roll_owns {
+                let osu = app.preferences().key_preset == "osu!";
+                let [rows, snap, zoom_time, pan, seek] = crate::status::wheel_intent(osu, ctrl, mods.shift, mods.alt, dx != 0.0 && dy == 0.0, true);
+                // egui's wheel is positive turning up, the browser's deltaY negative.
+                let up = dy > 0.0;
+                if rows {
+                    // Lane height: the timeline's rows are one height here (the roll has its own).
+                } else if snap {
+                    // Like osu!lazer: step through the snap's group, up finer, stopping at either end.
+                    if let Some(document) = app.document() {
+                        let (beats, divisor) = (document.composer.spacing.beats(), document.composer.spacing.divisions());
+                        let group = crate::snap::next_group(view.snap_group, beats, divisor);
+                        view.snap_group = Some(group);
+                        if let Some(next) = crate::snap::step_in_group(group, beats, divisor, up) {
+                            actions.push(Action::Snap(next));
+                        }
+                    }
+                } else if zoom_time {
+                    let x = ui.input(|i| i.pointer.hover_pos()).map_or(0.0, |p| p.x - time_left);
+                    // Tauri: zoom *= exp(-deltaY * 0.003), a notch being ~100 px there and 40 here.
+                    view.zoom_at(x, (-f64::from(dy) * 0.0075).exp());
+                } else if pan {
+                    view.start_ms -= f64::from(if dx != 0.0 { dx } else { dy }) * view.ms_per_px;
+                } else if seek {
+                    actions.push(Action::Command(match (up, mods.shift) {
+                        (true, false) => "seekBack",
+                        (true, true) => "seekBackFar",
+                        (false, false) => "seekForward",
+                        (false, true) => "seekForwardFar",
+                    }));
+                }
+            }
         }
     }
-    let mut actions = Vec::new();
     if let Some(pos) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged()) {
         if overview.contains(pos) && song.duration_ms > 0.0 {
             // Centre the view on the clicked part of the song.

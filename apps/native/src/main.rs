@@ -27,6 +27,8 @@ mod prompts;
 mod revert;
 mod quick_start;
 mod roll;
+mod snap;
+mod status;
 mod start;
 mod stems;
 mod tools;
@@ -53,7 +55,7 @@ fn main() -> eframe::Result {
         // egui quits on Ctrl+Q by default, with no question about unsaved edits; the Tauri app
         // has no quit key.
         cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default() }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default() }))
     }))
 }
 
@@ -108,6 +110,10 @@ struct Native {
     drum_vst: drum_vst::DrumVstWindow,
     /// Revert mapset to original's question.
     revert: revert::Revert,
+    /// The status bar's Next problem position.
+    next_problem: usize,
+    /// Where the Browser and Inspector were drawn last frame (the status bar's hover hints).
+    panel_rects: (Option<egui::Rect>, Option<egui::Rect>),
 }
 
 /// Keysounds mode's keys (Tauri `KeysoundsModal` `onKeydown`): Ctrl+Z and Ctrl+Y undo and redo the
@@ -330,14 +336,20 @@ impl eframe::App for Native {
             });
         });
         egui::Panel::top("transport").show(ui, |ui| {
-            ui.horizontal(|ui| {
+            // Wraps onto a second row when the window is too narrow, so Snap is never cut off.
+            ui.horizontal_wrapped(|ui| {
                 transport::show(ui, &mut self.app, &mut self.transport);
                 ui.separator();
                 if drums::mode_bar(ui, &mut self.app, &mut self.drums, self.drum_view.as_ref(), &mut self.drum_ui, &mut self.keys_mode) {
                     self.roll_for = None;
                 }
-                ui.separator();
-                tools::show(ui, &mut self.app, self.scene.as_ref(), self.keys_mode);
+                // The tools and Snap (about 760 px) wrap onto a second row together when they don't fit.
+                if ui.max_rect().right() - ui.cursor().left() < 760.0 {
+                    ui.end_row();
+                } else {
+                    ui.separator();
+                }
+                tools::show(ui, &mut self.app, self.scene.as_ref(), self.keys_mode, self.view.snap_group);
                 if self.keys_mode {
                     ui.separator();
                     ui.toggle_value(&mut self.roll.ghosts, "Ghosts").on_hover_text("The other tracks' notes, greyed");
@@ -350,18 +362,30 @@ impl eframe::App for Native {
                 }
             });
         });
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(self.app.error().unwrap_or(self.app.status()));
-            });
-        });
+        // The status bar, with the hover hints for where the pointer is (Tauri `hintZoneFromTarget`).
+        let pointer = ctx.input(|i| i.pointer.hover_pos());
+        let inside = |r: Option<egui::Rect>| pointer.zip(r).is_some_and(|(p, r)| r.contains(p));
+        let zone = if inside(self.mixer_rect) { "mixer" } else if inside(self.panel_rects.0) { "browser" } else if inside(self.panel_rects.1) { "inspector" } else if pointer.is_some() { "timeline" } else { "" };
+        let zoom = 1.0 / self.view.ms_per_px;
+        let asked = egui::Panel::bottom("status").show(ui, |ui| status::show(ui, &mut self.app, self.scene.as_ref(), zone, zoom, &mut self.next_problem)).inner;
+        match asked {
+            Some(status::Ask::Zoom(value)) => self.view.ms_per_px = 1.0 / 10f64.powf(value),
+            // Fit: the whole difficulty across the timeline's width.
+            Some(status::Ask::Fit) => {
+                let width = f64::from(ctx.content_rect().width() - 180.0 - if self.app.preferences().show_browser { 240.0 } else { 0.0 } - if self.app.preferences().show_inspector { 290.0 } else { 0.0 }).max(200.0);
+                self.view.start_ms = 0.0;
+                self.view.ms_per_px = self.app.duration_ms().max(1000.0) / width;
+            }
+            Some(status::Ask::Audio) => self.prefs.show_tab("audio"),
+            None => {}
+        }
         // View › Browser and View › Inspector fold their panels.
         let (mut show_browser, mut show_inspector) = (self.app.preferences().show_browser, self.app.preferences().show_inspector);
-        egui::Panel::left("browser").exact_size(240.0).show_collapsible(ui, &mut show_browser, |ui| {
+        let browser_panel = egui::Panel::left("browser").exact_size(240.0).show_collapsible(ui, &mut show_browser, |ui| {
             ui.heading("Browser");
             browser::show(ui, &mut self.app, self.scene.as_ref(), &mut self.browser);
         });
-        egui::Panel::right("inspector").exact_size(290.0).show_collapsible(ui, &mut show_inspector, |ui| {
+        let inspector_panel = egui::Panel::right("inspector").exact_size(290.0).show_collapsible(ui, &mut show_inspector, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 if self.keys_mode {
                     roll::inspector(ui, &mut self.app, &mut self.roll, self.scene.as_ref().is_some_and(|s| s.snap));
@@ -369,6 +393,7 @@ impl eframe::App for Native {
                 inspector::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.inspector, self.keys_mode);
             });
         });
+        self.panel_rects = (browser_panel.map(|r| r.response.rect), inspector_panel.map(|r| r.response.rect));
         // A panel folded or opened from its own edge is kept, as the menu toggle keeps it.
         if (show_browser, show_inspector) != (self.app.preferences().show_browser, self.app.preferences().show_inspector) {
             self.app.update_preferences(|p| {
@@ -425,6 +450,13 @@ impl eframe::App for Native {
                 timeline::Action::Keys(ask) => self.roll.run(&mut self.app, ask),
                 timeline::Action::OpenMixer => self.mixer.open(),
                 timeline::Action::Seek(ms) => self.app.seek(ms),
+                timeline::Action::Snap(divisor) => {
+                    // The wheel keeps snap on or off and its mode, as the Tauri `stepWheelSnap` does.
+                    if let Some((on, mode)) = self.app.document().map(|d| (d.composer.snap_enabled, d.composer.snap_mode)) {
+                        self.app.set_snap_options(on, 1, divisor, mode);
+                    }
+                }
+                timeline::Action::Command(id) => self.app.command(id),
                 timeline::Action::Pointer { phase, ms, row, x, y, right, clicks, visible_rows, value } => {
                     tools::pointer(&mut self.app, phase, ms, row, (x, y), right, clicks, ctx.input(|i| i.modifiers), &visible_rows, value);
                 }

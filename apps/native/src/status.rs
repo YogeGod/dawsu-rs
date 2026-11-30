@@ -1,0 +1,290 @@
+//! The status bar (MAP.md W5-1, Tauri `StatusBar.svelte`, `lib/statusbar.js`, `lib/hints.js` and
+//! `lib/controls.js`): playback speed and Keep pitch, Playing or Stopped, the selection, the status
+//! line or the hover hints, a changed .osu on disk, Save's problems with Next problem, audio
+//! warnings, Cancel job; on the right the hit and lane counts, Fit, the zoom slider and the audio
+//! device.
+//!
+//! Not here: Tauri's Pads toggle (beat step pads on the lane rows, which native does not draw).
+
+use dawsu_application::Application;
+use dawsu_application::view::SceneSnapshot;
+use eframe::egui::{self, RichText};
+
+pub const PLAYBACK_SPEEDS: [f64; 6] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5];
+pub const ZOOM_MIN: f64 = -3.301;
+pub const ZOOM_MAX: f64 = 0.477;
+
+/// `splitFileName`: the file name cut so its tail ("[Hard].osu") always shows.
+pub fn split_file_name(path: &str) -> (String, String) {
+    if path.is_empty() {
+        return (String::new(), String::new());
+    }
+    let name = path.rsplit(['\\', '/']).next().unwrap_or("");
+    // /\[[^\]]*\]\.osu$/i: the leftmost '[' with no ']' between it and the "].osu" ending.
+    let bracket = name.len().checked_sub(5).filter(|_| name.to_lowercase().ends_with("].osu")).and_then(|close| {
+        let inner = &name[..close];
+        let after = inner.rfind(']').map_or(0, |i| i + 1);
+        inner[after..].find('[').map(|open| after + open)
+    });
+    let split = bracket.unwrap_or_else(|| {
+        let count = name.chars().count();
+        name.char_indices().nth(count - count.min(12)).map_or(name.len(), |(i, _)| i)
+    });
+    (name[..split].to_string(), name[split..].to_string())
+}
+
+pub fn cannot_save_label(count: usize) -> String {
+    format!("{count} {} can't be saved", if count == 1 { "moment" } else { "moments" })
+}
+
+pub fn selection_label(count: usize) -> String {
+    format!("{count} {}", if count == 1 { "hit selected" } else { "hits selected" })
+}
+
+/// `problemTooltip`: the first ten problems, then how many more.
+pub fn problem_tooltip(messages: &[&str]) -> String {
+    let messages: Vec<&str> = messages.iter().copied().filter(|m| !m.is_empty()).collect();
+    let mut lines: Vec<String> = messages.iter().take(10).map(|m| m.to_string()).collect();
+    if messages.len() > 10 {
+        lines.push(format!("and {} more", messages.len() - 10));
+    }
+    lines.join("\n")
+}
+
+/// `hitLaneCounts`.
+pub fn hit_lane_counts(hits: usize, lanes: usize) -> String {
+    format!("{hits} {} · {lanes} {}", if hits == 1 { "hit" } else { "hits" }, if lanes == 1 { "lane" } else { "lanes" })
+}
+
+/// `audioLabel`: the device's name, or "Audio output".
+pub fn audio_label(device: &str) -> (String, String) {
+    if device.is_empty() { ("Audio output".into(), "Audio output".into()) } else { (device.into(), format!("Audio output: {device}")) }
+}
+
+/// `zoomSliderValue`: the slider is the zoom's log10.
+pub fn zoom_slider_value(zoom: f64) -> f64 {
+    if zoom.is_finite() && zoom > 0.0 { zoom.log10() } else { 0.0 }
+}
+
+/// The keys of each wheel gesture over the grid in a preset (`WHEEL_HINTS`): rows, snap, zoom,
+/// pan, seek; `None` where the preset has none.
+pub fn wheel_hints(preset: &str) -> [Option<&'static str>; 5] {
+    if preset == "osu!" {
+        [Some("Ctrl+Shift+Wheel"), Some("Ctrl+Wheel"), Some("Alt+Wheel"), None, Some("Wheel")]
+    } else {
+        [Some("Ctrl+Shift+Wheel"), Some("Alt+Wheel"), Some("Ctrl+Wheel"), Some("Shift+Wheel"), None]
+    }
+}
+
+/// `wheelIntent`: what a wheel tick over the timeline does (rows, snap, zoom, pan, seek).
+pub fn wheel_intent(osu: bool, ctrl: bool, shift: bool, alt: bool, horizontal: bool, over_grid: bool) -> [bool; 5] {
+    let rows = ctrl && shift;
+    let snap = !horizontal && if osu { ctrl } else { alt && !ctrl };
+    let zoom = !horizontal && if osu { alt && !ctrl } else { ctrl };
+    let pan = horizontal || (!osu && shift);
+    let seek = osu && (shift || over_grid);
+    [rows, snap, zoom, pan, seek]
+}
+
+pub fn tool_title(name: &str, key: Option<&str>) -> String {
+    match key.filter(|k| !k.is_empty()) {
+        Some(key) => format!("{name} ({key})"),
+        None => name.to_string(),
+    }
+}
+
+/// `presetSummary`: the first-launch chooser's paragraph for a preset.
+pub fn preset_summary(preset: &str) -> String {
+    let osu = preset == "osu!";
+    let lead = if osu { "osu! Editor: arrow keys move on snap, Space plays." } else { "DAW-like: the editor\u{2019}s default timeline shortcuts." };
+    let tools = if osu { "1 Select, 2 Draw, 4 Erase, 5 Mute, 6 Ramp" } else { "1 Select, 2 Grab, 3 Draw, 4 Erase, 5 Mute, 6 Ramp" };
+    let hints = wheel_hints(preset);
+    let wheel: Vec<String> = [(2, "zooms"), (1, "steps the snap"), (3, "pans"), (4, "seeks")]
+        .iter()
+        .filter_map(|(i, verb)| hints[*i].map(|keys| format!("{keys} {verb}")))
+        .collect();
+    format!("{lead} Tools: {tools}. {}.", wheel.join(", "))
+}
+
+/// `hintsFor`: the hover hints for a zone (and, on the timeline, the tool and preset).
+pub fn hints_for(zone: &str, tool: &str, preset: &str) -> Vec<(String, &'static str)> {
+    let row = |keys: &str, action: &'static str| (keys.to_string(), action);
+    let wheel = wheel_hints(preset);
+    match zone {
+        "timeline" => {
+            // A wheel row (zoom 2, seek 4) is left out when the preset has no wheel for it.
+            let w = |i: usize, action: &'static str| wheel[i].map(|keys| (keys.to_string(), action));
+            let rows: Vec<Option<(String, &'static str)>> = match tool {
+                "Draw" => vec![Some(row("Click", "Place hit")), Some(row("Right-click", "Delete")), w(2, "Zoom")],
+                "Erase" => vec![Some(row("Click / Drag", "Erase hits")), Some(row("Alt+Click", "Draw hit")), w(2, "Zoom")],
+                "Mute" => vec![Some(row("Click / Drag", "Mute hits")), Some(row("Alt+Click", "Draw hit")), w(2, "Zoom")],
+                "Grab" => vec![Some(row("Drag", "Pan timeline")), w(2, "Zoom"), w(4, "Seek")],
+                "Range" => vec![Some(row("Drag", "Mark range")), Some(row("Ctrl+C / V", "Copy / Paste")), Some(row("Del", "Clear range"))],
+                "Ramp" => vec![Some(row("Drag", "Ramp volume")), Some(row("Right-click", "Delete")), w(2, "Zoom")],
+                _ => vec![Some(row("Drag", "Box select")), Some(row("Drag hit", "Move")), Some(row("Alt+Click", "Draw hit")), Some(row("Del", "Delete"))],
+            };
+            rows.into_iter().flatten().collect()
+        }
+        "ruler" => vec![row("Drag", "Set cycle loop"), row("Ctrl+Click", "L locator"), row("Alt+Click", "R locator")],
+        "volume" => vec![row("Drag", "Adjust"), row("Alt+Drag", "Paint"), row("Ctrl+Drag", "Spread"), row("Shift+Drag", "Ramp")],
+        "lanes" => vec![row("Click", "Audition & select"), row("M", "Mute"), row("S", "Solo"), row("Right-click", "Lane menu")],
+        "mixer" => vec![row("Drag fader", "Lane volume"), row("M / S", "Mute / Solo"), row("Click", "Select lane")],
+        "browser" => vec![row("Click", "Preview sample"), row("Double-click", "Use sample"), row("Right-click", "Options")],
+        "inspector" => vec![row("Click", "Edit properties"), row("Enter", "Apply value")],
+        "overview" => vec![row("Click / Drag", "Jump & pan song")],
+        _ => Vec::new(),
+    }
+}
+
+/// What the bar asks of the app's view (the timeline's zoom and Fit) and windows.
+pub enum Ask {
+    /// The timeline's zoom as the slider's log10 value.
+    Zoom(f64),
+    Fit,
+    Audio,
+}
+
+/// Draws the bar. `zone` is where the pointer is (for the hints), `zoom` the timeline's px per ms.
+pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, zone: &str, zoom: f64, next_problem: &mut usize) -> Option<Ask> {
+    let p = &crate::theme::DARK;
+    let mut ask = None;
+    let has_map = scene.is_some() && app.document().is_some();
+    let busy = app.is_busy();
+    ui.horizontal(|ui| {
+        if has_map {
+            let speed = app.playback_speed();
+            let keep_pitch = app.preferences().keep_pitch;
+            for s in PLAYBACK_SPEEDS {
+                if ui.add_enabled(!busy, egui::Button::selectable(speed == s, format!("{}%", (s * 100.0).round()))).on_hover_text(if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" }).clicked() {
+                    app.set_speed(s);
+                }
+            }
+            let tip = if keep_pitch { "Keep pitch: On (click to pitch-shift with speed)" } else { "Keep pitch: Off (click to preserve song pitch)" };
+            if ui.add_enabled(!busy, egui::Button::selectable(keep_pitch, "Pitch")).on_hover_text(tip).clicked() {
+                app.set_keep_pitch(!keep_pitch);
+            }
+            ui.label(RichText::new(if app.is_playing() { "Playing" } else { "Stopped" }).color(if app.is_playing() { p.play } else { p.secondary }));
+        }
+        let selected = scene.and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
+        if selected > 0 {
+            ui.label(RichText::new(selection_label(selected)).color(p.accent));
+        }
+        // The status line, or the hover hints when nothing more urgent is said.
+        let status = app.error().map(str::to_string).unwrap_or_else(|| if app.status().is_empty() && busy { "Working…".into() } else { app.status().to_string() });
+        let priority = app.error().is_some() || busy;
+        let hints = if has_map && !priority { hints_for(zone, crate::tools::name(app.tool()), &app.preferences().key_preset) } else { Vec::new() };
+        if hints.is_empty() {
+            ui.label(RichText::new(&status).color(if app.error().is_some() { p.error } else { p.text })).on_hover_text(&status);
+        } else {
+            for (keys, action) in hints {
+                ui.label(RichText::new(keys).monospace().small().background_color(p.control));
+                ui.label(RichText::new(action).small().color(p.secondary));
+            }
+        }
+        if app.external_osu_changed() {
+            ui.label(RichText::new(".osu changed on disk").color(p.warning));
+            if ui.add_enabled(!busy, egui::Button::new("Reload from disk")).clicked() {
+                app.reload_from_disk();
+            }
+            if ui.button("Keep my edits").clicked() {
+                app.dismiss_external_osu_change();
+            }
+        }
+        let problems: Vec<(String, f64)> = app.output_problems().iter().map(|pr| (pr.message.clone(), pr.time)).collect();
+        if !problems.is_empty() {
+            let messages: Vec<&str> = problems.iter().map(|pr| pr.0.as_str()).collect();
+            ui.label(RichText::new(format!("⚠ {}", cannot_save_label(problems.len()))).color(p.warning)).on_hover_text(problem_tooltip(&messages));
+            if ui.add_enabled(!busy, egui::Button::new("Next problem")).clicked() {
+                // `showOutputProblem(index + 1)`: the next one, wrapping, at its time.
+                let index = *next_problem % problems.len();
+                app.seek(problems[index].1.max(0.0));
+                *next_problem = index + 1;
+            }
+        }
+        let warnings: Vec<String> = app.warnings().to_vec();
+        if !warnings.is_empty() {
+            ui.menu_button("Audio warnings", |ui| {
+                for w in &warnings {
+                    ui.label(w);
+                }
+            });
+        }
+        if busy && ui.button("Cancel job").clicked() {
+            app.cancel_job();
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let (text, tip) = audio_label(app.device_name());
+            if ui.button(text).on_hover_text(tip).clicked() {
+                ask = Some(Ask::Audio);
+            }
+            if let Some(scene) = scene.filter(|_| has_map) {
+                let mut value = zoom_slider_value(zoom);
+                if ui.add(egui::Slider::new(&mut value, ZOOM_MIN..=ZOOM_MAX).show_value(false)).on_hover_text("Timeline zoom").changed() {
+                    ask = Some(Ask::Zoom(value));
+                }
+                if ui.add_enabled(!busy, egui::Button::new("Fit")).on_hover_text("Fit the difficulty in the timeline").clicked() {
+                    ask = Some(Ask::Fit);
+                }
+                let hits = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
+                ui.label(RichText::new(hit_lane_counts(hits, scene.lane_order.len())).color(p.secondary));
+                let path = app.document().map(|d| d.path.to_string_lossy().into_owned()).unwrap_or_default();
+                let (head, tail) = split_file_name(&path);
+                ui.label(RichText::new(format!("{head}{tail}")).small().color(p.muted)).on_hover_text(&path);
+            }
+        });
+    });
+    ask
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn the_status_bar_helpers_equal_the_recorded_js() {
+        let c: Value = serde_json::from_str(include_str!("cases/status.json")).unwrap();
+        for x in c["split"].as_array().unwrap() {
+            let (head, tail) = split_file_name(x[0].as_str().unwrap());
+            assert_eq!((head.as_str(), tail.as_str()), (x[1]["head"].as_str().unwrap(), x[1]["tail"].as_str().unwrap()), "{x}");
+        }
+        for x in c["counts"].as_array().unwrap() {
+            let n = x[0].as_u64().unwrap() as usize;
+            assert_eq!(cannot_save_label(n), x[1].as_str().unwrap());
+            assert_eq!(selection_label(n), x[2].as_str().unwrap());
+        }
+        for x in c["tips"].as_array().unwrap() {
+            let messages: Vec<&str> = x[0].as_array().unwrap().iter().map(|m| m["message"].as_str().unwrap()).collect();
+            assert_eq!(problem_tooltip(&messages), x[1].as_str().unwrap(), "{x}");
+        }
+        for x in c["audio"].as_array().unwrap() {
+            let (text, aria) = audio_label(x[0].as_str().unwrap());
+            assert_eq!((text.as_str(), aria.as_str()), (x[1]["text"].as_str().unwrap(), x[1]["ariaLabel"].as_str().unwrap()));
+        }
+        for x in c["zoom"].as_array().unwrap() {
+            assert_eq!(zoom_slider_value(x[0].as_f64().unwrap_or(f64::NAN)), x[1].as_f64().unwrap(), "{x}");
+        }
+        for x in c["hints"].as_array().unwrap() {
+            let got = hints_for(x[0].as_str().unwrap_or(""), x[1].as_str().unwrap(), x[2].as_str().unwrap());
+            let want: Vec<(String, &str)> = x[3].as_array().unwrap().iter().map(|h| (h["keys"].as_str().unwrap().to_string(), h["action"].as_str().unwrap())).collect();
+            assert_eq!(got, want, "{x}");
+        }
+        for x in c["presets"].as_array().unwrap() {
+            assert_eq!(preset_summary(x[0].as_str().unwrap()), x[1].as_str().unwrap());
+            let keys = wheel_hints(x[0].as_str().unwrap());
+            for (i, name) in ["rows", "snap", "zoom", "pan", "seek"].iter().enumerate() {
+                assert_eq!(keys[i], x[2][name].as_str(), "{x} {name}");
+            }
+        }
+        for x in c["titles"].as_array().unwrap() {
+            assert_eq!(tool_title(x[0].as_str().unwrap(), x[1].as_str()), x[2].as_str().unwrap());
+        }
+        for x in c["intents"].as_array().unwrap() {
+            let b = |k: &str| x[0][k].as_bool().unwrap();
+            let got = wheel_intent(b("osu"), b("ctrl"), b("shift"), b("alt"), b("horizontal"), b("overGrid"));
+            for (i, name) in ["rows", "snap", "zoom", "pan", "seek"].iter().enumerate() {
+                assert_eq!(got[i], x[1][name].as_bool().unwrap(), "{x} {name}");
+            }
+        }
+    }
+}

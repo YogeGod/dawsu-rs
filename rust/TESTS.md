@@ -24,7 +24,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | chord-resolver | Ported | `roll.rs` chord window, `keysounds.rs` |
 | colour | Ported | `colour.rs` |
 | command-palette | Ported (`scoreMatch`, `filterAndRank` with recent commands, `recordRecent`) | `palette.rs` |
-| controls | Missing: wheel hints, preset summaries in words | `timeline.rs` wheel |
+| controls | Ported: `wheelIntent`, `wheelHints`, `presetSummary`, `toolTitle` (cases recorded, `status.rs`); the timeline wheel follows the preset | `timeline.rs` wheel |
 | coverage-review | Missing: the Coverage review panel | — |
 | diff-ribbon | Missing: the difficulty ribbon | — |
 | drum-instrument | Ported | `drums.rs` |
@@ -62,12 +62,12 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | roll-paint | Ported | `keysounds.rs`, `roll.rs` |
 | roll-snap | Ported | `keysounds.rs` |
 | shared-base | Missing: the Shared Base window | — |
-| snap-groups | Missing: Common and Triplets snap groups | `main.rs` (1/N list) |
-| snap-slider | Missing: the snap slider | — |
+| snap-groups | Ported: `nextGroup`, `stepInGroup` and the colours (cases recorded, `snap.rs`); the snap wheel steps through the group | `snap.rs` |
+| snap-slider | Ported: `nearestStop`, `onStop`, `stopAt`, `stepStop` (cases recorded) and the slider itself in place of the 1/x list | `snap.rs` |
 | space | Tauri only (Space between OS windows); native is one window | — |
 | spectrum | Missing: the spectrum panel | `mixer.rs` (`meter_position`) |
 | start-screen | Ported | `start.rs` |
-| status-bar | Missing: the status bar's controls | — |
+| status-bar | Ported: `splitFileName`, the labels, `problemTooltip`, `zoomSliderValue`, `hintsFor` (cases recorded, `status.rs`) and the bar: speeds, Pitch, hints, Next problem, file, counts, Fit, zoom slider, audio output | `status.rs` |
 | stem-separation | Ported | `stems.rs` |
 | tap-record | Missing: tap recording | — |
 | theme | Missing: colour schemes | `theme.rs` (one scheme) |

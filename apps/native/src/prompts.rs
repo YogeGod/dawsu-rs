@@ -178,10 +178,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application) -> bool {
         return true;
     }
     if app.first_launch() {
-        let summary = |name: &str| match name {
-            "osu!" => "osu! Editor: arrow keys move on snap, Space plays. Tools: 1 Select, 2 Draw, 4 Erase, 5 Mute, 6 Ramp. Alt+Wheel zooms, Ctrl+Wheel steps the snap, Wheel seeks.",
-            _ => "DAW-like: the editor's default timeline shortcuts. Tools: 1 Select, 2 Grab, 3 Draw, 4 Erase, 5 Mute, 6 Ramp. Ctrl+Wheel zooms, Alt+Wheel steps the snap, Shift+Wheel pans.",
-        };
+        let summary = crate::status::preset_summary;
         match modal(ctx, "Choose your keyboard preset", |ui| {
             ui.label(summary("osu!"));
             ui.add_space(4.0);
