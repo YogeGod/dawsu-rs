@@ -334,6 +334,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     let crate::lanes::HeaderRow::Lane(index) = header else { continue };
                     let row = &lanes.rows[*index];
                     number += 1;
+                    if row.hits_ms.is_empty() {
+                        continue;
+                    }
                     let lane = scene.and_then(|s| s.lanes.get(row.scene_row));
                     let gain = lane.map_or(1.0, |l| l.gain);
                     let key = lane.and_then(|l| strip_fx_key(&l.fx_key, &l.colour_key, &l.source_key));

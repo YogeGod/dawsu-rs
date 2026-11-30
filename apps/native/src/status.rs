@@ -192,18 +192,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         if selected > 0 {
             ui.label(RichText::new(selection_label(selected)).color(p.accent));
         }
-        // The status line, or the hover hints when nothing more urgent is said.
-        let status = app.error().map(str::to_string).unwrap_or_else(|| if app.status().is_empty() && busy { "Working…".into() } else { app.status().to_string() });
-        let priority = app.error().is_some() || busy;
-        let hints = if has_map && !priority { hints_for(zone, crate::tools::name(app.tool()), &app.preferences().key_preset) } else { Vec::new() };
-        if hints.is_empty() {
-            ui.label(RichText::new(&status).color(if app.error().is_some() { p.error } else { p.text })).on_hover_text(&status);
-        } else {
-            for (keys, action) in hints {
-                ui.label(RichText::new(keys).monospace().small().background_color(p.control));
-                ui.label(RichText::new(action).small().color(p.secondary));
-            }
-        }
         if app.external_osu_changed() {
             ui.label(RichText::new(".osu changed on disk").color(p.warning));
             if ui.add_enabled(!busy, egui::Button::new("Reload from disk")).clicked() {
@@ -234,6 +222,19 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         }
         if busy && ui.button("Cancel job").clicked() {
             app.cancel_job();
+        }
+        // The status line, or the hover hints when nothing more urgent is said; last, so a narrow
+        // window cuts them before the problem and disk-change buttons.
+        let status = app.error().map(str::to_string).unwrap_or_else(|| if app.status().is_empty() && busy { "Working…".into() } else { app.status().to_string() });
+        let priority = app.error().is_some() || busy;
+        let hints = if has_map && !priority { hints_for(zone, crate::tools::name(app.tool()), &app.preferences().key_preset) } else { Vec::new() };
+        if hints.is_empty() {
+            ui.label(RichText::new(&status).color(if app.error().is_some() { p.error } else { p.text })).on_hover_text(&status);
+        } else {
+            for (keys, action) in hints {
+                ui.label(RichText::new(keys).monospace().small().background_color(p.control));
+                ui.label(RichText::new(action).small().color(p.secondary));
+            }
         }
             });
         });

@@ -71,13 +71,17 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | stem-separation | Ported | `stems.rs` |
 | tap-record | Missing: tap recording | — |
 | theme | Missing: colour schemes | `theme.rs` (one scheme) |
-| toasts | Missing: toasts (native shows a status line, which the selection label covers while hits are selected; Import MIDI's result waits for these) | — |
+| toasts | Missing: toasts. Native has only the status line, which the hover hints replace while a map is open and the selection label covers, so these results are not seen yet: Import MIDI's 'Added N hits', + layer's 'Added <file> with the default family sound', the rhythm gallery's stamp count | — |
 | tool-pills | Native test | `tools.rs` |
 | tools-quasimode | Missing: hold-key tool quasimodes | — |
 | transport-bar | Ported | `transport.rs` |
 | velocity-lane | Missing: the drum velocity lollipops | — |
 | volume-bubble | Missing: the volume bubble | — |
 | wheel-guard | Tauri only (browser focus and wheel) | — |
+
+Gaps no Tauri test file covers, found while porting:
+- The edit dialogs (Tauri `dialogs-edit.js`): Repeat…, Pattern stamp… (the rhythm gallery's Custom…), Edit range…, Scale by volume…. Native reads no edit request, so those commands open nothing; Custom… is greyed for now.
+- View › Used lanes only and Collapse sample layers are still greyed in the menu, though Lanes ▾ does both.
 
 The native menus mark the same gaps: a row Tauri runs that native cannot yet is greyed out with
 "Not in the native app yet". Wave 5 works through them; MAP.md W5-1 records each batch.

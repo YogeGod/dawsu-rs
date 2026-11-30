@@ -247,6 +247,13 @@ impl eframe::App for Native {
             // Open where the hits start, not at 0:00 (Pan's first object is at 0:29.582).
             let first = self.lanes.rows.iter().filter_map(|r| r.hits_ms.first().copied()).fold(f64::INFINITY, f64::min);
             self.view = timeline::View { start_ms: if first.is_finite() { first - 1000.0 } else { 0.0 }, ..timeline::View::default() };
+            // A new difficulty starts with every lane and no filter, as Tauri's does (Used only is a
+            // snapshot of the last one's lanes); the rows are built again on the next frame.
+            if self.lane_options != popovers::LaneOptions::default() {
+                self.lane_options = popovers::LaneOptions::default();
+                self.token = None;
+            }
+            self.inspector.objects = self.song.points.iter().map(|p| p.1).collect();
         }
         // The waveform arrives after the map opens: refresh the song row when it does.
         if self.song.peaks.len() != self.app.active_waveform().len() {
@@ -495,9 +502,7 @@ impl eframe::App for Native {
             diagnostics::show(ui, &mut self.app, self.scene.as_ref(), &mut self.ribbon, cell);
             // The problem strip's object ticks and view frame.
             self.inspector.view = (self.view.start_ms, f64::from(area.width() - timeline::header_width(ctx.content_rect().width())) * self.view.ms_per_px);
-            if self.inspector.objects.len() != self.song.points.len() {
-                self.inspector.objects = self.song.points.iter().map(|p| p.1).collect();
-            }
+
             for action in actions { match action {
                 timeline::Action::Keys(ask) => self.roll.run(&mut self.app, ask),
                 timeline::Action::OpenMixer => self.mixer.open(),

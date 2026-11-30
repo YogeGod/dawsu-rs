@@ -458,6 +458,14 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }));
         if hover.is_some_and(|p| p.x < time_left) {
             header_wheel = hover.zip(notch).map(|(p, dy)| (p.y, if dy < 0.0 { 1 } else { -1 }));
+            // A plain wheel over the lane names scrolls the rows, as over the lanes (Tauri's column scrolls).
+            if notch.is_none() && keys.is_none() {
+                let dy: f32 = ui.input(|i| i.events.iter().filter_map(|e| match e {
+                    egui::Event::MouseWheel { unit, delta, modifiers, .. } if !(modifiers.ctrl || modifiers.command) => Some(delta.y * if matches!(unit, egui::MouseWheelUnit::Line) { 40.0 } else { 1.0 }),
+                    _ => None,
+                }).sum());
+                view.row_scroll -= dy;
+            }
         } else if keys.as_ref().is_some_and(|k| k.roll.wants_wheel()) {
             // A velocity ramp is being drawn: the wheel bends it.
         } else {
@@ -535,6 +543,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let max_scroll = (lanes_data.header.len() as f32 * ROW_H - lanes.height()).max(0.0);
     view.row_scroll = view.row_scroll.clamp(0.0, max_scroll);
     let rows_top = lanes.top() - view.row_scroll;
+    // The rows drawn whole: the first and last slot. A row partly scrolled off is not drawn, so it
+    // takes no click and no hover either.
+    let first_slot = ((view.row_scroll - 0.5) / ROW_H).ceil().max(0.0) as usize;
+    let last_slot = (((lanes.bottom() - rows_top + 0.5) / ROW_H).floor() as usize).saturating_sub(1);
     // The scroll bar at the lanes' right edge (drag its thumb).
     let scrollbar = Rect::from_min_max(Pos2::new(main.right() - 8.0, lanes.top()), Pos2::new(main.right(), lanes.bottom()));
     let mut thumb = None;
@@ -557,8 +569,14 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     // when it leaves the lanes; a folder row has no lane.
     let lane_at = |y: f32, clamp: bool| -> Option<i32> {
         let slot = ((y - rows_top) / ROW_H).floor();
-        let last = lanes_data.header.len().checked_sub(1)?;
-        let slot = if clamp { (slot.max(0.0) as usize).min(last) } else if slot < 0.0 { return None } else { slot as usize };
+        let last = lanes_data.header.len().checked_sub(1)?.min(last_slot);
+        let slot = if clamp {
+            (slot.max(0.0) as usize).clamp(first_slot.min(last), last)
+        } else if slot < first_slot as f32 || slot as usize > last {
+            return None;
+        } else {
+            slot as usize
+        };
         match lanes_data.header.get(slot) {
             Some(HeaderRow::Lane(i)) => Some(lanes_data.rows[*i].scene_row as i32),
             _ => None,
@@ -872,6 +890,9 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         .filter(|pos| response.hovered() && !view.pressing && keys.is_none() && lanes.contains(*pos))
         .and_then(|pos| {
             let index = ((pos.y - rows_top) / ROW_H).floor() as usize;
+            if index < first_slot || index > last_slot {
+                return None;
+            }
             let HeaderRow::Lane(lane) = lanes_data.header.get(index)? else { return None };
             let row = &lanes_data.rows[*lane];
             let ms = view.ms_of(pos.x - time_left);
