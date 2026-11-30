@@ -49,10 +49,10 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | mapset-intake | Ported | `start.rs` |
 | micro-hud | Not ported: nothing in Tauri calls `showMicroHud`, so the toolbar never shows there either (only the test sets it) | — |
 | midi | Ported (helpers, `importArgs`, `importToast`'s text; Native test) and File › Import MIDI…'s modal: tracks, tempo, offset, snap, velocity | `keysounds.rs`, `midi_import.rs` |
-| mixer-fx | Ported (`stripFxKey`, `wetDryPercent`, `latencyLabel`); Missing: the plug-in wrapper bar | `mixer.rs` |
+| mixer-fx | Ported (`stripFxKey`, `wetDryPercent`, `latencyLabel`) and the wrapper bar (`fx_bar`: power, order, A/B, Copy, mix, window, Pin, Undo/Redo, Add FX, PDC; W3-3) | `mixer.rs` |
 | node-graph | Ported | `node_graph.rs` (391 view cases) |
 | piano-roll | Ported | `keysounds.rs` |
-| playhead-group | Missing: the Follow / Centre / Return group | `menus.rs` (Follow, Return as menu toggles) |
+| playhead-group | Ported: the Playhead group (Follow and Return as the menu toggles, Centre for this window, waiting without a map, while busy, and Centre for Follow) | `transport.rs`, `main.rs` |
 | popovers | Missing: Grid options, Lane options | — |
 | preview-skin | Missing: with the Map preview | — |
 | problem-map | Missing: problem marks on the overview, Next problem | — |

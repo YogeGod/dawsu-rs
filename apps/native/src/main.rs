@@ -61,7 +61,7 @@ fn main() -> eframe::Result {
         // egui quits on Ctrl+Q by default, with no question about unsaved edits; the Tauri app
         // has no quit key.
         cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: false, preview: preview::Preview::default(), midi_import: midi_import::MidiImport::default() }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: false, preview: preview::Preview::default(), midi_import: midi_import::MidiImport::default(), centre: false }))
     }))
 }
 
@@ -125,6 +125,8 @@ struct Native {
     preview: preview::Preview,
     /// File › Import MIDI….
     midi_import: midi_import::MidiImport,
+    /// The Playhead group's Centre.
+    centre: bool,
     /// Where the Browser and Inspector were drawn last frame (the status bar's hover hints).
     panel_rects: (Option<egui::Rect>, Option<egui::Rect>),
 }
@@ -364,6 +366,8 @@ impl eframe::App for Native {
             ui.horizontal_wrapped(|ui| {
                 transport::show(ui, &mut self.app, &mut self.transport);
                 ui.separator();
+                transport::playhead_group(ui, &mut self.app, &mut self.centre);
+                ui.separator();
                 if drums::mode_bar(ui, &mut self.app, &mut self.drums, self.drum_view.as_ref(), &mut self.drum_ui, &mut self.keys_mode) {
                     self.roll_for = None;
                 }
@@ -459,11 +463,14 @@ impl eframe::App for Native {
             let jumped = (playhead - self.last_playhead).abs() > 1.0;
             self.last_playhead = playhead;
             // Follow playhead (Playback › Follow playhead) pages while playing; a jump always shows.
-            if (self.app.is_playing() && self.app.preferences().follow) || jumped {
-                let width = f64::from(ui.available_width() - timeline::header_width(ctx.content_rect().width())) * self.view.ms_per_px;
-                if playhead > self.view.start_ms + width * 0.9 || playhead < self.view.start_ms {
-                    self.view.start_ms = playhead - width * 0.1;
-                }
+            let width = f64::from(ui.available_width() - timeline::header_width(ctx.content_rect().width())) * self.view.ms_per_px;
+            if self.centre && self.app.preferences().follow {
+                // Centre (Tauri `centredStart`): the playhead stays in the middle; the view does not pan.
+                self.view.start_ms = playhead - width / 2.0;
+            } else if ((self.app.is_playing() && self.app.preferences().follow) || jumped)
+                && (playhead > self.view.start_ms + width * 0.9 || playhead < self.view.start_ms)
+            {
+                self.view.start_ms = playhead - width * 0.1;
             }
             let snap = self.scene.as_ref().map(keysounds::SnapScene::of).unwrap_or_default();
             let draw_key = if self.keys_mode {

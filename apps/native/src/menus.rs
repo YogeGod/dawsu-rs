@@ -29,7 +29,7 @@ const SPEEDS: [f64; 6] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5];
 
 /// A menu row that switches a setting on or off (Tauri's `["toggle", ...]` and `["panel", ...]`
 /// rows): its state now, or `None` for any other row.
-fn toggle(app: &Application, id: &str) -> Option<bool> {
+pub(crate) fn toggle(app: &Application, id: &str) -> Option<bool> {
     let p = app.preferences();
     Some(match id {
         "protect" => p.protect_hitnormals,
@@ -46,7 +46,7 @@ fn toggle(app: &Application, id: &str) -> Option<bool> {
 }
 
 /// Sets a toggle row's setting as the Tauri action of the same name does.
-fn set_toggle(app: &mut Application, id: &str, on: bool) {
+pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
     match id {
         "protect" => app.set_normal_protection(on),
         "audition" => app.update_preferences(|p| p.audition = on),

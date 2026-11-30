@@ -5,6 +5,25 @@
 use dawsu_application::{Application, presentation::musical_position_text};
 use eframe::egui::{self, RichText};
 
+/// The Playhead group (Tauri `PlayheadGroup`): Follow keeps the playhead in view, Centre keeps it
+/// in the middle while following (this window only, as Tauri keeps it), Return goes back to the
+/// playback start on stop. All wait without a map or while a job runs; Centre also waits for Follow.
+pub fn playhead_group(ui: &mut egui::Ui, app: &mut Application, centre: &mut bool) {
+    let ready = app.document().is_some() && !app.is_busy();
+    let follow = crate::menus::toggle(app, "follow").unwrap_or(false);
+    let returns = crate::menus::toggle(app, "returnOnStop").unwrap_or(false);
+    ui.label("Playhead");
+    if ui.add_enabled(ready, egui::Button::selectable(follow, "Follow")).on_hover_text("Scroll the timeline to keep the playhead visible").clicked() {
+        crate::menus::set_toggle(app, "follow", !follow);
+    }
+    if ui.add_enabled(ready && follow, egui::Button::selectable(*centre, "Centre")).on_hover_text("Keep the playhead in the middle while following").clicked() {
+        *centre = !*centre;
+    }
+    if ui.add_enabled(ready, egui::Button::selectable(returns, "Return")).on_hover_text("Return to the playback start when stopping").clicked() {
+        crate::menus::set_toggle(app, "returnOnStop", !returns);
+    }
+}
+
 /// The playhead time as the Tauri readout writes it: `01:46.052` (`clock` in transport.js).
 pub fn clock(ms: f64) -> String {
     let whole = ms.max(0.0).floor() as u64;
