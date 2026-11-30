@@ -129,6 +129,24 @@ impl Mixer {
     }
 }
 
+/// `faderKey`: the gain a key moves a fader to: arrows a step, Page six, Home and End the ends;
+/// `None` when the key (or a Ctrl, Alt or Cmd chord) belongs to the editor.
+pub fn fader_key(key: egui::Key, modifiers: egui::Modifiers, gain: f64, min: f64, max: f64) -> Option<f64> {
+    if modifiers.ctrl || modifiers.alt || modifiers.mac_cmd || modifiers.command {
+        return None;
+    }
+    let step = match key {
+        egui::Key::ArrowUp | egui::Key::ArrowRight => 1.0,
+        egui::Key::ArrowDown | egui::Key::ArrowLeft => -1.0,
+        egui::Key::PageUp => 6.0,
+        egui::Key::PageDown => -6.0,
+        egui::Key::Home => return Some(min),
+        egui::Key::End => return Some(max),
+        _ => return None,
+    };
+    Some(step_gain(gain, step, min, max))
+}
+
 /// `wetDryPercent`: an insert's mix in whole percent.
 pub fn wet_dry_percent(wet_dry: f64) -> u32 {
     if wet_dry.is_nan() { 100 } else { (wet_dry.clamp(0.0, 1.0) * 100.0 + 0.5).floor() as u32 }
@@ -186,10 +204,13 @@ fn fader(ui: &mut egui::Ui, size: egui::Vec2, gain: f64, (min, max): (f64, f64),
     if let Some(q) = response.interact_pointer_pos().filter(|_| response.dragged() || response.clicked()) {
         next = Some(position_gain(f64::from((q.y - slot.top() - 6.0) / travel), min, max));
     }
-    if response.has_focus() || response.hovered() {
-        let step = ui.input(|i| if i.key_pressed(egui::Key::ArrowUp) { 1.0 } else if i.key_pressed(egui::Key::ArrowDown) { -1.0 } else if i.key_pressed(egui::Key::PageUp) { 6.0 } else if i.key_pressed(egui::Key::PageDown) { -6.0 } else { 0.0 });
-        if step != 0.0 && response.hovered() {
-            next = Some(step_gain(gain, step, min, max));
+    if response.hovered() {
+        let pressed = ui.input(|i| i.events.iter().find_map(|e| match e {
+            egui::Event::Key { key, pressed: true, modifiers, .. } => fader_key(*key, *modifiers, gain, min, max),
+            _ => None,
+        }));
+        if pressed.is_some() {
+            next = pressed;
         }
     }
     next.filter(|g| (g - gain).abs() >= 0.0005).map(|g| g.clamp(min, max))
@@ -520,6 +541,21 @@ mod tests {
             let (top, bottom) = fader_reach(f(&x[0]), f(&x[1]));
             assert!(same(top, f(&x[2]["top"])) && same(bottom, f(&x[2]["bottom"])), "{x}");
         }
+    }
+
+    /// bottom-panel.test.mjs "arrow, Page, Home and End move a fader; other keys and modifiers go
+    /// to the editor", with its own values.
+    #[test]
+    fn fader_keys_move_a_fader_and_leave_the_rest_to_the_editor() {
+        use egui::{Key, Modifiers};
+        let key = |k: Key, m: Modifiers| fader_key(k, m, 0.5, 0.2, 1.0);
+        assert_eq!(key(Key::ArrowUp, Modifiers::NONE), Some(step_gain(0.5, 1.0, 0.2, 1.0)));
+        assert_eq!(key(Key::ArrowLeft, Modifiers::NONE), Some(step_gain(0.5, -1.0, 0.2, 1.0)));
+        assert_eq!(key(Key::PageDown, Modifiers::NONE), Some(step_gain(0.5, -6.0, 0.2, 1.0)));
+        assert_eq!(key(Key::Home, Modifiers::NONE), Some(0.2));
+        assert_eq!(key(Key::End, Modifiers::NONE), Some(1.0));
+        assert_eq!(key(Key::ArrowUp, Modifiers::CTRL), None);
+        assert_eq!(key(Key::A, Modifiers::NONE), None);
     }
 
     #[test]

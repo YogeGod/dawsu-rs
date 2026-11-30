@@ -2,6 +2,7 @@
 //! hitsound library, folder by folder. A click auditions a sample; a library sample can be added as
 //! a lane. The same `Application` calls as the Tauri Browser's.
 
+use dawsu_application::desktop_services::{PreviewSource, SampleOutline, sample_outline};
 use dawsu_application::{Application, library::Location, view::SceneSnapshot};
 use eframe::egui::{self, RichText};
 use std::cmp::Ordering;
@@ -47,6 +48,140 @@ pub struct Browser {
     folder: PathBuf,
     listed: HashMap<PathBuf, Result<Vec<(String, bool)>, String>>,
     selected: Option<PathBuf>,
+    /// The Mapset sample picked: its name and the lane row that plays it.
+    mapset_selected: Option<(String, usize)>,
+    /// The picked sample's preview: its name, and its length and outline once the backend answers.
+    preview: Option<(String, Option<SampleOutline>)>,
+}
+
+/// `previewLength`: v3's "0.21 s".
+pub fn preview_length(ms: f64) -> String {
+    format!("{} s", crate::node_graph::fixed(ms / 1000.0, 2))
+}
+
+/// `outlineBars`: one bar per peak in a box `peaks.len()` wide and 1 high, centred on the middle
+/// line and never thinner than a hairline (x, y, width, height).
+pub fn outline_bars(peaks: &[f64]) -> Vec<(f64, f64, f64, f64)> {
+    peaks
+        .iter()
+        .enumerate()
+        .map(|(index, peak)| {
+            let height = peak.clamp(0.04, 1.0);
+            (index as f64 + 0.15, ((1.0 - height) / 2.0 * 1000.0 + 0.5).floor() / 1000.0, 0.7, height)
+        })
+        .collect()
+}
+
+/// A picked sample: a Mapset lane row, or a file under the library root.
+#[derive(Clone)]
+enum Source {
+    Lane(usize),
+    Library(PathBuf, PathBuf),
+}
+
+impl Source {
+    fn preview(&self) -> PreviewSource {
+        match self {
+            Source::Lane(row) => PreviewSource::Lane { row: *row },
+            Source::Library(root, path) => PreviewSource::Library { location: Location::new(root.clone(), path.clone()) },
+        }
+    }
+}
+
+/// Plays a sample and reads its length and outline for the preview (Tauri's `audition` and
+/// `requestSamplePreview`); without an answer the preview shows the name alone.
+fn pick(app: &mut Application, state: &mut Browser, name: String, source: Source) {
+    match &source {
+        Source::Lane(row) => {
+            if let Some(lane) = app.document().and_then(|d| d.composer.lanes.get(*row).cloned()) {
+                app.audition(&lane);
+            }
+        }
+        Source::Library(root, path) => {
+            if let Err(error) = Location::new(root.clone(), path.clone()).sample(Some(root)).and_then(|s| app.audition_sample_file(&s)) {
+                app.set_error(Some(error));
+            }
+        }
+    }
+    let outline = sample_outline(app, source.preview()).ok();
+    state.preview = Some((name, outline));
+}
+
+/// The preview (name, length, outline, Play) and the actions under the list: + Add as lane and
+/// Use in the active lane (Tauri `BrowserPreview.svelte`).
+fn preview_and_actions(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser) {
+    let p = &crate::theme::DARK;
+    let busy = app.is_busy();
+    let library = state.tab == Tab::Library;
+    let root = app.preferences().hitsound_library.clone();
+    // The source the actions use: the library file, or the Mapset sample and its lane row.
+    let picked: Option<Source> = if library {
+        state.selected.clone().zip(root.clone()).map(|(path, root)| Source::Library(root, path))
+    } else {
+        state.mapset_selected.as_ref().map(|(_, row)| Source::Lane(*row))
+    };
+    if let Some((name, outline)) = state.preview.clone() {
+        ui.separator();
+        ui.label(RichText::new(&name).strong());
+        if let Some(outline) = &outline {
+            ui.label(RichText::new(format!("Sample preview · {}", preview_length(outline.ms))).small().color(p.secondary));
+        }
+        ui.horizontal(|ui| {
+            if ui.add_enabled(!busy && picked.is_some(), egui::Button::new("▶")).on_hover_text(format!("Play {name}")).clicked()
+                && let Some(source) = picked.clone()
+            {
+                pick(app, state, name.clone(), source);
+            }
+            let peaks: Vec<f64> = outline.as_ref().map(|o| o.peaks.iter().map(|v| f64::from(*v)).collect()).unwrap_or_default();
+            let bars = outline_bars(&peaks);
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::hover());
+            if !bars.is_empty() {
+                let (w, h) = (f64::from(rect.width()) / bars.len() as f64, f64::from(rect.height()));
+                for (x, y, width, height) in bars {
+                    let min = egui::pos2(rect.left() + (x * w) as f32, rect.top() + (y * h) as f32);
+                    ui.painter().rect_filled(egui::Rect::from_min_size(min, egui::vec2(((width * w) as f32).max(1.0), (height * h) as f32)), 0.0, p.teal);
+                }
+            }
+        });
+    }
+    let map = app.document().map(|d| d.path.clone());
+    let active = scene.and_then(|s| s.lanes.get(app.active_lane()));
+    // The lane Use replaces, by the name its header shows (Tauri `laneTitle`: "Soft Normal").
+    let target = active.filter(|l| l.can_replace && !busy).map(|l| {
+        let sound = crate::lanes::lane_sound(&l.name, l.group, l.index, l.family.as_deref());
+        let title = match l.group {
+            Some(group) => format!("{}{} {}", group[..1].to_uppercase(), &group[1..], sound.name),
+            None => sound.name,
+        };
+        (l.source_key.clone(), title)
+    });
+    ui.horizontal_wrapped(|ui| {
+        // A Mapset sample already has its lane, so Add is for library samples.
+        let can_add = !busy && map.is_some() && library && state.selected.is_some();
+        let add = ui.add_enabled(can_add, egui::Button::new("+ Add as lane"));
+        let add = if !library && state.mapset_selected.is_some() { add.on_disabled_hover_text("This sample's lane is already on the timeline") } else { add };
+        if add.clicked()
+            && let (Some(Source::Library(lib, path)), Some(map)) = (picked.clone(), map.clone())
+            && let Err(error) = Location::new(lib.clone(), path).sample(Some(&lib)).and_then(|s| app.add_lane_from_file(&map, &s))
+        {
+            app.set_error(Some(error));
+        }
+        let label = target.as_ref().map_or_else(|| "Use in active lane".to_string(), |t| format!("Use in {}", t.1));
+        if ui.add_enabled(target.is_some() && picked.is_some(), egui::Button::new(&label)).on_hover_text(&label).clicked()
+            && let (Some((lane_key, _)), Some(map), Some(source)) = (target.clone(), map.clone(), picked.clone())
+        {
+            let assigned = match source {
+                Source::Library(lib, path) => Location::new(lib.clone(), path).sample(Some(&lib)).and_then(|s| dawsu_application::presentation::assign_sample(app, &map, &lane_key, s, false)),
+                Source::Lane(_) => {
+                    let sample = state.mapset_selected.as_ref().map(|s| PathBuf::from(&s.0)).unwrap_or_default();
+                    dawsu_application::presentation::assign_sample(app, &map, &lane_key, sample, true)
+                }
+            };
+            if let Err(error) = assigned {
+                app.set_error(Some(error));
+            }
+        }
+    });
 }
 
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser) {
@@ -64,18 +199,23 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             if samples.is_empty() {
                 ui.label(RichText::new("No samples in this folder.").weak());
             }
-            egui::ScrollArea::vertical().show(ui, |ui| {
+            let mut picked = None;
+            egui::ScrollArea::vertical().id_salt("browser-mapset").max_height(ui.available_height() - if state.preview.is_some() { 200.0 } else { 80.0 }).show(ui, |ui| {
                 for (sample, row) in samples.into_iter().filter(|(s, _)| matches(s)) {
-                    if ui.selectable_label(false, &sample).on_hover_text("Click to audition").clicked()
-                        && let Some(lane) = app.document().and_then(|d| d.composer.lanes.get(row).cloned())
-                    {
-                        app.audition(&lane);
+                    let selected = state.mapset_selected.as_ref().is_some_and(|s| s.0 == sample);
+                    if ui.selectable_label(selected, &sample).on_hover_text("Click to audition").clicked() {
+                        picked = Some((sample, row));
                     }
                 }
             });
+            if let Some((sample, row)) = picked {
+                state.mapset_selected = Some((sample.clone(), row));
+                pick(app, state, sample, Source::Lane(row));
+            }
         }
         Tab::Library => library(ui, app, state, &matches),
     }
+    preview_and_actions(ui, app, scene, state);
 }
 
 fn library(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, matches: &dyn Fn(&str) -> bool) {
@@ -104,7 +244,8 @@ fn library(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, matche
         })
     });
     let mut open = None;
-    egui::ScrollArea::vertical().max_height(ui.available_height() - 40.0).show(ui, |ui| match entries {
+    let mut picked: Option<(String, PathBuf)> = None;
+    egui::ScrollArea::vertical().id_salt("browser-library").max_height(ui.available_height() - if state.preview.is_some() { 200.0 } else { 80.0 }).show(ui, |ui| match entries {
         Err(error) => {
             ui.label(RichText::new(error.as_str()).color(crate::theme::DARK.error));
         }
@@ -117,10 +258,7 @@ fn library(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, matche
                         open = Some(path);
                     } else {
                         state.selected = Some(path.clone());
-                        let sample = Location::new(root.clone(), path).sample(Some(&root));
-                        if let Err(error) = sample.and_then(|s| app.audition_sample_file(&s)) {
-                            app.set_error(Some(error));
-                        }
+                        picked = Some((name.clone(), path));
                     }
                 }
             }
@@ -129,21 +267,27 @@ fn library(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, matche
     if let Some(folder) = open {
         state.folder = folder;
     }
-    let map = app.document().map(|d| d.path.clone());
-    let chosen = state.selected.clone().filter(|_| map.is_some());
-    if ui.add_enabled(chosen.is_some(), egui::Button::new("+ Add as lane")).clicked()
-        && let (Some(path), Some(map)) = (chosen, map)
-    {
-        let added = Location::new(root.clone(), path).sample(Some(&root)).and_then(|s| app.add_lane_from_file(&map, &s));
-        if let Err(error) = added {
-            app.set_error(Some(error));
-        }
+    if let Some((name, path)) = picked {
+        pick(app, state, name, Source::Library(root, path));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_preview_helpers_equal_the_recorded_js() {
+        let c: serde_json::Value = serde_json::from_str(include_str!("cases/browser.json")).unwrap();
+        for x in c["lengths"].as_array().unwrap() {
+            assert_eq!(preview_length(x[0].as_f64().unwrap()), x[1].as_str().unwrap(), "{x}");
+        }
+        for x in c["bars"].as_array().unwrap() {
+            let peaks: Vec<f64> = x[0].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+            let want: Vec<(f64, f64, f64, f64)> = x[1].as_array().unwrap().iter().map(|b| (b["x"].as_f64().unwrap(), b["y"].as_f64().unwrap(), b["width"].as_f64().unwrap(), b["height"].as_f64().unwrap())).collect();
+            assert_eq!(outline_bars(&peaks), want, "{x}");
+        }
+    }
 
     /// Recorded from the original: `byFolderThenName` in ui/src/editor/helpers.js sorting these
     /// entries with Node (2026-11-30). Folders are the names without an extension here.

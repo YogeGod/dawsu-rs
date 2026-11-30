@@ -18,9 +18,9 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | Test file | Status | Native |
 |---|---|---|
 | audio-prefs | Ported | `prefs.rs` (`bufferError`, `canApply`; 320 cases) |
-| bottom-panel | Native test (helpers); Missing: fader keys, ramp legend | `mixer.rs` |
+| bottom-panel | Native test (helpers, `faderKey` with the test's own values); the ramp legend is drawn; the rest is Svelte layout | `mixer.rs` |
 | bounce | Ported | `bounce.rs` |
-| browser | Missing: preview outline and length, drop a sample on a lane | `browser.rs` |
+| browser | Ported (`previewLength`, `outlineBars`; the preview, Use in the active lane, + Add as lane); Missing: tags, Find similar sound, dropping a sample on a lane, arrow-key picking | `browser.rs` |
 | chord-resolver | Ported | `roll.rs` chord window, `keysounds.rs` |
 | colour | Ported | `colour.rs` |
 | command-palette | Native test; Missing: recent commands first | `palette.rs` |
