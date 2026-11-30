@@ -1032,36 +1032,7 @@ impl Action {
                 app.gains_changed();
             }
             Self::HitsoundsSolo { on } => app.set_hitsounds_solo(on),
-            Self::LaneGain { row, gain } => {
-                let targets: Vec<dawsu_foundation::SampleIdentity> = app
-                    .document()
-                    .map(|d| {
-                        let rows: Vec<usize> = app
-                            .drum_row_groups()
-                            .and_then(|g| g.members_for_row(row))
-                            .map(|s| s.to_vec())
-                            .unwrap_or_else(|| vec![row]);
-                        let mut unique = Vec::new();
-                        for r in rows {
-                            if let Some(lane) = d.composer.lanes.get(r) {
-                                let resolved = d
-                                    .composer
-                                    .hitsounds()
-                                    .lane(lane)
-                                    .map(|m| m.plays_as())
-                                    .unwrap_or_else(|| lane.clone());
-                                if !unique.contains(&resolved) {
-                                    unique.push(resolved);
-                                }
-                            }
-                        }
-                        unique
-                    })
-                    .unwrap_or_default();
-                for lane in targets {
-                    app.set_lane_gain(lane, gain);
-                }
-            }
+            Self::LaneGain { row, gain } => dawsu_application::presentation::set_row_gain(app, row, gain),
             Self::OutputSettings { backend, device_id, ms } => {
                 if let Err(error) = app.set_output_settings(backend, device_id, ms) {
                     app.set_error(Some(error));

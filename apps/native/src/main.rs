@@ -12,6 +12,7 @@ mod keysounds;
 mod inspector;
 mod lanes;
 mod menus;
+mod mixer;
 mod menus_data;
 mod palette;
 mod roll;
@@ -36,7 +37,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default() }))
     }))
 }
 
@@ -64,6 +65,8 @@ struct Native {
     keys_mode: bool,
     roll: roll::Roll,
     roll_for: Option<PathBuf>,
+    /// The bottom panel's Mixer tab.
+    mixer: mixer::Mixer,
 }
 
 /// Keysounds mode's keys (Tauri `KeysoundsModal` `onKeydown`): Ctrl+Z and Ctrl+Y undo and redo the
@@ -260,6 +263,18 @@ impl eframe::App for Native {
                 inspector::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.inspector, self.keys_mode);
             });
         });
+        if self.mixer.open {
+            egui::Panel::bottom("mixer").resizable(true).default_size(250.0).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.button(if self.keys_mode { "Velocity" } else { "Volume" }).on_hover_text("The lane in this panel").clicked() {
+                        self.mixer.open = false;
+                    }
+                    let _ = ui.add(egui::Button::selectable(true, "Mixer"));
+                });
+                mixer::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.mixer);
+            });
+        }
+        self.view.mixer = self.mixer.open;
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             let playhead = self.app.position_ms();
             // Follow the playhead while playing, and after a jump (go to time, first, last): page when
@@ -283,6 +298,7 @@ impl eframe::App for Native {
             let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys);
             for action in actions { match action {
                 timeline::Action::Keys(ask) => self.roll.run(&mut self.app, ask),
+                timeline::Action::OpenMixer => self.mixer.open = true,
                 timeline::Action::Seek(ms) => self.app.seek(ms),
                 timeline::Action::Pointer { phase, ms, row, x, y, right, clicks, visible_rows, value } => {
                     tools::pointer(&mut self.app, phase, ms, row, (x, y), right, clicks, ctx.input(|i| i.modifiers), &visible_rows, value);

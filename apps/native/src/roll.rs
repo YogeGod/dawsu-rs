@@ -469,7 +469,9 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
         }
     }
     side(ui, roll, frame, &axis, &mut asks);
-    velocity_lane(ui, roll, frame, &notes, hovered, &mut asks);
+    if frame.lower.height() > 0.0 {
+        velocity_lane(ui, roll, frame, &notes, hovered, &mut asks);
+    }
     asks
 }
 

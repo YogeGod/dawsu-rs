@@ -463,6 +463,30 @@ pub fn lane_by_key(app: &Application, key: &str) -> Result<SampleIdentity, Strin
         .ok_or_else(|| "The lane changed. Choose a lane again.".into())
 }
 
+/// Sets the gain of the lane at scene `row` (a drum row's merged lanes together), on the sample each
+/// lane plays: the Mixer's lane fader (the Tauri `lane_gain` action).
+pub fn set_row_gain(app: &mut Application, row: usize, gain: f32) {
+    let targets: Vec<SampleIdentity> = app
+        .document()
+        .map(|d| {
+            let rows: Vec<usize> = app.drum_row_groups().and_then(|g| g.members_for_row(row)).map(|s| s.to_vec()).unwrap_or_else(|| vec![row]);
+            let mut unique = Vec::new();
+            for r in rows {
+                if let Some(lane) = d.composer.lanes.get(r) {
+                    let resolved = d.composer.hitsounds().lane(lane).map(|m| m.plays_as()).unwrap_or_else(|| lane.clone());
+                    if !unique.contains(&resolved) {
+                        unique.push(resolved);
+                    }
+                }
+            }
+            unique
+        })
+        .unwrap_or_default();
+    for lane in targets {
+        app.set_lane_gain(lane, gain);
+    }
+}
+
 pub fn mix_lanes(
     app: &mut Application,
     lanes: Vec<SampleIdentity>,

@@ -20,11 +20,13 @@ pub struct View {
     pub press_at: Option<(f64, f32)>,
     /// The last lane the held press passed over (the row the editor's tools get on a folder row).
     pub last_row: Option<i32>,
+    /// The Mixer tab is open in the bottom panel, in the volume (or velocity) lane's place.
+    pub mixer: bool,
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false }
     }
 }
 
@@ -187,6 +189,8 @@ pub enum Action {
     MomentVolume { ms: f64, value: i32 },
     /// A click on a lane's name makes it the active lane (the Inspector's Lane section).
     Activate(usize),
+    /// The bottom panel's Mixer tab was picked.
+    OpenMixer,
     /// Something for the keysound roll to do (Keysounds mode).
     Keys(crate::roll::Ask),
     /// Ctrl+wheel on a lane's header: the lane (by its layout key) takes this colour, or none.
@@ -267,7 +271,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     let time_left = rect.left() + HEADER_W;
     let overview = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), rect.max);
-    let volume_lane = Rect::from_min_max(Pos2::new(rect.left() + HEADER_W, overview.top() - VOLUME_H), Pos2::new(rect.right(), overview.top()));
+    let lower_h = if view.mixer { 0.0 } else { VOLUME_H };
+    let volume_lane = Rect::from_min_max(Pos2::new(rect.left() + HEADER_W, overview.top() - lower_h), Pos2::new(rect.right(), overview.top()));
     let main = Rect::from_min_max(rect.min, Pos2::new(rect.right(), volume_lane.top()));
     let song_row = Rect::from_min_max(Pos2::new(time_left, main.top() + RULER_H), Pos2::new(main.right(), main.top() + RULER_H + SONG_H));
     let lanes = Rect::from_min_max(Pos2::new(time_left, song_row.bottom()), main.max);
@@ -539,7 +544,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     }
 
     // The volume lane: each moment's loudest hit as a bar in its volume colour, over 0-100 guides.
-    if keys.is_none() {
+    if keys.is_none() && !view.mixer {
     let volume_header = Rect::from_min_max(Pos2::new(rect.left(), volume_lane.top()), Pos2::new(time_left, volume_lane.bottom()));
     painter.rect_filled(volume_header, 0.0, p.panel);
     painter.rect_filled(volume_lane, 0.0, p.canvas);
@@ -576,6 +581,14 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
 
     // The box-select (and Range) rectangle while the editor's tool draws one, from the press to the
     // pointer, as the Tauri canvas draws it.
+    // The bottom panel's tabs: the lane shown here, or the Mixer in its place.
+    if !view.mixer {
+        let tab = Rect::from_min_size(Pos2::new(rect.left() + HEADER_W - 64.0, volume_lane.top() + 4.0), egui::vec2(56.0, 20.0));
+        if ui.put(tab, egui::Button::new("Mixer").small()).on_hover_text("The mixer in this panel").clicked() {
+            actions.push(Action::OpenMixer);
+        }
+    }
+
     let marquee = keys.is_none() && matches!(app.document().map(|d| d.composer.preview), Some(dawsu_editor::tools::ToolPreview::Marquee { .. } | dawsu_editor::tools::ToolPreview::RangeBand { .. }));
     if let (true, Some((ms, y)), Some(to)) = (marquee && view.pressing, view.press_at, view.last_pointer) {
         let from = Pos2::new(time_left + view.x_of(ms), y);

@@ -1,6 +1,6 @@
 # Handoff: dawsu! to a pure Rust app
 
-Where it stands (2026-11-30): waves 0, 1 and 2 are done with their gaps filled, and W3-1 (Drums) is done; wave 3 runs as a chain (Drums, Keysounds, Mixer) on Yoge's go-ahead.
+Where it stands (2026-11-30): waves 0 to 3 are done (wave 3 ran as a chain: Drums, Keysounds, Mixer); stopped for Yoge's go-ahead on wave 4 (ADR-007).
 - W0: dawsu-native opens a map and plays; the view snapshot is shared (`dawsu_application::view`); dawsu!'s theme.
 - W1: bar ruler, song row and overview; transport and go-to-time; lane headers with mute and solo.
 - W2: editing through the editor's own tools, snap and keymap; the Inspector; the menu bar and the Ctrl+K palette; the samples browser.
@@ -9,7 +9,9 @@ Where it stands (2026-11-30): waves 0, 1 and 2 are done with their gaps filled, 
 
 - W3-2: Keysounds mode, the piano roll on the timeline (`roll.rs`) through the backend's `keysounds_action` JSON (`keysounds.rs` holds the summary model and the ported helpers; recorded cases in `apps/native/src/cases/keysounds.json`).
 
-Next: W3-3 the mixer and FX (MAP.md).
+- W3-3: the Mixer tab (`mixer.rs`): buses, lane strips, master, faders and meters, a strip's VST3 inserts.
+
+Next: wave 4, windows and dialogs (MAP.md W4-1 to W4-4): save review and export, drum hit detection and stem separation, the node graph, bounce dialogs, preferences, start screen.
 
 Live checks: the VST3 host sidecar is not in this worktree; point `DAWSU_VST3_HOST` at
 `E:\dawsu-build\vst3-host-build\bin\dawsu_vst3_host.exe`. A recent Tauri build for side-by-sides is
