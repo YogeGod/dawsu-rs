@@ -29,6 +29,7 @@ mod menus_data;
 mod palette;
 mod popovers;
 mod prefs;
+mod problems;
 mod preview;
 mod prompts;
 mod revert;
@@ -491,7 +492,12 @@ impl eframe::App for Native {
             let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, self.graph.viewer());
             // The overview row's header cell (timeline.rs: 180 px wide, the bottom 28 px).
             let cell = egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - 28.0), egui::pos2(area.left() + timeline::header_width(ctx.content_rect().width()), area.bottom()));
-            diagnostics::show(ui, &self.app, self.scene.as_ref(), &mut self.ribbon, cell);
+            diagnostics::show(ui, &mut self.app, self.scene.as_ref(), &mut self.ribbon, cell);
+            // The problem strip's object ticks and view frame.
+            self.inspector.view = (self.view.start_ms, f64::from(area.width() - timeline::header_width(ctx.content_rect().width())) * self.view.ms_per_px);
+            if self.inspector.objects.len() != self.song.points.len() {
+                self.inspector.objects = self.song.points.iter().map(|p| p.1).collect();
+            }
             for action in actions { match action {
                 timeline::Action::Keys(ask) => self.roll.run(&mut self.app, ask),
                 timeline::Action::OpenMixer => self.mixer.open(),

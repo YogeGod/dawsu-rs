@@ -21,6 +21,9 @@ pub struct Inspector {
     history_seen: Option<usize>,
     /// The sections' order and the floating ones.
     dock: crate::dock::Dock,
+    /// The objects' times and the timeline's start and width (ms), for the problem strip.
+    pub objects: Vec<f64>,
+    pub view: (f64, f64),
 }
 
 /// Gives the lane with layout key `colour_key` a colour (or none) and, with `persist`, saves the
@@ -266,6 +269,10 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
     }
     Section::Difficulty => {
     egui::CollapsingHeader::new("Difficulty").default_open(true).show(ui, |ui| {
+        // The problem strip (Tauri `ProblemMap`): a click on a mark goes to its time.
+        if let Some(time) = crate::problems::show_strip(ui, &crate::problems::strip_data(app, scene, &state.objects, state.view.0, state.view.1)) {
+            app.seek(time);
+        }
         crate::coverage::show(ui, app, scene, &mut state.coverage_filter);
         for difficulty in &scene.difficulties {
             let name = difficulty.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();

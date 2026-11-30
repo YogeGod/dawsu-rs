@@ -57,7 +57,7 @@ fn siblings(scene: &SceneSnapshot) -> Vec<PathBuf> {
 }
 
 /// Draws "Diffs (N)" in the overview row's header cell (`cell`) and, while open, the rows above it.
-pub fn show(ui: &mut egui::Ui, app: &Application, scene: Option<&SceneSnapshot>, ribbon: &mut Ribbon, cell: egui::Rect) {
+pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, ribbon: &mut Ribbon, cell: egui::Rect) {
     let Some(scene) = scene else {
         *ribbon = Ribbon { cache: std::mem::take(&mut ribbon.cache), ..Ribbon::default() };
         return;
@@ -69,16 +69,48 @@ pub fn show(ui: &mut egui::Ui, app: &Application, scene: Option<&SceneSnapshot>,
         ribbon.made_for = None;
     }
     let siblings = siblings(scene);
+    // The Objects overview bar (Tauri `OverviewDiagnostics`): every issue's count, Previous and Next,
+    // a fix for the one under the playhead (or the first that has one), and Diffs.
+    let empty: Vec<f64> = crate::coverage::normalize(&scene.coverage, &crate::coverage::moments(scene)).issues.iter().filter(|i| i.empty).map(|i| i.time).collect();
+    let problems: Vec<crate::problems::Problem> = app.output_problems().iter().map(|p| crate::problems::Problem { target: p.target.to_string_lossy().into_owned(), time: p.time, message: p.message.clone() }).collect();
+    let diag = crate::problems::consolidate(&problems, &scene.orphaned_hits, &empty);
+    let bar = egui::Rect::from_min_max(egui::pos2(cell.left() + 58.0, cell.top()), egui::pos2(cell.right() - 4.0, cell.bottom()));
+    let mut toggle = false;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let total = diag.points.len();
+        let (badge, colour) = match total {
+            0 => ("All clear".to_string(), crate::theme::DARK.play),
+            1 => ("1 issue".to_string(), crate::theme::DARK.warning),
+            n => (format!("{n} issues"), crate::theme::DARK.warning),
+        };
+        ui.label(RichText::new(badge).small().color(colour)).on_hover_text(format!("{} conflicts, {} orphaned, {} empty", diag.problem_count, diag.orphaned_count, diag.empty_count));
+        if total > 0 {
+            let now = app.position_ms();
+            if ui.small_button("◀").on_hover_text("Previous issue").clicked() && let Some(p) = crate::problems::step(&diag.points, now, false) {
+                app.seek(p.time);
+            }
+            if ui.small_button("▶").on_hover_text("Next issue").clicked() && let Some(p) = crate::problems::step(&diag.points, now, true) {
+                app.seek(p.time);
+            }
+            // The issue under the playhead when it can be fixed, else the first that can.
+            let target = diag.points.iter().find(|p| p.fixable && (p.time - now).abs() < 1.0).or_else(|| diag.points.iter().find(|p| p.fixable));
+            if let Some(target) = target {
+                let (label, tip) = if target.kind == "empty" { ("Fix", "Add a default hitnormal to this empty object") } else { ("Fix", "Snap the orphaned hit to the nearest object within 50 ms, or remove it if none (Undoable)") };
+                if ui.add_enabled(!app.is_busy(), egui::Button::new(RichText::new(label).small())).on_hover_text(format!("{tip} · {}", crate::problems::signed_clock(target.time))).clicked() {
+                    app.auto_fix_problem(target.time);
+                }
+            }
+        }
+        if !siblings.is_empty() && ui.add(egui::Button::selectable(ribbon.open, RichText::new(format!("Diffs ({})", siblings.len())).small())).on_hover_text("Preview coverage across up to 4 sibling difficulties").clicked() {
+            toggle = true;
+        }
+    });
+    if toggle {
+        ribbon.open = !ribbon.open;
+    }
     if siblings.is_empty() {
         return;
-    }
-    let button = egui::Rect::from_min_size(egui::pos2(cell.left() + 72.0, cell.center().y - 10.0), egui::vec2(cell.width() - 80.0, 20.0));
-    let clicked = ui
-        .put(button, egui::Button::selectable(ribbon.open, RichText::new(format!("Diffs ({})", siblings.len())).small()))
-        .on_hover_text("Preview coverage across up to 4 sibling difficulties")
-        .clicked();
-    if clicked {
-        ribbon.open = !ribbon.open;
     }
     if !ribbon.open {
         return;
