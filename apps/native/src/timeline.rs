@@ -286,6 +286,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }));
         if hover.is_some_and(|p| p.x < time_left) {
             header_wheel = hover.zip(notch).map(|(p, dy)| (p.y, if dy < 0.0 { 1 } else { -1 }));
+        } else if keys.as_ref().is_some_and(|k| k.roll.wants_wheel()) {
+            // A velocity ramp is being drawn: the wheel bends it.
         } else if zoom != 1.0 && !(keys.is_some() && shift) {
             // Ctrl+Shift+wheel over the keysound roll sets its row height instead.
             let x = ui.input(|i| i.pointer.hover_pos()).map_or(0.0, |p| p.x - time_left);

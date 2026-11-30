@@ -220,7 +220,10 @@ impl eframe::App for Native {
         });
         egui::Panel::right("inspector").exact_size(290.0).show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                inspector::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.inspector);
+                if self.keys_mode {
+                    roll::inspector(ui, &mut self.app, &mut self.roll, self.scene.as_ref().is_some_and(|s| s.snap));
+                }
+                inspector::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.inspector, self.keys_mode);
             });
         });
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {

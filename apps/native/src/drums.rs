@@ -348,7 +348,7 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
 }
 
 /// A small keyboard drawn at the left of the slot button (the Tauri slot's piano icon).
-fn piano_icon(ui: &egui::Ui, button: egui::Rect) {
+pub(crate) fn piano_icon(ui: &egui::Ui, button: egui::Rect) {
     let p = &crate::theme::DARK;
     let keys = egui::Rect::from_min_size(egui::pos2(button.left() + 6.0, button.center().y - 6.0), egui::vec2(16.0, 12.0));
     let painter = ui.painter();

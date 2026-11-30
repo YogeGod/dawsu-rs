@@ -5,7 +5,7 @@
 
 use crate::keysounds::{self as ks, Note, RollAxis, SnapScene, Summary, TimeAxis};
 use dawsu_application::Application;
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke};
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Stroke};
 use serde_json::{Value, json};
 
 const LANE: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
@@ -42,11 +42,31 @@ pub struct Roll {
     row_height: f32,
     drag: Option<Drag>,
     velocity: Option<(usize, u8)>,
+    /// A Shift+drag velocity ramp: start and end time and velocity, its curve and the keys' shape.
+    ramp: Option<Ramp>,
+    /// A VST3 scan runs on the backend's thread; the summary is read again when it ends.
+    scanning: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Ramp {
+    start_ms: f64,
+    end_ms: f64,
+    start_vel: u8,
+    end_vel: u8,
+    curve: f64,
+    keys: f64,
+}
+
+impl Ramp {
+    fn velocity_at(&self, ms: f64) -> Option<u8> {
+        ks::sample_velocity_ramp(ms, self.start_ms, self.end_ms, f64::from(self.start_vel), f64::from(self.end_vel), self.curve)
+    }
 }
 
 impl Default for Roll {
     fn default() -> Self {
-        Roll { summary: None, selected: None, ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None }
+        Roll { summary: None, selected: None, ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, ramp: None, scanning: false }
     }
 }
 
@@ -64,6 +84,11 @@ pub enum Ask {
 }
 
 impl Roll {
+    /// A ramp is being drawn: the wheel bends it, so the timeline leaves the wheel alone.
+    pub fn wants_wheel(&self) -> bool {
+        self.ramp.is_some()
+    }
+
     pub fn track_id(&self) -> Option<u64> {
         self.summary.as_ref().and_then(|s| s.active_track_id)
     }
@@ -491,17 +516,38 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
     let painter = ui.painter_at(lane.union(frame.lower_side));
     painter.rect_filled(frame.lower_side, 0.0, p.panel);
     painter.text(Pos2::new(frame.lower_side.left() + 10.0, lane.top() + 12.0), Align2::LEFT_CENTER, "Velocity", FontId::proportional(13.0), p.text);
+    for (n, line) in ["Shift+drag: ramp", "+Alt ease in · +Ctrl ease out", "wheel while dragging bends"].iter().enumerate() {
+        painter.text(Pos2::new(frame.lower_side.left() + 10.0, lane.top() + 34.0 + n as f32 * 14.0), Align2::LEFT_CENTER, *line, FontId::proportional(10.0), p.muted);
+    }
     painter.rect_filled(lane, 0.0, VELOCITY_LANE);
     for fraction in [0.0, 0.5, 1.0] {
         let y = lane.top() + ((lane.height() - 1.0) * fraction).round();
         painter.line_segment([Pos2::new(lane.left(), y), Pos2::new(lane.right(), y)], Stroke::new(1.0, Color32::from_white_alpha(15)));
     }
     let x_of = |ms: f64| lane.left() + ((ms - frame.start_ms) / frame.ms_per_px) as f32;
-    let (pos, pressed, released) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.any_released()));
+    let (pos, pressed, released, m) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.any_released(), i.modifiers));
+    // The wheel bends a ramp while it is drawn (Shift may turn it sideways).
+    if let Some(ramp) = roll.ramp.as_mut() {
+        let turn = ui.input(|i| i.events.iter().find_map(|e| match e {
+            egui::Event::MouseWheel { delta, .. } => Some(if delta.y != 0.0 { -delta.y } else { -delta.x }),
+            _ => None,
+        }));
+        if let Some(turn) = turn {
+            ramp.curve = ks::ramp_bend(ramp.curve, f64::from(turn));
+        }
+    }
     if let Some(q) = pos {
         let height = f64::from(lane.height());
         let velocity = ks::velocity_at_y(f64::from(q.y - lane.top()), height);
-        if hovered && pressed && lane.contains(q) && roll.velocity.is_none() {
+        let ms = (frame.start_ms + f64::from(q.x - lane.left()) * frame.ms_per_px).max(0.0);
+        if hovered && pressed && lane.contains(q) && m.shift && roll.ramp.is_none() {
+            let curve = ks::ramp_curve(m.alt, m.ctrl, 0.0);
+            roll.ramp = Some(Ramp { start_ms: ms, end_ms: ms, start_vel: velocity, end_vel: velocity, curve, keys: curve });
+        } else if let Some(ramp) = roll.ramp.as_mut() {
+            (ramp.curve, ramp.keys) = ks::ramp_move(ramp.curve, ramp.keys, m.alt, m.ctrl);
+            ramp.end_ms = ms;
+            ramp.end_vel = velocity;
+        } else if hovered && pressed && lane.contains(q) && roll.velocity.is_none() {
             let reach = f64::from(BAR_REACH_PX) * frame.ms_per_px;
             let at = frame.start_ms + f64::from(q.x - lane.left()) * frame.ms_per_px;
             let best = notes.iter().filter(|n| (n.start_ms - at).abs() <= reach).min_by(|a, b| (a.start_ms - at).abs().total_cmp(&(b.start_ms - at).abs()));
@@ -511,6 +557,17 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
             }
         } else if let Some((index, _)) = roll.velocity {
             roll.velocity = Some((index, velocity));
+        }
+        if released
+            && let Some(ramp) = roll.ramp.take()
+            && ramp.end_ms != ramp.start_ms
+            && let Some(track) = roll.track_id()
+        {
+            asks.push(Ask::Send(json!({
+                "kind": "velocity_ramp", "trackId": track,
+                "startMs": ramp.start_ms.round(), "endMs": ramp.end_ms.round(),
+                "startVelocity": ramp.start_vel, "endVelocity": ramp.end_vel, "curve": ramp.curve.clamp(-4.0, 4.0),
+            })));
         }
         if released && let Some((index, velocity)) = roll.velocity.take()
             && let Some(track) = roll.track_id()
@@ -524,7 +581,8 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
         if x < lane.left() || x > lane.right() {
             continue;
         }
-        let velocity = roll.velocity.filter(|v| v.0 == note.index).map_or(note.velocity, |v| v.1);
+        // The ramp or bar being dragged shows over the note's own velocity (`shownVelocity`).
+        let velocity = roll.ramp.and_then(|r| r.velocity_at(note.start_ms)).unwrap_or_else(|| roll.velocity.filter(|v| v.0 == note.index).map_or(note.velocity, |v| v.1));
         let bar = ((lane.height() - 2.0) * f32::from(velocity) / 127.0).round().max(1.0);
         let state = note_state(note);
         let selected = roll.selected == Some(note.index);
@@ -539,5 +597,204 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
         if selected {
             painter.rect_stroke(b.expand(0.5), 0.0, Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Outside);
         }
+    }
+    if let Some(ramp) = roll.ramp {
+        let points: Vec<Pos2> = (0..=24).map(|i| {
+            let ms = ramp.start_ms + (ramp.end_ms - ramp.start_ms) * f64::from(i) / 24.0;
+            let velocity = ramp.velocity_at(ms).unwrap_or(ramp.start_vel);
+            Pos2::new(x_of(ms), lane.top() + (lane.height() - 2.0) * (1.0 - f32::from(velocity) / 127.0) + 1.0)
+        }).collect();
+        painter.add(egui::Shape::line(points, Stroke::new(1.5, Color32::from_rgb(0xef, 0xc1, 0x6a))));
+    }
+}
+
+/// The scanned plug-ins a keysound track may use (`instrumentChoices`): instruments only, by name.
+fn instrument_choices(summary: &Summary) -> Vec<&ks::Plugin> {
+    let mut choices: Vec<&ks::Plugin> = summary.vst3_plugins.iter().filter(|p| p.is_instrument).collect();
+    choices.sort_by_key(|p| p.name.to_lowercase());
+    choices
+}
+
+/// The Inspector in Keysounds mode (Tauri `InspectorKeysounds`): the active track, its instrument
+/// slot (the piano button opens the list, the Edit icon the VST3's window), the note tools, the
+/// scale, and the project. Every button sends the action the Tauri section sends.
+pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap_on: bool) {
+    let p = &crate::theme::DARK;
+    if roll.scanning
+        && let Some(result) = app.poll_vst3_scan()
+    {
+        roll.scanning = false;
+        if let Err(error) = result {
+            app.set_error(Some(format!("Scan VST3: {error}")));
+        }
+        roll.refresh(app);
+    }
+    let Some(summary) = roll.summary.clone() else { return };
+    let track = summary.active().cloned();
+    let mut asks = Vec::new();
+    egui::CollapsingHeader::new("Keysounds").default_open(true).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("Track");
+            if summary.tracks.is_empty() {
+                ui.label(RichText::new("No tracks").weak());
+                if ui.small_button("New track").clicked() {
+                    asks.push(Ask::AddTrack);
+                }
+            } else {
+                let shown = summary.tracks.iter().position(|t| Some(t.id) == summary.active_track_id).map_or_else(String::new, |i| format!("{} · {}", i + 1, summary.tracks[i].name));
+                egui::ComboBox::from_id_salt("ks-track").selected_text(shown).width(170.0).show_ui(ui, |ui| {
+                    for (i, t) in summary.tracks.iter().enumerate() {
+                        if ui.selectable_label(Some(t.id) == summary.active_track_id, format!("{} · {}", i + 1, t.name)).clicked() {
+                            asks.push(Ask::SelectTrack(t.id));
+                        }
+                    }
+                });
+            }
+        });
+        if let Some(t) = &track {
+            ui.label(RichText::new(ks::track_caption(Some(t))).weak());
+        }
+        let choices = instrument_choices(&summary);
+        ui.horizontal(|ui| {
+            ui.label("Instrument");
+            // The slot names the track's instrument; a new track shows "No instrument" until a VST3 or
+            // SoundFont is on it ("Kontakt 7 (vst3-2)" drops its instance id).
+            let name = track.as_ref().filter(|t| t.has_vst3 || t.is_soundfont).map_or("No instrument".to_string(), |t| match t.instrument.rfind(" (vst3-") {
+                Some(at) if t.instrument.ends_with(')') => t.instrument[..at].to_string(),
+                _ => t.instrument.clone(),
+            });
+            let menu = ui.add_enabled_ui(track.is_some(), |ui| ui.menu_button(format!("      {name} ▾"), |ui| {
+                ui.label(RichText::new("VST3 instruments").strong().small());
+                if choices.is_empty() {
+                    ui.label(RichText::new(if roll.scanning { "Scanning…" } else { "None found: Scan VST3" }).weak());
+                }
+                for plugin in &choices {
+                    let label = if plugin.vendor.is_empty() { plugin.name.clone() } else { format!("{} · {}", plugin.name, plugin.vendor) };
+                    if ui.add_enabled(summary.sidecar_available, egui::Button::new(label)).clicked()
+                        && let Some(t) = &track
+                    {
+                        // shortcut: loads on the UI thread (a large sampler takes seconds).
+                        asks.push(Ask::Send(json!({ "kind": "load_vst3", "trackId": t.id, "pluginPath": plugin.path, "pluginUid": plugin.id, "pluginName": plugin.name })));
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                if ui.button("Load SFZ / SF2…").clicked() {
+                    if let (Some(t), Some(path)) = (&track, rfd::FileDialog::new().set_title("Choose SoundFont or SFZ instrument").add_filter("SoundFont / SFZ", &["sf2", "sfz"]).pick_file()) {
+                        asks.push(Ask::Send(json!({ "kind": "load_soundfont", "trackId": t.id, "path": path.to_string_lossy(), "presetIndex": 0 })));
+                    }
+                    ui.close();
+                }
+                if ui.add_enabled(!roll.scanning, egui::Button::new(if roll.scanning { "Scanning…" } else { "Scan VST3" })).clicked() {
+                    app.spawn_vst3_scan(false);
+                    roll.scanning = true;
+                }
+            }).response).inner;
+            crate::drums::piano_icon(ui, menu.rect);
+            let loaded = track.as_ref().is_some_and(|t| t.has_vst3);
+            if ui.add_enabled(loaded, egui::Button::new("Edit")).on_hover_text(if loaded { "Open the instrument's window" } else { "Load a VST3 instrument first" }).clicked()
+                && let Some(t) = &track
+            {
+                asks.push(Ask::Send(json!({ "kind": "open_editor", "trackId": t.id })));
+            }
+        });
+        if let Some(t) = track.as_ref().filter(|t| t.is_soundfont && t.soundfont_presets.len() > 1) {
+            ui.horizontal(|ui| {
+                ui.label("Preset");
+                let shown = t.soundfont_presets.get(t.soundfont_preset).cloned().unwrap_or_default();
+                egui::ComboBox::from_id_salt("ks-sf-preset").selected_text(shown).show_ui(ui, |ui| {
+                    for (i, preset) in t.soundfont_presets.iter().enumerate() {
+                        if ui.selectable_label(i == t.soundfont_preset, preset).clicked() && i != t.soundfont_preset {
+                            asks.push(Ask::Send(json!({ "kind": "set_soundfont_preset", "trackId": t.id, "presetIndex": i })));
+                        }
+                    }
+                });
+            });
+        }
+        if let Some(t) = &track
+            && ui.add(egui::Button::new(RichText::new("Delete track").color(p.error))).clicked()
+        {
+            asks.push(Ask::Send(json!({ "kind": "delete_track", "trackId": t.id })));
+        }
+        let (status, tone) = ks::keysounds_status(&summary, track.as_ref(), choices.len());
+        if !status.is_empty() {
+            ui.label(RichText::new(status).small().color(match tone {
+                "ready" => p.accent,
+                "warning" => p.warning,
+                _ => p.secondary,
+            }));
+        }
+
+        ui.label(RichText::new("Notes").weak().small());
+        let notes = track.as_ref().map_or(0, |t| t.notes.len());
+        let id = track.as_ref().map(|t| t.id);
+        ui.horizontal_wrapped(|ui| {
+            let mut tool = |ui: &mut egui::Ui, enabled: bool, label: &str, hint: &str, payload: Value| {
+                if ui.add_enabled(enabled, egui::Button::new(label)).on_hover_text(hint).clicked() {
+                    asks.push(Ask::Send(payload));
+                }
+            };
+            tool(ui, notes > 0 && snap_on, "Snap to grid", if snap_on { "Snap every note start to the editor's snap" } else { "Turn Snap on to snap notes to the grid" }, json!({ "kind": "snap_notes_to_grid", "trackId": id }));
+            tool(ui, notes > 0, "Trim overlaps", "Trim each note where the next one starts", json!({ "kind": "trim_overlaps", "trackId": id }));
+            tool(ui, notes >= 2, "Strum", "Strum simultaneous chord notes (+20 ms per voice)", json!({ "kind": "strum_notes", "trackId": id, "spreadMs": 20, "direction": "up", "chordToleranceMs": 15 }));
+            tool(ui, notes > 0, "Humanise", "Subtly humanise timing (±10 ms) and velocity (±12)", json!({ "kind": "humanise_notes", "trackId": id, "timingMs": 10, "velocityRange": 12 }));
+            tool(ui, notes > 0, "Sync to objects", "Move each note onto the nearest hit object (50 ms at most)", json!({ "kind": "sync_to_objects", "trackId": id, "maxShiftMs": 50 }));
+        });
+        ui.horizontal(|ui| {
+            ui.label("Transpose");
+            for (label, semitones) in [("−12", -12), ("−1", -1), ("+1", 1), ("+12", 12)] {
+                if ui.add_enabled(notes > 0, egui::Button::new(label).small()).clicked() {
+                    asks.push(Ask::Send(json!({ "kind": "transpose_notes", "trackId": id, "semitones": semitones })));
+                }
+            }
+        });
+        if let Some(sync) = &summary.sync_result {
+            let synced = sync["syncedCount"].as_u64().unwrap_or(0);
+            let unsynced = sync["unsyncedCount"].as_u64().unwrap_or(0);
+            let tail = if unsynced > 0 { format!(" ({unsynced} not near an object).") } else { ".".into() };
+            ui.label(RichText::new(format!("Synced to beatmap objects: {synced} {}{tail}", if synced == 1 { "note" } else { "notes" })).small().color(p.accent));
+        }
+
+        ui.label(RichText::new("Scale").weak().small());
+        ui.horizontal(|ui| {
+            ui.label("Root");
+            egui::ComboBox::from_id_salt("ks-root").selected_text(ks::NAMES[usize::from(roll.scale_root)]).width(60.0).show_ui(ui, |ui| {
+                for (root, name) in ks::NAMES.iter().enumerate() {
+                    ui.selectable_value(&mut roll.scale_root, root as u8, *name);
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label("Scale");
+            let label = ks::SCALES.iter().find(|s| s.0 == roll.scale).map_or("Chromatic", |s| s.1);
+            egui::ComboBox::from_id_salt("ks-scale").selected_text(label).width(130.0).show_ui(ui, |ui| {
+                for (id, name, _) in ks::SCALES {
+                    if ui.selectable_label(roll.scale == id, name).clicked() {
+                        roll.scale = id;
+                        if id == "chromatic" {
+                            roll.fold = false;
+                        }
+                    }
+                }
+            });
+        });
+        let chromatic = roll.scale == "chromatic";
+        ui.add_enabled(!chromatic, egui::Checkbox::new(&mut roll.fold, "Fold rows to scale"));
+
+        // The keysound project (the Tauri File menu's Save and Open keysound project).
+        ui.horizontal(|ui| {
+            if ui.button(if summary.dirty { "Save keysound project •" } else { "Save keysound project" }).clicked() {
+                asks.push(Ask::Send(json!({ "kind": "save_dawsuks" })));
+            }
+            if ui.button("Open…").clicked()
+                && let Some(path) = rfd::FileDialog::new().set_title("Open Keysound project").add_filter("dawsu! Keysound project", &["dawsuks"]).pick_file()
+            {
+                asks.push(Ask::Send(json!({ "kind": "load_dawsuks", "path": path.to_string_lossy() })));
+            }
+        });
+        ui.add_enabled(false, egui::Button::new("Generate [Keysounds]")).on_disabled_hover_text("Generate and its bounce come with the export windows (MAP.md W4-4)");
+    });
+    for ask in asks {
+        roll.run(app, ask);
     }
 }

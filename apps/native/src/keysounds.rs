@@ -21,6 +21,8 @@ pub struct Summary {
     pub tracks: Vec<Track>,
     pub vst3_plugins: Vec<Plugin>,
     pub loaded_plugins: Vec<Value>,
+    /// Sync to objects' result: how many notes moved onto an object and how many had none near.
+    pub sync_result: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -35,6 +37,8 @@ pub struct Track {
     pub instrument: String,
     pub has_vst3: bool,
     pub is_soundfont: bool,
+    pub soundfont_preset: usize,
+    pub soundfont_presets: Vec<String>,
     pub notes: Vec<Note>,
 }
 
@@ -92,7 +96,7 @@ pub const ROLL_ROW_MIN: f32 = 8.0;
 pub const ROLL_ROW_MAX: f32 = 28.0;
 const NOTE_EDGE_PX: f64 = 6.0;
 const NOTE_MIN_PX: f64 = 4.0;
-const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+pub const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
 pub const SCALES: [(&str, &str, &[u8]); 10] = [
     ("chromatic", "Chromatic", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]),
@@ -157,6 +161,48 @@ fn hsl(hue: f64, s: f64, l: f64) -> Color32 {
 /// `velocityAtY`: the velocity at `y` in a lane `height` tall (127 at the top).
 pub fn velocity_at_y(y: f64, height: f64) -> u8 {
     whole(127.0 * (1.0 - y / height.max(1.0)), 1.0, 127.0) as u8
+}
+
+/// `sampleVelocityRamp` (lib/pianoRoll.js, mirroring the backend's `apply_velocity_ramp`): the
+/// velocity a ramp from `(start, v0)` to `(end, v1)` gives at `t`, or `None` outside it. `curve`
+/// bends it: the exponent is 2^curve, curve within ±4.
+pub fn sample_velocity_ramp(t: f64, start: f64, end: f64, v0: f64, v1: f64, curve: f64) -> Option<u8> {
+    let clamp = |v: f64| js_round(if v == 0.0 || v.is_nan() { 1.0 } else { v }).clamp(1.0, 127.0);
+    let (t0, t1, a, b) = if start <= end { (start, end, clamp(v0), clamp(v1)) } else { (end, start, clamp(v1), clamp(v0)) };
+    if t < t0 || t > t1 {
+        return None;
+    }
+    let exponent = 2f64.powf(if curve.is_finite() { curve.clamp(-4.0, 4.0) } else { 0.0 });
+    let span = t1 - t0;
+    let x = if span.abs() < 1e-6 { 1.0 } else { ((t - t0) / span).clamp(0.0, 1.0) };
+    Some(clamp(a + (b - a) * x.powf(exponent)) as u8)
+}
+
+/// `rampCurve`: Alt eases in (+1), Ctrl eases out (-1), neither keeps `fallback`.
+pub fn ramp_curve(alt: bool, ctrl: bool, fallback: f64) -> f64 {
+    if alt {
+        1.0
+    } else if ctrl {
+        -1.0
+    } else {
+        fallback
+    }
+}
+
+/// `rampMove`: a move during a ramp changes its shape only when Alt or Ctrl is newly pressed, so a
+/// wheel bend survives. Returns the curve and the keys' shape.
+pub fn ramp_move(curve: f64, keys: f64, alt: bool, ctrl: bool) -> (f64, f64) {
+    let now = ramp_curve(alt, ctrl, 0.0);
+    (if now != keys && now != 0.0 { now } else { curve }, now)
+}
+
+/// `rampBend`: a wheel turn bends the ramp a quarter step, up to ±2.
+pub fn ramp_bend(curve: f64, delta: f64) -> f64 {
+    if delta == 0.0 {
+        curve
+    } else {
+        (curve + if delta > 0.0 { 0.25 } else { -0.25 }).clamp(-2.0, 2.0)
+    }
 }
 
 /// The editor's time axis: `x = (ms - start) * zoom`.
@@ -463,8 +509,21 @@ pub fn empty_roll_hint(track_name: &str, draw_key: Option<&str>) -> String {
     format!("No notes on {name} yet. Double-click in the roll, or pick {draw}, to place one.")
 }
 
+/// `NO_PLUGINS`: what the Inspector says with no VST3 instrument scanned.
+pub const NO_PLUGINS: &str = "No VST3 plug-ins found. Install one in the system VST3 folder, then scan again.";
+
+/// `keysoundsStatus`: the instrument host's state for the active track, and its tone.
+pub fn keysounds_status(summary: &Summary, track: Option<&Track>, instruments: usize) -> (String, &'static str) {
+    if let Some(track) = track.filter(|t| t.is_soundfont) {
+        (format!("SoundFont / SFZ ready · {}", track.instrument), "ready")
+    } else if instruments == 0 {
+        (NO_PLUGINS.to_string(), "warning")
+    } else {
+        (sidecar_status(summary), if summary.sidecar_available { "ready" } else { "" })
+    }
+}
+
 /// `sidecarStatus`: the VST3 host's state in one line.
-#[cfg_attr(not(test), expect(dead_code, reason = "the Inspector's Keysounds section (W3-2 slice 4) shows it"))]
 pub fn sidecar_status(summary: &Summary) -> String {
     let loaded = summary.loaded_plugins.len();
     if !summary.sidecar_available {
@@ -606,6 +665,38 @@ mod tests {
             let visible = (d[1] == 1).then_some(folded.as_slice());
             let got = note_drag_payload(7, &notes[d[2].as_u64().unwrap() as usize], d[3] == "resize", f(&d[4]), f(&d[5]), visible, 0.16, 14.0, snap);
             assert!(same(&got, &d[6]), "{d} got {got:?}");
+        }
+    }
+
+    /// `keysoundsStatus`'s three branches, as the JS reads (a SoundFont track, no instruments, the host).
+    #[test]
+    fn the_status_line_follows_the_js_branches() {
+        let summary = Summary { sidecar_available: true, ..Summary::default() };
+        let font = Track { is_soundfont: true, instrument: "Piano.sf2".into(), ..Track::default() };
+        assert_eq!(keysounds_status(&summary, Some(&font), 0), ("SoundFont / SFZ ready · Piano.sf2".to_string(), "ready"));
+        assert_eq!(keysounds_status(&summary, None, 0), (NO_PLUGINS.to_string(), "warning"));
+        assert_eq!(keysounds_status(&summary, None, 2), ("VST3 host ready · no instrument loaded.".to_string(), "ready"));
+        let lost = Summary { sidecar_available: false, ..Summary::default() };
+        assert_eq!(keysounds_status(&lost, None, 2), ("VST3 host not found: notes preview with the built-in tone.".to_string(), ""));
+    }
+
+    #[test]
+    fn velocity_ramps_match_the_js() {
+        let c = cases();
+        for x in c["rampSamples"].as_array().unwrap() {
+            let got = sample_velocity_ramp(f(&x[0]), f(&x[1]), f(&x[2]), f(&x[3]), f(&x[4]), f(&x[5]));
+            assert_eq!(got.map(u64::from), x[6].as_u64(), "{x}");
+        }
+        let key = |e: &Value, k: &str| e[k].as_bool().unwrap_or(false);
+        for x in c["rampCurves"].as_array().unwrap() {
+            assert_eq!(ramp_curve(key(&x[0], "altKey"), key(&x[0], "ctrlKey"), f(&x[1])), f(&x[2]), "{x}");
+        }
+        for x in c["rampMoves"].as_array().unwrap() {
+            let got = ramp_move(f(&x[0]["curve"]), f(&x[0]["keys"]), key(&x[1], "altKey"), key(&x[1], "ctrlKey"));
+            assert_eq!(got, (f(&x[2]["curve"]), f(&x[2]["keys"])), "{x}");
+        }
+        for x in c["rampBends"].as_array().unwrap() {
+            assert_eq!(ramp_bend(f(&x[0]), f(&x[1])), f(&x[2]), "{x}");
         }
     }
 

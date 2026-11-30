@@ -53,7 +53,8 @@ pub fn selected_sounds(lanes: &Lanes) -> String {
     }
 }
 
-pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, lanes: &Lanes, state: &mut Inspector) {
+/// The Inspector's sections; in Keysounds mode the Keysounds section takes Selection's place.
+pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, lanes: &Lanes, state: &mut Inspector, keys: bool) {
     if state.colour_unsaved && !ui.input(|i| i.pointer.any_down()) {
         state.colour_unsaved = false;
         if let Err(error) = app.save_session() {
@@ -66,6 +67,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     };
     let path = app.document().map(|d| d.path.clone());
 
+    if !keys {
     egui::CollapsingHeader::new("Selection").default_open(true).show(ui, |ui| {
         let Some(selection) = scene.selection.as_ref().filter(|s| s.count > 0) else {
             ui.label(RichText::new("Nothing selected").weak());
@@ -150,6 +152,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         });
     });
 
+    }
     egui::CollapsingHeader::new("Lane").default_open(true).show(ui, |ui| {
         // The active lane (click a lane's name to change it): its name, mute, solo, audition and
         // its sample, which a file from disk can replace.
