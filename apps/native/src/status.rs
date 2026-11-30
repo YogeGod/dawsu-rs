@@ -151,6 +151,29 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     let has_map = scene.is_some() && app.document().is_some();
     let busy = app.is_busy();
     ui.horizontal(|ui| {
+        // The right part first: the left part then has only the room left, and is cut where it
+        // meets it, so a long status or problem line no longer draws over the file name.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let (text, tip) = audio_label(app.device_name());
+            if ui.button(text).on_hover_text(tip).clicked() {
+                ask = Some(Ask::Audio);
+            }
+            if let Some(scene) = scene.filter(|_| has_map) {
+                let mut value = zoom_slider_value(zoom);
+                if ui.add(egui::Slider::new(&mut value, ZOOM_MIN..=ZOOM_MAX).show_value(false)).on_hover_text("Timeline zoom").changed() {
+                    ask = Some(Ask::Zoom(value));
+                }
+                if ui.add_enabled(!busy, egui::Button::new("Fit")).on_hover_text("Fit the difficulty in the timeline").clicked() {
+                    ask = Some(Ask::Fit);
+                }
+                let hits = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
+                ui.label(RichText::new(hit_lane_counts(hits, scene.lane_order.len())).color(p.secondary));
+                let path = app.document().map(|d| d.path.to_string_lossy().into_owned()).unwrap_or_default();
+                let (head, tail) = split_file_name(&path);
+                ui.label(RichText::new(format!("{head}{tail}")).small().color(p.muted)).on_hover_text(&path);
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
         if has_map {
             let speed = app.playback_speed();
             let keep_pitch = app.preferences().keep_pitch;
@@ -212,25 +235,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         if busy && ui.button("Cancel job").clicked() {
             app.cancel_job();
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let (text, tip) = audio_label(app.device_name());
-            if ui.button(text).on_hover_text(tip).clicked() {
-                ask = Some(Ask::Audio);
-            }
-            if let Some(scene) = scene.filter(|_| has_map) {
-                let mut value = zoom_slider_value(zoom);
-                if ui.add(egui::Slider::new(&mut value, ZOOM_MIN..=ZOOM_MAX).show_value(false)).on_hover_text("Timeline zoom").changed() {
-                    ask = Some(Ask::Zoom(value));
-                }
-                if ui.add_enabled(!busy, egui::Button::new("Fit")).on_hover_text("Fit the difficulty in the timeline").clicked() {
-                    ask = Some(Ask::Fit);
-                }
-                let hits = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
-                ui.label(RichText::new(hit_lane_counts(hits, scene.lane_order.len())).color(p.secondary));
-                let path = app.document().map(|d| d.path.to_string_lossy().into_owned()).unwrap_or_default();
-                let (head, tail) = split_file_name(&path);
-                ui.label(RichText::new(format!("{head}{tail}")).small().color(p.muted)).on_hover_text(&path);
-            }
+            });
         });
     });
     ask

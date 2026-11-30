@@ -74,7 +74,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     let empty: Vec<f64> = crate::coverage::normalize(&scene.coverage, &crate::coverage::moments(scene)).issues.iter().filter(|i| i.empty).map(|i| i.time).collect();
     let problems: Vec<crate::problems::Problem> = app.output_problems().iter().map(|p| crate::problems::Problem { target: p.target.to_string_lossy().into_owned(), time: p.time, message: p.message.clone() }).collect();
     let diag = crate::problems::consolidate(&problems, &scene.orphaned_hits, &empty);
-    let bar = egui::Rect::from_min_max(egui::pos2(cell.left() + 58.0, cell.top()), egui::pos2(cell.right() - 4.0, cell.bottom()));
+    let bar = egui::Rect::from_min_max(egui::pos2(cell.left() + 62.0, cell.top()), egui::pos2(cell.right() - 4.0, cell.bottom()));
     let mut toggle = false;
     ui.scope_builder(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;

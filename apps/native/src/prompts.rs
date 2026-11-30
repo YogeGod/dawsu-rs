@@ -143,26 +143,32 @@ pub fn show(ctx: &egui::Context, app: &mut Application) -> bool {
                 ui.label(RichText::new(format!("{verb}: {}", file["path"].as_str().unwrap_or(""))).monospace().small());
                 ui.label(RichText::new(format!("{} objects changed · {} added · {} removed · {} timing lines affected", file["changed"], file["added"], file["removed"], file["timing"])).small().color(p.secondary));
             }
-            let mixes: Vec<&str> = review["mixes"].as_array().into_iter().flatten().filter_map(|m| m.as_str()).collect();
-            if !mixes.is_empty() {
-                ui.label(RichText::new("Mixes").strong());
-                for (index, mix) in mixes.iter().enumerate() {
+            // New and reused .wav files apart, each mix keeping its audition index (`reviewMixSections`).
+            let (sections, volumes, details) = review_mix_sections(&review);
+            for (title, rows) in sections {
+                ui.label(RichText::new(title).strong());
+                for (path, index) in rows {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(*mix).small());
-                        if ui.small_button("Audition mix").clicked() {
+                        ui.label(RichText::new(&path).small());
+                        if let Some(index) = index
+                            && ui.small_button("Audition mix").clicked()
+                        {
                             audition = Some(index);
                         }
                     });
                 }
             }
-            let volumes: Vec<&str> = review["volumeSummary"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).collect();
             if !volumes.is_empty() {
                 ui.label(RichText::new("Volumes").strong());
-                for line in volumes {
+                for line in &volumes {
                     ui.label(RichText::new(line).small());
                 }
             }
-            for line in review["details"].as_array().into_iter().flatten().filter_map(|d| d.as_str()) {
+            // True-peak and other sample warnings (`reviewSampleWarnings`).
+            for warning in review_sample_warnings(&review) {
+                ui.label(RichText::new(format!("⚠ {warning}")).small().color(p.warning));
+            }
+            for line in details {
                 ui.label(RichText::new(line).small().color(p.secondary));
             }
         }, &["Cancel", "Write files"]) {
@@ -191,4 +197,56 @@ pub fn show(ctx: &egui::Context, app: &mut Application) -> bool {
         return true;
     }
     false
+}
+
+/// `reviewMixSections`: the .wav files as sections (new and reused apart when the review splits
+/// them, else one Sample mixes list), each with its index among all mixes for audition; the volume
+/// lines, and the details without them (they show once, under Volumes).
+#[expect(clippy::type_complexity, reason = "the three lists the Tauri helper returns")]
+pub fn review_mix_sections(review: &serde_json::Value) -> (Vec<(&'static str, Vec<(String, Option<usize>)>)>, Vec<String>, Vec<String>) {
+    let strings = |key: &str| -> Vec<String> { review[key].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect() };
+    let mixes = strings("mixes");
+    let volumes = strings("volumeSummary");
+    let details: Vec<String> = strings("details").into_iter().filter(|line| !volumes.contains(line)).collect();
+    let rows = |paths: Vec<String>| -> Vec<(String, Option<usize>)> { paths.into_iter().map(|path| { let index = mixes.iter().position(|m| *m == path); (path, index) }).collect() };
+    let split = review["createdMixes"].is_array() || review["reusedMixes"].is_array();
+    let sections = if split {
+        vec![("New .wav files dawsu! creates", rows(strings("createdMixes"))), ("Existing .wav files reused (left as they are)", rows(strings("reusedMixes")))]
+    } else {
+        vec![("Sample mixes", rows(mixes.clone()))]
+    };
+    (sections.into_iter().filter(|(_, rows)| !rows.is_empty()).collect(), volumes, details)
+}
+
+/// `reviewSampleWarnings`: the review's sample warnings, without empty ones.
+pub fn review_sample_warnings(review: &serde_json::Value) -> Vec<String> {
+    review["sampleWarnings"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).filter(|w| !w.is_empty()).map(String::from).collect()
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Tauri's review test cases.
+    #[test]
+    fn the_review_sections_read_as_tauri_s() {
+        let volume = "Per-object .osu volumes only: 3 object(s) updated, 0 new timing lines needed.";
+        let mixes_line = "Sample mixes: 1 new .wav created, 1 existing .wav reused.";
+        let review = json!({ "details": ["Copy from Hard", volume, mixes_line], "mixes": ["soft-hitclap2.wav", "normal-hitwhistle3.wav"],
+            "createdMixes": ["normal-hitwhistle3.wav"], "reusedMixes": ["soft-hitclap2.wav"], "volumeSummary": [volume, mixes_line] });
+        let (sections, volumes, details) = review_mix_sections(&review);
+        assert_eq!(sections, vec![
+            ("New .wav files dawsu! creates", vec![("normal-hitwhistle3.wav".to_string(), Some(1))]),
+            ("Existing .wav files reused (left as they are)", vec![("soft-hitclap2.wav".to_string(), Some(0))]),
+        ]);
+        assert_eq!(volumes, vec![volume.to_string(), mixes_line.to_string()]);
+        assert_eq!(details, vec!["Copy from Hard".to_string()]);
+        let (sections, volumes, details) = review_mix_sections(&json!({ "details": ["a"], "mixes": ["x.wav"] }));
+        assert_eq!((sections, volumes, details), (vec![("Sample mixes", vec![("x.wav".to_string(), Some(0))])], vec![], vec!["a".to_string()]));
+        assert_eq!(review_mix_sections(&json!({ "details": [], "mixes": [], "createdMixes": [], "reusedMixes": [] })), (vec![], vec![], vec![]));
+        let warning = "hot-cymbal.wav reaches +0.5 dBTP (above -0.3 dBTP) — inter-sample clipping risk in lossy decode or playback.";
+        assert_eq!(review_sample_warnings(&json!({ "sampleWarnings": [warning] })), vec![warning.to_string()]);
+        assert!(review_sample_warnings(&json!({})).is_empty());
+    }
 }

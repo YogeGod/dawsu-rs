@@ -57,7 +57,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | preview-skin | Ported: the kept pick (Argon by default; Native test), the Skin picker with Browse…, and the map preview's sprites (hit circle tinted, overlay above or below the number, number sprites with the skin's overlap and @2x scale, approach circle, the skin's combo colours first); Missing: the timeline objects row in lazer Classic (`timelineSkinSource`), slider end circles, the reverse arrow sprite, slider track and border colours, Argon's own look (native draws plain shapes) | `skin.rs`, `preview.rs` |
 | problem-map | Ported: `problemStrip`, `signedClock`, `consolidateDiagnostics`, `stepDiagnostic` (cases recorded), Inspector › Difficulty's strip (marks go to their time), and the Objects overview's badge, ◀ ▶ and Fix; Missing: the strip's arrow keys (Left, Right, Home, End between marks). F8 is only in Tauri's tooltips; nothing binds it | `problems.rs`, `diagnostics.rs`, `inspector.rs` |
 | quick-start | Ported | `quick_start.rs` |
-| review | Missing: the output review's mix sections and sample warnings | `prompts.rs` (plain list) |
+| review | Ported: `reviewMixSections` (new and reused .wav files apart, each mix's audition index, the volume lines shown once) and `reviewSampleWarnings` (Native test from Tauri's cases) in the write review; not checked live | `prompts.rs` |
 | rhythm-gallery | Missing: the rhythm gallery | — |
 | roll-paint | Ported | `keysounds.rs`, `roll.rs` |
 | roll-snap | Ported | `keysounds.rs` |
