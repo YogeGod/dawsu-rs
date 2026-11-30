@@ -20,6 +20,7 @@ mod mixer;
 mod node_graph;
 mod menus_data;
 mod palette;
+mod prefs;
 mod prompts;
 mod roll;
 mod stems;
@@ -44,7 +45,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default() }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default() }))
     }))
 }
 
@@ -87,6 +88,8 @@ struct Native {
     /// The bounce dialogs.
     kit_bounce: bounce::KitBounce,
     key_bounce: bounce::KeyBounce,
+    /// Preferences.
+    prefs: prefs::Prefs,
 }
 
 /// Keysounds mode's keys (Tauri `KeysoundsModal` `onKeydown`): Ctrl+Z and Ctrl+Y undo and redo the
@@ -216,7 +219,7 @@ impl eframe::App for Native {
                 self.roll.refresh(&mut self.app);
             }
         }
-        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !stems::modal(&self.stem_window) && !self.graph.modal() && !bounce::modal(&self.kit_bounce, &self.key_bounce) && !self.prompt_open && !ctx.egui_wants_keyboard_input();
+        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !stems::modal(&self.stem_window) && !self.graph.modal() && !bounce::modal(&self.kit_bounce, &self.key_bounce) && !self.prefs.open && !self.prompt_open && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
         // Keys over the node graph belong to it (Space still plays).
         let over_graph = ctx.input(|i| i.pointer.hover_pos()).zip(self.graph.rect).is_some_and(|(p, r)| r.contains(p));
@@ -247,6 +250,7 @@ impl eframe::App for Native {
                     Some(menus::Ask::Window("drumDetection")) => self.drum_window.open = true,
                     Some(menus::Ask::Window("separateDrumsAi")) => self.stem_window.show(),
                     Some(menus::Ask::Window("nodeGraph")) => self.graph.show(),
+                    Some(menus::Ask::Window("preferences")) => self.prefs.show(),
                     Some(menus::Ask::Window("attachDrumStem")) => {
                         if let Some(file) = rfd::FileDialog::new().set_title("Attach drum stem").add_filter("Audio", &["wav", "ogg", "mp3", "flac"]).pick_file() {
                             self.app.load_drum_stem(file);
@@ -376,6 +380,7 @@ impl eframe::App for Native {
             self.key_bounce.show();
         }
         bounce::kit_window(&ctx, &mut self.app, &mut self.drums, &mut self.kit_bounce);
+        prefs::window(&ctx, &mut self.app, &mut self.prefs);
         bounce::keys_window(&ctx, &mut self.app, &mut self.roll, &mut self.key_bounce);
         self.prompt_open = prompts::show(&ctx, &mut self.app);
         if self.keys_mode {

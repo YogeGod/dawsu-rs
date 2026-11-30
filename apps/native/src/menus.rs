@@ -16,7 +16,7 @@ pub enum Ask {
 }
 
 /// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
-pub const WINDOWS: [&str; 5] = ["drumDetection", "separateDrumsAi", "attachDrumStem", "clearDrumStem", "nodeGraph"];
+pub const WINDOWS: [&str; 6] = ["drumDetection", "separateDrumsAi", "attachDrumStem", "clearDrumStem", "nodeGraph", "preferences"];
 
 pub fn show(ui: &mut egui::Ui, app: &mut Application) -> Option<Ask> {
     let mut ask = None;

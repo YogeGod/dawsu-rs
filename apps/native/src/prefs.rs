@@ -1,0 +1,500 @@
+//! Preferences (MAP.md W4-4, Tauri `PreferencesModal.svelte` and `parts/preferences/`): the App
+//! scope's General, Folders, Audio output and Shortcuts tabs, and the This map scope. Every
+//! choice applies the moment it is made, as in Tauri; Close only closes.
+//!
+//! Not here: Colours (Tauri's CSS theme variables), Editor view (Tauri's panel layouts), MIDI
+//! Input & VST3 (native has no MIDI record yet; its VST3 scans live in the instrument slots) and
+//! Updates (the Tauri installer's updater).
+
+use crate::node_graph::js_number;
+use dawsu_application::desktop_services::{AudioOutputSettingsSnapshot, audio_output_settings};
+use dawsu_application::folders::Folder;
+use dawsu_application::{Application, OutputBackend};
+use eframe::egui::{self, RichText};
+
+pub const SCALES: [u32; 7] = [90, 100, 110, 125, 150, 175, 200];
+const TABS: [(&str, &str); 4] = [("general", "General"), ("folders", "Folders"), ("audio", "Audio output"), ("shortcuts", "Shortcuts")];
+const AUTOSAVE: [(u32, &str); 5] = [(0, "Off"), (15, "15s"), (30, "30s (default)"), (60, "60s"), (120, "120s")];
+
+/// `bufferError`: MME and DirectSound need at least 10 ms, WASAPI and ASIO 2 ms; empty is the
+/// device's default.
+pub fn buffer_error(backend: &str, buffer: &str) -> String {
+    if buffer.is_empty() {
+        return String::new();
+    }
+    let min = if backend == "mme" || backend == "direct_sound" { 10.0 } else { 2.0 };
+    let ms = js_number(buffer);
+    if ms.fract() == 0.0 && ms >= min && ms <= 500.0 { String::new() } else { format!("Buffer must be between {min} and 500 ms.") }
+}
+
+pub fn asio_driver_missing(backend: &str, device: &str) -> bool {
+    backend == "asio" && device.trim().is_empty()
+}
+
+/// `canApply`: an apply error is not an input, so it never turns Apply off.
+pub fn can_apply(locked: bool, load_error: &str, backend: &str, device: &str, buffer: &str) -> bool {
+    !locked && load_error.is_empty() && buffer_error(backend, buffer).is_empty() && !asio_driver_missing(backend, device)
+}
+
+fn backend_id(backend: OutputBackend) -> String {
+    serde_json::to_value(backend).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+}
+
+pub struct Prefs {
+    pub open: bool,
+    map_scope: bool,
+    tab: &'static str,
+    audio: Option<AudioOutputSettingsSnapshot>,
+    backend: Option<OutputBackend>,
+    device: String,
+    buffer: String,
+    apply_error: String,
+    query: String,
+    /// The shortcut waiting for its new keys.
+    pub capturing: Option<String>,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None }
+    }
+}
+
+impl Prefs {
+    pub fn show(&mut self) {
+        *self = Prefs { open: true, ..Prefs::default() };
+    }
+}
+
+/// Reads the output settings for `backend` (the saved one when `None`), as `audio_outputs` does.
+fn load_audio(app: &Application, state: &mut Prefs, backend: Option<OutputBackend>) {
+    let snapshot = audio_output_settings(app, backend);
+    state.backend = Some(snapshot.backend);
+    state.device = snapshot.device.clone().unwrap_or_default();
+    state.buffer = snapshot.buffer_ms.map(|ms| ms.to_string()).unwrap_or_default();
+    state.apply_error.clear();
+    state.audio = Some(snapshot);
+}
+
+fn open_folder(app: &mut Application, folder: Folder) {
+    let resolved = folder.resolve(app.document().map(|d| d.path.as_path()), app.preferences().hitsound_library.as_deref(), &dawsu_application::data_folder(), app.last_hitsound_only_export());
+    if let Err(error) = resolved.and_then(|path| folder.open(&path)) {
+        app.set_error(Some(error));
+    }
+}
+
+fn pick_songs(app: &mut Application) {
+    if app.first_launch() {
+        app.set_error(Some("Choose a keyboard preset first.".into()));
+    } else if let Some(folder) = rfd::FileDialog::new().set_title("osu! Songs folder").pick_folder() {
+        app.update_preferences(|p| p.songs_folder = folder);
+        app.save_preferences();
+    }
+}
+
+fn pick_library(app: &mut Application) {
+    if let Some(folder) = rfd::FileDialog::new().set_title("Hitsound library").pick_folder() {
+        app.update_preferences(|p| p.hitsound_library = Some(folder));
+        app.save_preferences();
+    }
+}
+
+fn path_row(ui: &mut egui::Ui, shown: &str, button: &str) -> bool {
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        let mut text = shown.to_string();
+        ui.add(egui::TextEdit::singleline(&mut text).interactive(false).desired_width(360.0));
+        clicked = ui.button(button).clicked();
+    });
+    clicked
+}
+
+fn caption(ui: &mut egui::Ui, text: &str) {
+    ui.label(RichText::new(text).small().color(crate::theme::DARK.secondary));
+}
+
+/// Draws Preferences while it is open. A shortcut being captured takes the next key press.
+pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs) {
+    if !state.open {
+        return;
+    }
+    if let Some(id) = state.capturing.clone() {
+        capture(ctx, app, state, &id);
+    }
+    let mut open = true;
+    egui::Window::new("Preferences").id(egui::Id::unique("preferences")).open(&mut open).collapsible(false).default_size([760.0, 560.0]).min_width(760.0).max_height(ctx.content_rect().height() - 60.0).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
+        ui.horizontal(|ui| {
+            if ui.add(egui::Button::selectable(!state.map_scope, "App")).clicked() {
+                state.map_scope = false;
+            }
+            if ui.add_enabled(app.document().is_some(), egui::Button::selectable(state.map_scope, "This map")).clicked() {
+                state.map_scope = true;
+            }
+        });
+        ui.separator();
+        if state.map_scope && app.document().is_some() {
+            this_map(ui, app);
+        } else {
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(150.0);
+                    for (id, label) in TABS {
+                        if ui.add(egui::Button::selectable(state.tab == id, label).min_size(egui::vec2(140.0, 0.0))).clicked() {
+                            state.tab = id;
+                            state.capturing = None;
+                        }
+                    }
+                });
+                ui.vertical(|ui| {
+                    egui::ScrollArea::vertical().max_height(440.0).show(ui, |ui| match state.tab {
+                        "folders" => folders(ui, app),
+                        "audio" => audio(ui, app, state),
+                        "shortcuts" => shortcuts(ui, app, state),
+                        _ => general(ui, app),
+                    });
+                });
+            });
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            let reset = match (state.map_scope, state.tab) {
+                (false, "general") => Some("Reset scale to 100%"),
+                (false, "shortcuts") => Some("Reset all shortcuts"),
+                _ => None,
+            };
+            if let Some(label) = reset
+                && ui.button(label).clicked()
+            {
+                if state.tab == "general" {
+                    ui.ctx().set_zoom_factor(1.0);
+                } else {
+                    app.reset_shortcuts();
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(RichText::new("Close").strong()).clicked() {
+                    state.open = false;
+                }
+            });
+        });
+    });
+    if !open || (state.capturing.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
+        state.open = false;
+        state.capturing = None;
+    }
+}
+
+fn this_map(ui: &mut egui::Ui, app: &mut Application) {
+    ui.label(RichText::new("This map").strong());
+    caption(ui, &app.document().map(|d| d.path.display().to_string()).unwrap_or_default());
+    ui.horizontal(|ui| {
+        ui.label("Song offset (ms)");
+        let mut offset = app.song_offset();
+        if ui.add(egui::DragValue::new(&mut offset).range(-60000.0..=60000.0).speed(1.0)).changed() {
+            app.set_song_offset(offset);
+        }
+    });
+    let mut hs = app.document().is_some_and(|d| d.hs_mode);
+    if ui.checkbox(&mut hs, "Hitsounding mode (show drawn hits as live circles)").changed() {
+        app.set_hs_mode(hs);
+    }
+    ui.separator();
+    ui.label(RichText::new("Mapset folders").strong());
+    ui.horizontal(|ui| {
+        if ui.button("Open map folder").clicked() {
+            open_folder(app, Folder::Map);
+        }
+        if ui.button("Open project folder").clicked() {
+            open_folder(app, Folder::Project);
+        }
+    });
+}
+
+fn general(ui: &mut egui::Ui, app: &mut Application) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Interface scale").strong());
+        caption(ui, "Ctrl + = / Ctrl + -, Ctrl + 0 resets");
+    });
+    let now = (ui.ctx().zoom_factor() * 100.0).round() as u32;
+    ui.horizontal_wrapped(|ui| {
+        for pct in SCALES {
+            if ui.add(egui::Button::selectable(now == pct, format!("{pct}%"))).clicked() {
+                ui.ctx().set_zoom_factor(pct as f32 / 100.0);
+            }
+        }
+    });
+    ui.separator();
+    ui.label(RichText::new("Controls").strong());
+    let osu = app.preferences().key_preset == "osu!";
+    ui.horizontal(|ui| {
+        if ui.add(egui::Button::selectable(osu, "osu! editor controls")).clicked() {
+            app.choose_key_preset("osu!");
+        }
+        if ui.add(egui::Button::selectable(!osu, "DAW-like keys")).clicked() {
+            app.choose_key_preset("DAW");
+        }
+    });
+    caption(ui, if osu { "Wheel scrolls time, Alt+wheel zooms, osu! editor shortcuts active." } else { "Wheel scrolls the lanes, Ctrl+wheel zooms in time, 1-4 pick tools." });
+    ui.separator();
+    ui.label(RichText::new("osu! Songs folder").strong());
+    caption(ui, "Used to browse mapsets and resolve default hitsounds.");
+    let songs = app.preferences().songs_folder.display().to_string();
+    if path_row(ui, if songs.is_empty() { "Not configured" } else { &songs }, "Change…") {
+        pick_songs(app);
+    }
+    ui.label(RichText::new("Sample library folder").strong());
+    let library = app.preferences().hitsound_library.as_ref().map(|p| p.display().to_string());
+    if path_row(ui, library.as_deref().unwrap_or("No library folder selected"), "Add folder…") {
+        pick_library(app);
+    }
+    ui.separator();
+    ui.label(RichText::new("Save & Export").strong());
+    let mut clean = app.preferences().clean_redundant_greenlines;
+    if ui.checkbox(&mut clean, "Clean redundant greenlines on Save & Export").changed() {
+        app.update_preferences(|p| p.clean_redundant_greenlines = clean);
+        app.save_preferences();
+    }
+    caption(ui, "Removes extra green timing lines that don't change sample set, volume, slider velocity, or kiai. Off by default so untouched .osu lines stay identical.");
+    let mut reload = app.preferences().reload_osu_after_save;
+    if ui.checkbox(&mut reload, "Reload osu! editor after Save").changed() {
+        app.set_reload_osu_after_save(reload);
+    }
+    caption(ui, "On Windows, brings osu!stable forward and sends Ctrl+L when the open difficulty matches. For osu!lazer external edits, reminds you to click Finish.");
+    let secs = app.preferences().autosave_interval_secs;
+    ui.horizontal(|ui| {
+        ui.label("Recovery copy interval");
+        let shown = AUTOSAVE.iter().find(|a| a.0 == secs).map_or_else(|| format!("{secs}s"), |a| a.1.to_string());
+        egui::ComboBox::from_id_salt("pref-autosave").selected_text(shown).show_ui(ui, |ui| {
+            for (value, label) in AUTOSAVE {
+                if ui.selectable_label(secs == value, label).clicked() {
+                    app.set_autosave_interval_secs(value);
+                }
+            }
+        });
+    });
+    caption(ui, "While a difficulty has unsaved edits, dawsu! keeps a recovery copy this often. After a crash, the start screen offers it.");
+}
+
+fn folders(ui: &mut egui::Ui, app: &mut Application) {
+    ui.label(RichText::new("Songs folder").strong());
+    let songs = app.preferences().songs_folder.display().to_string();
+    if path_row(ui, if songs.is_empty() { "Not configured" } else { &songs }, "Choose…") {
+        pick_songs(app);
+    }
+    ui.label(RichText::new("Hitsound library").strong());
+    let library = app.preferences().hitsound_library.as_ref().map(|p| p.display().to_string());
+    ui.horizontal(|ui| {
+        if path_row(ui, library.as_deref().unwrap_or("Not configured"), "Choose…") {
+            pick_library(app);
+        }
+        if library.is_some() && ui.button("Open").clicked() {
+            open_folder(app, Folder::Library);
+        }
+    });
+    if app.document().is_some() {
+        ui.separator();
+        ui.label(RichText::new("Current mapset").strong());
+        ui.horizontal(|ui| {
+            if ui.button("Open map folder").clicked() {
+                open_folder(app, Folder::Map);
+            }
+            if ui.button("Open project folder").clicked() {
+                open_folder(app, Folder::Project);
+            }
+        });
+    }
+}
+
+fn audio(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
+    let p = &crate::theme::DARK;
+    if state.audio.is_none() {
+        load_audio(app, state, None);
+    }
+    let Some(config) = state.audio.clone() else { return };
+    let backend = state.backend.unwrap_or(config.backend);
+    let id = backend_id(backend);
+    let locked = app.is_playing() || app.is_busy();
+    let load_error = config.error.clone().unwrap_or_default();
+    ui.label(RichText::new("Output device").strong());
+    if !config.current.is_empty() {
+        caption(ui, &format!("Active: {}{}", config.current, config.effective_buffer_ms.map(|ms| format!(" ({ms} ms)")).unwrap_or_default()));
+    }
+    let mut reload = None;
+    ui.add_enabled_ui(!locked, |ui| {
+        egui::Grid::new("pref-audio").num_columns(2).show(ui, |ui| {
+            ui.label("Backend");
+            let shown = config.available.iter().find(|b| b.id == backend).map_or("", |b| b.label);
+            egui::ComboBox::from_id_salt("pref-backend").selected_text(shown).show_ui(ui, |ui| {
+                for option in &config.available {
+                    if ui.selectable_label(option.id == backend, option.label).clicked() && option.id != backend {
+                        reload = Some(option.id);
+                    }
+                }
+            });
+            ui.end_row();
+            ui.label("Device");
+            let none = if id == "asio" { "Choose an ASIO driver" } else { "Device default" };
+            let shown = config.devices.iter().find(|d| d.id == state.device).map_or(none, |d| d.name.as_str()).to_string();
+            ui.add_enabled_ui(load_error.is_empty(), |ui| {
+                egui::ComboBox::from_id_salt("pref-device").selected_text(shown).width(300.0).show_ui(ui, |ui| {
+                    if ui.selectable_label(state.device.is_empty(), none).clicked() {
+                        state.device.clear();
+                        state.apply_error.clear();
+                    }
+                    for device in &config.devices {
+                        if ui.selectable_label(device.id == state.device, &device.name).clicked() {
+                            state.device = device.id.clone();
+                            state.apply_error.clear();
+                        }
+                    }
+                });
+            });
+            ui.end_row();
+            ui.label("Buffer (ms)");
+            if ui.add(egui::TextEdit::singleline(&mut state.buffer).hint_text("Device default").desired_width(120.0)).changed() {
+                state.apply_error.clear();
+            }
+            ui.end_row();
+        });
+    });
+    if let Some(next) = reload {
+        load_audio(app, state, Some(next));
+    }
+    if id == "mme" {
+        caption(ui, "MME enforces a 60 ms (3 × 20 ms) minimum hardware queue.");
+    }
+    for message in [load_error.clone(), buffer_error(&id, &state.buffer), state.apply_error.clone()].into_iter().filter(|m| !m.is_empty()) {
+        ui.label(RichText::new(message).color(p.error));
+    }
+    if asio_driver_missing(&id, &state.device) && load_error.is_empty() {
+        caption(ui, "Choose an ASIO driver first.");
+    }
+    ui.horizontal(|ui| {
+        if ui.add_enabled(can_apply(locked, &load_error, &id, &state.device, &state.buffer), egui::Button::new("Apply output")).clicked() {
+            let ms = if state.buffer.is_empty() { None } else { Some(js_number(&state.buffer) as u32) };
+            let device = Some(state.device.clone()).filter(|d| !d.is_empty());
+            match app.set_output_settings(backend, device, ms) {
+                Ok(()) => {
+                    load_audio(app, state, Some(backend));
+                    let current = state.audio.as_ref().map(|a| a.current.clone()).unwrap_or_default();
+                    app.set_status(format!("Audio output updated: {}", if current.is_empty() { "Active device applied." } else { &current }));
+                }
+                Err(error) => state.apply_error = error,
+            }
+        }
+        if app.is_playing() {
+            caption(ui, "Stop playback to switch output device.");
+        }
+    });
+    ui.separator();
+    ui.label(RichText::new("Playback").strong());
+    ui.horizontal(|ui| {
+        ui.label("Song offset (ms)");
+        let mut offset = app.song_offset();
+        if ui.add(egui::DragValue::new(&mut offset).range(-60000.0..=60000.0).speed(1.0)).changed() {
+            app.set_song_offset(offset);
+        }
+    });
+    let mut back = app.preferences().return_on_stop;
+    if ui.checkbox(&mut back, "Return playhead to start position on Stop").changed() {
+        app.update_preferences(|p| p.return_on_stop = back);
+        app.save_preferences();
+    }
+    let mut pitch = app.preferences().keep_pitch;
+    if ui.checkbox(&mut pitch, "Keep song pitch when playback speed is slowed or sped up").changed() {
+        app.set_keep_pitch(pitch);
+    }
+}
+
+fn shortcuts(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
+    let osu = app.preferences().key_preset == "osu!";
+    ui.horizontal(|ui| {
+        if ui.add(egui::Button::selectable(osu, "osu!")).clicked() {
+            app.choose_key_preset("osu!");
+        }
+        if ui.add(egui::Button::selectable(!osu, "DAW-like")).clicked() {
+            app.choose_key_preset("DAW");
+        }
+        ui.add(egui::TextEdit::singleline(&mut state.query).hint_text("Search commands or keys").desired_width(220.0));
+        if ui.button("Reset all").clicked() {
+            app.reset_shortcuts();
+        }
+    });
+    let query = state.query.trim().to_lowercase();
+    let entries: Vec<(String, String, String)> = app
+        .shortcuts()
+        .into_iter()
+        .map(|(id, label, keys)| (id.to_string(), if label.is_empty() { id.to_string() } else { label.to_string() }, if keys.is_empty() { "Unbound".to_string() } else { keys.join(", ") }))
+        .filter(|(_, label, keys)| query.is_empty() || label.to_lowercase().contains(&query) || keys.to_lowercase().contains(&query))
+        .collect();
+    let mut clear = None;
+    egui::Grid::new("pref-shortcuts").num_columns(3).striped(true).show(ui, |ui| {
+        for (id, label, keys) in &entries {
+            ui.label(label);
+            let capturing = state.capturing.as_deref() == Some(id.as_str());
+            if ui.add(egui::Button::selectable(capturing, if capturing { "Press keys… · Esc cancels".to_string() } else { keys.clone() })).clicked() {
+                state.capturing = if capturing { None } else { Some(id.clone()) };
+            }
+            if ui.small_button("Clear").on_hover_text("Clear shortcut").clicked() {
+                clear = Some(id.clone());
+            }
+            ui.end_row();
+        }
+    });
+    if let Some(id) = clear
+        && let Err(error) = app.change_shortcut(&id, None)
+    {
+        app.set_error(Some(error));
+    }
+}
+
+const MODIFIER_KEYS: [egui::Key; 8] = [
+    egui::Key::ShiftLeft,
+    egui::Key::ShiftRight,
+    egui::Key::ControlLeft,
+    egui::Key::ControlRight,
+    egui::Key::AltLeft,
+    egui::Key::AltRight,
+    egui::Key::SuperLeft,
+    egui::Key::SuperRight,
+];
+
+/// The next key press becomes the shortcut's keys; Escape alone cancels.
+fn capture(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, id: &str) {
+    let pressed = ctx.input_mut(|i| {
+        let found = i.events.iter().find_map(|e| match e {
+            // A modifier alone waits for the key it modifies, as the Tauri capture does.
+            egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } if !MODIFIER_KEYS.contains(key) => Some((*key, *modifiers)),
+            _ => None,
+        });
+        if found.is_some() {
+            i.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_)));
+        }
+        found
+    });
+    let Some((key, modifiers)) = pressed else { return };
+    state.capturing = None;
+    if key == egui::Key::Escape && !modifiers.ctrl && !modifiers.shift && !modifiers.alt {
+        return;
+    }
+    let result = crate::input::chord(key, modifiers).ok_or_else(|| "This key is unavailable for shortcuts.".to_string()).and_then(|chord| app.change_shortcut(id, Some(chord.combination())));
+    if let Err(error) = result {
+        app.set_error(Some(error));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_audio_checks_equal_the_recorded_js() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!("cases/audio-prefs.json")).unwrap();
+        for x in cases.as_array().unwrap() {
+            let s = |i: usize| x[i].as_str().unwrap();
+            assert_eq!(buffer_error(s(0), s(1)), s(5), "{x}");
+            assert_eq!(asio_driver_missing(s(0), s(2)), x[6].as_bool().unwrap(), "{x}");
+            assert_eq!(can_apply(x[3].as_bool().unwrap(), s(4), s(0), s(2), s(1)), x[7].as_bool().unwrap(), "{x}");
+        }
+    }
+}
