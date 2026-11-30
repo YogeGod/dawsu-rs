@@ -290,6 +290,20 @@ impl eframe::App for Native {
                 egui::Event::Key { key, pressed: true, modifiers, .. } => input::chord(*key, *modifiers),
                 _ => None,
             }).collect());
+            // Tap record: while armed, A to L tap (and record) the visible lanes 1 to 9 instead of their
+            // commands (Tauri `tapLaneSlotForKey`, `resolveVisibleTapRow`).
+            let armed = self.app.tap_recording_armed();
+            let taps: Vec<usize> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
+                egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } if !over_graph => input::tap_slot(*key, *modifiers, armed),
+                _ => None,
+            }).collect());
+            let visible: Vec<usize> = self.lanes.header.iter().filter_map(|h| match h { lanes::HeaderRow::Lane(i) => Some(self.lanes.rows[*i].scene_row), _ => None }).collect();
+            for slot in taps {
+                if let Some(&row) = visible.get(slot) {
+                    self.app.tap_lane(row);
+                }
+            }
+            let presses: Vec<_> = presses.into_iter().filter(|chord| !(armed && input::tap_slot_chord(chord))).collect();
             // N and Shift+N step through the Coverage review's issues (Tauri handles them before the keymap).
             let coverage_step = ctx.input(|i| i.events.iter().find_map(|e| match e {
                 egui::Event::Key { key: egui::Key::N, pressed: true, modifiers, .. } if !over_graph && !(modifiers.ctrl || modifiers.alt || modifiers.command) => Some(!modifiers.shift),

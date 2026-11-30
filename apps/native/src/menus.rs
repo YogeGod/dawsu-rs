@@ -41,6 +41,8 @@ pub(crate) fn toggle(app: &Application, id: &str) -> Option<bool> {
         "hsMode" => app.document().is_some_and(|d| d.hs_mode),
         "browser" => p.show_browser,
         "inspector" => p.show_inspector,
+        // Playback › Tap record: A–L tap and record lanes 1–9 while armed.
+        "tapRecord" => app.tap_recording_armed(),
         _ => return None,
     })
 }
@@ -67,6 +69,13 @@ pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
             app.save_preferences();
         }
         "hsMode" => app.set_hs_mode(on),
+        "tapRecord" => {
+            if on != app.tap_recording_armed()
+                && let Err(error) = app.toggle_tap_recording()
+            {
+                app.set_error(Some(error));
+            }
+        }
         "browser" => {
             app.update_preferences(|p| {
                 p.show_browser = on;
@@ -209,7 +218,7 @@ mod tests {
         let scratch = Scratch::new("native-menu-toggles");
         let mut app = Application::with_data_root(scratch.path("data"));
         let ids = MENUS.iter().flat_map(|(_, rows)| rows.iter()).filter_map(|row| match row {
-            Row::Item { id, command: None, .. } if toggle(&app, id).is_some() && *id != "hsMode" => Some(*id),
+            Row::Item { id, command: None, .. } if toggle(&app, id).is_some() && *id != "hsMode" && *id != "tapRecord" => Some(*id),
             _ => None,
         });
         let ids: Vec<&str> = ids.collect();

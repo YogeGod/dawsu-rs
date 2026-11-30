@@ -40,6 +40,22 @@ pub fn mods(m: egui::Modifiers) -> Mods {
 }
 
 /// The chord an egui key press makes, for `Application::key`.
+/// `tapLaneSlotForKey`'s home row: while Tap record is armed, A to L tap lanes 1 to 9 (no
+/// modifiers). Tauri's Numpad 1–9 taps are not here: egui reads Numpad 1 and the 1 above the
+/// letters as the same key, and 1 to 4 pick the tools.
+pub fn tap_slot(key: egui::Key, modifiers: egui::Modifiers, armed: bool) -> Option<usize> {
+    use egui::Key as K;
+    if !armed || modifiers.ctrl || modifiers.shift || modifiers.alt || modifiers.command {
+        return None;
+    }
+    [K::A, K::S, K::D, K::F, K::G, K::H, K::J, K::K, K::L].iter().position(|k| *k == key)
+}
+
+/// Whether a chord is one of the home-row taps, which Tap record takes instead of the keymap.
+pub fn tap_slot_chord(chord: &KeyChord) -> bool {
+    chord.mods == Mods::NONE && [Key::A, Key::S, Key::D, Key::F, Key::G, Key::H, Key::J, Key::K, Key::L].contains(&chord.key)
+}
+
 pub fn chord(pressed: egui::Key, modifiers: egui::Modifiers) -> Option<KeyChord> {
     key(pressed).map(|k| KeyChord::new(k, mods(modifiers)))
 }
@@ -47,6 +63,16 @@ pub fn chord(pressed: egui::Key, modifiers: egui::Modifiers) -> Option<KeyChord>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tauri's tap-record test: the home row only while armed, no modifiers.
+    #[test]
+    fn the_home_row_taps_lanes_only_while_armed() {
+        assert_eq!(tap_slot(egui::Key::A, egui::Modifiers::NONE, true), Some(0));
+        assert_eq!(tap_slot(egui::Key::L, egui::Modifiers::NONE, true), Some(8));
+        assert_eq!(tap_slot(egui::Key::A, egui::Modifiers::NONE, false), None);
+        assert_eq!(tap_slot(egui::Key::A, egui::Modifiers::SHIFT, true), None);
+        assert_eq!(tap_slot(egui::Key::Q, egui::Modifiers::NONE, true), None);
+    }
 
     #[test]
     fn keys_and_modifiers_map_to_the_editors() {
