@@ -15,6 +15,7 @@ mod inspector;
 mod lanes;
 mod menus;
 mod mixer;
+mod node_graph;
 mod menus_data;
 mod palette;
 mod prompts;
