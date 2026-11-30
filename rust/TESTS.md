@@ -40,7 +40,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | inspector-bookmarks | Ported: `historyRows` (Native test from Tauri's case) and the History section; bookmark rows are links with their labels, without v3's dot | `inspector.rs` |
 | inspector-dock | Ported: `normalizeOrder`, `reorderIds`, `computeDropIndex`, `shouldDetach`, `clampFloatingPosition` (cases recorded), the saved order and floating sections; a grip drags, where Tauri drags the header | `dock.rs`, `inspector.rs` |
 | inspector-sections | Ported (tints); Native test | `colour.rs`, `inspector.rs` |
-| inspector-v2 | Missing: mixed-volume readout, sample-set and addition pills' mixed state | `inspector.rs` |
+| inspector-v2 | Ported: the mixed volume's slider at the middle, `sampleSetPills` (mixed, custom-file-only greyed), addition pills' mixed state (Native test from Tauri's cases); the slider has no colour gradient (`volumeSliderPercent`); `consolidateDiagnostics` is problem-map's | `inspector.rs` |
 | keysound-bounce | Ported | `bounce.rs` |
 | keysound-track-list | Ported | `keysounds.rs` |
 | lane-handlers | Native test | `timeline.rs` (M, S, name clicks) |

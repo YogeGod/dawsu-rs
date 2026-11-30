@@ -151,7 +151,8 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
                     app.audition_selection();
                 }
             });
-            let mut volume = hi;
+            // A mixed range puts the slider at its middle (Tauri `parseVolumeDisplay`).
+            let mut volume = volume_slider_value(lo, hi);
             let slider = ui.add(egui::Slider::new(&mut volume, 5..=100).suffix("%"));
             if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
                 app.selection_volume(volume, false);
@@ -160,9 +161,9 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
 
         // Sample set and additions, lit when every selected hit has them.
         ui.horizontal(|ui| {
-            for (label, set) in [("Soft", SampleSet::Soft), ("Normal", SampleSet::Normal), ("Drum", SampleSet::Drum)] {
-                let on = selection.sample_set.is_some_and(|s| s.eq_ignore_ascii_case(label));
-                if ui.selectable_label(on, label).on_hover_text(format!("Set sample set to {label}")).clicked() {
+            for (pill, set) in sample_set_pills(selection.sample_set, selection.has_custom_file).into_iter().zip([SampleSet::Soft, SampleSet::Normal, SampleSet::Drum]) {
+                let text = if pill.mixed { format!("{}*", pill.label) } else { pill.label.to_string() };
+                if ui.add_enabled(!pill.disabled, egui::Button::selectable(pill.active, text)).on_hover_text(&pill.title).on_disabled_hover_text(&pill.title).clicked() {
                     app.set_selection_sample_set(set);
                 }
             }
@@ -324,6 +325,38 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
     }
 }
 
+/// `parseVolumeDisplay`'s value: one volume as it is (5 to 100), a range at its middle.
+pub fn volume_slider_value(lo: i32, hi: i32) -> i32 {
+    if lo == hi { lo.clamp(5, 100) } else { (f64::from(lo + hi) / 2.0 + 0.5).floor() as i32 }
+}
+
+/// One sample-set pill (`sampleSetPills`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SetPill {
+    pub label: &'static str,
+    pub active: bool,
+    /// The selection mixes sample sets.
+    pub mixed: bool,
+    /// Custom sample files only: they keep their own filenames, so no set applies.
+    pub disabled: bool,
+    pub title: String,
+}
+
+/// `sampleSetPills`: Soft, Normal and Drum for the selection's set (`"mixed"` when it mixes them).
+pub fn sample_set_pills(set: Option<&str>, has_custom_file: bool) -> Vec<SetPill> {
+    let custom_only = has_custom_file && set.is_none();
+    [("soft", "Soft"), ("normal", "Normal"), ("drum", "Drum")]
+        .into_iter()
+        .map(|(id, label)| SetPill {
+            label,
+            active: set == Some(id),
+            mixed: set == Some("mixed"),
+            disabled: custom_only,
+            title: if custom_only { "Custom sample files keep their own filenames".into() } else { format!("Set sample set to {label}") },
+        })
+        .collect()
+}
+
 /// One History row (`historyRows`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct HistoryRow {
@@ -342,6 +375,18 @@ pub fn history_rows(steps: &[String], position: usize) -> Vec<HistoryRow> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tauri's inspector-v2 cases: a mixed volume sits at its middle; custom-file-only selections
+    /// cannot take a sample set; a mixed set marks every pill.
+    #[test]
+    fn mixed_volumes_and_sets_read_as_tauri_s() {
+        assert_eq!((volume_slider_value(80, 80), volume_slider_value(60, 80), volume_slider_value(61, 80)), (80, 70, 71));
+        let standard = sample_set_pills(Some("soft"), false);
+        assert!(standard[0].active && standard.iter().all(|p| !p.disabled && !p.mixed));
+        let custom = sample_set_pills(None, true);
+        assert!(custom.iter().all(|p| p.disabled) && custom[0].title.contains("Custom sample files"));
+        assert!(sample_set_pills(Some("mixed"), false).iter().all(|p| p.mixed && !p.active));
+    }
 
     /// Tauri's inspector-bookmarks test: newest first, the current step marked, later ones undone.
     #[test]
