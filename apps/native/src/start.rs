@@ -150,11 +150,20 @@ pub struct Start {
     pending: Option<(mpsc::Receiver<SongsSearchResult>, String)>,
     asked: Option<String>,
     result: Option<SongsSearchResult>,
+    /// What the screen read from disk, and when: read again every 2 s, not every frame.
+    disk: Option<Disk>,
+}
+
+struct Disk {
+    at: f64,
+    recovery: Result<Vec<dawsu_application::RecoveryOffer>, String>,
+    /// Each recent map, whether it is a hitsound difficulty, and whether it is missing.
+    recent: Vec<(PathBuf, bool, bool)>,
 }
 
 impl Default for Start {
     fn default() -> Self {
-        Start { home: false, dismissed: false, practice_tried: false, query: String::new(), hide_offline: false, sort: SortMode::Artist, mode: None, cache: None, pending: None, asked: None, result: None }
+        Start { home: false, dismissed: false, practice_tried: false, query: String::new(), hide_offline: false, sort: SortMode::Artist, mode: None, cache: None, pending: None, asked: None, result: None, disk: None }
     }
 }
 
@@ -170,14 +179,26 @@ fn tile(ui: &mut egui::Ui, title: &str, detail: &str, enabled: bool) -> bool {
     ui.add_enabled(enabled, button).clicked()
 }
 
-fn songs_search_key(start: &Start, query: &str) -> String {
-    format!("{query}|{}|{:?}|{:?}", start.hide_offline, start.sort, start.mode)
+fn songs_search_key(start: &Start, folder: &Path, query: &str) -> String {
+    format!("{}|{query}|{}|{:?}|{:?}", folder.display(), start.hide_offline, start.sort, start.mode)
 }
 
 /// Draws the start screen into `ui`. Returns what the app should open beside it.
 pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Option<Ask> {
     let p = &crate::theme::DARK;
     let busy = app.is_busy();
+    let now = ui.input(|i| i.time);
+    let recent_now = app.preferences().recent.clone();
+    if start.disk.as_ref().is_none_or(|d| now - d.at > 2.0 || d.recent.len() != recent_now.len() || d.recent.iter().zip(&recent_now).any(|(a, b)| a.0 != *b)) {
+        let recent = recent_now.into_iter().map(|path| {
+            let hs = dawsu_application::view::recent_osu_meta(&path).1;
+            let missing = !path.is_file();
+            (path, hs, missing)
+        }).collect();
+        let recovery = if app.document().is_none() { app.recovery_offers() } else { Ok(Vec::new()) };
+        start.disk = Some(Disk { at: now, recovery, recent });
+    }
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
     let mut ask = None;
     let mut action: Option<&'static str> = None;
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -256,8 +277,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                 });
             }
             // Recovery copies left by a crash.
-            if app.document().is_none() {
-                match app.recovery_offers() {
+            let mut reread = false;
+            if app.document().is_none()
+                && let Some(disk) = &start.disk
+            {
+                match &disk.recovery {
                     Ok(offers) if !offers.is_empty() => {
                         ui.add_space(12.0);
                         ui.label(RichText::new("Recovery copies").strong());
@@ -265,15 +289,17 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                             ui.horizontal(|ui| {
                                 ui.label(format!("{} [{}]", offer.mapset, offer.difficulty));
                                 ui.label(RichText::new(created_text(offer.created_ms)).small().color(p.secondary));
-                                if ui.add_enabled(!busy, egui::Button::new("Restore")).clicked()
-                                    && let Err(error) = app.restore_recovery(&offer.id)
-                                {
-                                    app.set_error(Some(error));
+                                if ui.add_enabled(!busy, egui::Button::new("Restore")).clicked() {
+                                    reread = true;
+                                    if let Err(error) = app.restore_recovery(&offer.id) {
+                                        app.set_error(Some(error));
+                                    }
                                 }
-                                if ui.add_enabled(!busy, egui::Button::new("Discard")).on_hover_text("Moves this copy to the recovery archive folder").clicked()
-                                    && let Err(error) = app.discard_recovery(&offer.id)
-                                {
-                                    app.set_error(Some(error));
+                                if ui.add_enabled(!busy, egui::Button::new("Discard")).on_hover_text("Moves this copy to the recovery archive folder").clicked() {
+                                    reread = true;
+                                    if let Err(error) = app.discard_recovery(&offer.id) {
+                                        app.set_error(Some(error));
+                                    }
                                 }
                             });
                         }
@@ -285,10 +311,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                     _ => {}
                 }
             }
+            if reread {
+                start.disk = None;
+            }
             if !songs_folder.trim().is_empty() {
                 songs(ui, app, start, Path::new(&songs_folder));
             }
-            recent(ui, app, busy);
+            let items = start.disk.as_ref().map(|d| d.recent.clone()).unwrap_or_default();
+            recent(ui, app, &items, busy);
             });
         });
     });
@@ -360,7 +390,7 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
     let p = &crate::theme::DARK;
     ui.add_space(16.0);
     let query = start.query.trim().to_string();
-    let key = songs_search_key(start, &query);
+    let key = songs_search_key(start, folder, &query);
     // A finished search, then a new one when the query or a filter changed.
     if let Some((rx, asked)) = &start.pending
         && let Ok(result) = rx.try_recv()
@@ -448,20 +478,18 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
     }
 }
 
-fn recent(ui: &mut egui::Ui, app: &mut Application, busy: bool) {
+fn recent(ui: &mut egui::Ui, app: &mut Application, items: &[(PathBuf, bool, bool)], busy: bool) {
     let p = &crate::theme::DARK;
-    let items = app.preferences().recent.clone();
     if items.is_empty() {
         return;
     }
     ui.add_space(16.0);
     ui.label(RichText::new("Recent").strong());
     ui.horizontal_wrapped(|ui| {
-        for path in items {
+        for (path, hs, missing) in items {
             let (name, difficulty) = recent_map_name(&path.to_string_lossy());
-            let hs = dawsu_application::view::recent_osu_meta(&path).1;
-            let label = format!("{name} {difficulty}{}", if hs { "  HS" } else { "" });
-            let missing = !path.is_file();
+            let label = format!("{name} {difficulty}{}", if *hs { "  HS" } else { "" });
+            let missing = *missing;
             if ui.add_enabled(!busy && !missing, egui::Button::new(label)).on_hover_text(path.display().to_string()).clicked() {
                 app.request_open(path.clone());
             }
@@ -469,7 +497,7 @@ fn recent(ui: &mut egui::Ui, app: &mut Application, busy: bool) {
                 && ui.add_enabled(!busy, egui::Button::new(RichText::new("Locate…").small().color(p.secondary))).on_hover_text("This map moved: find its new folder").clicked()
                 && let Some(folder) = rfd::FileDialog::new().set_title("Find the moved mapset folder").pick_folder()
             {
-                match app.relink_moved_mapset(&path, Some(&folder)) {
+                match app.relink_moved_mapset(path, Some(&folder)) {
                     Ok(relinked) => app.request_open(PathBuf::from(relinked.new_path)),
                     Err(error) => app.set_error(Some(error)),
                 }

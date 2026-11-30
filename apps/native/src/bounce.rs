@@ -135,6 +135,12 @@ impl Default for KitBounce {
 }
 
 impl KitBounce {
+    /// Opens the dialog and renders its preview, as Tauri's `openBounce` does.
+    pub fn show(&mut self) {
+        self.open = true;
+        self.job = Some((Job::Render, false));
+    }
+
     fn mode(&self) -> VelocityExportMode {
         if self.exact { VelocityExportMode::ExactPerVolume } else { VelocityExportMode::Tiered { max_interval: 20 } }
     }

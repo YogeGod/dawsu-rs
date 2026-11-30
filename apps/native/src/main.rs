@@ -6,6 +6,7 @@
 
 mod bounce;
 mod browser;
+mod closing;
 mod colour;
 mod drum_detect;
 mod drums;
@@ -47,7 +48,10 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default() }))
+        // egui quits on Ctrl+Q by default, with no question about unsaved edits; the Tauri app
+        // has no quit key.
+        cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default() }))
     }))
 }
 
@@ -96,6 +100,8 @@ struct Native {
     start: start::Start,
     /// The Quick start tour.
     quick: quick_start::QuickStart,
+    /// The window's close, held for unsaved changes.
+    closing: closing::Closing,
 }
 
 /// Keysounds mode's keys (Tauri `KeysoundsModal` `onKeydown`): Ctrl+Z and Ctrl+Y undo and redo the
@@ -178,6 +184,7 @@ impl eframe::App for Native {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.app.poll();
+        let closing = closing::guard(&ctx, &mut self.app, &mut self.closing);
         let path = self.app.document().map(|d| d.path.clone());
         // Edits, undo and mutes change the view state: the lanes are read again when it does.
         // The scene (lanes, selection, snap, coverage) is built once per view state and shared.
@@ -225,12 +232,12 @@ impl eframe::App for Native {
                 self.roll.refresh(&mut self.app);
             }
         }
-        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !stems::modal(&self.stem_window) && !self.graph.modal() && !bounce::modal(&self.kit_bounce, &self.key_bounce) && !self.prefs.open && !self.prompt_open && !ctx.egui_wants_keyboard_input();
+        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !stems::modal(&self.stem_window) && !self.graph.modal() && !bounce::modal(&self.kit_bounce, &self.key_bounce) && !self.prefs.open && !self.start.home && !closing && !self.prompt_open && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
         // Keys over the node graph belong to it (Space still plays).
         let over_graph = ctx.input(|i| i.pointer.hover_pos()).zip(self.graph.rect).is_some_and(|(p, r)| r.contains(p));
         let over_mixer = self.mixer.open && ctx.input(|i| i.pointer.hover_pos()).zip(self.mixer_rect).is_some_and(|(p, r)| r.contains(p));
-        if keys_free && self.keys_mode {
+        if keys_free && self.keys_mode && !over_graph {
             keysound_keys(&ctx, &mut self.app, &mut self.roll);
         } else if keys_free {
             let presses: Vec<_> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
@@ -393,7 +400,7 @@ impl eframe::App for Native {
         stems::window(&ctx, &mut self.app, &mut self.stem_window);
         graph_window::window(&ctx, &mut self.app, &mut self.graph);
         if std::mem::take(&mut self.drum_ui.bounce) {
-            self.kit_bounce.open = true;
+            self.kit_bounce.show();
         }
         if std::mem::take(&mut self.roll.bounce) {
             self.key_bounce.show();
