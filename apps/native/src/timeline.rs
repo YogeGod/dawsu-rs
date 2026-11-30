@@ -359,6 +359,12 @@ pub fn ticks(app: &Application, view: &View, width: f32) -> Vec<(f64, Option<i64
         .collect()
 }
 
+/// The song time at `x` on the overview strip, which is drawn from `left` over `width`; none left of
+/// it (the header cell) or without a song.
+pub fn overview_time(x: f32, left: f32, width: f32, duration_ms: f64) -> Option<f64> {
+    (x >= left && width > 0.0 && duration_ms > 0.0).then(|| f64::from(((x - left) / width).clamp(0.0, 1.0)) * duration_ms)
+}
+
 /// An overview dot's colour: three volume bands, as `overviewVolumeHex` in `ui/src/editor/canvas.js`.
 pub fn overview_colour(volume: i32) -> egui::Color32 {
     match volume {
@@ -469,10 +475,11 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
     }
     if let Some(pos) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged()) {
-        if overview.contains(pos) && song.duration_ms > 0.0 {
-            // Centre the view on the clicked part of the song.
-            let at = f64::from((pos.x - overview.left()) / overview.width()) * song.duration_ms;
-            view.start_ms = at - f64::from(width) * view.ms_per_px / 2.0;
+        if overview.contains(pos) {
+            // Centre the view on the clicked part of the song; the header cell (Diffs) is not the strip.
+            if let Some(at) = overview_time(pos.x, time_left, overview.right() - 8.0 - time_left, song.duration_ms) {
+                view.start_ms = at - f64::from(width) * view.ms_per_px / 2.0;
+            }
         } else if response.clicked() && pos.x >= time_left && pos.y < lanes.top() {
             // The ruler and the song row move the playhead; the lanes belong to the tools.
             actions.push(Action::Seek(view.ms_of(pos.x - time_left).max(0.0)));
@@ -988,6 +995,16 @@ Version:Hard
         assert_eq!(song.objects, [("circle", 1000.0), ("circle", 1500.0)]);
         assert_eq!(song.moments, [(1000.0, 100), (1500.0, 100)]);
         assert!(song.duration_ms >= 1500.0);
+    }
+
+    /// A click on the overview finds the time where that dot is drawn; the header cell finds none.
+    #[test]
+    fn an_overview_click_maps_like_its_dots() {
+        assert_eq!(overview_time(100.0, 180.0, 600.0, 1000.0), None);
+        assert_eq!(overview_time(180.0, 180.0, 600.0, 1000.0), Some(0.0));
+        assert_eq!(overview_time(480.0, 180.0, 600.0, 1000.0), Some(500.0));
+        assert_eq!(overview_time(800.0, 180.0, 600.0, 1000.0), Some(1000.0));
+        assert_eq!(overview_time(480.0, 180.0, 600.0, 0.0), None);
     }
 
     /// The three bands of `overviewVolumeHex` (ui/src/editor/canvas.js), at their edges.

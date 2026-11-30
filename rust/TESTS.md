@@ -45,7 +45,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | keysound-track-list | Ported | `keysounds.rs` |
 | lane-handlers | Native test | `timeline.rs` (M, S, name clicks) |
 | lane-headers | Native tests (`familyMains`); ported: family fold arrow and layer guide, + (add numbered layer), − (remove lane, greyed when protected or busy), the 170–250 px column; Missing: the Add lane row | `timeline.rs`, `lanes.rs` |
-| map-preview | Ported: `fit`, `visible`, `followPointRange`, `opacity`, `approach`, `snake`, `pointAt`, `pathTo`, `ball`, `reverseArrow`, `ticksShown`, `arrowsShown`, the piece and body opacities, `comboColour` (380 recorded frames) and the preview in plain shapes; not `clock` (native reads the position every frame), not the skins (preview-skin), not its own window | `preview.rs` |
+| map-preview | Ported: `fit`, `visible`, `followPointRange`, `opacity`, `approach`, `snake`, `pointAt`, `pathTo`, `ball`, `reverseArrow`, `ticksShown`, `arrowsShown`, the piece and body opacities, `comboColour` (380 recorded frames) and the preview in plain shapes; not `clock` (native reads the position every frame), not the skins (preview-skin); Missing: its own window, Tauri's follow-point fade (native draws its own) | `preview.rs` |
 | mapset-intake | Ported | `start.rs` |
 | micro-hud | Not ported: nothing in Tauri calls `showMicroHud`, so the toolbar never shows there either (only the test sets it) | — |
 | midi | Ported (helpers, `importArgs`, `importToast`'s text; Native test) and File › Import MIDI…'s modal: tracks, tempo, offset, snap, velocity | `keysounds.rs`, `midi_import.rs` |
@@ -55,7 +55,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | playhead-group | Ported: the Playhead group (Follow and Return as the menu toggles, Centre for this window, waiting without a map, while busy, and Centre for Follow) | `transport.rs`, `main.rs` |
 | popovers | Missing: Grid options, Lane options | — |
 | preview-skin | Missing: with the Map preview | — |
-| problem-map | Missing: problem marks on the overview, Next problem | — |
+| problem-map | Missing: problem marks on the overview; the Objects overview bar's issue badge, ◀ ▶ with F8 / Shift+F8, Add normal / Fix orphan and `consolidateDiagnostics` / `stepDiagnostic` (the status bar's Next problem is ported) | — |
 | quick-start | Ported | `quick_start.rs` |
 | review | Missing: the output review's mix sections and sample warnings | `prompts.rs` (plain list) |
 | rhythm-gallery | Missing: the rhythm gallery | — |
@@ -63,7 +63,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | roll-snap | Ported | `keysounds.rs` |
 | shared-base | Missing: the Shared Base window | — |
 | snap-groups | Ported: `nextGroup`, `stepInGroup` and the colours (cases recorded, `snap.rs`); the snap wheel steps through the group | `snap.rs` |
-| snap-slider | Ported: `nearestStop`, `onStop`, `stopAt`, `stepStop` (cases recorded) and the slider itself in place of the 1/x list | `snap.rs` |
+| snap-slider | Ported: `nearestStop`, `onStop`, `stopAt`, `stepStop` (cases recorded) and the slider itself in place of the 1/x list; not checked live: its keys with Tab focus | `snap.rs` |
 | space | Tauri only (Space between OS windows); native is one window | — |
 | spectrum | Missing: the spectrum panel | `mixer.rs` (`meter_position`) |
 | start-screen | Ported | `start.rs` |
@@ -71,7 +71,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | stem-separation | Ported | `stems.rs` |
 | tap-record | Missing: tap recording | — |
 | theme | Missing: colour schemes | `theme.rs` (one scheme) |
-| toasts | Missing: toasts (native shows a status line) | — |
+| toasts | Missing: toasts (native shows a status line, which the selection label covers while hits are selected; Import MIDI's result waits for these) | — |
 | tool-pills | Native test | `tools.rs` |
 | tools-quasimode | Missing: hold-key tool quasimodes | — |
 | transport-bar | Ported | `transport.rs` |

@@ -177,7 +177,8 @@ impl Dock {
             drag.moved = true;
         }
         let sidebar = ui.max_rect();
-        let docked = self.docked();
+        // The sections drawn this frame, which the slots are (Selection draws nothing in Keysounds mode).
+        let docked: Vec<Section> = self.rects.iter().map(|r| r.0).collect();
         let current = docked.iter().position(|s| *s == drag.section).unwrap_or(0);
         let rects: Vec<(f32, f32)> = self.rects.iter().map(|r| (r.1, r.2)).collect();
         let target = drop_index(&rects, pointer.y, current);
@@ -202,7 +203,7 @@ impl Dock {
         if drag.moved && target != current {
             let order = self.order.get_or_insert_with(read_order);
             // The slot is among the docked sections; floating ones keep their place in the order.
-            let anchor = docked[target];
+            let Some(&anchor) = docked.get(target) else { return };
             let to = order.iter().position(|s| *s == anchor).unwrap_or(0);
             *order = reorder_ids(order, &drag.section, to as f64);
             write_order(order);
