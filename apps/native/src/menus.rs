@@ -16,7 +16,10 @@ pub enum Ask {
 }
 
 /// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
-pub const WINDOWS: [&str; 6] = ["drumDetection", "separateDrumsAi", "attachDrumStem", "clearDrumStem", "nodeGraph", "preferences"];
+pub const WINDOWS: [&str; 9] = ["drumDetection", "separateDrumsAi", "attachDrumStem", "clearDrumStem", "nodeGraph", "preferences", "folders", "startScreen", "export"];
+
+/// The rows that work with no difficulty open.
+const WITHOUT_MAP: [&str; 2] = ["preferences", "folders"];
 
 pub fn show(ui: &mut egui::Ui, app: &mut Application) -> Option<Ask> {
     let mut ask = None;
@@ -46,7 +49,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application) -> Option<Ask> {
                         }
                     }
                     Row::Item { id, label, command: None } if WINDOWS.contains(&id) => {
-                        if ui.add_enabled(has_map, egui::Button::new(label)).clicked() {
+                        if ui.add_enabled(has_map || WITHOUT_MAP.contains(&id), egui::Button::new(label)).clicked() {
                             ask = Some(Ask::Window(id));
                             ui.close();
                         }

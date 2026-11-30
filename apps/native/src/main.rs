@@ -23,6 +23,7 @@ mod palette;
 mod prefs;
 mod prompts;
 mod roll;
+mod start;
 mod stems;
 mod tools;
 mod theme;
@@ -45,7 +46,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default() }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default() }))
     }))
 }
 
@@ -90,6 +91,8 @@ struct Native {
     key_bounce: bounce::KeyBounce,
     /// Preferences.
     prefs: prefs::Prefs,
+    /// The start screen.
+    start: start::Start,
 }
 
 /// Keysounds mode's keys (Tauri `KeysoundsModal` `onKeydown`): Ctrl+Z and Ctrl+Y undo and redo the
@@ -251,6 +254,9 @@ impl eframe::App for Native {
                     Some(menus::Ask::Window("separateDrumsAi")) => self.stem_window.show(),
                     Some(menus::Ask::Window("nodeGraph")) => self.graph.show(),
                     Some(menus::Ask::Window("preferences")) => self.prefs.show(),
+                    Some(menus::Ask::Window("folders")) => self.prefs.show_tab("folders"),
+                    Some(menus::Ask::Window("startScreen")) => self.start.home = true,
+                    Some(menus::Ask::Window("export")) => self.export.open = true,
                     Some(menus::Ask::Window("attachDrumStem")) => {
                         if let Some(file) = rfd::FileDialog::new().set_title("Attach drum stem").add_filter("Audio", &["wav", "ogg", "mp3", "flac"]).pick_file() {
                             self.app.load_drum_stem(file);
@@ -327,6 +333,14 @@ impl eframe::App for Native {
             self.mixer_rect = Some(panel.response.rect);
         }
         self.view.mixer = self.mixer.open;
+        // No difficulty open, or File › Start screen: the start screen in the timeline's place.
+        if self.app.document().is_none() || self.start.home {
+            egui::CentralPanel::default().show(ui, |ui| {
+                if let Some(start::Ask::Preferences(tab)) = start::show(ui, &mut self.app, &mut self.start) {
+                    self.prefs.show_tab(tab);
+                }
+            });
+        } else {
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             let playhead = self.app.position_ms();
             // Follow the playhead while playing, and after a jump (go to time, first, last): page when
@@ -367,6 +381,7 @@ impl eframe::App for Native {
                 timeline::Action::DrumSetup(_) => self.drum_ui.setup = true,
             } }
         });
+        }
 
         drums::windows(&ctx, &mut self.app, &mut self.drums, self.drum_view.as_ref(), self.scene.as_ref(), &mut self.drum_ui);
         export::window(&ctx, &mut self.app, &mut self.export);

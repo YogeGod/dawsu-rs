@@ -64,6 +64,12 @@ impl Prefs {
     pub fn show(&mut self) {
         *self = Prefs { open: true, ..Prefs::default() };
     }
+
+    /// Opens on `tab` (the start screen's Folders…, Audio and Shortcuts steps).
+    pub fn show_tab(&mut self, tab: &'static str) {
+        self.show();
+        self.tab = tab;
+    }
 }
 
 /// Reads the output settings for `backend` (the saved one when `None`), as `audio_outputs` does.
