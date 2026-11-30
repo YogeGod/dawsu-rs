@@ -267,6 +267,7 @@ impl eframe::App for Native {
             }
             self.inspector.objects = self.song.points.iter().map(|p| p.1).collect();
         }
+        self.inspector.drums = self.drum_view.as_ref().is_some_and(|v| v.enabled);
         // The waveform arrives after the map opens: refresh the song row when it does.
         if self.song.peaks.len() != self.app.active_waveform().len() {
             self.song = timeline::song(&self.app);

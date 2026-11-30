@@ -23,6 +23,8 @@ pub struct Inspector {
     dock: crate::dock::Dock,
     /// The objects' times and the timeline's start and width (ms), for the problem strip.
     pub objects: Vec<f64>,
+    /// Whether Drums mode is on: the Volume row then also gives the drum VST3's MIDI velocity.
+    pub drums: bool,
     pub view: (f64, f64),
 }
 
@@ -54,7 +56,11 @@ pub fn selected_sounds(lanes: &Lanes) -> String {
         .rows
         .iter()
         .filter(|row| row.selected.iter().any(|s| *s))
-        .map(|row| format!("{} ({})", row.name, row.set.split(" · ").next().unwrap_or(&row.set)))
+        // Drum rows have no set: the drum's name alone.
+        .map(|row| match row.set.split(" · ").next().unwrap_or(&row.set) {
+            "" => row.name.clone(),
+            set => format!("{} ({set})", row.name),
+        })
         .collect();
     match names.as_slice() {
         [] => String::new(),
@@ -143,7 +149,8 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
         if let Some((lo, hi)) = selected_volume_range(lanes) {
             ui.horizontal(|ui| {
                 ui.label("Volume");
-                ui.monospace(if lo == hi { format!("{lo}%") } else { format!("{lo}–{hi}%") });
+                let shown = if lo == hi { format!("{lo}%") } else { format!("{lo}–{hi}%") };
+                ui.monospace(shown);
                 if ui.small_button("−5").clicked() {
                     app.selection_volume(-5, true);
                 }
@@ -154,6 +161,12 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
                     app.audition_selection();
                 }
             });
+            // Drums mode adds the velocity the drum VST3 gets (Tauri `osuVolumeToMidiVelocity`, `velocityTier`),
+            // on its own line so the Inspector keeps its width.
+            if state.drums {
+                let velocity = osu_volume_to_midi_velocity(volume_slider_value(lo, hi));
+                ui.monospace(format!("Vel {velocity} ({})", velocity_tier(velocity)));
+            }
             // A mixed range puts the slider at its middle (Tauri `parseVolumeDisplay`).
             let mut volume = volume_slider_value(lo, hi);
             let slider = ui.add(egui::Slider::new(&mut volume, 5..=100).suffix("%"));
@@ -345,6 +358,21 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
     }
 }
 
+/// `osuVolumeToMidiVelocity`: a hit volume (5–100 %) as the drum VST3's MIDI velocity (1–127),
+/// through the backend's own `gain_to_midi_velocity`.
+pub fn osu_volume_to_midi_velocity(volume: i32) -> u8 {
+    dawsu_application::drum_vst::gain_to_midi_velocity(volume as f32 / 100.0)
+}
+
+/// `velocityTier`: Ghost up to 71, Mid up to 104, Hard above.
+pub fn velocity_tier(velocity: u8) -> &'static str {
+    match velocity {
+        ..=71 => "ghost",
+        72..=104 => "mid",
+        _ => "hard",
+    }
+}
+
 /// `parseVolumeDisplay`'s value: one volume as it is (5 to 100), a range at its middle.
 pub fn volume_slider_value(lo: i32, hi: i32) -> i32 {
     if lo == hi { lo.clamp(5, 100) } else { (f64::from(lo + hi) / 2.0 + 0.5).floor() as i32 }
@@ -512,5 +540,15 @@ mod tests {
         let none = Lanes { rows: vec![row("Clap", "Soft", &[Some(60)], &[false])], header: Vec::new() };
         assert_eq!(selected_volume_range(&none), None);
         assert_eq!(selected_sounds(&none), "");
+        // A drum row has no set.
+        let drum = Lanes { rows: vec![row("Snare 2", "", &[Some(100)], &[true])], header: Vec::new() };
+        assert_eq!(selected_sounds(&drum), "Snare 2");
+    }
+
+    /// Tauri's velocity-lane test: the readout's velocity and its tier.
+    #[test]
+    fn the_drum_velocity_reads_as_tauri_s() {
+        assert_eq!([0, 50, 80, 100].map(osu_volume_to_midi_velocity), [1, 64, 102, 127]);
+        assert_eq!([50, 71, 72, 104, 105].map(velocity_tier), ["ghost", "ghost", "mid", "mid", "hard"]);
     }
 }

@@ -75,7 +75,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | tool-pills | Native test | `tools.rs` |
 | tools-quasimode | Ported: `buildToolKeyMap` and the quasimode controller (Native test, tools-quasimode.test.mjs case for case), on the timeline's tool keys and pointer strokes. A tap of 4 picks Erase where Tauri opens its More tools picker (native shows every tool's pill, so there is no picker). Missing: Keysounds mode keeps the plain keymap for 1–4 | `quasimode.rs`, `main.rs` |
 | transport-bar | Ported | `transport.rs` |
-| velocity-lane | Missing: the drum velocity lollipops | — |
+| velocity-lane | Ported: what Tauri uses, the Drums mode Volume readout's velocity and tier (`osuVolumeToMidiVelocity` through the backend's `gain_to_midi_velocity`, `velocityTier`; Native test). Tauri draws no lollipop lane: `yToVelocity`, `midiVelocityToOsuVolume` and `applyVelocityLollipopDrag` have no caller but their test, so they are not ported | `inspector.rs` |
 | volume-bubble | Missing: the volume bubble | — |
 | wheel-guard | Tauri only (browser focus and wheel) | — |
 
