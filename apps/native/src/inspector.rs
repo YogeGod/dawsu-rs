@@ -6,6 +6,7 @@ use crate::timeline::Lanes;
 use crate::transport::{clock, parse_time};
 use dawsu_application::{Application, TimelineEdit, view::SceneSnapshot};
 use dawsu_foundation::{Hitsound, SampleSet};
+use crate::dock::Section;
 use eframe::egui::{self, RichText};
 
 /// What the Inspector holds between frames: the start time being typed.
@@ -18,6 +19,8 @@ pub struct Inspector {
     pub coverage_filter: crate::coverage::Filter,
     /// The History position last scrolled into view.
     history_seen: Option<usize>,
+    /// The sections' order and the floating ones.
+    dock: crate::dock::Dock,
 }
 
 /// Gives the lane with layout key `colour_key` a colour (or none) and, with `persist`, saves the
@@ -71,7 +74,40 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     };
     let path = app.document().map(|d| d.path.clone());
 
-    if !keys {
+    // The sections in the mapper's order, each with its grip; floating ones in their own windows
+    // (Tauri `inspectorDock.js`).
+    state.dock.begin_frame();
+    for which in state.dock.docked() {
+        let top = ui.cursor().top();
+        section(ui, app, scene, lanes, state, keys, &path, which);
+        let bottom = ui.cursor().top();
+        if bottom > top {
+            state.dock.grip(ui, which, top, bottom);
+        }
+    }
+    state.dock.follow(ui);
+    for (which, at) in state.dock.floating() {
+        egui::Window::new(which.title())
+            .id(ui.scope_id().with(("floating-section", which.id())))
+            .default_pos(at)
+            .collapsible(false)
+            .title_bar(false)
+            .resizable(false)
+            .default_width(260.0)
+            .show(ui.ctx(), |ui| {
+                if ui.small_button("Dock").on_hover_text("Put this section back in the Inspector").clicked() {
+                    state.dock.dock_back(which);
+                }
+                section(ui, app, scene, lanes, state, keys, &path, which);
+            });
+    }
+}
+
+/// One Inspector section.
+#[expect(clippy::too_many_arguments, reason = "the Inspector's state, each owned elsewhere")]
+fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lanes: &Lanes, state: &mut Inspector, keys: bool, path: &Option<std::path::PathBuf>, which: Section) {
+    match which {
+    Section::Selection => if !keys {
     egui::CollapsingHeader::new("Selection").default_open(true).show(ui, |ui| {
         let Some(selection) = scene.selection.as_ref().filter(|s| s.count > 0) else {
             ui.label(RichText::new("Nothing selected").weak());
@@ -156,7 +192,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         });
     });
 
-    }
+    },
+    Section::Lane => {
     egui::CollapsingHeader::new("Lane").default_open(true).show(ui, |ui| {
         // The active lane (click a lane's name to change it): its name, mute, solo, audition and
         // its sample, which a file from disk can replace.
@@ -225,7 +262,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             app.set_error(Some(error));
         }
     });
-
+    }
+    Section::Difficulty => {
     egui::CollapsingHeader::new("Difficulty").default_open(true).show(ui, |ui| {
         crate::coverage::show(ui, app, scene, &mut state.coverage_filter);
         for difficulty in &scene.difficulties {
@@ -236,7 +274,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             }
         }
     });
-
+    }
+    Section::Bookmarks => {
     egui::CollapsingHeader::new("Bookmarks").default_open(true).show(ui, |ui| {
         let bookmarks: Vec<(f64, Option<String>)> =
             app.document().map(|d| d.bookmarks().iter().map(|b| (b.time.ms(), b.label.clone())).collect()).unwrap_or_default();
@@ -259,7 +298,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             app.set_error(Some(error));
         }
     });
-
+    }
+    Section::History => {
     // History (Tauri `InspectorHistory`): every step, newest first; a click goes back or forward to
     // it. These are hitsound edits, so Keysounds mode cannot pick one (Undo follows the roll there).
     egui::CollapsingHeader::new("History").default_open(false).show(ui, |ui| {
@@ -280,6 +320,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             }
         });
     });
+    }
+    }
 }
 
 /// One History row (`historyRows`).

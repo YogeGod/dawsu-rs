@@ -10,6 +10,7 @@ mod closing;
 mod colour;
 mod coverage;
 mod diagnostics;
+mod dock;
 mod drum_detect;
 mod drum_vst;
 mod drums;

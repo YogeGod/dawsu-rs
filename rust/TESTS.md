@@ -38,7 +38,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | hit-card | Ported: `tooltipDelay`, the card's two lines and `hitObjectName` (Native tests from Tauri's cases) and the card itself | `hit_card.rs` |
 | hitsounds-parity | Ported (export choices); Missing: status bar toggles | `export.rs` |
 | inspector-bookmarks | Ported: `historyRows` (Native test from Tauri's case) and the History section; bookmark rows are links with their labels, without v3's dot | `inspector.rs` |
-| inspector-dock | Missing: reorder the Inspector's sections | — |
+| inspector-dock | Ported: `normalizeOrder`, `reorderIds`, `computeDropIndex`, `shouldDetach`, `clampFloatingPosition` (cases recorded), the saved order and floating sections; a grip drags, where Tauri drags the header | `dock.rs`, `inspector.rs` |
 | inspector-sections | Ported (tints); Native test | `colour.rs`, `inspector.rs` |
 | inspector-v2 | Missing: mixed-volume readout, sample-set and addition pills' mixed state | `inspector.rs` |
 | keysound-bounce | Ported | `bounce.rs` |
