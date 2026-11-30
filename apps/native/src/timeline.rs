@@ -919,13 +919,20 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         painter.line_segment([Pos2::new(time_left, y), Pos2::new(volume_lane.right(), y)], Stroke::new(1.0, p.grid));
         painter.text(Pos2::new(time_left - 4.0, y), Align2::RIGHT_CENTER, format!("{guide}"), FontId::proportional(9.0), p.muted);
     }
-    for (ms, volume) in moment_volumes(lanes_data) {
+    let bars = moment_volumes(lanes_data);
+    for &(ms, volume) in &bars {
         let x = time_left + view.x_of(ms);
         if x < time_left || x > volume_lane.right() {
             continue;
         }
         let h = volume_lane.height() * volume as f32 / 100.0;
         painter.line_segment([Pos2::new(x, volume_lane.bottom()), Pos2::new(x, volume_lane.bottom() - h)], Stroke::new(3.0, crate::theme::volume_colour(volume)));
+    }
+    // The volume bubble: the bar under the pointer, and a double-click to type its volume.
+    let hover = ui.input(|i| i.pointer.hover_pos()).filter(|p| volume_lane.contains(*p) && response.hovered());
+    let double = ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary));
+    if let Some((ms, value)) = crate::volume_bubble::show(ui, &bars, volume_lane, view.ms_per_px, |ms| time_left + view.x_of(ms), |x| view.ms_of(x - time_left), hover, double) {
+        actions.push(Action::MomentVolume { ms, value });
     }
     }
 

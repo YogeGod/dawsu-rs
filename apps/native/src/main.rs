@@ -49,6 +49,7 @@ mod theme;
 mod timeline;
 mod toasts;
 mod transport;
+mod volume_bubble;
 
 use dawsu_application::Application;
 use eframe::egui;
