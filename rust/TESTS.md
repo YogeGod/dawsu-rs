@@ -65,7 +65,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | snap-groups | Ported: `nextGroup`, `stepInGroup` and the colours (cases recorded, `snap.rs`); the snap wheel steps through the group | `snap.rs` |
 | snap-slider | Ported: `nearestStop`, `onStop`, `stopAt`, `stepStop` (cases recorded) and the slider itself in place of the 1/x list; not checked live: its keys with Tab focus | `snap.rs` |
 | space | Tauri only (Space between OS windows); native is one window | — |
-| spectrum | Missing: the spectrum panel | `mixer.rs` (`meter_position`) |
+| spectrum | Ported: `binToFreq`, `freqToX`, `xToFreq`, `applyTilt`, `freqToNote`, `magmaRgb` (Native test from Tauri's cases) and the Mixer's spectrum panel from the backend's `SpectrumAnalyzer`; `parseSpectrumFrame` is not needed (no IPC frames in native) | `spectrum.rs`, `mixer.rs` |
 | start-screen | Ported | `start.rs` |
 | status-bar | Ported: `splitFileName`, the labels, `problemTooltip`, `zoomSliderValue`, `hintsFor` (cases recorded, `status.rs`) and the bar: speeds, Pitch, hints, Next problem, file, counts, Fit, zoom slider, audio output | `status.rs` |
 | stem-separation | Ported | `stems.rs` |

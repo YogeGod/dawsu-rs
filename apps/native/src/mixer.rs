@@ -163,6 +163,8 @@ pub fn latency_label(samples: f64, sample_rate: f64) -> String {
 #[derive(Default)]
 pub struct Mixer {
     pub open: bool,
+    /// The spectrum panel beside the master strip.
+    pub spectrum: crate::spectrum::Spectrum,
     fx_strip: Option<(String, String)>,
     /// The FX state, read again when the mixer opens and for another map.
     fx: Option<MixerFxSnapshot>,
@@ -388,8 +390,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     if ui.add(egui::Button::selectable(fx_open(mixer, "master"), if count > 0 { format!("FX {count}") } else { "FX".into() })).on_hover_text("FX inserts for Master").clicked() {
                         toggle_fx(mixer, "master", "Master");
                     }
-                    ui.add_enabled(false, egui::Button::new("Spectrum")).on_disabled_hover_text("The spectrum panel comes with the windows (MAP.md W4)");
+                    if ui.add(egui::Button::selectable(mixer.spectrum.open, "Spectrum")).on_hover_text("The master output's spectrum and pitch").clicked() {
+                        mixer.spectrum.toggle(app);
+                    }
                 });
+                if mixer.spectrum.open {
+                    ui.separator();
+                    ui.vertical(|ui| mixer.spectrum.show(ui, app));
+                }
             });
         });
     });

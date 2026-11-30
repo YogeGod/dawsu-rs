@@ -38,6 +38,7 @@ mod roll;
 mod shared_base;
 mod skin;
 mod snap;
+mod spectrum;
 mod status;
 mod start;
 mod stems;
