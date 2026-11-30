@@ -73,7 +73,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | theme | Ported: the six schemes, `hexToHsb`, `hsbToHex`, `inkFor`, `rowStartHsb` and `resolvePalette` (cases recorded, 17 configurations) and Preferences › Colours, kept in the data folder's `colour-scheme.json`; Missing: the Cycle Region and Ruler Colors rows colour nothing native draws, so they are greyed | `schemes.rs`, `theme.rs`, `prefs.rs` |
 | toasts | Ported: `makeToast`, `pushToast`, `pauseToast`, `resumeToast` (Native test, every case of toasts.test.mjs but the markup ones) and the stack (bottom right, errors first, five seconds, paused while hovered); Import MIDI's result is a toast. + layer's 'Added <file> with the default family sound' and the stamp count are status lines in Tauri too, hidden by the hints there as here. Missing: toast action buttons, and the other Tauri toasts (Saved, Shared Base, Keysounds, Preferences errors) are still status lines in native | `toasts.rs`, `midi_import.rs` |
 | tool-pills | Native test | `tools.rs` |
-| tools-quasimode | Missing: hold-key tool quasimodes | — |
+| tools-quasimode | Ported: `buildToolKeyMap` and the quasimode controller (Native test, tools-quasimode.test.mjs case for case), on the timeline's tool keys and pointer strokes. A tap of 4 picks Erase where Tauri opens its More tools picker (native shows every tool's pill, so there is no picker). Missing: Keysounds mode keeps the plain keymap for 1–4 | `quasimode.rs`, `main.rs` |
 | transport-bar | Ported | `transport.rs` |
 | velocity-lane | Missing: the drum velocity lollipops | — |
 | volume-bubble | Missing: the volume bubble | — |

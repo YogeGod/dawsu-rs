@@ -32,6 +32,7 @@ mod prefs;
 mod problems;
 mod preview;
 mod prompts;
+mod quasimode;
 mod revert;
 mod quick_start;
 mod roll;
@@ -69,7 +70,7 @@ fn main() -> eframe::Result {
         // egui quits on Ctrl+Q by default, with no question about unsaved edits; the Tauri app
         // has no quit key.
         cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: false, preview: preview::Preview::default(), midi_import: midi_import::MidiImport::default(), centre: false, lane_options: popovers::LaneOptions::default(), shared_base: shared_base::SharedBase::default(), toasts: toasts::Stack::default() }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: false, preview: preview::Preview::default(), midi_import: midi_import::MidiImport::default(), centre: false, lane_options: popovers::LaneOptions::default(), shared_base: shared_base::SharedBase::default(), toasts: toasts::Stack::default(), quasimode: quasimode::Quasimode::default(), stroke: false }))
     }))
 }
 
@@ -140,6 +141,9 @@ struct Native {
     /// Map › Shared Base layer….
     shared_base: shared_base::SharedBase,
     toasts: toasts::Stack,
+    /// The hold-key tool quasimode, and whether a pointer stroke on the timeline is under way.
+    quasimode: quasimode::Quasimode,
+    stroke: bool,
     /// Where the Browser and Inspector were drawn last frame (the status bar's hover hints).
     panel_rects: (Option<egui::Rect>, Option<egui::Rect>),
 }
@@ -285,11 +289,37 @@ impl eframe::App for Native {
         // not the timeline behind it; Space still plays.
         let over_graph = ctx.input(|i| i.pointer.hover_pos()).and_then(|p| ctx.layer_id_at(p)).is_some_and(|layer| layer.order != egui::Order::Background);
         let over_mixer = self.mixer.open && ctx.input(|i| i.pointer.hover_pos()).zip(self.mixer_rect).is_some_and(|(p, r)| r.contains(p));
+        // A menu, window or the loss of focus ends a held tool key (Tauri `quasimode.cancel`).
+        if self.quasimode.is_active() && (!keys_free || self.keys_mode || !ctx.input(|i| i.focused)) {
+            self.quasimode.cancel(&mut quasimode::AppHost { app: &mut self.app, dragging: self.stroke }, true);
+        }
         if keys_free && self.keys_mode && !over_graph {
             keysound_keys(&ctx, &mut self.app, &mut self.roll);
         } else if keys_free {
+            // Tool keys: a tap picks the tool, a hold picks it until release (Tauri's quasimodes).
+            let now = ctx.input(|i| i.time) * 1000.0;
+            let tool_keys = quasimode::build_tool_key_map(&self.app.shortcuts());
+            let key_events: Vec<(egui::Key, bool, bool, egui::Modifiers)> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
+                egui::Event::Key { key, pressed, repeat, modifiers, .. } if !over_graph => Some((*key, *pressed, *repeat, *modifiers)),
+                _ => None,
+            }).collect());
+            let mut host = quasimode::AppHost { app: &mut self.app, dragging: self.stroke };
+            let mut taken = Vec::new();
+            for (key, pressed, repeat, m) in key_events {
+                let Some(c) = quasimode::key_char(key) else { continue };
+                if !pressed {
+                    self.quasimode.key_up(&mut host, c, now);
+                } else if self.quasimode.key_down(&mut host, &tool_keys, c, m.ctrl || m.command, m.shift, m.alt, repeat, now) {
+                    taken.push(key);
+                }
+            }
+            self.quasimode.tick(&mut host, now);
+            if self.quasimode.is_active() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            }
             let presses: Vec<_> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
                 egui::Event::Key { key, pressed: true, .. } if over_graph && *key != egui::Key::Space => None,
+                egui::Event::Key { key, pressed: true, modifiers, .. } if taken.contains(key) && !(modifiers.ctrl || modifiers.shift || modifiers.alt || modifiers.command) => None,
                 egui::Event::Key { key, pressed: true, modifiers, .. } if over_mixer && !(modifiers.ctrl || modifiers.alt || modifiers.command) && matches!(key, egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::PageUp | egui::Key::PageDown | egui::Key::Home | egui::Key::End) => None,
                 egui::Event::Key { key, pressed: true, modifiers, .. } => input::chord(*key, *modifiers),
                 _ => None,
@@ -574,7 +604,17 @@ impl eframe::App for Native {
                     }
                 }
                 timeline::Action::Pointer { phase, ms, row, x, y, right, clicks, visible_rows, value } => {
+                    // A held tool key takes its tool before the stroke starts, and gives it back once
+                    // the stroke ends (Tauri `notifyStrokeStart`, `notifyStrokeEnd`).
+                    if phase == dawsu_application::PointerPhase::Down {
+                        self.stroke = true;
+                        self.quasimode.stroke_start(&mut quasimode::AppHost { app: &mut self.app, dragging: true });
+                    }
                     tools::pointer(&mut self.app, phase, ms, row, (x, y), right, clicks, ctx.input(|i| i.modifiers), &visible_rows, value);
+                    if matches!(phase, dawsu_application::PointerPhase::Up | dawsu_application::PointerPhase::Cancel) {
+                        self.stroke = false;
+                        self.quasimode.stroke_end(&mut quasimode::AppHost { app: &mut self.app, dragging: false });
+                    }
                 }
                 timeline::Action::MomentVolume { ms, value } => {
                     self.app.set_moment_volume_at_scoped(ms, value, None);
