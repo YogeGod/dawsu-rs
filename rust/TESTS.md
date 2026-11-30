@@ -35,7 +35,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | export-review-pane | Tauri only (CSS wrapping) | — |
 | export-window | Ported (choices, preview, the export rule); Missing: what MAP.md W4-1 lists as left | `export.rs` |
 | general-tab | Ported | `prefs.rs` |
-| hit-card | Missing: the hover card | — |
+| hit-card | Ported: `tooltipDelay`, the card's two lines and `hitObjectName` (Native tests from Tauri's cases) and the card itself | `hit_card.rs` |
 | hitsounds-parity | Ported (export choices); Missing: status bar toggles | `export.rs` |
 | inspector-bookmarks | Missing: History rows | `inspector.rs` (bookmarks) |
 | inspector-dock | Missing: reorder the Inspector's sections | — |

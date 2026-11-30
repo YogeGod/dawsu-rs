@@ -278,6 +278,8 @@ mod tests {
             muted: false,
             solo: false,
             vst: None,
+            gains: Vec::new(),
+            on_object: Vec::new(),
             hits_ms: vec![0.0; volumes.len()],
             volumes: volumes.to_vec(),
             selected: selected.to_vec(),

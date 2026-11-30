@@ -24,11 +24,13 @@ pub struct View {
     pub mixer: bool,
     /// The snap group the wheel steps through (Tauri keeps it beside the snap slider).
     pub snap_group: Option<crate::snap::Group>,
+    /// When the hit card shows (`hit_card::show`).
+    pub card: crate::hit_card::Timing,
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, snap_group: None }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, snap_group: None, card: Default::default() }
     }
 }
 
@@ -72,6 +74,9 @@ pub struct Row {
     pub hits_ms: Vec<f64>,
     /// Each hit's volume (its own gain, else its moment's), or `None` when it is muted.
     pub volumes: Vec<Option<i32>>,
+    /// Each hit's volume even when muted, and whether an object sits at its time (the hit card).
+    pub gains: Vec<i32>,
+    pub on_object: Vec<bool>,
     pub selected: Vec<bool>,
 }
 
@@ -113,9 +118,9 @@ pub fn drum_lanes_of(scene: &SceneSnapshot, drums: &[DrumRowSnapshot]) -> Lanes 
             continue;
         };
         let members: Vec<usize> = if drum.rows.is_empty() { vec![primary] } else { drum.rows.iter().copied().filter(|&r| r < all.len()).collect() };
-        let mut hits: Vec<(f64, Option<i32>, bool)> = members.iter().flat_map(|&m| {
+        let mut hits: Vec<(f64, Option<i32>, bool, i32, bool)> = members.iter().flat_map(|&m| {
             let lane = &all[m];
-            lane.hits_ms.iter().zip(&lane.volumes).zip(&lane.selected).map(|((&t, &v), &s)| (t, v, s))
+            lane.hits_ms.iter().zip(&lane.volumes).zip(&lane.selected).zip(&lane.gains).zip(&lane.on_object).map(|((((&t, &v), &s), &g), &o)| (t, v, s, g, o))
         }).collect();
         hits.sort_by(|a, b| a.0.total_cmp(&b.0));
         let lane = &all[primary];
@@ -129,6 +134,8 @@ pub fn drum_lanes_of(scene: &SceneSnapshot, drums: &[DrumRowSnapshot]) -> Lanes 
             hits_ms: hits.iter().map(|h| h.0).collect(),
             volumes: hits.iter().map(|h| h.1).collect(),
             selected: hits.iter().map(|h| h.2).collect(),
+            gains: hits.iter().map(|h| h.3).collect(),
+            on_object: hits.iter().map(|h| h.4).collect(),
             members,
             ..lane.clone()
         };
@@ -158,14 +165,16 @@ fn lane_rows(scene: &SceneSnapshot) -> Vec<Row> {
             let sound = lane_sound(&lane.name, lane.group, lane.index, lane.family.as_deref());
             let name = layout.and_then(|l| l.lane_name(&lane.colour_key)).map_or(sound.name, str::to_string);
             let colour = layout.and_then(|l| l.lane_colour(&lane.colour_key)).map(str::to_string);
-            Row { scene_row, key: lane.key.clone(), members: vec![scene_row], keys: vec![lane.key.clone()], colour_key: lane.colour_key.clone(), colour, name, set: sound.set, group: lane.group, muted: lane.muted, solo: lane.solo, vst: vst_tag(lane.vst_routed, lane.vst_bypassed), hits_ms: Vec::new(), volumes: Vec::new(), selected: Vec::new() }
+            Row { scene_row, key: lane.key.clone(), members: vec![scene_row], keys: vec![lane.key.clone()], colour_key: lane.colour_key.clone(), colour, name, set: sound.set, group: lane.group, muted: lane.muted, solo: lane.solo, vst: vst_tag(lane.vst_routed, lane.vst_bypassed), hits_ms: Vec::new(), volumes: Vec::new(), gains: Vec::new(), on_object: Vec::new(), selected: Vec::new() }
         })
         .collect();
-    for (time, volume, hits) in scene.moments.hits_by_time() {
+    for ((time, volume, hits), (_, on_object)) in scene.moments.hits_by_time().zip(scene.moments.times()) {
         for hit in hits {
             let row = &mut rows[hit.row];
             row.hits_ms.push(time);
             row.volumes.push((!hit.muted).then_some(hit.gain.unwrap_or(volume)));
+            row.gains.push(hit.gain.unwrap_or(volume));
+            row.on_object.push(on_object);
             row.selected.push(hit.selected);
         }
     }
@@ -234,6 +243,9 @@ pub struct Song {
     pub spans: Vec<(f64, f64)>,
     /// Every moment's time and volume, for the overview strip.
     pub moments: Vec<(f64, i32)>,
+    /// Each object point (kind, time, object) and each object's combo number, for the hit card.
+    pub points: Vec<(&'static str, f64, usize)>,
+    pub combos: Vec<u32>,
 }
 
 pub fn song(app: &Application) -> Song {
@@ -245,6 +257,8 @@ pub fn song(app: &Application) -> Song {
         objects: overlay.points.iter().map(|&(kind, time, _)| (kind, time)).collect(),
         spans: overlay.spans.iter().map(|&(_, start, end, _)| (start, end)).collect(),
         moments: document.composer.hitsounds().moments().iter().map(|m| (m.time().ms(), m.volume())).collect(),
+        points: overlay.points.clone(),
+        combos: dawsu_application::presentation::combo_overlay(document).objects.iter().map(|&(number, _)| number).collect(),
     }
 }
 
@@ -653,6 +667,26 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             ));
         }
     }
+
+    // The hit card: the hit nearest the pointer on its lane, within 10 px (Tauri `hitCardAt`), while
+    // nothing is being pressed or dragged.
+    let hovered_hit = ui.input(|i| i.pointer.hover_pos())
+        .filter(|pos| response.hovered() && !view.pressing && keys.is_none() && lanes.contains(*pos))
+        .and_then(|pos| {
+            let index = ((pos.y - lanes.top()) / ROW_H).floor() as usize;
+            let HeaderRow::Lane(lane) = lanes_data.header.get(index)? else { return None };
+            let row = &lanes_data.rows[*lane];
+            let ms = view.ms_of(pos.x - time_left);
+            let reach = 10.0 * view.ms_per_px;
+            let (hit, time) = row.hits_ms.iter().enumerate().filter(|(_, t)| (**t - ms).abs() <= reach).min_by(|a, b| (a.1 - ms).abs().total_cmp(&(b.1 - ms).abs()))?;
+            let on_object = row.on_object.get(hit).copied().unwrap_or(false);
+            let object = crate::hit_card::object_name(*time, on_object, &song.points, &song.combos);
+            let set = row.group.map(crate::lanes::folder_name).filter(|_| row.set.as_str() != "");
+            let at = Pos2::new(time_left + view.x_of(*time), lanes.top() + index as f32 * ROW_H + ROW_H / 2.0);
+            Some(((row.scene_row, *time), crate::hit_card::Card::new(&row.name, set, *time, row.gains.get(hit).copied().unwrap_or(0), &object, on_object, at)))
+        });
+    let (hit, card) = hovered_hit.unzip();
+    crate::hit_card::show(ui.ctx(), &mut view.card, hit, card);
 
     // The volume lane: each moment's loudest hit as a bar in its volume colour, over 0-100 guides.
     if keys.is_none() && !view.mixer {

@@ -13,6 +13,7 @@ mod diagnostics;
 mod drum_detect;
 mod drum_vst;
 mod drums;
+mod hit_card;
 mod graph_window;
 mod export;
 mod input;
