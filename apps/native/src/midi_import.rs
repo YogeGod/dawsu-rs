@@ -96,7 +96,7 @@ impl MidiImport {
             let options = import_args(&info.path, &self.selected, self.use_beatmap_tempo, &self.offset_ms, self.snap, self.follow_volume);
             match app.apply_midi_import(&options, drums.active_map(app).cloned().as_ref()) {
                 Ok(outcome) => {
-                    app.set_status(format!("MIDI imported. {}", import_message(outcome.added, outcome.skipped)));
+                    crate::toasts::show(crate::toasts::Input { tone: "success", title: "MIDI imported".into(), body: import_message(outcome.added, outcome.skipped), ..Default::default() });
                     self.open = false;
                 }
                 Err(error) => self.error = error,

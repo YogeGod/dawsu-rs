@@ -1,0 +1,225 @@
+//! Toasts (Tauri `lib/toasts.js`, `ToastStack.svelte`): short notices in a stack at the bottom
+//! right, newest first, errors above the rest. A timed toast goes after five seconds, its clock
+//! stopped while the pointer is over the stack; errors and sticky toasts stay until dismissed.
+//! Any part queues one with `show`, as Tauri's parts call `bridge.showToast`.
+//!
+//! Not here: toast action buttons (no native caller has one yet; add them with the first that does).
+
+use eframe::egui::{self, RichText};
+use std::sync::Mutex;
+
+pub const DEFAULT_TOAST_MS: f64 = 5000.0;
+
+/// What a part asks for (`showToast`'s argument).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Input {
+    /// `info` when empty; `success`, `warning` or `error`.
+    pub tone: &'static str,
+    pub title: String,
+    pub body: String,
+    pub sticky: bool,
+    pub duration_ms: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Toast {
+    pub id: u64,
+    pub tone: &'static str,
+    pub title: String,
+    pub body: String,
+    pub sticky: bool,
+    pub remaining_ms: Option<f64>,
+    pub started_at: Option<f64>,
+}
+
+/// `makeToast`: errors stay until the user dismisses them.
+pub fn make_toast(input: &Input, id: u64) -> Toast {
+    let tone = if input.tone.is_empty() { "info" } else { input.tone };
+    let sticky = input.sticky || tone == "error";
+    Toast {
+        id,
+        tone,
+        title: if input.title.is_empty() { "Notice".into() } else { input.title.clone() },
+        body: input.body.clone(),
+        sticky,
+        remaining_ms: if sticky { None } else { Some(input.duration_ms.unwrap_or(DEFAULT_TOAST_MS)) },
+        started_at: None,
+    }
+}
+
+/// `pushToast`: newest first; over the cap the oldest timed toast goes, a sticky one never.
+pub fn push_toast(list: &[Toast], item: Toast, cap: usize) -> Vec<Toast> {
+    let mut next = vec![item];
+    next.extend_from_slice(list);
+    while next.len() > cap {
+        let Some(oldest) = next.iter().rposition(|t| !t.sticky) else { break };
+        next.remove(oldest);
+    }
+    next
+}
+
+/// `resumeToast`: starts (or restarts) a timed toast's clock at `now`.
+pub fn resume_toast(toast: &Toast, now: f64) -> Toast {
+    if toast.sticky {
+        return toast.clone();
+    }
+    Toast { started_at: Some(now), ..toast.clone() }
+}
+
+/// `pauseToast`: stops a timed toast's clock, keeping only the time it has left.
+pub fn pause_toast(toast: &Toast, now: f64) -> Toast {
+    match (toast.sticky, toast.started_at, toast.remaining_ms) {
+        (false, Some(started), Some(left)) => Toast { remaining_ms: Some((left - (now - started)).max(0.0)), started_at: None, ..toast.clone() },
+        _ => toast.clone(),
+    }
+}
+
+static QUEUE: Mutex<Vec<Input>> = Mutex::new(Vec::new());
+
+/// Queues a toast for the stack's next frame.
+pub fn show(input: Input) {
+    QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push(input);
+}
+
+/// The stack between frames.
+#[derive(Default)]
+pub struct Stack {
+    list: Vec<Toast>,
+    next_id: u64,
+    hovered: bool,
+}
+
+impl Stack {
+    /// Takes the queued toasts, drops the expired ones and draws the rest.
+    pub fn ui(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time) * 1000.0;
+        for input in std::mem::take(&mut *QUEUE.lock().unwrap_or_else(|e| e.into_inner())) {
+            self.next_id += 1;
+            let mut item = make_toast(&input, self.next_id);
+            if !self.hovered {
+                item = resume_toast(&item, now);
+            }
+            self.list = push_toast(&self.list, item, 3);
+        }
+        self.list.retain(|t| !matches!((t.started_at, t.remaining_ms), (Some(s), Some(left)) if now - s >= left));
+        if self.list.is_empty() {
+            self.hovered = false;
+            return;
+        }
+        if let Some(soonest) = self.list.iter().filter_map(|t| Some(t.remaining_ms? - (now - t.started_at?))).reduce(f64::min) {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64((soonest / 1000.0).max(0.0)));
+        }
+        let p = crate::theme::palette();
+        let width = 380f32.min(ctx.content_rect().width() - 32.0);
+        let mut dismiss = None;
+        let area = egui::Area::new(egui::Id::unique("toast-stack")).order(egui::Order::Foreground).anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -46.0]).show(ctx, |ui| {
+            ui.set_width(width);
+            let errors = self.list.iter().filter(|t| t.tone == "error");
+            let others = self.list.iter().filter(|t| t.tone != "error");
+            for t in errors.chain(others) {
+                let bar = match t.tone {
+                    "warning" => p.warning,
+                    "success" => p.play,
+                    "error" => p.error,
+                    _ => p.accent,
+                };
+                egui::Frame::new().fill(p.chrome).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(8).inner_margin(egui::Margin::symmetric(14, 12)).shadow(egui::Shadow { offset: [0, 14], blur: 36, spread: 0, color: egui::Color32::from_black_alpha(133) }).show(ui, |ui| {
+                    ui.set_width(width - 28.0);
+                    ui.horizontal_top(|ui| {
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(3.0, 18.0), egui::Sense::hover());
+                        ui.painter().rect_filled(rect, 2.0, bar);
+                        ui.add_space(8.0);
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(&t.title).strong());
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Dismiss").clicked() {
+                                        dismiss = Some(t.id);
+                                    }
+                                });
+                            });
+                            if !t.body.is_empty() {
+                                ui.label(RichText::new(&t.body).small().color(p.secondary));
+                            }
+                        });
+                    });
+                });
+                ui.add_space(10.0);
+            }
+        });
+        if let Some(id) = dismiss {
+            self.list.retain(|t| t.id != id);
+        }
+        // Hovering the stack stops every clock; leaving it starts them again.
+        let hovered = !self.list.is_empty() && ctx.pointer_hover_pos().is_some_and(|pos| area.response.rect.contains(pos));
+        if hovered != self.hovered {
+            self.hovered = hovered;
+            self.list = self.list.iter().map(|t| if hovered { pause_toast(t, now) } else { resume_toast(t, now) }).collect();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(tone: &'static str, title: &str) -> Input {
+        Input { tone, title: title.into(), ..Input::default() }
+    }
+
+    fn ids(list: &[Toast]) -> Vec<u64> {
+        list.iter().map(|t| t.id).collect()
+    }
+
+    /// Tauri's toasts.test.mjs, case for case (the action and markup cases aside).
+    #[test]
+    fn toasts_behave_as_tauri_s() {
+        let toast = make_toast(&input("", "Saved"), 7);
+        assert_eq!((toast.id, toast.tone, toast.title.as_str(), toast.body.as_str(), toast.sticky, toast.remaining_ms), (7, "info", "Saved", "", false, Some(5000.0)));
+        assert_eq!(make_toast(&Input { duration_ms: Some(1200.0), ..Input::default() }, 1).remaining_ms, Some(1200.0));
+        assert_eq!(make_toast(&Input::default(), 2).title, "Notice");
+
+        assert!(make_toast(&input("error", "Save failed"), 1).sticky);
+        assert!(make_toast(&Input { sticky: true, ..Input::default() }, 3).sticky);
+        assert!(!make_toast(&input("warning", ""), 4).sticky);
+        assert_eq!(make_toast(&input("error", ""), 5).remaining_ms, None);
+
+        let list = push_toast(&push_toast(&[], make_toast(&input("", "one"), 1), 3), make_toast(&input("", "two"), 2), 3);
+        assert_eq!(ids(&list), [2, 1]);
+
+        let mut list = Vec::new();
+        for id in 1..=4 {
+            list = push_toast(&list, make_toast(&input("error", ""), id), 3);
+        }
+        assert_eq!(ids(&list), [4, 3, 2, 1]);
+
+        let mut list = Vec::new();
+        for (id, tone) in [(1, ""), (2, "error"), (3, ""), (4, "")] {
+            list = push_toast(&list, make_toast(&input(tone, ""), id), 3);
+        }
+        assert_eq!(ids(&list), [4, 3, 2]);
+        list = push_toast(&list, make_toast(&input("", ""), 5), 3);
+        assert_eq!(ids(&list), [5, 4, 2]);
+
+        let mut list = Vec::new();
+        for id in 1..=3 {
+            list = push_toast(&list, make_toast(&Input::default(), id), 2);
+        }
+        assert_eq!(ids(&list), [3, 2]);
+
+        let mut toast = resume_toast(&make_toast(&Input { duration_ms: Some(5000.0), ..Input::default() }, 1), 1000.0);
+        toast = pause_toast(&toast, 3000.0);
+        assert_eq!(toast.remaining_ms, Some(3000.0));
+        toast = resume_toast(&toast, 13000.0);
+        assert_eq!(toast.remaining_ms, Some(3000.0));
+        assert_eq!(pause_toast(&toast, 14000.0).remaining_ms, Some(2000.0));
+
+        let toast = pause_toast(&resume_toast(&make_toast(&Input { duration_ms: Some(1000.0), ..Input::default() }, 1), 0.0), 400.0);
+        assert_eq!(pause_toast(&toast, 900.0).remaining_ms, Some(600.0));
+        assert_eq!(pause_toast(&resume_toast(&toast, 0.0), 5000.0).remaining_ms, Some(0.0));
+
+        let sticky = make_toast(&input("error", ""), 1);
+        assert_eq!(resume_toast(&sticky, 10.0), sticky);
+        assert_eq!(pause_toast(&sticky, 20.0), sticky);
+    }
+}
