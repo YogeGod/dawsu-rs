@@ -1,13 +1,22 @@
 //! The samples browser (MAP.md W2-4): the map folder's samples (the lanes' sample files) and the
 //! hitsound library, folder by folder. A click auditions a sample; a library sample can be added as
 //! a lane. The same `Application` calls as the Tauri Browser's.
+//!
+//! The instrument tags and Find similar sound (Tauri `BrowserHead`, `sampleBrowserAction`) list the
+//! samples the backend's fingerprint index (`SampleFingerprintCache`, scanned on its own thread)
+//! tags so or finds nearest, as Tauri's `sample_library_action` query does.
 
-use dawsu_application::desktop_services::{PreviewSource, SampleOutline, sample_outline};
+use dawsu_application::desktop_services::{PreviewSource, SampleFingerprintCache, SampleOutline, sample_outline};
 use dawsu_application::{Application, library::Location, view::SceneSnapshot};
 use eframe::egui::{self, RichText};
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// `BROWSER_TAGS`: the instrument tag chips.
+pub const BROWSER_TAGS: [&str; 7] = ["Kick", "Snare", "Clap", "Hat", "Tom", "Cymbal", "Perc"];
+/// `browserRowLimit`.
+const ROW_LIMIT: usize = 500;
 
 /// `byFolderThenName` (ui/src/editor/helpers.js): folders first, then names as JS `localeCompare`
 /// orders them, which for ASCII names means case is ignored first and lowercase goes first on a tie.
@@ -52,6 +61,11 @@ pub struct Browser {
     mapset_selected: Option<(String, usize)>,
     /// The picked sample's preview: its name, and its length and outline once the backend answers.
     preview: Option<(String, Option<SampleOutline>)>,
+    /// The instrument tag chip that is on, the sample Find similar sound started from (its path in
+    /// the tab's folder) and the fingerprint index both read.
+    tag: Option<&'static str>,
+    similar_to: Option<String>,
+    fingerprints: Option<SampleFingerprintCache>,
 }
 
 /// `previewLength`: v3's "0.21 s".
@@ -120,6 +134,8 @@ fn preview_and_actions(ui: &mut egui::Ui, app: &mut Application, scene: Option<&
     } else {
         state.mapset_selected.as_ref().map(|(_, row)| Source::Lane(*row))
     };
+    // The picked sample's path in the tab's folder, for Find similar sound.
+    let picked_path = if library { state.selected.as_ref().map(|p| rel_path(p)) } else { state.mapset_selected.as_ref().map(|s| s.0.clone()) };
     if let Some((name, outline)) = state.preview.clone() {
         ui.separator();
         ui.label(RichText::new(&name).strong());
@@ -131,6 +147,9 @@ fn preview_and_actions(ui: &mut egui::Ui, app: &mut Application, scene: Option<&
                 && let Some(source) = picked.clone()
             {
                 pick(app, state, name.clone(), source);
+            }
+            if ui.add_enabled(!busy && picked_path.is_some(), egui::Button::new("Find similar sound")).clicked() {
+                state.similar_to = if state.similar_to == picked_path { None } else { picked_path.clone() };
             }
             let peaks: Vec<f64> = outline.as_ref().map(|o| o.peaks.iter().map(|v| f64::from(*v)).collect()).unwrap_or_default();
             let bars = outline_bars(&peaks);
@@ -186,13 +205,33 @@ fn preview_and_actions(ui: &mut egui::Ui, app: &mut Application, scene: Option<&
 
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser) {
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut state.tab, Tab::Mapset, "Mapset");
-        ui.selectable_value(&mut state.tab, Tab::Library, "Library");
+        // A similar search starts from a sample of one tab's folder, so another tab ends it.
+        if ui.selectable_value(&mut state.tab, Tab::Mapset, "Mapset").clicked() | ui.selectable_value(&mut state.tab, Tab::Library, "Library").clicked() {
+            state.similar_to = None;
+        }
     });
     ui.add(egui::TextEdit::singleline(&mut state.search).hint_text("Search samples"));
     let search = state.search.to_lowercase();
     let matches = |name: &str| search.is_empty() || name.to_lowercase().contains(&search);
+    ui.horizontal_wrapped(|ui| {
+        for tag in BROWSER_TAGS {
+            if ui.add(egui::Button::selectable(state.tag == Some(tag), RichText::new(tag).small())).clicked() {
+                state.tag = if state.tag == Some(tag) { None } else { Some(tag) };
+            }
+        }
+        if let Some(similar) = state.similar_to.clone() {
+            let name = similar.rsplit('/').next().unwrap_or(&similar).to_string();
+            if ui.add(egui::Button::selectable(true, RichText::new(format!("Similar: {name} ×")).small())).clicked() {
+                state.similar_to = None;
+            }
+        }
+    });
     ui.separator();
+    if state.tag.is_some() || state.similar_to.is_some() {
+        semantic(ui, app, scene, state, &search);
+        preview_and_actions(ui, app, scene, state);
+        return;
+    }
     match state.tab {
         Tab::Mapset => {
             let samples = scene.map(mapset_samples).unwrap_or_default();
@@ -216,6 +255,71 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         Tab::Library => library(ui, app, state, &matches),
     }
     preview_and_actions(ui, app, scene, state);
+}
+
+/// A path in a sample folder as the index keeps it: `/` between folders.
+fn rel_path(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+/// The tagged or similar samples of the tab's folder (Tauri's semantic rows): each with its tag, or
+/// how similar it is in percent; a Mapset tab lists only the samples its lanes play.
+fn semantic(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser, search: &str) {
+    let library = state.tab == Tab::Library;
+    let root = if library { app.preferences().hitsound_library.clone() } else { app.document().and_then(|d| d.path.parent().map(Path::to_path_buf)) };
+    let Some(root) = root else {
+        ui.label(RichText::new("No library folder chosen yet.").weak());
+        return;
+    };
+    let cache = state.fingerprints.get_or_insert_with(|| SampleFingerprintCache::new(dawsu_application::data_folder().join("sample-fingerprints")));
+    cache.ensure_scan(root.clone());
+    let (index, scanning) = cache.snapshot(&root);
+    if scanning {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(180));
+    }
+    let Some(index) = index else {
+        ui.label(RichText::new("Analyzing samples…").weak());
+        return;
+    };
+    let result = index.query(state.tag, state.similar_to.as_deref(), Some(search), ROW_LIMIT);
+    let mapset = scene.map(mapset_samples).unwrap_or_default();
+    let mut picked = None;
+    let mut shown = 0;
+    egui::ScrollArea::vertical().id_salt("browser-semantic").max_height(ui.available_height() - if state.preview.is_some() { 200.0 } else { 80.0 }).show(ui, |ui| {
+        for hit in &result.entries {
+            let rel = rel_path(Path::new(&hit.rel_path));
+            let row = mapset.iter().find(|(s, _)| *s == rel).map(|(_, r)| *r);
+            if !library && row.is_none() {
+                continue;
+            }
+            let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
+            if !search.is_empty() && !name.to_lowercase().contains(search) {
+                continue;
+            }
+            shown += 1;
+            let selected = if library { state.selected.as_ref().is_some_and(|p| rel_path(p) == rel) } else { state.mapset_selected.as_ref().is_some_and(|s| s.0 == rel) };
+            // `Math.round(similarity * 100)`.
+            let badge = hit.similarity.map_or_else(|| hit.tag.clone(), |s| format!("{}%", (f64::from(s) * 100.0 + 0.5).floor()));
+            ui.horizontal(|ui| {
+                if ui.selectable_label(selected, &name).on_hover_text(&rel).clicked() {
+                    picked = Some((rel.clone(), name.clone(), row));
+                }
+                ui.label(RichText::new(&badge).small().color(crate::theme::palette().secondary));
+            });
+        }
+        if shown == 0 && !scanning {
+            ui.label(RichText::new("No matching samples.").weak());
+        }
+    });
+    if let Some((rel, name, row)) = picked {
+        if let Some(row) = row.filter(|_| !library) {
+            state.mapset_selected = Some((rel, row));
+            pick(app, state, name, Source::Lane(row));
+        } else {
+            state.selected = Some(PathBuf::from(&rel));
+            pick(app, state, name, Source::Library(root, PathBuf::from(rel)));
+        }
+    }
 }
 
 fn library(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, matches: &dyn Fn(&str) -> bool) {
