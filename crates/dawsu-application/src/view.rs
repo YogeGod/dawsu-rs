@@ -232,6 +232,10 @@ impl SceneLaneLayout {
     pub fn lane_colour(&self, colour_key: &str) -> Option<&str> {
         self.lane_colours.get(colour_key).map(String::as_str)
     }
+    /// Whether the mapper folded a lane family's numbered layers under its main lane.
+    pub fn family_collapsed(&self, family: &str) -> bool {
+        self.collapsed_families.contains(family)
+    }
 }
 
 impl From<&LaneLayout> for SceneLaneLayout {

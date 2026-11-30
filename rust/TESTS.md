@@ -44,7 +44,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | keysound-bounce | Ported | `bounce.rs` |
 | keysound-track-list | Ported | `keysounds.rs` |
 | lane-handlers | Native test | `timeline.rs` (M, S, name clicks) |
-| lane-headers | Native test; Missing: layer chevron, + and − | `timeline.rs`, `lanes.rs` |
+| lane-headers | Native tests (`familyMains`); ported: family fold arrow and layer guide, + (add numbered layer), − (remove lane, greyed when protected or busy), the 170–250 px column; Missing: the Add lane row | `timeline.rs`, `lanes.rs` |
 | map-preview | Missing: the Map preview | — |
 | mapset-intake | Ported | `start.rs` |
 | micro-hud | Missing: the floating toolbar | — |

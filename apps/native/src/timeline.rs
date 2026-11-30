@@ -68,6 +68,16 @@ pub struct Row {
     pub group: Option<&'static str>,
     pub muted: bool,
     pub solo: bool,
+    /// The lane family (a sample and its numbered layers) and the row's place in it: the main lane
+    /// with a fold arrow, or a layer under it (Tauri `familyParents`, `familyLayers`).
+    pub family: Option<String>,
+    pub family_head: bool,
+    pub layer: bool,
+    /// + adds a numbered layer; − removes the lane (`None`: no − at all, as for a drum row).
+    pub can_add_layer: bool,
+    pub remove: Option<bool>,
+    /// The scene's key for the lane's sample, which removing it names.
+    pub source_key: String,
     /// The drum VST3 tag: `Some(true)` when the lane plays through the instrument, `Some(false)`
     /// when it has a note but is bypassed, `None` when it has no note or no instrument is on.
     pub vst: Option<bool>,
@@ -99,6 +109,7 @@ pub fn lanes_of(scene: &SceneSnapshot) -> Lanes {
     let layout = scene.lane_layout.as_ref();
     let mut rows = lane_rows(scene);
     rows.retain(|row| !row.hits_ms.is_empty());
+    fold_families(scene, &mut rows);
     let default_order = ["normal", "soft", "drum"].map(String::from);
     let order: Vec<&str> = layout.map_or(&default_order[..], |l| l.folder_order()).iter().map(String::as_str).collect();
     let groups: Vec<Option<&str>> = rows.iter().map(|r| r.group).collect();
@@ -134,6 +145,12 @@ pub fn drum_lanes_of(scene: &SceneSnapshot, drums: &[DrumRowSnapshot]) -> Lanes 
             hits_ms: hits.iter().map(|h| h.0).collect(),
             volumes: hits.iter().map(|h| h.1).collect(),
             selected: hits.iter().map(|h| h.2).collect(),
+            // The drum view adds no lanes and removes none (vault rule).
+            family: None,
+            family_head: false,
+            layer: false,
+            can_add_layer: false,
+            remove: None,
             gains: hits.iter().map(|h| h.3).collect(),
             on_object: hits.iter().map(|h| h.4).collect(),
             members,
@@ -143,6 +160,63 @@ pub fn drum_lanes_of(scene: &SceneSnapshot, drums: &[DrumRowSnapshot]) -> Lanes 
         rows.push(row);
     }
     Lanes { rows, header }
+}
+
+/// `familyMains`: each family's main lane among `lanes` (family, index): its lane 1, else its first
+/// lane 0.
+pub fn family_mains(lanes: &[(Option<&str>, Option<u32>)]) -> Vec<(String, usize)> {
+    let mut mains: Vec<(String, usize)> = Vec::new();
+    for (row, (family, index)) in lanes.iter().enumerate() {
+        let Some(family) = family else { continue };
+        let known = mains.iter().position(|m| m.0 == *family);
+        match (index, known) {
+            (Some(1), Some(at)) => mains[at].1 = row,
+            (Some(1), None) | (Some(0), None) => mains.push((family.to_string(), row)),
+            _ => {}
+        }
+    }
+    mains
+}
+
+/// Marks each family's main lane and its layers (Tauri `groupedLaneRows`): a family of two or
+/// more shown lanes under a shown main lane. A folded family's layers leave the list and their
+/// hits show on the main lane.
+fn fold_families(scene: &SceneSnapshot, rows: &mut Vec<Row>) {
+    let info: Vec<(Option<&str>, Option<u32>)> = rows.iter().map(|r| (r.family.as_deref(), scene.lanes[r.scene_row].index)).collect();
+    let mains = family_mains(&info);
+    let mut folded: Vec<(usize, usize)> = Vec::new();
+    for (family, main) in &mains {
+        let members: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].family.as_deref() == Some(family.as_str())).collect();
+        if members.len() < 2 {
+            continue;
+        }
+        rows[*main].family_head = true;
+        let collapsed = scene.lane_layout.as_ref().is_some_and(|l| l.family_collapsed(family));
+        for &i in members.iter().filter(|&&i| i != *main) {
+            rows[i].layer = true;
+            if collapsed {
+                folded.push((i, *main));
+            }
+        }
+    }
+    for &(layer, main) in &folded {
+        let from = &rows[layer];
+        let moved: Vec<_> = (0..from.hits_ms.len()).map(|h| (from.hits_ms[h], from.volumes[h], from.selected[h], from.gains[h], from.on_object[h])).collect();
+        let head = &mut rows[main];
+        let mut all: Vec<_> = (0..head.hits_ms.len()).map(|h| (head.hits_ms[h], head.volumes[h], head.selected[h], head.gains[h], head.on_object[h])).chain(moved).collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        head.hits_ms = all.iter().map(|h| h.0).collect();
+        head.volumes = all.iter().map(|h| h.1).collect();
+        head.selected = all.iter().map(|h| h.2).collect();
+        head.gains = all.iter().map(|h| h.3).collect();
+        head.on_object = all.iter().map(|h| h.4).collect();
+    }
+    let hidden: Vec<usize> = folded.iter().map(|f| f.0).collect();
+    let mut index = 0;
+    rows.retain(|_| {
+        index += 1;
+        !hidden.contains(&(index - 1))
+    });
 }
 
 /// The lane header's VST tag (Tauri `vstRouted` / `vstBypassed`): lit, dim, or none.
@@ -165,7 +239,7 @@ fn lane_rows(scene: &SceneSnapshot) -> Vec<Row> {
             let sound = lane_sound(&lane.name, lane.group, lane.index, lane.family.as_deref());
             let name = layout.and_then(|l| l.lane_name(&lane.colour_key)).map_or(sound.name, str::to_string);
             let colour = layout.and_then(|l| l.lane_colour(&lane.colour_key)).map(str::to_string);
-            Row { scene_row, key: lane.key.clone(), members: vec![scene_row], keys: vec![lane.key.clone()], colour_key: lane.colour_key.clone(), colour, name, set: sound.set, group: lane.group, muted: lane.muted, solo: lane.solo, vst: vst_tag(lane.vst_routed, lane.vst_bypassed), hits_ms: Vec::new(), volumes: Vec::new(), gains: Vec::new(), on_object: Vec::new(), selected: Vec::new() }
+            Row { scene_row, key: lane.key.clone(), members: vec![scene_row], keys: vec![lane.key.clone()], colour_key: lane.colour_key.clone(), colour, name, set: sound.set, group: lane.group, muted: lane.muted, solo: lane.solo, family: lane.family.clone(), family_head: false, layer: false, can_add_layer: lane.can_add_layer, remove: Some(lane.can_delete), source_key: lane.source_key.clone(), vst: vst_tag(lane.vst_routed, lane.vst_bypassed), hits_ms: Vec::new(), volumes: Vec::new(), gains: Vec::new(), on_object: Vec::new(), selected: Vec::new() }
         })
         .collect();
     for ((time, volume, hits), (_, on_object)) in scene.moments.hits_by_time().zip(scene.moments.times()) {
@@ -222,6 +296,12 @@ pub enum Action {
     Keys(crate::roll::Ask),
     /// The VST tag on a lane's header: route the lane through the drum VST3 instrument, or bypass it.
     ToggleVst(usize),
+    /// + on a lane's header: a new numbered layer of that lane's sample.
+    AddLayer(usize),
+    /// − on a lane's header: the lane and its hits go, in one undo step (by its source key).
+    RemoveLane(String),
+    /// The fold arrow on a family's main lane.
+    ToggleFamily(String),
     /// Ctrl+wheel on a lane's header: the lane (by its layout key) takes this colour, or none.
     Colour { colour_key: String, colour: Option<String> },
 }
@@ -288,7 +368,11 @@ pub fn overview_colour(volume: i32) -> egui::Color32 {
     }
 }
 
-const HEADER_W: f32 = 180.0;
+/// The lane header column's width: Tauri's `--lane-default-width`, 18 % of the window between
+/// 170 and 250 px.
+pub fn header_width(window_width: f32) -> f32 {
+    (window_width * 0.18).clamp(170.0, 250.0)
+}
 const RULER_H: f32 = 24.0;
 const SONG_H: f32 = 64.0;
 const ROW_H: f32 = 30.0;
@@ -303,6 +387,8 @@ const VOLUME_H: f32 = 110.0;
 pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Song, view: &mut View, playhead_ms: f64, mut keys: Option<Keys<'_>>, viewer: Option<&dawsu_application::ViewerOverlay>) -> Vec<Action> {
     let p = &crate::theme::DARK;
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+    #[expect(non_snake_case, reason = "was a constant; the column now follows the window as Tauri's does")]
+    let HEADER_W = header_width(ui.ctx().content_rect().width());
     let time_left = rect.left() + HEADER_W;
     let overview = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), rect.max);
     let lower_h = if view.mixer { 0.0 } else { VOLUME_H };
@@ -635,21 +721,54 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 actions.push(ask);
             }
         }
-        // The drum VST3 tag at the header's end: lit while the lane plays through the instrument.
+        // The header's end: VST, + and − (Tauri `LaneHeaders`), right to left.
+        let mut right = time_left - 4.0;
+        let busy = app.is_busy();
+        if let Some(can_delete) = row.remove {
+            right -= 20.0;
+            let minus = Rect::from_min_size(Pos2::new(right, mid - 9.0), egui::vec2(18.0, 18.0));
+            let tip = format!("Remove {}", row.name);
+            if ui.add_enabled_ui(can_delete && !busy, |ui| ui.put(minus, egui::Button::new("−").small())).inner.on_hover_text(&tip).on_disabled_hover_text(format!("{tip}: not while busy or for a protected lane")).clicked() {
+                actions.push(Action::RemoveLane(row.source_key.clone()));
+            }
+        }
+        if row.can_add_layer {
+            right -= 20.0;
+            let plus = Rect::from_min_size(Pos2::new(right, mid - 9.0), egui::vec2(18.0, 18.0));
+            if ui.add_enabled_ui(!busy, |ui| ui.put(plus, egui::Button::new("+").small())).inner.on_hover_text(format!("Add numbered {} layer", row.name)).clicked() {
+                actions.push(Action::AddLayer(row.scene_row));
+            }
+        }
+        // A family's main lane folds its layers; a layer is indented under it by a guide.
+        if row.family_head && let Some(family) = &row.family {
+            let collapsed = !lanes_data.rows.iter().any(|r| r.layer && r.family.as_ref() == Some(family));
+            let arrow = Rect::from_min_size(Pos2::new(rect.left() + 54.0, mid - 9.0), egui::vec2(16.0, 18.0));
+            let label = format!("{} {} layers", if collapsed { "Expand" } else { "Collapse" }, row.name);
+            if ui.put(arrow, egui::Button::new(if collapsed { "▸" } else { "▾" }).small().frame(false)).on_hover_text(label).clicked() {
+                actions.push(Action::ToggleFamily(family.clone()));
+            }
+        } else if row.layer {
+            painter.vline(rect.left() + 62.0, (top + 4.0)..=(top + ROW_H - 4.0), Stroke::new(1.0, p.muted));
+        }
+        // The drum VST3 tag before them: lit while the lane plays through the instrument.
         if let Some(routed) = row.vst {
-            let tag = Rect::from_min_size(Pos2::new(time_left - 46.0, mid - 9.0), egui::vec2(40.0, 18.0));
+            right -= 44.0;
+            let tag = Rect::from_min_size(Pos2::new(right, mid - 9.0), egui::vec2(40.0, 18.0));
             let tip = if routed { "Plays through the drum VST3. Click to bypass it" } else { "Bypassed. Click to play it through the drum VST3" };
             let text = egui::RichText::new("VST").small().color(if routed { p.text } else { p.muted });
             if ui.put(tag, egui::Button::selectable(routed, text).wrap_mode(egui::TextWrapMode::Extend)).on_hover_text(tip).clicked() {
                 actions.push(Action::ToggleVst(row.scene_row));
             }
         }
-        let name_rect = Rect::from_min_max(Pos2::new(rect.left() + 56.0, top), Pos2::new(time_left - if row.vst.is_some() { 50.0 } else { 0.0 }, top + ROW_H));
+        let name_left = rect.left() + if row.family_head || row.layer { 72.0 } else { 56.0 };
+        let name_rect = Rect::from_min_max(Pos2::new(name_left, top), Pos2::new(right - 2.0, top + ROW_H));
         if ui.interact(name_rect, ui.scope_id().with(("lane-name", row.scene_row)), Sense::click()).clicked() {
             actions.push(Action::Activate(row.scene_row));
         }
-        painter.text(Pos2::new(rect.left() + 60.0, mid - 6.0), Align2::LEFT_CENTER, &row.name, FontId::proportional(13.0), if row.muted { p.muted } else { p.text });
-        painter.text(Pos2::new(rect.left() + 60.0, mid + 8.0), Align2::LEFT_CENTER, &row.set, FontId::proportional(10.0), p.muted);
+        // The name gives way to the buttons at the header's end.
+        let name_painter = ui.painter_at(name_rect);
+        name_painter.text(Pos2::new(name_left + 4.0, mid - 6.0), Align2::LEFT_CENTER, &row.name, FontId::proportional(13.0), if row.muted { p.muted } else { p.text });
+        name_painter.text(Pos2::new(name_left + 4.0, mid + 8.0), Align2::LEFT_CENTER, &row.set, FontId::proportional(10.0), p.muted);
         for (hit_index, (&ms, &volume)) in row.hits_ms.iter().zip(&row.volumes).enumerate() {
             let x = time_left + view.x_of(ms);
             if x < time_left - 6.0 || x > main.right() + 6.0 {
@@ -771,6 +890,13 @@ const OBJECT: egui::Color32 = egui::Color32::from_rgb(0xa8, 0x3a, 0x3a);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `familyMains`: lane 1 is the main lane, else the first lane 0; no family, no main.
+    #[test]
+    fn a_family_s_main_lane_is_its_lane_1_else_its_first_lane_0() {
+        let mains = family_mains(&[(Some("clap"), Some(0)), (Some("clap"), Some(2)), (Some("clap"), Some(1)), (None, Some(1)), (Some("finish"), Some(0)), (Some("finish"), Some(0)), (Some("whistle"), Some(3))]);
+        assert_eq!(mains, vec![("clap".to_string(), 2), ("finish".to_string(), 4)]);
+    }
 
     /// Tauri's drum-vst3 test: a routed lane shows the tag lit, a bypassed one dim, any other none
     /// (no note, or no instrument loaded).

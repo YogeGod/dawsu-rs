@@ -386,7 +386,7 @@ impl eframe::App for Native {
             Some(status::Ask::Zoom(value)) => self.view.ms_per_px = 1.0 / 10f64.powf(value),
             // Fit: the whole difficulty across the timeline's width.
             Some(status::Ask::Fit) => {
-                let width = f64::from(ctx.content_rect().width() - 180.0 - if self.app.preferences().show_browser { 240.0 } else { 0.0 } - if self.app.preferences().show_inspector { 290.0 } else { 0.0 }).max(200.0);
+                let width = f64::from(ctx.content_rect().width() - timeline::header_width(ctx.content_rect().width()) - if self.app.preferences().show_browser { 240.0 } else { 0.0 } - if self.app.preferences().show_inspector { 290.0 } else { 0.0 }).max(200.0);
                 self.view.start_ms = 0.0;
                 self.view.ms_per_px = self.app.duration_ms().max(1000.0) / width;
             }
@@ -446,7 +446,7 @@ impl eframe::App for Native {
             self.last_playhead = playhead;
             // Follow playhead (Playback › Follow playhead) pages while playing; a jump always shows.
             if (self.app.is_playing() && self.app.preferences().follow) || jumped {
-                let width = f64::from(ui.available_width() - 180.0) * self.view.ms_per_px;
+                let width = f64::from(ui.available_width() - timeline::header_width(ctx.content_rect().width())) * self.view.ms_per_px;
                 if playhead > self.view.start_ms + width * 0.9 || playhead < self.view.start_ms {
                     self.view.start_ms = playhead - width * 0.1;
                 }
@@ -462,7 +462,7 @@ impl eframe::App for Native {
             let area = ui.available_rect_before_wrap();
             let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, self.graph.viewer());
             // The overview row's header cell (timeline.rs: 180 px wide, the bottom 28 px).
-            let cell = egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - 28.0), egui::pos2(area.left() + 180.0, area.bottom()));
+            let cell = egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - 28.0), egui::pos2(area.left() + timeline::header_width(ctx.content_rect().width()), area.bottom()));
             diagnostics::show(ui, &self.app, self.scene.as_ref(), &mut self.ribbon, cell);
             for action in actions { match action {
                 timeline::Action::Keys(ask) => self.roll.run(&mut self.app, ask),
@@ -475,6 +475,34 @@ impl eframe::App for Native {
                     }
                 }
                 timeline::Action::Command(id) => self.app.command(id),
+                timeline::Action::AddLayer(row) => {
+                    // As Tauri's lane `add_layer`: the lane becomes active, then Add numbered layer runs.
+                    if !self.app.is_busy() {
+                        self.app.set_active_lane(row);
+                        self.app.command("addNumberedLayer");
+                    }
+                }
+                timeline::Action::RemoveLane(key) => {
+                    let found = self.app.document().and_then(|d| {
+                        let lane = d.composer.hitsounds().lanes().iter().find(|l| dawsu_application::presentation::scene_lane_key(&l.identity) == key)?.identity.clone();
+                        Some((d.path.clone(), lane, d.composer.history.version()))
+                    });
+                    let result = found.ok_or_else(|| "A chosen lane no longer exists. Pick the lanes again.".to_string()).and_then(|(map, lane, revision)| self.app.delete_lane(&map, &lane, revision));
+                    if let Err(error) = result {
+                        self.app.set_error(Some(error));
+                    }
+                }
+                timeline::Action::ToggleFamily(family) => {
+                    // The fold is kept with the lane layout, as Tauri's `saveLaneLayout` keeps it.
+                    let mut layout = self.app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
+                    if !layout.collapsed_families.remove(&family) {
+                        layout.collapsed_families.insert(family);
+                    }
+                    let saved = self.app.set_lane_layout(layout).and_then(|()| self.app.save_session());
+                    if let Err(error) = saved {
+                        self.app.set_error(Some(error));
+                    }
+                }
                 timeline::Action::ToggleVst(row) => {
                     // As Tauri's `toggle_lane`: the drum map goes to the app first.
                     self.drums.sync_app(&mut self.app);
