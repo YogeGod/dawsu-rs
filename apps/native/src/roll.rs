@@ -52,6 +52,8 @@ pub struct Roll {
     /// The chord resolver is open, with the policy picked in it.
     pub chords_open: bool,
     policy: &'static str,
+    /// Bounce & Deduplicate… was picked (the app opens the dialog).
+    pub bounce: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -72,7 +74,7 @@ impl Ramp {
 
 impl Default for Roll {
     fn default() -> Self {
-        Roll { summary: None, selected: None, ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, ramp: None, scanning: false, typing: ks::Typing::default(), held: Vec::new(), chords_open: false, policy: "flatten_polyphonic" }
+        Roll { summary: None, selected: None, ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, ramp: None, scanning: false, typing: ks::Typing::default(), held: Vec::new(), chords_open: false, policy: "flatten_polyphonic", bounce: false }
     }
 }
 
@@ -121,6 +123,12 @@ impl Roll {
                 false
             }
         }
+    }
+
+    /// Takes a keysounds answer another window got (a bounce preview, Generate).
+    pub fn take_answer(&mut self, app: &mut Application, answer: Value) {
+        let summary = serde_json::from_value(answer).map_err(|e| format!("Keysounds: {e}"));
+        self.take(app, summary);
     }
 
     /// Reads the summary again (entering the mode, another map).
@@ -657,6 +665,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
     let Some(summary) = roll.summary.clone() else { return };
     let track = summary.active().cloned();
     let mut asks = Vec::new();
+    let mut generate = false;
     egui::CollapsingHeader::new("Keysounds").default_open(true).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label("Track");
@@ -825,10 +834,39 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         if !chords.is_empty() && ui.button(RichText::new(format!("⚠ {chords}  ›")).color(p.warning)).clicked() {
             roll.chords_open = !roll.chords_open;
         }
-        ui.add_enabled(false, egui::Button::new("Generate [Keysounds]")).on_disabled_hover_text("Generate and its bounce come with the export windows (MAP.md W4-4)");
+        // Generate [Keysounds], with Bounce & Deduplicate… beside it.
+        let (_, disabled) = ks::generate_footer(summary.chord_conflicts.len(), any_notes, false);
+        ui.horizontal(|ui| {
+            if ui.add_enabled(!disabled, egui::Button::new(RichText::new("Generate [Keysounds]").strong())).clicked() {
+                generate = true;
+            }
+            ui.add_enabled_ui(!disabled, |ui| {
+                ui.menu_button("▾", |ui| {
+                    if ui.button("Generate [Keysounds]").clicked() {
+                        generate = true;
+                    }
+                    if ui.button("Bounce & Deduplicate…").clicked() {
+                        roll.bounce = true;
+                    }
+                })
+                .response
+                .on_hover_text("More Generate options");
+            });
+        });
     });
     for ask in asks {
         roll.run(app, ask);
+    }
+    if generate {
+        match app.keysounds_action(&json!({ "kind": "generate_keysounds" })) {
+            Ok(answer) => {
+                if let Some(text) = crate::bounce::generated_text(&answer["generated"]) {
+                    app.set_status(text);
+                }
+                roll.take_answer(app, answer);
+            }
+            Err(error) => app.set_error(Some(format!("Generate [Keysounds]: {error}"))),
+        }
     }
 }
 

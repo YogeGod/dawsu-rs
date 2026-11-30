@@ -1,0 +1,368 @@
+//! The bounce dialogs (MAP.md W4-4, Tauri `Vst3BounceModal.svelte`, `KeysoundBounceModal.svelte`,
+//! `BounceSampleBank.svelte`, `OszBudgetGauge.svelte` and `lib/bounce.js`): render the drum VST3
+//! kit, or the keysound tracks, to samples, see each sample and the .osz size against osu!'s
+//! 10 MB ranking ceiling, then commit them to the [Hitsounds] difficulty.
+//!
+//! The renders run on the UI thread, as the native app's VST3 loads do: the dialog shows
+//! "Rendering…" for a frame, then waits for the render (Tauri's Cancel render has nothing to stop
+//! here).
+
+use dawsu_application::bounce_plan::BounceAudioFormat;
+use dawsu_application::drum_view::DrumView;
+use dawsu_application::{Application, VelocityExportMode};
+use eframe::egui::{self, RichText};
+use serde_json::{Value, json};
+
+/// osu!'s ranking ceiling for a mapset's .osz.
+pub const OSZ_LIMIT_BYTES: f64 = 10.0 * 1024.0 * 1024.0;
+
+/// `formatMegabytes`: binary megabytes, two places.
+pub fn format_megabytes(bytes: f64) -> String {
+    format!("{} MB", crate::node_graph::fixed(bytes.max(0.0) / (1024.0 * 1024.0), 2))
+}
+
+/// `budgetTone`: `over` past the limit, `caution` from 85 % of it, else `safe`.
+pub fn budget_tone(total: f64, limit: f64) -> &'static str {
+    let ratio = total / limit.max(1.0);
+    if ratio > 1.0 {
+        "over"
+    } else if ratio >= 0.85 {
+        "caution"
+    } else {
+        "safe"
+    }
+}
+
+/// `dedupPercent`: how many of the notes the unique samples saved, in whole percent.
+pub fn dedup_percent(source_notes: f64, unique: f64) -> i64 {
+    let (total, unique) = (source_notes.max(0.0), unique.max(0.0));
+    if total == 0.0 {
+        return 0;
+    }
+    ((((total - unique) / total) * 100.0 + 0.5).floor()).max(0.0) as i64
+}
+
+/// The .osz size estimate and its bar (`OszBudgetGauge`).
+fn gauge(ui: &mut egui::Ui, base: f64, bounced: f64) {
+    let p = &crate::theme::DARK;
+    let total = base + bounced;
+    let tone = budget_tone(total, OSZ_LIMIT_BYTES);
+    let (label, colour) = match tone {
+        "over" => ("Over 10.0 MB ranking ceiling", p.error),
+        "caution" => ("Near 10.0 MB ceiling", p.warning),
+        _ => ("Ranking safe", p.play),
+    };
+    ui.horizontal(|ui| {
+        ui.label(format!(".osz size estimate: {} / {}", format_megabytes(total), format_megabytes(OSZ_LIMIT_BYTES)));
+        ui.label(RichText::new(label).small().color(colour));
+    });
+    ui.add(egui::ProgressBar::new(((total / OSZ_LIMIT_BYTES).min(1.0)) as f32).fill(colour).desired_height(6.0));
+}
+
+/// The rendered samples, each with ▶ to audition it (`BounceSampleBank`). Returns the one to play.
+fn sample_bank<'a>(ui: &mut egui::Ui, samples: &'a [Value]) -> Option<&'a Value> {
+    let p = &crate::theme::DARK;
+    let mut play = None;
+    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+        for sample in samples {
+            ui.horizontal(|ui| {
+                let name = sample["filename"].as_str().unwrap_or("");
+                if ui.small_button("▶").on_hover_text(format!("Audition {name}")).clicked() {
+                    play = Some(sample);
+                }
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(name).strong());
+                    let peak = sample["peakDbfs"].as_f64().map_or_else(|| "—".into(), |d| format!("{} dBFS", crate::node_graph::fixed(d, 1)));
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("{} ms · {peak}", sample["durationMs"].as_u64().unwrap_or(0))).small().color(p.secondary));
+                        if sample["silent"].as_bool() == Some(true) {
+                            ui.label(RichText::new("Silent render").small().color(p.warning));
+                        }
+                    });
+                });
+                if let Some(uses) = sample["usageCount"].as_u64() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(format!("{uses}×")).color(p.secondary));
+                    });
+                }
+            });
+        }
+    });
+    play
+}
+
+fn format_choice(ui: &mut egui::Ui, id: &str, format: &mut &'static str, enabled: bool) {
+    ui.add_enabled_ui(enabled, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("Format");
+            let shown = if *format == "wav16" { "16-bit WAV (.wav · -1.0 dBFS)" } else { "Ogg Vorbis (.ogg · -1.5 dBFS)" };
+            egui::ComboBox::from_id_salt(id).selected_text(shown).show_ui(ui, |ui| {
+                ui.selectable_value(format, "ogg_vorbis", "Ogg Vorbis (.ogg · -1.5 dBFS)");
+                ui.selectable_value(format, "wav16", "16-bit WAV (.wav · -1.0 dBFS)");
+            });
+        });
+    });
+}
+
+fn target_dbfs(format: &str) -> &'static str {
+    if format == "wav16" { "-1.0 dBFS" } else { "-1.5 dBFS" }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Job {
+    Render,
+    Commit,
+}
+
+/// Bounce VST3 Drum Kit (opened from the drum instrument slot).
+pub struct KitBounce {
+    pub open: bool,
+    exact: bool,
+    format: &'static str,
+    auto_trim: bool,
+    normalize: bool,
+    samples: Vec<Value>,
+    base: f64,
+    bounced: f64,
+    /// A render asked for: it runs next frame, once "Rendering…" has shown.
+    job: Option<(Job, bool)>,
+}
+
+impl Default for KitBounce {
+    fn default() -> Self {
+        KitBounce { open: false, exact: false, format: "ogg_vorbis", auto_trim: true, normalize: true, samples: Vec::new(), base: 0.0, bounced: 0.0, job: None }
+    }
+}
+
+impl KitBounce {
+    fn mode(&self) -> VelocityExportMode {
+        if self.exact { VelocityExportMode::ExactPerVolume } else { VelocityExportMode::Tiered { max_interval: 20 } }
+    }
+    fn audio_format(&self) -> BounceAudioFormat {
+        if self.format == "wav16" { BounceAudioFormat::Wav16 } else { BounceAudioFormat::OggVorbis }
+    }
+}
+
+pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, state: &mut KitBounce) {
+    if !state.open {
+        return;
+    }
+    match state.job {
+        Some((job, true)) => {
+            state.job = None;
+            drums.sync_app(app);
+            if job == Job::Render {
+                match app.preview_drum_vst_render_with_options(state.mode(), state.audio_format(), state.normalize, state.auto_trim) {
+                    Ok(res) => {
+                        state.samples = res["samples"].as_array().cloned().unwrap_or_default();
+                        state.base = res["baseBytes"].as_f64().unwrap_or(0.0);
+                        state.bounced = res["bouncedBytes"].as_f64().unwrap_or(0.0);
+                    }
+                    Err(error) => {
+                        state.samples.clear();
+                        app.set_error(Some(format!("Bounce Preview: {error}")));
+                    }
+                }
+            } else {
+                match app.render_drum_vst_with_options(state.mode(), state.audio_format(), state.normalize, state.auto_trim) {
+                    Ok((plan, outputs)) => {
+                        app.set_status(format!("Bounced VST3 drums: staged {} samples across {} hits.", outputs.len(), plan.assignments.len()));
+                        state.open = false;
+                        return;
+                    }
+                    Err(error) => app.set_error(Some(format!("Bounce VST3 Kit: {error}"))),
+                }
+            }
+        }
+        Some((job, false)) => {
+            state.job = Some((job, true));
+            ctx.request_repaint();
+        }
+        None => {}
+    }
+    let busy = state.job.is_some();
+    let mut open = true;
+    egui::Window::new("Bounce VST3 Drum Kit").id(egui::Id::unique("bounce-kit")).open(&mut open).collapsible(false).default_width(520.0).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Velocity mode");
+                egui::ComboBox::from_id_salt("bounce-kit-mode").selected_text(if state.exact { "Exact per volume" } else { "Smart 3-Tier (Ghost / Mid / Hard)" }).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut state.exact, false, "Smart 3-Tier (Ghost / Mid / Hard)");
+                    ui.selectable_value(&mut state.exact, true, "Exact per volume");
+                });
+            });
+        });
+        format_choice(ui, "bounce-kit-format", &mut state.format, !busy);
+        ui.add_enabled(!busy, egui::Checkbox::new(&mut state.auto_trim, "Auto-trim (-60 dBFS)"));
+        ui.add_enabled(!busy, egui::Checkbox::new(&mut state.normalize, format!("Uniform kit peak normalize ({})", target_dbfs(state.format))));
+        gauge(ui, state.base, state.bounced);
+        if let Some(sample) = sample_bank(ui, &state.samples)
+            && let Some(vst) = app.drum_vst()
+        {
+            let note = sample["pitch"].as_u64().unwrap_or(36).min(127) as u8;
+            vst.preview(note, sample["velocity"].as_u64().unwrap_or(100).clamp(1, 127) as u8);
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            if busy {
+                ui.spinner();
+                ui.label("Rendering…");
+            } else {
+                if ui.button("Render preview").clicked() {
+                    state.job = Some((Job::Render, false));
+                }
+                let n = state.samples.len();
+                if ui.add_enabled(n > 0, egui::Button::new(RichText::new(format!("Commit {n} {} to [Hitsounds] →", if n == 1 { "Sample" } else { "Samples" })).strong())).clicked() {
+                    state.job = Some((Job::Commit, false));
+                }
+            }
+        });
+    });
+    if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !busy {
+        state.open = false;
+    }
+}
+
+/// Bounce & Deduplicate Keysounds (from Generate's ▾ in the Keysounds Inspector).
+pub struct KeyBounce {
+    pub open: bool,
+    velocity_buckets: u32,
+    duration_ms: u32,
+    flatten: bool,
+    format: &'static str,
+    preview: Option<Value>,
+    job: Option<(Job, bool)>,
+}
+
+impl Default for KeyBounce {
+    fn default() -> Self {
+        KeyBounce { open: false, velocity_buckets: 4, duration_ms: 50, flatten: true, format: "ogg_vorbis", preview: None, job: None }
+    }
+}
+
+impl KeyBounce {
+    /// Opens the dialog and renders its preview, as Tauri's `openBounceModal` does.
+    pub fn show(&mut self) {
+        self.open = true;
+        self.job = Some((Job::Render, false));
+    }
+    fn options(&self, kind: &str) -> Value {
+        json!({ "kind": kind, "velocityBuckets": self.velocity_buckets, "durationBucketMs": self.duration_ms, "flattenChords": self.flatten, "format": self.format })
+    }
+}
+
+/// `generateToast`'s words, for the status line.
+pub fn generated_text(generated: &Value) -> Option<String> {
+    let file = generated["fileName"].as_str()?;
+    let synced = generated["syncedCount"].as_u64().unwrap_or(0);
+    let unsynced = generated["unsyncedCount"].as_u64().unwrap_or(0);
+    let notes = if synced == 1 { "1 synced note".to_string() } else { format!("{synced} synced notes") };
+    Some(format!("[Keysounds] generated: wrote {file} with {notes}{}", if unsynced > 0 { format!(" ({unsynced} not on an object).") } else { ".".into() }))
+}
+
+pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate::roll::Roll, state: &mut KeyBounce) {
+    if !state.open {
+        return;
+    }
+    match state.job {
+        Some((job, true)) => {
+            state.job = None;
+            let kind = if job == Job::Render { "preview_bounce" } else { "generate_keysounds" };
+            match app.keysounds_action(&state.options(kind)) {
+                Ok(answer) => {
+                    if job == Job::Render {
+                        state.preview = answer.get("bouncePreview").cloned();
+                    } else {
+                        if let Some(text) = generated_text(&answer["generated"]) {
+                            app.set_status(text);
+                        }
+                        state.open = false;
+                    }
+                    roll.take_answer(app, answer);
+                    if !state.open {
+                        return;
+                    }
+                }
+                Err(error) => app.set_error(Some(format!("{}: {error}", if job == Job::Render { "Bounce preview" } else { "Generate [Keysounds]" }))),
+            }
+        }
+        Some((job, false)) => {
+            state.job = Some((job, true));
+            ctx.request_repaint();
+        }
+        None => {}
+    }
+    let busy = state.job.is_some();
+    let empty = Vec::new();
+    let preview = state.preview.clone().unwrap_or_default();
+    let samples = preview["samples"].as_array().unwrap_or(&empty);
+    let source = preview["sourceNotes"].as_f64().unwrap_or(0.0);
+    let mut audition = Vec::new();
+    let mut open = true;
+    egui::Window::new("Bounce & Deduplicate Keysounds").id(egui::Id::unique("bounce-keys")).open(&mut open).collapsible(false).default_width(520.0).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
+        ui.label(format!("{} MIDI notes → {} unique samples ({}% deduplicated)", source as i64, samples.len(), dedup_percent(source, samples.len() as f64)));
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Velocity buckets");
+                ui.add(egui::DragValue::new(&mut state.velocity_buckets).range(1..=16));
+                ui.label("Duration step (ms)");
+                ui.add(egui::DragValue::new(&mut state.duration_ms).range(25..=500).speed(25.0));
+            });
+        });
+        format_choice(ui, "bounce-keys-format", &mut state.format, !busy);
+        ui.add_enabled(!busy, egui::Checkbox::new(&mut state.flatten, format!("Flatten chords (uniform gain {})", target_dbfs(state.format))));
+        gauge(ui, preview["baseBytes"].as_f64().unwrap_or(0.0), preview["bouncedBytes"].as_f64().unwrap_or(0.0));
+        if let Some(sample) = sample_bank(ui, samples) {
+            let pitches: Vec<u8> = sample["pitches"].as_array().map(|a| a.iter().filter_map(Value::as_u64).map(|p| p.min(127) as u8).collect()).unwrap_or_else(|| vec![60]);
+            audition = pitches;
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            if busy {
+                ui.spinner();
+                ui.label("Rendering…");
+            } else {
+                if ui.button("Render preview").clicked() {
+                    state.job = Some((Job::Render, false));
+                }
+                if ui.add_enabled(!samples.is_empty(), egui::Button::new(RichText::new(format!("Commit {} Keysounds to [Hitsounds] →", samples.len())).strong())).clicked() {
+                    state.job = Some((Job::Commit, false));
+                }
+            }
+        });
+    });
+    for pitch in audition {
+        roll.run(app, crate::roll::Ask::Preview(pitch, 100));
+    }
+    if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !busy {
+        state.open = false;
+    }
+}
+
+/// True while a bounce dialog is open (the timeline's keys wait).
+pub fn modal(kit: &KitBounce, keys: &KeyBounce) -> bool {
+    kit.open || keys.open
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bounce_helpers_equal_the_recorded_js() {
+        let c: Value = serde_json::from_str(include_str!("cases/bounce.json")).unwrap();
+        let f = |v: &Value| v.as_f64().unwrap();
+        for x in c["mb"].as_array().unwrap() {
+            assert_eq!(format_megabytes(f(&x[0])), x[1].as_str().unwrap(), "{x}");
+        }
+        for x in c["tone"].as_array().unwrap() {
+            assert_eq!(budget_tone(f(&x[0]), OSZ_LIMIT_BYTES), x[1].as_str().unwrap(), "{x}");
+            assert_eq!(budget_tone(f(&x[0]), 1000.0), x[2].as_str().unwrap(), "{x}");
+        }
+        for x in c["dedup"].as_array().unwrap() {
+            assert_eq!(dedup_percent(f(&x[0]), f(&x[1])) as f64, f(&x[2]), "{x}");
+        }
+        let toast = generated_text(&json!({ "fileName": "a [Keysounds].osu", "syncedCount": 1, "unsyncedCount": 2 }));
+        assert_eq!(toast.as_deref(), Some("[Keysounds] generated: wrote a [Keysounds].osu with 1 synced note (2 not on an object)."));
+    }
+}
