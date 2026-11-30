@@ -19,6 +19,7 @@ mod menus_data;
 mod palette;
 mod prompts;
 mod roll;
+mod stems;
 mod tools;
 mod theme;
 mod timeline;
@@ -40,7 +41,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default() }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default() }))
     }))
 }
 
@@ -76,6 +77,8 @@ struct Native {
     /// The Export window, and the drum hit detection window.
     export: export::Export,
     drum_window: drum_detect::DrumWindow,
+    /// Playback › Separate drums (AI)….
+    stem_window: stems::StemWindow,
 }
 
 /// Keysounds mode's keys (Tauri `KeysoundsModal` `onKeydown`): Ctrl+Z and Ctrl+Y undo and redo the
@@ -205,7 +208,7 @@ impl eframe::App for Native {
                 self.roll.refresh(&mut self.app);
             }
         }
-        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !self.prompt_open && !ctx.egui_wants_keyboard_input();
+        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !stems::modal(&self.stem_window) && !self.prompt_open && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
         let over_mixer = self.mixer.open && ctx.input(|i| i.pointer.hover_pos()).zip(self.mixer_rect).is_some_and(|(p, r)| r.contains(p));
         if keys_free && self.keys_mode {
@@ -231,6 +234,13 @@ impl eframe::App for Native {
                     }
                     Some(menus::Ask::Palette) => self.palette.open(),
                     Some(menus::Ask::Window("drumDetection")) => self.drum_window.open = true,
+                    Some(menus::Ask::Window("separateDrumsAi")) => self.stem_window.show(),
+                    Some(menus::Ask::Window("attachDrumStem")) => {
+                        if let Some(file) = rfd::FileDialog::new().set_title("Attach drum stem").add_filter("Audio", &["wav", "ogg", "mp3", "flac"]).pick_file() {
+                            self.app.load_drum_stem(file);
+                        }
+                    }
+                    Some(menus::Ask::Window("clearDrumStem")) => self.app.clear_drum_stem(),
                     Some(menus::Ask::Window(_)) => {}
                     None => {}
                 }
@@ -345,6 +355,7 @@ impl eframe::App for Native {
         drums::windows(&ctx, &mut self.app, &mut self.drums, self.drum_view.as_ref(), self.scene.as_ref(), &mut self.drum_ui);
         export::window(&ctx, &mut self.app, &mut self.export);
         drum_detect::window(&ctx, &mut self.app, &mut self.drum_window);
+        stems::window(&ctx, &mut self.app, &mut self.stem_window);
         self.prompt_open = prompts::show(&ctx, &mut self.app);
         if self.keys_mode {
             roll::chord_window(&ctx, &mut self.app, &mut self.roll);

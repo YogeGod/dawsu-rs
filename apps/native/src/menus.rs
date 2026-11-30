@@ -15,8 +15,8 @@ pub enum Ask {
     Window(&'static str),
 }
 
-/// The menu rows (by id) that open a native window instead of running a catalogue command.
-pub const WINDOWS: [&str; 1] = ["drumDetection"];
+/// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
+pub const WINDOWS: [&str; 4] = ["drumDetection", "separateDrumsAi", "attachDrumStem", "clearDrumStem"];
 
 pub fn show(ui: &mut egui::Ui, app: &mut Application) -> Option<Ask> {
     let mut ask = None;
