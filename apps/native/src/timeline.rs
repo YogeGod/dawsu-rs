@@ -66,6 +66,9 @@ pub struct Row {
     pub group: Option<&'static str>,
     pub muted: bool,
     pub solo: bool,
+    /// The drum VST3 tag: `Some(true)` when the lane plays through the instrument, `Some(false)`
+    /// when it has a note but is bypassed, `None` when it has no note or no instrument is on.
+    pub vst: Option<bool>,
     pub hits_ms: Vec<f64>,
     /// Each hit's volume (its own gain, else its moment's), or `None` when it is muted.
     pub volumes: Vec<Option<i32>>,
@@ -135,6 +138,15 @@ pub fn drum_lanes_of(scene: &SceneSnapshot, drums: &[DrumRowSnapshot]) -> Lanes 
     Lanes { rows, header }
 }
 
+/// The lane header's VST tag (Tauri `vstRouted` / `vstBypassed`): lit, dim, or none.
+pub fn vst_tag(routed: Option<bool>, bypassed: Option<bool>) -> Option<bool> {
+    match (routed, bypassed) {
+        (Some(true), _) => Some(true),
+        (_, Some(true)) => Some(false),
+        _ => None,
+    }
+}
+
 /// One row per scene lane, in scene order, with its hits.
 fn lane_rows(scene: &SceneSnapshot) -> Vec<Row> {
     let layout = scene.lane_layout.as_ref();
@@ -146,7 +158,7 @@ fn lane_rows(scene: &SceneSnapshot) -> Vec<Row> {
             let sound = lane_sound(&lane.name, lane.group, lane.index, lane.family.as_deref());
             let name = layout.and_then(|l| l.lane_name(&lane.colour_key)).map_or(sound.name, str::to_string);
             let colour = layout.and_then(|l| l.lane_colour(&lane.colour_key)).map(str::to_string);
-            Row { scene_row, key: lane.key.clone(), members: vec![scene_row], keys: vec![lane.key.clone()], colour_key: lane.colour_key.clone(), colour, name, set: sound.set, group: lane.group, muted: lane.muted, solo: lane.solo, hits_ms: Vec::new(), volumes: Vec::new(), selected: Vec::new() }
+            Row { scene_row, key: lane.key.clone(), members: vec![scene_row], keys: vec![lane.key.clone()], colour_key: lane.colour_key.clone(), colour, name, set: sound.set, group: lane.group, muted: lane.muted, solo: lane.solo, vst: vst_tag(lane.vst_routed, lane.vst_bypassed), hits_ms: Vec::new(), volumes: Vec::new(), selected: Vec::new() }
         })
         .collect();
     for (time, volume, hits) in scene.moments.hits_by_time() {
@@ -199,6 +211,8 @@ pub enum Action {
     OpenMixer,
     /// Something for the keysound roll to do (Keysounds mode).
     Keys(crate::roll::Ask),
+    /// The VST tag on a lane's header: route the lane through the drum VST3 instrument, or bypass it.
+    ToggleVst(usize),
     /// Ctrl+wheel on a lane's header: the lane (by its layout key) takes this colour, or none.
     Colour { colour_key: String, colour: Option<String> },
 }
@@ -607,7 +621,16 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 actions.push(ask);
             }
         }
-        let name_rect = Rect::from_min_max(Pos2::new(rect.left() + 56.0, top), Pos2::new(time_left, top + ROW_H));
+        // The drum VST3 tag at the header's end: lit while the lane plays through the instrument.
+        if let Some(routed) = row.vst {
+            let tag = Rect::from_min_size(Pos2::new(time_left - 46.0, mid - 9.0), egui::vec2(40.0, 18.0));
+            let tip = if routed { "Plays through the drum VST3. Click to bypass it" } else { "Bypassed. Click to play it through the drum VST3" };
+            let text = egui::RichText::new("VST").small().color(if routed { p.text } else { p.muted });
+            if ui.put(tag, egui::Button::selectable(routed, text).wrap_mode(egui::TextWrapMode::Extend)).on_hover_text(tip).clicked() {
+                actions.push(Action::ToggleVst(row.scene_row));
+            }
+        }
+        let name_rect = Rect::from_min_max(Pos2::new(rect.left() + 56.0, top), Pos2::new(time_left - if row.vst.is_some() { 50.0 } else { 0.0 }, top + ROW_H));
         if ui.interact(name_rect, ui.scope_id().with(("lane-name", row.scene_row)), Sense::click()).clicked() {
             actions.push(Action::Activate(row.scene_row));
         }
@@ -714,6 +737,16 @@ const OBJECT: egui::Color32 = egui::Color32::from_rgb(0xa8, 0x3a, 0x3a);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tauri's drum-vst3 test: a routed lane shows the tag lit, a bypassed one dim, any other none
+    /// (no note, or no instrument loaded).
+    #[test]
+    fn the_vst_tag_is_lit_when_routed_dim_when_bypassed() {
+        assert_eq!(vst_tag(Some(true), Some(false)), Some(true));
+        assert_eq!(vst_tag(Some(false), Some(true)), Some(false));
+        assert_eq!(vst_tag(Some(false), Some(false)), None);
+        assert_eq!(vst_tag(None, None), None);
+    }
     use dawsu_test_support::Scratch;
 
     #[test]

@@ -29,7 +29,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | diff-ribbon | Ported: `ribbonRowRects`, `ribbonRowAtY`, `ribbonRowSummary` (cases recorded) and Diffs (N) with its rows, from the backend's `PreviewDiffCache` | `diagnostics.rs` |
 | drum-instrument | Ported | `drums.rs` |
 | drum-map-editor | Ported | `drums.rs` |
-| drum-vst3 | Ported (GM notes); Missing: per-lane VST routing tags | `drums.rs`, `drum_vst.rs` |
+| drum-vst3 | Ported (GM notes, per-lane VST tag lit / dim / none; Native test) | `drums.rs`, `drum_vst.rs`, `timeline.rs` |
 | drum-window | Ported | `drum_detect.rs` |
 | editor-menu | Native test | `menus.rs` (every command in the catalogue; toggles read back) |
 | export-review-pane | Tauri only (CSS wrapping) | — |

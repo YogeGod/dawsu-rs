@@ -473,6 +473,13 @@ impl eframe::App for Native {
                     }
                 }
                 timeline::Action::Command(id) => self.app.command(id),
+                timeline::Action::ToggleVst(row) => {
+                    // As Tauri's `toggle_lane`: the drum map goes to the app first.
+                    self.drums.sync_app(&mut self.app);
+                    if let Err(error) = self.app.toggle_drum_vst_lane(row) {
+                        self.app.set_error(Some(error));
+                    }
+                }
                 timeline::Action::Pointer { phase, ms, row, x, y, right, clicks, visible_rows, value } => {
                     tools::pointer(&mut self.app, phase, ms, row, (x, y), right, clicks, ctx.input(|i| i.modifiers), &visible_rows, value);
                 }

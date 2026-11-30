@@ -277,6 +277,7 @@ mod tests {
             group: None,
             muted: false,
             solo: false,
+            vst: None,
             hits_ms: vec![0.0; volumes.len()],
             volumes: volumes.to_vec(),
             selected: selected.to_vec(),
