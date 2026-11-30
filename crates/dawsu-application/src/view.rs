@@ -126,6 +126,10 @@ pub struct SceneMoments {
 }
 
 impl SceneMoments {
+    /// Each moment's time and whether a hit object sits there (what Snap's Objects mode snaps to).
+    pub fn times(&self) -> impl Iterator<Item = (f64, bool)> + '_ {
+        self.moments.iter().map(|m| (m.time, m.on_object))
+    }
     /// Each moment's time and volume with its hits: the row (an index into `SceneSnapshot::lanes`),
     /// the hit's own gain when it has one, whether it is muted and whether it is selected. What a
     /// native frontend draws, read without the JSON tuples the WebView gets.

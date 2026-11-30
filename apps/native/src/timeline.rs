@@ -164,6 +164,13 @@ pub fn moment_volumes(lanes: &Lanes) -> Vec<(f64, i32)> {
     by_time
 }
 
+/// Keysounds mode: the roll takes the lanes' place (its state, Snap and the Draw tool's key).
+pub struct Keys<'a> {
+    pub roll: &'a mut crate::roll::Roll,
+    pub snap: &'a crate::keysounds::SnapScene,
+    pub draw_key: Option<&'a str>,
+}
+
 /// What a click on the timeline asks for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -180,6 +187,8 @@ pub enum Action {
     MomentVolume { ms: f64, value: i32 },
     /// A click on a lane's name makes it the active lane (the Inspector's Lane section).
     Activate(usize),
+    /// Something for the keysound roll to do (Keysounds mode).
+    Keys(crate::roll::Ask),
     /// Ctrl+wheel on a lane's header: the lane (by its layout key) takes this colour, or none.
     Colour { colour_key: String, colour: Option<String> },
 }
@@ -253,7 +262,7 @@ const VOLUME_H: f32 = 110.0;
 /// pans time, Ctrl+wheel zooms time at the pointer (dawsu!'s DAW preset); a click on the overview
 /// moves the view there. Returns the time a click on the ruler, the song row or the lanes asks
 /// the playhead to move to.
-pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Song, view: &mut View, playhead_ms: f64) -> Vec<Action> {
+pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Song, view: &mut View, playhead_ms: f64, mut keys: Option<Keys<'_>>) -> Vec<Action> {
     let p = &crate::theme::DARK;
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     let time_left = rect.left() + HEADER_W;
@@ -277,7 +286,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }));
         if hover.is_some_and(|p| p.x < time_left) {
             header_wheel = hover.zip(notch).map(|(p, dy)| (p.y, if dy < 0.0 { 1 } else { -1 }));
-        } else if zoom != 1.0 {
+        } else if zoom != 1.0 && !(keys.is_some() && shift) {
+            // Ctrl+Shift+wheel over the keysound roll sets its row height instead.
             let x = ui.input(|i| i.pointer.hover_pos()).map_or(0.0, |p| p.x - time_left);
             view.zoom_at(x, 1.0 / f64::from(zoom));
         } else if shift || scroll.x != 0.0 {
@@ -298,6 +308,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     }
 
     // The lanes: presses, moves and releases go to the editor's tools as the Tauri canvas sends them.
+    if keys.is_none() {
     let visible_rows: Vec<usize> = lanes_data.header.iter().filter_map(|h| match h { HeaderRow::Lane(i) => Some(lanes_data.rows[*i].scene_row), _ => None }).collect();
     // The lane at `y`, as the Tauri pointer finds it: `clamp` keeps a drag on the first or last row
     // when it leaves the lanes; a folder row has no lane.
@@ -371,6 +382,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             actions.push(pointer(dawsu_application::PointerPhase::Move, 1));
         }
     }
+    }
     view.start_ms = view.start_ms.max(-1000.0);
 
     let painter = ui.painter_at(rect);
@@ -429,7 +441,26 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         painter.circle(Pos2::new(x, object_y), 9.0, OBJECT, Stroke::new(1.5, p.text));
     }
 
-    for (i, header_row) in lanes_data.header.iter().enumerate() {
+    if let Some(keys) = keys.as_mut() {
+        // Keysounds mode: the track list and keys, the roll and the velocity lane.
+        let tick_list = ticks(app, view, width);
+        let objects: Vec<f64> = song.objects.iter().map(|o| o.1).collect();
+        let frame = crate::roll::Frame {
+            side: Rect::from_min_max(Pos2::new(rect.left(), lanes.top()), Pos2::new(time_left, lanes.bottom())),
+            area: lanes,
+            lower_side: Rect::from_min_max(Pos2::new(rect.left(), volume_lane.top()), Pos2::new(time_left, volume_lane.bottom())),
+            lower: volume_lane,
+            start_ms: view.start_ms,
+            ms_per_px: view.ms_per_px,
+            ticks: &tick_list,
+            objects: &objects,
+            snap: keys.snap,
+            draw_key: keys.draw_key,
+            tool: app.tool(),
+        };
+        actions.extend(crate::roll::show(ui, keys.roll, &frame, response.hovered()).into_iter().map(Action::Keys));
+    }
+    for (i, header_row) in lanes_data.header.iter().enumerate().filter(|_| keys.is_none()) {
         let top = lanes.top() + i as f32 * ROW_H;
         if top > lanes.bottom() {
             break;
@@ -501,6 +532,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     }
 
     // The volume lane: each moment's loudest hit as a bar in its volume colour, over 0-100 guides.
+    if keys.is_none() {
     let volume_header = Rect::from_min_max(Pos2::new(rect.left(), volume_lane.top()), Pos2::new(time_left, volume_lane.bottom()));
     painter.rect_filled(volume_header, 0.0, p.panel);
     painter.rect_filled(volume_lane, 0.0, p.canvas);
@@ -519,6 +551,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let h = volume_lane.height() * volume as f32 / 100.0;
         painter.line_segment([Pos2::new(x, volume_lane.bottom()), Pos2::new(x, volume_lane.bottom() - h)], Stroke::new(3.0, crate::theme::volume_colour(volume)));
     }
+    }
 
     // Overview: every moment of the song as a dot in its volume band, and the part in view.
     painter.rect_filled(overview, 0.0, p.panel);
@@ -536,7 +569,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
 
     // The box-select (and Range) rectangle while the editor's tool draws one, from the press to the
     // pointer, as the Tauri canvas draws it.
-    let marquee = matches!(app.document().map(|d| d.composer.preview), Some(dawsu_editor::tools::ToolPreview::Marquee { .. } | dawsu_editor::tools::ToolPreview::RangeBand { .. }));
+    let marquee = keys.is_none() && matches!(app.document().map(|d| d.composer.preview), Some(dawsu_editor::tools::ToolPreview::Marquee { .. } | dawsu_editor::tools::ToolPreview::RangeBand { .. }));
     if let (true, Some((ms, y)), Some(to)) = (marquee && view.pressing, view.press_at, view.last_pointer) {
         let from = Pos2::new(time_left + view.x_of(ms), y);
         if from.distance(to) > 3.0 {
@@ -548,7 +581,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
 
     // Each tool's cursor over the lanes (shortcut: egui has no image cursors, so Draw and Erase
     // show the crosshair the other tools use instead of the Tauri pencil and eraser).
-    if response.hovered() && ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| lanes.contains(p)) {
+    if keys.is_none() && response.hovered() && ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| lanes.contains(p)) {
         use dawsu_editor::tools::ToolKind;
         ui.ctx().set_cursor_icon(match app.tool() {
             ToolKind::Select => egui::CursorIcon::Default,

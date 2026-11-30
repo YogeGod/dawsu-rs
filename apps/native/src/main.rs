@@ -8,11 +8,13 @@ mod browser;
 mod colour;
 mod drums;
 mod input;
+mod keysounds;
 mod inspector;
 mod lanes;
 mod menus;
 mod menus_data;
 mod palette;
+mod roll;
 mod tools;
 mod theme;
 mod timeline;
@@ -34,7 +36,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default() }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None }))
     }))
 }
 
@@ -58,6 +60,51 @@ struct Native {
     drum_view: Option<dawsu_application::drum_view::DrumViewSnapshot>,
     drum_rev: u64,
     drum_ui: drums::DrumUi,
+    /// Keysounds mode: the piano roll in the lanes' place, and the map its summary was read for.
+    keys_mode: bool,
+    roll: roll::Roll,
+    roll_for: Option<PathBuf>,
+}
+
+/// Keysounds mode's keys (Tauri `KeysoundsModal` `onKeydown`): Ctrl+Z and Ctrl+Y undo and redo the
+/// keysound edits, Space plays, Home goes to the start, L cycles, Delete removes the selected note;
+/// only the plain tool keys 1-4 reach the editor's keymap.
+fn keysound_keys(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll) {
+    let presses: Vec<(egui::Key, egui::Modifiers)> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
+        egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*key, *modifiers)),
+        _ => None,
+    }).collect());
+    use egui::Key;
+    for (key, m) in presses {
+        if m.command && !m.alt {
+            match key {
+                Key::Z if !m.shift => {
+                    roll.send(app, serde_json::json!({ "kind": "undo" }));
+                }
+                Key::Y | Key::Z => {
+                    roll.send(app, serde_json::json!({ "kind": "redo" }));
+                }
+                _ => {}
+            }
+        } else if !m.command && !m.alt && !m.shift {
+            match key {
+                Key::Space => app.command("play"),
+                Key::Home => app.command("start"),
+                Key::L => app.command("cycle"),
+                Key::Delete | Key::Backspace => {
+                    if let (Some(track), Some(index)) = (roll.track_id(), roll.selected.take()) {
+                        roll.send(app, serde_json::json!({ "kind": "delete_note", "trackId": track, "noteIndex": index }));
+                    }
+                }
+                Key::Num1 | Key::Num2 | Key::Num3 | Key::Num4 => {
+                    if let Some(chord) = input::chord(key, m) {
+                        app.key(chord);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 fn mix(app: &mut Application, keys: &[String], operation: &str) {
@@ -96,7 +143,7 @@ impl eframe::App for Native {
         self.token = Some(token);
         if path != self.rows_for {
             self.song = timeline::song(&self.app);
-            self.rows_for = path;
+            self.rows_for = path.clone();
             // Open where the hits start, not at 0:00 (Pan's first object is at 0:29.582).
             let first = self.lanes.rows.iter().filter_map(|r| r.hits_ms.first().copied()).fold(f64::INFINITY, f64::min);
             self.view = timeline::View { start_ms: if first.is_finite() { first - 1000.0 } else { 0.0 }, ..timeline::View::default() };
@@ -110,7 +157,17 @@ impl eframe::App for Native {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {
             self.palette.open();
         }
-        if self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !ctx.egui_wants_keyboard_input() {
+        // Keysounds mode reads its summary on entry and again for another map.
+        if self.keys_mode && self.roll_for != path {
+            self.roll_for = path.clone();
+            if path.is_some() {
+                self.roll.refresh(&mut self.app);
+            }
+        }
+        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !ctx.egui_wants_keyboard_input();
+        if keys_free && self.keys_mode {
+            keysound_keys(&ctx, &mut self.app, &mut self.roll);
+        } else if keys_free {
             let presses: Vec<_> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
                 egui::Event::Key { key, pressed: true, modifiers, .. } => input::chord(*key, *modifiers),
                 _ => None,
@@ -140,9 +197,16 @@ impl eframe::App for Native {
             ui.horizontal(|ui| {
                 transport::show(ui, &mut self.app, &mut self.transport);
                 ui.separator();
-                drums::mode_bar(ui, &mut self.app, &mut self.drums, self.drum_view.as_ref(), &mut self.drum_ui);
+                if drums::mode_bar(ui, &mut self.app, &mut self.drums, self.drum_view.as_ref(), &mut self.drum_ui, &mut self.keys_mode) {
+                    self.roll_for = None;
+                }
                 ui.separator();
                 tools::show(ui, &mut self.app, self.scene.as_ref());
+                if self.keys_mode {
+                    ui.separator();
+                    ui.toggle_value(&mut self.roll.ghosts, "Ghosts").on_hover_text("The other tracks' notes, greyed");
+                    ui.toggle_value(&mut self.roll.object_lines, "Object lines").on_hover_text("A line at each hit object");
+                }
             });
         });
         egui::Panel::bottom("status").show(ui, |ui| {
@@ -171,7 +235,17 @@ impl eframe::App for Native {
                     self.view.start_ms = playhead - width * 0.1;
                 }
             }
-            for action in timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead) { match action {
+            let snap = self.scene.as_ref().map(keysounds::SnapScene::of).unwrap_or_default();
+            let draw_key = if self.keys_mode {
+                let draw = dawsu_editor::tools::ToolKind::Draw.command().id;
+                self.app.shortcuts().into_iter().find(|(id, _, _)| *id == draw).and_then(|s| s.2.first().cloned())
+            } else {
+                None
+            };
+            let keys = self.keys_mode.then_some(timeline::Keys { roll: &mut self.roll, snap: &snap, draw_key: draw_key.as_deref() });
+            let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys);
+            for action in actions { match action {
+                timeline::Action::Keys(ask) => self.roll.run(&mut self.app, ask),
                 timeline::Action::Seek(ms) => self.app.seek(ms),
                 timeline::Action::Pointer { phase, ms, row, x, y, right, clicks, visible_rows, value } => {
                     tools::pointer(&mut self.app, phase, ms, row, (x, y), right, clicks, ctx.input(|i| i.modifiers), &visible_rows, value);

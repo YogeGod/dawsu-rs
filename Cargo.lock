@@ -1633,6 +1633,8 @@ dependencies = [
  "dawsu-test-support",
  "eframe",
  "rfd",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

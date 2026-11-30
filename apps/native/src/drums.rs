@@ -232,31 +232,40 @@ fn act(app: &mut Application, drums: &mut DrumView, action: DrumMapAction) {
     report(app, result);
 }
 
-/// The Hitsounds / Drums switch (the Tauri toolbar's mode buttons: Drums again opens Drum Map
-/// Setup) and, in the Drums view or with a VST3 loaded, the drum instrument slot.
-pub fn mode_bar(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: Option<&DrumViewSnapshot>, state: &mut DrumUi) {
+/// The Hitsounds / Drums / Keysounds switch (the Tauri toolbar's mode buttons: Drums again opens
+/// Drum Map Setup) and, in the Drums view or with a VST3 loaded, the drum instrument slot. True
+/// when Keysounds mode was just entered.
+pub fn mode_bar(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: Option<&DrumViewSnapshot>, state: &mut DrumUi, keys: &mut bool) -> bool {
     if state.scanning {
         poll_scan(app, state);
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
     }
     let enabled = view.is_some_and(|v| v.enabled);
     let open = app.document().is_some();
-    if ui.add_enabled(open, egui::Button::selectable(!enabled, "Hitsounds")).on_hover_text("The hitsound lanes").clicked() && enabled {
-        set_view(app, drums, false);
-    }
-    let hint = if enabled { "Drum Map Setup: which lane each drum plays" } else { "Show the lanes as drum rows" };
-    if ui.add_enabled(open, egui::Button::selectable(enabled, "Drums")).on_hover_text(hint).clicked() {
+    if ui.add_enabled(open, egui::Button::selectable(!enabled && !*keys, "Hitsounds")).on_hover_text("The hitsound lanes").clicked() {
+        *keys = false;
         if enabled {
-            state.setup = true;
-        } else {
-            set_view(app, drums, true);
+            set_view(app, drums, false);
         }
     }
-    let live = app.drum_vst().map(|v| (v.plugin_name.clone(), v.plugin_uid.clone().unwrap_or_else(|| v.plugin_path.clone()), v.is_enabled(), v.routed_notes().len()));
-    if !enabled && live.is_none() {
-        return;
+    let hint = if enabled { "Drum Map Setup: which lane each drum plays" } else { "Show the lanes as drum rows" };
+    if ui.add_enabled(open, egui::Button::selectable(enabled && !*keys, "Drums")).on_hover_text(hint).clicked() {
+        if enabled && !*keys {
+            state.setup = true;
+        } else if !enabled {
+            set_view(app, drums, true);
+        }
+        *keys = false;
     }
-    instrument_slot(ui, app, drums, live, state);
+    let entered = ui.add_enabled(open, egui::Button::selectable(*keys, "Keysounds")).on_hover_text("Melodic Keysounding (Piano Roll)").clicked() && !*keys;
+    if entered {
+        *keys = true;
+    }
+    let live = app.drum_vst().map(|v| (v.plugin_name.clone(), v.plugin_uid.clone().unwrap_or_else(|| v.plugin_path.clone()), v.is_enabled(), v.routed_notes().len()));
+    if (enabled && !*keys) || live.is_some() {
+        instrument_slot(ui, app, drums, live, state);
+    }
+    entered
 }
 
 /// The drum instrument slot: the piano button names what plays the kit and opens the list (the
