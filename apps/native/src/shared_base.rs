@@ -191,7 +191,7 @@ impl SharedBase {
                         if ui.add_enabled(!busy && status.current_diff_overrides > 0, egui::Button::new("Reset overrides")).clicked() {
                             self.asking = Some(Ask::ResetOverrides);
                         }
-                        if ui.add_enabled(!busy && (status.has_base || status.enabled), egui::Button::new(RichText::new("Clear Shared Base").color(crate::theme::DARK.error))).clicked() {
+                        if ui.add_enabled(!busy && (status.has_base || status.enabled), egui::Button::new(RichText::new("Clear Shared Base").color(crate::theme::palette().error))).clicked() {
                             self.asking = Some(Ask::Clear);
                         }
                     });
@@ -296,10 +296,10 @@ impl SharedBase {
                 }
             }
             if !self.notice.is_empty() {
-                ui.label(RichText::new(&self.notice).small().color(crate::theme::DARK.play));
+                ui.label(RichText::new(&self.notice).small().color(crate::theme::palette().play));
             }
             if !self.error.is_empty() {
-                ui.label(RichText::new(&self.error).small().color(crate::theme::DARK.error));
+                ui.label(RichText::new(&self.error).small().color(crate::theme::palette().error));
             }
             if let Some(ask) = self.asking {
                 let (title, body, confirm) = ask_text(ask, &status, others);
@@ -310,7 +310,7 @@ impl SharedBase {
                     if ui.button("Cancel").clicked() {
                         self.asking = None;
                     }
-                    if ui.button(RichText::new(confirm).color(crate::theme::DARK.error)).clicked() {
+                    if ui.button(RichText::new(confirm).color(crate::theme::palette().error)).clicked() {
                         self.asking = None;
                         match ask {
                             Ask::Capture => {

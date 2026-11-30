@@ -115,7 +115,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
     if !export.open {
         return;
     }
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     // The choices the difficulty keeps (`export_choices`), read when another map is shown.
     let path = app.document().map(|d| d.path.clone());
     if export.for_map != path {

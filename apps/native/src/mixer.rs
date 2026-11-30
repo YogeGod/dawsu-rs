@@ -175,7 +175,7 @@ pub struct Mixer {
 
 /// A fader with its scale and meter (v3 §6): a drag sets the gain; arrows step it by 1 dB.
 fn fader(ui: &mut egui::Ui, size: egui::Vec2, gain: f64, (min, max): (f64, f64), peak: f64) -> Option<f64> {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
     let slot = Rect::from_min_max(Pos2::new(rect.center().x - 6.0, rect.top()), Pos2::new(rect.center().x + 2.0, rect.bottom()));
     let travel = (slot.height() - 12.0).max(1.0);
@@ -230,7 +230,7 @@ enum StripAsk {
 /// One strip (v3 §6): mute and solo, the FX pill, the fader, the level and peak, its set and number, its name.
 #[expect(clippy::too_many_arguments, reason = "a strip's parts, as the Tauri MixerStrip props")]
 fn strip(ui: &mut egui::Ui, name: &str, foot: (&str, &str), colour: Option<&str>, (muted, solo, selected): (bool, bool, bool), gain: f64, range: (f64, f64), peak: f64, fx: Option<usize>, fx_open: bool) -> Vec<StripAsk> {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let mut asks = Vec::new();
     let [edge, fill, lit, _] = strip_shades(colour);
     let frame = egui::Frame::new().fill(crate::colour::colour32(if selected { &lit } else { &fill }, 255)).stroke(Stroke::new(1.0, crate::colour::colour32(&edge, if selected { 255 } else { 90 }))).corner_radius(4.0).inner_margin(5.0);
@@ -277,7 +277,7 @@ fn strip(ui: &mut egui::Ui, name: &str, foot: (&str, &str), colour: Option<&str>
 
 /// The Mixer tab: the strips, the open strip's FX, the master output.
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, lanes: &Lanes, mixer: &mut Mixer) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let prefs = app.preferences().clone();
     let (master_peak, song_peak, hitsound_peak) = app.audio_peaks();
     let playing = app.is_playing();
@@ -406,7 +406,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
 /// The open strip's VST3 inserts (Tauri `PluginWrapperBar`): each insert's power, name, latency,
 /// order, A/B bank, mix and window; Add FX from the scanned effects; the FX undo and redo.
 fn fx_bar(ui: &mut egui::Ui, app: &mut Application, mixer: &mut Mixer) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let Some((key, label)) = mixer.fx_strip.clone() else { return };
     let Some(fx) = mixer.fx.clone() else { return };
     let slots = fx.strips.get(&key).cloned().unwrap_or_default();

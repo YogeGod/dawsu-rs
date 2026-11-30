@@ -65,7 +65,7 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
     if tour.step == 0 {
         return;
     }
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let step = clamp_step(tour.step as f64);
     let steps = steps_for(draw_key);
     let (title, body) = &steps[step - 1];

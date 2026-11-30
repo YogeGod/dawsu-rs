@@ -38,7 +38,7 @@ fn modal(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut egui::Ui), but
 /// Shows the question the editor is waiting on, if any. True while one is open (the timeline's
 /// keys wait, as Tauri's open modal holds them).
 pub fn show(ctx: &egui::Context, app: &mut Application) -> bool {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     if let Some(error) = app.error().map(str::to_string) {
         if modal(ctx, "Editor message", |ui| { ui.label(&error); }, &["OK"]).is_some() {
             app.clear_error();

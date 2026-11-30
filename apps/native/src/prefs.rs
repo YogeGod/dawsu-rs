@@ -120,7 +120,7 @@ fn path_row(ui: &mut egui::Ui, shown: &str, button: &str) -> bool {
 }
 
 fn caption(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).small().color(crate::theme::DARK.secondary));
+    ui.label(RichText::new(text).small().color(crate::theme::palette().secondary));
 }
 
 /// Draws Preferences while it is open. A shortcut being captured takes the next key press.
@@ -317,7 +317,7 @@ fn folders(ui: &mut egui::Ui, app: &mut Application) {
 }
 
 fn audio(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     if state.audio.is_none() {
         load_audio(app, state, None);
     }
@@ -429,7 +429,7 @@ pub fn scan_summary(plugins: usize, instruments: usize, skipped: usize) -> Strin
 
 /// VST3 plug-ins (scan, retry the blocked ones, the list) and the SoundFont / SFZ test.
 fn vst3(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     if state.scanning {
         if let Some(result) = app.poll_vst3_scan() {
             state.scanning = false;

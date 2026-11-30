@@ -363,7 +363,7 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
 
 /// A small keyboard drawn at the left of the slot button (the Tauri slot's piano icon).
 pub(crate) fn piano_icon(ui: &egui::Ui, button: egui::Rect) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let keys = egui::Rect::from_min_size(egui::pos2(button.left() + 6.0, button.center().y - 6.0), egui::vec2(16.0, 12.0));
     let painter = ui.painter();
     painter.rect_filled(keys, 1.5, p.text);
@@ -450,7 +450,7 @@ fn map_setup(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, vie
         egui::Grid::new("drum-setup").striped(true).num_columns(7).show(ui, |ui| {
             for row in &view.rows {
                 let name = RichText::new(&row.name);
-                ui.label(if row.assigned { name } else { name.color(crate::theme::DARK.secondary) });
+                ui.label(if row.assigned { name } else { name.color(crate::theme::palette().secondary) });
                 let current = row.lane_key.as_ref().filter(|k| row.assigned && choices.iter().any(|(c, _)| c == *k));
                 let shown = current.and_then(|k| choices.iter().find(|(c, _)| c == k)).map_or("Unassigned".to_string(), |(_, l)| l.clone());
                 egui::ComboBox::from_id_salt(("drum-lane", row.index)).selected_text(shown).width(290.0).show_ui(ui, |ui| {

@@ -174,7 +174,7 @@ pub fn strip_data(app: &Application, scene: &dawsu_application::view::SceneSnaps
 
 /// Draws the strip; a click on a mark returns its time.
 pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let width = ui.available_width();
     let strip = problem_strip(Some(data), f64::from(width));
     ui.label(RichText::new(&strip.name).small().weak());

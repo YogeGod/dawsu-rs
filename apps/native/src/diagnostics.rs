@@ -80,9 +80,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         ui.spacing_mut().item_spacing.x = 2.0;
         let total = diag.points.len();
         let (badge, colour) = match total {
-            0 => ("All clear".to_string(), crate::theme::DARK.play),
-            1 => ("1 issue".to_string(), crate::theme::DARK.warning),
-            n => (format!("{n} issues"), crate::theme::DARK.warning),
+            0 => ("All clear".to_string(), crate::theme::palette().play),
+            1 => ("1 issue".to_string(), crate::theme::palette().warning),
+            n => (format!("{n} issues"), crate::theme::palette().warning),
         };
         ui.label(RichText::new(badge).small().color(colour)).on_hover_text(format!("{} conflicts, {} orphaned, {} empty", diag.problem_count, diag.orphaned_count, diag.empty_count));
         if total > 0 {

@@ -27,7 +27,7 @@ impl Revert {
 
 pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Revert) {
     let Some((date, deleted)) = state.asking.as_mut() else { return };
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let mut answer = None;
     egui::Modal::new(egui::Id::unique("revert-original")).show(ctx, |ui| {
         ui.set_max_width(520.0);

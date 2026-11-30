@@ -270,7 +270,7 @@ pub enum Ask {
 }
 
 fn tile(ui: &mut egui::Ui, title: &str, detail: &str, enabled: bool) -> bool {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let text = format!("{title}\n{detail}");
     let button = egui::Button::new(RichText::new(text).color(p.text)).min_size(egui::vec2(330.0, 54.0)).wrap();
     ui.add_enabled(enabled, button).clicked()
@@ -309,7 +309,7 @@ fn filter_request(start: &Start) -> SongsFilterOptions {
 
 /// Draws the start screen into `ui`. Returns what the app should open beside it.
 pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Option<Ask> {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let busy = app.is_busy();
     let now = ui.input(|i| i.time);
     let recent_now = app.preferences().recent.clone();
@@ -557,7 +557,7 @@ fn created_text(created_ms: u64) -> String {
 }
 
 fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &Path) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let busy = app.is_busy();
     ui.add_space(16.0);
     let query = start.query.trim().to_string();
@@ -767,7 +767,7 @@ enum Pick {
 /// timing reference, or open any osu!standard difficulty.
 fn mapset_panel(ui: &mut egui::Ui, set: &dawsu_application::songs_index::SongMapsetEntry, reference: &mut Option<String>, busy: bool) -> Option<Pick> {
     use dawsu_application::HsStarterMode as M;
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let mut pick = None;
     // The difficulties in name order, as the panel lists them.
     let mut diffs: Vec<_> = set.diffs.iter().collect();
@@ -841,7 +841,7 @@ fn mapset_panel(ui: &mut egui::Ui, set: &dawsu_application::songs_index::SongMap
 }
 
 fn recent(ui: &mut egui::Ui, app: &mut Application, items: &[(PathBuf, bool, bool)], busy: bool) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     if items.is_empty() {
         return;
     }

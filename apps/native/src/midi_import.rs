@@ -60,7 +60,7 @@ impl MidiImport {
         let title = self.info.as_ref().map_or("Import MIDI".to_string(), |i| format!("Import MIDI · {}", i.name));
         egui::Window::new(title).id(egui::Id::unique("midi-import")).open(&mut open).collapsible(false).resizable(false).default_width(420.0).show(ctx, |ui| {
             if !self.error.is_empty() {
-                ui.label(RichText::new(&self.error).color(crate::theme::DARK.warning));
+                ui.label(RichText::new(&self.error).color(crate::theme::palette().warning));
             }
             let Some(info) = &self.info else { return };
             ui.label(format!("{} notes · {} BPM in file · {} matched to the drum map", info.note_count, info.bpm.round(), info.mapped_count));

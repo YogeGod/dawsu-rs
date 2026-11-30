@@ -430,7 +430,7 @@ const VOLUME_H: f32 = 110.0;
 /// the playhead to move to.
 #[expect(clippy::too_many_arguments, reason = "the editor's state the timeline draws, each owned elsewhere")]
 pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Song, view: &mut View, playhead_ms: f64, mut keys: Option<Keys<'_>>, viewer: Option<&dawsu_application::ViewerOverlay>) -> Vec<Action> {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     #[expect(non_snake_case, reason = "was a constant; the column now follows the window as Tauri's does")]
     let HEADER_W = header_width(ui.ctx().content_rect().width());

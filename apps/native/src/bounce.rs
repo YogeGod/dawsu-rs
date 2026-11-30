@@ -44,7 +44,7 @@ pub fn dedup_percent(source_notes: f64, unique: f64) -> i64 {
 
 /// The .osz size estimate and its bar (`OszBudgetGauge`).
 fn gauge(ui: &mut egui::Ui, base: f64, bounced: f64) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let total = base + bounced;
     let tone = budget_tone(total, OSZ_LIMIT_BYTES);
     let (label, colour) = match tone {
@@ -61,7 +61,7 @@ fn gauge(ui: &mut egui::Ui, base: f64, bounced: f64) {
 
 /// The rendered samples, each with ▶ to audition it (`BounceSampleBank`). Returns the one to play.
 fn sample_bank<'a>(ui: &mut egui::Ui, samples: &'a [Value]) -> Option<&'a Value> {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let mut play = None;
     egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
         for sample in samples {

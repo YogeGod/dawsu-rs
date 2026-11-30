@@ -114,7 +114,7 @@ impl Skin {
             self.id = Some(next);
         }
         if !self.error.is_empty() {
-            ui.label(egui::RichText::new(&self.error).small().color(crate::theme::DARK.warning));
+            ui.label(egui::RichText::new(&self.error).small().color(crate::theme::palette().warning));
         }
     }
 

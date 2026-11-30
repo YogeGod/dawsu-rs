@@ -139,7 +139,7 @@ pub fn step_playhead(app: &mut dawsu_application::Application, scene: &SceneSnap
 /// The Inspector's Coverage section: a badge, the counts, the filter chips, Prev and Next, and the
 /// issues (the one under the playhead marked); a row moves the playhead to its issue.
 pub fn show(ui: &mut egui::Ui, app: &mut dawsu_application::Application, scene: &SceneSnapshot, chosen: &mut Filter) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let summary = normalize(&scene.coverage, &moments(scene));
     let count = summary.issues.len();
     let badge = match count {

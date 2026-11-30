@@ -10,7 +10,7 @@ const fn hex(rgb: u32) -> Color32 {
 }
 
 /// The `--dark-*` palette of tokens.css, under the names the `--editor-*` tokens give them.
-#[cfg_attr(not(test), expect(dead_code, reason = "the whole tokens.css palette; waves 1 to 4 draw with the tokens W0 does not use yet"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub canvas: Color32,
     pub panel: Color32,
@@ -69,6 +69,14 @@ pub const DARK: Palette = Palette {
     teal: hex(0x4fd8d0),
 };
 
+/// The palette the app draws with now: `DARK` until a colour scheme replaces it.
+static CURRENT: std::sync::RwLock<Palette> = std::sync::RwLock::new(DARK);
+
+/// The palette every part draws with.
+pub fn palette() -> Palette {
+    *CURRENT.read().unwrap_or_else(|e| e.into_inner())
+}
+
 /// A hit diamond's colour from its volume (Yoge, 2026-11-19: hit diamonds keep the volume colours):
 /// blue at 0, purple at 50, red at 100. Ported from `volumePalette` in `ui/src/editor/helpers.js`.
 pub fn volume_colour(volume: i32) -> Color32 {
@@ -96,8 +104,12 @@ pub fn apply(ctx: &egui::Context) {
     fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "Inter".into());
     fonts.families.entry(FontFamily::Monospace).or_default().insert(0, "Roboto Mono".into());
     ctx.set_fonts(fonts);
+    apply_visuals(ctx);
+}
 
-    let p = &DARK;
+/// The widgets' colours, sizes and spacing from the palette in use.
+fn apply_visuals(ctx: &egui::Context) {
+    let p = &palette();
     let mut visuals = Visuals::dark();
     visuals.override_text_color = Some(p.text);
     visuals.panel_fill = p.panel;

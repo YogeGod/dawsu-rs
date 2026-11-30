@@ -234,7 +234,7 @@ pub struct Frame<'a> {
 
 /// Draws the track list, the keys, the roll and the velocity lane, and turns the pointer into asks.
 pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) -> Vec<Ask> {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let mut asks = Vec::new();
     let view = TimeAxis { start: frame.start_ms, zoom: 1.0 / frame.ms_per_px };
     let pitches = roll.pitches();
@@ -485,7 +485,7 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
 
 /// The lane column: the track list, then the keys (a press auditions the key).
 fn side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis: &RollAxis, asks: &mut Vec<Ask>) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let keys = Rect::from_min_max(Pos2::new(frame.side.right() - KEYS_W, frame.side.top()), frame.side.max);
     let list = Rect::from_min_max(frame.side.min, Pos2::new(keys.left(), frame.side.bottom()));
     let painter = ui.painter_at(frame.side);
@@ -544,7 +544,7 @@ fn side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis: &RollAxis, asks
 
 /// The velocity lane: a bar per note at its start; a press on a bar drags its velocity.
 fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Note], hovered: bool, asks: &mut Vec<Ask>) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let lane = frame.lower;
     let painter = ui.painter_at(lane.union(frame.lower_side));
     painter.rect_filled(frame.lower_side, 0.0, p.panel);
@@ -652,7 +652,7 @@ fn instrument_choices(summary: &Summary) -> Vec<&ks::Plugin> {
 /// slot (the piano button opens the list, the Edit icon the VST3's window), the note tools, the
 /// scale, and the project. Every button sends the action the Tauri section sends.
 pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap_on: bool) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     if roll.scanning
         && let Some(result) = app.poll_vst3_scan()
     {

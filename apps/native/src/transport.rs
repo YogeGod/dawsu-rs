@@ -76,7 +76,7 @@ pub enum Icon {
 fn icon(ui: &mut egui::Ui, kind: Icon, on: bool) -> egui::Response {
     use egui::{Pos2, Shape, Stroke, pos2, vec2};
     let (rect, response) = ui.allocate_exact_size(vec2(28.0, 24.0), egui::Sense::click());
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let fill = if on { p.selected } else if response.hovered() { p.hover } else { p.control };
     let ink = if on { p.accent } else if ui.is_enabled() { p.text } else { p.disabled };
     let painter = ui.painter_at(rect);

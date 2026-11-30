@@ -142,7 +142,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut DrumWindow
     if !state.open {
         return;
     }
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let map = app.document().map(|d| d.path.clone());
     let view = app.drum_detection();
     // Another map starts over: its source, its ticks.

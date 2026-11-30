@@ -159,7 +159,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut StemWindow
     if running(state) {
         ctx.request_repaint_after(std::time::Duration::from_millis(400));
     }
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let status = state.status.clone().unwrap_or_default();
     let is_running = is_job_running(Some(&status.job));
     let has_doc = app.document().is_some();

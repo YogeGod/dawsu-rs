@@ -146,7 +146,7 @@ pub enum Ask {
 
 /// Draws the bar. `zone` is where the pointer is (for the hints), `zoom` the timeline's px per ms.
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, zone: &str, zoom: f64, next_problem: &mut usize) -> Option<Ask> {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let mut ask = None;
     let has_map = scene.is_some() && app.document().is_some();
     let busy = app.is_busy();

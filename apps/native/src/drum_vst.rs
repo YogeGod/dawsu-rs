@@ -46,7 +46,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
     }
     let live = app.drum_vst().map(|v| (v.plugin_name.clone(), v.plugin_path.clone(), v.is_enabled(), v.routed_notes().len()));
     let loaded = live.is_some();
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let mut load = None;
     let mut open = true;
     egui::Window::new("Drum instrument (VST3)").id(egui::Id::unique("drum-vst")).open(&mut open).collapsible(false).default_width(560.0).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {

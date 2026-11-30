@@ -110,7 +110,7 @@ fn pick(app: &mut Application, state: &mut Browser, name: String, source: Source
 /// The preview (name, length, outline, Play) and the actions under the list: + Add as lane and
 /// Use in the active lane (Tauri `BrowserPreview.svelte`).
 fn preview_and_actions(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let busy = app.is_busy();
     let library = state.tab == Tab::Library;
     let root = app.preferences().hitsound_library.clone();
@@ -247,7 +247,7 @@ fn library(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, matche
     let mut picked: Option<(String, PathBuf)> = None;
     egui::ScrollArea::vertical().id_salt("browser-library").max_height(ui.available_height() - if state.preview.is_some() { 200.0 } else { 80.0 }).show(ui, |ui| match entries {
         Err(error) => {
-            ui.label(RichText::new(error.as_str()).color(crate::theme::DARK.error));
+            ui.label(RichText::new(error.as_str()).color(crate::theme::palette().error));
         }
         Ok(list) => {
             for (name, folder) in list.iter().filter(|(n, f)| *f || matches(n)) {

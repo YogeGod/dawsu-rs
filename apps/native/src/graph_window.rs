@@ -102,7 +102,7 @@ fn hex(s: &str) -> Color32 {
 }
 
 fn accent_colour(accent: &str) -> Color32 {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     match accent {
         "clap" => p.clap,
         "hat" => p.hat,
@@ -114,7 +114,7 @@ fn accent_colour(accent: &str) -> Color32 {
 }
 
 fn stage_tint(stage: &str) -> Color32 {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     match stage {
         "source" => p.teal.gamma_multiply(0.25),
         "listen" => p.kick.gamma_multiply(0.25),
@@ -125,7 +125,7 @@ fn stage_tint(stage: &str) -> Color32 {
 
 /// A card's stage heading.
 fn stage_head(ui: &mut egui::Ui, text: &str, accent: &str, badge: Option<String>) {
-    let fill = if accent == "detect" { crate::theme::DARK.control } else { accent_colour(accent).gamma_multiply(0.22) };
+    let fill = if accent == "detect" { crate::theme::palette().control } else { accent_colour(accent).gamma_multiply(0.22) };
     egui::Frame::new().fill(fill).inner_margin(6.0).corner_radius(4.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -140,7 +140,7 @@ fn stage_head(ui: &mut egui::Ui, text: &str, accent: &str, badge: Option<String>
 }
 
 fn card(ui: &mut egui::Ui, width: f32, body: impl FnOnce(&mut egui::Ui)) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).inner_margin(8.0).corner_radius(6.0).show(ui, |ui| {
         ui.set_width(width);
         ui.spacing_mut().item_spacing.y = 6.0;
@@ -337,7 +337,7 @@ fn run(app: &mut Application, state: &mut GraphWindow, action: Do) -> bool {
 }
 
 fn toolbar(ui: &mut egui::Ui, view: &NodeGraphView, state: &mut GraphWindow, todo: &mut Vec<Do>) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     ui.horizontal(|ui| {
         ui.label(RichText::new("◆ Node Graph").strong());
         let chip = if view.has_document {
@@ -383,7 +383,7 @@ fn toolbar(ui: &mut egui::Ui, view: &NodeGraphView, state: &mut GraphWindow, tod
 }
 
 fn footer(ui: &mut egui::Ui, view: &NodeGraphView, state: &mut GraphWindow, todo: &mut Vec<Do>) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     egui::Panel::bottom("ng-footer").show(ui, |ui| {
         // The timeline preview: the viewer's curve or hits over the analysed range, with the
         // checked hits as diamonds.
@@ -465,7 +465,7 @@ fn checklist(ctx: &egui::Context, view: &NodeGraphView, state: &mut GraphWindow,
         state.checklist_open = false;
         return;
     };
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     egui::Modal::new(egui::Id::unique("ng-checklist")).show(ctx, |ui| {
         ui.set_width(520.0);
         ui.horizontal(|ui| {
@@ -531,7 +531,7 @@ fn preview_toggle(view: &NodeGraphView, node: &str, socket: &str) -> Do {
 }
 
 fn simple_flow_ui(ui: &mut egui::Ui, view: &NodeGraphView, state: &mut GraphWindow, todo: &mut Vec<Do>) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let flow = simple_flow(view);
     egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
         ui.horizontal_top(|ui| {
@@ -672,7 +672,7 @@ fn lane_combo(ui: &mut egui::Ui, view: &NodeGraphView, slot: &str, bound: Option
 }
 
 fn detector(ui: &mut egui::Ui, view: &NodeGraphView, det: &Detector<'_>, state: &mut GraphWindow, todo: &mut Vec<Do>) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let held = state.curve.as_ref().filter(|c| c.0 == det.peaks.id);
     let pct = held.map_or(det.sensitivity, |c| c.1);
     let threshold = held.map_or_else(|| det.peaks.params.get("threshold").and_then(serde_json::Value::as_f64).unwrap_or(1.5), |c| c.2);
@@ -775,7 +775,7 @@ fn raw_blocks(ui: &mut egui::Ui, view: &NodeGraphView, state: &mut GraphWindow, 
 /// an output to an input to wire them, the background to pan; the wheel zooms; a click on a wire
 /// disconnects it.
 fn canvas(ui: &mut egui::Ui, view: &NodeGraphView, state: &mut GraphWindow, todo: &mut Vec<Do>) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     let rect = ui.available_rect_before_wrap();
     let response = ui.interact(rect, ui.scope_id().with("ng-canvas"), Sense::click_and_drag());
     let painter = ui.painter_at(rect);
@@ -977,7 +977,7 @@ fn segment_distance(p: Pos2, a: Pos2, b: Pos2) -> f32 {
 
 /// The selected block's settings (`GraphInspector.svelte`).
 fn inspector(ui: &mut egui::Ui, view: &NodeGraphView, state: &mut GraphWindow, todo: &mut Vec<Do>) {
-    let p = &crate::theme::DARK;
+    let p = &crate::theme::palette();
     for issue in &view.validation_issues {
         ui.label(RichText::new(issue).color(p.warning));
     }
