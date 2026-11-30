@@ -275,7 +275,8 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
     let active = live.as_ref().filter(|l| l.2);
     let name = active.map_or("Samples".to_string(), |l| l.0.clone());
     let menu = ui.menu_button(format!("      {name}"), |ui| {
-        if state.plugins.is_none() && !state.scanning {
+        // The scan's list as it is now (another scan, the Keysounds one too, may have ended since).
+        if !state.scanning {
             poll_scan(app, state);
         }
         let status = if state.scanning {
@@ -302,6 +303,8 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
         if plugins.is_empty() {
             ui.label(RichText::new(if state.scanning { "Scanning…" } else { "None found: Scan VST3" }).weak());
         }
+        // A long list scrolls, so Scan, Drum Map and Bounce stay at the bottom edge (as in Tauri).
+        egui::ScrollArea::vertical().id_salt("drum-instruments").max_height(320.0).show(ui, |ui| {
         for choice in plugins {
             let on = active.is_some_and(|l| l.1 == choice.uid || l.1 == choice.path.to_string_lossy());
             let label = if choice.vendor.is_empty() { choice.name.clone() } else { format!("{} · {}", choice.name, choice.vendor) };
@@ -321,6 +324,7 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
                 ui.close();
             }
         }
+        });
         ui.separator();
         if ui.add_enabled(!state.scanning, egui::Button::new(if state.scanning { "Scanning…" } else { "Scan VST3" })).clicked() {
             app.spawn_vst3_scan(false);

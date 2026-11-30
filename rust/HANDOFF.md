@@ -17,7 +17,7 @@ Live checks: the VST3 host sidecar is not in this worktree; point `DAWSU_VST3_HO
 `E:\dawsu-build\vst3-host-build\bin\dawsu_vst3_host.exe`. A recent Tauri build for side-by-sides is
 `E:\dawsu-build\wt\capture-v5\target\debug\dawsu-tauri.exe` (read-only; it opens maps through its
 file dialog). Run both with `LOCALAPPDATA` set to a scratch folder, and kill `dawsu_vst3_host.exe` with
-the apps, or the next build of the exe fails with "Access is denied".
+the apps, or the next build of the exe fails with "Access is denied". The VST3 scan is not kept between runs: Scan VST3 launches every installed plug-in (about 2.5 minutes here), so a live VST3 check costs one scan per launch.
 Draft PR: https://github.com/YogeGod/dawsu-rs/pull/171 (not for merging until the native app covers every feature).
 
 Build and run (own target dir; never share it with another worktree):

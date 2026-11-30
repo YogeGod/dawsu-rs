@@ -693,6 +693,8 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 if choices.is_empty() {
                     ui.label(RichText::new(if roll.scanning { "Scanning…" } else { "None found: Scan VST3" }).weak());
                 }
+                // A long list scrolls, so Load SFZ / SF2 and Scan stay in reach.
+                egui::ScrollArea::vertical().id_salt("track-instruments").max_height(320.0).show(ui, |ui| {
                 for plugin in &choices {
                     let label = if plugin.vendor.is_empty() { plugin.name.clone() } else { format!("{} · {}", plugin.name, plugin.vendor) };
                     if ui.add_enabled(summary.sidecar_available, egui::Button::new(label)).clicked()
@@ -703,6 +705,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                         ui.close();
                     }
                 }
+                });
                 ui.separator();
                 if ui.button("Load SFZ / SF2…").clicked() {
                     if let (Some(t), Some(path)) = (&track, rfd::FileDialog::new().set_title("Choose SoundFont or SFZ instrument").add_filter("SoundFont / SFZ", &["sf2", "sfz"]).pick_file()) {

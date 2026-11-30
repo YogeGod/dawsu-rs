@@ -107,6 +107,28 @@ pub fn strip_shades(colour: Option<&str>) -> [String; 4] {
     [strip.clone(), mix(20.0, "#181818"), mix(42.0, "#181818"), mix(30.0, "#151515")]
 }
 
+/// `stripFxKey`: the FX strip a lane's inserts belong to: its own `lane:` key, else `lane:` and its
+/// colour key, else `lane:` and its source key.
+pub fn strip_fx_key(fx_key: &str, colour_key: &str, source_key: &str) -> Option<String> {
+    if fx_key.starts_with("lane:") {
+        Some(fx_key.to_string())
+    } else if !colour_key.is_empty() {
+        Some(format!("lane:{colour_key}"))
+    } else if !source_key.is_empty() {
+        Some(format!("lane:{source_key}"))
+    } else {
+        None
+    }
+}
+
+impl Mixer {
+    /// Opens the Mixer tab with the FX state read fresh.
+    pub fn open(&mut self) {
+        self.open = true;
+        self.fx = None;
+    }
+}
+
 /// `wetDryPercent`: an insert's mix in whole percent.
 pub fn wet_dry_percent(wet_dry: f64) -> u32 {
     if wet_dry.is_nan() { 100 } else { (wet_dry.clamp(0.0, 1.0) * 100.0 + 0.5).floor() as u32 }
@@ -124,7 +146,9 @@ pub fn latency_label(samples: f64, sample_rate: f64) -> String {
 pub struct Mixer {
     pub open: bool,
     fx_strip: Option<(String, String)>,
+    /// The FX state, read again when the mixer opens and for another map.
     fx: Option<MixerFxSnapshot>,
+    fx_for: Option<std::path::PathBuf>,
     effect: usize,
     fx_error: Option<String>,
 }
@@ -234,6 +258,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     let prefs = app.preferences().clone();
     let (master_peak, song_peak, hitsound_peak) = app.audio_peaks();
     let playing = app.is_playing();
+    let path = app.document().map(|d| d.path.clone());
+    if mixer.fx_for != path {
+        mixer.fx_for = path;
+        mixer.fx = None;
+        mixer.fx_strip = None;
+    }
     if mixer.fx.is_none() {
         mixer.fx = Some(app.mixer_fx_snapshot());
     }
@@ -285,7 +315,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     number += 1;
                     let lane = scene.and_then(|s| s.lanes.get(row.scene_row));
                     let gain = lane.map_or(1.0, |l| l.gain);
-                    let key = lane.map(|l| if l.fx_key.starts_with("lane:") { l.fx_key.clone() } else { format!("lane:{}", l.colour_key) });
+                    let key = lane.and_then(|l| strip_fx_key(&l.fx_key, &l.colour_key, &l.source_key));
                     let quiet = row.muted || (any_solo && !row.solo);
                     let peak = if playing && !quiet { f64::from(hitsound_peak) * gain } else { 0.0 };
                     let selected = row.members.contains(&app.active_lane());
@@ -504,6 +534,11 @@ mod tests {
         }
         for x in c["fxLatency"].as_array().unwrap() {
             assert_eq!(latency_label(f(&x[0]), f(&x[1])), x[2].as_str().unwrap(), "{x}");
+        }
+        // The lane cases (song, hitsounds and master are their own keys, a strip with no lane none).
+        for x in c["fxKeys"].as_array().unwrap().iter().filter(|x| x[0] == "lane" && x[1].is_object()) {
+            let s = |k: &str| x[1][k].as_str().unwrap_or("").to_string();
+            assert_eq!(strip_fx_key(&s("fxKey"), &s("colourKey"), &s("sourceKey")).as_deref(), x[2].as_str(), "{x}");
         }
     }
 }

@@ -85,6 +85,7 @@ fn library(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, matche
             && let Some(folder) = rfd::FileDialog::new().set_title("Hitsound library").pick_folder()
         {
             app.update_preferences(|p| p.hitsound_library = Some(folder));
+            app.save_preferences();
             state.listed.clear();
         }
         return;

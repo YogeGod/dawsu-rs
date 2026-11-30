@@ -37,7 +37,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default() }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None }))
     }))
 }
 
@@ -65,8 +65,9 @@ struct Native {
     keys_mode: bool,
     roll: roll::Roll,
     roll_for: Option<PathBuf>,
-    /// The bottom panel's Mixer tab.
+    /// The bottom panel's Mixer tab, and where it was drawn last frame.
     mixer: mixer::Mixer,
+    mixer_rect: Option<egui::Rect>,
 }
 
 /// Keysounds mode's keys (Tauri `KeysoundsModal` `onKeydown`): Ctrl+Z and Ctrl+Y undo and redo the
@@ -197,10 +198,13 @@ impl eframe::App for Native {
             }
         }
         let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !ctx.egui_wants_keyboard_input();
+        // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
+        let over_mixer = self.mixer.open && ctx.input(|i| i.pointer.hover_pos()).zip(self.mixer_rect).is_some_and(|(p, r)| r.contains(p));
         if keys_free && self.keys_mode {
             keysound_keys(&ctx, &mut self.app, &mut self.roll);
         } else if keys_free {
             let presses: Vec<_> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
+                egui::Event::Key { key, pressed: true, .. } if over_mixer && matches!(key, egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::PageUp | egui::Key::PageDown) => None,
                 egui::Event::Key { key, pressed: true, modifiers, .. } => input::chord(*key, *modifiers),
                 _ => None,
             }).collect());
@@ -263,8 +267,9 @@ impl eframe::App for Native {
                 inspector::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.inspector, self.keys_mode);
             });
         });
+        self.mixer_rect = None;
         if self.mixer.open {
-            egui::Panel::bottom("mixer").resizable(true).default_size(250.0).show(ui, |ui| {
+            let panel = egui::Panel::bottom("mixer").resizable(true).default_size(250.0).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if ui.button(if self.keys_mode { "Velocity" } else { "Volume" }).on_hover_text("The lane in this panel").clicked() {
                         self.mixer.open = false;
@@ -273,6 +278,7 @@ impl eframe::App for Native {
                 });
                 mixer::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.mixer);
             });
+            self.mixer_rect = Some(panel.response.rect);
         }
         self.view.mixer = self.mixer.open;
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
@@ -298,7 +304,7 @@ impl eframe::App for Native {
             let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys);
             for action in actions { match action {
                 timeline::Action::Keys(ask) => self.roll.run(&mut self.app, ask),
-                timeline::Action::OpenMixer => self.mixer.open = true,
+                timeline::Action::OpenMixer => self.mixer.open(),
                 timeline::Action::Seek(ms) => self.app.seek(ms),
                 timeline::Action::Pointer { phase, ms, row, x, y, right, clicks, visible_rows, value } => {
                     tools::pointer(&mut self.app, phase, ms, row, (x, y), right, clicks, ctx.input(|i| i.modifiers), &visible_rows, value);
