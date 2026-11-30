@@ -46,6 +46,9 @@ pub struct Roll {
     ramp: Option<Ramp>,
     /// A VST3 scan runs on the backend's thread; the summary is read again when it ends.
     scanning: bool,
+    /// Musical Typing and the keys it holds down.
+    pub typing: ks::Typing,
+    pub held: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -66,7 +69,7 @@ impl Ramp {
 
 impl Default for Roll {
     fn default() -> Self {
-        Roll { summary: None, selected: None, ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, ramp: None, scanning: false }
+        Roll { summary: None, selected: None, ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, ramp: None, scanning: false, typing: ks::Typing::default(), held: Vec::new() }
     }
 }
 

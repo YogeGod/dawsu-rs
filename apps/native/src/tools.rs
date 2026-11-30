@@ -26,7 +26,9 @@ pub fn pills() -> [(ToolKind, &'static str); 7] {
 /// Grid divisions the Snap menu offers (1/1 to 1/16).
 const DIVISORS: [u32; 8] = [1, 2, 3, 4, 6, 8, 12, 16];
 
-pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>) {
+/// The tool pills and Snap. In Keysounds mode only Select, Draw and Erase: the roll treats the
+/// other tools as Select (Tauri `rollTool`).
+pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, keys: bool) {
     ui.add_enabled_ui(app.document().is_some(), |ui| {
         let tool = app.tool();
         // Each tool's description and key come from its catalogue command, so the key preset applies.
@@ -39,7 +41,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             })
         };
         let hints: Vec<Option<String>> = pills().iter().map(|(kind, _)| hint(*kind)).collect();
-        for ((kind, label), hint) in pills().into_iter().zip(hints) {
+        for ((kind, label), hint) in pills().into_iter().zip(hints).filter(|((kind, _), _)| !keys || matches!(kind, ToolKind::Select | ToolKind::Draw | ToolKind::Erase)) {
             if ui.selectable_label(tool == kind, label).on_hover_text(hint.unwrap_or_default()).clicked() {
                 app.set_tool(kind);
             }

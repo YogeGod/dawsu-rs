@@ -535,6 +535,116 @@ pub fn sidecar_status(summary: &Summary) -> String {
     }
 }
 
+/// Musical Typing (`lib/musicalTyping.js`): the computer keyboard as a MIDI keyboard. The home row
+/// plays white keys from the base pitch, the row above the black keys; Z and X move an octave, C and
+/// V the velocity, Escape turns it off. Keys are named by their physical place (`KeyboardEvent.code`).
+pub const KEY_OFFSETS: [(&str, u8); 18] = [
+    ("KeyA", 0), ("KeyW", 1), ("KeyS", 2), ("KeyE", 3), ("KeyD", 4), ("KeyF", 5), ("KeyT", 6), ("KeyG", 7), ("KeyY", 8),
+    ("KeyH", 9), ("KeyU", 10), ("KeyJ", 11), ("KeyK", 12), ("KeyO", 13), ("KeyL", 14), ("KeyP", 15), ("Semicolon", 16), ("Quote", 17),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Typing {
+    pub enabled: bool,
+    pub base_pitch: u8,
+    pub velocity: u8,
+}
+
+impl Default for Typing {
+    fn default() -> Self {
+        Typing { enabled: false, base_pitch: 60, velocity: 100 }
+    }
+}
+
+/// What a key did to Musical Typing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TypingAction {
+    Off,
+    Octave(u8),
+    Velocity(u8),
+    /// A key pressed: its pitch and velocity (sounds, and records while armed and playing).
+    Note(u8, u8),
+    /// A held key repeating: nothing new sounds.
+    Repeat(u8, u8),
+}
+
+pub fn clamp_base_pitch(pitch: f64) -> u8 {
+    (if pitch.is_finite() { js_round(pitch) } else { 60.0 }).clamp(24.0, 96.0) as u8
+}
+
+pub fn clamp_velocity(velocity: f64) -> u8 {
+    (if velocity.is_finite() { js_round(velocity) } else { 100.0 }).clamp(1.0, 127.0) as u8
+}
+
+/// `pitchForKeyCode`: the pitch a key plays from `base`, or `None` for a key that plays nothing.
+pub fn pitch_for_code(code: &str, base: f64) -> Option<u8> {
+    let offset = KEY_OFFSETS.iter().find(|(c, _)| *c == code)?.1;
+    Some((clamp_base_pitch(base) + offset).min(127))
+}
+
+/// `octaveLabel`: "C4" for base pitch 60.
+pub fn octave_label(base: f64) -> String {
+    format!("C{}", i32::from(clamp_base_pitch(base)) / 12 - 1)
+}
+
+/// `typingReadout`: what the Typing pill adds while on ("C4 · v100").
+pub fn typing_readout(typing: &Typing) -> String {
+    format!("{} · v{}", octave_label(f64::from(typing.base_pitch)), typing.velocity)
+}
+
+/// `handleMusicalTypingKeyDown`: a key pressed while Musical Typing is on. `held` lists the keys down.
+pub fn typing_key_down(state: &mut Typing, held: &mut Vec<String>, code: &str, ctrl: bool, meta: bool, alt: bool, repeat: bool) -> Option<TypingAction> {
+    if !state.enabled || ctrl || meta || alt {
+        return None;
+    }
+    match code {
+        "Escape" => {
+            held.clear();
+            state.enabled = false;
+            return Some(TypingAction::Off);
+        }
+        "KeyZ" | "KeyX" => {
+            state.base_pitch = clamp_base_pitch(f64::from(state.base_pitch) + if code == "KeyZ" { -12.0 } else { 12.0 });
+            return Some(TypingAction::Octave(state.base_pitch));
+        }
+        "KeyC" | "KeyV" => {
+            state.velocity = clamp_velocity(f64::from(state.velocity) + if code == "KeyC" { -10.0 } else { 10.0 });
+            return Some(TypingAction::Velocity(state.velocity));
+        }
+        _ => {}
+    }
+    let pitch = pitch_for_code(code, f64::from(state.base_pitch))?;
+    if repeat || held.iter().any(|h| h == code) {
+        return Some(TypingAction::Repeat(pitch, state.velocity));
+    }
+    held.push(code.to_string());
+    Some(TypingAction::Note(pitch, state.velocity))
+}
+
+/// `handleMusicalTypingKeyUp`: the key is no longer held.
+pub fn typing_key_up(held: &mut Vec<String>, code: &str) -> bool {
+    let before = held.len();
+    held.retain(|h| h != code);
+    held.len() != before
+}
+
+/// `typedNoteRecords`: a typed note is recorded only while recording is armed and the song plays.
+pub fn typed_note_records(armed: bool, playing: bool, track: Option<u64>) -> bool {
+    armed && playing && track.is_some()
+}
+
+/// The `KeyboardEvent.code` of an egui key, for the keys Musical Typing reads.
+pub fn key_code(key: eframe::egui::Key) -> Option<&'static str> {
+    use eframe::egui::Key;
+    Some(match key {
+        Key::A => "KeyA", Key::W => "KeyW", Key::S => "KeyS", Key::E => "KeyE", Key::D => "KeyD", Key::F => "KeyF",
+        Key::T => "KeyT", Key::G => "KeyG", Key::Y => "KeyY", Key::H => "KeyH", Key::U => "KeyU", Key::J => "KeyJ",
+        Key::K => "KeyK", Key::O => "KeyO", Key::L => "KeyL", Key::P => "KeyP", Key::Semicolon => "Semicolon", Key::Quote => "Quote",
+        Key::Z => "KeyZ", Key::X => "KeyX", Key::C => "KeyC", Key::V => "KeyV", Key::Escape => "Escape",
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -678,6 +788,52 @@ mod tests {
         assert_eq!(keysounds_status(&summary, None, 2), ("VST3 host ready · no instrument loaded.".to_string(), "ready"));
         let lost = Summary { sidecar_available: false, ..Summary::default() };
         assert_eq!(keysounds_status(&lost, None, 2), ("VST3 host not found: notes preview with the built-in tone.".to_string(), ""));
+    }
+
+    #[test]
+    fn musical_typing_matches_the_js() {
+        let c = cases();
+        let num = |v: &Value| v.as_f64().unwrap_or(f64::NAN);
+        for x in c["typingPitches"].as_array().unwrap() {
+            assert_eq!(pitch_for_code(x[1].as_str().unwrap(), num(&x[0])).map(u64::from), x[2].as_u64(), "{x}");
+        }
+        for x in c["typingLabels"].as_array().unwrap() {
+            assert_eq!(octave_label(num(&x[0])), x[1].as_str().unwrap(), "{x}");
+        }
+        for x in c["typingReadouts"].as_array().unwrap() {
+            let t = Typing { enabled: true, base_pitch: x[0]["basePitch"].as_u64().unwrap_or(60) as u8, velocity: x[0]["velocity"].as_u64().unwrap_or(100) as u8 };
+            assert_eq!(typing_readout(&t), x[1].as_str().unwrap(), "{x}");
+        }
+        for run in c["typingRuns"].as_array().unwrap() {
+            let mut state = Typing { enabled: true, ..Typing::default() };
+            let mut held = Vec::new();
+            for step in run.as_array().unwrap() {
+                let code = step[0].as_str().unwrap();
+                if step[1] == "up" {
+                    assert_eq!(typing_key_up(&mut held, code), step[2].as_bool().unwrap(), "{step}");
+                    continue;
+                }
+                let key = |k: &str| step[1][k].as_bool().unwrap_or(false);
+                let got = typing_key_down(&mut state, &mut held, code, key("ctrlKey"), key("metaKey"), key("altKey"), key("repeat"));
+                let want = &step[2];
+                let as_js = match got {
+                    None => ("null".to_string(), None, None, None),
+                    Some(TypingAction::Off) => ("off".into(), None, None, None),
+                    Some(TypingAction::Octave(b)) => ("octave".into(), None, None, Some(b)),
+                    Some(TypingAction::Velocity(v)) => ("velocity".into(), None, Some(v), None),
+                    Some(TypingAction::Note(p, v)) => ("note".into(), Some(p), Some(v), None),
+                    Some(TypingAction::Repeat(p, v)) => ("repeat".into(), Some(p), Some(v), None),
+                };
+                let action = want["action"].as_str().unwrap_or("null").to_string();
+                let opt = |k: &str| want[k].as_u64().map(|n| n as u8);
+                assert_eq!(as_js, (action, opt("pitch"), opt("velocity"), opt("basePitch")), "{step}");
+                let s = &want["state"];
+                assert_eq!((state.enabled, u64::from(state.base_pitch), u64::from(state.velocity)), (s["enabled"].as_bool().unwrap(), s["basePitch"].as_u64().unwrap(), s["velocity"].as_u64().unwrap()), "{step}");
+            }
+        }
+        for x in c["typingRecords"].as_array().unwrap() {
+            assert_eq!(typed_note_records(x[0].as_bool().unwrap(), x[1].as_bool().unwrap(), x[2].as_u64()), x[3].as_bool().unwrap(), "{x}");
+        }
     }
 
     #[test]

@@ -70,12 +70,37 @@ struct Native {
 /// keysound edits, Space plays, Home goes to the start, L cycles, Delete removes the selected note;
 /// only the plain tool keys 1-4 reach the editor's keymap.
 fn keysound_keys(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll) {
-    let presses: Vec<(egui::Key, egui::Modifiers)> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
-        egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*key, *modifiers)),
+    let events: Vec<(egui::Key, egui::Key, bool, bool, egui::Modifiers)> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
+        egui::Event::Key { key, physical_key, pressed, repeat, modifiers } => Some((*key, physical_key.unwrap_or(*key), *pressed, *repeat, *modifiers)),
         _ => None,
     }).collect());
     use egui::Key;
-    for (key, m) in presses {
+    for (key, physical, pressed, repeat, m) in events {
+        // Musical Typing reads keys by their place on the keyboard (Tauri `event.code`).
+        let code = keysounds::key_code(physical);
+        if !pressed {
+            if let Some(code) = code {
+                keysounds::typing_key_up(&mut roll.held, code);
+            }
+            continue;
+        }
+        if m.alt && !m.ctrl && !m.mac_cmd && physical == Key::K {
+            roll.typing.enabled = !roll.typing.enabled;
+            roll.held.clear();
+            continue;
+        }
+        if let Some(code) = code.filter(|_| roll.typing.enabled)
+            && let Some(action) = keysounds::typing_key_down(&mut roll.typing, &mut roll.held, code, m.ctrl, m.mac_cmd, m.alt, repeat)
+        {
+            if let keysounds::TypingAction::Note(pitch, velocity) = action {
+                roll.preview(app, pitch, velocity);
+                if keysounds::typed_note_records(app.tap_recording_armed(), app.is_playing(), roll.track_id()) {
+                    let start = app.position_ms().round().max(0.0);
+                    roll.send(app, serde_json::json!({ "kind": "add_note", "trackId": roll.track_id(), "startMs": start, "endMs": start + 250.0, "pitch": pitch, "velocity": velocity }));
+                }
+            }
+            continue;
+        }
         if m.command && !m.alt {
             match key {
                 Key::Z if !m.shift => {
@@ -90,7 +115,7 @@ fn keysound_keys(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Ro
             match key {
                 Key::Space => app.command("play"),
                 Key::Home => app.command("start"),
-                Key::L => app.command("cycle"),
+                Key::L if !roll.typing.enabled => app.command("cycle"),
                 Key::Delete | Key::Backspace => {
                     if let (Some(track), Some(index)) = (roll.track_id(), roll.selected.take()) {
                         roll.send(app, serde_json::json!({ "kind": "delete_note", "trackId": track, "noteIndex": index }));
@@ -201,11 +226,16 @@ impl eframe::App for Native {
                     self.roll_for = None;
                 }
                 ui.separator();
-                tools::show(ui, &mut self.app, self.scene.as_ref());
+                tools::show(ui, &mut self.app, self.scene.as_ref(), self.keys_mode);
                 if self.keys_mode {
                     ui.separator();
                     ui.toggle_value(&mut self.roll.ghosts, "Ghosts").on_hover_text("The other tracks' notes, greyed");
                     ui.toggle_value(&mut self.roll.object_lines, "Object lines").on_hover_text("A line at each hit object");
+                    let typing = if self.roll.typing.enabled { format!("Typing {}", keysounds::typing_readout(&self.roll.typing)) } else { "Typing".to_string() };
+                    if ui.selectable_label(self.roll.typing.enabled, typing).on_hover_text("Musical Typing (Alt+K): A to ' play white keys, W E T Y U O P black keys; Z X octave, C V velocity").clicked() {
+                        self.roll.typing.enabled = !self.roll.typing.enabled;
+                        self.roll.held.clear();
+                    }
                 }
             });
         });
