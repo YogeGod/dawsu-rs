@@ -6,6 +6,7 @@
 
 mod browser;
 mod colour;
+mod drum_detect;
 mod drums;
 mod export;
 mod input;
@@ -39,7 +40,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default() }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default() }))
     }))
 }
 
@@ -72,8 +73,9 @@ struct Native {
     mixer_rect: Option<egui::Rect>,
     /// One of the editor's questions (Review Save, unsaved changes...) was open last frame.
     prompt_open: bool,
-    /// The Export window.
+    /// The Export window, and the drum hit detection window.
     export: export::Export,
+    drum_window: drum_detect::DrumWindow,
 }
 
 /// Keysounds mode's keys (Tauri `KeysoundsModal` `onKeydown`): Ctrl+Z and Ctrl+Y undo and redo the
@@ -228,6 +230,8 @@ impl eframe::App for Native {
                         }
                     }
                     Some(menus::Ask::Palette) => self.palette.open(),
+                    Some(menus::Ask::Window("drumDetection")) => self.drum_window.open = true,
+                    Some(menus::Ask::Window(_)) => {}
                     None => {}
                 }
                 ui.separator();
@@ -340,6 +344,7 @@ impl eframe::App for Native {
 
         drums::windows(&ctx, &mut self.app, &mut self.drums, self.drum_view.as_ref(), self.scene.as_ref(), &mut self.drum_ui);
         export::window(&ctx, &mut self.app, &mut self.export);
+        drum_detect::window(&ctx, &mut self.app, &mut self.drum_window);
         self.prompt_open = prompts::show(&ctx, &mut self.app);
         if self.keys_mode {
             roll::chord_window(&ctx, &mut self.app, &mut self.roll);

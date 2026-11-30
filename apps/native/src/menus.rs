@@ -11,7 +11,12 @@ use eframe::egui;
 pub enum Ask {
     OpenMap,
     Palette,
+    /// A row whose Tauri version opens a window the native app has: its id.
+    Window(&'static str),
 }
+
+/// The menu rows (by id) that open a native window instead of running a catalogue command.
+pub const WINDOWS: [&str; 1] = ["drumDetection"];
 
 pub fn show(ui: &mut egui::Ui, app: &mut Application) -> Option<Ask> {
     let mut ask = None;
@@ -37,6 +42,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application) -> Option<Ask> {
                         let button = egui::Button::new(label).shortcut_text(shortcut);
                         if ui.add_enabled(has_map, button).clicked() {
                             app.command(command);
+                            ui.close();
+                        }
+                    }
+                    Row::Item { id, label, command: None } if WINDOWS.contains(&id) => {
+                        if ui.add_enabled(has_map, egui::Button::new(label)).clicked() {
+                            ask = Some(Ask::Window(id));
                             ui.close();
                         }
                     }
