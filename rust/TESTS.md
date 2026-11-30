@@ -26,7 +26,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | command-palette | Ported (`scoreMatch`, `filterAndRank` with recent commands, `recordRecent`) | `palette.rs` |
 | controls | Ported: `wheelIntent`, `wheelHints`, `presetSummary`, `toolTitle` (cases recorded, `status.rs`); the timeline wheel follows the preset | `timeline.rs` wheel |
 | coverage-review | Ported: `analyzeCoverage`, `normalizeCoverage`, the filter, the 200-row cap, `stepCoverageIssue`, `activeCoverageIssueId`, the labels (cases recorded) and the panel with N / Shift+N | `coverage.rs` |
-| diff-ribbon | Missing: the difficulty ribbon | — |
+| diff-ribbon | Ported: `ribbonRowRects`, `ribbonRowAtY`, `ribbonRowSummary` (cases recorded) and Diffs (N) with its rows, from the backend's `PreviewDiffCache` | `diagnostics.rs` |
 | drum-instrument | Ported | `drums.rs` |
 | drum-map-editor | Ported | `drums.rs` |
 | drum-vst3 | Ported (GM notes); Missing: per-lane VST routing tags | `drums.rs`, `drum_vst.rs` |
