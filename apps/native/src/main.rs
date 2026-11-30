@@ -34,6 +34,7 @@ mod prompts;
 mod revert;
 mod quick_start;
 mod roll;
+mod skin;
 mod snap;
 mod status;
 mod start;

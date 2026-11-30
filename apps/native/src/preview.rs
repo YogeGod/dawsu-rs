@@ -300,6 +300,7 @@ pub fn arrows_shown(model: &Model, o: &Object, time: f64) -> Vec<(f64, f64, f64,
 #[derive(Default)]
 pub struct Preview {
     model: Option<(std::path::PathBuf, Option<Model>)>,
+    skin: crate::skin::Skin,
 }
 
 fn colour(hex: &str, alpha: f64) -> Color32 {
@@ -328,6 +329,7 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
         ui.label(egui::RichText::new("The preview shows osu! standard maps only").weak());
         return;
     };
+    preview.skin.picker(ui, app);
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, width * 0.75), egui::Sense::hover());
     let painter = ui.painter_at(rect);
@@ -362,7 +364,9 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
 
     for index in visible(model, time) {
         let o = &model.objects[index];
-        let fill = combo_colour(model, o);
+        // A skin's own combo colours come first (Tauri `skinComboColour`).
+        let skin_colour = preview.skin.combo_colour(ui.ctx(), o.colour);
+        let fill = skin_colour.as_deref().unwrap_or(combo_colour(model, o));
         match o.kind.as_str() {
             "spinner" => {
                 let alpha = body_opacity(model, o, time);
@@ -392,11 +396,18 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
                 let alpha = piece_opacity(model, o, time, o.time);
                 if alpha > 0.0 {
                     let centre = at((o.x, o.y));
-                    painter.circle(centre, r - 1.0, colour(fill, alpha * 0.85), Stroke::new(2.0, white(alpha)));
-                    painter.text(centre, egui::Align2::CENTER_CENTER, o.combo.to_string(), egui::FontId::proportional(r * 0.9), white(alpha));
+                    // The combo colour until its time, then white (`drawPiece`).
+                    let tint = if time > o.time { "#ffffff" } else { fill };
+                    if !preview.skin.piece(&painter, centre, r, colour(tint, 1.0), alpha as f32, o.combo) {
+                        painter.circle(centre, r - 1.0, colour(tint, alpha * 0.85), Stroke::new(2.0, white(alpha)));
+                        painter.text(centre, egui::Align2::CENTER_CENTER, o.combo.to_string(), egui::FontId::proportional(r * 0.9), white(alpha));
+                    }
                 }
                 if let Some((scale_by, approach_alpha)) = approach(model, o, time) {
-                    painter.circle_stroke(at((o.x, o.y)), r * scale_by as f32, Stroke::new(2.0, colour(fill, approach_alpha)));
+                    let ring = r * scale_by as f32;
+                    if !preview.skin.approach(&painter, at((o.x, o.y)), ring, colour(fill, 1.0), approach_alpha as f32) {
+                        painter.circle_stroke(at((o.x, o.y)), ring, Stroke::new(2.0, colour(fill, approach_alpha)));
+                    }
                 }
                 if let Some(ball) = ball(o, time) {
                     painter.circle(at(ball), r * 0.8, white(0.15), Stroke::new(2.0, white(1.0)));

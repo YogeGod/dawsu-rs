@@ -1,0 +1,210 @@
+//! The map preview's skin (MAP.md W5-1, Tauri `lib/previewSkin.js` and the skin half of
+//! `PreviewCanvas.svelte`): Argon (dawsu's own look, here the preview's plain shapes), osu!lazer's
+//! Classic, or an osu! skin folder; its hit circle tinted by the combo colour, its overlay, its
+//! number sprites and its approach circle. The pick is kept in the data folder, where Tauri keeps
+//! it in localStorage (`dawsu.previewSkin`).
+
+use dawsu_application::skin_textures::{RawSkinTextures, SkinEntry};
+use eframe::egui::{self, Color32, Pos2, Rect, TextureHandle};
+
+fn pick_file() -> std::path::PathBuf {
+    dawsu_application::data_folder().join("preview-skin.txt")
+}
+
+/// `readPreviewSkin`: the kept pick, Argon when there is none.
+pub fn read_pick() -> String {
+    pick_of(std::fs::read_to_string(pick_file()).ok())
+}
+
+/// The pick a kept text stands for: Argon when there is none or it is empty.
+fn pick_of(text: Option<String>) -> String {
+    text.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "argon".into())
+}
+
+/// `writePreviewSkin`: a failed write only loses the pick on the next start.
+fn write_pick(id: &str) {
+    let _ = std::fs::write(pick_file(), id);
+}
+
+/// A sprite and its size in pixels.
+struct Sprite {
+    texture: TextureHandle,
+    size: egui::Vec2,
+}
+
+/// The decoded sprites and the skin.ini hints the preview draws with.
+struct Textures {
+    hitcircle: Option<Sprite>,
+    overlay: Option<Sprite>,
+    approach: Option<Sprite>,
+    digits: Vec<Option<Sprite>>,
+    digit_hd: bool,
+    overlap: f32,
+    overlay_above_number: bool,
+    combo_colours: Vec<String>,
+}
+
+fn sprite(ctx: &egui::Context, name: &str, png: Option<&[u8]>) -> Option<Sprite> {
+    let icon = eframe::icon_data::from_png_bytes(png?).ok()?;
+    let size = [icon.width as usize, icon.height as usize];
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, &icon.rgba);
+    Some(Sprite { texture: ctx.load_texture(name, image, egui::TextureOptions::LINEAR), size: egui::vec2(size[0] as f32, size[1] as f32) })
+}
+
+fn decode(ctx: &egui::Context, raw: &RawSkinTextures) -> Textures {
+    Textures {
+        hitcircle: sprite(ctx, "skin-hitcircle", raw.hitcircle.as_deref()),
+        overlay: sprite(ctx, "skin-overlay", raw.overlay.as_deref()),
+        approach: sprite(ctx, "skin-approach", raw.approach_circle.as_deref()),
+        digits: raw.digits.iter().enumerate().map(|(i, d)| sprite(ctx, &format!("skin-digit-{i}"), d.as_deref())).collect(),
+        digit_hd: raw.digit_hd,
+        overlap: raw.overlap as f32,
+        overlay_above_number: raw.overlay_above_number,
+        combo_colours: raw.combo_colours.clone(),
+    }
+}
+
+/// The picked skin and its sprites (none for Argon, or a skin that failed to load).
+#[derive(Default)]
+pub struct Skin {
+    id: Option<String>,
+    /// The pick the sprites below were loaded for.
+    loaded_for: Option<String>,
+    textures: Option<Textures>,
+    entries: Option<Vec<SkinEntry>>,
+    error: String,
+}
+
+fn tint(colour: Color32, alpha: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied(colour.r(), colour.g(), colour.b(), (alpha.clamp(0.0, 1.0) * 255.0) as u8)
+}
+
+impl Skin {
+    /// The Skin picker: the built-in skins and the osu! skin folders found, or one browsed for.
+    pub fn picker(&mut self, ui: &mut egui::Ui, app: &dawsu_application::Application) {
+        let id = self.id.clone().unwrap_or_else(read_pick);
+        let songs = app.preferences().songs_folder.clone();
+        let entries = self.entries.get_or_insert_with(|| {
+            dawsu_application::skin_textures::list_available_skin_entries((!songs.as_os_str().is_empty()).then_some(songs.as_path()))
+        });
+        let name = entries.iter().find(|e| e.id == id).map_or_else(
+            || id.strip_prefix("dir:").and_then(|d| std::path::Path::new(d).file_name()).map_or("Custom skin".into(), |n| n.to_string_lossy().into_owned()),
+            |e| e.name.clone(),
+        );
+        let mut picked = None;
+        ui.horizontal(|ui| {
+            ui.label("Skin");
+            // A fixed width with a long name cut: sized from the panel, the panel would size itself from it.
+            egui::ComboBox::from_id_salt("preview-skin").selected_text(name).width(170.0).truncate().show_ui(ui, |ui| {
+                for entry in entries.iter() {
+                    if ui.selectable_label(entry.id == id, &entry.name).clicked() {
+                        picked = Some(entry.id.clone());
+                    }
+                }
+            });
+        });
+        // On its own line, so the row fits the Inspector's width.
+        if ui.button("Browse…").on_hover_text("Pick an osu! skin folder").clicked()
+            && let Some(folder) = rfd::FileDialog::new().pick_folder()
+        {
+            picked = Some(format!("dir:{}", folder.display()));
+        }
+        if let Some(next) = picked {
+            write_pick(&next);
+            self.id = Some(next);
+        }
+        if !self.error.is_empty() {
+            ui.label(egui::RichText::new(&self.error).small().color(crate::theme::DARK.warning));
+        }
+    }
+
+    /// Loads the picked skin's sprites once per pick.
+    fn ready(&mut self, ctx: &egui::Context) -> Option<&Textures> {
+        let id = read_pick_cached(&mut self.id);
+        if self.loaded_for.as_deref() != Some(id.as_str()) {
+            self.loaded_for = Some(id.clone());
+            self.textures = None;
+            self.error.clear();
+            match dawsu_application::skin_textures::load_skin_by_id_raw(&id) {
+                Ok(Some(raw)) => self.textures = Some(decode(ctx, &raw)),
+                Ok(None) => {}
+                Err(error) => self.error = error,
+            }
+        }
+        self.textures.as_ref()
+    }
+
+    /// The skin's combo colour for an object, when the skin has its own (`skinComboColour`).
+    pub fn combo_colour(&mut self, ctx: &egui::Context, colour: usize) -> Option<String> {
+        let colours = &self.ready(ctx)?.combo_colours;
+        (!colours.is_empty()).then(|| colours[colour % colours.len()].clone())
+    }
+
+    /// A circle or a slider head drawn from the skin, or false when the skin has no sprites (Argon).
+    pub fn piece(&mut self, painter: &egui::Painter, centre: Pos2, radius: f32, colour: Color32, alpha: f32, combo: u32) -> bool {
+        let Some(textures) = self.ready(painter.ctx()) else { return false };
+        if textures.hitcircle.is_none() && textures.overlay.is_none() {
+            return false;
+        }
+        let square = Rect::from_center_size(centre, egui::vec2(radius * 2.0, radius * 2.0));
+        let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        if let Some(base) = &textures.hitcircle {
+            painter.image(base.texture.id(), square, uv, tint(colour, alpha));
+        }
+        let overlay = |painter: &egui::Painter| {
+            if let Some(over) = &textures.overlay {
+                painter.image(over.texture.id(), square, uv, tint(Color32::WHITE, alpha));
+            }
+        };
+        if !textures.overlay_above_number {
+            overlay(painter);
+        }
+        // The number: @2x sprites at half size, in osu!'s 128-unit circle, centred (`drawSkinDigits`).
+        let unit = radius / 64.0;
+        let digits: Vec<&Sprite> = combo.to_string().chars().filter_map(|c| textures.digits.get(c.to_digit(10)? as usize)?.as_ref()).collect();
+        if combo > 0 && digits.len() == combo.to_string().len() {
+            let scale = if textures.digit_hd { 0.5 } else { 1.0 };
+            let total: f32 = digits.iter().map(|d| d.size.x * scale).sum::<f32>() - textures.overlap * (digits.len() as f32 - 1.0);
+            let mut x = -total / 2.0;
+            for digit in digits {
+                let (w, h) = (digit.size.x * scale, digit.size.y * scale);
+                let rect = Rect::from_min_size(centre + egui::vec2(x, -h / 2.0) * unit, egui::vec2(w, h) * unit);
+                painter.image(digit.texture.id(), rect, uv, tint(Color32::WHITE, alpha));
+                x += w - textures.overlap;
+            }
+        } else if combo > 0 {
+            painter.text(centre, egui::Align2::CENTER_CENTER, combo.to_string(), egui::FontId::proportional(radius * 0.7), tint(Color32::WHITE, alpha));
+        }
+        if textures.overlay_above_number {
+            overlay(painter);
+        }
+        true
+    }
+
+    /// The approach circle from the skin, or false without one.
+    pub fn approach(&mut self, painter: &egui::Painter, centre: Pos2, radius: f32, colour: Color32, alpha: f32) -> bool {
+        let Some(sprite) = self.ready(painter.ctx()).and_then(|t| t.approach.as_ref()) else { return false };
+        let rect = Rect::from_center_size(centre, egui::vec2(radius * 2.0, radius * 2.0));
+        painter.image(sprite.texture.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), tint(colour, alpha));
+        true
+    }
+}
+
+/// The pick, read from the data folder once until it changes.
+fn read_pick_cached(id: &mut Option<String>) -> String {
+    id.get_or_insert_with(read_pick).clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tauri's preview-skin test: one saved pick, Argon when nothing is saved.
+    #[test]
+    fn the_pick_is_argon_unless_one_is_kept() {
+        assert_eq!(pick_of(None), "argon");
+        assert_eq!(pick_of(Some("  ".into())), "argon");
+        assert_eq!(pick_of(Some("classic\n".into())), "classic");
+        assert_eq!(pick_of(Some("dir:C:/Skins/Mine".into())), "dir:C:/Skins/Mine");
+    }
+}
