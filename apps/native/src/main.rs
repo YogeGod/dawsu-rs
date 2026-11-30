@@ -101,6 +101,10 @@ fn keysound_keys(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Ro
             }
             continue;
         }
+        if key == Key::Escape && roll.chords_open {
+            roll.chords_open = false;
+            continue;
+        }
         if m.command && !m.alt {
             match key {
                 Key::Z if !m.shift => {
@@ -297,6 +301,9 @@ impl eframe::App for Native {
         });
 
         drums::windows(&ctx, &mut self.app, &mut self.drums, self.drum_view.as_ref(), self.scene.as_ref(), &mut self.drum_ui);
+        if self.keys_mode {
+            roll::chord_window(&ctx, &mut self.app, &mut self.roll);
+        }
         palette::show(&ctx, &mut self.app, &mut self.palette);
         if self.app.is_playing() || self.app.is_busy() {
             ctx.request_repaint_after(Duration::from_millis(16));

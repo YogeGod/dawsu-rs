@@ -394,16 +394,20 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     painter.rect_filled(song_row, 0.0, p.grid);
 
     // Bars and beats: bar lines run through every row and carry the bar number in the ruler. A red
-    // line restarts the bar count, so two bars can start a pixel apart: the later label is skipped.
+    // line starts a new bar, so two bars can start a pixel apart: as the Tauri ruler does, a bar is
+    // labelled only with room for its number before the next tempo section starts.
     let mut last_label = f32::NEG_INFINITY;
-    for (ms, bar) in ticks(app, view, width) {
+    let tick_list = ticks(app, view, width);
+    let sections: Vec<f64> = app.document().map(|d| d.composer.tempo.sections().iter().map(|s| s.start.ms()).collect()).unwrap_or_default();
+    let cut_short = |ms: f64, bar: i64| sections.iter().find(|&&start| start > ms + 1e-6).is_some_and(|&start| view.x_of(start) - view.x_of(ms) < (bar.to_string().len() * 8 + 8) as f32);
+    for (ms, bar) in tick_list.iter().copied() {
         let x = time_left + view.x_of(ms);
         if x < time_left {
             continue;
         }
         let colour = if bar.is_some() { p.major } else { p.grid };
         painter.line_segment([Pos2::new(x, main.top() + if bar.is_some() { 0.0 } else { RULER_H - 6.0 }), Pos2::new(x, main.bottom())], Stroke::new(1.0, colour));
-        if let Some(bar) = bar.filter(|_| x - last_label >= 24.0) {
+        if let Some(bar) = bar.filter(|b| x - last_label >= 24.0 && !cut_short(ms, *b)) {
             last_label = x;
             painter.text(Pos2::new(x + 3.0, main.top() + 4.0), Align2::LEFT_TOP, bar.to_string(), FontId::proportional(12.0), p.secondary);
         }
@@ -448,6 +452,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let tick_list = ticks(app, view, width);
         let objects: Vec<f64> = song.objects.iter().map(|o| o.1).collect();
         let frame = crate::roll::Frame {
+            ruler: Rect::from_min_max(Pos2::new(time_left, main.top()), Pos2::new(main.right(), main.top() + RULER_H)),
             side: Rect::from_min_max(Pos2::new(rect.left(), lanes.top()), Pos2::new(time_left, lanes.bottom())),
             area: lanes,
             lower_side: Rect::from_min_max(Pos2::new(rect.left(), volume_lane.top()), Pos2::new(time_left, volume_lane.bottom())),

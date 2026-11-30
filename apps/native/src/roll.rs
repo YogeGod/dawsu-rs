@@ -49,6 +49,9 @@ pub struct Roll {
     /// Musical Typing and the keys it holds down.
     pub typing: ks::Typing,
     pub held: Vec<String>,
+    /// The chord resolver is open, with the policy picked in it.
+    pub chords_open: bool,
+    policy: &'static str,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -69,7 +72,7 @@ impl Ramp {
 
 impl Default for Roll {
     fn default() -> Self {
-        Roll { summary: None, selected: None, ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, ramp: None, scanning: false, typing: ks::Typing::default(), held: Vec::new() }
+        Roll { summary: None, selected: None, ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, ramp: None, scanning: false, typing: ks::Typing::default(), held: Vec::new(), chords_open: false, policy: "flatten_polyphonic" }
     }
 }
 
@@ -206,6 +209,8 @@ fn note_state(note: &Note) -> u8 {
 
 /// The frame the timeline gives the roll: where its parts are and the time axis.
 pub struct Frame<'a> {
+    /// The ruler over the time axis: chord marks sit on its bottom edge.
+    pub ruler: Rect,
     pub side: Rect,
     pub area: Rect,
     pub lower_side: Rect,
@@ -448,6 +453,21 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
         painter.text(area.center(), Align2::CENTER_CENTER, ks::empty_roll_hint(&track.name, frame.draw_key), FontId::proportional(13.0), p.muted);
     }
 
+    // Every track's chords as yellow marks on the ruler, pointing at their objects.
+    if let Some(summary) = &roll.summary {
+        let ruler = frame.ruler;
+        let marks = ks::chord_marks(&summary.chord_conflicts, frame.start_ms, view.zoom, f64::from(ruler.width()));
+        let ruler_painter = ui.painter_at(ruler);
+        for (x, indexes) in marks {
+            let centre = ruler.left() + (x as f32).round() + 0.5;
+            let tip = Pos2::new(centre, ruler.bottom() - 1.0);
+            let shape = vec![Pos2::new(centre - 4.0, tip.y - 6.0), Pos2::new(centre + 4.0, tip.y - 6.0), tip];
+            ruler_painter.add(egui::Shape::convex_polygon(shape, p.warning, Stroke::new(1.0, Color32::from_rgb(0x08, 0x08, 0x0a))));
+            let chords: Vec<&ks::Chord> = indexes.iter().map(|i| &summary.chord_conflicts[*i]).collect();
+            let spot = Rect::from_center_size(Pos2::new(centre, tip.y - 3.0), egui::vec2(10.0, 8.0));
+            ui.interact(spot, ui.scope_id().with(("chord-mark", centre as i32)), egui::Sense::hover()).on_hover_text(ks::chord_mark_title(&chords));
+        }
+    }
     side(ui, roll, frame, &axis, &mut asks);
     velocity_lane(ui, roll, frame, &notes, hovered, &mut asks);
     asks
@@ -795,8 +815,54 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 asks.push(Ask::Send(json!({ "kind": "load_dawsuks", "path": path.to_string_lossy() })));
             }
         });
+        let any_notes = summary.tracks.iter().any(|t| t.note_count > 0);
+        let (chords, _) = ks::generate_footer(summary.chord_conflicts.len(), any_notes, false);
+        if !chords.is_empty() && ui.button(RichText::new(format!("⚠ {chords}  ›")).color(p.warning)).clicked() {
+            roll.chords_open = !roll.chords_open;
+        }
         ui.add_enabled(false, egui::Button::new("Generate [Keysounds]")).on_disabled_hover_text("Generate and its bounce come with the export windows (MAP.md W4-4)");
     });
+    for ask in asks {
+        roll.run(app, ask);
+    }
+}
+
+/// The chord resolver (Tauri `ChordResolverPopover`): the first chord, the two ways to resolve it,
+/// Audition, Apply to This Chord, Apply to All.
+pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
+    let Some(summary) = roll.summary.clone().filter(|s| roll.chords_open && !s.chord_conflicts.is_empty()) else {
+        roll.chords_open = false;
+        return;
+    };
+    let chord = summary.chord_conflicts[0].clone();
+    let total = summary.chord_conflicts.len();
+    let mut open = true;
+    let mut asks = Vec::new();
+    egui::Window::new("Chord resolver").open(&mut open).collapsible(false).resizable(false).default_width(340.0).show(ctx, |ui| {
+        ui.label(RichText::new(format!("Chord: {}", ks::format_chord_pitches(&chord.pitches))).strong());
+        ui.label(RichText::new("osu!standard plays one sample per hit circle (storyboard samples are not used so notes never go silent when storyboards are off).").small().weak());
+        for (id, label, about) in ks::CHORD_STRATEGIES {
+            ui.radio_value(&mut roll.policy, id, RichText::new(label).strong());
+            ui.label(RichText::new(about).small().weak());
+        }
+        ui.horizontal(|ui| {
+            if ui.button("▶ Audition").clicked() {
+                for pitch in &chord.pitches {
+                    asks.push(Ask::Preview(*pitch, 100));
+                }
+            }
+            if ui.button("Apply to This Chord").clicked() {
+                asks.push(Ask::Send(json!({ "kind": "resolve_chord", "trackId": chord.track_id, "timeMs": chord.time_ms, "policy": roll.policy })));
+            }
+            if ui.button(format!("Apply to All {total} {}", if total == 1 { "Chord" } else { "Chords" })).clicked() {
+                asks.push(Ask::Send(json!({ "kind": "resolve_all_chords", "policy": roll.policy })));
+                roll.chords_open = false;
+            }
+        });
+    });
+    if !open {
+        roll.chords_open = false;
+    }
     for ask in asks {
         roll.run(app, ask);
     }

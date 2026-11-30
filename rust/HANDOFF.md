@@ -7,7 +7,9 @@ Where it stands (2026-11-30): waves 0, 1 and 2 are done with their gaps filled, 
 
 - W3-1: the Drums view from the backend's `drum_view` (native keeps a `DrumView` as the Tauri app does), the drum instrument slot with its Edit icon, Drum Map Setup and the Drum Map Editor.
 
-Next: W3-2 Keysounds (piano roll, tracks, typing, chord resolver), then W3-3 the mixer and FX (MAP.md).
+- W3-2: Keysounds mode, the piano roll on the timeline (`roll.rs`) through the backend's `keysounds_action` JSON (`keysounds.rs` holds the summary model and the ported helpers; recorded cases in `apps/native/src/cases/keysounds.json`).
+
+Next: W3-3 the mixer and FX (MAP.md).
 
 Live checks: the VST3 host sidecar is not in this worktree; point `DAWSU_VST3_HOST` at
 `E:\dawsu-build\vst3-host-build\bin\dawsu_vst3_host.exe`. A recent Tauri build for side-by-sides is
