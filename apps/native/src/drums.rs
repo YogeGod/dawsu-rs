@@ -177,6 +177,8 @@ pub struct DrumUi {
     pub editor: bool,
     /// Bounce VST3 Kit… was picked (the app opens the dialog).
     pub bounce: bool,
+    /// VST3 Settings & State… was picked.
+    pub advanced: bool,
     plugins: Option<Vec<Choice>>,
     sidecar: bool,
     scanning: bool,
@@ -336,7 +338,10 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
             state.editor = true;
             ui.close();
         }
-        ui.add_enabled(false, egui::Button::new("VST3 Settings & State…")).on_disabled_hover_text("Comes with the bounce dialogs (MAP.md W4-4)");
+        if ui.button("VST3 Settings & State…").clicked() {
+            state.advanced = true;
+            ui.close();
+        }
         if ui.button("Bounce VST3 Kit…").clicked() {
             state.bounce = true;
             ui.close();
