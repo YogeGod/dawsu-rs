@@ -61,7 +61,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | rhythm-gallery | Ported: `activeBarMs`, `rhythmPresets`, `rhythmStampAction` (Native test from Tauri's cases) and the chips with Custom… in the Selection section | `inspector.rs` |
 | roll-paint | Ported | `keysounds.rs`, `roll.rs` |
 | roll-snap | Ported | `keysounds.rs` |
-| shared-base | Missing: the Shared Base window | — |
+| shared-base | Ported: `clampLeniency`, `formatStatusLine`, `formatApplySummary`, `formatApplyAllSummary`, `uniqueLaneOptions` and the confirms (Native test from Tauri's cases), and Map › Shared Base layer…'s Overview, Rules and Volume tabs; the volume curve is a list of points, not Tauri's drawn curve | `shared_base.rs` |
 | snap-groups | Ported: `nextGroup`, `stepInGroup` and the colours (cases recorded, `snap.rs`); the snap wheel steps through the group | `snap.rs` |
 | snap-slider | Ported: `nearestStop`, `onStop`, `stopAt`, `stepStop` (cases recorded) and the slider itself in place of the 1/x list; not checked live: its keys with Tab focus | `snap.rs` |
 | space | Tauri only (Space between OS windows); native is one window | — |
