@@ -58,7 +58,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | problem-map | Ported: `problemStrip`, `signedClock`, `consolidateDiagnostics`, `stepDiagnostic` (cases recorded), Inspector › Difficulty's strip (marks go to their time), and the Objects overview's badge, ◀ ▶ and Fix; Missing: the strip's arrow keys (Left, Right, Home, End between marks). F8 is only in Tauri's tooltips; nothing binds it | `problems.rs`, `diagnostics.rs`, `inspector.rs` |
 | quick-start | Ported | `quick_start.rs` |
 | review | Ported: `reviewMixSections` (new and reused .wav files apart, each mix's audition index, the volume lines shown once) and `reviewSampleWarnings` (Native test from Tauri's cases) in the write review; not checked live | `prompts.rs` |
-| rhythm-gallery | Missing: the rhythm gallery | — |
+| rhythm-gallery | Ported: `activeBarMs`, `rhythmPresets`, `rhythmStampAction` (Native test from Tauri's cases) and the chips with Custom… in the Selection section | `inspector.rs` |
 | roll-paint | Ported | `keysounds.rs`, `roll.rs` |
 | roll-snap | Ported | `keysounds.rs` |
 | shared-base | Missing: the Shared Base window | — |

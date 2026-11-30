@@ -194,6 +194,20 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
                 app.command("delete");
             }
         });
+        // The rhythm gallery (Tauri `rhythmGallery.js`): stamp the selection at a musical step.
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Rhythm gallery").small().weak());
+            if ui.add_enabled(!app.is_busy(), egui::Button::new("Custom…").small()).clicked() {
+                app.command("patternStamp");
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            for preset in rhythm_presets(active_bar_ms(scene.pattern_stamp_step, None, None), 4.0) {
+                if ui.add_enabled(!app.is_busy(), egui::Button::new(preset.label)).on_hover_text(preset.title).clicked() {
+                    app.pattern_stamp(dawsu_application::PatternStampOptions { repeat_count: preset.count, step_ms: preset.step_ms, snap_to_objects: true, quantize_volumes: false, ..Default::default() });
+                }
+            }
+        });
     });
 
     },
@@ -364,6 +378,45 @@ pub fn sample_set_pills(set: Option<&str>, has_custom_file: bool) -> Vec<SetPill
         .collect()
 }
 
+/// `activeBarMs`: the pattern stamp's step while its edit is open, else the bar from the beat length
+/// and meter, else 2000 ms. (Tauri's scene sends no beat length, so outside the stamp edit the
+/// gallery uses 2000 ms; native passes none too, to match.)
+pub fn active_bar_ms(stamp_step: Option<f64>, beat_ms: Option<f64>, meter: Option<f64>) -> f64 {
+    if let Some(step) = stamp_step.filter(|s| s.is_finite() && *s > 0.0) {
+        return step;
+    }
+    match beat_ms.filter(|b| b.is_finite() && *b > 0.0) {
+        Some(beat) => beat * meter.filter(|m| *m != 0.0 && m.is_finite()).unwrap_or(4.0),
+        None => 2000.0,
+    }
+}
+
+/// One rhythm gallery chip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RhythmPreset {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub step_ms: f64,
+    pub count: usize,
+    pub title: &'static str,
+}
+
+/// `rhythmPresets`: half-bar, bar, beat, offbeat, 1/4 roll and two bars, from the bar length.
+pub fn rhythm_presets(bar_ms: f64, beats_per_bar: f64) -> Vec<RhythmPreset> {
+    let bar = if bar_ms.is_finite() && bar_ms > 0.0 { bar_ms } else { 2000.0 };
+    let meter = if beats_per_bar.is_finite() && beats_per_bar >= 1.0 { beats_per_bar } else { 4.0 };
+    let beat = bar / meter;
+    let round = |v: f64| ((v * 1000.0 + 0.5).floor() / 1000.0).max(1.0);
+    vec![
+        RhythmPreset { id: "half-bar", label: "1 & 3", step_ms: round(bar / 2.0), count: 4, title: "Stamp every half-bar (beats 1 & 3 or 2 & 4), 4 times" },
+        RhythmPreset { id: "bar", label: "Bar", step_ms: round(bar), count: 4, title: "Stamp once per bar, 4 times" },
+        RhythmPreset { id: "beat", label: "1/1", step_ms: round(beat), count: 8, title: "Stamp every beat (1/1), 8 times" },
+        RhythmPreset { id: "offbeat", label: "1/2", step_ms: round(beat / 2.0), count: 8, title: "Stamp every half-beat (1/2), 8 times" },
+        RhythmPreset { id: "roll", label: "1/4", step_ms: round(beat / 4.0), count: 8, title: "Stamp every quarter-beat (1/4 roll), 8 times" },
+        RhythmPreset { id: "two-bars", label: "2 bars", step_ms: round(bar * 2.0), count: 4, title: "Stamp once every 2 bars, 4 times" },
+    ]
+}
+
 /// One History row (`historyRows`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct HistoryRow {
@@ -382,6 +435,17 @@ pub fn history_rows(steps: &[String], position: usize) -> Vec<HistoryRow> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tauri's rhythm-gallery cases.
+    #[test]
+    fn the_rhythm_gallery_reads_as_tauri_s() {
+        assert_eq!(active_bar_ms(Some(1500.0), None, None), 1500.0);
+        assert_eq!(active_bar_ms(None, Some(400.0), Some(3.0)), 1200.0);
+        assert_eq!(active_bar_ms(None, None, None), 2000.0);
+        let steps: Vec<(&str, f64, usize)> = rhythm_presets(2000.0, 4.0).iter().map(|p| (p.id, p.step_ms, p.count)).collect();
+        assert_eq!(steps, vec![("half-bar", 1000.0, 4), ("bar", 2000.0, 4), ("beat", 500.0, 8), ("offbeat", 250.0, 8), ("roll", 125.0, 8), ("two-bars", 4000.0, 4)]);
+        assert_eq!(rhythm_presets(1846.153846, 4.0)[4].step_ms, 115.385);
+    }
 
     /// Tauri's inspector-v2 cases: a mixed volume sits at its middle; custom-file-only selections
     /// cannot take a sample set; a mixed set marks every pill.
