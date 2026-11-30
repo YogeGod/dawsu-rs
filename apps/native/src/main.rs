@@ -24,6 +24,7 @@ mod menus_data;
 mod palette;
 mod prefs;
 mod prompts;
+mod revert;
 mod quick_start;
 mod roll;
 mod start;
@@ -52,7 +53,7 @@ fn main() -> eframe::Result {
         // egui quits on Ctrl+Q by default, with no question about unsaved edits; the Tauri app
         // has no quit key.
         cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default() }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default() }))
     }))
 }
 
@@ -105,6 +106,8 @@ struct Native {
     closing: closing::Closing,
     /// VST3 Settings & State.
     drum_vst: drum_vst::DrumVstWindow,
+    /// Revert mapset to original's question.
+    revert: revert::Revert,
 }
 
 /// Keysounds mode's keys (Tauri `KeysoundsModal` `onKeydown`): Ctrl+Z and Ctrl+Y undo and redo the
@@ -235,7 +238,7 @@ impl eframe::App for Native {
                 self.roll.refresh(&mut self.app);
             }
         }
-        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !stems::modal(&self.stem_window) && !self.graph.modal() && !bounce::modal(&self.kit_bounce, &self.key_bounce) && !self.prefs.open && !self.start.home && !closing && !self.prompt_open && !ctx.egui_wants_keyboard_input();
+        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !stems::modal(&self.stem_window) && !self.graph.modal() && !bounce::modal(&self.kit_bounce, &self.key_bounce) && !self.prefs.open && !self.revert.modal() && !self.start.home && !closing && !self.prompt_open && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
         // Keys over the node graph belong to it (Space still plays).
         let over_graph = ctx.input(|i| i.pointer.hover_pos()).zip(self.graph.rect).is_some_and(|(p, r)| r.contains(p));
@@ -271,6 +274,40 @@ impl eframe::App for Native {
                     Some(menus::Ask::Window("startScreen")) => self.start.home = true,
                     Some(menus::Ask::Window("export")) => self.export.open = true,
                     Some(menus::Ask::Window("quickStart")) => self.quick.open(),
+                    Some(menus::Ask::Window("audioOutput")) => self.prefs.show_tab("audio"),
+                    Some(menus::Ask::Window("keysounds")) => self.keys_mode = true,
+                    Some(menus::Ask::Window("drumMap")) => self.drum_ui.setup = true,
+                    Some(menus::Ask::Window("copyHitsounds")) => self.export.open = true,
+                    Some(menus::Ask::Window("importMidi")) => {
+                        self.keys_mode = true;
+                        self.roll.run(&mut self.app, roll::Ask::ImportMidi);
+                    }
+                    Some(menus::Ask::Window("openFromOsu")) => {
+                        let songs = Some(self.app.preferences().songs_folder.clone()).filter(|s| !s.as_os_str().is_empty());
+                        match dawsu_application::osu_link::find_open_osu_map(songs.as_deref()) {
+                            Ok(map) => self.app.request_open(map),
+                            Err(error) => self.app.set_status(format!("Open from osu!: {error}")),
+                        }
+                    }
+                    Some(menus::Ask::Window("openCrashLogs")) => {
+                        let folder = dawsu_application::folders::Folder::CrashLogs;
+                        if let Err(error) = folder.resolve(None, None, &dawsu_application::data_folder(), None).and_then(|path| folder.open(&path)) {
+                            self.app.set_error(Some(format!("Could not open crash log folder: {error}")));
+                        }
+                    }
+                    Some(menus::Ask::Window(id @ ("helpWiki" | "helpFaq" | "helpBugReport"))) => {
+                        use dawsu_application::folders::HelpLink;
+                        let link = match id { "helpWiki" => HelpLink::Wiki, "helpFaq" => HelpLink::Faq, _ => HelpLink::BugReport };
+                        if let Err(error) = dawsu_application::folders::open_external_url(link.url()) {
+                            self.app.set_error(Some(error));
+                        }
+                    }
+                    Some(menus::Ask::Window("revertOriginal")) => self.revert.ask(&mut self.app),
+                    Some(menus::Ask::Window("undoRevert")) => {
+                        if let Err(error) = self.app.undo_mapset_revert() {
+                            self.app.set_error(Some(format!("Undo revert: {error}")));
+                        }
+                    }
                     Some(menus::Ask::Window("attachDrumStem")) => {
                         if let Some(file) = rfd::FileDialog::new().set_title("Attach drum stem").add_filter("Audio", &["wav", "ogg", "mp3", "flac"]).pick_file() {
                             self.app.load_drum_stem(file);
@@ -321,11 +358,13 @@ impl eframe::App for Native {
                 ui.label(self.app.error().unwrap_or(self.app.status()));
             });
         });
-        egui::Panel::left("browser").exact_size(240.0).show(ui, |ui| {
+        // View › Browser and View › Inspector fold their panels.
+        let (mut show_browser, mut show_inspector) = (self.app.preferences().show_browser, self.app.preferences().show_inspector);
+        egui::Panel::left("browser").exact_size(240.0).show_collapsible(ui, &mut show_browser, |ui| {
             ui.heading("Browser");
             browser::show(ui, &mut self.app, self.scene.as_ref(), &mut self.browser);
         });
-        egui::Panel::right("inspector").exact_size(290.0).show(ui, |ui| {
+        egui::Panel::right("inspector").exact_size(290.0).show_collapsible(ui, &mut show_inspector, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 if self.keys_mode {
                     roll::inspector(ui, &mut self.app, &mut self.roll, self.scene.as_ref().is_some_and(|s| s.snap));
@@ -333,6 +372,14 @@ impl eframe::App for Native {
                 inspector::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.inspector, self.keys_mode);
             });
         });
+        // A panel folded or opened from its own edge is kept, as the menu toggle keeps it.
+        if (show_browser, show_inspector) != (self.app.preferences().show_browser, self.app.preferences().show_inspector) {
+            self.app.update_preferences(|p| {
+                p.show_browser = show_browser;
+                p.show_inspector = show_inspector;
+            });
+            self.app.save_preferences();
+        }
         self.mixer_rect = None;
         if self.mixer.open {
             let panel = egui::Panel::bottom("mixer").resizable(true).default_size(250.0).show(ui, |ui| {
@@ -415,6 +462,7 @@ impl eframe::App for Native {
         }
         bounce::kit_window(&ctx, &mut self.app, &mut self.drums, &mut self.kit_bounce);
         prefs::window(&ctx, &mut self.app, &mut self.prefs);
+        revert::window(&ctx, &mut self.app, &mut self.revert);
         let draw = dawsu_editor::tools::ToolKind::Draw.command().id;
         let draw_key = self.app.shortcuts().into_iter().find(|(id, _, _)| *id == draw).and_then(|s| s.2.first().cloned());
         quick_start::show(&ctx, &self.app, self.start.home, draw_key.as_deref(), &mut self.quick);

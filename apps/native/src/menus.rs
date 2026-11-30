@@ -16,10 +16,13 @@ pub enum Ask {
 }
 
 /// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
-pub const WINDOWS: [&str; 10] = ["drumDetection", "separateDrumsAi", "attachDrumStem", "clearDrumStem", "nodeGraph", "preferences", "folders", "startScreen", "export", "quickStart"];
+pub const WINDOWS: [&str; 22] = [
+    "drumDetection", "separateDrumsAi", "attachDrumStem", "clearDrumStem", "nodeGraph", "preferences", "folders", "startScreen", "export", "quickStart",
+    "audioOutput", "keysounds", "drumMap", "openFromOsu", "openCrashLogs", "helpWiki", "helpFaq", "helpBugReport", "revertOriginal", "undoRevert", "copyHitsounds", "importMidi",
+];
 
 /// The rows that work with no difficulty open.
-const WITHOUT_MAP: [&str; 3] = ["preferences", "folders", "quickStart"];
+const WITHOUT_MAP: [&str; 8] = ["preferences", "folders", "quickStart", "openFromOsu", "openCrashLogs", "helpWiki", "helpFaq", "helpBugReport"];
 
 /// Tauri's `PLAYBACK_SPEEDS`.
 const SPEEDS: [f64; 6] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5];
@@ -36,6 +39,8 @@ fn toggle(app: &Application, id: &str) -> Option<bool> {
         "muteSong" => p.song_muted,
         "objectLines" => p.object_lines,
         "hsMode" => app.document().is_some_and(|d| d.hs_mode),
+        "browser" => p.show_browser,
+        "inspector" => p.show_inspector,
         _ => return None,
     })
 }
@@ -62,6 +67,19 @@ fn set_toggle(app: &mut Application, id: &str, on: bool) {
             app.save_preferences();
         }
         "hsMode" => app.set_hs_mode(on),
+        "browser" => {
+            app.update_preferences(|p| {
+                p.show_browser = on;
+                if on && p.classic_browser {
+                    p.show_inspector = true;
+                }
+            });
+            app.save_preferences();
+        }
+        "inspector" => {
+            app.update_preferences(|p| p.show_inspector = on);
+            app.save_preferences();
+        }
         _ => {}
     }
 }
@@ -94,7 +112,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application) -> Option<Ask> {
                         }
                     }
                     Row::Item { id, label, command: None } if WINDOWS.contains(&id) => {
-                        if ui.add_enabled(has_map || WITHOUT_MAP.contains(&id), egui::Button::new(label)).clicked() {
+                        let enabled = (has_map || WITHOUT_MAP.contains(&id)) && (id != "undoRevert" || app.can_undo_revert());
+                        if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
                             ask = Some(Ask::Window(id));
                             ui.close();
                         }
@@ -112,6 +131,27 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application) -> Option<Ask> {
                                 for speed in SPEEDS {
                                     if ui.radio(now == speed, format!("{}%", (speed * 100.0) as u32)).clicked() {
                                         app.set_speed(speed);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
+                    }
+                    // Difficulty: the mapset's difficulties, the open one ticked; a pick opens it.
+                    Row::Item { id: "difficulty", label, .. } => {
+                        ui.add_enabled_ui(has_map, |ui| {
+                            ui.menu_button(label, |ui| {
+                                let open = app.document().map(|d| d.path.clone());
+                                let mut maps: Vec<std::path::PathBuf> = open.as_ref().and_then(|p| p.parent()).and_then(|dir| std::fs::read_dir(dir).ok()).into_iter().flatten()
+                                    .filter_map(|e| e.ok().map(|e| e.path()))
+                                    .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("osu")))
+                                    .collect();
+                                maps.sort();
+                                for map in maps {
+                                    let name = map.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                                    let version = name.rfind('[').map_or(name.clone(), |i| name[i..].to_string());
+                                    if ui.radio(open.as_ref() == Some(&map), version).clicked() {
+                                        app.request_open(map);
                                         ui.close();
                                     }
                                 }
@@ -173,7 +213,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<&str> = ids.collect();
-        assert_eq!(ids.len(), 6, "{ids:?}");
+        assert_eq!(ids.len(), 8, "{ids:?}");
         for id in ids {
             for on in [true, false, true] {
                 set_toggle(&mut app, id, on);
