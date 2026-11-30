@@ -27,6 +27,7 @@ mod node_graph;
 mod menus_data;
 mod palette;
 mod prefs;
+mod preview;
 mod prompts;
 mod revert;
 mod quick_start;
@@ -59,7 +60,7 @@ fn main() -> eframe::Result {
         // egui quits on Ctrl+Q by default, with no question about unsaved edits; the Tauri app
         // has no quit key.
         cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default() }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: false, preview: preview::Preview::default() }))
     }))
 }
 
@@ -118,6 +119,9 @@ struct Native {
     next_problem: usize,
     /// The overview's sibling-difficulty ribbon (Diffs).
     ribbon: diagnostics::Ribbon,
+    /// View › Map preview, and what it shows.
+    map_preview: bool,
+    preview: preview::Preview,
     /// Where the Browser and Inspector were drawn last frame (the status bar's hover hints).
     panel_rects: (Option<egui::Rect>, Option<egui::Rect>),
 }
@@ -290,6 +294,8 @@ impl eframe::App for Native {
                     Some(menus::Ask::Window("drumDetection")) => self.drum_window.open = true,
                     Some(menus::Ask::Window("separateDrumsAi")) => self.stem_window.show(),
                     Some(menus::Ask::Window("nodeGraph")) => self.graph.show(),
+                    // View › Map preview: on or off for this window only, as Tauri keeps it.
+                    Some(menus::Ask::Window("mapPreview")) => self.map_preview = !self.map_preview,
                     Some(menus::Ask::Window("preferences")) => self.prefs.show(),
                     Some(menus::Ask::Window("folders")) => self.prefs.show_tab("folders"),
                     Some(menus::Ask::Window("startScreen")) => self.start.home = true,
@@ -403,6 +409,10 @@ impl eframe::App for Native {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 if self.keys_mode {
                     roll::inspector(ui, &mut self.app, &mut self.roll, self.scene.as_ref().is_some_and(|s| s.snap));
+                }
+                // The map preview sits at the top of the Inspector while View › Map preview is on.
+                if self.map_preview {
+                    egui::CollapsingHeader::new("Map preview").default_open(true).show(ui, |ui| preview::show(ui, &self.app, &mut self.preview));
                 }
                 inspector::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.inspector, self.keys_mode);
             });
