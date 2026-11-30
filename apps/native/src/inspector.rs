@@ -16,6 +16,8 @@ pub struct Inspector {
     colour_unsaved: bool,
     /// The Coverage review's filter, which N and Shift+N step through too.
     pub coverage_filter: crate::coverage::Filter,
+    /// The History position last scrolled into view.
+    history_seen: Option<usize>,
 }
 
 /// Gives the lane with layout key `colour_key` a colour (or none) and, with `persist`, saves the
@@ -257,11 +259,56 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             app.set_error(Some(error));
         }
     });
+
+    // History (Tauri `InspectorHistory`): every step, newest first; a click goes back or forward to
+    // it. These are hitsound edits, so Keysounds mode cannot pick one (Undo follows the roll there).
+    egui::CollapsingHeader::new("History").default_open(false).show(ui, |ui| {
+        let steps: Vec<String> = std::iter::once("Opened difficulty".to_string()).chain(scene.history.iter().cloned()).collect();
+        let rows = history_rows(&steps, scene.history_position);
+        egui::ScrollArea::vertical().id_salt("history").max_height(180.0).show(ui, |ui| {
+            for row in rows {
+                let text = if row.undone { RichText::new(&row.label).weak().italics() } else { RichText::new(&row.label) };
+                let response = ui.add_enabled(!keys, egui::Button::selectable(row.current, text)).on_hover_text(&row.label);
+                // The current step stays in view after an undo, a redo or a new step.
+                if row.current && state.history_seen != Some(scene.history_position) {
+                    response.scroll_to_me(None);
+                    state.history_seen = Some(scene.history_position);
+                }
+                if response.clicked() {
+                    app.go_to_history(row.position);
+                }
+            }
+        });
+    });
+}
+
+/// One History row (`historyRows`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HistoryRow {
+    pub label: String,
+    pub position: usize,
+    pub current: bool,
+    /// After the current step: undone, and Redo brings it back.
+    pub undone: bool,
+}
+
+/// `historyRows`: the steps newest first; steps after the current one are undone.
+pub fn history_rows(steps: &[String], position: usize) -> Vec<HistoryRow> {
+    steps.iter().enumerate().rev().map(|(index, label)| HistoryRow { label: label.clone(), position: index, current: index == position, undone: index > position }).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tauri's inspector-bookmarks test: newest first, the current step marked, later ones undone.
+    #[test]
+    fn history_rows_list_the_newest_step_first() {
+        let steps: Vec<String> = ["Opened difficulty", "Draw hit", "Move 4 hits"].map(String::from).to_vec();
+        let row = |label: &str, position, current, undone| HistoryRow { label: label.into(), position, current, undone };
+        assert_eq!(history_rows(&steps, 1), vec![row("Move 4 hits", 2, false, true), row("Draw hit", 1, true, false), row("Opened difficulty", 0, false, false)]);
+        assert!(history_rows(&[], 0).is_empty());
+    }
     use crate::timeline::Row;
 
     fn row(name: &str, set: &str, volumes: &[Option<i32>], selected: &[bool]) -> Row {
