@@ -2,9 +2,9 @@
 //! scope's General, Folders, Audio output and Shortcuts tabs, and the This map scope. Every
 //! choice applies the moment it is made, as in Tauri; Close only closes.
 //!
-//! Not here: Colours (Tauri's CSS theme variables), Editor view (Tauri's panel layouts), MIDI
-//! Input & VST3 (native has no MIDI record yet; its VST3 scans live in the instrument slots) and
-//! Updates (the Tauri installer's updater).
+//! Not here: Colours (Tauri's CSS theme variables), Editor view (Tauri's panel layouts, which
+//! the native app does not draw), the MIDI input port and the drum-map VST3 switch (Tauri UI
+//! settings with nothing native reading them) and Updates (the Tauri installer's updater).
 
 use crate::node_graph::js_number;
 use dawsu_application::desktop_services::{AudioOutputSettingsSnapshot, audio_output_settings};
@@ -13,7 +13,7 @@ use dawsu_application::{Application, OutputBackend};
 use eframe::egui::{self, RichText};
 
 pub const SCALES: [u32; 7] = [90, 100, 110, 125, 150, 175, 200];
-const TABS: [(&str, &str); 4] = [("general", "General"), ("folders", "Folders"), ("audio", "Audio output"), ("shortcuts", "Shortcuts")];
+const TABS: [(&str, &str); 5] = [("general", "General"), ("folders", "Folders"), ("audio", "Audio output"), ("shortcuts", "Shortcuts"), ("vst3", "VST3 & SoundFonts")];
 const AUTOSAVE: [(u32, &str); 5] = [(0, "Off"), (15, "15s"), (30, "30s (default)"), (60, "60s"), (120, "120s")];
 
 /// `bufferError`: MME and DirectSound need at least 10 ms, WASAPI and ASIO 2 ms; empty is the
@@ -52,11 +52,15 @@ pub struct Prefs {
     query: String,
     /// The shortcut waiting for its new keys.
     pub capturing: Option<String>,
+    /// The VST3 scan running from this tab, its report or error, and the SoundFont tested.
+    scanning: bool,
+    scan: Option<Result<serde_json::Value, String>>,
+    soundfont: Option<Result<serde_json::Value, String>>,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None }
+        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None, scanning: false, scan: None, soundfont: None }
     }
 }
 
@@ -156,6 +160,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs) {
                         "folders" => folders(ui, app),
                         "audio" => audio(ui, app, state),
                         "shortcuts" => shortcuts(ui, app, state),
+                        "vst3" => vst3(ui, app, state),
                         _ => general(ui, app),
                     });
                 });
@@ -412,6 +417,101 @@ fn audio(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
     }
 }
 
+/// `scanSummary`: what a VST3 scan found, in one line.
+pub fn scan_summary(plugins: usize, instruments: usize, skipped: usize) -> String {
+    let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+    if plugins == 0 {
+        let unread = if skipped > 0 { format!(" {} could not be read.", plural(skipped, "file")) } else { String::new() };
+        return format!("No VST3 plug-ins found. Install one in the system VST3 folder, then scan again.{unread}");
+    }
+    format!("Found {} ({}){}", plural(plugins, "plug-in"), plural(instruments, "instrument"), if skipped > 0 { format!(", {skipped} skipped.") } else { ".".into() })
+}
+
+/// VST3 plug-ins (scan, retry the blocked ones, the list) and the SoundFont / SFZ test.
+fn vst3(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
+    let p = &crate::theme::DARK;
+    if state.scanning {
+        if let Some(result) = app.poll_vst3_scan() {
+            state.scanning = false;
+            state.scan = Some(result.map_err(|e| e.to_string()).and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())));
+        } else {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+        }
+    }
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("VST3 plug-ins").strong());
+        if ui.add_enabled(!state.scanning, egui::Button::new(if state.scanning { "Scanning…" } else { "Scan VST3 plug-ins" })).clicked() {
+            app.spawn_vst3_scan(false);
+            state.scanning = true;
+        }
+    });
+    caption(ui, "Scans the system VST3 folder. Keysound tracks and the drum instrument can use the instruments found. A scan opens every plug-in, so it can take minutes.");
+    match &state.scan {
+        Some(Err(error)) => {
+            ui.label(RichText::new(error).color(p.error));
+        }
+        Some(Ok(report)) => {
+            let plugins = report["plugins"].as_array().cloned().unwrap_or_default();
+            let instruments = plugins.iter().filter(|p| p["is_instrument"].as_bool() == Some(true)).count();
+            let skipped = report["skipped"].as_array().map_or(0, Vec::len);
+            caption(ui, &scan_summary(plugins.len(), instruments, skipped));
+            let blocked = report["blocked"].as_array().map_or(0, Vec::len);
+            if blocked > 0 {
+                ui.horizontal(|ui| {
+                    caption(ui, &format!("{blocked} {} skipped after an earlier scan crash or timeout.", if blocked == 1 { "plug-in" } else { "plug-ins" }));
+                    if ui.add_enabled(!state.scanning, egui::Button::new("Retry blocked plug-ins")).clicked() {
+                        app.spawn_vst3_scan(true);
+                        state.scanning = true;
+                    }
+                });
+            }
+            egui::ScrollArea::vertical().id_salt("pref-plugins").max_height(180.0).show(ui, |ui| {
+                for plugin in &plugins {
+                    let kind = if plugin["is_instrument"].as_bool() == Some(true) { " · Instrument" } else if plugin["is_effect"].as_bool() == Some(true) { " · Effect" } else { "" };
+                    ui.horizontal(|ui| {
+                        ui.label(plugin["name"].as_str().unwrap_or(""));
+                        caption(ui, &format!("{}{kind}", plugin["vendor"].as_str().unwrap_or("")));
+                    });
+                }
+            });
+        }
+        None => {}
+    }
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("SoundFont / SFZ sampler").strong());
+        if ui.button("Test .sf2 / .sfz…").clicked()
+            && let Some(path) = rfd::FileDialog::new().set_title("Pick a SoundFont or SFZ").add_filter("SoundFont or SFZ", &["sf2", "sfz"]).pick_file()
+        {
+            state.soundfont = Some(app.inspect_soundfont_file(&path).and_then(|s| serde_json::to_value(s).map_err(|e| e.to_string())));
+        }
+    });
+    caption(ui, "Plays .sf2 and .sfz instruments directly without a VST3 plug-in. Attach one to a keysound track in the Keysounds Inspector.");
+    match &state.soundfont {
+        Some(Err(error)) => {
+            ui.label(RichText::new(error).color(p.error));
+        }
+        Some(Ok(summary)) => {
+            let regions = summary["regionCount"].as_u64().unwrap_or(0);
+            let presets = summary["presets"].as_array().map_or(0, Vec::len);
+            caption(ui, &format!(
+                "{} ({}) · {regions} region{}{}",
+                summary["name"].as_str().unwrap_or(""),
+                summary["format"].as_str().unwrap_or("").to_uppercase(),
+                if regions == 1 { "" } else { "s" },
+                if presets > 1 { format!(" · {presets} presets") } else { String::new() }
+            ));
+            if ui.button("Preview C4").clicked() {
+                let path = std::path::PathBuf::from(summary["path"].as_str().unwrap_or(""));
+                if let Err(error) = app.audition_soundfont_note(&path, 0, 60, 100, 300.0) {
+                    state.soundfont = Some(Err(error));
+                }
+            }
+        }
+        None => {}
+    }
+}
+
 fn shortcuts(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
     let osu = app.preferences().key_preset == "osu!";
     ui.horizontal(|ui| {
@@ -492,6 +592,15 @@ fn capture(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, id: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_scan_summary_equals_the_recorded_js() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!("cases/scan-summary.json")).unwrap();
+        for x in cases.as_array().unwrap() {
+            let n = |i: usize| x[i].as_u64().unwrap() as usize;
+            assert_eq!(scan_summary(n(0), n(1), n(2)), x[3].as_str().unwrap(), "{x}");
+        }
+    }
 
     #[test]
     fn the_audio_checks_equal_the_recorded_js() {
