@@ -14,6 +14,8 @@ pub struct Inspector {
     start: Option<String>,
     /// A custom lane colour was dragged: the layout is saved once the pointer is released.
     colour_unsaved: bool,
+    /// The Coverage review's filter, which N and Shift+N step through too.
+    pub coverage_filter: crate::coverage::Filter,
 }
 
 /// Gives the lane with layout key `colour_key` a colour (or none) and, with `persist`, saves the
@@ -223,16 +225,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     });
 
     egui::CollapsingHeader::new("Difficulty").default_open(true).show(ui, |ui| {
-        let c = &scene.coverage;
-        let clear = c.empty == 0 && c.orphaned == 0;
-        ui.horizontal(|ui| {
-            ui.label("Coverage");
-            if clear {
-                ui.label(RichText::new("All clear").color(crate::theme::DARK.play));
-            } else {
-                ui.label(RichText::new(format!("{} of {} objects without hitsounds", c.empty, c.total_objects)).color(crate::theme::DARK.warning));
-            }
-        });
+        crate::coverage::show(ui, app, scene, &mut state.coverage_filter);
         for difficulty in &scene.difficulties {
             let name = difficulty.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let current = path.as_deref() == Some(difficulty.as_path());

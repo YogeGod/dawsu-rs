@@ -25,7 +25,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | colour | Ported | `colour.rs` |
 | command-palette | Ported (`scoreMatch`, `filterAndRank` with recent commands, `recordRecent`) | `palette.rs` |
 | controls | Ported: `wheelIntent`, `wheelHints`, `presetSummary`, `toolTitle` (cases recorded, `status.rs`); the timeline wheel follows the preset | `timeline.rs` wheel |
-| coverage-review | Missing: the Coverage review panel | — |
+| coverage-review | Ported: `analyzeCoverage`, `normalizeCoverage`, the filter, the 200-row cap, `stepCoverageIssue`, `activeCoverageIssueId`, the labels (cases recorded) and the panel with N / Shift+N | `coverage.rs` |
 | diff-ribbon | Missing: the difficulty ribbon | — |
 | drum-instrument | Ported | `drums.rs` |
 | drum-map-editor | Ported | `drums.rs` |

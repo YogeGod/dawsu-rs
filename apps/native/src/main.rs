@@ -8,6 +8,7 @@ mod bounce;
 mod browser;
 mod closing;
 mod colour;
+mod coverage;
 mod drum_detect;
 mod drum_vst;
 mod drums;
@@ -259,7 +260,15 @@ impl eframe::App for Native {
                 egui::Event::Key { key, pressed: true, modifiers, .. } => input::chord(*key, *modifiers),
                 _ => None,
             }).collect());
-            for chord in presses {
+            // N and Shift+N step through the Coverage review's issues (Tauri handles them before the keymap).
+            let coverage_step = ctx.input(|i| i.events.iter().find_map(|e| match e {
+                egui::Event::Key { key: egui::Key::N, pressed: true, modifiers, .. } if !over_graph && !(modifiers.ctrl || modifiers.alt || modifiers.command) => Some(!modifiers.shift),
+                _ => None,
+            }));
+            if let (Some(forward), Some(scene)) = (coverage_step, self.scene.as_ref()) {
+                coverage::step_playhead(&mut self.app, scene, self.inspector.coverage_filter, forward);
+            }
+            for chord in presses.into_iter().filter(|chord| coverage_step.is_none() || chord.key != dawsu_editor::keys::Key::N) {
                 self.app.key(chord);
             }
         }
