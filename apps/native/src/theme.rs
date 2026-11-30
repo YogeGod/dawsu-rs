@@ -77,6 +77,12 @@ pub fn palette() -> Palette {
     *CURRENT.read().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Puts `next` in use and on `ctx`'s widgets (Preferences › Colours).
+pub fn set_palette(ctx: &egui::Context, next: Palette) {
+    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = next;
+    apply_visuals(ctx);
+}
+
 /// A hit diamond's colour from its volume (Yoge, 2026-11-19: hit diamonds keep the volume colours):
 /// blue at 0, purple at 50, red at 100. Ported from `volumePalette` in `ui/src/editor/helpers.js`.
 pub fn volume_colour(volume: i32) -> Color32 {

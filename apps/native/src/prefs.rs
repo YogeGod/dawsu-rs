@@ -2,7 +2,7 @@
 //! scope's General, Folders, Audio output and Shortcuts tabs, and the This map scope. Every
 //! choice applies the moment it is made, as in Tauri; Close only closes.
 //!
-//! Not here: Colours (Tauri's CSS theme variables), Editor view (Tauri's panel layouts, which
+//! Colours is `schemes.rs`. Not here: Editor view (Tauri's panel layouts, which
 //! the native app does not draw), the MIDI input port and the drum-map VST3 switch (Tauri UI
 //! settings with nothing native reading them) and Updates (the Tauri installer's updater).
 
@@ -13,7 +13,7 @@ use dawsu_application::{Application, OutputBackend};
 use eframe::egui::{self, RichText};
 
 pub const SCALES: [u32; 7] = [90, 100, 110, 125, 150, 175, 200];
-const TABS: [(&str, &str); 5] = [("general", "General"), ("folders", "Folders"), ("audio", "Audio output"), ("shortcuts", "Shortcuts"), ("vst3", "VST3 & SoundFonts")];
+const TABS: [(&str, &str); 6] = [("general", "General"), ("folders", "Folders"), ("audio", "Audio output"), ("colours", "Colours"), ("shortcuts", "Shortcuts"), ("vst3", "VST3 & SoundFonts")];
 const AUTOSAVE: [(u32, &str); 5] = [(0, "Off"), (15, "15s"), (30, "30s (default)"), (60, "60s"), (120, "120s")];
 
 /// `bufferError`: MME and DirectSound need at least 10 ms, WASAPI and ASIO 2 ms; empty is the
@@ -56,17 +56,20 @@ pub struct Prefs {
     scanning: bool,
     scan: Option<Result<serde_json::Value, String>>,
     soundfont: Option<Result<serde_json::Value, String>>,
+    /// The colour choice and the Colours row whose sliders are open.
+    colours: crate::schemes::ColorConfig,
+    colour_row: Option<&'static str>,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None, scanning: false, scan: None, soundfont: None }
+        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None, scanning: false, scan: None, soundfont: None, colours: crate::schemes::ColorConfig::default(), colour_row: None }
     }
 }
 
 impl Prefs {
     pub fn show(&mut self) {
-        *self = Prefs { open: true, ..Prefs::default() };
+        *self = Prefs { open: true, colours: crate::schemes::read(), ..Prefs::default() };
     }
 
     /// Opens on `tab` (the start screen's Folders…, Audio and Shortcuts steps).
@@ -161,6 +164,12 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs) {
                         "audio" => audio(ui, app, state),
                         "shortcuts" => shortcuts(ui, app, state),
                         "vst3" => vst3(ui, app, state),
+                        "colours" => {
+                            if let Some(next) = crate::schemes::tab(ui, &state.colours, &mut state.colour_row) {
+                                crate::schemes::apply(ui.ctx(), &next);
+                                state.colours = next;
+                            }
+                        }
                         _ => general(ui, app),
                     });
                 });
@@ -171,6 +180,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs) {
             let reset = match (state.map_scope, state.tab) {
                 (false, "general") => Some("Reset scale to 100%"),
                 (false, "shortcuts") => Some("Reset all shortcuts"),
+                (false, "colours") => Some("Defaults"),
                 _ => None,
             };
             if let Some(label) = reset
@@ -178,6 +188,10 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs) {
             {
                 if state.tab == "general" {
                     ui.ctx().set_zoom_factor(1.0);
+                } else if state.tab == "colours" {
+                    state.colour_row = None;
+                    state.colours = crate::schemes::ColorConfig::default();
+                    crate::schemes::apply(ui.ctx(), &state.colours);
                 } else {
                     app.reset_shortcuts();
                 }

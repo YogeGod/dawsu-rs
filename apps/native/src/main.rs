@@ -35,6 +35,7 @@ mod prompts;
 mod revert;
 mod quick_start;
 mod roll;
+mod schemes;
 mod shared_base;
 mod skin;
 mod snap;
@@ -63,6 +64,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
+        theme::set_palette(&cc.egui_ctx, schemes::native_palette(&schemes::read()));
         // egui quits on Ctrl+Q by default, with no question about unsaved edits; the Tauri app
         // has no quit key.
         cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());

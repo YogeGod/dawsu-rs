@@ -70,7 +70,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | status-bar | Ported: `splitFileName`, the labels, `problemTooltip`, `zoomSliderValue`, `hintsFor` (cases recorded, `status.rs`) and the bar: speeds, Pitch, hints, Next problem, file, counts, Fit, zoom slider, audio output | `status.rs` |
 | stem-separation | Ported | `stems.rs` |
 | tap-record | Ported: Playback › Tap record (a menu toggle) and A to L tapping and recording the visible lanes 1 to 9 while armed (`tapLaneSlotForKey`, `resolveVisibleTapRow`; Native test); Missing: Numpad 1–9 live taps (egui reads Numpad 1 as the 1 above the letters, a tool key), the toasts | `input.rs`, `main.rs`, `menus.rs` |
-| theme | Missing: colour schemes | `theme.rs` (one scheme) |
+| theme | Ported: the six schemes, `hexToHsb`, `hsbToHex`, `inkFor`, `rowStartHsb` and `resolvePalette` (cases recorded, 17 configurations) and Preferences › Colours, kept in the data folder's `colour-scheme.json`; Missing: the Cycle Region and Ruler Colors rows colour nothing native draws, so they are greyed | `schemes.rs`, `theme.rs`, `prefs.rs` |
 | toasts | Missing: toasts. Native has only the status line, which the hover hints replace while a map is open and the selection label covers, so these results are not seen yet: Import MIDI's 'Added N hits', + layer's 'Added <file> with the default family sound', the rhythm gallery's stamp count | — |
 | tool-pills | Native test | `tools.rs` |
 | tools-quasimode | Missing: hold-key tool quasimodes | — |
