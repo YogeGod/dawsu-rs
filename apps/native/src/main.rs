@@ -8,6 +8,7 @@ mod browser;
 mod colour;
 mod drum_detect;
 mod drums;
+mod graph_window;
 mod export;
 mod input;
 mod keysounds;
@@ -42,7 +43,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default() }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default() }))
     }))
 }
 
@@ -80,6 +81,8 @@ struct Native {
     drum_window: drum_detect::DrumWindow,
     /// Playback › Separate drums (AI)….
     stem_window: stems::StemWindow,
+    /// Map › Node graph….
+    graph: graph_window::GraphWindow,
 }
 
 /// Keysounds mode's keys (Tauri `KeysoundsModal` `onKeydown`): Ctrl+Z and Ctrl+Y undo and redo the
@@ -209,13 +212,16 @@ impl eframe::App for Native {
                 self.roll.refresh(&mut self.app);
             }
         }
-        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !stems::modal(&self.stem_window) && !self.prompt_open && !ctx.egui_wants_keyboard_input();
+        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !stems::modal(&self.stem_window) && !self.graph.modal() && !self.prompt_open && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
+        // Keys over the node graph belong to it (Space still plays).
+        let over_graph = ctx.input(|i| i.pointer.hover_pos()).zip(self.graph.rect).is_some_and(|(p, r)| r.contains(p));
         let over_mixer = self.mixer.open && ctx.input(|i| i.pointer.hover_pos()).zip(self.mixer_rect).is_some_and(|(p, r)| r.contains(p));
         if keys_free && self.keys_mode {
             keysound_keys(&ctx, &mut self.app, &mut self.roll);
         } else if keys_free {
             let presses: Vec<_> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
+                egui::Event::Key { key, pressed: true, .. } if over_graph && *key != egui::Key::Space => None,
                 egui::Event::Key { key, pressed: true, .. } if over_mixer && matches!(key, egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::PageUp | egui::Key::PageDown) => None,
                 egui::Event::Key { key, pressed: true, modifiers, .. } => input::chord(*key, *modifiers),
                 _ => None,
@@ -236,6 +242,7 @@ impl eframe::App for Native {
                     Some(menus::Ask::Palette) => self.palette.open(),
                     Some(menus::Ask::Window("drumDetection")) => self.drum_window.open = true,
                     Some(menus::Ask::Window("separateDrumsAi")) => self.stem_window.show(),
+                    Some(menus::Ask::Window("nodeGraph")) => self.graph.show(),
                     Some(menus::Ask::Window("attachDrumStem")) => {
                         if let Some(file) = rfd::FileDialog::new().set_title("Attach drum stem").add_filter("Audio", &["wav", "ogg", "mp3", "flac"]).pick_file() {
                             self.app.load_drum_stem(file);
@@ -332,7 +339,7 @@ impl eframe::App for Native {
                 None
             };
             let keys = self.keys_mode.then_some(timeline::Keys { roll: &mut self.roll, snap: &snap, draw_key: draw_key.as_deref() });
-            let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys);
+            let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, self.graph.viewer());
             for action in actions { match action {
                 timeline::Action::Keys(ask) => self.roll.run(&mut self.app, ask),
                 timeline::Action::OpenMixer => self.mixer.open(),
@@ -357,6 +364,7 @@ impl eframe::App for Native {
         export::window(&ctx, &mut self.app, &mut self.export);
         drum_detect::window(&ctx, &mut self.app, &mut self.drum_window);
         stems::window(&ctx, &mut self.app, &mut self.stem_window);
+        graph_window::window(&ctx, &mut self.app, &mut self.graph);
         self.prompt_open = prompts::show(&ctx, &mut self.app);
         if self.keys_mode {
             roll::chord_window(&ctx, &mut self.app, &mut self.roll);

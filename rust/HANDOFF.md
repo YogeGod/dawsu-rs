@@ -15,7 +15,9 @@ Where it stands (2026-11-30): waves 0 to 3 are done; wave 4 runs as a chain (W4-
 
 - W4-2: the drum hit detection window (`drum_detect.rs`) and Separate drums (AI) (`stems.rs`); menu rows the native app answers itself are listed in `menus::WINDOWS`.
 
-Next: W4-3 the node graph, W4-4 bounce dialogs, preferences, start screen (MAP.md).
+- W4-3: the node graph window (`graph_window.rs`) over the ported `node-graph.js` helpers (`node_graph.rs`).
+
+Next: W4-4 bounce dialogs, preferences, start screen, quick start (MAP.md).
 
 Live checks: the VST3 host sidecar is not in this worktree; point `DAWSU_VST3_HOST` at
 `E:\dawsu-build\vst3-host-build\bin\dawsu_vst3_host.exe`. A recent Tauri build for side-by-sides is

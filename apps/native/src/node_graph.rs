@@ -450,6 +450,7 @@ pub struct Detector<'a> {
 
 /// The graph as Simple Flow's four columns (`extractSimpleFlowModel`).
 pub struct Flow<'a> {
+    #[cfg_attr(not(test), expect(dead_code, reason = "the JS model has it; Simple Flow reads is_stem and file"))]
     pub source: Option<&'a NodeView>,
     pub is_stem: bool,
     pub file: Option<&'a NodeView>,
@@ -580,7 +581,7 @@ pub fn visible_viewer_overlay(viewer: Option<&ViewerOverlay>, start_ms: f64, end
     }
     match viewer? {
         ViewerOverlay::Curve { start_ms: from, hop_ms, sample_step, min, max, values } => {
-            if values.is_empty() || !(*hop_ms > 0.0) {
+            if values.is_empty() || hop_ms.is_nan() || *hop_ms <= 0.0 {
                 return None;
             }
             let step = (*sample_step).max(1) as f64 * hop_ms;

@@ -266,7 +266,8 @@ const VOLUME_H: f32 = 110.0;
 /// pans time, Ctrl+wheel zooms time at the pointer (dawsu!'s DAW preset); a click on the overview
 /// moves the view there. Returns the time a click on the ruler, the song row or the lanes asks
 /// the playhead to move to.
-pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Song, view: &mut View, playhead_ms: f64, mut keys: Option<Keys<'_>>) -> Vec<Action> {
+#[expect(clippy::too_many_arguments, reason = "the editor's state the timeline draws, each owned elsewhere")]
+pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Song, view: &mut View, playhead_ms: f64, mut keys: Option<Keys<'_>>, viewer: Option<&dawsu_application::ViewerOverlay>) -> Vec<Action> {
     let p = &crate::theme::DARK;
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     let time_left = rect.left() + HEADER_W;
@@ -435,6 +436,23 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             let x = time_left + column as f32;
             painter.line_segment([Pos2::new(x, mid - h), Pos2::new(x, mid + h)], Stroke::new(1.0, p.teal.gamma_multiply(0.45)));
         }
+    }
+    // The node graph's preview: its curve or its hits over the waveform.
+    let x_of = |ms: f64| f64::from(time_left + view.x_of(ms));
+    match crate::node_graph::visible_viewer_overlay(viewer, view.start_ms, view.ms_of(width), x_of, f64::from(song_row.top() + 2.0), f64::from(song_row.height() - 4.0)) {
+        Some(crate::node_graph::Overlay::Curve(points)) if !points.is_empty() => {
+            // Clipped to the time area: the first point sits one step before the view.
+            let clip = Rect::from_min_max(Pos2::new(time_left, song_row.top()), Pos2::new(main.right(), song_row.bottom()));
+            painter.with_clip_rect(clip).add(egui::Shape::line(points.iter().map(|(x, y)| Pos2::new(*x as f32, *y as f32)).collect(), Stroke::new(1.5, egui::Color32::from_rgb(0xf0, 0xaa, 0x70))));
+        }
+        Some(crate::node_graph::Overlay::Events(marks)) => {
+            let teal = egui::Color32::from_rgb(0x62, 0xd6, 0xcf);
+            for (x, _) in marks {
+                painter.vline(x as f32, song_row.top() + 2.0..=song_row.bottom() - 2.0, Stroke::new(1.0, teal));
+                painter.rect_filled(Rect::from_min_size(Pos2::new(x as f32 - 2.0, song_row.top() + 2.0), egui::vec2(4.0, 4.0)), 0.0, teal);
+            }
+        }
+        _ => {}
     }
     let object_y = song_row.center().y;
     for &(start, end) in &song.spans {
