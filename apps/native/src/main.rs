@@ -7,6 +7,7 @@
 mod browser;
 mod colour;
 mod drums;
+mod export;
 mod input;
 mod keysounds;
 mod inspector;
@@ -15,6 +16,7 @@ mod menus;
 mod mixer;
 mod menus_data;
 mod palette;
+mod prompts;
 mod roll;
 mod tools;
 mod theme;
@@ -37,7 +39,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default() }))
     }))
 }
 
@@ -68,6 +70,10 @@ struct Native {
     /// The bottom panel's Mixer tab, and where it was drawn last frame.
     mixer: mixer::Mixer,
     mixer_rect: Option<egui::Rect>,
+    /// One of the editor's questions (Review Save, unsaved changes...) was open last frame.
+    prompt_open: bool,
+    /// The Export window.
+    export: export::Export,
 }
 
 /// Keysounds mode's keys (Tauri `KeysoundsModal` `onKeydown`): Ctrl+Z and Ctrl+Y undo and redo the
@@ -197,7 +203,7 @@ impl eframe::App for Native {
                 self.roll.refresh(&mut self.app);
             }
         }
-        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !ctx.egui_wants_keyboard_input();
+        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !self.prompt_open && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
         let over_mixer = self.mixer.open && ctx.input(|i| i.pointer.hover_pos()).zip(self.mixer_rect).is_some_and(|(p, r)| r.contains(p));
         if keys_free && self.keys_mode {
@@ -227,6 +233,16 @@ impl eframe::App for Native {
                 ui.separator();
                 let title = self.app.document().map(|d| d.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
                 ui.label(title.unwrap_or_else(|| "No map open".into()));
+                // Export and Save, as the Tauri title bar has them.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let open = self.app.document().is_some();
+                    if ui.add_enabled(open, egui::Button::new("Save")).on_hover_text("Save the difficulty (Ctrl+S)").clicked() {
+                        self.app.command("save");
+                    }
+                    if ui.add_enabled(open, egui::Button::new("Export…")).on_hover_text("Copy the hitsounds into the mapset's other difficulties").clicked() {
+                        self.export.open = true;
+                    }
+                });
             });
         });
         egui::Panel::top("transport").show(ui, |ui| {
@@ -323,6 +339,8 @@ impl eframe::App for Native {
         });
 
         drums::windows(&ctx, &mut self.app, &mut self.drums, self.drum_view.as_ref(), self.scene.as_ref(), &mut self.drum_ui);
+        export::window(&ctx, &mut self.app, &mut self.export);
+        self.prompt_open = prompts::show(&ctx, &mut self.app);
         if self.keys_mode {
             roll::chord_window(&ctx, &mut self.app, &mut self.roll);
         }

@@ -11,7 +11,9 @@ Where it stands (2026-11-30): waves 0 to 3 are done (wave 3 ran as a chain: Drum
 
 - W3-3: the Mixer tab (`mixer.rs`): buses, lane strips, master, faders and meters, a strip's VST3 inserts.
 
-Next: wave 4, windows and dialogs (MAP.md W4-1 to W4-4): save review and export, drum hit detection and stem separation, the node graph, bounce dialogs, preferences, start screen.
+- W4-1: the editor's questions as dialogs (`prompts.rs`) and the Export window (`export.rs`).
+
+Next: W4-2 drum hit detection and AI stem separation, W4-3 the node graph, W4-4 bounce dialogs, preferences, start screen (MAP.md).
 
 Live checks: the VST3 host sidecar is not in this worktree; point `DAWSU_VST3_HOST` at
 `E:\dawsu-build\vst3-host-build\bin\dawsu_vst3_host.exe`. A recent Tauri build for side-by-sides is
