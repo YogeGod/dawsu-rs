@@ -30,7 +30,9 @@ pub fn pills() -> [(ToolKind, &'static str); 7] {
 
 /// The tool pills and Snap. In Keysounds mode only Select, Draw and Erase: the roll treats the
 /// other tools as Select (Tauri `rollTool`).
-pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, keys: bool, group: Option<crate::snap::Group>) {
+/// Returns whether the lane options changed which lanes show.
+pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, keys: bool, group: Option<crate::snap::Group>, lanes: &crate::timeline::Lanes, lane_options: &mut crate::popovers::LaneOptions) -> bool {
+    let mut lanes_changed = false;
     ui.add_enabled_ui(app.document().is_some(), |ui| {
         let tool = app.tool();
         // Each tool's description and key come from its catalogue command, so the key preset applies.
@@ -70,7 +72,15 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         if (on, divisor, new_mode) != (scene.snap, scene.divisor, mode) || beats != scene.beats.max(1) {
             app.set_snap_options(on, beats, divisor, new_mode);
         }
+        // Grid options and Lane options (Tauri's popovers beside the snap).
+        // They stay open while their controls are used, as Tauri's popovers do; a click outside closes them.
+        let stay = || egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        egui::containers::menu::MenuButton::new("Grid ▾").config(stay()).ui(ui, |ui| crate::popovers::grid_options(ui, app, scene, group));
+        if !keys {
+            egui::containers::menu::MenuButton::new("Lanes ▾").config(stay()).ui(ui, |ui| lanes_changed = crate::popovers::lane_options(ui, app, scene, lanes, lane_options));
+        }
     });
+    lanes_changed
 }
 
 /// Sends one press, move or release on the lanes to the editor's tools, as the Tauri canvas does.

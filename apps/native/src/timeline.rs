@@ -24,13 +24,15 @@ pub struct View {
     pub mixer: bool,
     /// The snap group the wheel steps through (Tauri keeps it beside the snap slider).
     pub snap_group: Option<crate::snap::Group>,
+    /// How far the lanes are scrolled down, in px (Tauri's lane column scrolls).
+    pub row_scroll: f32,
     /// When the hit card shows (`hit_card::show`).
     pub card: crate::hit_card::Timing,
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, snap_group: None, card: Default::default() }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, snap_group: None, row_scroll: 0.0, card: Default::default() }
     }
 }
 
@@ -105,11 +107,32 @@ pub fn lanes(app: &Application) -> Lanes {
 }
 
 /// [`lanes`] from a scene already built (the app keeps one per view state, `main.rs`).
+#[cfg(test)]
 pub fn lanes_of(scene: &SceneSnapshot) -> Lanes {
-    let layout = scene.lane_layout.as_ref();
     let mut rows = lane_rows(scene);
     rows.retain(|row| !row.hits_ms.is_empty());
+    finish(scene, rows)
+}
+
+/// The timeline's lanes: every lane, or the Used only snapshot, that matches the lane filter
+/// (Tauri `renderLanes`' `eligible`), in folders unless the layout is a plain list.
+pub fn lanes_with(scene: &SceneSnapshot, options: &crate::popovers::LaneOptions) -> Lanes {
+    let mut rows = lane_rows(scene);
+    rows.retain(|row| {
+        let lane = &scene.lanes[row.scene_row];
+        options.used.as_ref().is_none_or(|keys| keys.contains(&lane.key))
+            && crate::popovers::lane_matches(&[row.name.as_str(), lane.name.as_str(), lane.sample.as_deref().unwrap_or("")], &options.filter)
+    });
+    finish(scene, rows)
+}
+
+fn finish(scene: &SceneSnapshot, mut rows: Vec<Row>) -> Lanes {
+    let layout = scene.lane_layout.as_ref();
     fold_families(scene, &mut rows);
+    if layout.is_some_and(|l| l.plain_list()) {
+        let header = (0..rows.len()).map(HeaderRow::Lane).collect();
+        return Lanes { rows, header };
+    }
     let default_order = ["normal", "soft", "drum"].map(String::from);
     let order: Vec<&str> = layout.map_or(&default_order[..], |l| l.folder_order()).iter().map(String::as_str).collect();
     let groups: Vec<Option<&str>> = rows.iter().map(|r| r.group).collect();
@@ -120,10 +143,25 @@ pub fn lanes_of(scene: &SceneSnapshot) -> Lanes {
 /// The Drums view's rows, as the backend's drum view decided them (`SceneSnapshot::drum_rows`):
 /// one row per drum with its lanes' hits on it, and a name-only row for a drum with no lane. The
 /// view adds no lanes; turning it off shows the lanes again.
+#[cfg(test)]
 pub fn drum_lanes_of(scene: &SceneSnapshot, drums: &[DrumRowSnapshot]) -> Lanes {
+    drum_lanes_with(scene, drums, &crate::popovers::LaneOptions::default())
+}
+
+/// [`drum_lanes_of`] through the lane options: a drum shows when one of its lanes is used and its
+/// name or one of its lanes' names matches the filter (Tauri `eligible(entry.row, entry.name, …)`).
+pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options: &crate::popovers::LaneOptions) -> Lanes {
     let all = lane_rows(scene);
     let (mut rows, mut header) = (Vec::new(), Vec::new());
     for drum in drums {
+        let members: Vec<usize> = if drum.rows.is_empty() { drum.row.into_iter().collect() } else { drum.rows.clone() };
+        let lanes: Vec<_> = members.iter().filter_map(|&m| scene.lanes.get(m)).collect();
+        let used = options.used.as_ref().is_none_or(|keys| lanes.iter().any(|l| keys.contains(&l.key)));
+        let mut names: Vec<&str> = drum.name.as_deref().into_iter().collect();
+        names.extend(lanes.iter().map(|l| l.name.as_str()));
+        if !used || !crate::popovers::lane_matches(&names, &options.filter) {
+            continue;
+        }
         let Some(primary) = drum.row.filter(|&r| r < all.len()) else {
             header.push(HeaderRow::Drum { name: drum.name.clone().unwrap_or_default(), index: drum.drum_row_index });
             continue;
@@ -296,6 +334,8 @@ pub enum Action {
     Keys(crate::roll::Ask),
     /// The VST tag on a lane's header: route the lane through the drum VST3 instrument, or bypass it.
     ToggleVst(usize),
+    /// The wheel set the lanes' height.
+    RowHeight(f32),
     /// + on a lane's header: a new numbered layer of that lane's sample.
     AddLayer(usize),
     /// − on a lane's header: the lane and its hits go, in one undo step (by its source key).
@@ -381,7 +421,6 @@ pub fn header_width(window_width: f32) -> f32 {
 }
 const RULER_H: f32 = 24.0;
 const SONG_H: f32 = 64.0;
-const ROW_H: f32 = 30.0;
 const OVERVIEW_H: f32 = 28.0;
 const VOLUME_H: f32 = 110.0;
 
@@ -395,6 +434,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     #[expect(non_snake_case, reason = "was a constant; the column now follows the window as Tauri's does")]
     let HEADER_W = header_width(ui.ctx().content_rect().width());
+    #[expect(non_snake_case, reason = "was a constant; the lanes now take the editor's lane height")]
+    let ROW_H = app.row_height();
     let time_left = rect.left() + HEADER_W;
     let overview = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), rect.max);
     let lower_h = if view.mixer { 0.0 } else { VOLUME_H };
@@ -446,7 +487,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 // egui's wheel is positive turning up, the browser's deltaY negative.
                 let up = dy > 0.0;
                 if rows {
-                    // Lane height: the timeline's rows are one height here (the roll has its own).
+                    // Lane height, a step of 1.15 per notch (Tauri `flushWheel` rows).
+                    actions.push(Action::RowHeight(crate::popovers::step_lane_height(app.row_height(), if up { 1.15 } else { 1.0 / 1.15 })));
                 } else if snap {
                     // Like osu!lazer: step through the snap's group, up finer, stopping at either end.
                     if let Some(document) = app.document() {
@@ -470,6 +512,9 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                         (false, false) => "seekForward",
                         (false, true) => "seekForwardFar",
                     }));
+                } else if keys.is_none() && dx == 0.0 {
+                    // No gesture of the preset's: the wheel scrolls the lanes (the DAW preset's plain wheel).
+                    view.row_scroll -= dy;
                 }
             }
         }
@@ -486,13 +531,32 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
     }
 
+    // The lanes scroll when they are taller than their space; rows are laid out from `rows_top`.
+    let max_scroll = (lanes_data.header.len() as f32 * ROW_H - lanes.height()).max(0.0);
+    view.row_scroll = view.row_scroll.clamp(0.0, max_scroll);
+    let rows_top = lanes.top() - view.row_scroll;
+    // The scroll bar at the lanes' right edge (drag its thumb).
+    let scrollbar = Rect::from_min_max(Pos2::new(main.right() - 8.0, lanes.top()), Pos2::new(main.right(), lanes.bottom()));
+    let mut thumb = None;
+    if max_scroll > 0.0 && keys.is_none() {
+        let thumb_h = (lanes.height() * lanes.height() / (lanes.height() + max_scroll)).max(24.0);
+        let travel = (lanes.height() - thumb_h).max(1.0);
+        let bar = ui.interact(scrollbar, ui.scope_id().with("lane-scroll"), Sense::drag());
+        if bar.dragged() {
+            view.row_scroll = (view.row_scroll + bar.drag_delta().y * max_scroll / travel).clamp(0.0, max_scroll);
+        }
+        let thumb_top = lanes.top() + view.row_scroll / max_scroll * travel;
+        // Painted after the rows, which would cover it.
+        thumb = Some((Rect::from_min_max(Pos2::new(scrollbar.left() + 2.0, thumb_top), Pos2::new(scrollbar.right() - 1.0, thumb_top + thumb_h)), if bar.hovered() || bar.dragged() { p.text } else { p.muted }));
+    }
+
     // The lanes: presses, moves and releases go to the editor's tools as the Tauri canvas sends them.
     if keys.is_none() {
     let visible_rows: Vec<usize> = lanes_data.header.iter().filter_map(|h| match h { HeaderRow::Lane(i) => Some(lanes_data.rows[*i].scene_row), _ => None }).collect();
     // The lane at `y`, as the Tauri pointer finds it: `clamp` keeps a drag on the first or last row
     // when it leaves the lanes; a folder row has no lane.
     let lane_at = |y: f32, clamp: bool| -> Option<i32> {
-        let slot = ((y - lanes.top()) / ROW_H).floor();
+        let slot = ((y - rows_top) / ROW_H).floor();
         let last = lanes_data.header.len().checked_sub(1)?;
         let slot = if clamp { (slot.max(0.0) as usize).min(last) } else if slot < 0.0 { return None } else { slot as usize };
         match lanes_data.header.get(slot) {
@@ -521,7 +585,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             ms,
             row,
             x: f64::from(pos.x - time_left),
-            y: f64::from(pos.y - lanes.top()),
+            y: f64::from(pos.y - rows_top),
             right: pressed_right,
             clicks,
             visible_rows: visible_rows.clone(),
@@ -529,7 +593,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         };
         // Select and Range can start a box anywhere on the lanes; the other tools need a lane.
         let boxes = !pressed_right && matches!(app.tool(), dawsu_editor::tools::ToolKind::Select | dawsu_editor::tools::ToolKind::Range);
-        let on_lanes = lanes.contains(pos) && response.hovered() && (boxes || lane_at(pos.y, false).is_some());
+        let on_lanes = lanes.contains(pos) && !(max_scroll > 0.0 && scrollbar.contains(pos)) && response.hovered() && (boxes || lane_at(pos.y, false).is_some());
         let on_volume = volume_lane.contains(pos) && response.hovered();
         let ramp = app.tool() == dawsu_editor::tools::ToolKind::Ramp || ui.input(|i| i.modifiers.shift);
         let value = volume_at(pos.y, volume_lane.top(), volume_lane.height());
@@ -680,8 +744,12 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     };
     object_lines(lanes.top(), lanes.bottom());
     for (i, header_row) in lanes_data.header.iter().enumerate().filter(|_| keys.is_none()) {
-        let top = lanes.top() + i as f32 * ROW_H;
-        if top > lanes.bottom() {
+        let top = rows_top + i as f32 * ROW_H;
+        // Only whole rows show: one partly scrolled off is not drawn over the song row or the volume lane.
+        if top < lanes.top() - 0.5 {
+            continue;
+        }
+        if top + ROW_H > lanes.bottom() + 0.5 {
             break;
         }
         let mid = top + ROW_H / 2.0;
@@ -794,12 +862,16 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
     }
 
+    if let Some((rect, colour)) = thumb {
+        painter.rect_filled(rect, 3.0, colour);
+    }
+
     // The hit card: the hit nearest the pointer on its lane, within 10 px (Tauri `hitCardAt`), while
     // nothing is being pressed or dragged.
     let hovered_hit = ui.input(|i| i.pointer.hover_pos())
         .filter(|pos| response.hovered() && !view.pressing && keys.is_none() && lanes.contains(*pos))
         .and_then(|pos| {
-            let index = ((pos.y - lanes.top()) / ROW_H).floor() as usize;
+            let index = ((pos.y - rows_top) / ROW_H).floor() as usize;
             let HeaderRow::Lane(lane) = lanes_data.header.get(index)? else { return None };
             let row = &lanes_data.rows[*lane];
             let ms = view.ms_of(pos.x - time_left);
@@ -808,7 +880,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             let on_object = row.on_object.get(hit).copied().unwrap_or(false);
             let object = crate::hit_card::object_name(*time, on_object, &song.points, &song.combos);
             let set = row.group.map(crate::lanes::folder_name).filter(|_| row.set.as_str() != "");
-            let at = Pos2::new(time_left + view.x_of(*time), lanes.top() + index as f32 * ROW_H + ROW_H / 2.0);
+            let at = Pos2::new(time_left + view.x_of(*time), rows_top + index as f32 * ROW_H + ROW_H / 2.0);
             Some(((row.scene_row, *time), crate::hit_card::Card::new(&row.name, set, *time, row.gains.get(hit).copied().unwrap_or(0), &object, on_object, at)))
         });
     let (hit, card) = hovered_hit.unzip();

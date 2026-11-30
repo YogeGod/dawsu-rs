@@ -53,7 +53,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | node-graph | Ported | `node_graph.rs` (391 view cases) |
 | piano-roll | Ported | `keysounds.rs` |
 | playhead-group | Ported: the Playhead group (Follow and Return as the menu toggles, Centre for this window, waiting without a map, while busy, and Centre for Follow) | `transport.rs`, `main.rs` |
-| popovers | Missing: Grid options, Lane options | — |
+| popovers | Ported: `clampSnapPart`, `tripletSnapAction`, `stepLaneHeight`, the lane filter (Native test from Tauri's cases), Grid options and Lane options; Missing: the time signature dialog behind Time signatures… | `popovers.rs`, `tools.rs` |
 | preview-skin | Missing: with the Map preview | — |
 | problem-map | Missing: problem marks on the overview; the Objects overview bar's issue badge, ◀ ▶ with F8 / Shift+F8, Add normal / Fix orphan and `consolidateDiagnostics` / `stepDiagnostic` (the status bar's Next problem is ported) | — |
 | quick-start | Ported | `quick_start.rs` |

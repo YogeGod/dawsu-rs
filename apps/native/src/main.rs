@@ -27,6 +27,7 @@ mod mixer;
 mod node_graph;
 mod menus_data;
 mod palette;
+mod popovers;
 mod prefs;
 mod preview;
 mod prompts;
@@ -61,7 +62,7 @@ fn main() -> eframe::Result {
         // egui quits on Ctrl+Q by default, with no question about unsaved edits; the Tauri app
         // has no quit key.
         cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: false, preview: preview::Preview::default(), midi_import: midi_import::MidiImport::default(), centre: false }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: false, preview: preview::Preview::default(), midi_import: midi_import::MidiImport::default(), centre: false, lane_options: popovers::LaneOptions::default() }))
     }))
 }
 
@@ -127,6 +128,8 @@ struct Native {
     midi_import: midi_import::MidiImport,
     /// The Playhead group's Centre.
     centre: bool,
+    /// Which lanes show (Lane options: Used only, the filter).
+    lane_options: popovers::LaneOptions,
     /// Where the Browser and Inspector were drawn last frame (the status bar's hover hints).
     panel_rects: (Option<egui::Rect>, Option<egui::Rect>),
 }
@@ -230,8 +233,8 @@ impl eframe::App for Native {
             }
             let drum_rows = self.scene.as_ref().and_then(|s| s.drum_rows.as_ref()).filter(|_| self.drum_view.as_ref().is_some_and(|v| v.enabled));
             self.lanes = match (self.scene.as_ref(), drum_rows) {
-                (Some(scene), Some(rows)) => timeline::drum_lanes_of(scene, rows),
-                (Some(scene), None) => timeline::lanes_of(scene),
+                (Some(scene), Some(rows)) => timeline::drum_lanes_with(scene, rows, &self.lane_options),
+                (Some(scene), None) => timeline::lanes_with(scene, &self.lane_options),
                 _ => timeline::Lanes::default(),
             };
         }
@@ -377,7 +380,10 @@ impl eframe::App for Native {
                 } else {
                     ui.separator();
                 }
-                tools::show(ui, &mut self.app, self.scene.as_ref(), self.keys_mode, self.view.snap_group);
+                if tools::show(ui, &mut self.app, self.scene.as_ref(), self.keys_mode, self.view.snap_group, &self.lanes, &mut self.lane_options) {
+                    // Build the rows again on the next frame.
+                    self.token = None;
+                }
                 if self.keys_mode {
                     ui.separator();
                     ui.toggle_value(&mut self.roll.ghosts, "Ghosts").on_hover_text("The other tracks' notes, greyed");
@@ -496,6 +502,7 @@ impl eframe::App for Native {
                     }
                 }
                 timeline::Action::Command(id) => self.app.command(id),
+                timeline::Action::RowHeight(height) => self.app.set_row_height(height),
                 timeline::Action::AddLayer(row) => {
                     // As Tauri's lane `add_layer`: the lane becomes active, then Add numbered layer runs.
                     if !self.app.is_busy() {

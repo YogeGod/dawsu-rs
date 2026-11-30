@@ -1174,6 +1174,11 @@ impl Application {
             self.bump_view_revision();
         }
     }
+    /// The lanes' height alone (20 to 65 px), as the lane options and the lane zoom set it.
+    pub fn set_row_height(&mut self, row_height: f32) {
+        self.row_height = row_height.clamp(20.0, 65.0);
+        self.bump_view_revision();
+    }
     pub fn set_viewport(&mut self, start_ms: f64, zoom: f64, row_height: f32) {
         let bound = self.duration_ms().max(600_000.0) * 10.0;
         self.set_view_start(start_ms.clamp(-bound, bound));
