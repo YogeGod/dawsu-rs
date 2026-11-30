@@ -155,10 +155,40 @@ fn js_round(v: f64) -> f64 {
     (v + 0.5).floor()
 }
 
-/// JS `toFixed`: halves of the exact value go away from zero (Rust's formatting goes to even).
+/// JS `toFixed`: the value's exact decimal digits rounded at `digits`, a half going up (Rust's
+/// formatting sends an exact half to even, and scaling first rounds 7.3499… up).
 pub fn fixed(v: f64, digits: usize) -> String {
-    let scale = 10f64.powi(digits as i32);
-    format!("{:.digits$}", (v * scale).round() / scale)
+    if !v.is_finite() {
+        return js_number_text(v);
+    }
+    // 60 places hold every digit of an f64 below 1e21 (JS writes larger ones in exponent form).
+    let exact = format!("{:.60}", v.abs());
+    let (int, frac) = exact.split_once('.').unwrap_or((&exact, ""));
+    let mut kept: Vec<u8> = int.bytes().chain(frac.bytes().take(digits)).collect();
+    if frac.as_bytes().get(digits).is_some_and(|d| *d >= b'5') {
+        let mut i = kept.len();
+        loop {
+            if i == 0 {
+                kept.insert(0, b'1');
+                break;
+            }
+            i -= 1;
+            if kept[i] == b'9' {
+                kept[i] = b'0';
+            } else {
+                kept[i] += 1;
+                break;
+            }
+        }
+    }
+    let int_len = kept.len() - digits;
+    let mut out = String::from(if v < 0.0 { "-" } else { "" });
+    out.push_str(std::str::from_utf8(&kept[..int_len]).unwrap_or("0"));
+    if digits > 0 {
+        out.push('.');
+        out.push_str(std::str::from_utf8(&kept[int_len..]).unwrap_or(""));
+    }
+    out
 }
 
 /// A number as JS writes it (no `.0` on a whole number).

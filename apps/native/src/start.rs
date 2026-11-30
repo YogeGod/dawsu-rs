@@ -8,7 +8,7 @@
 
 use dawsu_application::Application;
 use dawsu_application::desktop_services::SongsIndexCache;
-use dawsu_application::songs_filter::{SongsFilterOptions, SortMode};
+use dawsu_application::songs_filter::{GroupMode, SongsFilterOptions, SortMode};
 use dawsu_application::songs_index::SongsSearchResult;
 use eframe::egui::{self, RichText};
 use std::path::{Path, PathBuf};
@@ -122,9 +122,92 @@ pub fn card_diffs<T>(diffs: &[T], matched: impl Fn(&T) -> bool, limit: usize) ->
     (all.into_iter().take(limit).collect(), hidden)
 }
 
+/// The star slider's top stop: "no limit" (10.1, as in osu!lazer).
+pub const STARS_MAX: f64 = 10.1;
+
+/// `starValue`: a star bound clamped to the slider and rounded to tenths.
+pub fn star_value(v: f64) -> f64 {
+    ((v.clamp(0.0, STARS_MAX) * 10.0) + 0.5).floor() / 10.0
+}
+
+/// The star bounds as `normalizeSongsFilters` keeps them: tenths, and the defaults when they
+/// cross or touch.
+pub fn star_bounds(min: f64, max: f64) -> (f64, f64) {
+    let (min, max) = (star_value(min), star_value(max));
+    if ((max - min) * 10.0 + 0.5).floor() < 1.0 { (0.0, STARS_MAX) } else { (min, max) }
+}
+
+/// `starsRangeLabel`.
+pub fn stars_range_label(min: f64, max: f64) -> String {
+    let fixed = crate::node_graph::fixed;
+    format!("{} to {}", fixed(min, 1), if max >= STARS_MAX { "no limit".to_string() } else { fixed(max, 1) })
+}
+
+/// `activeSongsFilters`: the filters that narrow the list, in words.
+pub fn active_songs_filters(mode: Option<u8>, min: f64, max: f64, collection: &str, my_maps: bool) -> Vec<String> {
+    let (min, max) = star_bounds(min, max);
+    let mut names = Vec::new();
+    if let Some(label) = MODES.iter().find(|m| m.0 == mode && mode.is_some()).map(|m| m.1) {
+        names.push(label.to_string());
+    }
+    if min > 0.0 || max < STARS_MAX {
+        names.push(format!("stars {}", stars_range_label(min, max)));
+    }
+    if !collection.is_empty() {
+        names.push(format!("collection \"{collection}\""));
+    }
+    if my_maps {
+        names.push("My maps".into());
+    }
+    names
+}
+
+/// `skippedKeywordsNote`: search keywords osu!stable cannot back, as one sentence.
+pub fn skipped_keywords_note(skipped: &[String]) -> String {
+    let why = |k: &str| match k {
+        "ranked" => Some("ranked dates"),
+        "created" | "submitted" => Some("submitted dates"),
+        "divisor" => Some("the beat divisor"),
+        _ => None,
+    };
+    let mut keys: Vec<&str> = Vec::new();
+    for k in skipped.iter().map(String::as_str).filter(|k| why(k).is_some()) {
+        if !keys.contains(&k) {
+            keys.push(k);
+        }
+    }
+    if keys.is_empty() {
+        return String::new();
+    }
+    let mut what: Vec<&str> = Vec::new();
+    for w in keys.iter().filter_map(|k| why(k)) {
+        if !what.contains(&w) {
+            what.push(w);
+        }
+    }
+    format!("Skipped {}: osu!stable does not store {}.", keys.iter().map(|k| format!("{k}=")).collect::<Vec<_>>().join(", "), what.join(" or "))
+}
+
+const GROUPS: [(GroupMode, &str); 14] = [
+    (GroupMode::None, "No groups"),
+    (GroupMode::Artist, "Artist"),
+    (GroupMode::Author, "Mapper"),
+    (GroupMode::Bpm, "BPM"),
+    (GroupMode::Collections, "Collections"),
+    (GroupMode::DateAdded, "Date added"),
+    (GroupMode::Difficulty, "Difficulty"),
+    (GroupMode::LastPlayed, "Last played"),
+    (GroupMode::Length, "Length"),
+    (GroupMode::MyMaps, "My maps"),
+    (GroupMode::RankAchieved, "Rank achieved"),
+    (GroupMode::RankedStatus, "Ranked status"),
+    (GroupMode::Source, "Source"),
+    (GroupMode::Title, "Title"),
+];
+
 const SORTS: [(SortMode, &str); 9] = [
     (SortMode::Artist, "Artist"),
-    (SortMode::Author, "Author"),
+    (SortMode::Author, "Mapper"),
     (SortMode::Bpm, "BPM"),
     (SortMode::DateAdded, "Date added"),
     (SortMode::Difficulty, "Difficulty"),
@@ -145,6 +228,18 @@ pub struct Start {
     hide_offline: bool,
     sort: SortMode,
     mode: Option<u8>,
+    converts: bool,
+    group: GroupMode,
+    /// The group header last clicked (sent with the search; the result says which one opened).
+    wanted_group: String,
+    collection: String,
+    /// The star bounds the search uses, and the ones a held slider shows.
+    stars: (f64, f64),
+    stars_held: Option<(f64, f64)>,
+    /// The card whose mapset panel is open (its folder and first difficulty).
+    selected: Option<String>,
+    /// The panel's timing reference for a new [Hitsounds] difficulty.
+    reference: Option<String>,
     cache: Option<SongsIndexCache>,
     /// The search running, and the query it was asked for.
     pending: Option<(mpsc::Receiver<SongsSearchResult>, String)>,
@@ -163,7 +258,7 @@ struct Disk {
 
 impl Default for Start {
     fn default() -> Self {
-        Start { home: false, dismissed: false, practice_tried: false, query: String::new(), hide_offline: false, sort: SortMode::Artist, mode: None, cache: None, pending: None, asked: None, result: None, disk: None }
+        Start { home: false, dismissed: false, practice_tried: false, query: String::new(), hide_offline: false, sort: SortMode::Artist, mode: None, converts: true, group: GroupMode::None, wanted_group: String::new(), collection: String::new(), stars: (0.0, STARS_MAX), stars_held: None, selected: None, reference: None, cache: None, pending: None, asked: None, result: None, disk: None }
     }
 }
 
@@ -180,7 +275,34 @@ fn tile(ui: &mut egui::Ui, title: &str, detail: &str, enabled: bool) -> bool {
 }
 
 fn songs_search_key(start: &Start, folder: &Path, query: &str) -> String {
-    format!("{}|{query}|{}|{:?}|{:?}", folder.display(), start.hide_offline, start.sort, start.mode)
+    format!(
+        "{}|{query}|{}|{:?}|{:?}|{}|{:?}|{}|{}|{:?}",
+        folder.display(),
+        start.hide_offline,
+        start.sort,
+        start.mode,
+        start.converts,
+        start.group,
+        start.wanted_group,
+        start.collection,
+        start.stars
+    )
+}
+
+/// `songsFilterRequest`: the search's filters; a star slider at its end sends no bound.
+fn filter_request(start: &Start) -> SongsFilterOptions {
+    let (min, max) = star_bounds(start.stars.0, start.stars.1);
+    SongsFilterOptions {
+        sort: start.sort,
+        group: start.group,
+        open_group: Some(start.wanted_group.clone()).filter(|g| start.group != GroupMode::None && !g.is_empty()),
+        mode: start.mode,
+        converts: start.converts,
+        collection: Some(start.collection.clone()).filter(|c| !c.is_empty()),
+        stars_min: (min > 0.0).then_some(min),
+        stars_max: (max < STARS_MAX).then_some(max),
+        online_only: start.hide_offline,
+    }
 }
 
 /// Draws the start screen into `ui`. Returns what the app should open beside it.
@@ -388,10 +510,11 @@ fn created_text(created_ms: u64) -> String {
 
 fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &Path) {
     let p = &crate::theme::DARK;
+    let busy = app.is_busy();
     ui.add_space(16.0);
     let query = start.query.trim().to_string();
     let key = songs_search_key(start, folder, &query);
-    // A finished search, then a new one when the query or a filter changed.
+    // A finished search, then a new one when the query or a filter changed (or Refresh).
     if let Some((rx, asked)) = &start.pending
         && let Ok(result) = rx.try_recv()
     {
@@ -399,83 +522,285 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
         start.result = Some(result);
         start.pending = None;
     }
+    let mut refresh = false;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Songs folder").strong());
+        if let Some(result) = &start.result
+            && result.total_mapsets > 0
+        {
+            ui.label(RichText::new(songs_count_label(result.total_mapsets, result.online_mapsets, start.hide_offline)).small().color(p.secondary));
+        }
+        ui.add_enabled(!busy, egui::Checkbox::new(&mut start.hide_offline, "Hide offline maps")).on_hover_text("Hide mapsets that were never submitted to osu!: test maps and maps that only exist on this computer");
+        refresh = ui.add_enabled(!busy && start.pending.is_none(), egui::Button::new(if start.pending.is_some() { "Indexing…" } else { "Refresh" })).clicked();
+    });
     let wanted = start.pending.as_ref().map(|p| &p.1).or(start.asked.as_ref()) != Some(&key);
-    if wanted {
+    if wanted || refresh {
         let cache = start.cache.get_or_insert_with(|| SongsIndexCache::new(dawsu_application::data_folder())).clone();
-        let filters = SongsFilterOptions { sort: start.sort, mode: start.mode, online_only: start.hide_offline, ..SongsFilterOptions::default() };
+        let filters = filter_request(start);
         let (tx, rx) = mpsc::channel();
         let (dir, text) = (folder.to_path_buf(), query.clone());
         std::thread::spawn(move || {
-            let _ = tx.send(cache.search(&dir, &text, 50, false, &filters));
+            let _ = tx.send(cache.search(&dir, &text, 50, refresh, &filters));
         });
         start.pending = Some((rx, key));
     }
     if start.pending.is_some() {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
     }
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Songs folder").strong());
-        if let Some(result) = &start.result {
-            ui.label(RichText::new(songs_count_label(result.total_mapsets, result.online_mapsets, start.hide_offline)).small().color(p.secondary));
-        }
-        if start.pending.is_some() {
-            ui.spinner();
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(&mut start.query).hint_text("Search artist, title, creator, tags…").desired_width(320.0));
-        ui.checkbox(&mut start.hide_offline, "Hide offline maps");
-        let sort = SORTS.iter().find(|s| s.0 == start.sort).map_or("", |s| s.1);
-        egui::ComboBox::from_id_salt("start-sort").selected_text(format!("Sort: {sort}")).show_ui(ui, |ui| {
-            for (value, label) in SORTS {
-                ui.selectable_value(&mut start.sort, value, label);
+    ui.add_enabled(!busy, egui::TextEdit::singleline(&mut start.query).hint_text("Search, or filter like osu!: stars>5 bpm>180 length<3:00 mapper=name").desired_width(f32::INFINITY));
+    ui.add_enabled_ui(!busy, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Mode");
+            let mode = MODES.iter().find(|m| m.0 == start.mode).map_or("", |m| m.1);
+            egui::ComboBox::from_id_salt("start-mode").selected_text(mode).show_ui(ui, |ui| {
+                for (value, label) in MODES {
+                    ui.selectable_value(&mut start.mode, value, label);
+                }
+            });
+            let converts = ui.add_enabled(start.mode.is_some(), egui::Checkbox::new(&mut start.converts, "Show converted maps"));
+            if start.mode.is_none() {
+                converts.on_disabled_hover_text("Pick a mode first");
+            } else {
+                converts.on_hover_text("Also list osu! maps converted to this mode");
             }
-        });
-        let mode = MODES.iter().find(|m| m.0 == start.mode).map_or("", |m| m.1);
-        egui::ComboBox::from_id_salt("start-mode").selected_text(mode).show_ui(ui, |ui| {
-            for (value, label) in MODES {
-                ui.selectable_value(&mut start.mode, value, label);
+            ui.label("Stars");
+            let (mut min, mut max) = start.stars_held.unwrap_or(start.stars);
+            let low = ui.add(egui::Slider::new(&mut min, 0.0..=10.0).step_by(0.1).show_value(false));
+            let high = ui.add(egui::Slider::new(&mut max, 0.0..=STARS_MAX).step_by(0.1).show_value(false));
+            ui.label(stars_range_label(min, max));
+            if low.changed() || high.changed() {
+                start.stars_held = Some((min, max));
             }
+            // The search runs once the slider is let go.
+            if low.drag_stopped() || high.drag_stopped() || ((low.changed() || high.changed()) && !low.dragged() && !high.dragged()) {
+                start.stars = (min, max);
+                start.stars_held = None;
+            }
+            ui.label("Sort by");
+            let sort = SORTS.iter().find(|s| s.0 == start.sort).map_or("", |s| s.1);
+            egui::ComboBox::from_id_salt("start-sort").selected_text(sort).show_ui(ui, |ui| {
+                for (value, label) in SORTS {
+                    ui.selectable_value(&mut start.sort, value, label);
+                }
+            });
+            ui.label("Group by");
+            let group = GROUPS.iter().find(|g| g.0 == start.group).map_or("", |g| g.1);
+            egui::ComboBox::from_id_salt("start-group").selected_text(group).show_ui(ui, |ui| {
+                for (value, label) in GROUPS {
+                    ui.selectable_value(&mut start.group, value, label);
+                }
+            });
+            ui.label("Collection");
+            let collections = start.result.as_ref().map(|r| r.collections.clone()).unwrap_or_default();
+            let shown = if start.collection.is_empty() {
+                "All mapsets".to_string()
+            } else if collections.iter().any(|c| c.name == start.collection) {
+                start.collection.clone()
+            } else {
+                format!("{} (not found)", start.collection)
+            };
+            egui::ComboBox::from_id_salt("start-collection").selected_text(shown).show_ui(ui, |ui| {
+                ui.selectable_value(&mut start.collection, String::new(), "All mapsets");
+                for c in &collections {
+                    ui.selectable_value(&mut start.collection, c.name.clone(), format!("{} ({})", c.name, c.count));
+                }
+            });
         });
     });
-    let Some(result) = &start.result else { return };
-    if result.matches.is_empty() {
-        ui.label(RichText::new(if query.is_empty() { "No mapsets found in the Songs folder." } else { "No mapsets match." }).color(p.secondary));
+    let Some(result) = start.result.clone() else { return };
+    let note = skipped_keywords_note(&result.skipped);
+    if !note.is_empty() {
+        ui.label(RichText::new(note).small().color(p.secondary));
     }
-    let mut open = None;
-    for set in &result.matches {
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.set_width(ui.available_width());
+    let names = active_songs_filters(start.mode, start.stars.0, start.stars.1, &start.collection, start.group == GroupMode::MyMaps);
+    if result.matches.is_empty() && result.groups.is_empty() {
+        let text = if !query.is_empty() {
+            "No matching mapsets".to_string()
+        } else if !names.is_empty() {
+            format!("No mapsets match these filters: {}.", names.join(", "))
+        } else if start.hide_offline {
+            "No online mapsets found. Turn off Hide offline maps to see every mapset.".into()
+        } else {
+            "No mapsets found in Songs folder".into()
+        };
+        ui.label(RichText::new(text).color(p.secondary));
+        if !names.is_empty() && ui.add_enabled(!busy, egui::Button::new("Clear filters")).clicked() {
+            start.mode = None;
+            start.converts = true;
+            start.collection.clear();
+            start.stars = (0.0, STARS_MAX);
+            start.group = GroupMode::None;
+            start.sort = SortMode::Artist;
+        }
+        return;
+    }
+    let mut ask: Option<Pick> = None;
+    // With groups, each header opens its group; the cards are the open group's.
+    let groups: Vec<Option<&dawsu_application::songs_filter::GroupSummary>> = if result.groups.is_empty() { vec![None] } else { result.groups.iter().map(Some).collect() };
+    for group in groups {
+        if let Some(g) = group {
+            let open = result.open_group.as_deref() == Some(g.title.as_str());
+            let label = format!("{} {}  {} {}", if open { "▾" } else { "▸" }, g.title, grouped(g.count), if g.count == 1 { "card" } else { "cards" });
+            if ui.add_enabled(!busy, egui::Button::selectable(open, label)).clicked() {
+                start.wanted_group = g.title.clone();
+            }
+            if !open {
+                continue;
+            }
+        }
+        for set in &result.matches {
+            let first = set.diffs.iter().find(|d| d.matched).map_or("", |d| d.path.as_str());
+            let card = format!("{}|{first}", set.folder);
+            let selected = start.selected.as_deref() == Some(card.as_str());
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let heading = RichText::new(mapset_heading(&set.artist, &set.title, &set.folder)).strong();
+                    if ui.add(egui::Button::selectable(selected, heading)).on_hover_text("Show the mapset's difficulties and how to start").clicked() {
+                        start.selected = if selected { None } else { Some(card.clone()) };
+                        start.reference = None;
+                    }
+                    if !set.creator.is_empty() {
+                        ui.label(RichText::new(format!("mapped by {}", set.creator)).small().color(p.secondary));
+                    }
+                });
+                if selected {
+                    if let Some(pick) = mapset_panel(ui, set, &mut start.reference, busy) {
+                        ask = Some(pick);
+                    }
+                    return;
+                }
+                let (shown, hidden) = card_diffs(&set.diffs, |d| d.matched, 6);
+                ui.horizontal_wrapped(|ui| {
+                    for diff in shown {
+                        let mut text = diff.version.clone();
+                        if is_hitsound_version(&diff.version) {
+                            text.push_str(" · HS");
+                        }
+                        if let Some(mode) = mode_label(diff.mode) {
+                            text.push_str(&format!(" · {mode}"));
+                        }
+                        if diff.stars > 0.0 {
+                            text.push_str(&format!(" · {}★", crate::node_graph::fixed(diff.stars, 2)));
+                        }
+                        if ui.add_enabled(!busy, egui::Button::new(text)).on_hover_text(&diff.path).clicked() {
+                            ask = Some(Pick::Open(PathBuf::from(&diff.path)));
+                        }
+                    }
+                    if hidden > 0 {
+                        ui.label(RichText::new(format!("+{hidden} more")).small().color(p.secondary));
+                    }
+                });
+            });
+        }
+    }
+    match ask {
+        Some(Pick::Open(path)) => {
+            app.request_open(path);
+            start.home = false;
+        }
+        Some(Pick::Create(reference, starter)) => match app.create_hitsound_diff(&reference, false, Some(starter)) {
+            Ok(created) => {
+                app.request_open(created);
+                start.home = false;
+            }
+            Err(error) => app.set_error(Some(format!("Could not create Hitsound diff: {error}"))),
+        },
+        None => {}
+    }
+}
+
+fn mode_label(mode: u8) -> Option<&'static str> {
+    match mode {
+        1 => Some("taiko"),
+        2 => Some("catch"),
+        3 => Some("mania"),
+        _ => None,
+    }
+}
+
+/// What the mapset panel picked.
+enum Pick {
+    Open(PathBuf),
+    /// A new [Hitsounds] difficulty timed from this difficulty, with these starter lanes.
+    Create(PathBuf, dawsu_application::HsStarterMode),
+}
+
+/// The mapset panel (`MapsetIntakeCard`): continue its [Hitsounds] difficulty or start one from a
+/// timing reference, or open any osu!standard difficulty.
+fn mapset_panel(ui: &mut egui::Ui, set: &dawsu_application::songs_index::SongMapsetEntry, reference: &mut Option<String>, busy: bool) -> Option<Pick> {
+    use dawsu_application::HsStarterMode as M;
+    let p = &crate::theme::DARK;
+    let mut pick = None;
+    // The difficulties in name order, as the panel lists them.
+    let mut diffs: Vec<_> = set.diffs.iter().collect();
+    diffs.sort_by(|a, b| a.version.to_lowercase().cmp(&b.version.to_lowercase()).then_with(|| a.path.to_lowercase().cmp(&b.path.to_lowercase())));
+    if diffs.is_empty() {
+        ui.label(RichText::new("No readable .osu difficulties found in this folder.").color(p.error));
+        return None;
+    }
+    let standard: Vec<_> = diffs.iter().copied().filter(|d| d.mode == 0).collect();
+    let standard_plain: Vec<_> = standard.iter().copied().filter(|d| !is_hitsound_version(&d.version)).collect();
+    let candidates = if standard_plain.is_empty() { &standard } else { &standard_plain };
+    if reference.as_ref().is_none_or(|r| !candidates.iter().any(|d| &d.path == r)) {
+        *reference = candidates.first().map(|d| d.path.clone());
+    }
+    let hs = diffs.iter().find(|d| is_hitsound_version(&d.version));
+    let mut create = |ui: &mut egui::Ui, reference: &mut Option<String>| {
+        if standard.is_empty() {
+            ui.label(RichText::new("No osu!standard difficulty found to copy timing from.").small().color(p.secondary));
+            return;
+        }
+        if standard_plain.len() > 1 {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(mapset_heading(&set.artist, &set.title, &set.folder)).strong());
-                if !set.creator.is_empty() {
-                    ui.label(RichText::new(format!("mapped by {}", set.creator)).small().color(p.secondary));
-                }
+                ui.label("Timing reference");
+                let shown = standard_plain.iter().find(|d| Some(&d.path) == reference.as_ref()).map_or(String::new(), |d| d.version.clone());
+                egui::ComboBox::from_id_salt(("start-ref", &set.folder)).selected_text(shown).show_ui(ui, |ui| {
+                    for d in &standard_plain {
+                        if ui.selectable_label(Some(&d.path) == reference.as_ref(), &d.version).clicked() {
+                            *reference = Some(d.path.clone());
+                        }
+                    }
+                });
             });
-            let (shown, hidden) = card_diffs(&set.diffs, |d| d.matched, 6);
-            ui.horizontal_wrapped(|ui| {
-                for diff in shown {
-                    let mut text = diff.version.clone();
-                    if is_hitsound_version(&diff.version) {
-                        text.push_str(" · HS");
-                    }
-                    if diff.stars > 0.0 {
-                        text.push_str(&format!(" · {}★", crate::node_graph::fixed(diff.stars, 2)));
-                    }
-                    if ui.button(text).on_hover_text(&diff.path).clicked() {
-                        open = Some(PathBuf::from(&diff.path));
-                    }
-                }
-                if hidden > 0 {
-                    ui.label(RichText::new(format!("+{hidden} more")).small().color(p.secondary));
-                }
-            });
-        });
+        }
+        let enabled = !busy && reference.is_some();
+        if ui.add_enabled(enabled, egui::Button::new("Custom samples only\nStarts with 0 lanes. Add your own .wav files or drop them onto the timeline.").wrap()).clicked() {
+            pick = reference.clone().map(|r| Pick::Create(PathBuf::from(r), M::CustomOnly));
+        }
+        if ui.add_enabled(enabled, egui::Button::new("12 osu! default lanes\nStarts with osu!'s 12 default skin sounds in Drum Map order.").wrap()).clicked() {
+            pick = reference.clone().map(|r| Pick::Create(PathBuf::from(r), M::Default12));
+        }
+    };
+    if let Some(hs) = hs {
+        let cont = ui.add_enabled(!busy, egui::Button::new(RichText::new(format!("Continue [{}] →", hs.version)).strong())).clicked();
+        egui::CollapsingHeader::new("Create another hitsound diff…").id_salt(("start-more", &set.folder)).show(ui, |ui| create(ui, reference));
+        if cont {
+            pick = Some(Pick::Open(PathBuf::from(&hs.path)));
+        }
+    } else {
+        ui.label(RichText::new("Start a dedicated [Hitsounds] diff").small().strong());
+        create(ui, reference);
     }
-    if let Some(path) = open {
-        app.request_open(path);
-        start.home = false;
-    }
+    ui.label(RichText::new("Or edit a difficulty directly").small().strong());
+    ui.horizontal_wrapped(|ui| {
+        for d in &diffs {
+            let supported = d.mode == 0;
+            let mut text = d.version.clone();
+            if is_hitsound_version(&d.version) {
+                text.push_str(" · HS");
+            }
+            if let Some(mode) = mode_label(d.mode).filter(|_| !supported) {
+                text.push_str(&format!(" · {mode}"));
+            }
+            let hover = if supported { d.path.clone() } else { format!("{} mode is not supported", mode_label(d.mode).unwrap_or("Unsupported")) };
+            if ui.add_enabled(!busy && supported, egui::Button::new(text)).on_hover_text(&hover).on_disabled_hover_text(&hover).clicked() {
+                pick = Some(Pick::Open(PathBuf::from(&d.path)));
+            }
+        }
+    });
+    ui.label(RichText::new("Auto-backup stays on: your original mapset is snapshotted before any write.").small().color(p.secondary));
+    pick
 }
 
 fn recent(ui: &mut egui::Ui, app: &mut Application, items: &[(PathBuf, bool, bool)], busy: bool) {
@@ -552,5 +877,23 @@ mod tests {
         assert_eq!(mapset_heading(" A ", "T", "f"), "A - T");
         assert_eq!(mapset_heading("", " ", "123 folder"), "123 folder");
         assert_eq!(mapset_heading("A", "", "f"), "A");
+    }
+
+    #[test]
+    fn the_songs_filter_helpers_equal_the_recorded_js() {
+        let c: Value = serde_json::from_str(include_str!("cases/start-filters.json")).unwrap();
+        for x in c["filters"].as_array().unwrap() {
+            let f = &x[0];
+            let (min, max) = (f["starsMin"].as_f64().unwrap(), f["starsMax"].as_f64().unwrap());
+            assert_eq!(stars_range_label(min, max), x[1].as_str().unwrap(), "{x}");
+            let mode = f["mode"].as_str().unwrap().parse::<u8>().ok();
+            let names = active_songs_filters(mode, min, max, f["collection"].as_str().unwrap(), f["group"] == "myMaps");
+            let want: Vec<&str> = x[2].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
+            assert_eq!(names, want, "{x}");
+        }
+        for x in c["skipped"].as_array().unwrap() {
+            let keys: Vec<String> = x[0].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_string()).collect();
+            assert_eq!(skipped_keywords_note(&keys), x[1].as_str().unwrap(), "{x}");
+        }
     }
 }
