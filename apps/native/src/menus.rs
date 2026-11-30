@@ -21,6 +21,51 @@ pub const WINDOWS: [&str; 10] = ["drumDetection", "separateDrumsAi", "attachDrum
 /// The rows that work with no difficulty open.
 const WITHOUT_MAP: [&str; 3] = ["preferences", "folders", "quickStart"];
 
+/// Tauri's `PLAYBACK_SPEEDS`.
+const SPEEDS: [f64; 6] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5];
+
+/// A menu row that switches a setting on or off (Tauri's `["toggle", ...]` and `["panel", ...]`
+/// rows): its state now, or `None` for any other row.
+fn toggle(app: &Application, id: &str) -> Option<bool> {
+    let p = app.preferences();
+    Some(match id {
+        "protect" => p.protect_hitnormals,
+        "audition" => p.audition,
+        "returnOnStop" => p.return_on_stop,
+        "follow" => p.follow,
+        "muteSong" => p.song_muted,
+        "objectLines" => p.object_lines,
+        "hsMode" => app.document().is_some_and(|d| d.hs_mode),
+        _ => return None,
+    })
+}
+
+/// Sets a toggle row's setting as the Tauri action of the same name does.
+fn set_toggle(app: &mut Application, id: &str, on: bool) {
+    match id {
+        "protect" => app.set_normal_protection(on),
+        "audition" => app.update_preferences(|p| p.audition = on),
+        "returnOnStop" => {
+            app.update_preferences(|p| p.return_on_stop = on);
+            app.save_preferences();
+        }
+        "follow" => {
+            app.update_preferences(|p| p.follow = on);
+            app.save_preferences();
+        }
+        "muteSong" => {
+            app.update_preferences(|p| p.song_muted = on);
+            app.gains_changed();
+        }
+        "objectLines" => {
+            app.update_preferences(|p| p.object_lines = on);
+            app.save_preferences();
+        }
+        "hsMode" => app.set_hs_mode(on),
+        _ => {}
+    }
+}
+
 pub fn show(ui: &mut egui::Ui, app: &mut Application) -> Option<Ask> {
     let mut ask = None;
     let keys: std::collections::HashMap<String, String> =
@@ -51,6 +96,31 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application) -> Option<Ask> {
                     Row::Item { id, label, command: None } if WINDOWS.contains(&id) => {
                         if ui.add_enabled(has_map || WITHOUT_MAP.contains(&id), egui::Button::new(label)).clicked() {
                             ask = Some(Ask::Window(id));
+                            ui.close();
+                        }
+                    }
+                    Row::Item { id, label, command: None } if toggle(app, id).is_some() => {
+                        let mut on = toggle(app, id).unwrap_or(false);
+                        if ui.add_enabled(has_map, egui::Checkbox::new(&mut on, label)).clicked() {
+                            set_toggle(app, id, on);
+                        }
+                    }
+                    Row::Item { id: "speed", label, .. } => {
+                        ui.add_enabled_ui(has_map, |ui| {
+                            ui.menu_button(label, |ui| {
+                                let now = app.playback_speed();
+                                for speed in SPEEDS {
+                                    if ui.radio(now == speed, format!("{}%", (speed * 100.0) as u32)).clicked() {
+                                        app.set_speed(speed);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
+                    }
+                    Row::Item { id: "goToEnd", label, .. } => {
+                        if ui.add_enabled(has_map, egui::Button::new(label)).clicked() {
+                            app.seek(app.duration_ms());
                             ui.close();
                         }
                     }
@@ -90,6 +160,25 @@ mod tests {
         assert!(named.len() > 20, "the menus name commands");
         for command in named {
             assert!(catalogue.iter().any(|id| id == command), "{command} is not in the catalogue");
+        }
+    }
+
+    /// Each toggle row reads back what it sets, both ways (the map-only one needs a map).
+    #[test]
+    fn a_toggle_row_reads_back_what_it_sets() {
+        let scratch = Scratch::new("native-menu-toggles");
+        let mut app = Application::with_data_root(scratch.path("data"));
+        let ids = MENUS.iter().flat_map(|(_, rows)| rows.iter()).filter_map(|row| match row {
+            Row::Item { id, command: None, .. } if toggle(&app, id).is_some() && *id != "hsMode" => Some(*id),
+            _ => None,
+        });
+        let ids: Vec<&str> = ids.collect();
+        assert_eq!(ids.len(), 6, "{ids:?}");
+        for id in ids {
+            for on in [true, false, true] {
+                set_toggle(&mut app, id, on);
+                assert_eq!(toggle(&app, id), Some(on), "{id}");
+            }
         }
     }
 }

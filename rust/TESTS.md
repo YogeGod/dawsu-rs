@@ -1,0 +1,83 @@
+# W5-1: the Tauri UI tests and the native app
+
+The Tauri UI has 61 test files (about 490 tests, `apps/tauri/ui/tests`). They test two kinds of
+thing: the pure helpers in `ui/src/lib/*.js`, and the Svelte parts that draw the UI. The native
+app proves the first kind by **recorded cases**: the JS helper's own answers, recorded in Node and
+replayed against the Rust port (`apps/native/src/cases/*.json`). The second kind has no direct
+Rust form: an egui window is checked by its own native test where the logic sits in Rust, and by
+a live check with a screenshot beside Tauri's (MAP.md).
+
+Status of each file (2026-11-30):
+
+- **Ported**: the helpers it tests are ported with recorded cases, and the feature is in native.
+- **Native test**: the behaviour is native code with its own Rust test.
+- **Missing**: the feature is not in native yet; the file's tests wait for it.
+- **Tauri only**: the test is about the WebView (DOM, CSS, localStorage, focus between OS
+  windows, the stylesheet) and has nothing to port.
+
+| Test file | Status | Native |
+|---|---|---|
+| audio-prefs | Ported | `prefs.rs` (`bufferError`, `canApply`; 320 cases) |
+| bottom-panel | Native test (helpers); Missing: fader keys, ramp legend | `mixer.rs` |
+| bounce | Ported | `bounce.rs` |
+| browser | Missing: preview outline and length, drop a sample on a lane | `browser.rs` |
+| chord-resolver | Ported | `roll.rs` chord window, `keysounds.rs` |
+| colour | Ported | `colour.rs` |
+| command-palette | Native test; Missing: recent commands first | `palette.rs` |
+| controls | Missing: wheel hints, preset summaries in words | `timeline.rs` wheel |
+| coverage-review | Missing: the Coverage review panel | — |
+| diff-ribbon | Missing: the difficulty ribbon | — |
+| drum-instrument | Ported | `drums.rs` |
+| drum-map-editor | Ported | `drums.rs` |
+| drum-vst3 | Ported (GM notes); Missing: per-lane VST routing tags | `drums.rs`, `drum_vst.rs` |
+| drum-window | Ported | `drum_detect.rs` |
+| editor-menu | Native test | `menus.rs` (every command in the catalogue; toggles read back) |
+| export-review-pane | Tauri only (CSS wrapping) | — |
+| export-window | Ported | `export.rs` |
+| general-tab | Ported | `prefs.rs` |
+| hit-card | Missing: the hover card | — |
+| hitsounds-parity | Ported (export choices); Missing: status bar toggles | `export.rs` |
+| inspector-bookmarks | Missing: History rows | `inspector.rs` (bookmarks) |
+| inspector-dock | Missing: reorder the Inspector's sections | — |
+| inspector-sections | Ported (tints); Native test | `colour.rs`, `inspector.rs` |
+| inspector-v2 | Missing: mixed-volume readout, sample-set and addition pills' mixed state | `inspector.rs` |
+| keysound-bounce | Ported | `bounce.rs` |
+| keysound-track-list | Ported | `keysounds.rs` |
+| lane-handlers | Native test | `timeline.rs` (M, S, name clicks) |
+| lane-headers | Native test; Missing: layer chevron, + and − | `timeline.rs`, `lanes.rs` |
+| map-preview | Missing: the Map preview | — |
+| mapset-intake | Ported | `start.rs` |
+| micro-hud | Missing: the floating toolbar | — |
+| midi | Ported (helpers); Missing: the MIDI import modal's track picker | `keysounds.rs` |
+| mixer-fx | Ported (`stripFxKey`, `wetDryPercent`, `latencyLabel`); Missing: the plug-in wrapper bar | `mixer.rs` |
+| node-graph | Ported | `node_graph.rs` (391 view cases) |
+| piano-roll | Ported | `keysounds.rs` |
+| playhead-group | Missing: the Follow / Centre / Return group | `menus.rs` (Follow, Return as menu toggles) |
+| popovers | Missing: Grid options, Lane options | — |
+| preview-skin | Missing: with the Map preview | — |
+| problem-map | Missing: problem marks on the overview, Next problem | — |
+| quick-start | Ported | `quick_start.rs` |
+| review | Missing: the output review's mix sections and sample warnings | `prompts.rs` (plain list) |
+| rhythm-gallery | Missing: the rhythm gallery | — |
+| roll-paint | Ported | `keysounds.rs`, `roll.rs` |
+| roll-snap | Ported | `keysounds.rs` |
+| shared-base | Missing: the Shared Base window | — |
+| snap-groups | Missing: Common and Triplets snap groups | `main.rs` (1/N list) |
+| snap-slider | Missing: the snap slider | — |
+| space | Tauri only (Space between OS windows); native is one window | — |
+| spectrum | Missing: the spectrum panel | `mixer.rs` (`meter_position`) |
+| start-screen | Ported | `start.rs` |
+| status-bar | Missing: the status bar's controls | — |
+| stem-separation | Ported | `stems.rs` |
+| tap-record | Missing: tap recording | — |
+| theme | Missing: colour schemes | `theme.rs` (one scheme) |
+| toasts | Missing: toasts (native shows a status line) | — |
+| tool-pills | Native test | `tools.rs` |
+| tools-quasimode | Missing: hold-key tool quasimodes | — |
+| transport-bar | Ported | `transport.rs` |
+| velocity-lane | Missing: the drum velocity lollipops | — |
+| volume-bubble | Missing: the volume bubble | — |
+| wheel-guard | Tauri only (browser focus and wheel) | — |
+
+The native menus mark the same gaps: a row Tauri runs that native cannot yet is greyed out with
+"Not in the native app yet". Wave 5 works through them; MAP.md W5-1 records each batch.

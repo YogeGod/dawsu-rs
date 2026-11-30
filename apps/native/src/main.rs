@@ -361,7 +361,8 @@ impl eframe::App for Native {
             // it leaves the visible part.
             let jumped = (playhead - self.last_playhead).abs() > 1.0;
             self.last_playhead = playhead;
-            if self.app.is_playing() || jumped {
+            // Follow playhead (Playback › Follow playhead) pages while playing; a jump always shows.
+            if (self.app.is_playing() && self.app.preferences().follow) || jumped {
                 let width = f64::from(ui.available_width() - 180.0) * self.view.ms_per_px;
                 if playhead > self.view.start_ms + width * 0.9 || playhead < self.view.start_ms {
                     self.view.start_ms = playhead - width * 0.1;

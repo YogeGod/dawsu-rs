@@ -490,6 +490,24 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         };
         actions.extend(crate::roll::show(ui, keys.roll, &frame, response.hovered()).into_iter().map(Action::Keys));
     }
+    // Object lines (View › Object lines): a teal line at each hit object, across the lanes, as the
+    // Tauri canvas draws them (`#62d6cf65`); Keysounds mode has its own in the roll.
+    let mut object_xs: Vec<f32> = Vec::new();
+    if keys.is_none() && app.preferences().object_lines {
+        for &(_, time) in &song.objects {
+            let x = (time_left + view.x_of(time)).round();
+            if x >= time_left && x <= main.right() && object_xs.last() != Some(&x) {
+                object_xs.push(x);
+            }
+        }
+    }
+    let object_lines = |from: f32, to: f32| {
+        let line = egui::Color32::from_rgba_unmultiplied(0x62, 0xd6, 0xcf, 0x65);
+        for &x in &object_xs {
+            painter.line_segment([Pos2::new(x + 0.5, from), Pos2::new(x + 0.5, to)], Stroke::new(1.0, line));
+        }
+    };
+    object_lines(lanes.top(), lanes.bottom());
     for (i, header_row) in lanes_data.header.iter().enumerate().filter(|_| keys.is_none()) {
         let top = lanes.top() + i as f32 * ROW_H;
         if top > lanes.bottom() {
@@ -501,6 +519,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             HeaderRow::Folder { group, count } => {
                 // A sample-set folder: its name and how many lanes it holds, on a band across the row.
                 painter.rect_filled(Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(main.right(), top + ROW_H)), 0.0, p.chrome);
+                object_lines(top, top + ROW_H);
                 painter.text(Pos2::new(rect.left() + 10.0, mid), Align2::LEFT_CENTER, crate::lanes::folder_name(group), FontId::proportional(13.0), p.text);
                 painter.text(Pos2::new(time_left - 10.0, mid), Align2::RIGHT_CENTER, count.to_string(), FontId::proportional(11.0), p.muted);
                 continue;
@@ -526,6 +545,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         // The row across the timeline takes the picked colour at 8 %, 16 % when active (v3).
         if let Some(colour) = &row.colour {
             painter.rect_filled(Rect::from_min_max(Pos2::new(time_left, top), Pos2::new(main.right(), top + ROW_H)), 0.0, crate::colour::colour32(colour, if active { 0x29 } else { 0x14 }));
+            object_lines(top, top + ROW_H);
         }
         if let Some((_, step)) = header_wheel.filter(|(y, _)| (top..top + ROW_H).contains(y)) {
             actions.push(Action::Colour { colour_key: row.colour_key.clone(), colour: crate::colour::cycle_lane_colour(row.colour.as_deref(), step) });
