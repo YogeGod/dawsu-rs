@@ -132,16 +132,48 @@ pub fn entries(app: &Application) -> Vec<Entry> {
         .collect()
 }
 
-/// `filterAndRank` without recent commands: matches, best first, then in catalogue order.
-pub fn rank<'a>(entries: &'a [Entry], query: &str) -> Vec<&'a Entry> {
-    let mut scored: Vec<(i64, usize, &Entry)> = entries
+/// `MAX_RECENT`: the palette remembers this many commands.
+pub const MAX_RECENT: usize = 8;
+
+/// `filterAndRank`: with no query, the recent commands first (most recent first), then the rest
+/// in catalogue order; with one, the matches best first, a recent one before an equal match.
+/// (Every native entry can run, so Tauri's enabled-first tie-break never applies.)
+pub fn rank<'a>(entries: &'a [Entry], query: &str, recent: &[String]) -> Vec<&'a Entry> {
+    let query = query.trim();
+    let recent_pos = |id: &str| recent.iter().position(|r| r == id).unwrap_or(usize::MAX);
+    let mut scored: Vec<(i64, usize, usize, &Entry)> = entries
         .iter()
         .enumerate()
-        .map(|(i, e)| (score_match(&e.label, &e.group, &e.keys.iter().map(String::as_str).collect::<Vec<_>>(), query), i, e))
-        .filter(|(score, _, _)| *score > 0)
+        .map(|(i, e)| {
+            let score = if query.is_empty() { 1 } else { score_match(&e.label, &e.group, &e.keys.iter().map(String::as_str).collect::<Vec<_>>(), query) };
+            (score, recent_pos(&e.id), i, e)
+        })
+        .filter(|(score, ..)| *score > 0)
         .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    scored.into_iter().map(|(_, _, e)| e).collect()
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    scored.into_iter().map(|(.., e)| e).collect()
+}
+
+/// `recordRecent`: the run command first, without repeats, at most `MAX_RECENT`.
+pub fn record_recent(recent: &[String], id: &str) -> Vec<String> {
+    if id.is_empty() {
+        return recent.to_vec();
+    }
+    std::iter::once(id.to_string()).chain(recent.iter().filter(|r| *r != id).cloned()).take(MAX_RECENT).collect()
+}
+
+/// Where the recent commands are kept (Tauri keeps them in its localStorage).
+fn recent_file() -> std::path::PathBuf {
+    dawsu_application::data_folder().join("palette-recent.json")
+}
+
+/// `readRecent`: the kept list, or none when it is missing or unreadable.
+fn read_recent() -> Vec<String> {
+    std::fs::read_to_string(recent_file())
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+        .map(|list| list.into_iter().filter(|id| !id.is_empty()).take(MAX_RECENT).collect())
+        .unwrap_or_default()
 }
 
 #[derive(Default)]
@@ -149,6 +181,7 @@ pub struct Palette {
     open: bool,
     query: String,
     selected: usize,
+    recent: Vec<String>,
 }
 
 impl Palette {
@@ -156,7 +189,7 @@ impl Palette {
         self.open
     }
     pub fn open(&mut self) {
-        *self = Palette { open: true, ..Palette::default() };
+        *self = Palette { open: true, recent: read_recent(), ..Palette::default() };
     }
 }
 
@@ -166,7 +199,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
         return;
     }
     let all = entries(app);
-    let ranked = rank(&all, &palette.query);
+    let ranked = rank(&all, &palette.query, &palette.recent);
     let (enter, escape, down, up) = ctx.input(|i| {
         (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::ArrowDown), i.key_pressed(egui::Key::ArrowUp))
     });
@@ -190,7 +223,8 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
             ui.separator();
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for (i, entry) in ranked.iter().take(40).enumerate() {
-                    let text = format!("{}    {}", entry.label, entry.keys.first().map(String::as_str).unwrap_or(""));
+                    let recent = if palette.recent.contains(&entry.id) { "  · Recent" } else { "" };
+                    let text = format!("{}{recent}    {}", entry.label, entry.keys.first().map(String::as_str).unwrap_or(""));
                     let row = ui.selectable_label(i == palette.selected, text).on_hover_text(&entry.group);
                     if row.clicked() {
                         run = Some(entry.id.clone());
@@ -203,6 +237,10 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
     }
     if let Some(id) = run {
         palette.open = false;
+        palette.recent = record_recent(&palette.recent, &id);
+        if let Ok(text) = serde_json::to_string(&palette.recent) {
+            let _ = std::fs::write(recent_file(), text);
+        }
         app.command(&id);
     } else if escape {
         palette.open = false;
@@ -212,6 +250,30 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `filterAndRank` with recent commands and `recordRecent`, recorded with Node.
+    #[test]
+    fn recent_commands_rank_as_the_js_does() {
+        let c: serde_json::Value = serde_json::from_str(include_str!("cases/palette-recent.json")).unwrap();
+        let entries: Vec<Entry> = c["entries"].as_array().unwrap().iter().map(|e| Entry {
+            id: e["id"].as_str().unwrap().into(),
+            label: e["label"].as_str().unwrap().into(),
+            group: e["group"].as_str().unwrap().into(),
+            keys: e["shortcuts"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().into()).collect(),
+        }).collect();
+        for x in c["cases"].as_array().unwrap() {
+            let recent: Vec<String> = x[0].as_array().unwrap().iter().map(|r| r.as_str().unwrap().into()).collect();
+            let got: Vec<&str> = rank(&entries, x[1].as_str().unwrap(), &recent).iter().map(|e| e.id.as_str()).collect();
+            let want: Vec<&str> = x[2].as_array().unwrap().iter().map(|r| r.as_str().unwrap()).collect();
+            assert_eq!(got, want, "{x}");
+        }
+        let mut list = Vec::new();
+        for id in ["a", "b", "a", "c", "d", "e", "f", "g", "h", "i", "b"] {
+            list = record_recent(&list, id);
+        }
+        let want: Vec<String> = c["record"].as_array().unwrap().iter().map(|r| r.as_str().unwrap().into()).collect();
+        assert_eq!(list, want);
+    }
 
     /// Recorded from the original: `scoreMatch` in ui/src/lib/commandPalette.js, run with Node on
     /// these entries for every query (2026-11-30): (entry index, query, score).
@@ -231,10 +293,10 @@ mod tests {
             group: group.to_string(),
             keys: keys.iter().map(|k| k.to_string()).collect(),
         }).collect();
-        let ranked: Vec<&str> = rank(&entries, "save").iter().map(|e| e.label.as_str()).collect();
+        let ranked: Vec<&str> = rank(&entries, "save", &[]).iter().map(|e| e.label.as_str()).collect();
         assert_eq!(ranked.first(), Some(&"Save"));
-        assert_eq!(rank(&entries, "").len(), entries.len(), "an empty query lists everything");
-        assert!(rank(&entries, "xyz").is_empty());
+        assert_eq!(rank(&entries, "", &[]).len(), entries.len(), "an empty query lists everything");
+        assert!(rank(&entries, "xyz", &[]).is_empty());
     }
 
     type Case = (usize, &'static str, i64);

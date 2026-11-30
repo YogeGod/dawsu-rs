@@ -23,7 +23,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | browser | Ported (`previewLength`, `outlineBars`; the preview, Use in the active lane, + Add as lane); Missing: tags, Find similar sound, dropping a sample on a lane, arrow-key picking | `browser.rs` |
 | chord-resolver | Ported | `roll.rs` chord window, `keysounds.rs` |
 | colour | Ported | `colour.rs` |
-| command-palette | Native test; Missing: recent commands first | `palette.rs` |
+| command-palette | Ported (`scoreMatch`, `filterAndRank` with recent commands, `recordRecent`) | `palette.rs` |
 | controls | Missing: wheel hints, preset summaries in words | `timeline.rs` wheel |
 | coverage-review | Missing: the Coverage review panel | — |
 | diff-ribbon | Missing: the difficulty ribbon | — |
