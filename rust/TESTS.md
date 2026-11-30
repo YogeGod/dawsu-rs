@@ -47,8 +47,8 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | lane-headers | Native tests (`familyMains`); ported: family fold arrow and layer guide, + (add numbered layer), − (remove lane, greyed when protected or busy), the 170–250 px column; Missing: the Add lane row | `timeline.rs`, `lanes.rs` |
 | map-preview | Ported: `fit`, `visible`, `followPointRange`, `opacity`, `approach`, `snake`, `pointAt`, `pathTo`, `ball`, `reverseArrow`, `ticksShown`, `arrowsShown`, the piece and body opacities, `comboColour` (380 recorded frames) and the preview in plain shapes; not `clock` (native reads the position every frame), not the skins (preview-skin), not its own window | `preview.rs` |
 | mapset-intake | Ported | `start.rs` |
-| micro-hud | Missing: the floating toolbar | — |
-| midi | Ported (helpers); Missing: the MIDI import modal's track picker | `keysounds.rs` |
+| micro-hud | Not ported: nothing in Tauri calls `showMicroHud`, so the toolbar never shows there either (only the test sets it) | — |
+| midi | Ported (helpers, `importArgs`, `importToast`'s text; Native test) and File › Import MIDI…'s modal: tracks, tempo, offset, snap, velocity | `keysounds.rs`, `midi_import.rs` |
 | mixer-fx | Ported (`stripFxKey`, `wetDryPercent`, `latencyLabel`); Missing: the plug-in wrapper bar | `mixer.rs` |
 | node-graph | Ported | `node_graph.rs` (391 view cases) |
 | piano-roll | Ported | `keysounds.rs` |
