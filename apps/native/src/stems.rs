@@ -20,12 +20,9 @@ pub fn format_bytes(bytes: f64) -> String {
         value /= 1000.0;
         unit += 1;
     }
-    // `toFixed` rounds a tie up (1.25 gives 1.3); Rust's formatting rounds it to even.
-    if unit == 0 || value >= 100.0 {
-        format!("{:.0} {}", value.round(), UNITS[unit])
-    } else {
-        format!("{:.1} {}", (value * 10.0).round() / 10.0, UNITS[unit])
-    }
+    // `toFixed` rounds the value's exact digits (1.15, stored as 1.1499…, gives 1.1).
+    let digits = if unit == 0 || value >= 100.0 { 0 } else { 1 };
+    format!("{} {}", crate::node_graph::fixed(value, digits), UNITS[unit])
 }
 
 pub fn is_job_running(job: Option<&Job>) -> bool {

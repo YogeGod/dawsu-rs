@@ -55,9 +55,9 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Revert) {
         Some(true) => {
             let include: Vec<String> = deleted.iter().filter(|d| d.1).map(|d| d.0.clone()).collect();
             state.asking = None;
-            match app.revert_mapset_to_original(&include) {
-                Ok(count) => app.set_status(format!("Reverted {count} {} to the original.", if count == 1 { "difficulty" } else { "difficulties" })),
-                Err(error) => app.set_error(Some(format!("Revert mapset to original: {error}"))),
+            // The backend reopens the difficulty from the reverted file and says what it did.
+            if let Err(error) = app.revert_mapset_to_original(&include) {
+                app.set_error(Some(format!("Revert mapset to original: {error}")));
             }
         }
         Some(false) => state.asking = None,

@@ -240,8 +240,9 @@ impl eframe::App for Native {
         }
         let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !stems::modal(&self.stem_window) && !self.graph.modal() && !bounce::modal(&self.kit_bounce, &self.key_bounce) && !self.prefs.open && !self.revert.modal() && !self.start.home && !closing && !self.prompt_open && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
-        // Keys over the node graph belong to it (Space still plays).
-        let over_graph = ctx.input(|i| i.pointer.hover_pos()).zip(self.graph.rect).is_some_and(|(p, r)| r.contains(p));
+        // Keys over a floating window (the node graph, Export, Drum detection, a menu) belong to it,
+        // not the timeline behind it; Space still plays.
+        let over_graph = ctx.input(|i| i.pointer.hover_pos()).and_then(|p| ctx.layer_id_at(p)).is_some_and(|layer| layer.order != egui::Order::Background);
         let over_mixer = self.mixer.open && ctx.input(|i| i.pointer.hover_pos()).zip(self.mixer_rect).is_some_and(|(p, r)| r.contains(p));
         if keys_free && self.keys_mode && !over_graph {
             keysound_keys(&ctx, &mut self.app, &mut self.roll);
@@ -278,10 +279,6 @@ impl eframe::App for Native {
                     Some(menus::Ask::Window("keysounds")) => self.keys_mode = true,
                     Some(menus::Ask::Window("drumMap")) => self.drum_ui.setup = true,
                     Some(menus::Ask::Window("copyHitsounds")) => self.export.open = true,
-                    Some(menus::Ask::Window("importMidi")) => {
-                        self.keys_mode = true;
-                        self.roll.run(&mut self.app, roll::Ask::ImportMidi);
-                    }
                     Some(menus::Ask::Window("openFromOsu")) => {
                         let songs = Some(self.app.preferences().songs_folder.clone()).filter(|s| !s.as_os_str().is_empty());
                         match dawsu_application::osu_link::find_open_osu_map(songs.as_deref()) {

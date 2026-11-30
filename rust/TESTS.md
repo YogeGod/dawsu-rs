@@ -7,7 +7,7 @@ replayed against the Rust port (`apps/native/src/cases/*.json`). The second kind
 Rust form: an egui window is checked by its own native test where the logic sits in Rust, and by
 a live check with a screenshot beside Tauri's (MAP.md).
 
-Status of each file (2026-11-30):
+Status of each file (2026-11-30, a first pass by file: each test name has not yet been checked against native, so a file marked Ported can still hold a test native does not pass):
 
 - **Ported**: the helpers it tests are ported with recorded cases, and the feature is in native.
 - **Native test**: the behaviour is native code with its own Rust test.
@@ -33,7 +33,7 @@ Status of each file (2026-11-30):
 | drum-window | Ported | `drum_detect.rs` |
 | editor-menu | Native test | `menus.rs` (every command in the catalogue; toggles read back) |
 | export-review-pane | Tauri only (CSS wrapping) | — |
-| export-window | Ported | `export.rs` |
+| export-window | Ported (choices, preview, the export rule); Missing: what MAP.md W4-1 lists as left | `export.rs` |
 | general-tab | Ported | `prefs.rs` |
 | hit-card | Missing: the hover card | — |
 | hitsounds-parity | Ported (export choices); Missing: status bar toggles | `export.rs` |

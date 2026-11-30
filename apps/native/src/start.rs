@@ -240,6 +240,8 @@ pub struct Start {
     selected: Option<String>,
     /// The panel's timing reference for a new [Hitsounds] difficulty.
     reference: Option<String>,
+    /// Create Hitsound diff…'s mapset, shown in its panel as a dialog (Tauri's intake card).
+    intake: Option<dawsu_application::songs_index::SongMapsetEntry>,
     cache: Option<SongsIndexCache>,
     /// The search running, and the query it was asked for.
     pending: Option<(mpsc::Receiver<SongsSearchResult>, String)>,
@@ -258,7 +260,7 @@ struct Disk {
 
 impl Default for Start {
     fn default() -> Self {
-        Start { home: false, dismissed: false, practice_tried: false, query: String::new(), hide_offline: false, sort: SortMode::Artist, mode: None, converts: true, group: GroupMode::None, wanted_group: String::new(), collection: String::new(), stars: (0.0, STARS_MAX), stars_held: None, selected: None, reference: None, cache: None, pending: None, asked: None, result: None, disk: None }
+        Start { home: false, dismissed: false, practice_tried: false, query: String::new(), hide_offline: false, sort: SortMode::Artist, mode: None, converts: true, group: GroupMode::None, wanted_group: String::new(), collection: String::new(), stars: (0.0, STARS_MAX), stars_held: None, selected: None, reference: None, intake: None, cache: None, pending: None, asked: None, result: None, disk: None }
     }
 }
 
@@ -451,14 +453,24 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                 start.home = false;
             }
         }
+        // Tauri's `pickAndCreateHitsoundDiff`: a difficulty of the mapset, then the mapset's panel
+        // (continue its [Hitsounds] difficulty, or start one from a timing reference).
         Some("createHsDiff") => {
             if let Some(path) = rfd::FileDialog::new().set_title("Pick a difficulty of the mapset").add_filter("osu! difficulty", &["osu"]).pick_file() {
-                match app.create_hitsound_diff(&path, true, None) {
-                    Ok(created) => {
-                        app.request_open(created);
+                use dawsu_application::desktop_services::{MapsetInspectResult, inspect_mapset_folder};
+                match path.parent().map(inspect_mapset_folder) {
+                    Some(Ok(MapsetInspectResult::Open { path })) => {
+                        app.request_open(path);
                         start.home = false;
                     }
-                    Err(error) => app.set_error(Some(format!("Could not create Hitsound diff: {error}"))),
+                    Some(Ok(MapsetInspectResult::Choose { folder, artist, title, creator, difficulties })) => {
+                        use dawsu_application::songs_index::{SongDiffEntry, SongMapsetEntry};
+                        let diffs = difficulties.into_iter().map(|d| SongDiffEntry { version: d.version, path: d.path.to_string_lossy().into_owned(), mode: d.mode, stars: 0.0, matched: true }).collect();
+                        start.reference = None;
+                        start.intake = Some(SongMapsetEntry { set_id: 0, artist, title, creator, tags: String::new(), folder: folder.to_string_lossy().into_owned(), diffs, ranked: false });
+                    }
+                    Some(Err(error)) => app.set_error(Some(error)),
+                    None => {}
                 }
             }
         }
@@ -488,7 +500,43 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
         }
         _ => {}
     }
+    if let Some(set) = start.intake.clone() {
+        let mut pick = None;
+        let mut close = false;
+        egui::Modal::new(egui::Id::unique("start-intake")).show(ui.ctx(), |ui| {
+            ui.set_max_width(560.0);
+            ui.horizontal(|ui| {
+                ui.heading(mapset_heading(&set.artist, &set.title, &set.folder));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| close = ui.button("Close").clicked());
+            });
+            pick = mapset_panel(ui, &set, &mut start.reference, busy);
+        });
+        if close {
+            start.intake = None;
+        }
+        if let Some(pick) = pick {
+            start.intake = None;
+            open_pick(app, start, pick);
+        }
+    }
     ask
+}
+
+/// Opens or creates what a mapset panel picked.
+fn open_pick(app: &mut Application, start: &mut Start, pick: Pick) {
+    match pick {
+        Pick::Open(path) => {
+            app.request_open(path);
+            start.home = false;
+        }
+        Pick::Create(reference, starter) => match app.create_hitsound_diff(&reference, false, Some(starter)) {
+            Ok(created) => {
+                app.request_open(created);
+                start.home = false;
+            }
+            Err(error) => app.set_error(Some(format!("Could not create Hitsound diff: {error}"))),
+        },
+    }
 }
 
 /// A recovery copy's time, as the system's local clock reads it (Tauri `toLocaleString`).
@@ -694,19 +742,8 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
             });
         }
     }
-    match ask {
-        Some(Pick::Open(path)) => {
-            app.request_open(path);
-            start.home = false;
-        }
-        Some(Pick::Create(reference, starter)) => match app.create_hitsound_diff(&reference, false, Some(starter)) {
-            Ok(created) => {
-                app.request_open(created);
-                start.home = false;
-            }
-            Err(error) => app.set_error(Some(format!("Could not create Hitsound diff: {error}"))),
-        },
-        None => {}
+    if let Some(pick) = ask {
+        open_pick(app, start, pick);
     }
 }
 
