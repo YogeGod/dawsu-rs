@@ -799,6 +799,25 @@ pub fn general_midi_kit() -> Vec<Articulation> {
     ]
 }
 
+/// Bundled VST3 instrument kit presets selectable directly in the Drum Map Editor.
+pub const INSTRUMENT_KIT_PRESETS: &[&str] = &[
+    "GGD P5",
+    "GGD Matt Garstka",
+    "GGD Invasion",
+    "General MIDI",
+];
+
+/// Looks up one of [`INSTRUMENT_KIT_PRESETS`] by name.
+pub fn instrument_kit_by_name(name: &str) -> Option<Vec<Articulation>> {
+    match name {
+        "GGD P5" => Some(ggd_p5()),
+        "GGD Matt Garstka" => Some(ggd_matt_garstka()),
+        "GGD Invasion" => Some(ggd_invasion()),
+        "General MIDI" => Some(general_midi_kit()),
+        _ => None,
+    }
+}
+
 /// Selects the closest bundled drum kit articulation table for a VST3 plugin name.
 pub fn match_instrument_kit(plugin_name: &str) -> (&'static str, Vec<Articulation>) {
     let lower = plugin_name.to_ascii_lowercase();

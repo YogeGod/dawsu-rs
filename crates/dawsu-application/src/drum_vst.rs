@@ -35,6 +35,11 @@ pub trait DrumBlockProcessor: Send {
         left: &mut [f32],
         right: &mut [f32],
     ) -> bool;
+
+    /// Plug-in processing latency in samples (for MIDI lookahead delay compensation).
+    fn latency_samples(&self) -> u32 {
+        0
+    }
 }
 
 impl DrumBlockProcessor for ShmChannel {
@@ -46,6 +51,10 @@ impl DrumBlockProcessor for ShmChannel {
         right: &mut [f32],
     ) -> bool {
         ShmChannel::process_block(self, sample_rate, events, left, right)
+    }
+
+    fn latency_samples(&self) -> u32 {
+        ShmChannel::latency_samples(self)
     }
 }
 
@@ -346,13 +355,17 @@ impl LiveAudioSource for DrumVstLiveSource {
             self.trigger_note(0, note, velocity, release_frames, sample_rate);
         }
 
-        // Timeline playback triggers inside `[window_start, window_end)`.
+        // Timeline playback triggers inside `[window_start, window_end)`, shifted early by the
+        // plug-in's reported latency (`IAudioProcessor::getLatencySamples`) so rendered VST3 hits
+        // align sample-accurately with song and sample-lane playback.
         if is_playing {
             let eff_speed = if speed.is_finite() && speed > 0.0 { speed } else { 1.0 };
             let block_ms = frames as f64 * eff_speed * 1000.0 / rate;
+            let latency_ms = f64::from(self.processor.latency_samples()) * eff_speed * 1000.0 / rate;
+            let lookahead_pos = position_ms + latency_ms;
             let window_start = match self.last_block_end_ms {
-                Some(prev) if (position_ms - prev).abs() <= block_ms => prev,
-                _ => position_ms,
+                Some(prev) if (lookahead_pos - prev).abs() <= block_ms => prev,
+                _ => lookahead_pos,
             };
             let window_end = window_start + block_ms;
             self.last_block_end_ms = Some(window_end);
@@ -700,5 +713,55 @@ mod tests {
         let mute_block = &recorded[2];
         assert_eq!(mute_block[0].status, NOTE_OFF_CH10);
         assert_eq!(mute_block[0].data1, 36);
+    }
+
+    #[test]
+    fn timeline_playback_compensates_plugin_latency_samples_via_midi_lookahead() {
+        struct LatentProcessor {
+            latency: u32,
+            events: Arc<Mutex<Vec<Vec<ShmEvent>>>>,
+        }
+        impl DrumBlockProcessor for LatentProcessor {
+            fn process_block(
+                &mut self,
+                _sample_rate: f64,
+                events: &[ShmEvent],
+                left: &mut [f32],
+                right: &mut [f32],
+            ) -> bool {
+                self.events.lock().unwrap().push(events.to_vec());
+                left.fill(0.0);
+                right.fill(0.0);
+                true
+            }
+            fn latency_samples(&self) -> u32 {
+                self.latency
+            }
+        }
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let proc = LatentProcessor {
+            latency: 480, // 10.0 ms at 48 kHz
+            events: events.clone(),
+        };
+        let (handle, mut source) = DrumVstLiveHandle::new(
+            "vst3-pdc".into(),
+            "Latent Kit".into(),
+            "kit.vst3".into(),
+            None,
+            true,
+            Box::new(proc),
+        );
+        handle.set_schedule(vec![DrumMidiCue { at_ms: 100.0, note: 24, velocity: 110 }]);
+        let mut l = [0.0f32; 480];
+        let mut r = [0.0f32; 480];
+
+        // At position 90.0 ms with 10.0 ms latency, lookahead window is [100.0, 110.0) -> fires at offset 0.
+        source.process_timeline_block(&mut l, &mut r, 48_000, true, 90.0, 1.0);
+        let recorded = events.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].len(), 1);
+        assert_eq!(recorded[0][0].status, NOTE_ON_CH10);
+        assert_eq!(recorded[0][0].data1, 24);
+        assert_eq!(recorded[0][0].offset, 0);
     }
 }

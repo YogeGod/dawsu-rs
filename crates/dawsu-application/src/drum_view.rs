@@ -4,9 +4,10 @@ use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::{
     Lane,
     drums::{
-        BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumMap, DrumViewRow, MAX_DAWSUDRUM_BYTES,
-        drum_map_from_kit, drum_rows, ggd_kit, kit_from_note_names, lane_for_key, lane_key,
-        match_instrument_kit, read_dawsudrum, read_drm, write_dawsudrum,
+        BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumMap, DrumViewRow, INSTRUMENT_KIT_PRESETS,
+        MAX_DAWSUDRUM_BYTES, drum_map_from_kit, drum_rows, ggd_kit, instrument_kit_by_name,
+        kit_from_note_names, lane_for_key, lane_key, match_instrument_kit, read_dawsudrum,
+        read_drm, write_dawsudrum,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -842,7 +843,29 @@ impl DrumView {
         action: DrumMapAction,
     ) -> Result<(), String> {
         match action {
-            DrumMapAction::LoadBuiltin { name } => self.load_builtin(app, expected_map, &name)?,
+            DrumMapAction::LoadBuiltin { name } => {
+                if let Some(art) = instrument_kit_by_name(&name) {
+                    current_mapset(app, expected_map)?;
+                    let mut seq = 0u64;
+                    let mut next_id = || {
+                        seq += 1;
+                        format!("d0000005-0000-4000-8000-{seq:012x}")
+                    };
+                    let mut preset = drum_map_from_kit(&name, &art, false, &mut next_id);
+                    app.ensure_vst_kit_lanes(&mut preset, true);
+                    self.per_diff.insert(
+                        expected_map.to_path_buf(),
+                        Kit {
+                            preset,
+                            enabled: true,
+                            auto_detected: false,
+                        },
+                    );
+                    self.bump_revision();
+                } else {
+                    self.load_builtin(app, expected_map, &name)?;
+                }
+            }
             DrumMapAction::AssignRow { row_index, lane_key } => {
                 self.assign_row(app, expected_map, row_index, lane_key.as_deref())?
             }
@@ -882,7 +905,11 @@ impl DrumView {
             .map(|lane| (&lane.identity, lane))
             .collect();
         let hit_counts = hit_counts_for(document);
-        let presets: Vec<&'static str> = BUILTIN_DRUM_MAPS.iter().map(|(name, _)| *name).collect();
+        let presets: Vec<&'static str> = BUILTIN_DRUM_MAPS
+            .iter()
+            .map(|(name, _)| *name)
+            .chain(INSTRUMENT_KIT_PRESETS.iter().copied())
+            .collect();
         let visible_lanes = visible_lanes(app);
         let assignable_lanes: Vec<AssignableLane> = visible_lanes
             .iter()
