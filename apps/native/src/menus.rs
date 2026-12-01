@@ -93,7 +93,8 @@ pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
     }
 }
 
-pub fn show(ui: &mut egui::Ui, app: &mut Application) -> Option<Ask> {
+/// `used_only` ticks View › Used lanes only, which lives with the Lanes ▾ options.
+pub fn show(ui: &mut egui::Ui, app: &mut Application, used_only: bool) -> Option<Ask> {
     let mut ask = None;
     let keys: std::collections::HashMap<String, String> =
         app.shortcuts().into_iter().filter_map(|(id, _, keys)| keys.into_iter().next().map(|k| (id.to_string(), k))).collect();
@@ -123,6 +124,19 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application) -> Option<Ask> {
                     Row::Item { id, label, command: None } if WINDOWS.contains(&id) => {
                         let enabled = (has_map || WITHOUT_MAP.contains(&id)) && (id != "undoRevert" || app.can_undo_revert());
                         if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                            ask = Some(Ask::Window(id));
+                            ui.close();
+                        }
+                    }
+                    // View › Used lanes only and Collapse sample layers do what Lanes ▾ does.
+                    Row::Item { id: id @ ("usedOnly" | "collapseLayers"), label, .. } => {
+                        let clicked = if id == "usedOnly" {
+                            let mut on = used_only;
+                            ui.add_enabled(has_map, egui::Checkbox::new(&mut on, label)).clicked()
+                        } else {
+                            ui.add_enabled(has_map, egui::Button::new(label)).clicked()
+                        };
+                        if clicked {
                             ask = Some(Ask::Window(id));
                             ui.close();
                         }

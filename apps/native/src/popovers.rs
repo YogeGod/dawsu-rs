@@ -31,6 +31,25 @@ pub fn lane_matches(names: &[&str], filter: &str) -> bool {
     filter.is_empty() || names.iter().any(|n| n.to_lowercase().contains(&filter))
 }
 
+/// Collapse sample layers: every family folded, kept in the lane layout.
+pub fn collapse_layers(app: &mut Application, lanes: &crate::timeline::Lanes) {
+    let mut layout = app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
+    for family in lanes.rows.iter().filter(|r| r.family_head).filter_map(|r| r.family.clone()) {
+        layout.collapsed_families.insert(family);
+    }
+    if let Err(error) = app.set_lane_layout(layout).and_then(|()| app.save_session()) {
+        app.set_error(Some(error));
+    }
+}
+
+/// Used only's snapshot: the keys of the lanes that have hits now.
+pub fn used_keys(scene: &SceneSnapshot) -> Vec<String> {
+    let mut keys: Vec<String> = scene.moments.hits_by_time().flat_map(|(_, _, hits)| hits.map(|h| scene.lanes[h.row].key.clone()).collect::<Vec<_>>()).collect();
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
 /// Which lanes show: all, or only those that had hits when Used only was switched on (a snapshot,
 /// so a lane does not vanish when its last hit moves), and those that match the filter.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -114,22 +133,11 @@ pub fn lane_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
             }
         });
         if ui.button("Collapse sample layers").clicked() {
-            let mut layout = app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
-            for family in lanes.rows.iter().filter(|r| r.family_head).filter_map(|r| r.family.clone()) {
-                layout.collapsed_families.insert(family);
-            }
-            if let Err(error) = app.set_lane_layout(layout).and_then(|()| app.save_session()) {
-                app.set_error(Some(error));
-            }
+            collapse_layers(app, lanes);
         }
         let mut used = options.used.is_some();
         if ui.checkbox(&mut used, "Used only").on_hover_text("Show only the lanes that have hits when switched on").changed() {
-            options.used = used.then(|| {
-                let mut keys: Vec<String> = scene.moments.hits_by_time().flat_map(|(_, _, hits)| hits.map(|h| scene.lanes[h.row].key.clone()).collect::<Vec<_>>()).collect();
-                keys.sort();
-                keys.dedup();
-                keys
-            });
+            options.used = used.then(|| used_keys(scene));
             changed = true;
         }
         let mut grouped = !scene.lane_layout.as_ref().is_some_and(|l| l.plain_list());

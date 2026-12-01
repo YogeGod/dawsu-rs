@@ -81,7 +81,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 
 Gaps no Tauri test file covers, found while porting:
 - The edit dialogs (Tauri `dialogs-edit.js`): Repeat…, Pattern stamp… (the rhythm gallery's Custom…), Edit range…, Scale by volume…. Native reads no edit request, so those commands open nothing; Custom… is greyed for now.
-- View › Used lanes only and Collapse sample layers are still greyed in the menu, though Lanes ▾ does both.
+- View › Used lanes only and Collapse sample layers: done (batch 34), as Lanes ▾ does them.
 
 The native menus mark the same gaps: a row Tauri runs that native cannot yet is greyed out with
 "Not in the native app yet". Wave 5 works through them; MAP.md W5-1 records each batch.

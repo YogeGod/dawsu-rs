@@ -362,7 +362,7 @@ impl eframe::App for Native {
 
         egui::Panel::top("menu").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
-                match menus::show(ui, &mut self.app) {
+                match menus::show(ui, &mut self.app, self.lane_options.used.is_some()) {
                     Some(menus::Ask::OpenMap) => {
                         if let Some(map) = rfd::FileDialog::new().add_filter("osu! difficulty", &["osu"]).pick_file() {
                             self.app.request_open(map);
@@ -407,6 +407,11 @@ impl eframe::App for Native {
                     Some(menus::Ask::Window("importMidi")) => self.midi_import.open(&self.app, &self.drums),
                     Some(menus::Ask::Window("sharedBase")) => self.shared_base.show_window(),
                     Some(menus::Ask::Window("addLane")) => self.add_lane.open(&mut self.app),
+                    Some(menus::Ask::Window("usedOnly")) => {
+                        self.lane_options.used = if self.lane_options.used.is_some() { None } else { self.scene.as_ref().map(popovers::used_keys) };
+                        self.token = None;
+                    }
+                    Some(menus::Ask::Window("collapseLayers")) => popovers::collapse_layers(&mut self.app, &self.lanes),
                     Some(menus::Ask::Window("undoRevert")) => {
                         if let Err(error) = self.app.undo_mapset_revert() {
                             self.app.set_error(Some(format!("Undo revert: {error}")));
