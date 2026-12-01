@@ -719,6 +719,7 @@ impl eframe::App for Native {
                     Some(menus::Ask::Window("mapPreview")) => self.map_preview = !self.map_preview,
                     Some(menus::Ask::Window("preferences")) => self.prefs.show(),
                     Some(menus::Ask::Window("folders")) => self.prefs.show_tab("folders"),
+                    Some(menus::Ask::Window("viewSettings")) => self.prefs.show_tab("view"),
                     Some(menus::Ask::Window("startScreen")) => self.start.home = true,
                     Some(menus::Ask::Window("export")) => self.export.open = true,
                     Some(menus::Ask::Window("quickStart")) => self.quick.open(),
