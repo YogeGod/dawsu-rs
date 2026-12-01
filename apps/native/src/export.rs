@@ -4,7 +4,8 @@
 //! `listen_export_target`), the ones the Tauri export commands make.
 
 use dawsu_application::{AdditionOnlyNormal, Application, ExportOptions, ExportWriteMode, MixFormat, SingleSampleFormat, TickPolicy, desktop_services::ExportCache};
-use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyOptions, SliderEndMuteOptions};
+use dawsu_foundation::{Hitsound, SampleSet};
+use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyOptions, FallbackSound, SliderEndMuteOptions};
 use eframe::egui::{self, RichText};
 use std::path::PathBuf;
 
@@ -19,6 +20,8 @@ pub struct Choices {
     pub slider_audio: bool,
     pub mix_format: MixFormat,
     pub slider_end_mute: SliderEndMuteOptions,
+    /// The hitsound an object no source hit matched takes (`fallbackSound`), off when none.
+    pub fallback_sound: Option<FallbackSound>,
     pub auto_fix_staged_mixes: bool,
     pub write_mode: ExportWriteMode,
     pub hitsound_only_dir: Option<PathBuf>,
@@ -42,6 +45,7 @@ impl Default for Choices {
             slider_audio: false,
             mix_format: MixFormat::Wav16,
             slider_end_mute: SliderEndMuteOptions::default(),
+            fallback_sound: None,
             auto_fix_staged_mixes: false,
             write_mode: ExportWriteMode::Direct,
             hitsound_only_dir: None,
@@ -54,6 +58,26 @@ impl Default for Choices {
             apply_volume_envelope: true,
         }
     }
+}
+
+/// `clampFallbackVolume`: a fallback sound plays at 5 to 100 %.
+pub fn clamp_fallback_volume(volume: i32) -> i32 {
+    volume.clamp(5, 100)
+}
+
+/// `divisorPresets`: the Beat snap choices for slider-end muting, by the divisors they mute on.
+pub const DIVISOR_PRESETS: [(&str, &[u32]); 6] = [
+    ("Any beat", &[]),
+    ("Off-beat (not 1/1)", &[2, 4, 3, 8, 6, 16, 12]),
+    ("1/2 beats", &[2]),
+    ("1/4 beats", &[4]),
+    ("1/3 beats", &[3]),
+    ("1/2 & 1/4", &[2, 4]),
+];
+
+/// `divisorPresetFrom`: the preset a divisor list is, Any beat for any other list.
+pub fn divisor_preset(divisors: &[u32]) -> &'static str {
+    DIVISOR_PRESETS.iter().find(|(_, d)| *d == divisors).map_or(DIVISOR_PRESETS[0].0, |(name, _)| name)
 }
 
 /// `matchWithinValid`: Match within is a number from 0 to 1000 ms.
@@ -69,6 +93,7 @@ pub fn copy_options(choices: &Choices) -> CopyOptions {
         collision_policy: if choices.later_wins { CopyCollisionPolicy::LaterWins } else { CopyCollisionPolicy::Merge },
         copy_volumes: choices.copy_volumes,
         slider_end_mute: if choices.slider_end_mute.enabled { choices.slider_end_mute.clone() } else { SliderEndMuteOptions::default() },
+        fallback_sound: choices.fallback_sound.map(|f| FallbackSound { volume: clamp_fallback_volume(f.volume), ..f }),
         ..CopyOptions::default()
     }
 }
@@ -105,6 +130,11 @@ pub struct Export {
     sent: Option<(u64, Choices)>,
     cache: ExportCache,
     listening: bool,
+    /// The unused-files dry run: running (its answer comes on the channel), or its files.
+    dry_run: Option<std::sync::mpsc::Receiver<Result<Vec<dawsu_application::UnusedSampleCandidate>, String>>>,
+    dry_run_files: Option<Result<Vec<dawsu_application::UnusedSampleCandidate>, String>>,
+    /// The section each file's Compare .osu shows ("" for all).
+    diff_section: std::collections::HashMap<PathBuf, String>,
 }
 
 fn name_of(path: &std::path::Path) -> String {
@@ -131,6 +161,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
             slider_audio: c.slider_audio,
             mix_format: c.mix_format,
             slider_end_mute: c.slider_end_mute,
+            fallback_sound: c.fallback_sound,
             auto_fix_staged_mixes: c.auto_fix_staged_mixes,
             write_mode: c.write_mode,
             single_format: c.single_format,
@@ -150,6 +181,17 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
     let mut ask_preview = false;
     let mut ask_export = None;
     let mut listen = None;
+    let mut start_dry_run = false;
+    if let Some(rx) = &export.dry_run {
+        match rx.try_recv() {
+            Ok(result) => {
+                export.dry_run_files = Some(result);
+                export.dry_run = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => export.dry_run = None,
+            Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
+        }
+    }
     egui::Window::new(title).id(egui::Id::unique("export-window")).open(&mut open).default_width(720.0).default_height(560.0).show(ctx, |ui| {
         let Some(document) = app.document() else {
             ui.label("Open a difficulty to export it.");
@@ -192,9 +234,34 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                     ui.label("at least");
                     ui.add(egui::DragValue::new(&mut c.slider_end_mute.min_beats).range(0.0..=64.0).speed(0.05).suffix(" beats"));
                 });
+                egui::ComboBox::from_label("Beat snap").selected_text(divisor_preset(&c.slider_end_mute.divisors)).show_ui(ui, |ui| {
+                    for (name, divisors) in DIVISOR_PRESETS {
+                        if ui.selectable_label(divisor_preset(&c.slider_end_mute.divisors) == name, name).clicked() {
+                            c.slider_end_mute.divisors = divisors.to_vec();
+                        }
+                    }
+                });
                 ui.checkbox(&mut c.slider_end_mute.mute_spinner_ends, "and spinner ends");
                 ui.checkbox(&mut c.slider_end_mute.only_unhit, "only ends with no hitsound");
+                ui.label(RichText::new("5% volume · keeps hitsounded ends").small().color(p.muted));
             }
+            // Tauri's Fallback sound: a hitnormal for target objects no source hit matched.
+            ui.horizontal(|ui| {
+                let sets = [(None, "Off"), (Some(SampleSet::Normal), "Normal"), (Some(SampleSet::Soft), "Soft"), (Some(SampleSet::Drum), "Drum")];
+                let now = c.fallback_sound.as_ref().map(|f| f.set);
+                let shown = sets.iter().find(|(s, _)| *s == now).map_or("Off", |(_, n)| *n);
+                egui::ComboBox::from_label("Fallback sound").selected_text(shown).show_ui(ui, |ui| {
+                    for (set, name) in sets {
+                        if ui.selectable_label(set == now, name).clicked() {
+                            let volume = c.fallback_sound.as_ref().map_or(80, |f| f.volume);
+                            c.fallback_sound = set.map(|set| FallbackSound { set, sound: Hitsound::Normal, volume });
+                        }
+                    }
+                }).response.on_hover_text("Optional hitsound for target objects that did not match any source hit");
+                if let Some(fallback) = c.fallback_sound.as_mut() {
+                    ui.add(egui::DragValue::new(&mut fallback.volume).range(5..=100).suffix(" %"));
+                }
+            });
 
             let ui = &mut cols[1];
             ui.label(RichText::new("Output").strong());
@@ -287,6 +354,9 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                             ui.label(RichText::new(format!("+{} −{} lines", d.added, d.removed)).color(p.secondary));
                         }
                     });
+                    if let Some(d) = diff.filter(|d| !d.is_empty()) {
+                        compare(ui, &counts.path, d, &mut export.diff_section);
+                    }
                 }
                 for line in preview.plan.sample_warning_lines() {
                     ui.label(RichText::new(line).small().color(p.warning));
@@ -302,8 +372,53 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
         for problem in status.problems {
             ui.label(RichText::new(format!("{} · {}", name_of(&problem.target), problem.message)).small().color(p.warning));
         }
+        // Tauri's Unused files dry-run: the dawsu! sample files Export would archive, checked off the
+        // UI thread.
+        let found = export.dry_run_files.as_ref().and_then(|f| f.as_ref().ok()).map(Vec::len);
+        let head = match found { Some(n) => format!("Unused files dry-run ({n} removable)"), None => "Unused files dry-run".into() };
+        let collapsing = egui::CollapsingHeader::new(head).id_salt("export-dry-run").show(ui, |ui| {
+            let busy = export.dry_run.is_some();
+            if ui.add_enabled(!busy, egui::Button::new(if busy { "Checking…" } else { "Refresh dry-run" })).clicked() {
+                start_dry_run = true;
+            }
+            match &export.dry_run_files {
+                Some(Ok(files)) if files.is_empty() => {
+                    ui.label(RichText::new("No unused dawsu! sample files found.").color(p.secondary));
+                }
+                Some(Ok(files)) => {
+                    for file in files {
+                        ui.horizontal(|ui| {
+                            ui.label(&file.name);
+                            ui.label(RichText::new(format!("{} KB · {}", (file.size_bytes / 1024).max(1), file.reason)).small().color(p.muted));
+                        });
+                    }
+                }
+                Some(Err(error)) => {
+                    ui.label(RichText::new(error).color(p.error));
+                }
+                None => {}
+            }
+        });
+        // Opening it the first time runs it, as Tauri's summary click does.
+        if collapsing.header_response.clicked() && export.dry_run_files.is_none() && export.dry_run.is_none() {
+            start_dry_run = true;
+        }
     });
     export.open = open;
+    if start_dry_run {
+        match app.plan_sweep_snapshot() {
+            Some(snapshot) => {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(dawsu_application::run_plan_sweep(snapshot));
+                    ctx.request_repaint();
+                });
+                export.dry_run = Some(rx);
+            }
+            None => export.dry_run_files = Some(Ok(Vec::new())),
+        }
+    }
     if ask_preview {
         let options = options(&export.choices, &targets);
         match app.request_export_preview(options) {
@@ -334,9 +449,67 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
     let _ = path;
 }
 
+/// Tauri's `OsuDiffDrawer`: Compare .osu with the added and removed line counts, a chip per section
+/// when there are several, and the lines (number, + or −, text) in their sections.
+fn compare(ui: &mut egui::Ui, path: &std::path::Path, diff: &dawsu_application::output::OsuDiffSummary, sections: &mut std::collections::HashMap<PathBuf, String>) {
+    let p = crate::theme::palette();
+    let (add, remove) = (egui::Color32::from_rgb(0x4c, 0xd9, 0x64), egui::Color32::from_rgb(0xff, 0x6b, 0x6b));
+    egui::CollapsingHeader::new(format!("Compare .osu (+{} / −{} lines)", diff.added, diff.removed)).id_salt(("export-diff", path)).show(ui, |ui| {
+        let active = sections.entry(path.to_path_buf()).or_default();
+        if !diff.sections.iter().any(|s| s.section == *active) {
+            active.clear();
+        }
+        if diff.sections.len() > 1 {
+            ui.horizontal_wrapped(|ui| {
+                if ui.selectable_label(active.is_empty(), "All").clicked() {
+                    active.clear();
+                }
+                for s in &diff.sections {
+                    if ui.selectable_label(*active == s.section, format!("{} +{}/−{}", s.section, s.added, s.removed)).clicked() {
+                        *active = s.section.clone();
+                    }
+                }
+            });
+        }
+        let mut last: Option<&str> = None;
+        for entry in diff.entries.iter().filter(|e| active.is_empty() || e.section.as_deref().unwrap_or("Header") == active.as_str()) {
+            if entry.section.as_deref() != last {
+                last = entry.section.as_deref();
+                if let Some(section) = last {
+                    ui.label(RichText::new(section).small().strong().color(p.secondary));
+                }
+            }
+            let added = entry.kind == dawsu_application::output::OsuDiffKind::Added;
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("{:>5}", entry.line)).monospace().small().color(p.muted));
+                ui.label(RichText::new(if added { "+" } else { "−" }).monospace().small().color(if added { add } else { remove }));
+                ui.label(RichText::new(&entry.text).monospace().small().color(if added { add } else { remove }));
+            });
+        }
+        // `filterDiffGroups`: the lines the backend left out, for the section shown.
+        let truncated = if active.is_empty() { diff.truncated } else { diff.sections.iter().find(|s| s.section == *active).map_or(0, |s| s.truncated) };
+        if truncated > 0 {
+            ui.label(RichText::new(format!("… {truncated} more changed {}", if truncated == 1 { "line" } else { "lines" })).small().color(p.muted));
+        }
+
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `divisorPresetFrom` and `divisorsFromPreset`: a list reads as its preset, any other as Any beat;
+    /// `clampFallbackVolume` keeps a fallback between 5 and 100 %, and copy options carry it.
+    #[test]
+    fn divisor_presets_and_the_fallback_sound_follow_the_js() {
+        assert_eq!((divisor_preset(&[]), divisor_preset(&[2, 4]), divisor_preset(&[4, 2]), divisor_preset(&[2, 4, 3, 8, 6, 16, 12])), ("Any beat", "1/2 & 1/4", "Any beat", "Off-beat (not 1/1)"));
+        assert_eq!((clamp_fallback_volume(0), clamp_fallback_volume(80), clamp_fallback_volume(120)), (5, 80, 100));
+        let fallback = FallbackSound { set: SampleSet::Soft, sound: Hitsound::Normal, volume: 2 };
+        let copy = copy_options(&Choices { fallback_sound: Some(fallback), ..Choices::default() });
+        assert_eq!(copy.fallback_sound.map(|f| (f.set, f.volume)), Some((SampleSet::Soft, 5)));
+        assert_eq!(copy_options(&Choices::default()).fallback_sound, None);
+    }
 
     /// The window's defaults are `defaultChoices` (lib/export.js), and Preview asks with the old Copy
     /// dialog's options plus the window's (`copyOptions`, `previewRequest`).
