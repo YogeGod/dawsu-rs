@@ -43,6 +43,7 @@ export function isRustAffectingPath(filePath) {
   if (normalized.startsWith("capabilities/") || normalized.includes("/capabilities/")) return true;
   if (normalized === "tauri.conf.json" || normalized.endsWith("/tauri.conf.json")) return true;
   if (normalized.startsWith("apps/tauri/icons/")) return true;
+  if (normalized.startsWith("assets/osu-defaults-cc-by-nc/")) return true;
   return false;
 }
 

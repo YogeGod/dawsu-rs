@@ -3,10 +3,10 @@
     Updates the dawsu! SemVer version across all manifests, installer defaults, and docs.
 
 .DESCRIPTION
-    Accepts a single SemVer 2.0.0 string (for example `0.2.0-alpha.2` or `v0.2.0`), derives the
-    4-part numeric Windows PE installer version automatically (`Major.Minor.Patch.Build`), updates
-    every version-bearing file atomically with LF line endings, optionally refreshes `Cargo.lock`,
-    and prints a summary diff.
+    Accepts a single SemVer 2.0.0 string (for example `0.2.0-alpha.2` or `v0.2.0`), derives a
+    strictly monotonic 4-part numeric Windows PE installer version (`Major.Minor.Patch.Build`),
+    updates every version-bearing file atomically with LF line endings, optionally refreshes
+    `Cargo.lock`, and prints a summary diff.
 
 .EXAMPLE
     pwsh tools/bump-version.ps1 0.2.0-alpha.2
@@ -28,21 +28,41 @@ if ($CleanVersion -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za
     throw "Invalid SemVer version '$Version'. Expected MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD] (e.g. 0.2.0-alpha.2)."
 }
 
-$major = [int]$Matches[1]
-$minor = [int]$Matches[2]
-$patch = [int]$Matches[3]
-$pre = $Matches[4]
+[long]$major = 0
+[long]$minor = 0
+[long]$patch = 0
+if (-not [long]::TryParse($Matches[1], [ref]$major) -or
+    -not [long]::TryParse($Matches[2], [ref]$minor) -or
+    -not [long]::TryParse($Matches[3], [ref]$patch)) {
+    throw "SemVer numeric component overflow in '$Version'."
+}
 
-$build = 0
+$pre = $Matches[4]
+# Keep Windows PE build numbers strictly monotonic within Major.Minor.Patch:
+#   alpha.N -> N (0..9999), beta.N -> 10000+N, rc.N -> 20000+N, stable -> 30000.
+[long]$build = 30000
 if ($pre) {
+    [long]$preNum = 0
     if ($pre -match '^alpha\.(\d+)$') {
-        $build = [int]$Matches[1]
+        if (-not [long]::TryParse($Matches[1], [ref]$preNum) -or $preNum -ge 10000) {
+            throw "Pre-release number out of supported 0..9999 range in '$Version'."
+        }
+        $build = $preNum
     } elseif ($pre -match '^beta\.(\d+)$') {
-        $build = 10000 + [int]$Matches[1]
+        if (-not [long]::TryParse($Matches[1], [ref]$preNum) -or $preNum -ge 10000) {
+            throw "Pre-release number out of supported 0..9999 range in '$Version'."
+        }
+        $build = 10000 + $preNum
     } elseif ($pre -match '^rc\.(\d+)$') {
-        $build = 20000 + [int]$Matches[1]
+        if (-not [long]::TryParse($Matches[1], [ref]$preNum) -or $preNum -ge 10000) {
+            throw "Pre-release number out of supported 0..9999 range in '$Version'."
+        }
+        $build = 20000 + $preNum
     } elseif ($pre -match '(\d+)') {
-        $build = [int]$Matches[1]
+        if (-not [long]::TryParse($Matches[1], [ref]$preNum) -or $preNum -ge 10000) {
+            throw "Pre-release number out of supported 0..9999 range in '$Version'."
+        }
+        $build = [math]::Max(1, $preNum)
     } else {
         $build = 1
     }
@@ -66,163 +86,162 @@ function Write-TextAtomic {
     $normalized = $Content -replace "`r`n", "`n"
     $dir = Split-Path -Parent $Path
     $tmp = Join-Path $dir (".$(Split-Path -Leaf $Path).$PID.tmp")
-    [System.IO.File]::WriteAllText($tmp, $normalized, $Utf8NoBom)
-    Move-Item -LiteralPath $tmp -Destination $Path -Force
+    try {
+        [System.IO.File]::WriteAllText($tmp, $normalized, $Utf8NoBom)
+        Move-Item -LiteralPath $tmp -Destination $Path -Force
+    } catch {
+        if (Test-Path -LiteralPath $tmp) {
+            Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        }
+        throw
+    }
 }
 
-function Update-FileRegex {
+function Update-FilePatterns {
     param(
         [Parameter(Mandatory)][string]$RelativePath,
-        [Parameter(Mandatory)][string]$Pattern,
-        [Parameter(Mandatory)][string]$Replacement,
-        [Parameter(Mandatory)][string]$Label
+        [Parameter(Mandatory)][array]$Rules
     )
     $fullPath = Join-Path $RepoRoot $RelativePath
     if (-not (Test-Path -LiteralPath $fullPath)) {
         throw "Expected file not found: $RelativePath"
     }
     $original = [System.IO.File]::ReadAllText($fullPath)
-    $regex = [regex]::new($Pattern, [System.Text.RegularExpressions.RegexOptions]::Multiline)
-    if (-not $regex.IsMatch($original)) {
-        throw "Could not find $Label pattern in $RelativePath"
-    }
-    $updated = $regex.Replace($original, $Replacement, 1)
-    if ($updated -ne $original) {
-        if ($DryRun) {
-            Write-Host "[dry-run] Would update $RelativePath ($Label)"
+    $current = $original
+    foreach ($rule in $Rules) {
+        $rx = [regex]::new($rule.Pattern, [System.Text.RegularExpressions.RegexOptions]::Multiline)
+        if (-not $rx.IsMatch($current)) {
+            throw "Could not find $($rule.Label) pattern in $RelativePath"
+        }
+        if ($rule.ContainsKey("FirstOnly") -and -not $rule.FirstOnly) {
+            $current = $rx.Replace($current, $rule.Replacement)
         } else {
-            Write-TextAtomic -Path $fullPath -Content $updated
-            Write-Host "Updated $RelativePath ($Label)"
+            $current = $rx.Replace($current, $rule.Replacement, 1)
+        }
+    }
+    if ($current -ne $original) {
+        if ($DryRun) {
+            Write-Host "[dry-run] Would update $RelativePath"
+        } else {
+            Write-TextAtomic -Path $fullPath -Content $current
+            Write-Host "Updated $RelativePath"
         }
         return $true
     }
-    Write-Host "Unchanged $RelativePath ($Label)"
+    Write-Host "Unchanged $RelativePath"
     return $false
 }
 
 Write-Host "==> Target SemVer:  $CleanVersion"
 Write-Host "==> Windows PE ver: $NumericVersion"
 
-$changed = @()
-
 # 1. Root Cargo.toml ([workspace.package] version)
-if (Update-FileRegex `
-    -RelativePath "Cargo.toml" `
-    -Pattern '(?s)(\[workspace\.package\]\r?\n(?:[^\[]*?\r?\n)?version\s*=\s*")[^"]+(")' `
-    -Replacement "`${1}$CleanVersion`${2}" `
-    -Label "workspace.package.version") {
-    $changed += "Cargo.toml"
-}
+[void](Update-FilePatterns -RelativePath "Cargo.toml" -Rules @(
+    @{
+        Label = "workspace.package.version"
+        Pattern = '(?s)(\[workspace\.package\]\r?\n(?:[^\[]*?\r?\n)?version\s*=\s*")[^"]+(")'
+        Replacement = "`${1}$CleanVersion`${2}"
+    }
+))
 
 # 2. apps/tauri/tauri.conf.json
-if (Update-FileRegex `
-    -RelativePath "apps\tauri\tauri.conf.json" `
-    -Pattern '("version"\s*:\s*")[^"]+(")' `
-    -Replacement "`${1}$CleanVersion`${2}" `
-    -Label "tauri.conf.json version") {
-    $changed += "apps/tauri/tauri.conf.json"
-}
+[void](Update-FilePatterns -RelativePath "apps\tauri\tauri.conf.json" -Rules @(
+    @{
+        Label = "tauri.conf.json version"
+        Pattern = '("version"\s*:\s*")[^"]+(")'
+        Replacement = "`${1}$CleanVersion`${2}"
+    }
+))
 
 # 3. apps/tauri/ui/package.json
-if (Update-FileRegex `
-    -RelativePath "apps\tauri\ui\package.json" `
-    -Pattern '("version"\s*:\s*")[^"]+(")' `
-    -Replacement "`${1}$CleanVersion`${2}" `
-    -Label "ui package.json version") {
-    $changed += "apps/tauri/ui/package.json"
-}
+[void](Update-FilePatterns -RelativePath "apps\tauri\ui\package.json" -Rules @(
+    @{
+        Label = "ui package.json version"
+        Pattern = '("version"\s*:\s*")[^"]+(")'
+        Replacement = "`${1}$CleanVersion`${2}"
+    }
+))
 
 # 4. apps/tauri/ui/package-lock.json (top-level + root package entry)
-$lockPath = Join-Path $RepoRoot "apps\tauri\ui\package-lock.json"
-if (Test-Path -LiteralPath $lockPath) {
-    $lockOrig = [System.IO.File]::ReadAllText($lockPath)
-    $lockUpdated = [regex]::Replace(
-        $lockOrig,
-        '(?s)(\A\{\r?\n\s*"name":\s*"dawsu-tauri-ui",\r?\n\s*"version":\s*")[^"]+(")',
-        "`${1}$CleanVersion`${2}",
-        1
-    )
-    $lockUpdated = [regex]::Replace(
-        $lockUpdated,
-        '(?s)("packages":\s*\{\r?\n\s*"":\s*\{\r?\n\s*"name":\s*"dawsu-tauri-ui",\r?\n\s*"version":\s*")[^"]+(")',
-        "`${1}$CleanVersion`${2}",
-        1
-    )
-    if ($lockUpdated -ne $lockOrig) {
-        if ($DryRun) {
-            Write-Host "[dry-run] Would update apps/tauri/ui/package-lock.json"
-        } else {
-            Write-TextAtomic -Path $lockPath -Content $lockUpdated
-            Write-Host "Updated apps/tauri/ui/package-lock.json"
-        }
-        $changed += "apps/tauri/ui/package-lock.json"
-    } else {
-        Write-Host "Unchanged apps/tauri/ui/package-lock.json"
+[void](Update-FilePatterns -RelativePath "apps\tauri\ui\package-lock.json" -Rules @(
+    @{
+        Label = "package-lock.json top-level version"
+        Pattern = '(?s)(\A\{\r?\n\s*"name":\s*"dawsu-tauri-ui",\r?\n\s*"version":\s*")[^"]+(")'
+        Replacement = "`${1}$CleanVersion`${2}"
+    },
+    @{
+        Label = "package-lock.json root package version"
+        Pattern = '(?s)("packages":\s*\{\r?\n\s*"":\s*\{\r?\n\s*"name":\s*"dawsu-tauri-ui",\r?\n\s*"version":\s*")[^"]+(")'
+        Replacement = "`${1}$CleanVersion`${2}"
     }
-}
+))
 
-# 5. installer/dawsu.iss (SemVer + Windows numeric PE version + example comment)
-$issPath = Join-Path $RepoRoot "installer\dawsu.iss"
-$issOrig = [System.IO.File]::ReadAllText($issPath)
-$issUpdated = [regex]::Replace($issOrig, '/DMyAppVersion=[^\s]+', "/DMyAppVersion=$CleanVersion")
-$issUpdated = [regex]::Replace($issUpdated, '/DMyAppNumericVersion=[^\s]+', "/DMyAppNumericVersion=$NumericVersion")
-$issUpdated = [regex]::Replace($issUpdated, '(#define\s+MyAppVersion\s+")[^"]+(")', "`${1}$CleanVersion`${2}")
-$issUpdated = [regex]::Replace($issUpdated, '(#define\s+MyAppNumericVersion\s+")[^"]+(")', "`${1}$NumericVersion`${2}")
-if ($issUpdated -ne $issOrig) {
-    if ($DryRun) {
-        Write-Host "[dry-run] Would update installer/dawsu.iss"
-    } else {
-        Write-TextAtomic -Path $issPath -Content $issUpdated
-        Write-Host "Updated installer/dawsu.iss"
+# 5. installer/dawsu.iss (SemVer + Windows numeric PE version + header comment)
+[void](Update-FilePatterns -RelativePath "installer\dawsu.iss" -Rules @(
+    @{
+        Label = "ISCC comment MyAppVersion"
+        Pattern = '/DMyAppVersion=[^\s]+'
+        Replacement = "/DMyAppVersion=$CleanVersion"
+        FirstOnly = $false
+    },
+    @{
+        Label = "ISCC comment MyAppNumericVersion"
+        Pattern = '/DMyAppNumericVersion=[^\s]+'
+        Replacement = "/DMyAppNumericVersion=$NumericVersion"
+        FirstOnly = $false
+    },
+    @{
+        Label = "MyAppVersion define"
+        Pattern = '(#define\s+MyAppVersion\s+")[^"]+(")'
+        Replacement = "`${1}$CleanVersion`${2}"
+    },
+    @{
+        Label = "MyAppNumericVersion define"
+        Pattern = '(#define\s+MyAppNumericVersion\s+")[^"]+(")'
+        Replacement = "`${1}$NumericVersion`${2}"
     }
-    $changed += "installer/dawsu.iss"
-} else {
-    Write-Host "Unchanged installer/dawsu.iss"
-}
+))
 
 # 6. README.md release note banner
-if (Update-FileRegex `
-    -RelativePath "README.md" `
-    -Pattern '(>\s*\*\*v)[^*]+(\*\*\s*\u2014)' `
-    -Replacement "`${1}$CleanVersion`${2}" `
-    -Label "README release banner") {
-    $changed += "README.md"
-}
+[void](Update-FilePatterns -RelativePath "README.md" -Rules @(
+    @{
+        Label = "README release banner"
+        Pattern = '(>\s*\*\*v)[^*]+(\*\*\s*\u2014)'
+        Replacement = "`${1}$CleanVersion`${2}"
+    }
+))
 
 # 7. docs/PRODUCT.md shipped version heading
-if (Update-FileRegex `
-    -RelativePath "docs\PRODUCT.md" `
-    -Pattern '(Shipped in `v)[^`]+(`:)' `
-    -Replacement "`${1}$CleanVersion`${2}" `
-    -Label "docs/PRODUCT.md version") {
-    $changed += "docs/PRODUCT.md"
-}
+[void](Update-FilePatterns -RelativePath "docs\PRODUCT.md" -Rules @(
+    @{
+        Label = "docs/PRODUCT.md version"
+        Pattern = '(Shipped in `v)[^`]+(`:)'
+        Replacement = "`${1}$CleanVersion`${2}"
+    }
+))
 
 # 8. docs/wiki/Reporting-Bugs.md example version
-if (Update-FileRegex `
-    -RelativePath "docs\wiki\Reporting-Bugs.md" `
-    -Pattern '(\(for example `v)[^`]+(`\)\.)' `
-    -Replacement "`${1}$CleanVersion`${2}" `
-    -Label "docs/wiki/Reporting-Bugs.md example") {
-    $changed += "docs/wiki/Reporting-Bugs.md"
-}
+[void](Update-FilePatterns -RelativePath "docs\wiki\Reporting-Bugs.md" -Rules @(
+    @{
+        Label = "docs/wiki/Reporting-Bugs.md example"
+        Pattern = '(\(for example `v)[^`]+(`\)\.)'
+        Replacement = "`${1}$CleanVersion`${2}"
+    }
+))
 
 # 9. .github/ISSUE_TEMPLATE/bug_report.yml example & placeholder
-$bugPath = Join-Path $RepoRoot ".github\ISSUE_TEMPLATE\bug_report.yml"
-$bugOrig = [System.IO.File]::ReadAllText($bugPath)
-$bugUpdated = [regex]::Replace($bugOrig, '(\(for example `)[^`]+(`\)\.)', "`${1}$CleanVersion`${2}")
-$bugUpdated = [regex]::Replace($bugUpdated, '(placeholder:\s*"v)[^"]+(")', "`${1}$CleanVersion`${2}")
-if ($bugUpdated -ne $bugOrig) {
-    if ($DryRun) {
-        Write-Host "[dry-run] Would update .github/ISSUE_TEMPLATE/bug_report.yml"
-    } else {
-        Write-TextAtomic -Path $bugPath -Content $bugUpdated
-        Write-Host "Updated .github/ISSUE_TEMPLATE/bug_report.yml"
+[void](Update-FilePatterns -RelativePath ".github\ISSUE_TEMPLATE\bug_report.yml" -Rules @(
+    @{
+        Label = "bug_report.yml example"
+        Pattern = '(\(for example `)[^`]+(`\)\.)'
+        Replacement = "`${1}$CleanVersion`${2}"
+    },
+    @{
+        Label = "bug_report.yml placeholder"
+        Pattern = '(placeholder:\s*"v)[^"]+(")'
+        Replacement = "`${1}$CleanVersion`${2}"
     }
-    $changed += ".github/ISSUE_TEMPLATE/bug_report.yml"
-} else {
-    Write-Host "Unchanged .github/ISSUE_TEMPLATE/bug_report.yml"
-}
+))
 
 # 10. Refresh Cargo.lock for workspace packages
 if (-not $SkipLockfile -and -not $DryRun) {

@@ -41,23 +41,43 @@ function Assert-FlatStageDir {
 
 function ConvertTo-WindowsNumericVersion {
     param([Parameter(Mandatory)][string]$SemVer)
-    if ($SemVer -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$') {
+    if ($SemVer -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$') {
         throw "Invalid SemVer string '$SemVer' for Windows numeric version conversion."
     }
-    $major = [int]$Matches[1]
-    $minor = [int]$Matches[2]
-    $patch = [int]$Matches[3]
+    [long]$major = 0
+    [long]$minor = 0
+    [long]$patch = 0
+    if (-not [long]::TryParse($Matches[1], [ref]$major) -or
+        -not [long]::TryParse($Matches[2], [ref]$minor) -or
+        -not [long]::TryParse($Matches[3], [ref]$patch)) {
+        throw "SemVer numeric component overflow in '$SemVer'."
+    }
     $pre = $Matches[4]
-    $build = 0
+    # Keep Windows PE build numbers strictly monotonic within Major.Minor.Patch:
+    #   alpha.N -> N (0..9999), beta.N -> 10000+N, rc.N -> 20000+N, stable -> 30000.
+    [long]$build = 30000
     if ($pre) {
+        [long]$preNum = 0
         if ($pre -match '^alpha\.(\d+)$') {
-            $build = [int]$Matches[1]
+            if (-not [long]::TryParse($Matches[1], [ref]$preNum) -or $preNum -ge 10000) {
+                throw "Pre-release number out of supported 0..9999 range in '$SemVer'."
+            }
+            $build = $preNum
         } elseif ($pre -match '^beta\.(\d+)$') {
-            $build = 10000 + [int]$Matches[1]
+            if (-not [long]::TryParse($Matches[1], [ref]$preNum) -or $preNum -ge 10000) {
+                throw "Pre-release number out of supported 0..9999 range in '$SemVer'."
+            }
+            $build = 10000 + $preNum
         } elseif ($pre -match '^rc\.(\d+)$') {
-            $build = 20000 + [int]$Matches[1]
+            if (-not [long]::TryParse($Matches[1], [ref]$preNum) -or $preNum -ge 10000) {
+                throw "Pre-release number out of supported 0..9999 range in '$SemVer'."
+            }
+            $build = 20000 + $preNum
         } elseif ($pre -match '(\d+)') {
-            $build = [int]$Matches[1]
+            if (-not [long]::TryParse($Matches[1], [ref]$preNum) -or $preNum -ge 10000) {
+                throw "Pre-release number out of supported 0..9999 range in '$SemVer'."
+            }
+            $build = [math]::Max(1, $preNum)
         } else {
             $build = 1
         }
@@ -76,12 +96,12 @@ $CargoTomlPath = Join-Path $RepoRoot "apps\tauri\Cargo.toml"
 
 $TauriConfPath = Join-Path $RepoRoot "apps/tauri/tauri.conf.json"
 
-$toml = Get-Content -Raw $CargoTomlPath
+$toml = [System.IO.File]::ReadAllText($CargoTomlPath)
 if ($toml -match '(?m)^version\s*=\s*"([^"]+)"') {
     $CargoVersion = $Matches[1]
 } elseif ($toml -match '(?m)^version\.workspace\s*=\s*true\b') {
-    $rootToml = Get-Content -Raw $RootCargoTomlPath
-    if ($rootToml -match '(?ms)^\[workspace\.package\]\s*.*?^version\s*=\s*"([^"]+)"') {
+    $rootToml = [System.IO.File]::ReadAllText($RootCargoTomlPath)
+    if ($rootToml -match '(?ms)^\[workspace\.package\]\r?\n(?:[^\[]*?\r?\n)?version\s*=\s*"([^"]+)"') {
         $CargoVersion = $Matches[1]
     } else {
         throw "Could not read [workspace.package] version from $RootCargoTomlPath"
@@ -89,7 +109,7 @@ if ($toml -match '(?m)^version\s*=\s*"([^"]+)"') {
 } else {
     throw "Could not read version from $CargoTomlPath"
 }
-$ConfVersion = (Get-Content -Raw $TauriConfPath | ConvertFrom-Json).version
+$ConfVersion = ([System.IO.File]::ReadAllText($TauriConfPath) | ConvertFrom-Json).version
 if (-not $ConfVersion) {
     throw "Could not read version from $TauriConfPath"
 }
