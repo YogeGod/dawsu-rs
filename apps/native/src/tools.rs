@@ -1,0 +1,279 @@
+//! Tools and snap (MAP.md W2-1): the tool pills, Snap with its divisor and mode, and the pointer
+//! events the timeline sends to the editor's tools. The tools themselves are the editor's
+//! (`Application::pointer_in_view`), the same ones the Tauri canvas drives.
+
+use dawsu_application::{Application, PointerPhase, view::SceneSnapshot};
+use dawsu_editor::{
+    tempo::SnapMode,
+    tools::{PointerButton, PointerInput, PointerSurface, ToolKind},
+};
+use dawsu_foundation::SongTime;
+use eframe::egui;
+
+/// A tool's name as its pill shows it.
+pub fn name(kind: ToolKind) -> &'static str {
+    pills().into_iter().find(|(k, _)| *k == kind).map_or("Select", |(_, name)| name)
+}
+
+/// The tool pills: every tool of the editor, in its own order.
+pub fn pills() -> [(ToolKind, &'static str); 7] {
+    ToolKind::ALL.map(|kind| (kind, match kind {
+        ToolKind::Select => "Select",
+        ToolKind::Grab => "Grab",
+        ToolKind::Range => "Range",
+        ToolKind::Draw => "Draw",
+        ToolKind::Erase => "Erase",
+        ToolKind::Mute => "Mute",
+        ToolKind::Ramp => "Ramp",
+    }))
+}
+
+/// The tool pills and Snap. In Keysounds mode only Select, Draw and Erase: the roll treats the
+/// other tools as Select (Tauri `rollTool`).
+/// Returns whether the lane options changed which lanes show.
+#[expect(clippy::too_many_arguments, reason = "the ribbon's groups, each owned elsewhere")]
+pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, keys: bool, group: Option<crate::snap::Group>, lanes: &crate::timeline::Lanes, lane_options: &mut crate::popovers::LaneOptions, centre: &mut bool) -> bool {
+    let mut lanes_changed = false;
+    ui.add_enabled_ui(app.document().is_some(), |ui| {
+        let tool = app.tool();
+        // Each tool's description and key come from its catalogue command, so the key preset applies.
+        let shortcuts = app.shortcuts();
+        let hint = |kind: ToolKind| {
+            let id = kind.command().id;
+            shortcuts.iter().find(|(c, _, _)| *c == id).map(|(_, about, keys)| crate::status::tool_title(about, keys.first().map(String::as_str)))
+        };
+        let hints: Vec<(ToolKind, String)> = pills().iter().map(|(k, _)| (*k, hint(*k).unwrap_or_default())).collect();
+        drop(shortcuts);
+        let hint = |kind: ToolKind| hints.iter().find(|(k, _)| *k == kind).map(|(_, t)| t.clone());
+        // Tauri's tool well: Select, Draw and Erase, then ▾ for the others (the current one shown by
+        // its icon when it is one of them), in a black well of 26 px pills.
+        let icon_of = |kind: ToolKind| match kind {
+            ToolKind::Select => "MousePointer2",
+            ToolKind::Grab => "Hand",
+            ToolKind::Range => "Scan",
+            ToolKind::Draw => "Drumstick",
+            ToolKind::Erase => "Eraser",
+            ToolKind::Mute => "VolumeX",
+            ToolKind::Ramp => "TrendingUp",
+        };
+        let main = [ToolKind::Select, ToolKind::Draw, ToolKind::Erase];
+        crate::chrome::well(ui, 32.0, |ui| {
+            for (kind, label) in pills().into_iter().filter(|(k, _)| main.contains(k)) {
+                if crate::chrome::pill(ui, crate::chrome::Pill::new(Some(icon_of(kind)), label, tool == kind)).on_hover_text(hint(kind).unwrap_or_default()).clicked() {
+                    app.set_tool(kind);
+                }
+            }
+            if !keys {
+                let other = !main.contains(&tool);
+                let tip = if other { format!("{}, More tools (4)", name(tool)) } else { "More tools (4)".to_string() };
+                let more = crate::chrome::pill(ui, crate::chrome::Pill::new(other.then(|| icon_of(tool)), "▾", other)).on_hover_text(tip);
+                egui::Popup::menu(&more).show(|ui| {
+                    for (kind, label) in pills().into_iter().filter(|(k, _)| !main.contains(k)) {
+                        if ui.add(egui::Button::selectable(tool == kind, label)).on_hover_text(hint(kind).unwrap_or_default()).clicked() {
+                            app.set_tool(kind);
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
+        ui.add_space(8.0);
+        // Audition and Object lines as Tauri's toggle well (Keysounds mode has its own Object lines pill).
+        crate::chrome::well(ui, 32.0, |ui| {
+            let items: &[(&str, &str, &str, &str)] = if keys {
+                &[("audition", "Audition", "Audition", "Audition when placing hits")]
+            } else {
+                &[("audition", "Audition", "Audition", "Audition when placing hits"), ("objectLines", "Object lines", "ObjectLines", "Show vertical lines at gameplay objects")]
+            };
+            for &(id, label, icon, tip) in items {
+                let on = crate::menus::toggle(app, id).unwrap_or(false);
+                if crate::chrome::pill(ui, crate::chrome::Pill::new(Some(icon), label, on)).on_hover_text(tip).clicked() {
+                    crate::menus::set_toggle(app, id, !on);
+                }
+            }
+        });
+        ui.add_space(8.0);
+        crate::transport::playhead_group(ui, app, centre);
+        ui.add_space(8.0);
+        let Some(scene) = scene else { return };
+        let mode = match scene.snap_mode {
+            "objects" => SnapMode::Objects,
+            "relative" => SnapMode::GridRelative,
+            _ => SnapMode::Grid,
+        };
+        let (mut on, mut objects) = (scene.snap, mode == SnapMode::Objects);
+        let beats = scene.beats.max(1);
+        // Tauri `followGroup`: the wheel's group while it has the snap, else the snap's own.
+        let group = crate::snap::next_group(group, beats, scene.divisor);
+        let picked = crate::chrome::well(ui, 32.0, |ui| {
+            ui.add_space(8.0);
+            let p = crate::theme::palette();
+            if ui.add(egui::Label::new(egui::RichText::new("Snap").color(if on { p.secondary } else { p.muted })).sense(egui::Sense::click())).on_hover_text("Snap on or off").clicked() {
+                on = !on;
+            }
+            ui.add_space(6.0);
+            let picked = crate::snap::slider(ui, beats, scene.divisor, scene.snap, group);
+            ui.add_space(8.0);
+            let title = if objects { "Snapping to beatmap objects — click to switch to beat grid" } else { "Snapping to beat grid — click to snap to beatmap objects" };
+            let pill = if objects { "Objects" } else { "Grid" };
+            // Tauri's mode pill: fully rounded, the accent outline and a faint accent fill when on.
+            let text = egui::RichText::new(pill).size(11.0).family(crate::theme::semi_family()).color(p.text);
+            let fill = if objects { egui::Color32::from_rgba_unmultiplied(56, 189, 248, 41) } else { egui::Color32::TRANSPARENT };
+            let stroke = egui::Stroke::new(1.0, if objects { p.accent } else { p.border });
+            if ui.add(egui::Button::new(text).fill(fill).stroke(stroke).corner_radius(99).min_size(egui::vec2(59.0, 28.0))).on_hover_text(title).clicked() {
+                objects = !objects;
+            }
+            ui.add_space(8.0);
+            crate::snap::chip(ui, beats, scene.divisor);
+            ui.add_space(4.0);
+            picked
+        });
+        let new_mode = if objects { SnapMode::Objects } else if mode == SnapMode::Objects { SnapMode::Grid } else { mode };
+        // A stop is 1/x, so a pick sets beats to 1 (`snapAction`).
+        let (beats, divisor) = picked.map_or((beats, scene.divisor), |d| (1, d));
+        if (on, divisor, new_mode) != (scene.snap, scene.divisor, mode) || beats != scene.beats.max(1) {
+            app.set_snap_options(on, beats, divisor, new_mode);
+        }
+        // Grid options and Lane options (Tauri's popovers beside the snap).
+        // They stay open while their controls are used, as Tauri's popovers do; a click outside closes them.
+        let stay = || egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let (grid, _) = egui::containers::menu::MenuButton::new("▾").config(stay()).ui(ui, |ui| crate::popovers::grid_options(ui, app, scene, group));
+        // Tauri's Lanes popover has no button: Filter lanes… (Ctrl+F) opens it with the filter
+        // focused (ipc.js `shortcutAction` "filter"); a click outside closes it.
+        let open_id = ui.scope_id().with("lane-options-open");
+        if !keys && app.requested_edit() == Some("filter") {
+            app.cancel_timeline_edit();
+            ui.data_mut(|d| d.insert_temp(open_id, true));
+            crate::popovers::FOCUS_FILTER.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        if !keys && ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
+            let area = egui::Area::new(open_id.with("area")).order(egui::Order::Foreground).fixed_pos(grid.rect.left_bottom() + egui::vec2(0.0, 4.0)).show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| lanes_changed = crate::popovers::lane_options(ui, app, scene, lanes, lane_options));
+            });
+            let outside = ui.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer();
+            if outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                ui.data_mut(|d| d.remove::<bool>(open_id));
+            }
+        }
+    });
+    lanes_changed
+}
+
+/// Sends one press, move or release on the lanes to the editor's tools, as the Tauri canvas does.
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the Tauri Pointer action it mirrors")]
+pub fn pointer(
+    app: &mut Application,
+    phase: PointerPhase,
+    ms: f64,
+    row: i32,
+    (x, y): (f64, f64),
+    right: bool,
+    clicks: u32,
+    modifiers: egui::Modifiers,
+    (visible_rows, volume_lanes): (&[usize], &[usize]),
+    value: Option<f64>,
+) {
+    let input = PointerInput {
+        time: SongTime::from_ms(ms.max(0.0)),
+        row,
+        row_value: value,
+        surface: if value.is_some() { PointerSurface::ValueLane } else { PointerSurface::Grid },
+        button: if right { PointerButton::Right } else { PointerButton::Left },
+        mods: crate::input::mods(modifiers),
+        click_count: clicks,
+        x,
+        y,
+    };
+    app.pointer_in_view(phase, input, Some(volume_lanes).filter(|l| !l.is_empty()), Some(visible_rows));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dawsu_test_support::Scratch;
+
+    fn hits_on(app: &Application, row: usize) -> Vec<f64> {
+        crate::timeline::lanes(app).rows.into_iter().find(|r| r.scene_row == row).map(|r| r.hits_ms).unwrap_or_default()
+    }
+
+    /// The pointer reaches the editor's own tools: Draw places a hit where the lane is pressed, on
+    /// the snap grid, and Erase takes it away again.
+    /// The Ramp tool in the volume lane ramps every hit between the press and the release.
+    #[test]
+    fn a_ramp_in_the_volume_lane_ramps_the_hits_between() {
+        let scratch = Scratch::new("native-ramp");
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        std::fs::write(&map, "osu file format v14
+
+[General]
+Mode:0
+
+[Metadata]
+Version:Hard
+
+[TimingPoints]
+0,500,4,1,0,100,1,0
+
+[HitObjects]
+256,192,1000,1,0,0:0:0:0:
+256,192,1500,1,0,0:0:0:0:
+256,192,2000,1,0,0:0:0:0:
+").unwrap();
+        let mut app = Application::with_data_root(scratch.path("data"));
+        app.request_open(map);
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        app.set_tool(ToolKind::Ramp);
+        let none = egui::Modifiers::NONE;
+        let rows = [crate::timeline::lanes(&app).rows[0].scene_row];
+        pointer(&mut app, PointerPhase::Down, 1000.0, -1, (0.0, 0.0), false, 1, none, (&rows, &[]), Some(100.0));
+        pointer(&mut app, PointerPhase::Move, 2000.0, -1, (0.0, 0.0), false, 1, none, (&rows, &[]), Some(20.0));
+        pointer(&mut app, PointerPhase::Up, 2000.0, -1, (0.0, 0.0), false, 1, none, (&rows, &[]), Some(20.0));
+        assert_eq!(crate::timeline::lanes(&app).rows[0].volumes, [Some(100), Some(60), Some(20)]);
+    }
+
+    #[test]
+    fn the_pills_are_every_tool_with_the_keymaps_keys() {
+        let scratch = Scratch::new("native-pills");
+        let app = Application::with_data_root(scratch.path("data"));
+        let names: Vec<&str> = pills().iter().map(|(_, name)| *name).collect();
+        assert_eq!(names, ["Select", "Grab", "Range", "Draw", "Erase", "Mute", "Ramp"]);
+        let draw = app.shortcuts().into_iter().find(|(id, _, _)| *id == ToolKind::Draw.command().id).unwrap();
+        assert_eq!(draw.2.first().map(String::as_str), Some("3"), "the DAW preset's Draw key");
+    }
+
+    #[test]
+    fn draw_places_a_snapped_hit_and_erase_removes_it() {
+        let scratch = Scratch::new("native-tools");
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        std::fs::write(&map, "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n").unwrap();
+        let mut app = Application::with_data_root(scratch.path("data"));
+        app.request_open(map);
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let row = crate::timeline::lanes(&app).rows[0].scene_row;
+        assert_eq!(hits_on(&app, row), [1000.0, 2000.0]);
+        app.set_snap_options(true, 1, 4, SnapMode::Grid);
+        app.set_tool(ToolKind::Draw);
+        let none = egui::Modifiers::NONE;
+        // 1490 ms snaps to the 1/4 grid line at 1500 ms (125 ms steps at 120 BPM).
+        pointer(&mut app, PointerPhase::Down, 1490.0, row as i32, (0.0, 0.0), false, 1, none, (&[row], &[]), None);
+        pointer(&mut app, PointerPhase::Up, 1490.0, row as i32, (0.0, 0.0), false, 1, none, (&[row], &[]), None);
+        assert_eq!(hits_on(&app, row), [1000.0, 1500.0, 2000.0]);
+        app.set_tool(ToolKind::Erase);
+        pointer(&mut app, PointerPhase::Down, 1500.0, row as i32, (0.0, 0.0), false, 1, none, (&[row], &[]), None);
+        pointer(&mut app, PointerPhase::Up, 1500.0, row as i32, (0.0, 0.0), false, 1, none, (&[row], &[]), None);
+        assert_eq!(hits_on(&app, row), [1000.0, 2000.0]);
+
+        // The volume lane: a click sets the moment's volume (MomentVolume), and Undo restores it.
+        assert!(app.set_moment_volume_at_scoped(2000.0, 40, None));
+        let volume_at_2000 = |app: &Application| crate::timeline::lanes(app).rows[0].volumes[1];
+        assert_eq!(volume_at_2000(&app), Some(40));
+        app.command("undo");
+        assert_eq!(volume_at_2000(&app), Some(100));
+    }
+}

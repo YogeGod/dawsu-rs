@@ -1,0 +1,228 @@
+//! Snap stops, snap groups and snap colours (MAP.md W5-1, Tauri `lib/snap.js`): the snap slider's
+//! stops, osu!lazer's Common and Triplets groups the wheel steps through, and each divisor's
+//! colour.
+
+use eframe::egui;
+
+/// The v3 snap slider's stops, as 1/x of a beat.
+pub const STOPS: [u32; 8] = [1, 2, 3, 4, 6, 8, 12, 16];
+
+/// `nearestStop`: stops compare by snap length on a log scale, so 1/5 sits nearer 1/6 than 1/4.
+pub fn nearest_stop(beats: u32, divisor: u32) -> usize {
+    let distance = |stop: u32| ((f64::from(beats) * f64::from(stop) / f64::from(divisor)).ln()).abs();
+    let mut best = 0;
+    for (index, stop) in STOPS.iter().enumerate() {
+        if distance(*stop) < distance(STOPS[best]) {
+            best = index;
+        }
+    }
+    best
+}
+
+pub fn on_stop(beats: u32, divisor: u32) -> bool {
+    STOPS.iter().any(|stop| divisor == beats * stop)
+}
+
+/// `stopAt`: the stop at a fraction of the slider.
+pub fn stop_at(fraction: f64) -> usize {
+    let index = (fraction * (STOPS.len() - 1) as f64 + 0.5).floor();
+    index.clamp(0.0, (STOPS.len() - 1) as f64) as usize
+}
+
+/// The slider's keys (`stepStop`): finer, coarser, the first stop, the last.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Step {
+    Finer,
+    Coarser,
+    First,
+    Last,
+}
+
+/// `stepStop`: the next stop strictly finer or coarser than the current snap.
+pub fn step_stop(beats: u32, divisor: u32, step: Step) -> usize {
+    let length = f64::from(beats) / f64::from(divisor);
+    match step {
+        Step::First => 0,
+        Step::Last => STOPS.len() - 1,
+        Step::Finer => STOPS.iter().position(|stop| 1.0 / f64::from(*stop) < length).unwrap_or(STOPS.len() - 1),
+        Step::Coarser => STOPS.iter().rposition(|stop| 1.0 / f64::from(*stop) > length).unwrap_or(0),
+    }
+}
+
+/// A snap group: osu!lazer's Common or Triplets, or a divisor's own whole divisors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    Common,
+    Triplets,
+    /// The whole divisors of this 1/x (1/5 gives 1 and 5).
+    Custom(u32),
+}
+
+impl Group {
+    pub fn presets(self) -> Vec<u32> {
+        match self {
+            Group::Common => vec![1, 2, 4, 8, 16],
+            Group::Triplets => vec![1, 3, 6, 12],
+            Group::Custom(divisor) => (1..=divisor).filter(|c| divisor % c == 0).collect(),
+        }
+    }
+}
+
+/// `nextGroup` (lazer's SetArbitraryDivisor): keep the group that has the snap, else Common, else
+/// Triplets, else the snap's own group. A snap that is no 1/x keeps the group (or starts in Common).
+pub fn next_group(group: Option<Group>, beats: u32, divisor: u32) -> Group {
+    if beats == 0 || !divisor.is_multiple_of(beats) {
+        return group.unwrap_or(Group::Common);
+    }
+    let whole = divisor / beats;
+    match group {
+        Some(g) if g.presets().contains(&whole) => g,
+        _ if Group::Common.presets().contains(&whole) => Group::Common,
+        _ if Group::Triplets.presets().contains(&whole) => Group::Triplets,
+        _ => Group::Custom(whole),
+    }
+}
+
+/// `stepInGroup` (lazer's SelectNext / SelectPrevious): the next finer or coarser 1/x in the group,
+/// or `None` at either end.
+pub fn step_in_group(group: Group, beats: u32, divisor: u32, finer: bool) -> Option<u32> {
+    let length = f64::from(beats) / f64::from(divisor);
+    let presets = group.presets();
+    if finer {
+        presets.into_iter().find(|p| 1.0 / f64::from(*p) < length)
+    } else {
+        presets.into_iter().rev().find(|p| 1.0 / f64::from(*p) > length)
+    }
+}
+
+/// `divisorColour` (lazer's BindableBeatDivisor colours).
+pub fn divisor_colour(divisor: u32) -> &'static str {
+    match divisor {
+        1 => "#ffffff",
+        2 => "#ed1121",
+        3 => "#8866ee",
+        4 => "#66ccff",
+        5 | 7 | 9 => "#b3d944",
+        6 => "#eeaa00",
+        8 => "#ffcc22",
+        12 => "#cc6600",
+        16 => "#6644cc",
+        _ => "#ff0000",
+    }
+}
+
+/// `snapColour`: a snap takes the colour of its divisor in lowest terms (2/4 is red like 1/2).
+pub fn snap_colour(beats: u32, divisor: u32) -> &'static str {
+    let (mut a, mut b) = (beats, divisor);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    divisor_colour(divisor.checked_div(a).unwrap_or(divisor))
+}
+
+fn colour(hex: &str) -> egui::Color32 {
+    egui::Color32::from_hex(hex).unwrap_or(egui::Color32::WHITE)
+}
+
+/// The v3 snap slider (Tauri `SnapSlider.svelte`): a track of the eight stops, each in its lazer
+/// colour (grey outside the wheel's group), a thumb at the nearest stop (hollow when the snap has no
+/// stop of its own, as 1/5 or 4/1), then the snap as a chip. Click or drag picks a stop; with
+/// keyboard focus (Tab) the arrows step finer or coarser and Home and End jump to the ends. Returns
+/// the 1/x picked when it differs from the snap.
+/// The snap's value chip after the mode pill (Tauri `.chip`): `#3a3a41`, 4 px corners, 22 px tall.
+pub fn chip(ui: &mut egui::Ui, beats: u32, divisor: u32) {
+    let p = crate::theme::palette();
+    let g = ui.painter().layout_no_wrap(format!("{beats}/{divisor}"), crate::theme::semibold(13.0), p.text);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, 22.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 4.0, p.selected);
+    ui.painter().galley(egui::pos2(rect.left() + 8.0, rect.center().y - g.size().y / 2.0), g, p.text);
+}
+
+pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Group) -> Option<u32> {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(174.0, 20.0), egui::Sense::click_and_drag());
+    let response = response.on_hover_text(format!("Snap {beats}/{divisor}{}", if on { "" } else { ", snap off" }));
+    let pad = 7.0;
+    let track_w = (rect.width() - pad * 2.0).max(1.0);
+    let mut picked = None;
+    if let Some(pos) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged()) {
+        picked = Some(stop_at(f64::from(((pos.x - (rect.left() + pad)) / track_w).clamp(0.0, 1.0))));
+        // Like the Tauri slider after a mouse pick: the arrows seek again.
+        response.surrender_focus();
+    } else if response.has_focus() {
+        let keys = [(egui::Key::ArrowRight, Step::Finer), (egui::Key::ArrowUp, Step::Finer), (egui::Key::ArrowLeft, Step::Coarser), (egui::Key::ArrowDown, Step::Coarser), (egui::Key::Home, Step::First), (egui::Key::End, Step::Last)];
+        picked = ui.input_mut(|i| keys.iter().find(|(key, _)| i.consume_key(egui::Modifiers::NONE, *key)).map(|&(_, step)| step_stop(beats, divisor, step)));
+    }
+    let index = nearest_stop(beats, divisor);
+    let painter = ui.painter_at(rect.expand(4.0));
+    let fade = |c: egui::Color32| if on && ui.is_enabled() { c } else { c.gamma_multiply(0.5) };
+    let x = |k: usize| rect.left() + pad + track_w * k as f32 / (STOPS.len() - 1) as f32;
+    let y = rect.center().y;
+    let accent = ui.visuals().selection.bg_fill;
+    painter.line_segment([egui::pos2(x(0), y), egui::pos2(x(STOPS.len() - 1), y)], egui::Stroke::new(2.0, fade(ui.visuals().widgets.noninteractive.bg_stroke.color)));
+    painter.line_segment([egui::pos2(x(0), y), egui::pos2(x(index), y)], egui::Stroke::new(2.0, fade(accent)));
+    let presets = group.presets();
+    for (k, stop) in STOPS.iter().enumerate() {
+        let tick = if presets.contains(stop) { colour(divisor_colour(*stop)) } else { egui::Color32::from_gray(0x55) };
+        painter.rect_filled(egui::Rect::from_center_size(egui::pos2(x(k), y), egui::vec2(2.0, 10.0)), 1.0, fade(tick));
+    }
+    let snap = fade(colour(snap_colour(beats, divisor)));
+    if on_stop(beats, divisor) {
+        painter.circle_filled(egui::pos2(x(index), y), 7.0, snap);
+    } else {
+        painter.circle(egui::pos2(x(index), y), 6.0, ui.visuals().extreme_bg_color, egui::Stroke::new(2.0, snap));
+    }
+    if response.has_focus() {
+        painter.rect_stroke(rect.expand(2.0), 4.0, ui.visuals().selection.stroke, egui::StrokeKind::Outside);
+    }
+    // A move sends a change only when the stop differs from the snap (`changesSnap`).
+    picked.map(|k| STOPS[k]).filter(|&stop| divisor != beats * stop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn name(group: Group) -> &'static str {
+        match group {
+            Group::Common => "common",
+            Group::Triplets => "triplets",
+            Group::Custom(_) => "custom",
+        }
+    }
+
+    #[test]
+    fn the_snap_helpers_equal_the_recorded_js() {
+        let c: Value = serde_json::from_str(include_str!("cases/snap.json")).unwrap();
+        let u = |v: &Value| v.as_u64().unwrap() as u32;
+        for x in c["stops"].as_array().unwrap() {
+            let (b, d) = (u(&x[0]), u(&x[1]));
+            assert_eq!(nearest_stop(b, d) as u64, x[2].as_u64().unwrap(), "{x}");
+            assert_eq!(on_stop(b, d), x[3].as_bool().unwrap(), "{x}");
+            let steps = [Some(Step::Finer), Some(Step::Finer), Some(Step::Coarser), Some(Step::Coarser), Some(Step::First), Some(Step::Last), None];
+            for (step, want) in steps.iter().zip(x[4].as_array().unwrap()) {
+                assert_eq!(step.map(|s| step_stop(b, d, s) as u64), want.as_u64(), "{x} {step:?}");
+            }
+            assert_eq!(snap_colour(b, d), x[5].as_str().unwrap(), "{x}");
+        }
+        for x in c["at"].as_array().unwrap() {
+            assert_eq!(stop_at(x[0].as_f64().unwrap()) as u64, x[1].as_u64().unwrap(), "{x}");
+        }
+        for x in c["groups"].as_array().unwrap() {
+            let group = match x[0].as_str().unwrap() {
+                "common" => Some(Group::Common),
+                "triplets" => Some(Group::Triplets),
+                _ => None,
+            };
+            let next = next_group(group, u(&x[1]), u(&x[2]));
+            assert_eq!(name(next), x[3].as_str().unwrap(), "{x}");
+            let presets: Vec<u32> = x[4].as_array().unwrap().iter().map(u).collect();
+            assert_eq!(next.presets(), presets, "{x}");
+            assert_eq!(step_in_group(next, u(&x[1]), u(&x[2]), true).map(u64::from), x[5].as_u64(), "{x}");
+            assert_eq!(step_in_group(next, u(&x[1]), u(&x[2]), false).map(u64::from), x[6].as_u64(), "{x}");
+        }
+        for x in c["colours"].as_array().unwrap() {
+            assert_eq!(divisor_colour(u(&x[0])), x[1].as_str().unwrap());
+        }
+    }
+}

@@ -39,29 +39,6 @@ jobs:
 
       - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: apps/tauri/ui/package-lock.json
-
-      - name: Install Svelte UI packages
-        working-directory: apps/tauri/ui
-        run: npm ci
-
-      - name: Svelte UI build
-        working-directory: apps/tauri/ui
-        run: npm run build
-
-      - name: Svelte UI unit tests
-        working-directory: apps/tauri/ui
-        run: npm test
-
-      - name: Frontend integration tests
-        shell: bash
-        run: node --test apps/tauri/tests/*.test.mjs
-
-      # The Rust steps run even when a step above failed, so one run reports everything.
       # Installs the version in rust-toolchain.toml.
       - name: Rust toolchain
         if: ${{ !cancelled() }}

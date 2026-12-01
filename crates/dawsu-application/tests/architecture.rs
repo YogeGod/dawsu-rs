@@ -53,7 +53,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
         ),
         // Layer 7 · UI
         (
-            "apps/tauri",
+            "apps/native",
             &[
                 "dawsu-foundation",
                 "dawsu-editor",

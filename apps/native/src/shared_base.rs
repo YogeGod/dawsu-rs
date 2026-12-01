@@ -1,0 +1,511 @@
+//! Map › Shared Base layer… (MAP.md W5-1, Tauri `SharedBaseModal.svelte` and `lib/sharedBase.js`):
+//! capture this difficulty's hitsounds as the mapset's Shared Base, apply it here or to every
+//! difficulty, and per difficulty keep lane rules and a volume envelope on top of it. Every change
+//! goes through the backend's `shared_base_*` calls; this file only words and lays it out.
+
+use dawsu_application::{Application, BaseRule, CurveKind, SharedBaseStatus, TimeRangeMs, VolumeEnvelope, VolumePoint};
+use eframe::egui::{self, RichText};
+
+pub const DEFAULT_LENIENCY_MS: f64 = 5.0;
+pub const MAX_LENIENCY_MS: f64 = 50.0;
+
+fn plural(count: usize, word: &str) -> String {
+    format!("{count} {word}{}", if count == 1 { "" } else { "s" })
+}
+
+/// `clampLeniency`: 0 to 50 ms, 5 ms when it is no number.
+pub fn clamp_leniency(value: &str) -> f64 {
+    match value.trim().parse::<f64>() {
+        Ok(v) if v.is_finite() => v.clamp(0.0, MAX_LENIENCY_MS),
+        _ => DEFAULT_LENIENCY_MS,
+    }
+}
+
+/// `formatStatusLine`.
+pub fn status_line(status: &SharedBaseStatus) -> String {
+    if !status.has_base {
+        return "No Shared Base captured for this mapset yet.".into();
+    }
+    format!("Base from {} · {}", status.source_difficulty.as_deref().unwrap_or("Unknown difficulty"), plural(status.base_moment_count, "moment"))
+}
+
+/// `formatApplySummary`.
+pub fn apply_summary(applied: usize, skipped: usize, unmatched: usize) -> String {
+    let mut parts = vec![format!("Applied to {}", plural(applied, "moment"))];
+    if skipped > 0 {
+        parts.push(format!("{} kept", plural(skipped, "override")));
+    }
+    if unmatched > 0 {
+        parts.push(format!("{unmatched} unmatched"));
+    }
+    format!("{}. Press Ctrl+Z to undo in one step.", parts.join(" · "))
+}
+
+/// `formatApplyAllSummary`.
+pub fn apply_all_summary(updated: usize, moments: usize, skipped: usize, failed: usize) -> String {
+    let mut parts = vec![format!("Updated {} ({})", plural(updated, "diff"), plural(moments, "moment"))];
+    if skipped > 0 {
+        parts.push(format!("{} kept", plural(skipped, "override")));
+    }
+    if failed > 0 {
+        parts.push(format!("{} skipped with issues", plural(failed, "diff")));
+    }
+    format!("{}.", parts.join(" · "))
+}
+
+/// A question asked before a step that writes or forgets something (Tauri's confirms).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ask {
+    Capture,
+    ApplyAll,
+    ResetOverrides,
+    Clear,
+}
+
+const BACKUP_HINT: &str = "dawsu! keeps backups: File › Revert mapset to original…";
+
+fn ask_text(ask: Ask, status: &SharedBaseStatus, others: usize) -> (&'static str, String, &'static str) {
+    match ask {
+        Ask::Capture => ("Replace the Shared Base?", format!("The current Base ({} from {}) is replaced by this difficulty's hitsounds.", plural(status.base_moment_count, "moment"), status.source_difficulty.as_deref().unwrap_or("another difficulty")), "Capture"),
+        Ask::ApplyAll => ("Apply Shared Base to all difficulties?", format!("Writes the Shared Base into {others} other difficulty {} on disk within {DEFAULT_LENIENCY_MS} ms. Ctrl+Z does not undo this. {BACKUP_HINT}", if others == 1 { "file" } else { "files" }), "Apply to all"),
+        Ask::ResetOverrides => ("Reset overrides for this difficulty?", "This difficulty's own changes to the Shared Base are forgotten, so the next Apply writes the Base over them.".into(), "Reset overrides"),
+        Ask::Clear => ("Clear Shared Base for this mapset?", "The captured Base, its overrides, lane rules and volume curve are removed. The .osu files are not changed.".into(), "Clear Shared Base"),
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Tab {
+    #[default]
+    Overview,
+    Rules,
+    Volume,
+}
+
+/// The window's state: open, its tab, the difficulty the Rules and Volume tabs are for, the
+/// leniency and overwrite choice, the rule being written, a question and the last result.
+#[derive(Default)]
+pub struct SharedBase {
+    open: bool,
+    tab: Tab,
+    diff_file: Option<String>,
+    leniency: String,
+    overwrite: bool,
+    rule_op: usize,
+    rule_lane: String,
+    rule_to: String,
+    rule_range: bool,
+    rule_start: String,
+    rule_end: String,
+    rule_time: String,
+    rule_volume: String,
+    point_volume: String,
+    asking: Option<Ask>,
+    notice: String,
+    error: String,
+}
+
+impl SharedBase {
+    pub fn modal(&self) -> bool {
+        self.open
+    }
+
+    pub fn show_window(&mut self) {
+        *self = SharedBase { open: true, leniency: "5".into(), rule_volume: "80".into(), point_volume: "100".into(), ..SharedBase::default() };
+    }
+
+    /// Opens the window on a question the strip's Capture or Apply all asks first.
+    pub fn confirm(&mut self, ask: Ask) {
+        self.show_window();
+        self.asking = Some(ask);
+    }
+
+    fn result<T>(&mut self, result: Result<T, String>, notice: impl FnOnce(&T) -> String) {
+        match result {
+            Ok(value) => {
+                self.notice = notice(&value);
+                self.error.clear();
+            }
+            Err(error) => self.error = error,
+        }
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, app: &mut Application, lane_names: &[String]) {
+        if !self.open {
+            return;
+        }
+        let mut open = true;
+        let mut spec = crate::chrome::ModalSpec::new("shared-base", "Shared Base layer", 620.0);
+        spec.max_height = 580.0;
+        crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+            m.header(|ui| {
+                crate::chrome::segmented_tabs(ui, &mut self.tab, &[(Tab::Overview, "Overview", true), (Tab::Rules, "Rules", true), (Tab::Volume, "Volume", true)]);
+            });
+            m.body(|ui| {
+                let status = app.shared_base_status();
+                let busy = app.is_busy();
+                let leniency = clamp_leniency(&self.leniency);
+                let projections = app.shared_base_diff_projections(leniency);
+                let others = projections.iter().filter(|p| !p.is_active).count();
+                // The difficulty the Rules and Volume tabs are for: the open one unless another is picked.
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+                    let p = crate::theme::palette();
+                    for tab in &projections {
+                        let picked = self.diff_file.as_deref().map_or(tab.is_active, |f| f == tab.file);
+                        let tip = format!("{} matched · {} empty · {} orphaned · {} · {}", tab.matched, tab.empty, tab.orphaned, plural(tab.rule_count, "rule"), if tab.has_volume_envelope { "volume curve" } else { "no volume curve" });
+                        let g = ui.painter().layout_no_wrap(tab.version.clone(), if picked { crate::theme::semibold(12.0) } else { egui::FontId::proportional(12.0) }, if picked { p.text } else { p.secondary });
+                        let (r, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 18.0, 26.0), egui::Sense::click());
+                        let fill = if picked { p.control } else if resp.hovered() { p.hover } else { egui::Color32::TRANSPARENT };
+                        let stroke = if picked { egui::Stroke::new(1.0, p.border) } else { egui::Stroke::NONE };
+                        ui.painter().rect(r, egui::CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
+                        ui.painter().galley(egui::pos2(r.center().x - g.size().x * 0.5, r.center().y - g.size().y * 0.5), g, if picked { p.text } else { p.secondary });
+                        if resp.on_hover_text(tip).clicked() {
+                            self.diff_file = Some(tab.file.clone());
+                        }
+                    }
+                });
+                ui.separator();
+                let diff = self.diff_file.clone();
+                egui::ScrollArea::vertical().id_salt("sb-body").max_height(460.0).auto_shrink([false, true]).show(ui, |ui| {
+                    match self.tab {
+                        Tab::Overview => {
+                            ui.label(status_line(&status));
+                            let mut enabled = status.enabled;
+                            let was_enabled = enabled;
+                            crate::chrome::switch_row(ui, &mut enabled, "Use the Shared Base for this mapset", !busy);
+                            if enabled != was_enabled {
+                                let r = app.shared_base_set_enabled(enabled);
+                                self.result(r, |_| String::new());
+                            }
+                            for tab in &projections {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(&tab.version).strong());
+                                    ui.label(RichText::new(format!("{} matched · {} empty · {} orphaned", tab.matched, tab.empty, tab.orphaned)).small().weak());
+                                    if !tab.is_active && ui.small_button("Open").clicked() {
+                                        app.request_open(std::path::PathBuf::from(&tab.path));
+                                    }
+                                });
+                            }
+                            ui.separator();
+                            if crate::chrome::primary_button(ui, "Capture this difficulty as the Base", !busy).clicked() {
+                                if status.has_base {
+                                    self.asking = Some(Ask::Capture);
+                                } else {
+                                    let r = app.shared_base_capture_current();
+                                    self.result(r, status_line);
+                                }
+                            }
+                            ui.horizontal(|ui| {
+                                ui.label("Leniency (ms)");
+                                ui.add_enabled(status.has_base, egui::TextEdit::singleline(&mut self.leniency).desired_width(48.0));
+                                crate::chrome::switch_row(ui, &mut self.overwrite, "Overwrite this difficulty's overrides", status.has_base);
+                            });
+                            ui.horizontal(|ui| {
+                                if crate::chrome::primary_button(ui, "Apply to this difficulty", !busy && status.has_base).clicked() {
+                                    let r = app.shared_base_apply_to_current(leniency, self.overwrite);
+                                    self.result(r, |r| apply_summary(r.applied_moments, r.skipped_overrides, r.unmatched_base_moments));
+                                }
+                                if crate::chrome::secondary_button(ui, "Apply to all difficulties", !busy && status.has_base).clicked() {
+                                    self.asking = Some(Ask::ApplyAll);
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                if crate::chrome::secondary_button(ui, "Reset overrides", !busy && status.current_diff_overrides > 0).clicked() {
+                                    self.asking = Some(Ask::ResetOverrides);
+                                }
+                                if crate::chrome::danger_button(ui, "Clear Shared Base", false, !busy && (status.has_base || status.enabled)).clicked() {
+                                    self.asking = Some(Ask::Clear);
+                                }
+                            });
+                        }
+                        Tab::Rules => {
+                            let rules = app.shared_base_rules(diff.as_deref());
+                            if rules.is_empty() {
+                                ui.label(RichText::new("No lane rules for this difficulty").weak());
+                            }
+                            let mut remove = None;
+                            for (index, rule) in rules.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(rule_text(rule)).small());
+                                    if ui.add_enabled(!busy, egui::Button::new("Remove").small()).clicked() {
+                                        remove = Some(index);
+                                    }
+                                });
+                            }
+                            if let Some(index) = remove {
+                                let r = app.shared_base_remove_rule(diff.as_deref(), index);
+                                self.result(r, |_| String::new());
+                            }
+                            ui.separator();
+                            let ops = ["Mute lane", "Replace lane", "Add hit", "Remove hit"];
+                            egui::ComboBox::from_label("Rule").selected_text(ops[self.rule_op]).show_ui(ui, |ui| {
+                                for (i, op) in ops.iter().enumerate() {
+                                    ui.selectable_value(&mut self.rule_op, i, *op);
+                                }
+                            });
+                            lane_pick(ui, "Lane", &mut self.rule_lane, lane_names);
+                            if self.rule_op == 1 {
+                                lane_pick(ui, "With", &mut self.rule_to, lane_names);
+                            }
+                            if self.rule_op <= 1 {
+                                ui.horizontal(|ui| {
+                                    ui.checkbox(&mut self.rule_range, "Only from");
+                                    ui.add_enabled(self.rule_range, egui::TextEdit::singleline(&mut self.rule_start).desired_width(60.0));
+                                    ui.label("to");
+                                    ui.add_enabled(self.rule_range, egui::TextEdit::singleline(&mut self.rule_end).desired_width(60.0));
+                                    ui.label("ms");
+                                });
+                            } else {
+                                ui.horizontal(|ui| {
+                                    ui.label("At (ms)");
+                                    ui.add(egui::TextEdit::singleline(&mut self.rule_time).desired_width(70.0));
+                                    if self.rule_op == 2 {
+                                        ui.label("Volume");
+                                        ui.add(egui::TextEdit::singleline(&mut self.rule_volume).desired_width(40.0));
+                                    }
+                                });
+                            }
+                            if crate::chrome::primary_button(ui, "Add rule", !busy && !self.rule_lane.trim().is_empty()).clicked()
+                                && let Some(rule) = self.rule()
+                            {
+                                let r = app.shared_base_add_rule(diff.as_deref(), rule);
+                                self.result(r, |_| "Saved per-difficulty lane rule.".into());
+                            }
+                        }
+                        Tab::Volume => {
+                            let envelope = app.shared_base_volume_envelope(diff.as_deref());
+                            let mut points = envelope.points.clone();
+                            let mut changed = false;
+                            // Visual volume curve canvas (0–100% over song duration; click to add a point).
+                            {
+                                let p = crate::theme::palette();
+                                let duration = app.duration_ms().max(1000.0);
+                                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width().max(260.0), 110.0), egui::Sense::click());
+                                let painter = ui.painter_at(rect);
+                                painter.rect(rect, 4.0, p.canvas, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                                let inner = rect.shrink2(egui::vec2(28.0, 10.0));
+                                let x_of = |ms: f64| inner.left() + ((ms / duration).clamp(0.0, 1.0) as f32) * inner.width();
+                                let y_of = |vol: f32| inner.bottom() - (vol.clamp(0.0, 100.0) / 100.0) * inner.height();
+                                for pct in [100.0f32, 50.0, 0.0] {
+                                    let y = y_of(pct);
+                                    painter.hline(inner.x_range(), y, egui::Stroke::new(1.0, p.grid));
+                                    painter.text(egui::pos2(rect.left() + 4.0, y), egui::Align2::LEFT_CENTER, format!("{pct:.0}"), egui::FontId::proportional(9.0), p.muted);
+                                }
+                                let play_x = x_of(app.position_ms());
+                                painter.vline(play_x, inner.y_range(), egui::Stroke::new(1.0, p.play));
+                                let mut sorted = points.clone();
+                                sorted.sort_by_key(|pt| pt.time_ms);
+                                let line_stroke = egui::Stroke::new(2.0, p.accent);
+                                if sorted.is_empty() {
+                                    painter.hline(inner.x_range(), y_of(100.0), egui::Stroke::new(1.5, p.muted));
+                                } else {
+                                    let first_y = y_of(sorted[0].volume as f32);
+                                    painter.line_segment([egui::pos2(inner.left(), first_y), egui::pos2(x_of(sorted[0].time_ms as f64), first_y)], line_stroke);
+                                    for win in sorted.windows(2) {
+                                        let (a, b) = (&win[0], &win[1]);
+                                        let (ax, ay) = (x_of(a.time_ms as f64), y_of(a.volume as f32));
+                                        let (bx, by) = (x_of(b.time_ms as f64), y_of(b.volume as f32));
+                                        if a.curve == CurveKind::Step {
+                                            painter.line_segment([egui::pos2(ax, ay), egui::pos2(bx, ay)], line_stroke);
+                                            painter.line_segment([egui::pos2(bx, ay), egui::pos2(bx, by)], line_stroke);
+                                        } else {
+                                            painter.line_segment([egui::pos2(ax, ay), egui::pos2(bx, by)], line_stroke);
+                                        }
+                                    }
+                                    let last = sorted.last().unwrap();
+                                    let last_y = y_of(last.volume as f32);
+                                    painter.line_segment([egui::pos2(x_of(last.time_ms as f64), last_y), egui::pos2(inner.right(), last_y)], line_stroke);
+                                    for pt in &sorted {
+                                        let pos = egui::pos2(x_of(pt.time_ms as f64), y_of(pt.volume as f32));
+                                        painter.circle(pos, 4.0, p.accent, egui::Stroke::new(1.5, egui::Color32::WHITE));
+                                    }
+                                }
+                                if resp.clicked() && !busy
+                                    && let Some(pos) = resp.interact_pointer_pos()
+                                    && inner.contains(pos)
+                                {
+                                    let time_ms = (((pos.x - inner.left()) / inner.width().max(1.0)) as f64 * duration).round() as i64;
+                                    let vol = (((inner.bottom() - pos.y) / inner.height().max(1.0)) * 100.0).round().clamp(5.0, 100.0) as u32;
+                                    points.push(VolumePoint { time_ms, volume: vol, curve: CurveKind::Linear });
+                                    changed = true;
+                                }
+                                resp.on_hover_text("Click on the graph to add a volume curve point");
+                            }
+                            if points.is_empty() {
+                                ui.label(RichText::new("No volume curve: 100% everywhere").weak());
+                            }
+                            let mut remove = None;
+                            for (index, point) in points.iter_mut().enumerate() {
+                                ui.horizontal(|ui| {
+                                    ui.monospace(crate::problems::signed_clock(point.time_ms as f64));
+                                    ui.label(format!("{}%", point.volume));
+                                    let step = point.curve == CurveKind::Step;
+                                    if ui.small_button(if step { "Step" } else { "Ramp" }).on_hover_text("Hold this volume until the next point, or ramp to it").clicked() {
+                                        point.curve = if step { CurveKind::Linear } else { CurveKind::Step };
+                                        changed = true;
+                                    }
+                                    if ui.small_button("Delete").clicked() {
+                                        remove = Some(index);
+                                    }
+                                });
+                            }
+                            if let Some(index) = remove {
+                                points.remove(index);
+                                changed = true;
+                            }
+                            ui.horizontal(|ui| {
+                                ui.label("Volume %");
+                                ui.add(egui::TextEdit::singleline(&mut self.point_volume).desired_width(48.0));
+                                if crate::chrome::primary_button(ui, "Add point at the playhead", !busy).clicked() {
+                                    let volume = self.point_volume.trim().parse::<u32>().unwrap_or(100).clamp(5, 100);
+                                    points.push(VolumePoint { time_ms: app.position_ms().round() as i64, volume, curve: CurveKind::Linear });
+                                    changed = true;
+                                }
+                                if crate::chrome::secondary_button(ui, "Clear curve", !busy && !points.is_empty()).clicked() {
+                                    points.clear();
+                                    changed = true;
+                                }
+                            });
+                            if changed {
+                                let r = app.shared_base_set_volume_envelope(diff.as_deref(), VolumeEnvelope::new(points));
+                                self.result(r, |_| String::new());
+                            }
+                        }
+                    }
+                    if !self.notice.is_empty() {
+                        ui.label(RichText::new(&self.notice).small().color(crate::theme::palette().play));
+                    }
+                    if !self.error.is_empty() {
+                        ui.label(RichText::new(&self.error).small().color(crate::theme::palette().error));
+                    }
+                    if let Some(ask) = self.asking {
+                        let (title, body, confirm) = ask_text(ask, &status, others);
+                        let p = crate::theme::palette();
+                        ui.add_space(6.0);
+                        egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(8).inner_margin(12).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(RichText::new(title).family(crate::theme::semi_family()));
+                            ui.label(RichText::new(body).small().color(p.secondary));
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                                    self.asking = None;
+                                }
+                                if crate::chrome::danger_button(ui, confirm, true, true).clicked() {
+                                    self.asking = None;
+                                    match ask {
+                                        Ask::Capture => {
+                                            let r = app.shared_base_capture_current();
+                                            self.result(r, status_line);
+                                        }
+                                        Ask::ApplyAll => {
+                                            let r = app.shared_base_apply_to_all_diffs(leniency, self.overwrite);
+                                            self.result(r, |r| {
+                                                let summary = apply_all_summary(r.updated_diffs, r.total_applied_moments, r.total_skipped_overrides, r.failed_diffs.len());
+                                                if r.failed_diffs.is_empty() { summary } else { format!("{summary} Not updated: {}", r.failed_diffs.join("; ")) }
+                                            });
+                                        }
+                                        Ask::ResetOverrides => {
+                                            let r = app.shared_base_clear_current_overrides();
+                                            self.result(r, |_| String::new());
+                                        }
+                                        Ask::Clear => {
+                                            let r = app.shared_base_clear();
+                                            self.result(r, |_| String::new());
+                                        }
+                                    }
+                                }
+                            });
+                        });
+                    }
+                });
+            });
+            let mut close_now = false;
+            m.footer(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::chrome::secondary_button(ui, "Close", true).clicked() {
+                        close_now = true;
+                    }
+                });
+            });
+            if close_now {
+                m.close();
+            }
+        });
+        if !open {
+            self.open = false;
+            self.asking = None;
+        }
+    }
+
+    /// The rule the form describes (Tauri `addRule`).
+    fn rule(&self) -> Option<BaseRule> {
+        let ms = |s: &str| s.trim().parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(0.0).round() as i64;
+        let range = self.rule_range.then(|| TimeRangeMs { start_ms: ms(&self.rule_start), end_ms: ms(&self.rule_end) });
+        let lane = self.rule_lane.trim().to_string();
+        Some(match self.rule_op {
+            0 => BaseRule::MuteLane { lane, range },
+            1 => {
+                let to = self.rule_to.trim().to_string();
+                if to.is_empty() {
+                    return None;
+                }
+                BaseRule::ReplaceLane { from: lane, to, range }
+            }
+            2 => BaseRule::AddHit { lane, time_ms: ms(&self.rule_time), volume: self.rule_volume.trim().parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(80.0).round().clamp(5.0, 100.0) as u8 },
+            _ => BaseRule::RemoveHit { lane, time_ms: ms(&self.rule_time) },
+        })
+    }
+}
+
+fn lane_pick(ui: &mut egui::Ui, label: &str, value: &mut String, lanes: &[String]) {
+    egui::ComboBox::from_label(label).selected_text(if value.is_empty() { "Choose a lane" } else { value.as_str() }).show_ui(ui, |ui| {
+        for lane in lanes {
+            ui.selectable_value(value, lane.clone(), lane);
+        }
+    });
+}
+
+fn rule_text(rule: &BaseRule) -> String {
+    let range = |r: &Option<TimeRangeMs>| r.as_ref().map_or(String::new(), |r| format!(" from {} to {} ms", r.start_ms, r.end_ms));
+    match rule {
+        BaseRule::MuteLane { lane, range: r } => format!("Mute {lane}{}", range(r)),
+        BaseRule::ReplaceLane { from, to, range: r } => format!("Replace {from} with {to}{}", range(r)),
+        BaseRule::AddHit { lane, time_ms, volume } => format!("Add {lane} at {time_ms} ms, {volume}%"),
+        BaseRule::RemoveHit { lane, time_ms } => format!("Remove {lane} at {time_ms} ms"),
+        BaseRule::SliderBody { slider_time_ms, sample_set, whistle } => format!("Slider body at {slider_time_ms} ms: {sample_set}{}", if *whistle { " + whistle" } else { "" }),
+    }
+}
+
+/// `uniqueLaneOptions`: each lane name once, in the scene's order.
+pub fn unique_lane_names(names: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        if !name.is_empty() && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tauri's shared-base test cases.
+    #[test]
+    fn the_shared_base_words_read_as_tauri_s() {
+        assert_eq!((DEFAULT_LENIENCY_MS, MAX_LENIENCY_MS), (5.0, 50.0));
+        for (input, want) in [("5", 5.0), ("12", 12.0), ("-4", 0.0), ("120", 50.0), ("abc", 5.0), ("", 5.0), ("8", 8.0)] {
+            assert_eq!(clamp_leniency(input), want, "{input}");
+        }
+        assert_eq!(status_line(&SharedBaseStatus::default()), "No Shared Base captured for this mapset yet.");
+        let status = |source: &str, count| SharedBaseStatus { has_base: true, source_difficulty: Some(source.into()), base_moment_count: count, ..SharedBaseStatus::default() };
+        assert_eq!(status_line(&status("Insane", 42)), "Base from Insane · 42 moments");
+        assert_eq!(status_line(&status("Hard", 1)), "Base from Hard · 1 moment");
+        assert_eq!(apply_summary(12, 2, 3), "Applied to 12 moments · 2 overrides kept · 3 unmatched. Press Ctrl+Z to undo in one step.");
+        assert_eq!(apply_summary(1, 0, 0), "Applied to 1 moment. Press Ctrl+Z to undo in one step.");
+        assert_eq!(apply_all_summary(3, 40, 1, 1), "Updated 3 diffs (40 moments) · 1 override kept · 1 diff skipped with issues.");
+        assert_eq!(unique_lane_names(["a", "b", "a", "", "c"].map(String::from)), vec!["a", "b", "c"]);
+    }
+}

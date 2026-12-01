@@ -1,0 +1,229 @@
+//! dawsu!'s look in egui (MAP.md W0-3): the dark palette and sizes from
+//! `apps/tauri/ui/src/tokens.css`, its fonts (Inter, Roboto Mono), and the sound-family colours the
+//! timeline draws hits in. A test keeps the palette equal to the CSS while both apps exist.
+
+use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, Visuals};
+use std::sync::Arc;
+
+const fn hex(rgb: u32) -> Color32 {
+    Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+/// The `--dark-*` palette of tokens.css, under the names the `--editor-*` tokens give them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Palette {
+    pub canvas: Color32,
+    pub panel: Color32,
+    pub chrome: Color32,
+    pub control: Color32,
+    pub hover: Color32,
+    pub selected: Color32,
+    pub border: Color32,
+    pub grid: Color32,
+    pub major: Color32,
+    pub text: Color32,
+    pub secondary: Color32,
+    pub muted: Color32,
+    pub disabled: Color32,
+    pub accent: Color32,
+    pub accent_ink: Color32,
+    pub focus: Color32,
+    pub play: Color32,
+    pub error: Color32,
+    pub warning: Color32,
+    /// Normal sounds.
+    pub kick: Color32,
+    /// Whistle.
+    pub hat: Color32,
+    /// Finish.
+    pub percussion: Color32,
+    pub clap: Color32,
+    /// The song and its objects.
+    pub teal: Color32,
+}
+
+pub const DARK: Palette = Palette {
+    canvas: hex(0x0e0e10),
+    panel: hex(0x151517),
+    chrome: hex(0x1c1c1f),
+    control: hex(0x242428),
+    hover: hex(0x303036),
+    selected: hex(0x3a3a41),
+    border: hex(0x2b2b30),
+    grid: hex(0x1a1a1d),
+    major: hex(0x34343a),
+    text: hex(0xf5f5f7),
+    secondary: hex(0xc7c7cc),
+    muted: hex(0x98989f),
+    disabled: hex(0x6e6e75),
+    accent: hex(0x5ac8fa),
+    accent_ink: hex(0x08080a),
+    focus: hex(0x8ee0ff),
+    play: hex(0x34c759),
+    error: hex(0xff453a),
+    warning: hex(0xffd60a),
+    kick: hex(0xf1ad67),
+    hat: hex(0x9c9cfc),
+    percussion: hex(0xa7d67d),
+    clap: hex(0xe28dd1),
+    teal: hex(0x4fd8d0),
+};
+
+/// The palette the app draws with now: `DARK` until a colour scheme replaces it.
+static CURRENT: std::sync::RwLock<Palette> = std::sync::RwLock::new(DARK);
+
+/// The palette every part draws with.
+pub fn palette() -> Palette {
+    *CURRENT.read().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Puts `next` in use and on `ctx`'s widgets (Preferences › Colours).
+pub fn set_palette(ctx: &egui::Context, next: Palette) {
+    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = next;
+    apply_visuals(ctx);
+}
+
+/// A hit diamond's colour from its volume (Yoge, 2026-11-19: hit diamonds keep the volume colours):
+/// blue at 0, purple at 50, red at 100. Ported from `volumePalette` in `ui/src/editor/helpers.js`.
+pub fn volume_colour(volume: i32) -> Color32 {
+    const LEVELS: [[f64; 3]; 3] = [[58.0, 108.0, 240.0], [154.0, 72.0, 216.0], [236.0, 58.0, 58.0]];
+    let v = volume.clamp(0, 100);
+    let i = usize::from(v >= 50);
+    let mix = f64::from(v - 50 * i as i32) / 50.0;
+    // JS `Math.trunc`: every channel stays within 0..=255, so the cast only drops the fraction.
+    let channel = |c: usize| (LEVELS[i][c] + (LEVELS[i + 1][c] - LEVELS[i][c]) * mix).trunc() as u8;
+    Color32::from_rgb(channel(0), channel(1), channel(2))
+}
+
+/// A muted hit (`#858585` in the Tauri timeline).
+pub const MUTED_HIT: Color32 = hex(0x858585);
+
+/// Inter at weight 600, Tauri's semibold (brand, titles, lane names, M and S...).
+pub fn semi_family() -> FontFamily {
+    FontFamily::Name("semibold".into())
+}
+
+pub fn semibold(size: f32) -> FontId {
+    FontId::new(size, semi_family())
+}
+
+/// Inter at weight 500, Tauri's medium.
+pub fn medium(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("medium".into()))
+}
+
+/// Puts dawsu!'s fonts, sizes, spacing and colours on `ctx`.
+pub fn apply(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::default();
+    let fonts_dir = include_bytes!("../assets/fonts/Inter-Variable.ttf");
+    fonts.font_data.insert("Inter".into(), Arc::new(FontData::from_static(fonts_dir)));
+    fonts.font_data.insert(
+        "Roboto Mono".into(),
+        Arc::new(FontData::from_static(include_bytes!("../assets/fonts/RobotoMono-Regular.ttf"))),
+    );
+    fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "Inter".into());
+    // Tauri's `font-weight: 600`: the same variable Inter with its weight axis at 600, as its own
+    // family so painter text can ask for it too. The fallbacks stay those of the regular family.
+    let semi = egui::epaint::text::FontTweak { coords: egui::epaint::text::VariationCoords::new([(b"wght", 600.0)]), ..Default::default() };
+    fonts.font_data.insert("Inter SemiBold".into(), Arc::new(FontData::from_static(fonts_dir).tweak(semi)));
+    let mut semibold_list = fonts.families[&FontFamily::Proportional].clone();
+    semibold_list[0] = "Inter SemiBold".into();
+    fonts.families.insert(semi_family(), semibold_list.clone());
+    // And `font-weight: 500` (the map chip's title, the Playhead label, the lane toolbar).
+    let medium = egui::epaint::text::FontTweak { coords: egui::epaint::text::VariationCoords::new([(b"wght", 500.0)]), ..Default::default() };
+    fonts.font_data.insert("Inter Medium".into(), Arc::new(FontData::from_static(fonts_dir).tweak(medium)));
+    semibold_list[0] = "Inter Medium".into();
+    fonts.families.insert(FontFamily::Name("medium".into()), semibold_list);
+    fonts.families.entry(FontFamily::Monospace).or_default().insert(0, "Roboto Mono".into());
+    ctx.set_fonts(fonts);
+    apply_visuals(ctx);
+}
+
+/// The widgets' colours, sizes and spacing from the palette in use.
+fn apply_visuals(ctx: &egui::Context) {
+    let p = &palette();
+    let mut visuals = Visuals::dark();
+    visuals.override_text_color = Some(p.text);
+    visuals.panel_fill = p.panel;
+    visuals.window_fill = p.chrome;
+    visuals.extreme_bg_color = p.canvas;
+    visuals.faint_bg_color = p.grid;
+    visuals.code_bg_color = p.control;
+    visuals.window_stroke = Stroke::new(1.0, p.border);
+    visuals.hyperlink_color = p.accent;
+    visuals.error_fg_color = p.error;
+    visuals.warn_fg_color = p.warning;
+    visuals.selection.bg_fill = p.selected;
+    visuals.selection.stroke = Stroke::new(1.0, p.accent);
+    let radius = CornerRadius::same(6);
+    for (w, fill) in [
+        (&mut visuals.widgets.noninteractive, p.panel),
+        (&mut visuals.widgets.inactive, p.control),
+        (&mut visuals.widgets.hovered, p.hover),
+        (&mut visuals.widgets.active, p.selected),
+        (&mut visuals.widgets.open, p.selected),
+    ] {
+        w.bg_fill = fill;
+        w.weak_bg_fill = fill;
+        w.corner_radius = radius;
+        w.bg_stroke = Stroke::new(1.0, p.border);
+        w.fg_stroke = Stroke::new(1.0, p.text);
+    }
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.secondary);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, p.focus);
+
+    ctx.all_styles_mut(|style| {
+        style.visuals = visuals.clone();
+        // --text-sm 12, --text-md 13, --text-lg 16, --text-xl 20; --space-4/-6/-8.
+        style.text_styles = [
+            (TextStyle::Small, FontId::proportional(11.0)),
+            (TextStyle::Body, FontId::proportional(13.0)),
+            (TextStyle::Button, FontId::proportional(13.0)),
+            (TextStyle::Heading, FontId::proportional(20.0)),
+            (TextStyle::Monospace, FontId::monospace(12.0)),
+        ]
+        .into();
+        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        style.spacing.button_padding = egui::vec2(8.0, 4.0);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The palette must stay the CSS one while the Tauri app still ships (ADR-003).
+    #[test]
+    fn the_palette_equals_tokens_css() {
+        let css = include_str!("cases/tokens.css");
+        let token = |name: &str| -> Color32 {
+            let at = css.find(&format!("--dark-{name}:")).unwrap_or_else(|| panic!("--dark-{name} missing"));
+            let value = css[at..].split(':').nth(1).unwrap().trim_start();
+            let hex_text = value.trim_start_matches('#').get(..6).unwrap();
+            hex(u32::from_str_radix(hex_text, 16).unwrap())
+        };
+        let p = &DARK;
+        for (name, colour) in [
+            ("canvas", p.canvas), ("panel", p.panel), ("chrome", p.chrome), ("control", p.control),
+            ("hover", p.hover), ("selected", p.selected), ("border", p.border), ("grid", p.grid),
+            ("major", p.major), ("text", p.text), ("secondary", p.secondary), ("muted", p.muted),
+            ("disabled", p.disabled), ("accent", p.accent), ("accentink", p.accent_ink), ("focus", p.focus),
+            ("play", p.play), ("error", p.error), ("warning", p.warning), ("kick", p.kick), ("hat", p.hat),
+            ("percussion", p.percussion), ("clap", p.clap), ("teal", p.teal),
+        ] {
+            assert_eq!(colour, token(name), "--dark-{name}");
+        }
+    }
+
+    /// Recorded from the original: `volumePalette` in ui/src/editor/helpers.js, run with Node for
+    /// every volume 0 to 100 (2026-11-29). Volumes outside 0..=100 clamp, as `limit` does there.
+    #[test]
+    fn volume_colours_match_the_js_palette_at_every_volume() {
+        const JS: [[u8; 3]; 101] = [[58, 108, 240], [59, 107, 239], [61, 106, 239], [63, 105, 238], [65, 105, 238], [67, 104, 237], [69, 103, 237], [71, 102, 236], [73, 102, 236], [75, 101, 235], [77, 100, 235], [79, 100, 234], [81, 99, 234], [82, 98, 233], [84, 97, 233], [86, 97, 232], [88, 96, 232], [90, 95, 231], [92, 95, 231], [94, 94, 230], [96, 93, 230], [98, 92, 229], [100, 92, 229], [102, 91, 228], [104, 90, 228], [106, 90, 228], [107, 89, 227], [109, 88, 227], [111, 87, 226], [113, 87, 226], [115, 86, 225], [117, 85, 225], [119, 84, 224], [121, 84, 224], [123, 83, 223], [125, 82, 223], [127, 82, 222], [129, 81, 222], [130, 80, 221], [132, 79, 221], [134, 79, 220], [136, 78, 220], [138, 77, 219], [140, 77, 219], [142, 76, 218], [144, 75, 218], [146, 74, 217], [148, 74, 217], [150, 73, 216], [152, 72, 216], [154, 72, 216], [155, 71, 212], [157, 71, 209], [158, 71, 206], [160, 70, 203], [162, 70, 200], [163, 70, 197], [165, 70, 193], [167, 69, 190], [168, 69, 187], [170, 69, 184], [172, 68, 181], [173, 68, 178], [175, 68, 174], [176, 68, 171], [178, 67, 168], [180, 67, 165], [181, 67, 162], [183, 66, 159], [185, 66, 155], [186, 66, 152], [188, 66, 149], [190, 65, 146], [191, 65, 143], [193, 65, 140], [195, 65, 137], [196, 64, 133], [198, 64, 130], [199, 64, 127], [201, 63, 124], [203, 63, 121], [204, 63, 118], [206, 63, 114], [208, 62, 111], [209, 62, 108], [211, 62, 105], [213, 61, 102], [214, 61, 99], [216, 61, 95], [217, 61, 92], [219, 60, 89], [221, 60, 86], [222, 60, 83], [224, 59, 80], [226, 59, 76], [227, 59, 73], [229, 59, 70], [231, 58, 67], [232, 58, 64], [234, 58, 61], [236, 58, 58]];
+        for (volume, [r, g, b]) in JS.into_iter().enumerate() {
+            assert_eq!(volume_colour(volume as i32), Color32::from_rgb(r, g, b), "volume {volume}");
+        }
+        assert_eq!(volume_colour(-5), volume_colour(0));
+        assert_eq!(volume_colour(140), volume_colour(100));
+    }
+}

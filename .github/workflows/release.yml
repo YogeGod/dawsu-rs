@@ -38,12 +38,6 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: apps/tauri/ui/package-lock.json
-
       - name: Cache VST 3 SDK
         id: vst3sdk-cache
         uses: actions/cache@v4
@@ -71,18 +65,11 @@ jobs:
         shell: pwsh
         run: choco install innosetup --no-progress -y
 
-      - name: Build UI bundle
-        working-directory: apps/tauri/ui
-        run: |
-          npm ci
-          npm run build
-          npm test
-
-      - name: Run Tauri frontend tests
-        run: node --test apps/tauri/tests/*.test.mjs
+      - name: Run native app tests
+        run: cargo test -p dawsu-native --locked
 
       - name: Build release binary
-        run: cargo build --release -p dawsu-tauri --locked
+        run: cargo build --release -p dawsu-native --locked
 
       - name: Package installer, portable zip & SHA256SUMS.txt
         shell: pwsh

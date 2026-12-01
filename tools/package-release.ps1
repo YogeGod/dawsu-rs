@@ -3,8 +3,8 @@
     Builds and packages dawsu! for Windows x64 GitHub Releases.
 
 .DESCRIPTION
-    1. Optionally builds the Svelte UI bundle and `dawsu-tauri.exe` (via `cargo build --locked`).
-    2. Stages `dawsu-tauri.exe` as `dawsu.exe`, `dawsu_vst3_host.exe` (if built), and docs into a flat folder.
+    1. Optionally builds `dawsu-native.exe` (via `cargo build --locked`).
+    2. Stages `dawsu-native.exe` as `dawsu.exe`, `dawsu_vst3_host.exe` (if built), and docs into a flat folder.
     3. Produces `dawsu-v<version>-windows-x64-portable.zip`.
     4. Invokes Inno Setup (`ISCC.exe`) if installed to produce `dawsu-v<version>-windows-x64-setup.exe`.
     5. Writes `SHA256SUMS.txt` covering every release artifact in the output directory.
@@ -21,7 +21,8 @@ param(
     [string]$OutputDir = "",
     [switch]$SkipBuild,
     [switch]$SkipInstaller,
-    [switch]$RequireVst3Host
+    [switch]$RequireVst3Host,
+    [switch]$Native
 )
 
 Set-StrictMode -Version Latest
@@ -92,9 +93,7 @@ function ConvertTo-WindowsNumericVersion {
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $RootCargoTomlPath = Join-Path $RepoRoot "Cargo.toml"
-$CargoTomlPath = Join-Path $RepoRoot "apps\tauri\Cargo.toml"
-
-$TauriConfPath = Join-Path $RepoRoot "apps/tauri/tauri.conf.json"
+$CargoTomlPath = Join-Path $RepoRoot "apps\native\Cargo.toml"
 
 $toml = [System.IO.File]::ReadAllText($CargoTomlPath)
 if ($toml -match '(?m)^version\s*=\s*"([^"]+)"') {
@@ -109,17 +108,10 @@ if ($toml -match '(?m)^version\s*=\s*"([^"]+)"') {
 } else {
     throw "Could not read version from $CargoTomlPath"
 }
-$ConfVersion = ([System.IO.File]::ReadAllText($TauriConfPath) | ConvertFrom-Json).version
-if (-not $ConfVersion) {
-    throw "Could not read version from $TauriConfPath"
-}
-if ($CargoVersion -ne $ConfVersion) {
-    throw "Version mismatch: Cargo.toml has $CargoVersion but tauri.conf.json has $ConfVersion."
-}
 if (-not $Version) {
     $Version = $CargoVersion
 } elseif ($Version.TrimStart("v", "V") -ne $CargoVersion) {
-    throw "Version mismatch: -Version $Version but Cargo.toml/tauri.conf.json have $CargoVersion."
+    throw "Version mismatch: -Version $Version but Cargo.toml has $CargoVersion."
 }
 $Version = $Version.TrimStart("v", "V")
 
@@ -128,15 +120,11 @@ if (-not $OutputDir) {
 }
 $StageDir = Join-Path $RepoRoot "dist\stage\windows-x64"
 
-Write-Host "==> Packaging dawsu! v$Version ($Profile)"
+Write-Host "==> Packaging dawsu! v$Version ($Profile, native)"
 
 if (-not $SkipBuild) {
-    Write-Host "==> Building UI bundle..."
-    & npm --prefix (Join-Path $RepoRoot "apps\tauri\ui") run build
-    if ($LASTEXITCODE -ne 0) { throw "UI build failed with exit code $LASTEXITCODE" }
-
-    Write-Host "==> Building dawsu-tauri ($Profile)..."
-    $cargoArgs = @("build", "-p", "dawsu-tauri", "--locked")
+    Write-Host "==> Building dawsu-native ($Profile)..."
+    $cargoArgs = @("build", "-p", "dawsu-native", "--locked")
     if ($Profile -eq "release") {
         $cargoArgs += "--release"
     }
@@ -149,9 +137,10 @@ if (-not $SkipBuild) {
     }
 }
 
-$TauriExe = Join-Path $RepoRoot "target\$Profile\dawsu-tauri.exe"
-if (-not (Test-Path $TauriExe)) {
-    throw "Expected binary not found at $TauriExe (run without -SkipBuild first)."
+$TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $RepoRoot "target" }
+$AppExe = Join-Path $TargetDir "$Profile\dawsu-native.exe"
+if (-not (Test-Path $AppExe)) {
+    throw "Expected binary not found at $AppExe (run without -SkipBuild first)."
 }
 
 # Locate optional VST3 sidecar host next to target binary or in native/vst3-host build dirs.
@@ -169,7 +158,7 @@ if (Test-Path $StageDir) {
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 
-Copy-Item $TauriExe (Join-Path $StageDir "dawsu.exe")
+Copy-Item $AppExe (Join-Path $StageDir "dawsu.exe")
 if ($Vst3HostExe) {
     Write-Host "==> Bundling VST3 sidecar: $Vst3HostExe"
     Copy-Item $Vst3HostExe (Join-Path $StageDir "dawsu_vst3_host.exe")

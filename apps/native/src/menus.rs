@@ -1,0 +1,313 @@
+//! The menu bar (MAP.md W2-3): the Tauri app's menus, row for row (`menus_data.rs`, recorded from
+//! `ui/src/lib/commands.js`). A row that names a catalogue command runs it, with its shortcut from
+//! the current keymap; a row whose Tauri version opens a JavaScript flow stays off until that flow
+//! is ported, and says so.
+
+use crate::menus_data::{MENUS, Row};
+use dawsu_application::Application;
+use eframe::egui;
+
+/// What a menu asks of the app beyond running a command.
+pub enum Ask {
+    OpenMap,
+    Palette,
+    PlaybackStart(dawsu_application::presentation::PlaybackStart),
+    /// A row whose Tauri version opens a window the native app has: its id.
+    Window(&'static str),
+}
+
+/// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
+pub const WINDOWS: [&str; 36] = [
+    "drumDetection", "separateDrumsAi", "attachDrumStem", "clearDrumStem", "nodeGraph", "preferences", "folders", "startScreen", "export", "quickStart",
+    "audioOutput", "keysounds", "drumMap", "openFromOsu", "openCrashLogs", "helpWiki", "helpFaq", "helpBugReport", "revertOriginal", "undoRevert", "copyHitsounds", "mapPreview", "importMidi", "sharedBase", "addLane", "timeSignatures",
+    "fit", "deleteActiveLane", "openKeysoundProject", "saveKeysoundProject",
+    "exportMidi", "importManiaHitsounds", "reloadInOsu",
+    "placeSoundSet", "saveSoundSet", "soundSetPlacement",
+];
+
+/// The rows that work with no difficulty open.
+const WITHOUT_MAP: [&str; 8] = ["preferences", "folders", "quickStart", "openFromOsu", "openCrashLogs", "helpWiki", "helpFaq", "helpBugReport"];
+
+/// Tauri's `PLAYBACK_SPEEDS`.
+const SPEEDS: [f64; 6] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5];
+
+/// A menu row that switches a setting on or off (Tauri's `["toggle", ...]` and `["panel", ...]`
+/// rows): its state now, or `None` for any other row.
+pub(crate) fn toggle(app: &Application, id: &str) -> Option<bool> {
+    let p = app.preferences();
+    Some(match id {
+        "protect" => p.protect_hitnormals,
+        "audition" => p.audition,
+        "returnOnStop" => p.return_on_stop,
+        "follow" => p.follow,
+        "muteSong" => p.song_muted,
+        "objectLines" => p.object_lines,
+        "hsMode" => app.document().is_some_and(|d| d.hs_mode),
+        "browser" => p.show_browser,
+        "inspector" => p.show_inspector,
+        "volumePanel" => p.show_controller,
+        "laneNames" => p.lane_names,
+        // Playback › Tap record: A–L tap and record lanes 1–9 while armed.
+        "tapRecord" => app.tap_recording_armed(),
+        _ => return None,
+    })
+}
+
+/// Sets a toggle row's setting as the Tauri action of the same name does.
+pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
+    match id {
+        "protect" => app.set_normal_protection(on),
+        "audition" => app.update_preferences(|p| p.audition = on),
+        "returnOnStop" => {
+            app.update_preferences(|p| p.return_on_stop = on);
+            app.save_preferences();
+        }
+        "follow" => {
+            app.update_preferences(|p| p.follow = on);
+            app.save_preferences();
+        }
+        "muteSong" => {
+            app.update_preferences(|p| p.song_muted = on);
+            app.gains_changed();
+        }
+        "objectLines" => {
+            app.update_preferences(|p| p.object_lines = on);
+            app.save_preferences();
+        }
+        "hsMode" => app.set_hs_mode(on),
+        "tapRecord" => {
+            if on != app.tap_recording_armed()
+                && let Err(error) = app.toggle_tap_recording()
+            {
+                app.set_error(Some(error));
+            }
+        }
+        "browser" => {
+            app.update_preferences(|p| {
+                p.show_browser = on;
+                if on && p.classic_browser {
+                    p.show_inspector = true;
+                }
+            });
+            app.save_preferences();
+        }
+        "inspector" => {
+            app.update_preferences(|p| p.show_inspector = on);
+            app.save_preferences();
+        }
+        "volumePanel" => {
+            app.update_preferences(|p| p.show_controller = on);
+            app.save_preferences();
+        }
+        "laneNames" => {
+            app.update_preferences(|p| p.lane_names = on);
+            app.save_preferences();
+        }
+        _ => {}
+    }
+}
+
+/// View-state checkboxes owned by the native shell rather than `Application::preferences()`.
+#[derive(Clone, Copy, Default)]
+pub struct Checks {
+    pub used_only: bool,
+    pub show_waveform: bool,
+    pub sound_first: bool,
+    pub playback_start: dawsu_application::presentation::PlaybackStart,
+}
+
+/// Exact width of the top-level menu labels + 14 px gaps so `egui::MenuBar` hugs its content cleanly.
+pub fn bar_width(ui: &egui::Ui) -> f32 {
+    let labels: f32 = MENUS
+        .iter()
+        .map(|(title, _)| ui.painter().layout_no_wrap((*title).into(), egui::FontId::proportional(13.0), egui::Color32::WHITE).size().x)
+        .sum();
+    let gaps = 14.0 * MENUS.len().saturating_sub(1) as f32;
+    (labels + gaps + 2.0).ceil()
+}
+
+/// Renders the menu bar.
+pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<Ask> {
+    let mut ask = None;
+    let keys: std::collections::HashMap<String, String> =
+        app.shortcuts().into_iter().filter_map(|(id, _, keys)| keys.into_iter().next().map(|k| (id.to_string(), k))).collect();
+    let p = crate::theme::palette();
+    let has_map = app.document().is_some();
+    for (title, rows) in MENUS {
+        ui.menu_button(egui::RichText::new(title).size(13.0), |ui| {
+            ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
+            ui.visuals_mut().widgets.inactive.fg_stroke.color = p.text;
+            ui.visuals_mut().widgets.hovered.bg_fill = p.control;
+            ui.visuals_mut().widgets.hovered.weak_bg_fill = p.control;
+            ui.visuals_mut().widgets.hovered.fg_stroke.color = p.text;
+            for row in rows {
+                match *row {
+                    Row::Separator => {
+                        ui.separator();
+                    }
+                    // Open map… is the native file dialog here.
+                    Row::Item { id: "openMap", label, .. } => {
+                        if ui.button(label).clicked() {
+                            ask = Some(Ask::OpenMap);
+                            ui.close();
+                        }
+                    }
+                    Row::Item { label, command: Some(command), .. } => {
+                        let shortcut = keys.get(command).map(String::as_str).unwrap_or("");
+                        let button = egui::Button::new(label).shortcut_text(shortcut);
+                        if ui.add_enabled(has_map, button).clicked() {
+                            app.command(command);
+                            ui.close();
+                        }
+                    }
+                    Row::Item { id, label, command: None } if WINDOWS.contains(&id) => {
+                        let enabled = (has_map || WITHOUT_MAP.contains(&id)) && (id != "undoRevert" || app.can_undo_revert());
+                        if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                            ask = Some(Ask::Window(id));
+                            ui.close();
+                        }
+                    }
+                    // View › Used lanes only, Collapse sample layers, Song waveform and Sound-first.
+                    Row::Item { id: id @ ("usedOnly" | "collapseLayers" | "songWaveform" | "soundFirst"), label, .. } => {
+                        let clicked = match id {
+                            "usedOnly" => {
+                                let mut on = checks.used_only;
+                                ui.add_enabled(has_map, egui::Checkbox::new(&mut on, label)).clicked()
+                            }
+                            "songWaveform" => {
+                                let mut on = checks.show_waveform;
+                                ui.add_enabled(has_map, egui::Checkbox::new(&mut on, label)).clicked()
+                            }
+                            "soundFirst" => {
+                                let mut on = checks.sound_first;
+                                ui.add_enabled(has_map, egui::Checkbox::new(&mut on, label)).clicked()
+                            }
+                            _ => ui.add_enabled(has_map, egui::Button::new(label)).clicked(),
+                        };
+                        if clicked {
+                            ask = Some(Ask::Window(id));
+                            ui.close();
+                        }
+                    }
+                    Row::Item { id, label, command: None } if toggle(app, id).is_some() => {
+                        let mut on = toggle(app, id).unwrap_or(false);
+                        if ui.add_enabled(has_map, egui::Checkbox::new(&mut on, label)).clicked() {
+                            set_toggle(app, id, on);
+                        }
+                    }
+                    Row::Item { id: "playbackStart", label, .. } => {
+                        use dawsu_application::presentation::PlaybackStart;
+                        ui.add_enabled_ui(has_map, |ui| {
+                            ui.menu_button(label, |ui| {
+                                for (mode, text) in [
+                                    (PlaybackStart::Cursor, "Playhead"),
+                                    (PlaybackStart::Left, "Left locator (L)"),
+                                    (PlaybackStart::Selection, "Selection start"),
+                                    (PlaybackStart::SelectionOrLeft, "Selection, else left locator"),
+                                ] {
+                                    if ui.radio(checks.playback_start == mode, text).clicked() {
+                                        ask = Some(Ask::PlaybackStart(mode));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
+                    }
+                    Row::Item { id: "speed", label, .. } => {
+                        ui.add_enabled_ui(has_map, |ui| {
+                            ui.menu_button(label, |ui| {
+                                let now = app.playback_speed();
+                                for speed in SPEEDS {
+                                    if ui.radio(now == speed, format!("{}%", (speed * 100.0) as u32)).clicked() {
+                                        app.set_speed(speed);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
+                    }
+                    // Difficulty: the mapset's difficulties, the open one ticked; a pick opens it.
+                    Row::Item { id: "difficulty", label, .. } => {
+                        ui.add_enabled_ui(has_map, |ui| {
+                            ui.menu_button(label, |ui| {
+                                let open = app.document().map(|d| d.path.clone());
+                                let mut maps: Vec<std::path::PathBuf> = open.as_ref().and_then(|p| p.parent()).and_then(|dir| std::fs::read_dir(dir).ok()).into_iter().flatten()
+                                    .filter_map(|e| e.ok().map(|e| e.path()))
+                                    .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("osu")))
+                                    .collect();
+                                maps.sort();
+                                for map in maps {
+                                    let name = map.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                                    let version = name.rfind('[').map_or(name.clone(), |i| name[i..].to_string());
+                                    if ui.radio(open.as_ref() == Some(&map), version).clicked() {
+                                        app.request_open(map);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
+                    }
+                    Row::Item { id: "goToEnd", label, .. } => {
+                        if ui.add_enabled(has_map, egui::Button::new(label)).clicked() {
+                            app.seek(app.duration_ms());
+                            ui.close();
+                        }
+                    }
+                    Row::Item { label, command: None, .. } => {
+                        ui.add_enabled(false, egui::Button::new(label)).on_disabled_hover_text("Not in the native app yet (rust/MAP.md)");
+                    }
+                }
+            }
+            if title == "View" {
+                ui.separator();
+                if ui.add(egui::Button::new("Command palette…").shortcut_text("Ctrl+K")).clicked() {
+                    ask = Some(Ask::Palette);
+                    ui.close();
+                }
+            }
+        });
+    }
+    ask
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dawsu_test_support::Scratch;
+
+    /// Every command a menu row names is in the editor's catalogue, as the Tauri app's own test
+    /// checks commands.js (`the_menu_command_list_matches_the_command_catalogue`).
+    #[test]
+    fn every_menu_command_is_in_the_catalogue() {
+        let scratch = Scratch::new("native-menus");
+        let app = Application::with_data_root(scratch.path("data"));
+        let catalogue: Vec<String> = app.shortcuts().into_iter().map(|(id, _, _)| id.to_string()).collect();
+        let named: Vec<&str> = MENUS.iter().flat_map(|(_, rows)| rows.iter()).filter_map(|row| match row {
+            Row::Item { command: Some(c), .. } => Some(*c),
+            _ => None,
+        }).collect();
+        assert!(named.len() > 20, "the menus name commands");
+        for command in named {
+            assert!(catalogue.iter().any(|id| id == command), "{command} is not in the catalogue");
+        }
+    }
+
+    /// Each toggle row reads back what it sets, both ways (the map-only one needs a map).
+    #[test]
+    fn a_toggle_row_reads_back_what_it_sets() {
+        let scratch = Scratch::new("native-menu-toggles");
+        let mut app = Application::with_data_root(scratch.path("data"));
+        let ids = MENUS.iter().flat_map(|(_, rows)| rows.iter()).filter_map(|row| match row {
+            Row::Item { id, command: None, .. } if toggle(&app, id).is_some() && *id != "hsMode" && *id != "tapRecord" => Some(*id),
+            _ => None,
+        });
+        let ids: Vec<&str> = ids.collect();
+        assert_eq!(ids.len(), 10, "{ids:?}");
+        for id in ids {
+            for on in [true, false, true] {
+                set_toggle(&mut app, id, on);
+                assert_eq!(toggle(&app, id), Some(on), "{id}");
+            }
+        }
+    }
+}

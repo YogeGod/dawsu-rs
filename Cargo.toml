@@ -14,9 +14,9 @@ members = [
     "crates/dawsu-graph-audio",
     "crates/dawsu-editor-nodal",
     "crates/dawsu-application",
-    "apps/tauri",
+    "apps/native",
 ]
-default-members = ["apps/tauri"]
+default-members = ["apps/native"]
 
 [workspace.package]
 version = "0.2.0-alpha.1"
