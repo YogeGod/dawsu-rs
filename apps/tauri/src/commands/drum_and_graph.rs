@@ -179,9 +179,10 @@ pub(crate) fn drum_map_action(
 }
 
 
-// Off the window's thread: loading a plug-in such as Kontakt takes seconds.
-#[tauri::command(async)]
-pub(crate) fn drum_vst_action(
+// Async so file pickers dispatch via `rfd::AsyncFileDialog` (safe on macOS main thread) and
+// slow VST3 loads poll a background job without blocking the 7 s editor loop.
+#[tauri::command]
+pub(crate) async fn drum_vst_action(
     window: tauri::WebviewWindow,
     mut payload: Value,
     state: State<'_, Editor>,
@@ -196,7 +197,7 @@ pub(crate) fn drum_vst_action(
             let dirs_val = ask(&state, |tx| {
                 Request::DrumVstAction(json!({ "kind": "search_dirs" }), tx)
             })??;
-            let mut dialog = rfd::FileDialog::new()
+            let mut dialog = rfd::AsyncFileDialog::new()
                 .set_parent(&window)
                 .set_title("Choose a VST3 instrument")
                 .add_filter("VST3 plug-in", &["vst3"]);
@@ -212,7 +213,8 @@ pub(crate) fn drum_vst_action(
             {
                 dialog = dialog.set_directory(dir);
             }
-            if let Some(path) = dialog.pick_file() {
+            if let Some(handle) = dialog.pick_file().await {
+                let path = handle.path().to_path_buf();
                 let name = path
                     .file_stem()
                     .and_then(|s| s.to_str())
@@ -233,27 +235,29 @@ pub(crate) fn drum_vst_action(
             ask(&state, |tx| {
                 Request::DrumVstAction(json!({ "kind": "sync_state" }), tx)
             })??;
-            let picked = rfd::FileDialog::new()
+            let picked = rfd::AsyncFileDialog::new()
                 .set_parent(&window)
                 .set_title("Save Drum VST3 state")
                 .set_file_name("drums-state.bin")
                 .add_filter("VST3 state", &["bin", "vststate"])
-                .save_file();
-            if let Some(path) = picked {
-                payload["path"] = json!(path.to_string_lossy());
+                .save_file()
+                .await;
+            if let Some(handle) = picked {
+                payload["path"] = json!(handle.path().to_string_lossy());
                 ask(&state, |tx| Request::DrumVstAction(payload, tx))?
             } else {
                 Ok(json!({ "saved": false }))
             }
         }
         Some("load_state") => {
-            let picked = rfd::FileDialog::new()
+            let picked = rfd::AsyncFileDialog::new()
                 .set_parent(&window)
                 .set_title("Load Drum VST3 state")
                 .add_filter("VST3 state", &["bin", "vststate"])
-                .pick_file();
-            if let Some(path) = picked {
-                payload["path"] = json!(path.to_string_lossy());
+                .pick_file()
+                .await;
+            if let Some(handle) = picked {
+                payload["path"] = json!(handle.path().to_string_lossy());
                 ask(&state, |tx| Request::DrumVstAction(payload, tx))?
             } else {
                 Ok(json!({ "loaded": false }))
@@ -263,13 +267,14 @@ pub(crate) fn drum_vst_action(
             let Some(expected_map) = ask(&state, Request::CurrentDocumentPath)? else {
                 return Err("Open a difficulty first.".into());
             };
-            let picked = rfd::FileDialog::new()
+            let picked = rfd::AsyncFileDialog::new()
                 .set_parent(&window)
                 .set_title("Import drum map")
                 .add_filter("Drum maps", &["dawsudrum", "drm"])
-                .pick_file();
-            if let Some(path) = picked {
-                payload["path"] = json!(path.to_string_lossy());
+                .pick_file()
+                .await;
+            if let Some(handle) = picked {
+                payload["path"] = json!(handle.path().to_string_lossy());
                 payload["expectedMap"] = json!(expected_map.to_string_lossy());
                 ask(&state, |tx| Request::DrumVstAction(payload, tx))?
             } else {
@@ -284,21 +289,54 @@ pub(crate) fn drum_vst_action(
                 .get("name")
                 .and_then(Value::as_str)
                 .unwrap_or("drum-map");
-            let picked = rfd::FileDialog::new()
+            let picked = rfd::AsyncFileDialog::new()
                 .set_parent(&window)
                 .set_title("Save drum map")
                 .set_file_name(format!("{name}.dawsudrum"))
                 .add_filter("dawsu! drum map", &["dawsudrum"])
-                .save_file();
-            if let Some(path) = picked {
-                payload["path"] = json!(path.to_string_lossy());
+                .save_file()
+                .await;
+            if let Some(handle) = picked {
+                payload["path"] = json!(handle.path().to_string_lossy());
                 ask(&state, |tx| Request::DrumVstAction(payload, tx))?
             } else {
                 Ok(json!({ "exported": false }))
             }
         }
-        // A large sampler (Kontakt with a drum library) takes more than `ask`'s 7 s to load.
-        Some("load") => ask_within(&state.0, Duration::from_secs(120), |tx| Request::DrumVstAction(payload, tx))?,
+        // Large samplers (Kontakt) take seconds to load: spawn off the editor thread and poll.
+        Some("load") => {
+            let plugin_path = payload
+                .get("pluginPath")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or("Choose a VST3 plug-in file first.")?
+                .to_owned();
+            let plugin_uid = payload
+                .get("pluginUid")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let editor = state.0.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let generation = ask_within(&editor, Duration::from_secs(7), |tx| {
+                    Request::DrumVstLoadStart {
+                        plugin_path: PathBuf::from(plugin_path),
+                        plugin_uid,
+                        response: tx,
+                    }
+                })??;
+                loop {
+                    if let Some(result) = ask_within(&editor, Duration::from_secs(7), |tx| {
+                        Request::DrumVstLoadPoll { generation, response: tx }
+                    })? {
+                        return result;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        }
         _ => ask(&state, |tx| Request::DrumVstAction(payload, tx))?,
     }
 }
@@ -427,7 +465,8 @@ pub(crate) fn handle_drum_vst_action(
                 .filter(|s| !s.is_empty())
                 .ok_or("Choose a destination path first.")?;
             let b64 = app.save_drum_vst_session_state().map_err(|e| e.to_string())?;
-            std::fs::write(path, b64.as_bytes()).map_err(|e| e.to_string())?;
+            dawsu_foundation::safe_write::write_new(Path::new(path), b64.as_bytes())
+                .map_err(|e| e.to_string())?;
             Ok(json!({ "saved": true, "path": path }))
         }
         "load_state" => {
@@ -470,7 +509,8 @@ pub(crate) fn handle_drum_vst_action(
                 .active_map(app)
                 .ok_or("Open a drum map first.")?;
             let text = dawsu_hitsounding::drums::write_dawsudrum(map_kit).map_err(|e| e.to_string())?;
-            std::fs::write(path, text.as_bytes()).map_err(|e| e.to_string())?;
+            dawsu_foundation::safe_write::write_new(Path::new(path), text.as_bytes())
+                .map_err(|e| e.to_string())?;
             Ok(json!({ "exported": true, "path": path }))
         }
         "plan_render" => {

@@ -29,7 +29,11 @@
     title: "VST3 instruments",
     items: (model?.instruments ?? []).map(choice => ({
       key: choice.id, name: choice.name, detail: choice.vendor,
-      active: Boolean(track?.hasVst3) && choice.id === model.pluginId,
+      active: Boolean(track?.hasVst3) && (
+        track?.vst3Uid ? choice.id === track.vst3Uid
+          : track?.vst3Path ? choice.path === track.vst3Path
+          : choice.id === model.pluginId
+      ),
       disabled: !model.sidecarAvailable,
     })),
     empty: "None found: Scan VST3",

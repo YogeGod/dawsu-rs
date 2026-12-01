@@ -22,7 +22,7 @@
   const targetDbfs = $derived(format === "wav16" ? "-1.0 dBFS" : "-1.5 dBFS");
 </script>
 
-<svelte:window onkeydown={event => { if (open && event.key === "Escape") onclose?.(); }} />
+<svelte:window onkeydown={event => { if (open && event.key === "Escape") { if (busy) oncancel?.(); onclose?.(); } }} />
 
 {#if open}
   <div class="vb-backdrop" role="dialog" aria-modal="true" aria-label="Bounce VST3 Drum Kit">

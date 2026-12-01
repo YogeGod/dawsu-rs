@@ -85,6 +85,7 @@ struct MixerFxRestoreWorkerOutput {
 #[derive(Default)]
 pub(crate) struct AsyncJobsState {
     pub(crate) drum_vst_write_session_on_attach: bool,
+    pub(crate) drum_vst_load_result: Option<Result<(), String>>,
     vst3_scan: Option<mpsc::Receiver<Vst3ScanResult>>,
     vst3_scan_result: Option<Result<Vst3ScanReport, Vst3Error>>,
     drum_vst_bounce: Option<mpsc::Receiver<DrumVstBounceWorkerOutput>>,
@@ -347,6 +348,31 @@ impl Application {
 
     pub fn take_keysounds_vst3_load_result(&mut self) -> Option<Result<Value, String>> {
         self.async_jobs.keysounds_vst3_load_result.take()
+    }
+
+    /// Finished Keysounds VST3 load result, or `None` while the background load runs.
+    pub fn poll_keysounds_vst3_load(&mut self) -> Option<Result<Value, String>> {
+        if let Some(result) = self.async_jobs.keysounds_vst3_load_result.take() {
+            return Some(result);
+        }
+        if self.async_jobs.keysounds_vst3_load.is_some() {
+            return None;
+        }
+        Some(Err("Keysounds VST3 load was cancelled.".into()))
+    }
+
+    /// Finished Drum VST3 load result for `generation`, or `None` while the background load runs.
+    pub fn poll_drum_vst_load(&mut self, generation: u64) -> Option<Result<(), String>> {
+        if generation != self.drum_vst_generation {
+            return Some(Err("Drum VST3 load was superseded.".into()));
+        }
+        if let Some(result) = self.async_jobs.drum_vst_load_result.take() {
+            return Some(result);
+        }
+        if self.drum_vst_loading || self.drum_vst_job.is_some() {
+            return None;
+        }
+        Some(Err("Drum VST3 load was cancelled.".into()))
     }
 
     pub fn spawn_keysounds_bounce(
@@ -1432,5 +1458,20 @@ Version: Normal
         assert!(matches!(save_err, SaveSetError::Refused(_)));
         drop(ss_tx);
         app.async_jobs.sound_set_save = None;
+
+        // 7. poll_drum_vst_load tracks generation, pending state, and settled errors
+        let gen1 = app.spawn_load_drum_vst(scratch.path("missing-drum.vst3"), None);
+        let gen2 = app.spawn_load_drum_vst(scratch.path("missing-drum-2.vst3"), None);
+        assert!(gen2 != gen1);
+        assert!(
+            app.poll_drum_vst_load(gen1).is_some_and(|r| r.is_err()),
+            "superseded generation must settle immediately with an error"
+        );
+        poll_until(&mut app, |a| !a.is_drum_vst_loading());
+        let drum_err = app
+            .poll_drum_vst_load(gen2)
+            .expect("settled drum load result")
+            .unwrap_err();
+        assert!(!drum_err.is_empty());
     }
 }

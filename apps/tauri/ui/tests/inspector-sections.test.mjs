@@ -291,6 +291,9 @@ test("the Keysounds section holds every control the two old bars had", () => {
   const vst = keysoundsShown(keysoundsModel({ track: { id: 4, name: "Lead", instrument: "Vital (vst3-2)", noteCount: 2, hasVst3: true } }));
   assert.match(vst, /aria-label="Track instrument: Vital"/, "the slot hides the instance id");
   assert.doesNotMatch(vst, /aria-label="Edit instrument"[^>]*\sdisabled/);
+  // The menu tick follows the active track's own loaded VST3, not a modal-wide pluginId.
+  const ksPart = source("keysounds/InspectorKeysounds");
+  assert.match(ksPart, /track\?\.vst3Uid/, "InspectorKeysounds active tick must read track.vst3Uid");
   // A SoundFont track with more than one preset adds its preset row.
   const soundfont = { id: 4, name: "Lead", instrument: "Piano.sf2", noteCount: 2, isSoundfont: true,
     soundfontPresets: ["Grand", "Upright"], soundfontPreset: 1 };

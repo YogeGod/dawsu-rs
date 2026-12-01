@@ -407,3 +407,13 @@ test("Keysounds Import .mid… imports into keysound tracks", () => {
   assert.match(body, /kind: "import_midi", path/);
   assert.doesNotMatch(body, /openMidiImport/);
 });
+
+// Regression: Keysounds Scan VST3 must use async `vst3_scan` (never synchronous `keysounds_action`
+// `scan_vst3`, which blocks the editor loop and hits the 7 s ask() timeout); picking the track's
+// already-loaded VST3 must not reload it and wipe unsaved plug-in tweaks.
+test("KeysoundsModal scans via async vst3_scan and avoids reloading the track's active VST3", () => {
+  const modal = source("KeysoundsModal.svelte");
+  assert.match(modal, /invoke\("vst3_scan"\)/, "Keysounds scan must use async vst3_scan");
+  assert.doesNotMatch(modal, /send\(keysoundsScan\(\)\)/, "Keysounds scan must not use synchronous scan_vst3");
+  assert.match(modal, /track\?\.vst3Uid/, "pickVst3 must check the active track's loaded vst3Uid before reloading");
+});

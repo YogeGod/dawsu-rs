@@ -1001,7 +1001,7 @@ export function attachLanes(ctx) {
     if (drumVst3.enabled) ctx.run(() => scanVst3(false));
     // An instrument loaded from the VST3 bar already plays the kit live: say so here.
     invoke("drum_vst_action", { payload: { kind: "status" } }).then(live => {
-      if (live?.loaded && !drumVst3.enabled) vst3Status.textContent = `${live.pluginName} plays the kit live (VST3 in the lane bar).`;
+      if (live?.loaded && live.enabled && !drumVst3.enabled) vst3Status.textContent = `${live.pluginName} plays the kit live (VST3 in the lane bar).`;
     }).catch(() => {});
     focusedSelect?.focus?.();
   }

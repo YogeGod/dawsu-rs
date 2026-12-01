@@ -1079,6 +1079,7 @@ pub(crate) fn summary(app: &mut Application) -> Value {
                 "noteCount": t.notes.len(),
                 "instrument": t.instrument.name,
                 "vst3Path": t.instrument.soundfont_path,
+                "vst3Uid": t.instrument.vst3_plugin_uid,
                 // A loaded VST3 instance: the Inspector's Edit instrument icon opens its window.
                 "hasVst3": app.keysound_history.track_instances.contains_key(&t.id),
                 "isSoundfont": is_soundfont,
@@ -3459,8 +3460,10 @@ mod tests {
         assert_eq!(err, "Load a VST3 instrument on this track first.");
 
         app.keysound_history.track_instances.insert(tid, "inst-lead".into());
+        app.keysounds.document.tracks[0].instrument.vst3_plugin_uid = Some("UID-LEAD".into());
         let res = handle(&mut app, &json!({ "kind": "view" })).unwrap();
         assert_eq!(res["tracks"][0]["hasVst3"], json!(true));
+        assert_eq!(res["tracks"][0]["vst3Uid"], json!("UID-LEAD"));
         // No sidecar host runs in tests: the request reaches the host and fails there, not before.
         let err = handle(&mut app, &json!({ "kind": "open_editor", "trackId": tid })).unwrap_err();
         assert_ne!(err, "Load a VST3 instrument on this track first.");

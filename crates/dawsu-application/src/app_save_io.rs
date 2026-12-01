@@ -1422,6 +1422,7 @@ impl Application {
                 self.drum_vst_job = None;
                 self.drum_vst_loading = false;
                 self.set_drum_vst_unavailable_status("background load stopped");
+                self.async_jobs.drum_vst_load_result = Some(Err("background load stopped".into()));
                 self.bump_view_revision();
                 None
             }

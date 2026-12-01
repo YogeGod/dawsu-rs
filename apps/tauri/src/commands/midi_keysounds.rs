@@ -194,7 +194,7 @@ pub(crate) async fn vst3_scan(
         ask_within(&editor, Duration::from_secs(7), |tx| Request::Vst3Scan {
             retry_blocked: retry_blocked.unwrap_or(false),
             response: tx,
-        })?;
+        })??;
         loop {
             if let Some(result) = ask_within(&editor, Duration::from_secs(7), Request::Vst3ScanPoll)? {
                 return result;
@@ -218,7 +218,7 @@ pub(crate) fn pick_soundfont_file(window: tauri::WebviewWindow) -> Option<String
 
 
 #[tauri::command]
-pub(crate) fn keysounds_action(
+pub(crate) async fn keysounds_action(
     window: tauri::WebviewWindow,
     payload: Value,
     state: State<'_, Editor>,
@@ -228,8 +228,50 @@ pub(crate) fn keysounds_action(
         state.1.cancel();
         return Ok(json!({ "cancelled": true }));
     }
+    if kind == Some("load_vst3") {
+        let track_id = payload
+            .get("trackId")
+            .and_then(Value::as_u64)
+            .ok_or("Missing trackId")?;
+        let plugin_path = payload
+            .get("pluginPath")
+            .and_then(Value::as_str)
+            .ok_or("Missing pluginPath")?
+            .to_owned();
+        let plugin_uid = payload
+            .get("pluginUid")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let plugin_name = payload
+            .get("pluginName")
+            .and_then(Value::as_str)
+            .unwrap_or("VST3 Instrument")
+            .to_owned();
+        let editor = state.0.clone();
+        return tauri::async_runtime::spawn_blocking(move || {
+            ask_within(&editor, Duration::from_secs(7), |tx| {
+                Request::KeysoundsLoadVst3Start {
+                    track_id,
+                    plugin_path: std::path::PathBuf::from(plugin_path),
+                    plugin_uid,
+                    plugin_name,
+                    response: tx,
+                }
+            })??;
+            loop {
+                if let Some(result) =
+                    ask_within(&editor, Duration::from_secs(7), Request::KeysoundsLoadVst3Poll)?
+                {
+                    return result;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
     if kind == Some("browse_dawsuks") {
-        let mut dialog = rfd::FileDialog::new()
+        let mut dialog = rfd::AsyncFileDialog::new()
             .set_parent(&window)
             .set_title("Open Keysound project")
             .add_filter("dawsu! Keysound project", &["dawsuks"]);
@@ -246,7 +288,8 @@ pub(crate) fn keysounds_action(
         {
             dialog = dialog.set_directory(dir);
         }
-        if let Some(path) = dialog.pick_file() {
+        if let Some(handle) = dialog.pick_file().await {
+            let path = handle.path().to_path_buf();
             let mut res = ask(&state, |tx| {
                 Request::KeysoundsAction(
                     json!({
@@ -264,11 +307,12 @@ pub(crate) fn keysounds_action(
     }
     if kind == Some("browse_soundfont") {
         let track_id = payload.get("trackId").and_then(Value::as_u64);
-        let dialog = rfd::FileDialog::new()
+        let dialog = rfd::AsyncFileDialog::new()
             .set_parent(&window)
             .set_title("Choose SoundFont or SFZ instrument")
             .add_filter("SoundFont / SFZ", &["sf2", "sfz"]);
-        if let Some(path) = dialog.pick_file() {
+        if let Some(handle) = dialog.pick_file().await {
+            let path = handle.path().to_path_buf();
             let mut res = ask(&state, |tx| {
                 Request::KeysoundsAction(
                     json!({
