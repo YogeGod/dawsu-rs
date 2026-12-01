@@ -353,6 +353,16 @@ fn sync_detected_to_vst3(app: &mut Application, state: &mut DrumWindow, rows: &[
     }
 }
 
+/// Clears transient VST3 scan/sync session flags when the Drum Detect window closes.
+fn reset_vst3_session(state: &mut DrumWindow) {
+    state.vst3_loaded = false;
+    state.vst3_scanning = false;
+    state.vst3_sync_after_scan = false;
+    if state.vst3_status == "Scanning VST3 instruments…" {
+        state.vst3_status.clear();
+    }
+}
+
 /// Polls the background VST3 scan. Returns `true` when scan just finished and found instruments.
 fn poll_vst3_scan(app: &mut Application, state: &mut DrumWindow) -> bool {
     let Some(result) = app.poll_vst3_scan() else {
@@ -372,7 +382,7 @@ fn poll_vst3_scan(app: &mut Application, state: &mut DrumWindow) -> bool {
                 write_drum_vst3(&state.vst3);
             }
             state.vst3_status = vst3_scan_status(state.vst3_plugins.len());
-            true
+            !state.vst3_plugins.is_empty()
         }
         Err(error) => {
             state.vst3_status = error.to_string();
@@ -383,7 +393,7 @@ fn poll_vst3_scan(app: &mut Application, state: &mut DrumWindow) -> bool {
 
 pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut DrumWindow) {
     if !state.open {
-        state.vst3_loaded = false;
+        reset_vst3_session(state);
         return;
     }
     if !state.vst3_loaded {
@@ -399,9 +409,12 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut DrumWindow
         }
     }
     let mut scan_just_finished = false;
+    let mut scan_completed = false;
     if state.vst3_scanning {
         scan_just_finished = poll_vst3_scan(app, state);
-        if state.vst3_scanning {
+        if !state.vst3_scanning {
+            scan_completed = true;
+        } else {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
@@ -415,6 +428,10 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut DrumWindow
         state.picked = None;
         state.started.clear();
         state.review = None;
+        state.vst3_sync_after_scan = false;
+        if state.vst3_status != "Scanning VST3 instruments…" {
+            state.vst3_status.clear();
+        }
         state.use_stem = matches!(view.source, Some(DrumSource::Stem(_))) || !view.has_song;
         state.stem = match &view.source {
             Some(DrumSource::Stem(path)) => Some(path.clone()),
@@ -443,8 +460,11 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut DrumWindow
         _ => Vec::new(),
     };
     let ready = matches!(view.state, DrumDetectState::Ready { .. });
-    if scan_just_finished && std::mem::take(&mut state.vst3_sync_after_scan) && state.vst3.enabled && ready {
-        sync_detected_to_vst3(app, state, &rows);
+    if scan_completed {
+        let should_sync = std::mem::take(&mut state.vst3_sync_after_scan);
+        if scan_just_finished && should_sync && state.vst3.enabled && ready {
+            sync_detected_to_vst3(app, state, &rows);
+        }
     }
     let numbers: HashMap<_, _> = presentation::header_numbers(app).into_iter().map(|(lane, n)| (lane.clone(), n)).collect();
     let title = format!("Detect drum hits{}", app.document().map(|d| format!(" · {}", d.title)).unwrap_or_default());
@@ -807,7 +827,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut DrumWindow
     });
     state.open = open;
     if !state.open {
-        state.vst3_loaded = false;
+        reset_vst3_session(state);
     }
     if vst3_scan_clicked {
         start_vst3_scan(app, state);
@@ -1027,13 +1047,26 @@ mod tests {
         assert!(state.vst3_scanning);
         assert_eq!(state.vst3_status, "Scanning VST3 instruments…");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut found_any = false;
         while state.vst3_scanning {
             app.poll();
-            poll_vst3_scan(&mut app, &mut state);
+            found_any = poll_vst3_scan(&mut app, &mut state);
             assert!(std::time::Instant::now() < deadline, "background scan should settle");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+        assert!(!found_any, "empty VST3 scan must return false so auto-sync does not run");
         assert_eq!(state.vst3_status, "No VST3 instruments found.");
         assert!(state.vst3_plugins.is_empty());
+
+        // Closing while scanning must clear vst3_scanning so reopening cannot permanently wedge.
+        state.vst3_loaded = true;
+        state.vst3_scanning = true;
+        state.vst3_sync_after_scan = true;
+        state.vst3_status = "Scanning VST3 instruments…".into();
+        reset_vst3_session(&mut state);
+        assert!(!state.vst3_loaded);
+        assert!(!state.vst3_scanning);
+        assert!(!state.vst3_sync_after_scan);
+        assert!(state.vst3_status.is_empty());
     }
 }

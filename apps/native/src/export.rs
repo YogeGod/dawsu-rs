@@ -428,7 +428,9 @@ pub fn verification_error_from_summary(
         let label = if failed.file_name.is_empty() { name_of(Path::new(&failed.path)) } else { failed.file_name.clone() };
         let detail = failed
             .failure_message
-            .clone()
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
             .or_else(|| {
                 failed.checks.iter().find(|c| !c.passed).map(|c| {
                     if c.detail.is_empty() { c.label.clone() } else { format!("{}: {}", c.label, c.detail) }
@@ -846,16 +848,6 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                 ("error", err.to_string(), true, "Preview again")
             } else if let Some(err) = own_write_error {
                 ("error", err.to_string(), true, "Preview again")
-            } else if let Some(err) = status.error {
-                ("error", err.to_string(), true, "Preview again")
-            } else if stale {
-                let text = match status.stale_reason {
-                    Some(Stale::MergeSettings) => "Merge settings changed since preview",
-                    _ => "Map changed since preview",
-                };
-                ("stale", text.to_string(), true, "Refresh")
-            } else if let Some(err) = verify_err.as_deref() {
-                ("error", err.to_string(), true, "Preview again")
             } else if status.writing {
                 ("busy", "Writing…".to_string(), false, "Refresh")
             } else if status.running || status.waiting {
@@ -866,6 +858,16 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                 ("busy", text, false, "Refresh")
             } else if export.debounce_at.is_some() {
                 ("busy", "Updating preview…".to_string(), false, "Refresh")
+            } else if let Some(err) = status.error {
+                ("error", err.to_string(), true, "Preview again")
+            } else if stale {
+                let text = match status.stale_reason {
+                    Some(Stale::MergeSettings) => "Merge settings changed since preview",
+                    _ => "Map changed since preview",
+                };
+                ("stale", text.to_string(), true, "Refresh")
+            } else if let Some(err) = verify_err.as_deref() {
+                ("error", err.to_string(), true, "Preview again")
             } else if let Some(written) = own_written {
                 (
                     "ok",
@@ -908,7 +910,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
 
             // Two-column layout: scrollable left main (options + per-target cards) + right Review pane.
             let inner_w = ui.available_width();
-            let body_h = ui.available_height().clamp(260.0, 560.0);
+            let warnings_h = if export.show_warnings && footer_info.as_ref().is_some_and(|i| !i.warnings.is_empty()) { 134.0 } else { 0.0 };
+            let body_h = (ui.available_height() - warnings_h).clamp(200.0, 560.0);
             let gap = 12.0;
             let side_w = (inner_w * 0.34).clamp(260.0, 350.0);
             let main_w = (inner_w - side_w - gap).max(280.0);
@@ -1027,13 +1030,15 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                         "busy" => p.accent,
                         _ => p.secondary,
                     };
-                    let budget = (ui.available_width() - 310.0).max(80.0);
+                    let show_link = info.show_refresh_link && info.can_preview;
+                    let right_reserve = if show_link { 400.0 } else { 310.0 };
+                    let budget = (ui.available_width() - right_reserve).max(80.0);
                     let mut job = egui::text::LayoutJob::simple_singleline(info.status_text.clone(), egui::FontId::proportional(12.0), colour);
                     job.wrap = egui::text::TextWrapping::truncate_at_width(budget);
                     let galley = ui.fonts_mut(|f| f.layout_job(job));
                     ui.label(galley).on_hover_text(&info.status_text);
                 }
-                if info.show_refresh_link && ui.link(RichText::new(info.refresh_label).size(12.0).color(p.accent)).clicked() {
+                if info.show_refresh_link && info.can_preview && ui.link(RichText::new(info.refresh_label).size(12.0).color(p.accent)).clicked() {
                     ask_preview = true;
                 }
             }
@@ -1076,19 +1081,25 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
         targets: included_targets(&targets, &export.choices),
         choices: export.choices.clone(),
     };
+    let has_targets = !key_after.targets.is_empty() || export.choices.base;
+    let can_run_preview = has_targets && choices_valid(&export.choices) && path.is_some();
     if export.debounce_key.as_ref() != Some(&key_after) {
         export.sent = None;
         export.action_error = None;
         export.debounce_key = Some(key_after.clone());
-        export.debounce_at = Some(Instant::now() + Duration::from_millis(PREVIEW_DEBOUNCE_MS));
-        ctx.request_repaint_after(Duration::from_millis(PREVIEW_DEBOUNCE_MS + 15));
+        if can_run_preview {
+            export.debounce_at = Some(Instant::now() + Duration::from_millis(PREVIEW_DEBOUNCE_MS));
+            ctx.request_repaint_after(Duration::from_millis(PREVIEW_DEBOUNCE_MS + 15));
+        } else {
+            export.debounce_at = None;
+        }
     } else if !ask_preview
         && let Some(deadline) = export.debounce_at
     {
         let now = Instant::now();
         if now >= deadline {
             export.debounce_at = None;
-            if choices_valid(&export.choices) && path.is_some() {
+            if can_run_preview {
                 ask_preview = true;
             }
         } else {
@@ -1110,7 +1121,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
             None => export.dry_run_files = Some(Ok(Vec::new())),
         }
     }
-    if ask_preview && choices_valid(&export.choices) && path.is_some() {
+    if ask_preview && can_run_preview {
         export.debounce_at = None;
         export.debounce_key = Some(key_after.clone());
         let opts = options(&export.choices, &targets);
@@ -1123,7 +1134,9 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
             Err(error) => export.action_error = Some(error),
         }
     }
-    if let Some(id) = ask_export {
+    if let Some(id) = ask_export
+        && export.sent.is_some()
+    {
         match app.run_export(id) {
             Ok(write_id) => {
                 export.last_write_id = Some(write_id);
@@ -1481,9 +1494,6 @@ fn draw_target_card(
                     }
                 }
                 if on {
-                    if let Some(cnt) = counts {
-                        ui.label(RichText::new(format!("{} changed", cnt.changed)).size(11.0).color(p.muted));
-                    }
                     if let Some(v) = verification {
                         if v.passed {
                             status_badge(ui, "✓ Verified", Color32::from_rgba_unmultiplied(52, 199, 89, 36), Color32::from_rgba_unmultiplied(52, 199, 89, 97), p.play);
@@ -1529,6 +1539,7 @@ fn draw_target_card(
                 for (tone, text) in target_count_items(cnt) {
                     draw_count_dot(ui, tone, &text);
                 }
+                ui.label(RichText::new(format!("{} changed", cnt.changed)).size(11.5).color(p.muted));
                 if let Some(pct) = pct {
                     ui.label(RichText::new(format!("{pct}% covered")).size(11.5).family(crate::theme::semi_family()).color(p.secondary));
                 }
@@ -2072,6 +2083,11 @@ mod tests {
         let err = verification_error_from_summary(&fail_summary, &[PathBuf::from("a/Hard.osu")], false).unwrap();
         assert!(err.contains("Hard.osu") && err.contains("Missing clap"), "{err}");
 
+        let mut empty_msg_summary = fail_summary;
+        empty_msg_summary.files[0].failure_message = Some(String::new());
+        let fallback_err = verification_error_from_summary(&empty_msg_summary, &[PathBuf::from("a/Hard.osu")], false).unwrap();
+        assert_eq!(fallback_err, "Read-back check failed for Hard.osu: Hitsounds & volumes: Missing clap");
+
         // failure_text prepends timestamp once, without duplicating if already in detail.
         let report_no_time = FileVerificationReport {
             passed: false,
@@ -2111,11 +2127,30 @@ mod tests {
             ..Default::default()
         };
         let mut used_w = 0.0f32;
+        let mut pill_right = 0.0f32;
+        let mut listen_left = 0.0f32;
         let mut out = ctx.run_ui(raw, |ui| {
+            let p = crate::theme::palette();
             let resp = ui.allocate_ui_with_layout(vec2(col_w, 600.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
                 ui.set_max_width(col_w);
                 draw_options_card(ui, &mut choices, "Very Long Source Difficulty Name For Testing", 12, 420, col_w);
                 draw_target_card(ui, &long_target, &mut choices, None, false, col_w, false, &mut toggle_listen, &mut open_diffs, &mut diff_section);
+                // Verify worst-case populated top row (long pill + Switch + Check failed + No .osu changes + Listen) never overlaps.
+                let inner = col_w - 24.0;
+                ui.allocate_ui_with_layout(vec2(inner, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let pill_max = (inner - 340.0).clamp(88.0, 260.0);
+                    let pill_resp = ui.scope(|ui| {
+                        truncated_pill(ui, "Ultra Long Difficulty Version Name That Would Clip Without Truncation", pill_max, p.selected, Stroke::NONE, p.text, "tip");
+                    });
+                    pill_right = pill_resp.response.rect.right();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let _ = crate::chrome::switch(ui, true);
+                        status_badge(ui, "✕ Check failed", Color32::from_rgba_unmultiplied(255, 69, 58, 41), Color32::from_rgba_unmultiplied(255, 69, 58, 115), p.error);
+                        status_badge(ui, "No .osu changes", p.chrome, p.border, p.muted);
+                        listen_left = compact_toggle_button(ui, "▶ Listen", false).rect.left();
+                    });
+                });
                 let busy_counts = TargetCounts {
                     collisions: 4,
                     kept_from_silent: 2,
@@ -2134,6 +2169,7 @@ mod tests {
         });
         out.textures_delta.clear();
         assert!(used_w <= col_w + 4.0, "left column overran its width budget: {used_w} > {col_w}");
+        assert!(pill_right <= listen_left, "populated top-row badges overlapped pill: pill_right={pill_right} > listen_left={listen_left}");
     }
 
     #[test]

@@ -225,8 +225,10 @@ impl LaneMenu {
             let current = app.document().and_then(|d| d.lane_layout()).and_then(|l| l.lane_colours.get(colour_key).cloned());
             let (key, name) = (colour_key.clone(), name.clone());
             let title = format!("Lane colour · {name}");
+            let popup_open = egui::Popup::is_any_open(ctx);
             let (mut done, mut open) = (false, true);
-            let spec = crate::chrome::ModalSpec::new("lane-colour", &title, 340.0);
+            let mut spec = crate::chrome::ModalSpec::new("lane-colour", &title, 340.0);
+            spec.close_on_escape = !popup_open;
             crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
                 m.body(|ui| {
                     if crate::inspector::swatches(ui, app, &key, current.as_deref(), &mut self.colour_unsaved) {
@@ -241,7 +243,7 @@ impl LaneMenu {
                     });
                 });
             });
-            if !open && !egui::Popup::is_any_open(ctx) {
+            if !open && !popup_open && !egui::Popup::is_any_open(ctx) {
                 ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
             }
             if done || !open {
@@ -471,8 +473,21 @@ mod tests {
         assert!(menu.rename.is_none());
         assert!(!esc_remaining, "Escape must be consumed by the Rename modal");
 
-        // Lane colour and Delete modals also render in chrome::modal_frame and consume Escape.
+        // Lane colour modal keeps itself open when Escape dismisses an inner popup (e.g. custom colour picker).
         menu.colour = Some((target.map.clone(), "Skin|normal-hitnormal".into(), "Normal".into()));
+        let popup_id = egui::Id::unique("test-colour-picker-popup");
+        ctx.run_pass(frame(Vec::new()), |ctx| {
+            egui::Popup::open_id(ctx, popup_id);
+            let _ = menu.dialogs(ctx, &mut app);
+        }).textures_delta.clear();
+        assert!(egui::Popup::is_id_open(&ctx, popup_id));
+        ctx.run_pass(frame(vec![esc.clone()]), |ctx| {
+            let _ = menu.dialogs(ctx, &mut app);
+        }).textures_delta.clear();
+        assert!(menu.colour.is_some(), "Escape with colour picker popup open must not close Lane colour modal");
+        egui::Popup::close_id(&ctx, popup_id);
+
+        // Lane colour and Delete modals also render in chrome::modal_frame and consume Escape.
         ctx.run_pass(frame(Vec::new()), |ctx| {
             let _ = menu.dialogs(ctx, &mut app);
         }).textures_delta.clear();
