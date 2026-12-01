@@ -368,6 +368,11 @@ fn shows_volume(row: &Row, any_selected: bool, active: usize) -> bool {
     if any_selected { row.selected.contains(&true) } else { row.members.contains(&active) }
 }
 
+/// Whether a press snaps to the nearest hit: any press without Alt (Tauri's `!event.altKey`).
+fn on_volume_press(pressed: bool, alt: bool) -> bool {
+    pressed && !alt
+}
+
 /// The scene rows the volume panel shows, which its clicks and the tools' strokes edit (Tauri's
 /// `volume_lanes`); the active lane alone when none of its hits are on a row.
 pub fn volume_rows(lanes: &Lanes, active: usize) -> Vec<usize> {
@@ -377,6 +382,21 @@ pub fn volume_rows(lanes: &Lanes, active: usize) -> Vec<usize> {
         rows.push(active);
     }
     rows
+}
+
+/// Tauri `nearestHitTime` with a lane scope: the time of the hit on one of `scope`'s scene rows
+/// nearest `ms`, closer than `tolerance` ms; none when no such hit is that close.
+pub fn nearest_hit_ms(lanes: &Lanes, ms: f64, scope: &[usize], tolerance: f64) -> Option<f64> {
+    let mut best: Option<(f64, f64)> = None;
+    for row in lanes.rows.iter().filter(|r| r.members.iter().any(|m| scope.contains(m))) {
+        for &time in &row.hits_ms {
+            let distance = (time - ms).abs();
+            if distance < best.map_or(tolerance, |b| b.0) {
+                best = Some((distance, time));
+            }
+        }
+    }
+    best.map(|b| b.1)
 }
 
 /// One bar of the volume panel: the moment's time, the volume it shows, whether a shown hit there
@@ -795,17 +815,22 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let on_volume = volume_lane.contains(pos) && response.hovered();
         let ramp = app.tool() == dawsu_editor::tools::ToolKind::Ramp || ui.input(|i| i.modifiers.shift);
         let value = volume_at(pos.y, volume_lane.top(), volume_lane.height());
+        // A press in the volume lane takes the nearest shown hit within 10 px (Tauri's pointer
+        // `nearestHitTime(ms, hitScope, zoom)` on `down`, not with Alt); the backend finds a moment
+        // only within 5 ms of the time it gets.
+        let pressed_at = if on_volume_press(pressed_left || pressed_right, ui.input(|i| i.modifiers.alt)) { nearest_hit_ms(lanes_data, ms, &volume_scope, 10.0 * view.ms_per_px).unwrap_or(ms) } else { ms };
         if on_volume && !ramp && (pressed_left || (view.pressing && moved)) {
             // Plain clicks and drags set the moment under the pointer, as the Tauri volume lane does.
             view.pressing = true;
-            actions.push(Action::MomentVolume { ms, value, lanes: volume_scope.clone() });
+            actions.push(Action::MomentVolume { ms: if pressed_left { pressed_at } else { ms }, value, lanes: volume_scope.clone() });
         } else if on_volume && ramp && (pressed_left || pressed_right) {
             // Ramp (or Shift): the editor's own tool draws the ramp across the value lane.
             view.pressing = true;
             let mut down = pointer(dawsu_application::PointerPhase::Down, 1);
-            if let Action::Pointer { value: v, row, .. } = &mut down {
+            if let Action::Pointer { value: v, row, ms: at, .. } = &mut down {
                 *v = Some(f64::from(value));
                 *row = -1;
+                *at = pressed_at;
             }
             actions.push(down);
         } else if (pressed_left || pressed_right) && on_lanes {
@@ -1671,6 +1696,34 @@ Version:Hard
         assert_eq!(overview_dots(&moments, 1000.0, 0), Vec::new());
         let points = [("circle", 0.0, 0), ("head", 500.0, 1), ("tail", 900.0, 1), ("circle", 501.0, 2)];
         assert_eq!(overview_bins(&points, 1000.0), vec![(0, 0.65), (150, 1.0)]);
+    }
+
+    /// End to end on a map: a volume click 15 ms beside the active lane's bar snaps onto it and
+    /// changes only that lane's hit; where the active lane has no hit, nothing changes.
+    #[test]
+    fn a_volume_click_edits_only_the_shown_lane() {
+        let (_scratch, mut app) = open_test_map("native-volume-scope");
+        let lanes = super::lanes(&app);
+        let (normal, whistle) = (lanes.rows[0].scene_row, lanes.rows[1].scene_row);
+        app.set_active_lane(normal);
+        let lanes = super::lanes(&app);
+        let scope = volume_rows(&lanes, normal);
+        assert_eq!(scope, vec![normal]);
+        // 15 ms off at 0.2 px/ms (10 px is 50 ms): the press lands on the hit at 1000 ms.
+        let at = nearest_hit_ms(&lanes, 1015.0, &scope, 10.0 * 5.0).unwrap_or(1015.0);
+        assert_eq!(at, 1000.0);
+        assert!(app.set_moment_volume_at_scoped(at, 40, Some(&scope)));
+        let lanes = super::lanes(&app);
+        assert_eq!((lanes.rows[0].volumes[0], lanes.rows[1].volumes[0]), (Some(40), Some(100)), "the whistle keeps its volume");
+        // The whistle lane active: it has no hit at 1500, so a click there changes nothing.
+        app.set_active_lane(whistle);
+        let scope = volume_rows(&super::lanes(&app), whistle);
+        assert_eq!(nearest_hit_ms(&super::lanes(&app), 1500.0, &scope, 50.0), None);
+        assert!(!app.set_moment_volume_at_scoped(1500.0, 40, Some(&scope)));
+        assert_eq!(super::lanes(&app).rows[0].volumes[1], Some(100));
+        // Without the snap, the raw time misses: the backend looks only 5 ms around it.
+        assert!(!app.set_moment_volume_at_scoped(1015.0, 20, Some(&[normal])));
+        assert!(on_volume_press(true, false) && !on_volume_press(true, true) && !on_volume_press(false, false));
     }
 
     /// `visibleVolumeLanes`: the active lane's bars; a selected hit shows its lanes' bars instead.
