@@ -78,7 +78,7 @@ fn main() -> eframe::Result {
         // egui quits on Ctrl+Q by default, with no question about unsaved edits; the Tauri app
         // has no quit key.
         cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: false, preview: preview::Preview::default(), midi_import: midi_import::MidiImport::default(), centre: false, lane_options: popovers::LaneOptions::default(), shared_base: shared_base::SharedBase::default(), toasts: toasts::Stack::default(), add_lane: add_lane::AddLane::default(), time_sig: time_sig::TimeSignatures::default(), edit_dialog: edit_dialogs::EditDialog::default(), quasimode: quasimode::Quasimode::default(), stroke: false }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: true, preview_window: false, preview: preview::Preview::default(), midi_import: midi_import::MidiImport::default(), centre: false, lane_options: popovers::LaneOptions::default(), shared_base: shared_base::SharedBase::default(), toasts: toasts::Stack::default(), add_lane: add_lane::AddLane::default(), time_sig: time_sig::TimeSignatures::default(), edit_dialog: edit_dialogs::EditDialog::default(), quasimode: quasimode::Quasimode::default(), stroke: false }))
     }))
 }
 
@@ -137,8 +137,10 @@ struct Native {
     next_problem: usize,
     /// The overview's sibling-difficulty ribbon (Diffs).
     ribbon: diagnostics::Ribbon,
-    /// View › Map preview, and what it shows.
+    /// View › Map preview (on at start, as Tauri's `mapPreview`), and what it shows.
     map_preview: bool,
+    /// The preview is in its own window (Tauri `preview_window_open`); the panel says so.
+    preview_window: bool,
     preview: preview::Preview,
     /// File › Import MIDI….
     midi_import: midi_import::MidiImport,
@@ -548,7 +550,20 @@ impl eframe::App for Native {
                 }
                 // The map preview sits at the top of the Inspector while View › Map preview is on.
                 if self.map_preview {
-                    inspector::collapsing(ui, "Map preview", true, |ui| preview::show(ui, &self.app, &mut self.preview));
+                    let (app, state, window) = (&self.app, &mut self.preview, &mut self.preview_window);
+                    inspector::collapsing(ui, "Map preview", true, |ui| {
+                        if *window {
+                            ui.label(egui::RichText::new("The map preview is in its own window.").color(theme::palette().secondary));
+                            if inspector::button(ui, true, "Show it here").clicked() {
+                                *window = false;
+                            }
+                        } else {
+                            preview::show(ui, app, state, 176.0);
+                            if ui.add_sized([ui.available_width(), 26.0], egui::Button::new("Open in its own window")).clicked() {
+                                *window = true;
+                            }
+                        }
+                    });
                 }
                 inspector::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.inspector, self.keys_mode);
             });
@@ -780,6 +795,23 @@ impl eframe::App for Native {
         self.add_lane.show(&ctx, &mut self.app);
         self.time_sig.show(&ctx, &mut self.app);
         self.edit_dialog.show(&ctx, &mut self.app, self.scene.as_ref());
+        // The map preview in its own OS window; closing it brings the preview back to the Inspector.
+        if self.preview_window && self.map_preview {
+            let builder = egui::ViewportBuilder::default().with_title("Map preview").with_inner_size([560.0, 440.0]);
+            let (app, state) = (&self.app, &mut self.preview);
+            let closed = ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("map-preview"), builder, |ui, _| {
+                egui::Frame::new().fill(theme::palette().panel).inner_margin(8).show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    // As wide as the window lets the playfield be while the skin row still fits under it.
+                    let fit = ((ui.available_height() - 80.0) / 0.75).max(120.0);
+                    preview::show(ui, app, state, fit);
+                });
+                ui.ctx().input(|i| i.viewport().close_requested())
+            });
+            if closed {
+                self.preview_window = false;
+            }
+        }
         self.toasts.ui(&ctx);
         revert::window(&ctx, &mut self.app, &mut self.revert);
         self.midi_import.show(&ctx, &mut self.app, &self.drums);

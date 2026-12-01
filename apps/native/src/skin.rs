@@ -92,23 +92,26 @@ impl Skin {
             |e| e.name.clone(),
         );
         let mut picked = None;
+        // Tauri's skin row: 'Skin' with Browse… at the right, then the list across the panel.
+        let p = crate::theme::palette();
         ui.horizontal(|ui| {
-            ui.label("Skin");
-            // A fixed width with a long name cut: sized from the panel, the panel would size itself from it.
-            egui::ComboBox::from_id_salt("preview-skin").selected_text(name).width(170.0).truncate().show_ui(ui, |ui| {
-                for entry in entries.iter() {
-                    if ui.selectable_label(entry.id == id, &entry.name).clicked() {
-                        picked = Some(entry.id.clone());
-                    }
+            ui.label(egui::RichText::new("Skin").size(12.0).color(p.secondary));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Browse…").on_hover_text("Pick any osu! skin folder").clicked()
+                    && let Some(folder) = rfd::FileDialog::new().pick_folder()
+                {
+                    picked = Some(format!("dir:{}", folder.display()));
                 }
             });
         });
-        // On its own line, so the row fits the Inspector's width.
-        if ui.button("Browse…").on_hover_text("Pick an osu! skin folder").clicked()
-            && let Some(folder) = rfd::FileDialog::new().pick_folder()
-        {
-            picked = Some(format!("dir:{}", folder.display()));
-        }
+        // A width from the panel, the long name cut; the list never widens the panel.
+        egui::ComboBox::from_id_salt("preview-skin").selected_text(name).width(ui.available_width() - 8.0).truncate().show_ui(ui, |ui| {
+            for entry in entries.iter() {
+                if ui.selectable_label(entry.id == id, &entry.name).clicked() {
+                    picked = Some(entry.id.clone());
+                }
+            }
+        });
         if let Some(next) = picked {
             write_pick(&next);
             self.id = Some(next);

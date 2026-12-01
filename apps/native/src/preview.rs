@@ -313,7 +313,9 @@ fn white(alpha: f64) -> Color32 {
 }
 
 /// Draws the preview into a 4:3 box the width of `ui`, at the playhead.
-pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &mut Preview) {
+/// `max_width` caps the playfield (Tauri's Inspector frame is at most 176 px wide; its own window
+/// is not capped). The skin row follows it.
+pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &mut Preview, max_width: f32) {
     let Some(path) = app.document().map(|d| d.path.clone()) else {
         ui.label(egui::RichText::new("Open a difficulty to see its objects").weak());
         return;
@@ -329,9 +331,10 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
         ui.label(egui::RichText::new("The preview shows osu! standard maps only").weak());
         return;
     };
-    preview.skin.picker(ui, app);
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, width * 0.75), egui::Sense::hover());
+    let full = ui.available_width();
+    let width = full.min(max_width);
+    let (row, _) = ui.allocate_exact_size(egui::vec2(full, width * 0.75), egui::Sense::hover());
+    let rect = egui::Rect::from_center_size(row.center(), egui::vec2(width, width * 0.75));
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 4.0, Color32::from_gray(0x10));
     let (scale, left, top) = fit(f64::from(rect.width()), f64::from(rect.height()));
@@ -415,6 +418,8 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
             }
         }
     }
+    ui.add_space(8.0);
+    preview.skin.picker(ui, app);
     if app.is_playing() {
         ui.ctx().request_repaint();
     }

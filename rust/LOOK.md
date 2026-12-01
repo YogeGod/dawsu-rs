@@ -129,3 +129,8 @@ Each region is checked with a crop like the ones below.
   - Song row: the AudioLines bars on the teal strip; the waveform and sound-first toggles as Tauri's AudioWaveform and Music icons.
   - '+ Show 12 default lanes' and '+ Add lane' as Tauri's text rows: a 14 px + at 23 px and the 13 px label from 38 px.
   - Left: semibold names; Song solo and Sound-first are not in the native app yet, so they stay greyed.
+- **Look 9, Map preview:** done. [screens/look-9-map-preview.png](screens/look-9-map-preview.png) has Tauri on the left and native on the right.
+  - On at start, as Tauri's `mapPreview`, at the top of the Inspector.
+  - The playfield at most 176 px wide and centred; under it 'Skin' with Browse… at the right, the skin list across the panel, and 'Open in its own window'.
+  - Open in its own window opens a second OS window (an egui viewport); the panel then says 'The map preview is in its own window.' with Show it here, and closing the window brings the preview back. Not yet tried by hand: it needs a click.
+  - Left: the Map preview head has no ⠿ grip (the other sections' grips come from the dock, which does not hold the preview).

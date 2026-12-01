@@ -152,7 +152,7 @@ fn field_row(ui: &mut egui::Ui, label: &str, height: f32, control: impl FnOnce(&
 }
 
 /// A 26 px Inspector button (Tauri's control-coloured buttons).
-fn button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
+pub fn button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
     ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(12.0)).fill(crate::theme::palette().control).corner_radius(4).min_size(egui::vec2(0.0, 26.0)))
 }
 
