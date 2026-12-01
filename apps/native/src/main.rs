@@ -293,7 +293,10 @@ impl Native {
     fn ask_delete(&mut self, source_key: String, name: String, hits: usize) {
         if hits == 0 {
             self.remove_lane(&source_key);
-        } else if let Some(map) = self.app.document().map(|d| d.path.clone()) {
+        } else if !self.app.is_busy()
+            && !self.app.is_stroke_open()
+            && let Some(map) = self.app.document().map(|d| d.path.clone())
+        {
             self.lane_menu.delete = Some((lane_menu::Target { map, source_key }, name, hits));
         }
     }
@@ -327,13 +330,16 @@ impl Native {
                 // `replace_lane_sample` works on the active lane.
                 self.app.set_active_lane(lane.scene_row);
                 let identity = self.app.document().and_then(|d| d.composer.lanes.get(lane.scene_row).cloned());
-                match (identity, rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()) {
-                    (Some(identity), Some(file)) => self.app.replace_lane_sample(&map, &identity, &file),
-                    _ => Ok(()),
+                if let Some(identity) = identity
+                    && let Some(file) = rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()
+                {
+                    self.app.replace_lane_sample(&map, &identity, &file)
+                } else {
+                    Ok(())
                 }
             }
             Item::Colour => {
-                self.lane_menu.colour = Some((lane.colour_key.clone(), lane.name.clone()));
+                self.lane_menu.colour = Some((map, lane.colour_key.clone(), lane.name.clone()));
                 Ok(())
             }
             Item::AddLayer => {
@@ -459,6 +465,7 @@ impl eframe::App for Native {
         // Keys run the editor's keymap (the Tauri app's shortcuts: tools 1-4, Delete, Ctrl+Z, Space...),
         // except while the time readout holds typed text or a modal dialog is open.
         if !other_modal && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {
+            self.lane_menu.open = None;
             self.palette.open();
         }
         // Keysounds mode reads its summary on entry and again for another map.
@@ -468,7 +475,7 @@ impl eframe::App for Native {
                 self.roll.refresh(&mut self.app);
             }
         }
-        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !other_modal && !self.start.home && !ctx.egui_wants_keyboard_input();
+        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !other_modal && !self.start.home && self.lane_menu.open.is_none() && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
         // Keys over a floating window (the node graph, Export, Drum detection, a menu) belong to it,
         // not the timeline behind it; Space still plays.
@@ -504,7 +511,7 @@ impl eframe::App for Native {
             keysound_keys(&ctx, &mut self.app, &mut self.roll);
         } else if keys_free {
             // The Menu key or Shift+F10 opens the active lane's menu at its header (Tauri `openLaneMenu`).
-            if !over_graph && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Menu) || i.consume_key(egui::Modifiers::SHIFT, egui::Key::F10)) {
+            if !over_graph && !self.app.is_busy() && !self.app.is_stroke_open() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Menu) || i.consume_key(egui::Modifiers::SHIFT, egui::Key::F10)) {
                 let active = self.app.active_lane();
                 let at = self.view.header_rects.iter().find(|(row, _)| self.lanes.rows.get(*row).is_some_and(|r| r.members.contains(&active)));
                 if let (Some(&(row, rect)), Some(map)) = (at, path.clone()) {
@@ -734,8 +741,9 @@ impl eframe::App for Native {
                         // As Tauri's `deleteActiveLane`: at once without hits, else after a question.
                         // The scene's lane, so a lane the filter, Used only or a fold hides still goes.
                         let active = self.app.active_lane();
-                        match self.scene.as_ref().and_then(|s| s.lanes.get(active)).map(|l| (l.source_key.clone(), l.name.clone(), l.hit_count)) {
-                            Some((key, name, hits)) => self.ask_delete(key, name, hits),
+                        match self.scene.as_ref().and_then(|s| s.lanes.get(active)).map(|l| (l.source_key.clone(), l.name.clone(), l.hit_count, l.can_delete)) {
+                            Some((key, name, hits, true)) => self.ask_delete(key, name, hits),
+                            Some((key, ..)) => self.remove_lane(&key),
                             None => self.app.set_error(Some("No active lane to delete.".to_string())),
                         }
                     }
@@ -1006,7 +1014,9 @@ impl eframe::App for Native {
                 timeline::Action::RemoveLane(key) => self.remove_lane(&key),
                 timeline::Action::LaneMenu { row, at } => {
                     if let (Some(lane), Some(map)) = (self.lanes.rows.get(row), path.clone())
+                        && !other_modal
                         && !self.app.is_busy()
+                        && !self.app.is_stroke_open()
                     {
                         self.lane_menu.open = Some((lane_menu::Target { map, source_key: lane.source_key.clone() }, at));
                     }
@@ -1110,6 +1120,9 @@ impl eframe::App for Native {
         });
         }
 
+        if self.keys_mode || other_modal || self.palette.is_open() {
+            self.lane_menu.open = None;
+        }
         let rules = lane_menu::Ctx {
             busy: self.app.is_busy() || self.app.is_stroke_open(),
             drum_view: self.inspector.drums,

@@ -120,8 +120,9 @@ pub struct Target {
 pub struct LaneMenu {
     pub open: Option<(Target, eframe::egui::Pos2)>,
     pub rename: Option<(Target, String, String, String)>,
-    pub colour: Option<(String, String)>,
+    pub colour: Option<(std::path::PathBuf, String, String)>,
     pub delete: Option<(Target, String, usize)>,
+    rename_focused: bool,
     colour_unsaved: bool,
 }
 
@@ -154,7 +155,10 @@ impl LaneMenu {
                 }
             });
         });
-        let outside = ctx.input(|i| (i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p))) || i.key_pressed(egui::Key::Escape));
+        let outside = ctx.input_mut(|i| {
+            (i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p)))
+                || i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+        });
         if picked.is_some() || outside {
             self.open = None;
         }
@@ -166,36 +170,56 @@ impl LaneMenu {
     #[allow(clippy::type_complexity)]
     pub fn dialogs(&mut self, ctx: &eframe::egui::Context, app: &mut dawsu_application::Application) -> (Option<(Target, String, Option<String>)>, Option<Target>) {
         use eframe::egui;
+        let current_map = app.document().map(|d| d.path.as_path());
+        if self.rename.as_ref().is_some_and(|(t, ..)| current_map != Some(t.map.as_path())) {
+            self.rename = None;
+        }
+        if self.rename.is_none() {
+            self.rename_focused = false;
+        }
+        if self.colour.as_ref().is_some_and(|(map, ..)| current_map != Some(map.as_path())) {
+            self.colour = None;
+            self.colour_unsaved = false;
+        }
+        if self.delete.as_ref().is_some_and(|(t, ..)| current_map != Some(t.map.as_path())) {
+            self.delete = None;
+        }
         let (mut renamed, mut deleted) = (None, None);
         if let Some((target, colour_key, default_name, text)) = &mut self.rename {
             let (mut apply, mut close) = (false, false);
-            egui::Modal::new(egui::Id::unique("lane-rename")).show(ctx, |ui| {
+            let modal = egui::Modal::new(egui::Id::unique("lane-rename")).show(ctx, |ui| {
                 ui.heading("Rename lane");
                 let field = ui.add(egui::TextEdit::singleline(text).hint_text(default_name.as_str()).char_limit(120).desired_width(280.0));
-                field.request_focus();
+                if !self.rename_focused {
+                    field.request_focus();
+                    self.rename_focused = true;
+                }
                 ui.label(egui::RichText::new("Leave blank to use the sample's name.").small().weak());
                 apply = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.horizontal(|ui| {
-                    close = ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+                    close = ui.button("Cancel").clicked();
                     apply |= ui.button("Rename").clicked();
                 });
             });
+            close |= !modal.any_popup_open && modal.should_close();
             if apply {
                 renamed = Some((target.clone(), colour_key.clone(), lane_name(text, default_name)));
             }
             if apply || close {
                 self.rename = None;
+                self.rename_focused = false;
             }
         }
-        if let Some((colour_key, name)) = &self.colour {
+        if let Some((_, colour_key, name)) = &self.colour {
             let current = app.document().and_then(|d| d.lane_layout()).and_then(|l| l.lane_colours.get(colour_key).cloned());
             let (key, name) = (colour_key.clone(), name.clone());
             let mut close = false;
-            egui::Modal::new(egui::Id::unique("lane-colour")).show(ctx, |ui| {
+            let modal = egui::Modal::new(egui::Id::unique("lane-colour")).show(ctx, |ui| {
                 ui.heading(format!("Lane colour · {name}"));
                 close = crate::inspector::swatches(ui, app, &key, current.as_deref(), &mut self.colour_unsaved);
-                close |= ui.button("Done").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+                close |= ui.button("Done").clicked();
             });
+            close |= !modal.any_popup_open && modal.should_close();
             if close {
                 if std::mem::take(&mut self.colour_unsaved) {
                     let colour = app.document().and_then(|d| d.lane_layout()).and_then(|l| l.lane_colours.get(&key).cloned());
@@ -206,15 +230,16 @@ impl LaneMenu {
         }
         if let Some((target, name, hits)) = &self.delete {
             let (mut yes, mut no) = (false, false);
-            egui::Modal::new(egui::Id::unique("lane-delete")).show(ctx, |ui| {
+            let modal = egui::Modal::new(egui::Id::unique("lane-delete")).show(ctx, |ui| {
                 ui.heading("Delete lane");
                 ui.label(format!("Delete {name} and its {hits} {}?", if *hits == 1 { "hit" } else { "hits" }));
                 ui.label("Undo restores the lane and its hits. The sample file stays in the map folder.");
                 ui.horizontal(|ui| {
-                    no = ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+                    no = ui.button("Cancel").clicked();
                     yes = ui.button("Delete").clicked();
                 });
             });
+            no |= !modal.any_popup_open && modal.should_close();
             if yes {
                 deleted = Some(target.clone());
             }
@@ -331,5 +356,92 @@ mod tests {
         assert_eq!(lane_name("soft-hitclap", "soft-hitclap"), None);
         assert_eq!(lane_name("a\u{7}b", "x"), Some("ab".into()));
         assert_eq!(lane_name(&"é".repeat(130), "x").unwrap().chars().count(), 120);
+    }
+
+    #[test]
+    fn adjacent_for_move_allows_loose_files_and_blocks_crossing_from_folder() {
+        let rows = vec![row(0, "c", Some("drum"), false), row(1, "kick.wav", None, false), row(2, "snare.wav", None, false)];
+        let header = vec![HeaderRow::Folder { group: "drum".into(), count: 1 }, HeaderRow::Lane(0), HeaderRow::Lane(1), HeaderRow::Lane(2)];
+        let lanes = Lanes { rows, header, ..Default::default() };
+        assert_eq!(adjacent_for_move(&lanes, 1, -1, false), None, "cannot cross from loose files into drum folder");
+        assert_eq!(adjacent_for_move(&lanes, 1, 1, false), Some(2));
+        assert_eq!(adjacent_for_move(&lanes, 2, -1, false), Some(1));
+        assert_eq!(adjacent_for_move(&lanes, 2, 1, false), None);
+    }
+
+    #[test]
+    fn open_menu_closes_and_consumes_escape() {
+        use eframe::egui;
+        let lanes = sample();
+        let map = std::path::PathBuf::from("test.osu");
+        let rules = Ctx { lane_count: 4, ..Default::default() };
+        let mut menu = LaneMenu { open: Some((Target { map: map.clone(), source_key: "a".into() }, egui::pos2(20.0, 20.0))), ..Default::default() };
+        let ctx = egui::Context::default();
+        let frame = |events| egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))), events, ..Default::default() };
+        ctx.run_pass(frame(Vec::new()), |ctx| {
+            assert!(menu.show(ctx, &lanes, &rules, Some(&map)).is_none());
+        }).textures_delta.clear();
+        assert!(menu.open.is_some());
+        let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let mut escape_remaining = true;
+        ctx.run_pass(frame(vec![esc]), |ctx| {
+            assert!(menu.show(ctx, &lanes, &rules, Some(&map)).is_none());
+            escape_remaining = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        }).textures_delta.clear();
+        assert!(menu.open.is_none());
+        assert!(!escape_remaining, "Escape must be consumed by the closing menu");
+    }
+
+    #[test]
+    fn rename_dialog_enter_submits_and_escape_cancels_and_map_change_closes() {
+        use eframe::egui;
+        let scratch = dawsu_test_support::Scratch::new("native-lane-rename");
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        std::fs::write(&map, "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n").unwrap();
+        let mut app = dawsu_application::Application::with_data_root(scratch.path("data"));
+        app.request_open(map.clone());
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let doc_path = app.document().unwrap().path.clone();
+        let target = Target { map: doc_path, source_key: "normal-hitnormal".into() };
+        let mut menu = LaneMenu { rename: Some((target.clone(), "Skin|normal-hitnormal".into(), "normal-hitnormal".into(), "Kick".into())), ..Default::default() };
+        let ctx = egui::Context::default();
+        let frame = |events| egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))), events, ..Default::default() };
+        ctx.run_pass(frame(Vec::new()), |ctx| {
+            assert_eq!(menu.dialogs(ctx, &mut app), (None, None));
+        }).textures_delta.clear();
+        assert!(menu.rename.is_some());
+        let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let mut out = (None, None);
+        ctx.run_pass(frame(vec![enter]), |ctx| {
+            out = menu.dialogs(ctx, &mut app);
+        }).textures_delta.clear();
+        assert_eq!(out.0, Some((target.clone(), "Skin|normal-hitnormal".into(), Some("Kick".into()))));
+        assert!(menu.rename.is_none());
+
+        menu.rename = Some((target.clone(), "Skin|normal-hitnormal".into(), "normal-hitnormal".into(), "Snare".into()));
+        ctx.run_pass(frame(Vec::new()), |ctx| {
+            let _ = menu.dialogs(ctx, &mut app);
+        }).textures_delta.clear();
+        let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let mut esc_remaining = true;
+        ctx.run_pass(frame(vec![esc]), |ctx| {
+            out = menu.dialogs(ctx, &mut app);
+            esc_remaining = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        }).textures_delta.clear();
+        assert_eq!(out, (None, None));
+        assert!(menu.rename.is_none());
+        assert!(!esc_remaining, "Escape must be consumed by the Rename modal");
+
+        let other_map = scratch.path("Other.osu");
+        menu.rename = Some((Target { map: other_map.clone(), source_key: "a".into() }, "k".into(), "d".into(), "x".into()));
+        menu.colour = Some((other_map.clone(), "k".into(), "d".into()));
+        menu.delete = Some((Target { map: other_map, source_key: "a".into() }, "d".into(), 1));
+        ctx.run_pass(frame(Vec::new()), |ctx| {
+            let _ = menu.dialogs(ctx, &mut app);
+        }).textures_delta.clear();
+        assert!(!menu.modal(), "all lane modals must close on map switch");
     }
 }

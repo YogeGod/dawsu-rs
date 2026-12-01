@@ -42,6 +42,7 @@ pub fn swatches(ui: &mut egui::Ui, app: &mut Application, colour_key: &str, colo
             }
             if response.on_hover_text(&hex).clicked() {
                 set_lane_colour(app, colour_key, Some(hex), true);
+                *unsaved = false;
                 done = true;
             }
             if i % 18 == 17 {
@@ -59,6 +60,7 @@ pub fn swatches(ui: &mut egui::Ui, app: &mut Application, colour_key: &str, colo
     });
     if colour.is_some() && ui.button("Clear colour").clicked() {
         set_lane_colour(app, colour_key, None, true);
+        *unsaved = false;
         done = true;
     }
     done
