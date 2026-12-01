@@ -207,8 +207,12 @@ fn hs_save_merges_per_role_on_a_circle_and_on_a_slider_head_through_a_green_line
     let text = String::from_utf8(plan.out.to_bytes()).unwrap();
     assert!(text.contains("256,192,1000,1,4,0:3:2:80:\r\n"), "{text}");
     // The head's index 5 and the mix's volume go on a green line at the slider's start, given
-    // back 6 ms later.
+    // back 6 ms later. The bundled osu! finish pair peaks above 0 dBFS and scales the line to 81;
+    // synthetic fallbacks stay below 0 dBFS and keep 70.
+    #[cfg(feature = "bundle-osu-defaults")]
     assert!(text.contains("2000,-100,4,1,5,81,0,0\r\n2006,-100,4,1,0,70,0,0\r\n"), "{text}");
+    #[cfg(not(feature = "bundle-osu-defaults"))]
+    assert!(text.contains("2000,-100,4,1,5,70,0,0\r\n2006,-100,4,1,0,70,0,0\r\n"), "{text}");
     assert!(plan.left_out.is_empty());
     assert!(diagnostics.is_empty(), "{:?}", diagnostics.iter().map(|p| &p.message).collect::<Vec<_>>());
 }

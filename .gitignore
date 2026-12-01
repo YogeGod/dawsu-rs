@@ -5,3 +5,9 @@
 /tools/lazer-oracle/obj/
 /apps/tauri/ui/node_modules/
 /apps/tauri/dist/ui/
+
+# Local scratchpads & machine-specific agent state
+NOW.md
+.gemini/
+.claude/settings.local.json
+.claude/*.local.md

@@ -19,7 +19,7 @@ When dawsu! encounters an unexpected error, it writes a timestamped report (with
 
 ## 3. What to Include in a Bug Report
 
-- **dawsu! version:** Found in **Preferences → Updates** or the installer/ZIP filename (for example `v1.3.0-alpha.1`).
+- **dawsu! version:** Found in **Preferences → Updates** or the installer/ZIP filename (for example `v0.2.0-alpha.1`).
 - **Install method & OS:** Windows Setup Installer or Portable ZIP, plus your Windows version and osu! client (**osu!stable**, **osu!lazer**, or both).
 - **Exact steps to reproduce:** Numbered steps from opening dawsu!. Let us know if the bug also happens on **Try practice mapset** — that makes reproducing it instant.
 - **Expected vs. actual behaviour:** What you expected to happen vs. what happened instead (include exact text from any red error toast, status bar notice, or **Read-back check failed** card).
@@ -28,4 +28,4 @@ When dawsu! encounters an unexpected error, it writes a timestamped report (with
 
 ## 4. Requesting Features
 
-Before opening a **Feature Request**, check [FEATURE-COVERAGE.md](../../FEATURE-COVERAGE.md) and the other wiki pages to see if the capability is already planned or built. When filing a request, explain the mapping problem you want to solve, how you imagine it working in the editor, and how you currently work around it.
+Before opening a **Feature Request**, check [FEATURE-COVERAGE.md](../FEATURE-COVERAGE.md) and the other wiki pages to see if the capability is already planned or built. When filing a request, explain the mapping problem you want to solve, how you imagine it working in the editor, and how you currently work around it.

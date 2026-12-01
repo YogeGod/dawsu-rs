@@ -1,7 +1,8 @@
 [package]
 name = "dawsu-audio"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [features]
 asio-local = ["cpal/asio", "dep:asio-sys"]

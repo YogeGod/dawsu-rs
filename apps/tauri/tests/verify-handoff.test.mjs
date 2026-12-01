@@ -47,7 +47,7 @@ test("isRustAffectingPath returns false for UI-only and docs/scripts paths", () 
     "apps/tauri/ui/src/parts/ToastStack.svelte",
     "apps/tauri/tests/confirm.test.mjs",
     "AGENTS.md",
-    "NOW.md",
+    "docs/PRODUCT.md",
     "tools/everyday-check.mjs",
   ];
   for (const p of uiOnlyPaths) {
@@ -65,6 +65,7 @@ test("isRustAffectingPath returns true for Rust, Cargo, toolchain, capabilities,
     "apps/tauri/capabilities/default.json",
     "apps/tauri/tauri.conf.json",
     "apps/tauri/icons/icon.ico",
+    "assets/osu-defaults-cc-by-nc/normal-hitnormal.wav",
     "crates\\dawsu-application\\src\\lib.rs",
     "apps\\tauri\\capabilities\\default.json",
     "apps\\tauri\\icons\\icon.png",

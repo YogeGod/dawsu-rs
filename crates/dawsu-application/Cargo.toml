@@ -1,10 +1,12 @@
 [package]
 name = "dawsu-application"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [features]
-default = ["stem-separation"]
+default = ["stem-separation", "bundle-osu-defaults"]
+bundle-osu-defaults = []
 stem-separation = ["dep:ort", "dep:reqwest", "dep:sha2", "dep:zip"]
 asio-local = ["dawsu-audio/asio-local"]
 

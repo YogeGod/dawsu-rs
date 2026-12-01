@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Have an idea that would speed up your hitsounding or keysounding workflow? You can also check [FEATURE-COVERAGE.md](https://github.com/YogeGod/dawsu-rs/blob/main/FEATURE-COVERAGE.md) to see what is already planned or built.
+        Have an idea that would speed up your hitsounding or keysounding workflow? You can also check [docs/FEATURE-COVERAGE.md](https://github.com/YogeGod/dawsu-rs/blob/main/docs/FEATURE-COVERAGE.md) to see what is already planned or built.
 
   - type: dropdown
     id: area

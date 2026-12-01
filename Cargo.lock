@@ -913,7 +913,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-application"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "dawsu-audio",
  "dawsu-audio-instruments",
@@ -938,7 +938,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-audio"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "asio-sys",
  "cpal",
@@ -950,7 +950,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-audio-instruments"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "dawsu-audio",
  "dawsu-foundation",
@@ -961,14 +961,14 @@ dependencies = [
 
 [[package]]
 name = "dawsu-editor"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "dawsu-foundation",
 ]
 
 [[package]]
 name = "dawsu-editor-composer"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "dawsu-editor",
  "dawsu-foundation",
@@ -980,7 +980,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-editor-nodal"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "dawsu-editor",
  "dawsu-editor-composer",
@@ -993,11 +993,11 @@ dependencies = [
 
 [[package]]
 name = "dawsu-foundation"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 
 [[package]]
 name = "dawsu-graph"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "dawsu-foundation",
  "serde",
@@ -1006,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-graph-audio"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "dawsu-foundation",
  "dawsu-graph",
@@ -1016,7 +1016,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-hitsounding"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "dawsu-foundation",
  "dawsu-osu-format",
@@ -1028,7 +1028,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-keysounding"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "dawsu-foundation",
  "dawsu-hitsounding",
@@ -1039,7 +1039,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-osu-format"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "dawsu-foundation",
  "dawsu-test-support",
@@ -1048,7 +1048,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-tauri"
-version = "1.3.0-alpha.1"
+version = "0.2.0-alpha.1"
 dependencies = [
  "dawsu-application",
  "dawsu-editor",
@@ -1063,7 +1063,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-test-support"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "dawsu-foundation",
  "serde_json",
