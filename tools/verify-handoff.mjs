@@ -3,26 +3,23 @@
 //
 // Usage: node tools/verify-handoff.mjs [--auto] [--ui-only] [--with-everyday] [--nextest] [--help]
 //
-// Checks:
+// Checks (the editor is the native egui app, apps/native, since the W5-3 cutover):
 //   1. Git working tree cleanliness (warns if dirty)
-//   2. npm run build in apps/tauri/ui
-//   3. npm test in apps/tauri/ui
-//   4. node --test apps/tauri/tests/*.test.mjs
-//   5. cargo clippy --workspace --all-targets --locked -- -D warnings (skipped on UI-only diffs with --auto/--ui-only)
-//   6. cargo test --workspace --locked --no-fail-fast (or cargo nextest with --nextest; skipped on UI-only diffs)
-//   7. Optional (--with-everyday): cargo build -p dawsu-tauri --locked + node tools/everyday-check.mjs
-//   8. git diff --stat origin/main...HEAD with risk flags for Cargo.toml,
-//      Cargo.lock, crates/ count changes, capabilities/, and tauri.conf.json
+//   2. cargo clippy --workspace --all-targets --locked -- -D warnings
+//   3. cargo test --workspace --locked --no-fail-fast (or cargo nextest with --nextest)
+//   4. cargo build -p dawsu-native --locked (the editor binary)
+//      Steps 2-4 are skipped with --ui-only, or with --auto when no Rust/Cargo file changed.
+//   5. --with-everyday: tools/everyday-check.mjs drives the old Tauri WebView2 over CDP and cannot
+//      drive dawsu-native; it is reported as SKIP until a native driver exists.
+//   6. git diff --stat origin/main...HEAD with risk flags for Cargo.toml, Cargo.lock and crates/ count changes
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const uiDir = join(repo, "apps", "tauri", "ui");
-const testsDir = join(repo, "apps", "tauri", "tests");
 const DEFAULT_WIN_LIBCLANG_PATH = "E:/Claude/drum-onnx/venv311/Lib/site-packages/clang/native";
 
 export function resolveTargetDir({ envTargetDir = "", metadataTargetDir = "", repoDir = repo } = {}) {
@@ -40,10 +37,7 @@ export function isRustAffectingPath(filePath) {
   if (!normalized) return false;
   if (normalized.endsWith(".rs")) return true;
   if (/(?:^|\/)(?:Cargo\.toml|Cargo\.lock|rust-toolchain\.toml)$/.test(normalized)) return true;
-  if (normalized.startsWith("capabilities/") || normalized.includes("/capabilities/")) return true;
-  if (normalized === "tauri.conf.json" || normalized.endsWith("/tauri.conf.json")) return true;
-  if (normalized.startsWith("apps/tauri/icons/")) return true;
-  if (normalized.startsWith("assets/osu-defaults-cc-by-nc/")) return true;
+  if (normalized.startsWith("apps/native/assets/") || normalized.startsWith("assets/osu-defaults-cc-by-nc/")) return true;
   return false;
 }
 
@@ -76,9 +70,9 @@ function printHelp() {
   console.log(`Usage: node tools/verify-handoff.mjs [options]
 
 Options:
-  --auto           Skip local Clippy & Rust workspace tests when no Rust/Cargo/Tauri-config files changed
-  --ui-only        Unconditionally skip local Clippy & Rust workspace tests
-  --with-everyday  Also run cargo build -p dawsu-tauri --locked + everyday-check.mjs
+  --auto           Skip Clippy, Rust tests and the editor build when no Rust/Cargo files changed
+  --ui-only        Unconditionally skip Clippy, Rust tests and the editor build
+  --with-everyday  Ask for the built-editor smoke check (SKIP: no dawsu-native driver yet)
   --nextest        Use cargo nextest run --workspace --locked --no-fail-fast for Rust tests
   --help, -h       Show this help and exit`);
 }
@@ -99,25 +93,6 @@ function buildRustEnv() {
     return { ...process.env, LIBCLANG_PATH: DEFAULT_WIN_LIBCLANG_PATH };
   }
   return process.env;
-}
-
-function detectCargoTargetDir(rustEnv) {
-  const envTargetDir = rustEnv.CARGO_TARGET_DIR;
-  if (envTargetDir && envTargetDir.trim()) {
-    return resolveTargetDir({ envTargetDir, repoDir: repo });
-  }
-  const res = spawnSync("cargo", ["metadata", "--no-deps", "--format-version", "1"], {
-    cwd: repo,
-    env: rustEnv,
-    encoding: "utf8",
-  });
-  let metadataTargetDir = "";
-  if (res.status === 0 && res.stdout) {
-    try {
-      metadataTargetDir = JSON.parse(res.stdout)?.target_directory ?? "";
-    } catch {}
-  }
-  return resolveTargetDir({ envTargetDir: "", metadataTargetDir, repoDir: repo });
 }
 
 function ensureSccacheServer(rustEnv) {
@@ -193,12 +168,6 @@ function classifySensitivePath(filePath) {
   }
   if (normalized === "Cargo.lock" || normalized.endsWith("/Cargo.lock")) {
     reasons.push("Cargo.lock");
-  }
-  if (normalized.startsWith("capabilities/") || normalized.includes("/capabilities/")) {
-    reasons.push("capabilities/");
-  }
-  if (normalized === "tauri.conf.json" || normalized.endsWith("/tauri.conf.json")) {
-    reasons.push("tauri.conf.json");
   }
   return reasons;
 }
@@ -283,39 +252,11 @@ function main() {
     const changedPaths = [...new Set([...committedFiles, ...dirtyPaths])];
     if (!changedPaths.some(isRustAffectingPath)) {
       skipRustChecks = true;
-      skipReason = "no Rust/Cargo/Tauri-config files changed vs base";
+      skipReason = "no Rust/Cargo files changed vs base";
     }
   }
 
-  // 2. UI build + UI tests
-  const npmShell = process.platform === "win32";
-  results.push(runCommand("UI build (npm run build)", "npm", ["run", "build"], { cwd: uiDir, shell: npmShell }));
-  results.push(runCommand("UI tests (npm test)", "npm", ["test"], { cwd: uiDir, shell: npmShell }));
-
-  // 3. Tauri frontend/contract tests (expand *.test.mjs in Node for cross-platform shells)
-  const testFiles = existsSync(testsDir)
-    ? readdirSync(testsDir)
-        .filter(name => name.endsWith(".test.mjs"))
-        .sort()
-        .map(name => join("apps", "tauri", "tests", name))
-    : [];
-
-  if (testFiles.length === 0) {
-    section("Tauri JS tests (node --test apps/tauri/tests/*.test.mjs)");
-    console.error(`FAIL: no *.test.mjs files found in ${testsDir}`);
-    results.push({ label: "Tauri JS tests", status: "FAIL", seconds: "0.0" });
-  } else {
-    results.push(
-      runCommand(
-        `Tauri JS tests (${testFiles.length} files)`,
-        process.execPath,
-        ["--test", ...testFiles],
-        { cwd: repo }
-      )
-    );
-  }
-
-  // 4. Rust Clippy + Workspace Tests
+  // 2-4. Rust Clippy, workspace tests and the editor build
   let sccacheStarted = false;
   const startSccacheOnce = () => {
     if (!sccacheStarted) {
@@ -329,12 +270,13 @@ function main() {
     ? "Rust tests (cargo nextest run --workspace --locked --no-fail-fast)"
     : "Rust tests (cargo test --workspace --locked --no-fail-fast)";
 
+  const buildLabel = "Editor build (cargo build -p dawsu-native --locked)";
   if (skipRustChecks) {
-    section("Rust Clippy & Workspace Tests");
-    console.log(`SKIP: ${clippyLabel} (${skipReason})`);
-    console.log(`SKIP: ${testLabel} (${skipReason})`);
-    results.push({ label: clippyLabel, status: "SKIP", seconds: "0.0" });
-    results.push({ label: testLabel, status: "SKIP", seconds: "0.0" });
+    section("Rust Clippy, Workspace Tests & Editor Build");
+    for (const label of [clippyLabel, testLabel, buildLabel]) {
+      console.log(`SKIP: ${label} (${skipReason})`);
+      results.push({ label, status: "SKIP", seconds: "0.0" });
+    }
   } else {
     startSccacheOnce();
     results.push(
@@ -349,49 +291,16 @@ function main() {
       ? ["nextest", "run", "--workspace", "--locked", "--no-fail-fast"]
       : ["test", "--workspace", "--locked", "--no-fail-fast"];
     results.push(runCommand(testLabel, "cargo", testArgs, { env: rustEnv }));
+    results.push(runCommand(buildLabel, "cargo", ["build", "-p", "dawsu-native", "--locked"], { env: rustEnv }));
   }
 
-  // 5. Optional built-editor smoke check (--with-everyday)
+  // 5. Built-editor smoke check (--with-everyday): everyday-check.mjs drives the Tauri WebView2
+  // over CDP, which dawsu-native does not have.
   if (opts.withEveryday) {
-    startSccacheOnce();
-    const buildRes = runCommand(
-      "Editor build (cargo build -p dawsu-tauri --locked)",
-      "cargo",
-      ["build", "-p", "dawsu-tauri", "--locked"],
-      { env: rustEnv }
-    );
-    results.push(buildRes);
-
-    if (buildRes.status === "PASS") {
-      const targetDir = detectCargoTargetDir(rustEnv);
-      const exePath = join(
-        targetDir,
-        "debug",
-        process.platform === "win32" ? "dawsu-tauri.exe" : "dawsu-tauri"
-      );
-      let everydayPassed = false;
-      try {
-        const checkRes = runCommand(
-          "Everyday check (node tools/everyday-check.mjs)",
-          process.execPath,
-          [join("tools", "everyday-check.mjs"), "--exe", exePath],
-          { cwd: repo }
-        );
-        results.push(checkRes);
-        everydayPassed = checkRes.status === "PASS";
-      } finally {
-        if (everydayPassed) {
-          const everydayDir = join(repo, "target", "everyday-check");
-          if (existsSync(everydayDir)) {
-            rmSync(everydayDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
-          }
-        }
-      }
-    } else {
-      section("Everyday check (node tools/everyday-check.mjs)");
-      console.log("SKIP: skipped because dawsu-tauri build failed.");
-      results.push({ label: "Everyday check (node tools/everyday-check.mjs)", status: "SKIP", seconds: "0.0" });
-    }
+    const label = "Everyday check (node tools/everyday-check.mjs)";
+    section(label);
+    console.log("SKIP: everyday-check.mjs drives the removed Tauri WebView2 over CDP and cannot drive dawsu-native yet. Run the manual checklist on a copied map instead.");
+    results.push({ label, status: "SKIP", seconds: "0.0" });
   }
 
   // 6. Diff stat against origin/main...HEAD and sensitive-file flags
@@ -430,7 +339,7 @@ function main() {
 
   section("Handoff risk flags");
   if (flags.length === 0) {
-    console.log("None — no edits to Cargo.toml, Cargo.lock, crates/ count, capabilities/, or tauri.conf.json.");
+    console.log("None — no edits to Cargo.toml, Cargo.lock or the crates/ count.");
   } else {
     for (const flag of flags) console.warn(`FLAG: ${flag}`);
   }
