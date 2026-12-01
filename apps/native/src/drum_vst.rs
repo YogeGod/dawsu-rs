@@ -7,12 +7,14 @@ use dawsu_application::drum_view::DrumView;
 use dawsu_application::{Application, VelocityExportMode};
 use eframe::egui::{self, RichText};
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 #[derive(Default)]
 pub struct DrumVstWindow {
     pub open: bool,
-    /// The installed plug-ins (label, path), read when the window opens and on Refresh.
+    /// The installed plug-ins (label, path), scanned off the UI thread when the window opens and on Refresh.
     installed: Option<Vec<(String, PathBuf)>>,
+    scan_rx: Option<Receiver<Vec<(String, PathBuf)>>>,
     picked: Option<PathBuf>,
     exact: bool,
     status: String,
@@ -35,19 +37,66 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
+/// One-line status for the installed VST3 folder scan.
+pub fn format_installed_status(count: usize) -> String {
+    if count == 0 {
+        "No VST3 plug-ins found in the system VST3 folder. Use Browse… to pick one.".into()
+    } else {
+        format!("Found {} in your VST3 folder.", plural(count, "installed VST3 plug-in", "installed VST3 plug-ins"))
+    }
+}
+
+fn start_installed_scan(state: &mut DrumVstWindow, dirs: Vec<PathBuf>) {
+    if state.scan_rx.is_some() {
+        return;
+    }
+    state.status = "Scanning VST3 folder…".into();
+    let (tx, rx) = mpsc::channel();
+    state.scan_rx = Some(rx);
+    std::thread::spawn(move || {
+        let list: Vec<(String, PathBuf)> = dawsu_application::vst3::list_installed_vst3_in(&dirs).into_iter().map(|p| (p.label, p.path)).collect();
+        let _ = tx.send(list);
+    });
+}
+
+/// Polls the background VST3 directory scan. Returns `true` while a scan is still running.
+fn poll_installed_scan(state: &mut DrumVstWindow) -> bool {
+    let Some(rx) = state.scan_rx.as_ref() else {
+        return false;
+    };
+    match rx.try_recv() {
+        Ok(list) => {
+            state.status = format_installed_status(list.len());
+            state.installed = Some(list);
+            state.scan_rx = None;
+            false
+        }
+        Err(TryRecvError::Empty) => true,
+        Err(TryRecvError::Disconnected) => {
+            state.installed = Some(Vec::new());
+            state.status = format_installed_status(0);
+            state.scan_rx = None;
+            false
+        }
+    }
+}
+
 pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, state: &mut DrumVstWindow) {
     if !state.open {
         return;
     }
-    if state.installed.is_none() {
-        let list: Vec<(String, PathBuf)> = dawsu_application::vst3::list_installed_vst3_in(app.drum_vst_search_dirs()).into_iter().map(|p| (p.label, p.path)).collect();
-        state.status = if list.is_empty() { "No VST3 plug-ins found in the system VST3 folder. Use Browse… to pick one.".into() } else { format!("Found {} in your VST3 folder.", plural(list.len(), "installed VST3 plug-in", "installed VST3 plug-ins")) };
-        state.installed = Some(list);
+    if state.installed.is_none() && state.scan_rx.is_none() {
+        start_installed_scan(state, app.drum_vst_search_dirs().to_vec());
     }
+    if poll_installed_scan(state) {
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    let scanning = state.scan_rx.is_some();
     let live = app.drum_vst().map(|v| (v.plugin_name.clone(), v.plugin_path.clone(), v.is_enabled(), v.routed_notes().len()));
     let loaded = live.is_some();
     let p = &crate::theme::palette();
     let mut load = None;
+    let mut refresh = false;
     let mut open = true;
     let mut spec = crate::chrome::ModalSpec::new("drum-vst", "Drum instrument (VST3)", 620.0);
     spec.radius = 12;
@@ -74,17 +123,27 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
             ui.horizontal(|ui| {
                 let current = state.picked.clone().or_else(|| live.as_ref().map(|l| PathBuf::from(&l.1)));
                 let shown = current.as_ref().map_or_else(
-                    || if installed.is_empty() { "No .vst3 plug-ins found in VST3 folder".to_string() } else { "Choose VST3 drum instrument…".to_string() },
+                    || {
+                        if scanning {
+                            "Scanning VST3 folder…".to_string()
+                        } else if installed.is_empty() {
+                            "No .vst3 plug-ins found in VST3 folder".to_string()
+                        } else {
+                            "Choose VST3 drum instrument…".to_string()
+                        }
+                    },
                     |path| installed.iter().find(|i| &i.1 == path).map_or_else(|| path.display().to_string(), |i| i.0.clone()),
                 );
-                egui::ComboBox::from_id_salt("drum-vst-pick").selected_text(shown).width(260.0).show_ui(ui, |ui| {
-                    for (label, path) in &installed {
-                        if ui.selectable_label(current.as_ref() == Some(path), label).clicked() {
-                            state.picked = Some(path.clone());
+                ui.add_enabled_ui(!scanning, |ui| {
+                    egui::ComboBox::from_id_salt("drum-vst-pick").selected_text(shown).width(260.0).show_ui(ui, |ui| {
+                        for (label, path) in &installed {
+                            if ui.selectable_label(current.as_ref() == Some(path), label).clicked() {
+                                state.picked = Some(path.clone());
+                            }
                         }
-                    }
+                    });
                 });
-                if crate::chrome::primary_button(ui, "Load", state.picked.is_some()).clicked() {
+                if crate::chrome::primary_button(ui, "Load", state.picked.is_some() && !scanning).clicked() {
                     load = state.picked.clone();
                 }
                 if crate::chrome::secondary_button(ui, "Browse…", true).clicked()
@@ -92,8 +151,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
                 {
                     load = Some(path);
                 }
-                if crate::chrome::secondary_button(ui, "Refresh", true).clicked() {
-                    state.installed = None;
+                if crate::chrome::secondary_button(ui, if scanning { "Scanning…" } else { "Refresh" }, !scanning).clicked() {
+                    refresh = true;
                 }
             });
             ui.horizontal_wrapped(|ui| {
@@ -168,6 +227,11 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
             m.close();
         }
     });
+    if refresh {
+        state.installed = None;
+        start_installed_scan(state, app.drum_vst_search_dirs().to_vec());
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    }
     if render_now {
         drums.sync_app(app);
         state.render = match app.render_drum_vst_with_options(mode(state.exact), BounceAudioFormat::Wav16, false, true) {
@@ -190,5 +254,39 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
     }
     if !open {
         state.open = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dawsu_test_support::Scratch;
+
+    #[test]
+    fn installed_status_formats_counts() {
+        assert_eq!(format_installed_status(0), "No VST3 plug-ins found in the system VST3 folder. Use Browse… to pick one.");
+        assert_eq!(format_installed_status(1), "Found 1 installed VST3 plug-in in your VST3 folder.");
+        assert_eq!(format_installed_status(3), "Found 3 installed VST3 plug-ins in your VST3 folder.");
+    }
+
+    #[test]
+    fn installed_scan_runs_on_background_thread_and_populates_state() {
+        let scratch = Scratch::new("native-drum-vst-scan");
+        let dir = scratch.path("vst3");
+        std::fs::create_dir_all(dir.join("DemoDrums.vst3")).unwrap();
+        let mut state = DrumVstWindow::default();
+        start_installed_scan(&mut state, vec![dir]);
+        assert!(state.scan_rx.is_some());
+        assert_eq!(state.status, "Scanning VST3 folder…");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while poll_installed_scan(&mut state) {
+            assert!(std::time::Instant::now() < deadline, "background scan should finish");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(state.scan_rx.is_none());
+        let list = state.installed.as_ref().expect("scan completed");
+        assert_eq!(list.len(), 1);
+        assert!(list[0].0.contains("DemoDrums"));
+        assert_eq!(state.status, "Found 1 installed VST3 plug-in in your VST3 folder.");
     }
 }

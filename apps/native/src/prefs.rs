@@ -1,10 +1,9 @@
 //! Preferences (MAP.md W4-4, Tauri `PreferencesModal.svelte` and `parts/preferences/`): the App
-//! scope's General, Folders, Audio output and Shortcuts tabs, and the This map scope. Every
-//! choice applies the moment it is made, as in Tauri; Close only closes.
+//! scope's General, Folders, Audio output, Editor view, Colours, Shortcuts, MIDI Input & VST3, and
+//! Updates tabs, plus the This map scope. Every choice applies the moment it is made, as in Tauri;
+//! Close only closes.
 //!
-//! Colours is `schemes.rs`. Not here: Editor view (Tauri's panel layouts, which
-//! the native app does not draw), the MIDI input port and the drum-map VST3 switch (Tauri UI
-//! settings with nothing native reading them) and Updates (the Tauri installer's updater).
+//! Colours lives in `schemes.rs`.
 
 use crate::node_graph::js_number;
 use dawsu_application::desktop_services::{AudioOutputSettingsSnapshot, audio_output_settings};
@@ -33,8 +32,40 @@ pub fn write_scale(zoom: f32) {
     let clamped = zoom.clamp(0.9, 2.0);
     let _ = dawsu_foundation::safe_write::write_new(&scale_file(), format!("{clamped:.2}").as_bytes());
 }
-const TABS: [(&str, &str); 7] = [("general", "General"), ("folders", "Folders"), ("audio", "Audio output"), ("colours", "Colours"), ("shortcuts", "Shortcuts"), ("vst3", "VST3 & SoundFonts"), ("updates", "Updates")];
+const TABS: [(&str, &str); 8] = [
+    ("general", "General"),
+    ("folders", "Folders"),
+    ("audio", "Audio output"),
+    ("view", "Editor view"),
+    ("colours", "Colours"),
+    ("shortcuts", "Shortcuts"),
+    ("midi", "MIDI Input & VST3"),
+    ("updates", "Updates"),
+];
 const AUTOSAVE: [(u32, &str); 5] = [(0, "Off"), (15, "15s"), (30, "30s (default)"), (60, "60s"), (120, "120s")];
+
+/// Normalises a tab id passed to `Prefs::show_tab` (`"vst3"` maps to `"midi"`, unknown falls back to `"general"`).
+pub fn normalize_tab(tab: &'static str) -> &'static str {
+    let id = if tab == "vst3" { "midi" } else { tab };
+    if TABS.iter().any(|(known, _)| *known == id) { id } else { "general" }
+}
+
+/// Index in `ports` matching the persisted MIDI input port name, if connected.
+pub fn selected_midi_port_index(saved: Option<&str>, ports: &[String]) -> Option<usize> {
+    let wanted = saved.map(str::trim).filter(|s| !s.is_empty())?;
+    ports.iter().position(|p| p == wanted)
+}
+
+/// Display label for the MIDI input port picker.
+pub fn midi_port_label(saved: Option<&str>, ports: &[String]) -> String {
+    if let Some(idx) = selected_midi_port_index(saved, ports) {
+        return ports[idx].clone();
+    }
+    if let Some(wanted) = saved.map(str::trim).filter(|s| !s.is_empty()) {
+        return format!("{wanted} (not connected)");
+    }
+    "First available port".into()
+}
 
 /// `bufferError`: MME and DirectSound need at least 10 ms, WASAPI and ASIO 2 ms; empty is the
 /// device's default.
@@ -76,6 +107,11 @@ pub struct Prefs {
     scanning: bool,
     scan: Option<Result<serde_json::Value, String>>,
     soundfont: Option<Result<serde_json::Value, String>>,
+    /// MIDI input ports read when opening the MIDI Input & VST3 tab or pressing Refresh.
+    midi_ports: Option<Vec<String>>,
+    midi_error: String,
+    /// Shared Drum Map VST3 toggle (same config file as `drum_detect.rs`).
+    drum_vst3: crate::drum_detect::DrumVst3Config,
     /// The colour choice and the Colours row whose sliders are open.
     colours: crate::schemes::ColorConfig,
     colour_row: Option<&'static str>,
@@ -89,19 +125,19 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None, scanning: false, scan: None, soundfont: None, colours: crate::schemes::ColorConfig::default(), colour_row: None, update_check_rx: None, update_check: None, update_dl_rx: None, update_dl: None, update_armed: false }
+        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None, scanning: false, scan: None, soundfont: None, midi_ports: None, midi_error: String::new(), drum_vst3: crate::drum_detect::DrumVst3Config::default(), colours: crate::schemes::ColorConfig::default(), colour_row: None, update_check_rx: None, update_check: None, update_dl_rx: None, update_dl: None, update_armed: false }
     }
 }
 
 impl Prefs {
     pub fn show(&mut self) {
-        *self = Prefs { open: true, colours: crate::schemes::read(), ..Prefs::default() };
+        *self = Prefs { open: true, colours: crate::schemes::read(), drum_vst3: crate::drum_detect::read_drum_vst3(), ..Prefs::default() };
     }
 
-    /// Opens on `tab` (the start screen's Folders…, Audio and Shortcuts steps).
+    /// Opens on `tab` (the start screen's Folders…, Audio and Shortcuts steps, or View › View settings…).
     pub fn show_tab(&mut self, tab: &'static str) {
         self.show();
-        self.tab = tab;
+        self.tab = normalize_tab(tab);
     }
 }
 
@@ -238,8 +274,9 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
                                 match state.tab {
                                     "folders" => folders(ui, app),
                                     "audio" => audio(ui, app, state),
+                                    "view" => editor_view(ui, app),
                                     "shortcuts" => shortcuts(ui, app, state),
-                                    "vst3" => vst3(ui, app, state),
+                                    "midi" | "vst3" => midi_and_vst3(ui, app, state),
                                     "updates" => updates(ui, app, state, update_state),
                                     "colours" => {
                                         if let Some(next) = crate::schemes::tab(ui, &state.colours, &mut state.colour_row) {
@@ -634,6 +671,54 @@ fn audio(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
     }
 }
 
+/// Editor view preferences (Tauri `PreferencesModal.svelte` `tab === "view"`).
+fn editor_view(ui: &mut egui::Ui, app: &mut Application) {
+    ui.label(RichText::new("Panels and overlays").strong());
+    let mut lane_names = app.preferences().lane_names;
+    let was_lane_names = lane_names;
+    crate::chrome::switch_row(ui, &mut lane_names, "Show lane names", true);
+    if lane_names != was_lane_names {
+        app.update_preferences(|p| p.lane_names = lane_names);
+        app.save_preferences();
+    }
+    let mut step_pads = app.preferences().step_pads_mode;
+    let was_step_pads = step_pads;
+    crate::chrome::switch_row(ui, &mut step_pads, "Show beat step-sequencer pads on lane rows", true);
+    if step_pads != was_step_pads {
+        app.set_step_pads_mode(step_pads);
+    }
+    let mut object_lines = app.preferences().object_lines;
+    let was_object_lines = object_lines;
+    crate::chrome::switch_row(ui, &mut object_lines, "Show object lines", true);
+    if object_lines != was_object_lines {
+        app.update_preferences(|p| p.object_lines = object_lines);
+        app.save_preferences();
+    }
+    ui.separator();
+    ui.label(RichText::new("Panels").strong());
+    let mut show_browser = app.preferences().show_browser;
+    let was_browser = show_browser;
+    crate::chrome::switch_row(ui, &mut show_browser, "Show Browser panel", true);
+    if show_browser != was_browser {
+        app.update_preferences(|p| p.show_browser = show_browser);
+        app.save_preferences();
+    }
+    let mut show_inspector = app.preferences().show_inspector;
+    let was_inspector = show_inspector;
+    crate::chrome::switch_row(ui, &mut show_inspector, "Show Inspector panel", true);
+    if show_inspector != was_inspector {
+        app.update_preferences(|p| p.show_inspector = show_inspector);
+        app.save_preferences();
+    }
+    let mut show_controller = app.preferences().show_controller;
+    let was_controller = show_controller;
+    crate::chrome::switch_row(ui, &mut show_controller, "Show Volume and Mixer panel", true);
+    if show_controller != was_controller {
+        app.update_preferences(|p| p.show_controller = show_controller);
+        app.save_preferences();
+    }
+}
+
 /// `scanSummary`: what a VST3 scan found, in one line.
 pub fn scan_summary(plugins: usize, instruments: usize, skipped: usize) -> String {
     let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
@@ -644,9 +729,64 @@ pub fn scan_summary(plugins: usize, instruments: usize, skipped: usize) -> Strin
     format!("Found {} ({}){}", plural(plugins, "plug-in"), plural(instruments, "instrument"), if skipped > 0 { format!(", {skipped} skipped.") } else { ".".into() })
 }
 
-/// VST3 plug-ins (scan, retry the blocked ones, the list) and the SoundFont / SFZ test.
-fn vst3(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
+/// MIDI input port, VST3 plug-ins (scan, retry blocked, drum-map toggle) and SoundFont / SFZ test.
+fn midi_and_vst3(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
     let p = &crate::theme::palette();
+    if state.midi_ports.is_none() {
+        state.midi_ports = Some(dawsu_application::list_midi_input_ports());
+    }
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("MIDI input").strong());
+        if ui.button("Refresh").clicked() {
+            state.midi_ports = Some(dawsu_application::list_midi_input_ports());
+            state.midi_error.clear();
+        }
+    });
+    caption(ui, "MIDI Record in the transport bar listens on this port.");
+    let ports = state.midi_ports.clone().unwrap_or_default();
+    if ports.is_empty() {
+        caption(ui, "No MIDI input ports found. Connect a MIDI keyboard or drum pad, then press Refresh.");
+    } else {
+        let saved = app.preferences().midi_input_port.clone();
+        let selected_idx = selected_midi_port_index(saved.as_deref(), &ports);
+        let shown = midi_port_label(saved.as_deref(), &ports);
+        let mut picked: Option<Option<(usize, String)>> = None;
+        ui.horizontal(|ui| {
+            ui.label("Input port");
+            egui::ComboBox::from_id_salt("pref-midi-port").selected_text(shown).width(300.0).show_ui(ui, |ui| {
+                if ui.selectable_label(saved.is_none(), "First available port").clicked() {
+                    picked = Some(None);
+                }
+                for (index, name) in ports.iter().enumerate() {
+                    if ui.selectable_label(selected_idx == Some(index), name).clicked() {
+                        picked = Some(Some((index, name.clone())));
+                    }
+                }
+            });
+        });
+        if let Some(choice) = picked {
+            match choice {
+                None => {
+                    app.set_midi_input_port(None);
+                    match app.select_midi_input_port(None) {
+                        Ok(_) => state.midi_error.clear(),
+                        Err(err) => state.midi_error = err,
+                    }
+                }
+                Some((idx, name)) => {
+                    app.set_midi_input_port(Some(name));
+                    match app.select_midi_input_port(Some(idx)) {
+                        Ok(_) => state.midi_error.clear(),
+                        Err(err) => state.midi_error = err,
+                    }
+                }
+            }
+        }
+    }
+    if !state.midi_error.is_empty() {
+        ui.label(RichText::new(&state.midi_error).color(p.error));
+    }
+    ui.separator();
     if state.scanning {
         if let Some(result) = app.poll_vst3_scan() {
             state.scanning = false;
@@ -694,6 +834,19 @@ fn vst3(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
         }
         None => {}
     }
+    let mut use_drum_vst3 = state.drum_vst3.enabled;
+    let was_drum_vst3 = use_drum_vst3;
+    crate::chrome::switch_row(ui, &mut use_drum_vst3, "Use VST3 sounds for drum map", true);
+    if use_drum_vst3 != was_drum_vst3 {
+        state.drum_vst3.enabled = use_drum_vst3;
+        crate::drum_detect::write_drum_vst3(&state.drum_vst3);
+    }
+    let target_name = if state.drum_vst3.plugin_name.is_empty() {
+        "the instrument picked in Keysounds mode or Drum Map Setup"
+    } else {
+        state.drum_vst3.plugin_name.as_str()
+    };
+    caption(ui, &format!("Drum map rows play through {target_name}."));
     ui.separator();
     ui.horizontal(|ui| {
         ui.label(RichText::new("SoundFont / SFZ sampler").strong());
@@ -828,5 +981,41 @@ mod tests {
             assert_eq!(asio_driver_missing(s(0), s(2)), x[6].as_bool().unwrap(), "{x}");
             assert_eq!(can_apply(x[3].as_bool().unwrap(), s(4), s(0), s(2), s(1)), x[7].as_bool().unwrap(), "{x}");
         }
+    }
+
+    #[test]
+    fn tab_normalization_covers_view_and_midi_aliases() {
+        assert_eq!(normalize_tab("view"), "view");
+        assert_eq!(normalize_tab("midi"), "midi");
+        assert_eq!(normalize_tab("vst3"), "midi");
+        assert_eq!(normalize_tab("unknown"), "general");
+        assert!(TABS.iter().any(|(id, label)| *id == "view" && *label == "Editor view"));
+        assert!(TABS.iter().any(|(id, label)| *id == "midi" && *label == "MIDI Input & VST3"));
+    }
+
+    #[test]
+    fn midi_port_selection_matches_connected_or_reports_disconnected() {
+        let ports = vec!["Launchpad Mini".to_string(), "Roland TD-17".to_string()];
+        assert_eq!(selected_midi_port_index(None, &ports), None);
+        assert_eq!(selected_midi_port_index(Some(""), &ports), None);
+        assert_eq!(selected_midi_port_index(Some("Roland TD-17"), &ports), Some(1));
+        assert_eq!(selected_midi_port_index(Some("Missing Pad"), &ports), None);
+        assert_eq!(midi_port_label(None, &ports), "First available port");
+        assert_eq!(midi_port_label(Some("Launchpad Mini"), &ports), "Launchpad Mini");
+        assert_eq!(midi_port_label(Some("Missing Pad"), &ports), "Missing Pad (not connected)");
+    }
+
+    #[test]
+    fn midi_input_port_persists_in_application_preferences() {
+        let scratch = dawsu_test_support::Scratch::new("native-prefs-midi-port");
+        let data = scratch.path("data");
+        {
+            let mut app = Application::with_data_root(data.clone());
+            assert_eq!(app.preferences().midi_input_port, None);
+            app.set_midi_input_port(Some("Roland TD-17".into()));
+            assert_eq!(app.preferences().midi_input_port.as_deref(), Some("Roland TD-17"));
+        }
+        let reloaded = Application::with_data_root(data);
+        assert_eq!(reloaded.preferences().midi_input_port.as_deref(), Some("Roland TD-17"));
     }
 }

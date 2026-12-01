@@ -19,12 +19,12 @@ pub enum Ask {
 }
 
 /// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
-pub const WINDOWS: [&str; 36] = [
+pub const WINDOWS: [&str; 37] = [
     "drumDetection", "separateDrumsAi", "attachDrumStem", "clearDrumStem", "nodeGraph", "preferences", "folders", "startScreen", "export", "quickStart",
     "audioOutput", "keysounds", "drumMap", "openFromOsu", "openCrashLogs", "helpWiki", "helpFaq", "helpBugReport", "revertOriginal", "undoRevert", "copyHitsounds", "mapPreview", "importMidi", "sharedBase", "addLane", "timeSignatures",
     "fit", "deleteActiveLane", "openKeysoundProject", "saveKeysoundProject",
     "exportMidi", "importManiaHitsounds", "reloadInOsu",
-    "placeSoundSet", "saveSoundSet", "soundSetPlacement",
+    "placeSoundSet", "saveSoundSet", "soundSetPlacement", "viewSettings",
 ];
 
 /// The rows that work with no difficulty open (`enabled: "idle"` in Tauri `commands.js`, plus `quickStart`).
@@ -452,5 +452,10 @@ mod tests {
         assert!(enabled("generate", true, &idle), "generate opens when map is open and idle");
         assert!(!enabled("generate", false, &idle), "generate off without map");
         assert!(!enabled("generate", true, &Rules { keys_mode: true, ..idle }), "generate off in Keysounds");
+        assert!(WINDOWS.contains(&"viewSettings"), "View > View settings… is wired to Preferences");
+        assert!(enabled("viewSettings", true, &idle), "viewSettings opens when map is open and idle");
+        assert!(!enabled("viewSettings", false, &idle), "viewSettings off without map");
+        assert!(!enabled("viewSettings", true, &Rules { busy: true, ..idle }), "viewSettings off while busy");
+        assert!(enabled("viewSettings", true, &Rules { keys_mode: true, ..idle }), "viewSettings stays on in Keysounds");
     }
 }
