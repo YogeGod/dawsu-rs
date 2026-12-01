@@ -321,6 +321,8 @@ pub enum Action {
     Solo(Vec<String>),
     /// A click on a drum with no lane: Drum Map Setup, at that drum's row.
     DrumSetup(Option<usize>),
+    /// The lane column's last row: Add lane.
+    AddLane,
     /// A beat step pad clicked: toggle the lane's hit at that time.
     StepHit { row: usize, ms: f64 },
     /// A Browser sample let go on a lane row (its scene row).
@@ -567,7 +569,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     }
 
     // The lanes scroll when they are taller than their space; rows are laid out from `rows_top`.
-    let max_scroll = (lanes_data.header.len() as f32 * ROW_H - lanes.height()).max(0.0);
+    // The rows, then the Add lane row.
+    let max_scroll = ((lanes_data.header.len() + 1) as f32 * ROW_H - lanes.height()).max(0.0);
     view.row_scroll = view.row_scroll.clamp(0.0, max_scroll);
     let rows_top = lanes.top() - view.row_scroll;
     // The rows drawn whole: the first and last slot. A row partly scrolled off is not drawn, so it
@@ -943,6 +946,14 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
     }
 
+    // The lane column's last row: Add lane (Tauri `LaneHeaders`' add-lane row).
+    let add_top = rows_top + lanes_data.header.len() as f32 * ROW_H;
+    if keys.is_none() && add_top >= lanes.top() - 0.5 && add_top + ROW_H <= lanes.bottom() + 0.5 {
+        let add = Rect::from_min_size(Pos2::new(rect.left() + 8.0, add_top + 4.0), egui::vec2(HEADER_W - 16.0, ROW_H - 8.0));
+        if ui.add_enabled_ui(!app.is_busy(), |ui| ui.put(add, egui::Button::new("+ Add lane").frame(false))).inner.on_hover_text("Add a lane for a sample in the map folder, or show a hidden lane").clicked() {
+            actions.push(Action::AddLane);
+        }
+    }
     if let Some((rect, colour)) = thumb {
         painter.rect_filled(rect, 3.0, colour);
     }
