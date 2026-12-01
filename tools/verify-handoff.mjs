@@ -33,18 +33,48 @@ export function resolveTargetDir({ envTargetDir = "", metadataTargetDir = "", re
 export function isRustAffectingPath(filePath) {
   const normalized = String(filePath ?? "")
     .replaceAll("\\", "/")
-    .replace(/^\.\//, "");
+    .replace(/^(?:\.\/)+/, "");
   if (!normalized) return false;
   if (normalized.endsWith(".rs")) return true;
-  if (/(?:^|\/)(?:Cargo\.toml|Cargo\.lock|rust-toolchain\.toml)$/.test(normalized)) return true;
-  if (normalized.startsWith("apps/native/assets/") || normalized.startsWith("assets/osu-defaults-cc-by-nc/")) return true;
+  if (/(?:^|\/)(?:Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|\.?clippy\.toml)$/.test(normalized)) return true;
+  if (normalized.startsWith(".cargo/")) return true;
+  if (
+    normalized.startsWith("apps/native/assets/") ||
+    normalized.startsWith("apps/native/icons/") ||
+    normalized.startsWith("apps/native/src/cases/") ||
+    normalized.startsWith("assets/osu-defaults-cc-by-nc/") ||
+    normalized === "installer/dawsu.iss"
+  ) {
+    return true;
+  }
+  if (
+    !normalized.endsWith(".md") &&
+    (normalized.startsWith("crates/dawsu-hitsounding/drum-map-presets/") ||
+      normalized.startsWith("tests/fixtures/") ||
+      /^(?:crates|apps)\/[^/]+\/tests\//.test(normalized))
+  ) {
+    return true;
+  }
   return false;
 }
 
-function parsePorcelainPath(line) {
-  const raw = line.slice(3).trim();
-  const target = raw.includes(" -> ") ? raw.split(" -> ").at(-1) : raw;
-  return target.replace(/^"(.*)"$/, "$1");
+export function parsePorcelainZ(output) {
+  if (!output) return [];
+  const tokens = String(output).split("\0");
+  const paths = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const entry = tokens[i];
+    if (entry.length < 4) continue;
+    const x = entry[0];
+    const y = entry[1];
+    const path = entry.slice(3);
+    if (path) paths.push(path);
+    if (x === "R" || x === "C" || y === "R" || y === "C") {
+      const orig = tokens[++i];
+      if (orig) paths.push(orig);
+    }
+  }
+  return paths;
 }
 
 function parseCliArgs(argv) {
@@ -231,24 +261,30 @@ function main() {
   }
 
   let committedFiles = [];
+  let diffOk = false;
   if (baseRef) {
-    const diffFilesRes = git(["diff", "--name-only", `${baseRef}...HEAD`]);
-    committedFiles = diffFilesRes.status === 0
-      ? diffFilesRes.stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
-      : [];
+    const diffFilesRes = git(["diff", "--name-only", "--no-renames", "-z", `${baseRef}...HEAD`]);
+    if (diffFilesRes.status === 0) {
+      diffOk = true;
+      committedFiles = diffFilesRes.stdout.split("\0").filter(Boolean);
+    } else {
+      console.warn(`WARN: git diff --name-only --no-renames -z ${baseRef}...HEAD failed; cannot skip Rust checks with --auto.`);
+    }
   }
 
-  const uallStatusRes = git(["status", "--porcelain", "-uall"]);
-  const dirtyPaths = uallStatusRes.status === 0
-    ? uallStatusRes.stdout.split(/\r?\n/).filter(line => line.trim().length > 0).map(parsePorcelainPath)
-    : dirtyLines.map(parsePorcelainPath);
+  const uallStatusRes = git(["status", "--porcelain", "-uall", "-z"]);
+  const statusOk = uallStatusRes.status === 0;
+  if (!statusOk) {
+    console.warn("WARN: git status --porcelain -uall -z failed; cannot skip Rust checks with --auto.");
+  }
+  const dirtyPaths = statusOk ? parsePorcelainZ(uallStatusRes.stdout) : [];
 
   let skipRustChecks = false;
   let skipReason = "";
   if (opts.uiOnly) {
     skipRustChecks = true;
     skipReason = "--ui-only passed";
-  } else if (opts.auto && baseRef) {
+  } else if (opts.auto && baseRef && diffOk && statusOk) {
     const changedPaths = [...new Set([...committedFiles, ...dirtyPaths])];
     if (!changedPaths.some(isRustAffectingPath)) {
       skipRustChecks = true;
@@ -304,12 +340,16 @@ function main() {
   }
 
   // 6. Diff stat against origin/main...HEAD and sensitive-file flags
-  section("Diff summary (origin/main...HEAD)");
+  section(`Diff summary (${baseRef ?? "origin/main"}...HEAD)`);
   const flags = [];
   if (baseRef) {
     const diffStatRes = git(["diff", "--stat", `${baseRef}...HEAD`]);
-    const statOut = diffStatRes.stdout?.trim() ?? "";
-    console.log(statOut || "(no committed diff between " + baseRef + " and HEAD)");
+    if (diffStatRes.status === 0) {
+      const statOut = diffStatRes.stdout?.trim() ?? "";
+      console.log(statOut || "(no committed diff between " + baseRef + " and HEAD)");
+    } else {
+      console.warn(`WARN: git diff --stat ${baseRef}...HEAD failed.`);
+    }
 
     for (const file of committedFiles) {
       const reasons = classifySensitivePath(file);

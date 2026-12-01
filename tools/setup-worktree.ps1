@@ -45,6 +45,8 @@ if ($null -eq $TargetItem) {
 } elseif ($TargetItem.Attributes -band [IO.FileAttributes]::ReparsePoint) {
     $curTarget = if ($TargetItem.Target) { ($TargetItem.Target | Select-Object -First 1) } else { $TargetDest }
     $TargetStatus = "kept junction -> $curTarget"
+} elseif ((Normalize-WinPath $TargetLink) -eq (Normalize-WinPath $TargetDest)) {
+    $TargetStatus = "in-place -> $TargetDest"
 } else {
     Write-Warning "target/ already exists as a regular directory at $TargetLink; leaving intact."
     $TargetStatus = "regular dir (untouched)"
