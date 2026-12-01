@@ -423,6 +423,7 @@ fn opening_second_map_cancels_first_drum_vst_restore_and_drops_stale_ready() {
     app.apply_drum_vst_job_result(JobResult::DrumVstReady {
         generation: gen1,
         saved: saved_vst,
+        note_names: Vec::new(),
         result: Err("stale vst error".into()),
     });
     assert_eq!(app.status, status_before);

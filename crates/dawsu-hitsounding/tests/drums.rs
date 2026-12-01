@@ -292,6 +292,33 @@ fn reported_note_names_become_rows_in_note_order_and_unknown_kits_have_no_table(
 }
 
 #[test]
+fn bundled_instrument_kits_build_valid_drum_maps_with_hihat_chokes() {
+    let mut seq = 0u64;
+    let mut next_id = || {
+        seq += 1;
+        format!("d0000009-0000-4000-8000-{seq:012x}")
+    };
+    for (plugin, want_name, want_kick) in [
+        ("GGD P5 Matt Halpern", "GGD P5", 24),
+        ("GGD Matt Garstka Signature", "GGD Matt Garstka", 36),
+        ("GGD Invasion", "GGD Invasion", 24),
+        ("MT Power DrumKit", "General MIDI", 36),
+    ] {
+        let (kit_name, art) = match_instrument_kit(plugin);
+        assert_eq!(kit_name, want_name, "{plugin}");
+        let map = drum_map_from_kit(kit_name, &art, false, &mut next_id);
+        map.validate().unwrap_or_else(|e| panic!("{kit_name} invalid: {e}"));
+        let kick = map.rows.iter().find(|r| r.name == "Kick").expect("Kick row");
+        assert_eq!(kick.midi_note, Some(want_kick), "{kit_name} kick note");
+        assert_eq!(kick.choke_group, None, "{kit_name} kick must not be choked");
+        assert!(
+            map.rows.iter().any(|r| r.choke_group == Some(1)),
+            "{kit_name} should auto-assign Hi-Hat Choke Group A"
+        );
+    }
+}
+
+#[test]
 fn the_local_corpus_ggd_exports_read_or_are_refused_by_their_header() {
     let Some(files) = corpus("nka") else { return };
     assert_eq!(files.len(), 3, "the corpus's .nka files");

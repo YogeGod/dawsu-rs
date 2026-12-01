@@ -18,6 +18,7 @@
     onselect = null,
     onscan = null,
     onopenmap = null,
+    onrebuild = null,
     onopenbounce = null,
     onadvanced = null,
     onclose = null,
@@ -35,10 +36,11 @@
   const actions = $derived([
     { key: "scan", label: scanning ? "Scanning…" : "Scan VST3", disabled: scanning },
     { key: "map", label: "Drum Map…" },
+    ...(onrebuild ? [{ key: "rebuild", label: "Rebuild Kit Map from Instrument", disabled: loading }] : []),
     ...(onadvanced ? [{ key: "advanced", label: "VST3 Settings & State…" }] : []),
     { key: "bounce", label: "Bounce VST3 Kit…" },
   ]);
-  const run = { scan: () => onscan?.(), map: () => onopenmap?.(), advanced: () => onadvanced?.(), bounce: () => onopenbounce?.() };
+  const run = { scan: () => onscan?.(), map: () => onopenmap?.(), rebuild: () => onrebuild?.(), advanced: () => onadvanced?.(), bounce: () => onopenbounce?.() };
 </script>
 
 <InstrumentMenu {open} {anchor} label="Drum instruments" {status} {groups} {actions}

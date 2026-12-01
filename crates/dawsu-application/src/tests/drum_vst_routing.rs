@@ -168,4 +168,105 @@ mod drum_vst_routing_tests {
             "original .osu file on disk must remain untouched when verification fails"
         );
     }
+
+    #[test]
+    fn vst3_kit_starter_builds_ggd_p5_virtual_lanes_routes_and_persists_without_sibling_bleed() {
+        struct SilentDrumProcessor;
+        impl drum_vst::DrumBlockProcessor for SilentDrumProcessor {
+            fn process_block(
+                &mut self,
+                _sample_rate: f64,
+                _events: &[dawsu_audio_instruments::ShmEvent],
+                left: &mut [f32],
+                right: &mut [f32],
+            ) -> bool {
+                left.fill(0.0);
+                right.fill(0.0);
+                true
+            }
+        }
+        const TEST_MAP: &[u8] = b"osu file format v14\r\n\r\n[General]\r\nAudioFilename: audio.mp3\r\nMode: 0\r\nSampleSet: Normal\r\n\r\n[Metadata]\r\nTitle: Song\r\nArtist: Artist\r\nVersion: Insane\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n";
+        let scratch = Scratch::new("vst3-kit-ggd-p5");
+        let folder = scratch.path("mapset");
+        std::fs::create_dir(&folder).unwrap();
+        let insane = folder.join("Song [Insane].osu");
+        std::fs::write(&insane, TEST_MAP).unwrap();
+
+        let mut app = Application::headless();
+        app.project_root = Some(scratch.path("projects"));
+        let hs_path = app
+            .create_hitsound_diff(&insane, false, Some(crate::HsStarterMode::Vst3Kit))
+            .expect("create Vst3Kit HS diff");
+        app.request_open(hs_path.clone());
+        while app.busy {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(app.document().unwrap().starter_mode, Some(crate::HsStarterMode::Vst3Kit));
+
+        let mut drums = crate::drum_view::DrumView::for_editor();
+        drums.sync_on_document_open(&mut app);
+
+        let summary = drums
+            .build_from_instrument(&mut app, &hs_path, Some("GGD P5"), false, None, false)
+            .expect("build GGD P5 kit map");
+        assert_eq!(summary.source, "preset");
+        assert_eq!(summary.kit_name, "GGD P5");
+        assert!(summary.row_count >= 20, "expected full GGD P5 kit rows, got {}", summary.row_count);
+
+        // Virtual lanes must stay isolated (never collapsed onto normal-hitnormal).
+        let decorated = drums.build_view(&app, true).expect("decorated drum view");
+        let drum_rows = decorated.drum_rows.expect("shown drum rows");
+        assert_eq!(drum_rows.len(), summary.row_count);
+        assert!(
+            decorated.drum_view.rows.iter().all(|r| r.assigned && r.merged_lane_keys.is_empty()),
+            "every GGD P5 virtual row should be assigned and isolated"
+        );
+
+        // Attach a mock Drum VST3 *after* building and verify sync_on_document_open re-syncs routing.
+        let (handle, _source) = crate::drum_vst::DrumVstLiveHandle::new(
+            "vst-ggd-p5".into(),
+            "GGD P5".into(),
+            "GGD P5.vst3".into(),
+            None,
+            true,
+            Box::new(SilentDrumProcessor),
+        );
+        app.drum_vst = Some(handle);
+        assert!(drums.sync_on_document_open(&mut app), "attaching VST3 should trigger re-sync");
+
+        let routed = app.drum_vst.as_ref().unwrap().routed_notes().clone();
+        let kick_lane = SampleIdentity::File("vst-drum-024-kick.wav".into());
+        let snare_lane = SampleIdentity::File("vst-drum-026-snare.wav".into());
+        assert_eq!(routed.get(&kick_lane), Some(&24));
+        assert_eq!(routed.get(&snare_lane), Some(&26));
+
+        // Multi-lane audition burst on VST3-routed virtual lanes must NOT collapse to 1 lane.
+        let burst = app.plan_audition_burst(&[kick_lane.clone(), snare_lane.clone()]);
+        assert_eq!(burst.len(), 2, "both Kick and Snare virtual lanes must audition");
+
+        // Opening sibling gameplay diff must NOT inherit the per-diff VST3 kit.
+        app.request_open(insane.clone());
+        while app.busy {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        drums.sync_on_document_open(&mut app);
+        assert!(
+            drums.active_map(&app).is_none(),
+            "VST3 kit on [Hitsounds] must not bleed into sibling gameplay diff"
+        );
+
+        // Reopening [Hitsounds] in a fresh DrumView must restore the saved GGD P5 DrumMap + virtual lanes.
+        app.request_open(hs_path.clone());
+        while app.busy {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let mut fresh_drums = crate::drum_view::DrumView::for_editor();
+        fresh_drums.sync_on_document_open(&mut app);
+        let restored = fresh_drums.active_map(&app).expect("saved drum map should restore");
+        assert_eq!(restored.name, "GGD P5");
+        assert_eq!(restored.rows.len(), summary.row_count);
+    }
 }

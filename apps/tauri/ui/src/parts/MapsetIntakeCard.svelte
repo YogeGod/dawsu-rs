@@ -156,6 +156,11 @@
                 <strong>12 osu! default lanes</strong>
                 <small>Blank [Hitsounds] diff with osu!'s 12 skin sounds and Drum Map ready.</small>
               </button>
+              <button type="button" class="intake-path" disabled={isBusy || !selectedRefPath}
+                onclick={() => handleCreateHs(selectedRefPath, "vst3_kit")}>
+                <strong>Drum VST3 kit</strong>
+                <small>Blank [Hitsounds] diff ready for a drum plugin like GGD P5. Auto-builds the full kit map.</small>
+              </button>
             {/if}
           </div>
         </details>
@@ -186,6 +191,11 @@
               onclick={() => handleCreateHs(selectedRefPath, "default_12")}>
               <strong>12 osu! default lanes</strong>
               <small>Starts with osu!'s 12 default skin sounds in Drum Map order.</small>
+            </button>
+            <button type="button" class="intake-path" disabled={isBusy || !selectedRefPath}
+              onclick={() => handleCreateHs(selectedRefPath, "vst3_kit")}>
+              <strong>Drum VST3 kit</strong>
+              <small>Opens the drum instrument picker (e.g. GGD P5) and auto-builds the full MIDI drum map.</small>
             </button>
           </div>
         {/if}

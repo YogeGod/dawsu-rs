@@ -116,6 +116,7 @@ pub(crate) fn create_hitsound_diff(
         None | Some("") => None,
         Some("custom_only") => Some(dawsu_application::HsStarterMode::CustomOnly),
         Some("default_12") => Some(dawsu_application::HsStarterMode::Default12),
+        Some("vst3_kit") => Some(dawsu_application::HsStarterMode::Vst3Kit),
         Some(other) => return Err(format!("Unknown starter mode: {other}")),
     };
     let created = ask(&state, |tx| {

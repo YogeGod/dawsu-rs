@@ -405,6 +405,8 @@ impl Application {
                             .and_then(|p| p.settings.drum_vst.clone())
                     })
             }),
+            drum_map_json: document.drum_map_json.clone(),
+            drum_view_enabled: document.drum_view_enabled,
             mixer_fx: (!self.mixer_fx.session().is_empty())
                 .then(|| self.mixer_fx.session().clone()),
             drum_stem_path: self
@@ -1913,6 +1915,24 @@ impl Application {
                                 if cleaned > 0 {
                                     parts.push(format!("Removed {cleaned} redundant greenline{}.", plural(cleaned)));
                                 }
+                                let has_unbounced_vst_drums = document
+                                    .composer
+                                    .hitsounds()
+                                    .moments()
+                                    .iter()
+                                    .flat_map(|m| m.hits())
+                                    .any(|id| match id {
+                                        SampleIdentity::File(name)
+                                            if name.starts_with(crate::app_drum_vst::VST_DRUM_LANE_PREFIX) =>
+                                        {
+                                            !document.files.iter().any(|f| f.eq_ignore_ascii_case(name))
+                                                && document.pending.get(name).is_none()
+                                        }
+                                        _ => false,
+                                    });
+                                if has_unbounced_vst_drums {
+                                    parts.push("Some hits still use live VST3 drum lanes — Bounce VST3 Kit before playing in osu!.".into());
+                                }
                                 if parts.is_empty() { "Saved with backup".into() } else { format!("Saved with backup. {}", parts.join(" ")) }
                             };
                             if let Some(path) = self.pending_open.take() {
@@ -1960,10 +1980,17 @@ impl Application {
         let mut seen = HashSet::new();
         let mut unique = Vec::new();
         for lane in requests {
-            let resolved = hits
-                .and_then(|h| h.lane(lane))
-                .map(|m| m.plays_as())
-                .unwrap_or_else(|| lane.clone());
+            let vst_routed = self
+                .drum_vst
+                .as_ref()
+                .is_some_and(|v| v.routed_note_for(lane).is_some());
+            let resolved = if vst_routed {
+                lane.clone()
+            } else {
+                hits.and_then(|h| h.lane(lane))
+                    .map(|m| m.plays_as())
+                    .unwrap_or_else(|| lane.clone())
+            };
             if seen.insert(resolved) {
                 unique.push(lane.clone());
                 if unique.len() >= MAX_BURST_AUDITIONS {
@@ -2432,7 +2459,7 @@ impl Application {
                     dawsu_hitsounding::decompile(&planned, &folder_files, &|| false, &mut |_, _| {})
                 {
                     match mode {
-                        project::HsStarterMode::CustomOnly => {
+                        project::HsStarterMode::CustomOnly | project::HsStarterMode::Vst3Kit => {
                             let all_hidden: std::collections::BTreeSet<String> = hits
                                 .lanes()
                                 .iter()
@@ -2879,6 +2906,8 @@ pub(crate) fn load(
         rest.is_some_and(|rest| rest.is_empty() || rest.strip_prefix(' ').is_some_and(|n| n.parse::<u32>().is_ok()))
     });
     document.starter_mode = project.as_ref().and_then(|p| p.settings.starter_mode);
+    document.drum_map_json = project.as_ref().and_then(|p| p.settings.drum_map_json.clone());
+    document.drum_view_enabled = project.as_ref().and_then(|p| p.settings.drum_view_enabled);
     if let Some(mode) = project.as_ref().and_then(|p| p.settings.snap_mode) {
         document.composer.snap_mode = mode.into();
     }

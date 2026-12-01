@@ -69,3 +69,19 @@ test("DrumStudioHost recognizes choice.builtin to switch back to samples and upd
   const lanes = readFileSync(new URL("../src/editor/lanes.js", import.meta.url), "utf8");
   assert.match(lanes, /live\?\.loaded\s*&&\s*live\.enabled\s*&&\s*!drumVst3\.enabled/, "Drum Map Setup must only report live VST3 playback when live.enabled is true");
 });
+
+test("DrumStudioHost auto-builds kit map after VST3 load and MapsetIntakeCard offers Drum VST3 kit starter", async () => {
+  const { readFileSync } = await import("node:fs");
+  const host = readFileSync(new URL("../src/parts/DrumStudioHost.svelte", import.meta.url), "utf8");
+  assert.match(host, /kind:\s*"build_kit_map"/, "selectInstrument must auto-invoke build_kit_map after VST3 load");
+  assert.match(host, /opts\?\.force\s*\?\s*true\s*:\s*!barOpen/, "openStudio must open idempotently when force is true");
+
+  const barWithRebuild = render(DrumInstrumentBar, {
+    props: { open: true, plugins: [], onrebuild: () => {} },
+  }).body;
+  assert.match(barWithRebuild, /Rebuild Kit Map from Instrument/);
+
+  const intake = readFileSync(new URL("../src/parts/MapsetIntakeCard.svelte", import.meta.url), "utf8");
+  assert.match(intake, /handleCreateHs\(selectedRefPath,\s*"vst3_kit"\)/);
+  assert.match(intake, /Drum VST3 kit/);
+});

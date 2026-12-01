@@ -41,3 +41,17 @@ test("DrumMapEditorModal shows the active drum map in its preset menu", () => {
   assert.match(html, /<option[^>]*selected[^>]*>Auto-detected kit<\/option>/);
   assert.match(html, /General MIDI/, "says what to do when Test plays nothing");
 });
+
+test("DrumMapEditorModal renders Rebuild from instrument enabled only when a Drum VST3 is loaded", () => {
+  const withoutVst = render(DrumMapEditorModal, {
+    props: { open: true, presets: [], rows: [], onrebuild: () => {}, canRebuild: false },
+  }).body;
+  assert.match(withoutVst, /Rebuild from instrument/);
+  assert.match(withoutVst, /disabled[^>]*title="Load a Drum VST3 instrument first"/);
+
+  const withVst = render(DrumMapEditorModal, {
+    props: { open: true, presets: [], rows: [], onrebuild: () => {}, canRebuild: true },
+  }).body;
+  assert.match(withVst, /Rebuild from instrument/);
+  assert.doesNotMatch(withVst, /disabled[^>]*title="Rebuild rows and MIDI notes from the loaded drum VST3"/);
+});

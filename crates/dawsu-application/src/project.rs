@@ -23,6 +23,7 @@ const MAX_LEGACY_BYTES: u64 = 192 * 1024 * 1024;
 pub enum HsStarterMode {
     CustomOnly,
     Default12,
+    Vst3Kit,
 }
 
 impl HsStarterMode {
@@ -30,6 +31,7 @@ impl HsStarterMode {
         match self {
             Self::CustomOnly => "custom_only",
             Self::Default12 => "default_12",
+            Self::Vst3Kit => "vst3_kit",
         }
     }
 }
@@ -118,6 +120,12 @@ pub(crate) struct SessionSettings {
     /// Per-map Drum VST3 instrument selection, toggle, and saved preset state. Older builds ignore it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drum_vst: Option<DrumVstSession>,
+    /// Per-diff active Drum Map serialized as `.dawsudrum` JSON (no embedded audio). Older builds ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drum_map_json: Option<String>,
+    /// Per-diff Drums view toggle state paired with `drum_map_json`. Older builds ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drum_view_enabled: Option<bool>,
     /// Per-map mixer strip VST3 insert chains, A/B states, and wet/dry settings. Older builds ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mixer_fx: Option<super::mixer_fx::MixerFxSession>,
@@ -169,6 +177,8 @@ impl Default for SessionSettings {
             export_choices: None,
             node_graph_bindings: None,
             drum_vst: None,
+            drum_map_json: None,
+            drum_view_enabled: None,
             mixer_fx: None,
             drum_stem_path: None,
             export_index_schema: BTreeMap::new(),

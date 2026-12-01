@@ -61,6 +61,8 @@ pub struct Document {
     /// job holds it too, so the mapset stays marked open until the job ends.
     pub(crate) presence: Option<Arc<pending::Presence>>,
     pub(crate) node_graph_bindings: Option<std::collections::BTreeMap<String, String>>,
+    pub(crate) drum_map_json: Option<String>,
+    pub(crate) drum_view_enabled: Option<bool>,
 }
 impl Document {
     /// The map's `Title` from the `.osu` metadata, or empty when it has none.
@@ -165,6 +167,8 @@ impl Document {
             pending_sets: Vec::new(),
             presence: None,
             node_graph_bindings: None,
+            drum_map_json: None,
+            drum_view_enabled: None,
         })
     }
     pub fn lane_layout(&self) -> Option<&LaneLayout> {

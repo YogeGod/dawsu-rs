@@ -451,6 +451,7 @@ enum JobResult {
     DrumVstReady {
         generation: u64,
         saved: project::DrumVstSession,
+        note_names: Vec<(u8, String)>,
         result: Result<
             dawsu_audio_instruments::HostSession<dawsu_audio_instruments::ProcessTransport>,
             String,

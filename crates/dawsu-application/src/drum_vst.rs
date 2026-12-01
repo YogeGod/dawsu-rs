@@ -67,6 +67,7 @@ pub struct DrumVstLiveHandle {
     preview_tx: Mutex<SpscProducer<(u8, u8), PREVIEW_RING_CAPACITY>>,
     routed_notes: HashMap<SampleIdentity, u8>,
     muted_vst_lanes: HashSet<SampleIdentity>,
+    cached_note_names: Vec<(u8, String)>,
 }
 
 impl DrumVstLiveHandle {
@@ -93,6 +94,7 @@ impl DrumVstLiveHandle {
             preview_tx: Mutex::new(preview_tx),
             routed_notes: HashMap::new(),
             muted_vst_lanes: HashSet::new(),
+            cached_note_names: Vec::new(),
         };
         let source = DrumVstLiveSource {
             processor,
@@ -139,6 +141,14 @@ impl DrumVstLiveHandle {
 
     pub fn routed_notes(&self) -> &HashMap<SampleIdentity, u8> {
         &self.routed_notes
+    }
+
+    pub fn cached_note_names(&self) -> &[(u8, String)] {
+        &self.cached_note_names
+    }
+
+    pub fn set_cached_note_names(&mut self, names: Vec<(u8, String)>) {
+        self.cached_note_names = names;
     }
 
     pub fn muted_vst_lanes(&self) -> &HashSet<SampleIdentity> {
