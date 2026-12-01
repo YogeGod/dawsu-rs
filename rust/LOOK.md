@@ -117,4 +117,6 @@ Each region is checked with a crop like the ones below.
   - Volume: Volume and Mixer as a segmented control, the ramp shape menu under it, the panel 160 px tall with its 0 to 100 guides numbered inside the lane.
   - Overview: 45 px with an 'Objects overview' label, the green 'All clear' pill and the 'Diffs (N)' button.
   - Status bar: 32 px on #303036; the speed and Pitch buttons, 'Stopped •' then the status, then 'Audio warnings'; Pads and Fit as filled buttons; the file name is gone, as in Tauri.
-  - Left: Tauri draws each object in the overview as its own small marker in two rows; native draws one band per row. The volume slider is not filled up to its knob.
+- **Look 6, overview markers:** done. [screens/look-6-overview.png](screens/look-6-overview.png) has Tauri on top and native below.
+  - Objects as grey diamonds binned into 300 columns (Tauri `overviewBins`), and under them one dot per lane row and column in its moment's volume band (`overviewLaneDots`). The dots come from the scene, so they follow edits; before, the overview kept the moments the map opened with.
+  - The zoom slider is filled with the accent up to its knob.

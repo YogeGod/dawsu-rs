@@ -99,7 +99,65 @@ pub struct Lanes {
     pub header: Vec<HeaderRow>,
     /// The default skin lanes the map hides (Tauri `hiddenSkinCount`): 'Show N default lanes'.
     pub hidden_skin: usize,
+    /// Each moment's time, volume and the scene rows of its hits, for the overview's lane dots.
+    pub overview: Vec<(f64, i32, Vec<usize>)>,
 }
+
+/// The scene's moments as the overview reads them (Tauri `overviewLaneDots` reads `scene.moments`).
+fn overview_moments(scene: &SceneSnapshot) -> Vec<(f64, i32, Vec<usize>)> {
+    scene.moments.hits_by_time().map(|(time, volume, hits)| (time, volume, hits.map(|h| h.row).collect())).collect()
+}
+
+/// Tauri's overview lane dots (`overviewLaneDots`): the lanes with hits, in the order they first
+/// sound, spread over at most 10 rows; one dot per row and column, in its moment's volume band.
+/// Returns (column, row, row count, volume).
+pub fn overview_dots(moments: &[(f64, i32, Vec<usize>)], duration_ms: f64, columns: usize) -> Vec<(usize, usize, usize, i32)> {
+    let mut slots: Vec<usize> = Vec::new();
+    for (_, _, rows) in moments {
+        for &row in rows {
+            if !slots.contains(&row) {
+                slots.push(row);
+            }
+        }
+    }
+    let count = slots.len().min(10);
+    let mut drawn = std::collections::HashSet::new();
+    let mut dots = Vec::new();
+    for (time, volume, rows) in moments {
+        if !(*time >= 0.0 && *time <= duration_ms) || columns == 0 {
+            continue;
+        }
+        let col = ((time / duration_ms * columns as f64) as usize).min(columns - 1);
+        for row in rows {
+            let Some(slot) = slots.iter().position(|s| s == row) else { continue };
+            let row = if count > 1 { slot * (count - 1) / (slots.len() - 1).max(1) } else { 0 };
+            if drawn.insert((row, col)) {
+                dots.push((col, row, count, *volume));
+            }
+        }
+    }
+    dots
+}
+
+/// Tauri's object bins (`overviewBins`): each object's start counted into 300 columns; a column's
+/// strength is 0.3 + 0.7 × its share of the fullest one. Returns (column, strength).
+pub fn overview_bins(points: &[(&'static str, f64, usize)], duration_ms: f64) -> Vec<(usize, f32)> {
+    let mut starts: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
+    for &(_, time, object) in points {
+        starts.entry(object).or_insert(time);
+    }
+    let mut counts = [0u32; OVERVIEW_COLUMNS];
+    for time in starts.into_values() {
+        if (0.0..=duration_ms).contains(&time) && duration_ms > 0.0 {
+            counts[((time / duration_ms * OVERVIEW_COLUMNS as f64) as usize).min(OVERVIEW_COLUMNS - 1)] += 1;
+        }
+    }
+    let most = counts.iter().copied().max().unwrap_or(0).max(1) as f32;
+    counts.iter().enumerate().filter(|(_, c)| **c > 0).map(|(i, c)| (i, 0.3 + 0.7 * *c as f32 / most)).collect()
+}
+
+/// `overviewColumns` in ui/src/editor/helpers.js.
+const OVERVIEW_COLUMNS: usize = 300;
 
 /// The lanes that have at least one hit, in the scene's order (the same view snapshot the Tauri app
 /// draws from, MAP.md W0-2), named and foldered as the Tauri lane headers do (MAP.md W1-3).
@@ -135,7 +193,7 @@ fn finish(scene: &SceneSnapshot, mut rows: Vec<Row>) -> Lanes {
     let hidden_skin = if scene.lane_order.is_empty() { 0 } else { scene.lanes.iter().enumerate().filter(|(i, l)| !scene.lane_order.contains(i) && l.index == Some(0) && l.group.is_some()).count() };
     if layout.is_some_and(|l| l.plain_list()) {
         let header = (0..rows.len()).map(HeaderRow::Lane).collect();
-        return Lanes { rows, header, hidden_skin };
+        return Lanes { rows, header, hidden_skin, overview: overview_moments(scene) };
     }
     let default_order = ["normal", "soft", "drum"].map(String::from);
     let order: Vec<&str> = layout.map_or(&default_order[..], |l| l.folder_order()).iter().map(String::as_str).collect();
@@ -143,7 +201,7 @@ fn finish(scene: &SceneSnapshot, mut rows: Vec<Row>) -> Lanes {
     let mut header = header_rows(&groups, &order);
     // A folded folder keeps its row and hides its lanes (Tauri `collapsedFolders`).
     header.retain(|h| !matches!(h, HeaderRow::Lane(i) if rows[*i].group.is_some_and(|g| layout.is_some_and(|l| l.folder_collapsed(g)))));
-    Lanes { rows, header, hidden_skin }
+    Lanes { rows, header, hidden_skin, overview: overview_moments(scene) }
 }
 
 /// The Drums view's rows, as the backend's drum view decided them (`SceneSnapshot::drum_rows`):
@@ -203,7 +261,7 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
         header.push(HeaderRow::Lane(rows.len()));
         rows.push(row);
     }
-    Lanes { rows, header, hidden_skin: 0 }
+    Lanes { rows, header, hidden_skin: 0, overview: overview_moments(scene) }
 }
 
 /// `familyMains`: each family's main lane among `lanes` (family, index): its lane 1, else its first
@@ -1206,8 +1264,22 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let strip = Rect::from_min_max(Pos2::new(time_left, overview.top() + 4.0), Pos2::new(overview.right() - 8.0, overview.bottom() - 4.0));
     if song.duration_ms > 0.0 {
         let x_of = |ms: f64| strip.left() + (ms / song.duration_ms) as f32 * strip.width();
-        for &(time, volume) in &song.moments {
-            painter.circle_filled(Pos2::new(x_of(time), strip.center().y), 1.5, overview_colour(volume));
+        // Tauri's overview: objects as grey diamonds on top, binned into 300 columns, and one dot per
+        // lane row and column under them in its moment's volume band.
+        let diamond = |c: Pos2, half: f32, fill: egui::Color32| painter.add(egui::Shape::convex_polygon(vec![Pos2::new(c.x, c.y - half), Pos2::new(c.x + half, c.y), Pos2::new(c.x, c.y + half), Pos2::new(c.x - half, c.y)], fill, Stroke::NONE));
+        let band = Rect::from_min_max(Pos2::new(strip.left(), overview.top()), Pos2::new(strip.right(), overview.bottom()));
+        let columns = OVERVIEW_COLUMNS.min((band.width() / 3.0) as usize).max(1);
+        let dots = if band.height() >= 28.0 { overview_dots(&lanes_data.overview, song.duration_ms, columns) } else { Vec::new() };
+        let object_y = if dots.is_empty() { band.center().y } else { band.top() + 7.0 };
+        for (col, strength) in overview_bins(&song.points, song.duration_ms) {
+            let x = band.left() + (col as f32 + 0.5) * band.width() / OVERVIEW_COLUMNS as f32;
+            diamond(Pos2::new(x, object_y), if dots.is_empty() { 3.5 } else { 2.5 }, egui::Color32::from_rgba_unmultiplied(196, 196, 196, (strength * 255.0) as u8));
+        }
+        let (top, height) = (band.top() + 14.0, (band.height() - 18.0).max(10.0));
+        for (col, row, count, volume) in dots {
+            let x = band.left() + (col as f32 + 0.5) * band.width() / columns as f32;
+            let y = if count > 1 { top + row as f32 * height / (count - 1) as f32 } else { top + height / 2.0 };
+            diamond(Pos2::new(x, y), 2.0, overview_colour(volume));
         }
         let window = Rect::from_min_max(Pos2::new(x_of(view.start_ms), strip.top()), Pos2::new(x_of(view.ms_of(width)), strip.bottom()));
         painter.rect_stroke(window, 2.0, Stroke::new(1.0, p.secondary), egui::StrokeKind::Inside);
@@ -1373,6 +1445,19 @@ Version:Hard
         for (volume, colour) in [(100, pink), (75, pink), (74, purple), (45, purple), (44, blue), (5, blue), (0, blue)] {
             assert_eq!(overview_colour(volume), colour, "volume {volume}");
         }
+    }
+
+    /// `overviewLaneDots`: lanes take rows in the order they first sound, one dot per row and
+    /// column; `overviewBins`: each object counted once, at its first point.
+    #[test]
+    fn overview_dots_and_bins_follow_the_js() {
+        let moments = vec![(0.0, 100, vec![7]), (10.0, 50, vec![7, 3]), (990.0, 30, vec![3]), (2000.0, 100, vec![7])];
+        // Lane 7 sounds first: row 0; lane 3 row 1. The two hits of lane 7 in column 0 are one dot;
+        // the moment past the song's end draws nothing.
+        assert_eq!(overview_dots(&moments, 1000.0, 10), vec![(0, 0, 2, 100), (0, 1, 2, 50), (9, 1, 2, 30)]);
+        assert_eq!(overview_dots(&moments, 1000.0, 0), Vec::new());
+        let points = [("circle", 0.0, 0), ("head", 500.0, 1), ("tail", 900.0, 1), ("circle", 501.0, 2)];
+        assert_eq!(overview_bins(&points, 1000.0), vec![(0, 0.65), (150, 1.0)]);
     }
 
     /// Tauri's hitsounds-parity test: eight pads at 1/4 of a 400 ms beat, steps 1 and 3 lit for

@@ -604,15 +604,16 @@ mod tests {
             ],
             header: Vec::new(),
             hidden_skin: 0,
+            overview: Vec::new(),
         };
         // The muted hit (None) counts for no volume; the unselected 100% and 40% stay out.
         assert_eq!(selected_volume_range(&lanes), Some((60, 80)));
         assert_eq!(selected_sounds(&lanes), "Clap (Soft) +1");
-        let none = Lanes { rows: vec![row("Clap", "Soft", &[Some(60)], &[false])], header: Vec::new(), hidden_skin: 0 };
+        let none = Lanes { rows: vec![row("Clap", "Soft", &[Some(60)], &[false])], header: Vec::new(), hidden_skin: 0, overview: Vec::new() };
         assert_eq!(selected_volume_range(&none), None);
         assert_eq!(selected_sounds(&none), "");
         // A drum row has no set.
-        let drum = Lanes { rows: vec![row("Snare 2", "", &[Some(100)], &[true])], header: Vec::new(), hidden_skin: 0 };
+        let drum = Lanes { rows: vec![row("Snare 2", "", &[Some(100)], &[true])], header: Vec::new(), hidden_skin: 0, overview: Vec::new() };
         assert_eq!(selected_sounds(&drum), "Snare 2");
     }
 

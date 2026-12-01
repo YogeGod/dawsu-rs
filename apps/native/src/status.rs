@@ -161,9 +161,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             }
             if let Some(scene) = scene.filter(|_| has_map) {
                 let mut value = zoom_slider_value(zoom);
-                if ui.add(egui::Slider::new(&mut value, ZOOM_MIN..=ZOOM_MAX).show_value(false)).on_hover_text("Timeline zoom").changed() {
-                    ask = Some(Ask::Zoom(value));
-                }
+                // Tauri's range input: the accent up to the knob.
+                ui.scope(|ui| {
+                    ui.visuals_mut().selection.bg_fill = p.accent;
+                    if ui.add(egui::Slider::new(&mut value, ZOOM_MIN..=ZOOM_MAX).show_value(false).trailing_fill(true)).on_hover_text("Timeline zoom").changed() {
+                        ask = Some(Ask::Zoom(value));
+                    }
+                });
                 let bar_button = |text: &str, on: bool| egui::Button::new(RichText::new(text).size(13.0).color(if on { p.accent } else { p.secondary })).fill(if on { p.selected } else { p.control }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 24.0));
                 if ui.add_enabled(!busy, bar_button("Fit", false)).on_hover_text("Fit the difficulty in the timeline").clicked() {
                     ask = Some(Ask::Fit);
