@@ -944,6 +944,13 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             view.pressing = true;
             view.press_at = Some((ms, pos.y));
             actions.push(pointer(dawsu_application::PointerPhase::Down, 1));
+            // A click whose press and release land in one frame (a quick tap) still ends its stroke;
+            // otherwise the editor waits for an Up that never comes and ignores the next press.
+            if released {
+                view.pressing = false;
+                view.press_at = None;
+                actions.push(pointer(dawsu_application::PointerPhase::Up, 1));
+            }
         } else if double && on_lanes {
             actions.push(pointer(dawsu_application::PointerPhase::Down, 2));
             actions.push(pointer(dawsu_application::PointerPhase::Up, 2));

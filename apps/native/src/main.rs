@@ -289,6 +289,15 @@ impl Native {
         }
     }
 
+    /// Tauri `deleteActiveLane`: a lane without hits goes at once, else after a question.
+    fn ask_delete(&mut self, source_key: String, name: String, hits: usize) {
+        if hits == 0 {
+            self.remove_lane(&source_key);
+        } else if let Some(map) = self.app.document().map(|d| d.path.clone()) {
+            self.lane_menu.delete = Some((lane_menu::Target { map, source_key }, name, hits));
+        }
+    }
+
     /// Runs a lane menu item on `self.lanes.rows[row]` (Tauri `runMenuEntry`'s lane and onLane rows).
     fn lane_item(&mut self, item: lane_menu::Item, row: usize) {
         use lane_menu::Item;
@@ -341,11 +350,7 @@ impl Native {
                 Ok(())
             }
             Item::Delete => {
-                if lane.hit_count == 0 {
-                    self.remove_lane(&lane.source_key);
-                } else {
-                    self.lane_menu.delete = Some((target, lane.name.clone(), lane.hit_count));
-                }
+                self.ask_delete(target.source_key, lane.name.clone(), lane.hit_count);
                 Ok(())
             }
         };
@@ -727,9 +732,10 @@ impl eframe::App for Native {
                     }
                     Some(menus::Ask::Window("deleteActiveLane")) => {
                         // As Tauri's `deleteActiveLane`: at once without hits, else after a question.
+                        // The scene's lane, so a lane the filter, Used only or a fold hides still goes.
                         let active = self.app.active_lane();
-                        match self.lanes.rows.iter().position(|r| r.scene_row == active) {
-                            Some(row) => self.lane_item(lane_menu::Item::Delete, row),
+                        match self.scene.as_ref().and_then(|s| s.lanes.get(active)).map(|l| (l.source_key.clone(), l.name.clone(), l.hit_count)) {
+                            Some((key, name, hits)) => self.ask_delete(key, name, hits),
                             None => self.app.set_error(Some("No active lane to delete.".to_string())),
                         }
                     }
