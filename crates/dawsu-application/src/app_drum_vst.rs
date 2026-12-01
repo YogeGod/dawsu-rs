@@ -274,7 +274,8 @@ impl Application {
         self.drum_vst_cancel.store(true, Ordering::Relaxed);
         self.drum_vst_job = None;
         self.drum_vst_loading = false;
-        self.drum_vst_generation += 1;
+        self.drum_vst_generation = self.drum_vst_generation.wrapping_add(1);
+        self.async_jobs.drum_vst_load_result = None;
         self.drum_vst_saved = None;
         self.sync_audio();
         let _ = self.write_session(None, None, None, None);
@@ -398,7 +399,8 @@ impl Application {
         self.drum_vst_cancel.store(true, Ordering::Relaxed);
         self.drum_vst_job = None;
         self.drum_vst_loading = false;
-        self.drum_vst_generation += 1;
+        self.drum_vst_generation = self.drum_vst_generation.wrapping_add(1);
+        self.async_jobs.drum_vst_load_result = None;
         self.drum_vst_saved = None;
         self.clear_live_drum_vst();
         self.sync_audio();

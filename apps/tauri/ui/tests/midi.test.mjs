@@ -97,13 +97,13 @@ test("the VST3 scan says plainly when no plug-ins are installed", () => {
 
 test("a keysound track may use only scanned instruments, sorted by name", () => {
   const plugins = [
-    { id: "2", name: "Zebra", vendor: "u-he", isInstrument: true },
-    { id: "3", name: "Reverb", vendor: "Y", isInstrument: false },
-    { id: "1", name: "Addictive Drums", vendor: "XLN", isInstrument: true },
+    { id: "2", name: "Zebra", vendor: "u-he", path: "C:/VST3/Zebra.vst3", isInstrument: true },
+    { id: "3", name: "Reverb", vendor: "Y", path: "C:/VST3/Reverb.vst3", isInstrument: false },
+    { id: "1", name: "Addictive Drums", vendor: "XLN", path: "C:/VST3/AD.vst3", isInstrument: true },
   ];
   assert.deepEqual(instrumentChoices(plugins), [
-    { id: "1", name: "Addictive Drums", vendor: "XLN" },
-    { id: "2", name: "Zebra", vendor: "u-he" },
+    { id: "1", name: "Addictive Drums", vendor: "XLN", path: "C:/VST3/AD.vst3" },
+    { id: "2", name: "Zebra", vendor: "u-he", path: "C:/VST3/Zebra.vst3" },
   ]);
   assert.deepEqual(instrumentChoices(undefined), []);
 });

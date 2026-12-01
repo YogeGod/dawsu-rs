@@ -1459,7 +1459,22 @@ Version: Normal
         drop(ss_tx);
         app.async_jobs.sound_set_save = None;
 
-        // 7. poll_drum_vst_load tracks generation, pending state, and settled errors
+        // 7. poll_keysounds_vst3_load transitions pending -> settled -> cancelled
+        app.spawn_keysounds_load_vst3(tid, scratch.path("missing-ks-poll.vst3"), None, "MissingKs".into())
+            .unwrap();
+        poll_until(&mut app, |a| !a.has_active_background_jobs());
+        let ks_err = app
+            .poll_keysounds_vst3_load()
+            .expect("settled keysounds load result")
+            .unwrap_err();
+        assert!(!ks_err.is_empty());
+        assert_eq!(
+            app.poll_keysounds_vst3_load(),
+            Some(Err("Keysounds VST3 load was cancelled.".into())),
+            "second poll with no active load must report cancelled instead of hanging"
+        );
+
+        // 8. poll_drum_vst_load tracks monotonic generation, settled errors, and document switches
         let gen1 = app.spawn_load_drum_vst(scratch.path("missing-drum.vst3"), None);
         let gen2 = app.spawn_load_drum_vst(scratch.path("missing-drum-2.vst3"), None);
         assert!(gen2 != gen1);
@@ -1473,5 +1488,24 @@ Version: Normal
             .expect("settled drum load result")
             .unwrap_err();
         assert!(!drum_err.is_empty());
+
+        // A settled Ok result from Doc #1 must never leak across opening Doc #2, even if
+        // document_generation catches up to the old drum_vst_generation.
+        let gen3 = app.spawn_load_drum_vst(scratch.path("missing-drum-3.vst3"), None);
+        poll_until(&mut app, |a| !a.is_drum_vst_loading());
+        app.async_jobs.drum_vst_load_result = Some(Ok(()));
+        let map2 = scratch.path("map2.osu");
+        std::fs::write(&map2, MINIMAL_MAP).unwrap();
+        app.open_now(crate::OpenSource::Map(map2.clone()));
+        poll_until(&mut app, |a| {
+            !a.is_busy()
+                && a.document()
+                    .and_then(|d| d.path.file_name())
+                    == map2.file_name()
+        });
+        assert!(
+            app.poll_drum_vst_load(gen3).is_some_and(|r| r.is_err()),
+            "opening a new map must advance drum_vst_generation monotonically and clear stale results"
+        );
     }
 }

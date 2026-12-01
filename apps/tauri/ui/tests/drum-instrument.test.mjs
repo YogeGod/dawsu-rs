@@ -63,7 +63,9 @@ test("DrumStudioHost recognizes choice.builtin to switch back to samples and upd
   const menu = readFileSync(new URL("../src/parts/InstrumentMenu.svelte", import.meta.url), "utf8");
   assert.match(menu, /style:bottom=/, "upward-opening InstrumentMenu must anchor via bottom so short lists do not float detached");
   const bounce = readFileSync(new URL("../src/parts/Vst3BounceModal.svelte", import.meta.url), "utf8");
-  assert.match(bounce, /Escape[^}]*oncancel/, "Escape while bounce is busy must cancel the background render");
+  assert.match(bounce, /function close\(\)\s*\{\s*if \(busy\) oncancel\?\.\(\);\s*onclose\?\.\(\);\s*\}/, "Vst3BounceModal must cancel an active bounce in close()");
+  assert.match(bounce, /Escape"\)\s*close\(\)/, "Escape must call close()");
+  assert.match(bounce, /aria-label="Close" onclick=\{close\}/, "Close button must call close()");
   const lanes = readFileSync(new URL("../src/editor/lanes.js", import.meta.url), "utf8");
   assert.match(lanes, /live\?\.loaded\s*&&\s*live\.enabled\s*&&\s*!drumVst3\.enabled/, "Drum Map Setup must only report live VST3 playback when live.enabled is true");
 });
