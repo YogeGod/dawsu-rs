@@ -256,7 +256,11 @@ fn filename_hint_for_name(raw: &str, ignore_generic_osu: bool) -> Option<Classif
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|t| !t.is_empty())
         .collect();
-    let has_token = |word: &str| tokens.contains(&word);
+    let has_token = |word: &str| {
+        tokens
+            .iter()
+            .any(|t| *t == word || t.trim_end_matches(|c: char| c.is_ascii_digit()) == word)
+    };
 
     if stem.contains("kick") || stem.contains("bassdrum") || has_token("bd") {
         return Some(ClassifiedRole::Fixed(DrumRole::Kick));
@@ -264,7 +268,15 @@ fn filename_hint_for_name(raw: &str, ignore_generic_osu: bool) -> Option<Classif
     if stem.contains("clap") {
         return Some(ClassifiedRole::Fixed(DrumRole::Clap));
     }
-    if stem.contains("snare") || stem.contains("sidestick") || has_token("snr") || has_token("sd") || has_token("rim") {
+    if stem.contains("snare")
+        || stem.contains("sidestick")
+        || stem.contains("crossstick")
+        || stem.contains("rimshot")
+        || has_token("snr")
+        || has_token("sd")
+        || has_token("sn")
+        || has_token("rim")
+    {
         return Some(ClassifiedRole::Fixed(DrumRole::Snare));
     }
     if (stem.contains("open") && stem.contains("hat"))
@@ -561,19 +573,24 @@ pub(crate) fn extract_features(clip: &AudioClip) -> Option<AcousticFeatures> {
 }
 
 fn classify_audio(f: AcousticFeatures) -> ClassifiedRole {
-    if f.sub_low >= 0.40 || (f.sub_low + f.low_mid >= 0.65 && f.centroid_hz < 500.0 && f.peak_hz < 95.0) {
+    let snare_wire = f.high_mid + f.high;
+    let body = f.sub_low + f.low_mid;
+
+    if f.sub_low >= 0.42
+        || (body >= 0.65 && f.centroid_hz < 500.0 && f.peak_hz < 95.0 && snare_wire < 0.18)
+    {
         return ClassifiedRole::Fixed(DrumRole::Kick);
     }
 
-    if (f.low_mid >= 0.30 || (f.sub_low + f.low_mid >= 0.50 && (75.0..=420.0).contains(&f.peak_hz)))
-        && f.flatness < 0.25
-        && (f.high_mid + f.high) < 0.28
+    if (f.low_mid >= 0.30 || (body >= 0.50 && (75.0..=420.0).contains(&f.peak_hz)))
+        && f.flatness < 0.05
+        && snare_wire < 0.05
     {
         return ClassifiedRole::GenericTom { pitch_hz: f.peak_hz };
     }
 
     // Metal / cymbals have almost no low-mid drum shell punch.
-    if (f.sub_low + f.low_mid) < 0.08 && (f.high_mid + f.high >= 0.45 || f.centroid_hz >= 3800.0) {
+    if body < 0.08 && (snare_wire >= 0.45 || f.centroid_hz >= 3800.0) {
         if f.clap_peaks >= 2 && f.centroid_hz < 7500.0 && f.decay_ms < 320.0 {
             return ClassifiedRole::Fixed(DrumRole::Clap);
         }
@@ -589,11 +606,21 @@ fn classify_audio(f: AcousticFeatures) -> ClassifiedRole {
         return ClassifiedRole::Fixed(DrumRole::Crash);
     }
 
-    if (f.mid + f.high_mid >= 0.35 || (f.low_mid >= 0.08 && (f.high_mid + f.high) >= 0.25)) && f.sub_low < 0.25 {
-        if (f.sub_low + f.low_mid) < 0.12 && f.clap_peaks >= 2 && f.centroid_hz > 1100.0 && f.decay_ms < 320.0 {
+    if f.sub_low < 0.36
+        && (f.mid + f.high_mid >= 0.30
+            || (f.low_mid >= 0.08
+                && (snare_wire >= 0.04 || (f.flatness >= 0.05 && f.mid + snare_wire >= 0.12))))
+    {
+        if body < 0.14 && f.clap_peaks >= 2 && f.centroid_hz > 1100.0 && f.decay_ms < 320.0 {
             return ClassifiedRole::Fixed(DrumRole::Clap);
         }
-        if f.flatness >= 0.12 || f.zcr >= 0.08 || (f.low_mid >= 0.08 && (f.high_mid >= 0.10 || f.high >= 0.15)) {
+        if f.flatness >= 0.05
+            || f.zcr >= 0.045
+            || (f.low_mid >= 0.08 && snare_wire >= 0.04)
+            || (f.mid + f.high_mid >= 0.45
+                && (snare_wire >= 0.15 || f.flatness >= 0.06)
+                && (40.0..=550.0).contains(&f.decay_ms))
+        {
             return ClassifiedRole::Fixed(DrumRole::Snare);
         }
         return ClassifiedRole::Fixed(DrumRole::Perc);
@@ -989,5 +1016,58 @@ mod tests {
         // Standard File at index 3 beats generic File(_), and File(_) beats Skin (even with 999 hits).
         assert_eq!(groups[0].member_indices, vec![3, 1, 2, 0]);
         assert_eq!(groups[0].primary_index, 3);
+    }
+
+    #[test]
+    fn heavy_tight_and_bright_snares_classify_as_snare_while_tonal_perc_stays_perc() {
+        // Low-tuned / punchy rock snare: strong 180 Hz shell body, moderate sub punch, audible wires.
+        let mut rng = Rng(11);
+        let heavy_snare = make_clip(320.0, |t| {
+            let sub = (2.0 * std::f32::consts::PI * 78.0 * t).sin() * (-t / 0.035).exp() * 0.45;
+            let body = (2.0 * std::f32::consts::PI * 185.0 * t).sin() * (-t / 0.060).exp() * 0.70;
+            let wires = rng.next_f32() * (-t / 0.090).exp() * 0.35;
+            sub + body + wires
+        });
+        // Tight / tonal snare: strong fundamental, softer snare wire tail.
+        let mut rng2 = Rng(12);
+        let tight_snare = make_clip(240.0, |t| {
+            let body = (2.0 * std::f32::consts::PI * 220.0 * t).sin() * (-t / 0.055).exp() * 0.75;
+            let crack = (2.0 * std::f32::consts::PI * 950.0 * t).sin() * (-t / 0.025).exp() * 0.35;
+            let wires = rng2.next_f32() * (-t / 0.065).exp() * 0.28;
+            body + crack + wires
+        });
+        // Dry tonal woodblock: narrow mid-band resonance, no snare wire noise.
+        let woodblock = make_clip(140.0, |t| {
+            let f1 = (2.0 * std::f32::consts::PI * 780.0 * t).sin() * 0.80;
+            let f2 = (2.0 * std::f32::consts::PI * 1560.0 * t).sin() * 0.25;
+            (f1 + f2) * (-t / 0.025).exp()
+        });
+
+        let lanes = vec![
+            file_lane("soft-hitclap.wav"),
+            file_lane("normal-hitclap.wav"),
+            file_lane("normal-hitwhistle.wav"),
+        ];
+        let mut clips: HashMap<SampleIdentity, Arc<AudioClip>> = HashMap::new();
+        clips.insert(SampleIdentity::File("soft-hitclap.wav".into()), heavy_snare);
+        clips.insert(SampleIdentity::File("normal-hitclap.wav".into()), tight_snare);
+        clips.insert(SampleIdentity::File("normal-hitwhistle.wav".into()), woodblock);
+
+        let kit = auto_detect_drum_map(&lanes, |id| clips.get(id).cloned());
+        let find = |lane_file: &str| {
+            kit.rows
+                .iter()
+                .find(|r| r.lane.as_deref() == Some(&format!("BeatmapFile|{lane_file}")))
+                .map(|r| r.name.as_str())
+        };
+        assert_eq!(find("soft-hitclap.wav"), Some("Snare"));
+        assert_eq!(find("normal-hitclap.wav"), Some("Snare 2"));
+        assert_eq!(find("normal-hitwhistle.wav"), Some("Perc"));
+
+        // Digit-suffixed short tokens and rimshot/crossstick filenames classify as Snare.
+        assert_eq!(classify_sample_tag("sn1.wav", None), "Snare");
+        assert_eq!(classify_sample_tag("sd02.wav", None), "Snare");
+        assert_eq!(classify_sample_tag("rimshot_tight.wav", None), "Snare");
+        assert_eq!(classify_sample_tag("crossstick.wav", None), "Snare");
     }
 }

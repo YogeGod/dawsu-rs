@@ -96,7 +96,7 @@ export const NO_PLUGINS = "No VST3 plug-ins found. Install one in the system VST
 // The scanned plug-ins a keysound track may use: instruments only, by name.
 export function instrumentChoices(plugins) {
   return (plugins ?? []).filter(plugin => plugin.isInstrument ?? plugin.is_instrument)
-    .map(plugin => ({ id: plugin.id ?? plugin.uid, name: plugin.name, vendor: plugin.vendor ?? "" }))
+    .map(plugin => ({ id: plugin.id ?? plugin.uid, name: plugin.name, vendor: plugin.vendor ?? "", path: plugin.path ?? "" }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 

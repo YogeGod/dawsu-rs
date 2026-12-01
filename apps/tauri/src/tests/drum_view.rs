@@ -300,7 +300,9 @@ fn drum_view_loads_builtin_presets_and_assigns_rows() {
     let shown = read(&drums, &app);
     assert_eq!(shown["drumView"]["enabled"], true);
     assert_eq!(shown["drumView"]["name"], "Two kicks");
-    assert_eq!(shown["drumView"]["presets"].as_array().unwrap().len(), 11);
+    let presets = shown["drumView"]["presets"].as_array().unwrap();
+    assert_eq!(presets.len(), 15);
+    assert!(presets.iter().any(|p| p == "GGD P5"));
     let setup_rows = shown["drumView"]["rows"].as_array().unwrap();
     assert!(!setup_rows.is_empty());
 
@@ -1586,4 +1588,36 @@ fn with_a_drum_map_only_its_rows_lanes_play_through_the_vst3() {
     let names: Vec<String> = routed.iter().map(|(lane, note)| format!("{lane:?}={note}")).collect();
     assert_eq!(routed.len(), 1, "only the Kick row's lane is routed: {names:?}");
     assert!(names[0].contains("Whistle") && names[0].ends_with("=36"), "{names:?}");
+}
+
+/// Async VST3 commands must keep file pickers on `rfd::AsyncFileDialog` (macOS-safe) and load
+/// plug-ins off the editor loop via background start/poll requests, never via synchronous `ask`.
+#[test]
+fn vst3_commands_stay_non_blocking_and_use_async_file_dialogs_and_safe_write() {
+    let drum_cmd = include_str!("../commands/drum_and_graph.rs");
+    let drum_fn = drum_cmd
+        .split("pub(crate) async fn drum_vst_action(")
+        .nth(1)
+        .expect("drum_vst_action must be async fn")
+        .split("pub(crate) fn handle_drum_vst_action(")
+        .next()
+        .unwrap();
+    assert!(!drum_fn.contains("rfd::FileDialog"), "drum_vst_action must use AsyncFileDialog, not sync FileDialog");
+    assert!(drum_fn.contains("Request::DrumVstLoadStart"), "drum_vst_action load must spawn off the editor loop");
+    assert!(drum_fn.contains("Request::DrumVstLoadPoll"), "drum_vst_action load must poll off the editor loop");
+
+    let handle_fn = drum_cmd.split("pub(crate) fn handle_drum_vst_action(").nth(1).unwrap();
+    assert!(!handle_fn.contains("std::fs::write"), "handle_drum_vst_action must use safe_write::write_new");
+
+    let ks_cmd = include_str!("../commands/midi_keysounds.rs");
+    let ks_fn = ks_cmd
+        .split("pub(crate) async fn keysounds_action(")
+        .nth(1)
+        .expect("keysounds_action must be async fn")
+        .split("pub fn keysounds_dedup_report(")
+        .next()
+        .unwrap();
+    assert!(!ks_fn.contains("rfd::FileDialog"), "keysounds_action must use AsyncFileDialog, not sync FileDialog");
+    assert!(ks_fn.contains("Request::KeysoundsLoadVst3Start"), "keysounds_action load_vst3 must spawn off the editor loop");
+    assert!(ks_fn.contains("Request::KeysoundsLoadVst3Poll"), "keysounds_action load_vst3 must poll off the editor loop");
 }

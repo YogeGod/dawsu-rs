@@ -47,6 +47,7 @@
       const cached = await invoke("keysounds_action", { payload: { kind: "view" } }).catch(() => null);
       if (cached?.vst3Plugins?.length) {
         plugins = cached.vst3Plugins;
+        sidecarAvailable = cached.sidecarAvailable !== false;
         return;
       }
     }
@@ -66,8 +67,9 @@
   async function selectInstrument(choice) {
     if (!choice) return;
     // The samples, or the VST3 already loaded: only the live switch changes, nothing reloads.
-    const sameVst = choice.kind !== "builtin" && loadedId && (choice.uid ?? choice.id) === loadedId;
-    if (choice.kind === "builtin" || sameVst) {
+    const isBuiltin = Boolean(choice.builtin || choice.kind === "builtin");
+    const sameVst = !isBuiltin && loadedId && (choice.uid ?? choice.id) === loadedId;
+    if (isBuiltin || sameVst) {
       try {
         if (drumVst?.loaded) await invoke("drum_vst_action", { payload: { kind: "toggle", enabled: Boolean(sameVst) } });
         bridge.callAction("act", null, true);
@@ -83,10 +85,47 @@
       await invoke("drum_vst_action", {
         payload: { kind: "load", pluginPath: choice.path, pluginUid: choice.uid ?? null },
       });
+      const built = await invoke("drum_vst_action", {
+        payload: { kind: "build_kit_map", pluginName: choice.name ?? "" },
+      }).catch(() => null);
+      if (built?.ok) {
+        bridge.showToast({
+          tone: "success",
+          title: `Built ${built.kitName} drum map`,
+          body: `${built.rowCount} kit pieces mapped to MIDI.`,
+        });
+      }
       bridge.callAction("act", null, true);
       barOpen = false;
     } catch (err) {
       reportError("Load Drum VST3", err);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function rebuildFromInstrument() {
+    if (!drumVst?.loaded || busy) return;
+    busy = true;
+    try {
+      const built = await invoke("drum_vst_action", {
+        payload: {
+          kind: "build_kit_map",
+          pluginName: drumVst.pluginName ?? "",
+          refreshNotes: true,
+          createVirtualLanes: true,
+        },
+      });
+      if (built?.ok) {
+        bridge.showToast({
+          tone: "success",
+          title: `Rebuilt ${built.kitName} drum map`,
+          body: `${built.rowCount} kit pieces mapped to MIDI.`,
+        });
+      }
+      bridge.callAction("act", null, true);
+    } catch (err) {
+      reportError("Rebuild Drum Map", err);
     } finally {
       busy = false;
     }
@@ -211,10 +250,10 @@
     }
   }
 
-  function openStudio() {
+  function openStudio(opts = null) {
     if (!bridge.scene) return;
-    // The toolbar's piano slot opens and closes the list.
-    barOpen = !barOpen;
+    // The toolbar's piano slot toggles the list; `{ force: true }` opens it idempotently (e.g. Vst3Kit starter).
+    barOpen = opts?.force ? true : !barOpen;
     if (!barOpen) return;
     if (!plugins.length) scanPlugins();
   }
@@ -252,6 +291,7 @@
     onselect={selectInstrument}
     onscan={() => scanPlugins({ force: true })}
     onopenmap={openMapEditor}
+    onrebuild={drumVst?.loaded ? rebuildFromInstrument : null}
     onadvanced={() => bridge.openModal("openDrumVstModal")}
     onopenbounce={openBounce}
     onclose={() => { barOpen = false; }}
@@ -268,6 +308,8 @@
   onsetchoke={setChoke}
   onimport={importDrumMap}
   onexport={exportDrumMap}
+  onrebuild={rebuildFromInstrument}
+  canRebuild={Boolean(drumVst?.loaded)}
   onclose={() => { mapEditorOpen = false; }}
 />
 

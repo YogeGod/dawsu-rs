@@ -11,7 +11,7 @@ Compare the approved intent with the result. Use the supplied files and diff to 
 
 Get the approved tracker item or plan, base ref, and diff from the caller. The diff must cover the committed, staged, and unstaged changes in scope. Ask for the list of new files and read them directly. If the caller has other work in progress, use their starting status to identify the intended changes.
 
-Read the applicable repository instructions and accepted decisions. Use the rewrite tracker, dictionary, and design notes named in the plan when available. In the Rust checkout, use `DESIGN.md`, `FEATURE-COVERAGE.md`, and the help or release notes when they exist and apply.
+Read the applicable repository instructions and accepted decisions. Use the rewrite tracker, dictionary, and design notes named in the plan when available. In the Rust checkout, use `docs/DESIGN.md`, `docs/FEATURE-COVERAGE.md`, and the help or release notes when they exist and apply.
 
 ## Review
 

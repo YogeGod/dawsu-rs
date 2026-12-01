@@ -15,9 +15,9 @@ If you are an osu! mapper looking to download and use dawsu!, see [README.md](..
 Related project docs:
 
 - [AGENTS.md](../AGENTS.md) — coding invariants, verification rules, and workflow hygiene
-- [PRODUCT.md](../PRODUCT.md) — product scope, stack, and principles
-- [NOW.md](../NOW.md) — active sprint state and recent milestones
-- [FEATURE-COVERAGE.md](../FEATURE-COVERAGE.md) — capability ledger and test evidence
+- [DESIGN.md](DESIGN.md) — editor visual system and layout conventions
+- [PRODUCT.md](PRODUCT.md) — product scope, stack, and principles
+- [FEATURE-COVERAGE.md](FEATURE-COVERAGE.md) — capability ledger and test evidence
 - [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md) — third-party licences and attribution
 
 ## Prerequisites

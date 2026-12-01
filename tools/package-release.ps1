@@ -40,19 +40,78 @@ function Assert-FlatStageDir {
     }
 }
 
+function ConvertTo-WindowsNumericVersion {
+    param([Parameter(Mandatory)][string]$SemVer)
+    if ($SemVer -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$') {
+        throw "Invalid SemVer string '$SemVer' for Windows numeric version conversion."
+    }
+    [long]$major = 0
+    [long]$minor = 0
+    [long]$patch = 0
+    if (-not [long]::TryParse($Matches[1], [ref]$major) -or
+        -not [long]::TryParse($Matches[2], [ref]$minor) -or
+        -not [long]::TryParse($Matches[3], [ref]$patch)) {
+        throw "SemVer numeric component overflow in '$SemVer'."
+    }
+    $pre = $Matches[4]
+    # Keep Windows PE build numbers strictly monotonic within Major.Minor.Patch:
+    #   alpha.N -> N (0..9999), beta.N -> 10000+N, rc.N -> 20000+N, stable -> 30000.
+    [long]$build = 30000
+    if ($pre) {
+        [long]$preNum = 0
+        if ($pre -match '^alpha\.(\d+)$') {
+            if (-not [long]::TryParse($Matches[1], [ref]$preNum) -or $preNum -ge 10000) {
+                throw "Pre-release number out of supported 0..9999 range in '$SemVer'."
+            }
+            $build = $preNum
+        } elseif ($pre -match '^beta\.(\d+)$') {
+            if (-not [long]::TryParse($Matches[1], [ref]$preNum) -or $preNum -ge 10000) {
+                throw "Pre-release number out of supported 0..9999 range in '$SemVer'."
+            }
+            $build = 10000 + $preNum
+        } elseif ($pre -match '^rc\.(\d+)$') {
+            if (-not [long]::TryParse($Matches[1], [ref]$preNum) -or $preNum -ge 10000) {
+                throw "Pre-release number out of supported 0..9999 range in '$SemVer'."
+            }
+            $build = 20000 + $preNum
+        } elseif ($pre -match '(\d+)') {
+            if (-not [long]::TryParse($Matches[1], [ref]$preNum) -or $preNum -ge 10000) {
+                throw "Pre-release number out of supported 0..9999 range in '$SemVer'."
+            }
+            $build = [math]::Max(1, $preNum)
+        } else {
+            $build = 1
+        }
+    }
+    foreach ($part in @($major, $minor, $patch, $build)) {
+        if ($part -lt 0 -or $part -gt 65535) {
+            throw "Windows PE version component out of 0..65535 range in '$SemVer' ($major.$minor.$patch.$build)."
+        }
+    }
+    return "$major.$minor.$patch.$build"
+}
+
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$RootCargoTomlPath = Join-Path $RepoRoot "Cargo.toml"
 $CargoTomlPath = if ($Native) { Join-Path $RepoRoot "apps\native\Cargo.toml" } else { Join-Path $RepoRoot "apps\tauri\Cargo.toml" }
 
 $TauriConfPath = Join-Path $RepoRoot "apps/tauri/tauri.conf.json"
 
-$toml = Get-Content -Raw $CargoTomlPath
+$toml = [System.IO.File]::ReadAllText($CargoTomlPath)
 if ($toml -match '(?m)^version\s*=\s*"([^"]+)"') {
     $CargoVersion = $Matches[1]
+} elseif ($toml -match '(?m)^version\.workspace\s*=\s*true\b') {
+    $rootToml = [System.IO.File]::ReadAllText($RootCargoTomlPath)
+    if ($rootToml -match '(?ms)^\[workspace\.package\]\r?\n(?:[^\[]*?\r?\n)?version\s*=\s*"([^"]+)"') {
+        $CargoVersion = $Matches[1]
+    } else {
+        throw "Could not read [workspace.package] version from $RootCargoTomlPath"
+    }
 } else {
     throw "Could not read version from $CargoTomlPath"
 }
 if (-not $Native) {
-    $ConfVersion = (Get-Content -Raw $TauriConfPath | ConvertFrom-Json).version
+    $ConfVersion = ([System.IO.File]::ReadAllText($TauriConfPath) | ConvertFrom-Json).version
     if (-not $ConfVersion) {
         throw "Could not read version from $TauriConfPath"
     }
@@ -129,7 +188,7 @@ if ($Vst3HostExe) {
     Write-Warning "dawsu_vst3_host.exe not found; packaging without VST3 sidecar."
 }
 
-foreach ($doc in @("README.md", "THIRD-PARTY-NOTICES.md")) {
+foreach ($doc in @("LICENSE", "README.md", "THIRD-PARTY-NOTICES.md")) {
     $docPath = Join-Path $RepoRoot $doc
     if (Test-Path $docPath) {
         Copy-Item $docPath (Join-Path $StageDir $doc)
@@ -166,8 +225,9 @@ if (-not $SkipInstaller) {
 
     if ($Iscc) {
         $IssPath = Join-Path $RepoRoot "installer\dawsu.iss"
-        Write-Host "==> Building Inno Setup installer via $Iscc"
-        & $Iscc "/DMyAppVersion=$Version" "/DSourceDir=$StageDir" "/DOutputDir=$OutputDir" $IssPath
+        $NumericVersion = ConvertTo-WindowsNumericVersion $Version
+        Write-Host "==> Building Inno Setup installer via $Iscc (numeric version $NumericVersion)"
+        & $Iscc "/DMyAppVersion=$Version" "/DMyAppNumericVersion=$NumericVersion" "/DSourceDir=$StageDir" "/DOutputDir=$OutputDir" $IssPath
         if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE" }
     } else {
         Write-Host "==> Inno Setup (ISCC.exe) not found; skipping installer build."

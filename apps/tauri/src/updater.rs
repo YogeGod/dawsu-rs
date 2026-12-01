@@ -1452,16 +1452,28 @@ mod tests {
     fn semver_comparison_handles_stable_prerelease_and_equal() {
         assert!(is_newer_version("0.1.9", "0.2.0"));
         assert!(is_newer_version("v0.1.9", "v0.2.0"));
+        assert!(is_newer_version("0.2.0-alpha.1", "0.2.0-alpha.2"));
+        assert!(is_newer_version("0.2.0-alpha.2", "0.2.0-alpha.10"));
+        assert!(is_newer_version("0.2.0-alpha.1", "0.2.0-beta.1"));
+        assert!(is_newer_version("0.2.0-alpha.1", "0.2.0"));
+        assert!(is_newer_version("v0.2.0-alpha.1", "v0.2.0-alpha.2"));
         assert!(is_newer_version("1.0.0-beta.1", "v1.0.0"));
         assert!(is_newer_version("1.0.0-alpha.1", "1.0.0-beta.1"));
         assert!(is_newer_version("1.0.0-beta.2", "1.0.0-beta.10"));
 
+        assert!(!is_newer_version("0.2.0-alpha.1", "0.2.0-alpha.1"));
+        assert!(!is_newer_version("0.2.0-alpha.1", "0.2.0-alpha.1+build.42"));
+        assert!(!is_newer_version("0.2.0-alpha.2", "0.2.0-alpha.1"));
+        assert!(!is_newer_version("0.2.0", "0.2.0-alpha.1"));
         assert!(!is_newer_version("0.2.0", "0.2.0"));
         assert!(!is_newer_version("v0.2.0", "0.2.0"));
         assert!(!is_newer_version("0.2.0", "0.1.9"));
         assert!(!is_newer_version("1.0.0", "1.0.0-rc.1"));
         assert!(!is_newer_version("invalid", "0.2.0"));
         assert!(!is_newer_version("0.2.0", "not-a-version"));
+        assert!(parse_semver("0.2.0-").is_none());
+        assert!(parse_semver("0.2.0-alpha..1").is_none());
+        assert_eq!(sanitize_semver_dir("v0.2.0-alpha.1").unwrap(), "0.2.0-alpha.1");
     }
 
     #[test]

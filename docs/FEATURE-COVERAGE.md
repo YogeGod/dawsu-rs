@@ -1,7 +1,7 @@
 # Full feature target and current checkpoint
 
 > [!NOTE]
-> This ledger was last fully checked at v1.1 (2026-11-25). The current release is `v1.3.0-alpha.1`; features added since (bundled practice mapset, Ready checklist, Help menu, Export Review `.osu` diff, keysounding roll on the shared ruler, merged drum lanes, skinned objects row) are tracked in [NOW.md](NOW.md) until this file is refreshed.
+> This ledger was last fully checked at v1.1 (2026-11-25). Features added since (bundled practice mapset, Ready checklist, Help menu, Export Review `.osu` diff, keysounding roll on the shared ruler, merged drum lanes, skinned objects row) are tracked in the release notes and design vault until this file is refreshed.
 
 Date: 2026-11-25. This checkpoint covers dawsu! v1.1 (Alpha, `v1.1.0-alpha.3` prep on `agy/v1.1-alpha3-tap-reload-sfz` over `origin/main` `c2f942b`) and records the verification for each row. Tauri is the root workspace desktop app following ADR 0063. Verified counts: 1,152 Rust workspace tests (0 failures), 325 UI tests, 346 Tauri frontend tests, 0 Clippy warnings, and 41/41 steps in `node tools/everyday-check.mjs`.
 
@@ -13,7 +13,7 @@ Shipped in v1.1 (Alpha): the Shared Base Layer across diffs; Drum VST3 hosting w
 
 Native-window and listening checks remain for several workflows. Ordinary Save, HS-mode Save, Generate and Copy render supported sample mixes. Green-line Save and Copy support indexed mixes where the compiler can isolate the slider node's lookup.
 
-Tauri crash recovery passed the two-process Windows check. The start screen offered the recovery copy, Restore reopened the last completed edit as unsaved, and Save archived the copy ([Windows relaunch check](apps/tauri/tests/recovery-relaunch.mjs)). Configurable `Preferences › General` autosave cadence (`Off`, `15s`, `30s`, `60s`, `120s`, single-flight async snapshots) and `recovery/archive/` Discard/stale cleanup landed on `main` (Plan 1 Slice 1, [PR #121](https://github.com/YogeGod/dawsu-rs/pull/121)).
+Tauri crash recovery passed the two-process Windows check. The start screen offered the recovery copy, Restore reopened the last completed edit as unsaved, and Save archived the copy ([Windows relaunch check](../apps/tauri/tests/recovery-relaunch.mjs)). Configurable `Preferences › General` autosave cadence (`Off`, `15s`, `30s`, `60s`, `120s`, single-flight async snapshots) and `recovery/archive/` Discard/stale cleanup landed on `main` (Plan 1 Slice 1, [PR #121](https://github.com/YogeGod/dawsu-rs/pull/121)).
 
 ## Missing from this build
 

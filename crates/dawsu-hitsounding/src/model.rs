@@ -613,6 +613,13 @@ impl Hitsounds {
         self.lanes.insert(at, Lane { identity: identity.clone(), source });
     }
 
+    /// Registers an editable virtual lane (e.g. a live VST3 drum kit piece) without adding any
+    /// file to `folder_files` on disk, and ensures it is visible.
+    pub fn ensure_virtual_lane(&mut self, identity: &SampleIdentity) {
+        self.ensure_lane(identity);
+        self.set_lane_hidden(identity, false);
+    }
+
     /// Registers files added to the mapset, keeping hits and existing lane identities.
     pub fn add_folder_samples(&mut self, names: &[String]) {
         self.folder_files.extend_from_slice(names);

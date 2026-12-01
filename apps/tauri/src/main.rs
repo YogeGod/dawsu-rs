@@ -99,11 +99,30 @@ pub(crate) enum Request {
     /// Starts a VST3 scan on its own thread; `Vst3ScanPoll` reads its result.
     Vst3Scan {
         retry_blocked: bool,
-        response: mpsc::Sender<()>,
+        response: mpsc::Sender<Result<(), String>>,
     },
     Vst3ScanPoll(mpsc::Sender<Option<Result<dawsu_application::Vst3ScanReport, String>>>),
+    /// Starts loading a Drum VST3 on its own thread; `DrumVstLoadPoll` reads its result.
+    DrumVstLoadStart {
+        plugin_path: PathBuf,
+        plugin_uid: Option<String>,
+        response: mpsc::Sender<Result<u64, String>>,
+    },
+    DrumVstLoadPoll {
+        generation: u64,
+        response: mpsc::Sender<Option<Result<Value, String>>>,
+    },
     DrumVstAction(Value, mpsc::Sender<Result<Value, String>>),
     MixerFx(MixerFxAction, mpsc::Sender<Result<Value, String>>),
+    /// Starts loading a Keysounds VST3 on its own thread; `KeysoundsLoadVst3Poll` reads its result.
+    KeysoundsLoadVst3Start {
+        track_id: u64,
+        plugin_path: PathBuf,
+        plugin_uid: Option<String>,
+        plugin_name: String,
+        response: mpsc::Sender<Result<(), String>>,
+    },
+    KeysoundsLoadVst3Poll(mpsc::Sender<Option<Result<Value, String>>>),
     KeysoundsAction(Value, mpsc::Sender<Result<Value, String>>),
     MapsetRevert(MapsetRevertAction, mpsc::Sender<Result<Value, String>>),
     SharedBase(SharedBaseAction, mpsc::Sender<Result<Value, String>>),
@@ -788,14 +807,50 @@ fn editor_thread_with_cache(
                 }
                 Ok(Request::Vst3Scan { retry_blocked, response }) => {
                     // Scanning launches every plug-in (minutes): never on this thread.
-                    app.spawn_vst3_scan(retry_blocked);
-                    let _ = response.send(());
+                    let result = guard(&mut app, &mut fault, |app| {
+                        app.spawn_vst3_scan(retry_blocked);
+                    });
+                    let _ = response.send(result);
                 }
                 Ok(Request::Vst3ScanPoll(response)) => {
-                    let result = app.poll_vst3_scan().map(|r| r.map_err(|e| e.to_string()));
-                    if result.is_some() {
-                        tick_cache.invalidate();
-                    }
+                    let result = match guard(&mut app, &mut fault, |app| {
+                        app.poll();
+                        app.poll_vst3_scan().map(|r| r.map_err(|e| e.to_string()))
+                    }) {
+                        Ok(Some(done)) => {
+                            tick_cache.invalidate();
+                            Some(done)
+                        }
+                        Ok(None) => None,
+                        Err(err) => Some(Err(err)),
+                    };
+                    let _ = response.send(result);
+                }
+                Ok(Request::DrumVstLoadStart { plugin_path, plugin_uid, response }) => {
+                    let result = guard(&mut app, &mut fault, |app| {
+                        app.spawn_load_drum_vst(plugin_path, plugin_uid)
+                    });
+                    tick_cache.drums_rev += 1;
+                    tick_cache.invalidate();
+                    let _ = response.send(result);
+                }
+                Ok(Request::DrumVstLoadPoll { generation, response }) => {
+                    let result = match guard(&mut app, &mut fault, |app| {
+                        app.poll();
+                        app.poll_drum_vst_load(generation).map(|res| {
+                            res?;
+                            drums.0.sync_app(app);
+                            Ok(commands::drum_and_graph::drum_vst_status_json(app))
+                        })
+                    }) {
+                        Ok(Some(done)) => {
+                            tick_cache.drums_rev += 1;
+                            tick_cache.invalidate();
+                            Some(done)
+                        }
+                        Ok(None) => None,
+                        Err(err) => Some(Err(err)),
+                    };
                     let _ = response.send(result);
                 }
                 Ok(Request::DrumVstAction(payload, response)) => {
@@ -820,6 +875,34 @@ fn editor_thread_with_cache(
                         Ok(Err(err)) | Err(err) => Err(err),
                     };
                     let _ = response.send(reply);
+                }
+                Ok(Request::KeysoundsLoadVst3Start {
+                    track_id,
+                    plugin_path,
+                    plugin_uid,
+                    plugin_name,
+                    response,
+                }) => {
+                    let result = guard(&mut app, &mut fault, |app| {
+                        app.spawn_keysounds_load_vst3(track_id, plugin_path, plugin_uid, plugin_name)
+                    })
+                    .and_then(|r| r);
+                    tick_cache.invalidate();
+                    let _ = response.send(result);
+                }
+                Ok(Request::KeysoundsLoadVst3Poll(response)) => {
+                    let result = match guard(&mut app, &mut fault, |app| {
+                        app.poll();
+                        app.poll_keysounds_vst3_load()
+                    }) {
+                        Ok(Some(done)) => {
+                            tick_cache.invalidate();
+                            Some(done)
+                        }
+                        Ok(None) => None,
+                        Err(err) => Some(Err(err)),
+                    };
+                    let _ = response.send(result);
                 }
                 Ok(Request::KeysoundsAction(payload, response)) => {
                     let result = guard(&mut app, &mut fault, |app| {

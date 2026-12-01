@@ -14,7 +14,7 @@ osu! mappers editing hitsounds across difficulties, authoring custom drum kits, 
 
 Edit, audition, share across difficulties, verify, and safely export osu! map audio in a familiar DAW-style arrangement while matching osu!lazer timing, slider, combo, and format semantics.
 
-Shipped in `v1.3.0-alpha.1` (Alpha):
+Shipped in `v0.2.0-alpha.1`:
 
 - Hitsound timeline editor with 3-path mapset intake, bundled synthetic practice mapset, fast `osu!.db`-cached Songs browser, seven editing tools, Rhythm Gallery presets, live tap recording (`Numpad 1–9` / `A–L`), Volume and Mixer panel, and pitch-preserving playback speed (`25%`–`150%`).
 - Shared Base Layer across difficulties with live `Matched / Empty / Orphaned` counts, non-destructive per-difficulty lane rules, and green-line-only volume curves.
@@ -31,7 +31,7 @@ Still open: live VST3 effect mixer returns, licensed sound packs & online map se
 
 ## Operating Context
 
-Project rules and architecture invariants live in [AGENTS.md](AGENTS.md), current sprint tracking in [NOW.md](NOW.md), capability verification in [FEATURE-COVERAGE.md](FEATURE-COVERAGE.md), and full specs/ADRs in the design vault (`E:/Obsidian/Workspace/dawsu-rewrite`). Validation uses copied maps or `tests/fixtures/` only and never modifies original mapsets, sample banks, or plug-in installations.
+Project rules and architecture invariants live in [AGENTS.md](../AGENTS.md), visual system notes in [DESIGN.md](DESIGN.md), capability verification in [FEATURE-COVERAGE.md](FEATURE-COVERAGE.md), and full specs/ADRs in the design vault (`E:/Obsidian/Workspace/dawsu-rewrite`). Validation uses copied maps or `tests/fixtures/` only and never modifies original mapsets, sample banks, or plug-in installations.
 
 ## Product Principles
 

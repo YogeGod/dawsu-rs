@@ -1,6 +1,6 @@
 <script>
   import { bridge } from "../../lib/bridge.svelte.js";
-  import { generateFooter, trackCaption } from "../../lib/keysounds.js";
+  import { generateFooter, isTrackVst3Active, trackCaption } from "../../lib/keysounds.js";
   import { SCALE_DEFS, SCALE_ROOTS } from "../../lib/midi.js";
   import InspectorHead from "../InspectorHead.svelte";
   import InstrumentMenu from "../InstrumentMenu.svelte";
@@ -29,7 +29,7 @@
     title: "VST3 instruments",
     items: (model?.instruments ?? []).map(choice => ({
       key: choice.id, name: choice.name, detail: choice.vendor,
-      active: Boolean(track?.hasVst3) && choice.id === model.pluginId,
+      active: isTrackVst3Active(track, choice, model.pluginId),
       disabled: !model.sidecarAvailable,
     })),
     empty: "None found: Scan VST3",

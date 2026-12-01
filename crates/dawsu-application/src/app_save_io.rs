@@ -225,7 +225,8 @@ impl Application {
         self.drum_vst_cancel.store(true, Ordering::Relaxed);
         self.drum_vst_job = None;
         self.drum_vst_loading = false;
-        self.drum_vst_generation += 1;
+        self.drum_vst_generation = self.drum_vst_generation.wrapping_add(1);
+        self.async_jobs.drum_vst_load_result = None;
         self.drum_vst_saved = None;
         self.clear_live_drum_vst();
         self.unload_all_mixer_fx();
@@ -277,7 +278,8 @@ impl Application {
         self.drum_vst_cancel.store(true, Ordering::Relaxed);
         self.drum_vst_job = None;
         self.drum_vst_loading = false;
-        self.drum_vst_generation += 1;
+        self.drum_vst_generation = self.drum_vst_generation.wrapping_add(1);
+        self.async_jobs.drum_vst_load_result = None;
         self.drum_vst_saved = None;
         self.clear_live_drum_vst();
         self.unload_all_mixer_fx();
@@ -403,6 +405,8 @@ impl Application {
                             .and_then(|p| p.settings.drum_vst.clone())
                     })
             }),
+            drum_map_json: document.drum_map_json.clone(),
+            drum_view_enabled: document.drum_view_enabled,
             mixer_fx: (!self.mixer_fx.session().is_empty())
                 .then(|| self.mixer_fx.session().clone()),
             drum_stem_path: self
@@ -1198,6 +1202,8 @@ impl Application {
             self.drum_vst_cancel = Arc::new(AtomicBool::new(false));
             self.drum_vst_job = None;
             self.drum_vst_loading = false;
+            self.drum_vst_generation = self.drum_vst_generation.wrapping_add(1);
+            self.async_jobs.drum_vst_load_result = None;
         }
         let cancel = self.cancel.clone();
         let defaults = self.preferences.default_samples.clone();
@@ -1422,6 +1428,7 @@ impl Application {
                 self.drum_vst_job = None;
                 self.drum_vst_loading = false;
                 self.set_drum_vst_unavailable_status("background load stopped");
+                self.async_jobs.drum_vst_load_result = Some(Err("background load stopped".into()));
                 self.bump_view_revision();
                 None
             }
@@ -1566,10 +1573,11 @@ impl Application {
                     }
                     let keep_drum_vst = preserve.is_some() && self.drum_vst.is_some();
                     if !keep_drum_vst {
-                        self.drum_vst_generation = self.document_generation;
+                        self.drum_vst_generation = self.drum_vst_generation.wrapping_add(1);
                         self.drum_vst_cancel.store(true, Ordering::Relaxed);
                         self.drum_vst_job = None;
                         self.drum_vst_loading = false;
+                        self.async_jobs.drum_vst_load_result = None;
                         self.drum_vst_saved = None;
                         self.clear_live_drum_vst();
                     }
@@ -1907,6 +1915,24 @@ impl Application {
                                 if cleaned > 0 {
                                     parts.push(format!("Removed {cleaned} redundant greenline{}.", plural(cleaned)));
                                 }
+                                let has_unbounced_vst_drums = document
+                                    .composer
+                                    .hitsounds()
+                                    .moments()
+                                    .iter()
+                                    .flat_map(|m| m.hits())
+                                    .any(|id| match id {
+                                        SampleIdentity::File(name)
+                                            if name.starts_with(crate::app_drum_vst::VST_DRUM_LANE_PREFIX) =>
+                                        {
+                                            !document.files.iter().any(|f| f.eq_ignore_ascii_case(name))
+                                                && document.pending.get(name).is_none()
+                                        }
+                                        _ => false,
+                                    });
+                                if has_unbounced_vst_drums {
+                                    parts.push("Some hits still use live VST3 drum lanes — Bounce VST3 Kit before playing in osu!.".into());
+                                }
                                 if parts.is_empty() { "Saved with backup".into() } else { format!("Saved with backup. {}", parts.join(" ")) }
                             };
                             if let Some(path) = self.pending_open.take() {
@@ -1954,10 +1980,17 @@ impl Application {
         let mut seen = HashSet::new();
         let mut unique = Vec::new();
         for lane in requests {
-            let resolved = hits
-                .and_then(|h| h.lane(lane))
-                .map(|m| m.plays_as())
-                .unwrap_or_else(|| lane.clone());
+            let vst_routed = self
+                .drum_vst
+                .as_ref()
+                .is_some_and(|v| v.routed_note_for(lane).is_some());
+            let resolved = if vst_routed {
+                lane.clone()
+            } else {
+                hits.and_then(|h| h.lane(lane))
+                    .map(|m| m.plays_as())
+                    .unwrap_or_else(|| lane.clone())
+            };
             if seen.insert(resolved) {
                 unique.push(lane.clone());
                 if unique.len() >= MAX_BURST_AUDITIONS {
@@ -2426,7 +2459,7 @@ impl Application {
                     dawsu_hitsounding::decompile(&planned, &folder_files, &|| false, &mut |_, _| {})
                 {
                     match mode {
-                        project::HsStarterMode::CustomOnly => {
+                        project::HsStarterMode::CustomOnly | project::HsStarterMode::Vst3Kit => {
                             let all_hidden: std::collections::BTreeSet<String> = hits
                                 .lanes()
                                 .iter()
@@ -2873,6 +2906,8 @@ pub(crate) fn load(
         rest.is_some_and(|rest| rest.is_empty() || rest.strip_prefix(' ').is_some_and(|n| n.parse::<u32>().is_ok()))
     });
     document.starter_mode = project.as_ref().and_then(|p| p.settings.starter_mode);
+    document.drum_map_json = project.as_ref().and_then(|p| p.settings.drum_map_json.clone());
+    document.drum_view_enabled = project.as_ref().and_then(|p| p.settings.drum_view_enabled);
     if let Some(mode) = project.as_ref().and_then(|p| p.settings.snap_mode) {
         document.composer.snap_mode = mode.into();
     }

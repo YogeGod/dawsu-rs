@@ -291,6 +291,9 @@ test("the Keysounds section holds every control the two old bars had", () => {
   const vst = keysoundsShown(keysoundsModel({ track: { id: 4, name: "Lead", instrument: "Vital (vst3-2)", noteCount: 2, hasVst3: true } }));
   assert.match(vst, /aria-label="Track instrument: Vital"/, "the slot hides the instance id");
   assert.doesNotMatch(vst, /aria-label="Edit instrument"[^>]*\sdisabled/);
+  // The menu tick follows the active track's own loaded VST3 (by vst3Uid or vst3Path), not a modal-wide pluginId.
+  const ksPart = source("keysounds/InspectorKeysounds");
+  assert.match(ksPart, /isTrackVst3Active\(/, "InspectorKeysounds active tick must use isTrackVst3Active");
   // A SoundFont track with more than one preset adds its preset row.
   const soundfont = { id: 4, name: "Lead", instrument: "Piano.sf2", noteCount: 2, isSoundfont: true,
     soundfontPresets: ["Grand", "Upright"], soundfontPreset: 1 };
@@ -377,4 +380,33 @@ test("an Inspector row's select is wide enough for its longest choice, Selected 
   const css = readFileSync(new URL("../src/parts/inspector.css", import.meta.url), "utf8");
   const width = Number(css.match(/\.insp-row select\s*\{[^}]*max-width:\s*(\d+)px/)?.[1]);
   assert.ok(width >= 120 && width <= 124, `max-width ${width}px`);
+});
+
+test("Keysounds instrument tick matches per-track vst3Uid and vst3Path-only tracks without leaking modal pluginId", async () => {
+  const { isTrackVst3Active } = await import("../src/lib/keysounds.js");
+  const { instrumentChoices } = await import("../src/lib/midi.js");
+  const { default: InstrumentMenu } = await import("../src/parts/InstrumentMenu.svelte");
+  const choices = instrumentChoices([
+    { id: "UID-K7", name: "Kontakt 7", vendor: "NI", path: "C:/VST3/Kontakt 7.vst3", isInstrument: true },
+    { id: "UID-SR", name: "Serum", vendor: "Xfer", path: "C:/VST3/Serum.vst3", isInstrument: true },
+  ]);
+  const renderTicks = (track, fallbackId = "UID-SR") => render(InstrumentMenu, {
+    props: {
+      open: true,
+      groups: [{
+        title: "VST3 instruments",
+        items: choices.map(c => ({ key: c.id, name: c.name, detail: c.vendor, active: isTrackVst3Active(track, c, fallbackId) })),
+      }],
+    },
+  }).body;
+
+  // Track 1 has Kontakt 7 by UID while modal-wide fallbackId still holds Track 2's Serum.
+  const byUid = renderTicks({ hasVst3: true, vst3Uid: "UID-K7", vst3Path: "C:/VST3/Kontakt 7.vst3" }, "UID-SR");
+  assert.match(byUid, /aria-checked="true"[^>]*><span[^>]*>✓<\/span> <span[^>]*>Kontakt 7/);
+  assert.match(byUid, /aria-checked="false"[^>]*><span[^>]*><\/span> <span[^>]*>Serum/);
+
+  // Track loaded by path with null vst3Uid (e.g. from .dawsuks) still ticks Kontakt 7 via choice.path.
+  const byPath = renderTicks({ hasVst3: true, vst3Uid: null, vst3Path: "C:/VST3/Kontakt 7.vst3" }, "UID-SR");
+  assert.match(byPath, /aria-checked="true"[^>]*><span[^>]*>✓<\/span> <span[^>]*>Kontakt 7/);
+  assert.match(byPath, /aria-checked="false"[^>]*><span[^>]*><\/span> <span[^>]*>Serum/);
 });

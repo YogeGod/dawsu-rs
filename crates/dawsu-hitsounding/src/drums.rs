@@ -700,6 +700,214 @@ pub fn ggd_matt_garstka() -> Vec<Articulation> {
         a("STACK", "Hit", None),
     ]
 }
+
+/// GGD P5 (Periphery V: Matt Halpern Signature Pack) default GGD mapping layout.
+pub fn ggd_p5() -> Vec<Articulation> {
+    let a = |group: &str, item: &str, note: Option<u8>| Articulation { group: group.into(), item: item.into(), note };
+    vec![
+        a("KICK", "Hit", Some(24)),
+        a("SNARE", "Hit", Some(26)),
+        a("SNARE", "Flam", Some(27)),
+        a("SNARE", "Ruff", Some(28)),
+        a("SNARE", "Wires Off", Some(29)),
+        a("SNARE", "Sidestick", Some(30)),
+        a("TOMS", "Tom 1: Hit", Some(33)),
+        a("TOMS", "Tom 2: Hit", Some(34)),
+        a("TOMS", "Tom 3: Hit", Some(35)),
+        a("TOMS", "Tom 4: Hit", Some(36)),
+        a("HATS", "Tip Tight", Some(41)),
+        a("HATS", "Edge Tight", Some(42)),
+        a("HATS", "Tip Closed", Some(43)),
+        a("HATS", "Edge Closed", Some(44)),
+        a("HATS", "Open 1", Some(45)),
+        a("HATS", "Open 2", Some(46)),
+        a("HATS", "Open 3", Some(47)),
+        a("HATS", "Pedal", Some(48)),
+        a("CRASHES", "Main Crash L: Hit", Some(52)),
+        a("CRASHES", "Main Crash L: Choke", Some(53)),
+        a("CRASHES", "Main Crash R: Hit", Some(54)),
+        a("CRASHES", "Main Crash R: Choke", Some(55)),
+        a("CRASHES", "Wide Crash L: Hit", Some(58)),
+        a("CRASHES", "Wide Crash L: Choke", Some(59)),
+        a("RIDE", "Bell", Some(61)),
+        a("RIDE", "Ride", Some(62)),
+        a("CHINA", "Hit", Some(64)),
+        a("CHINA", "Choke", Some(65)),
+        a("SPLASHES", "Splash L: Hit", Some(67)),
+        a("SPLASHES", "Splash L: Choke", Some(68)),
+        a("STACK", "Hit", Some(70)),
+    ]
+}
+
+/// GGD Invasion / P4 default mapping layout.
+pub fn ggd_invasion() -> Vec<Articulation> {
+    let a = |group: &str, item: &str, note: Option<u8>| Articulation { group: group.into(), item: item.into(), note };
+    vec![
+        a("KICK", "Hit", Some(24)),
+        a("SNARE", "Hit", Some(26)),
+        a("SNARE", "Flam", Some(27)),
+        a("SNARE", "Ruff", Some(28)),
+        a("SNARE", "Wires Off", Some(29)),
+        a("SNARE", "Sidestick", Some(30)),
+        a("TOMS", "Tom 1: Hit", Some(33)),
+        a("TOMS", "Tom 2: Hit", Some(34)),
+        a("TOMS", "Tom 3: Hit", Some(35)),
+        a("TOMS", "Tom 4: Hit", Some(36)),
+        a("HATS", "Tip Tight", Some(41)),
+        a("HATS", "Edge Tight", Some(42)),
+        a("HATS", "Tip Closed", Some(43)),
+        a("HATS", "Edge Closed", Some(44)),
+        a("HATS", "Open 1", Some(45)),
+        a("HATS", "Open 2", Some(46)),
+        a("HATS", "Open 3", Some(47)),
+        a("HATS", "Pedal", Some(48)),
+        a("CRASHES", "Main Crash L: Hit", Some(52)),
+        a("CRASHES", "Main Crash L: Choke", Some(53)),
+        a("CRASHES", "Main Crash R: Hit", Some(54)),
+        a("CRASHES", "Main Crash R: Choke", Some(55)),
+        a("RIDE", "Bell", Some(61)),
+        a("RIDE", "Ride", Some(62)),
+        a("CHINA", "Hit", Some(64)),
+        a("CHINA", "Choke", Some(65)),
+        a("SPLASHES", "Splash L: Hit", Some(67)),
+        a("SPLASHES", "Splash L: Choke", Some(68)),
+        a("STACK", "Hit", Some(70)),
+    ]
+}
+
+/// Standard General MIDI (GM) drum kit mapping (EZdrummer, Superior Drummer, SSD5, MT Power DrumKit).
+pub fn general_midi_kit() -> Vec<Articulation> {
+    let a = |group: &str, item: &str, note: Option<u8>| Articulation { group: group.into(), item: item.into(), note };
+    vec![
+        a("KICK", "Hit", Some(36)),
+        a("SNARE", "Sidestick", Some(37)),
+        a("SNARE", "Hit", Some(38)),
+        a("AUX", "Clap", Some(39)),
+        a("TOMS", "Tom 1: Hit", Some(50)),
+        a("TOMS", "Tom 2: Hit", Some(47)),
+        a("TOMS", "Tom 3: Hit", Some(45)),
+        a("TOMS", "Tom 4: Hit", Some(41)),
+        a("HATS", "Closed Hat", Some(42)),
+        a("HATS", "Pedal Hat", Some(44)),
+        a("HATS", "Open Hat", Some(46)),
+        a("CRASHES", "Crash 1: Hit", Some(49)),
+        a("CRASHES", "Crash 2: Hit", Some(57)),
+        a("RIDE", "Ride", Some(51)),
+        a("RIDE", "Ride Bell", Some(53)),
+        a("CHINA", "Hit", Some(52)),
+        a("SPLASHES", "Splash: Hit", Some(55)),
+    ]
+}
+
+/// Bundled VST3 instrument kit presets selectable directly in the Drum Map Editor.
+pub const INSTRUMENT_KIT_PRESETS: &[&str] = &[
+    "GGD P5",
+    "GGD Matt Garstka",
+    "GGD Invasion",
+    "General MIDI",
+];
+
+/// Looks up one of [`INSTRUMENT_KIT_PRESETS`] by name.
+pub fn instrument_kit_by_name(name: &str) -> Option<Vec<Articulation>> {
+    match name {
+        "GGD P5" => Some(ggd_p5()),
+        "GGD Matt Garstka" => Some(ggd_matt_garstka()),
+        "GGD Invasion" => Some(ggd_invasion()),
+        "General MIDI" => Some(general_midi_kit()),
+        _ => None,
+    }
+}
+
+/// Selects the closest bundled drum kit articulation table for a VST3 plugin name.
+pub fn match_instrument_kit(plugin_name: &str) -> (&'static str, Vec<Articulation>) {
+    let lower = plugin_name.to_ascii_lowercase();
+    if lower.contains("p5") || lower.contains("periphery v") || lower.contains("periphery 5") || lower.contains("halpern") {
+        ("GGD P5", ggd_p5())
+    } else if lower.contains("garstka") {
+        ("GGD Matt Garstka", ggd_matt_garstka())
+    } else if lower.contains("invasion") || lower.contains("p4") || lower.contains("ggd") || lower.contains("getgood") || lower.contains("okw") {
+        ("GGD Invasion", ggd_invasion())
+    } else {
+        ("General MIDI", general_midi_kit())
+    }
+}
+
+fn is_hihat_row(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("hat")
+        || lower.contains("pedal")
+        || lower.contains("tip tight")
+        || lower.contains("edge tight")
+        || lower.contains("tip closed")
+        || lower.contains("edge closed")
+        || lower.starts_with("open ")
+        || lower == "hh"
+        || lower == "chh"
+        || lower == "ohh"
+}
+
+fn is_tom_row(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "tom" || w == "toms")
+        && !lower.contains("choke")
+        && !lower.contains("rim")
+}
+
+/// Builds a validated `DrumMap` from a kit's articulations (from VST3 note names, `.nka`, or a
+/// bundled instrument preset), numbering toms sequentially (`Tom 1`..`Tom N`) and assigning
+/// Hi-Hat Choke Group A (`Some(1)`) automatically.
+pub fn drum_map_from_kit(
+    name: &str,
+    kit: &[Articulation],
+    include_chokes: bool,
+    new_id: &mut dyn FnMut() -> String,
+) -> DrumMap {
+    let map_name = {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            "Instrument kit".to_string()
+        } else {
+            let mut out = String::new();
+            let mut units = 0usize;
+            for ch in trimmed.chars() {
+                let len = ch.len_utf16();
+                if units + len > MAX_NAME_UTF16 {
+                    break;
+                }
+                out.push(ch);
+                units += len;
+            }
+            out
+        }
+    };
+    let mut tom_num = 0usize;
+    let rows = kit_rows(kit, include_chokes)
+        .into_iter()
+        .take(MAX_ROWS)
+        .map(|row| {
+            let display_name = if is_tom_row(&row.name) {
+                tom_num += 1;
+                format!("Tom {tom_num}")
+            } else {
+                row.name
+            };
+            DrumRow {
+                id: new_id(),
+                choke_group: is_hihat_row(&display_name).then_some(1),
+                name: display_name,
+                lane: None,
+                slot: None,
+                midi_note: Some(row.note),
+            }
+        })
+        .collect();
+    DrumMap {
+        id: new_id(),
+        name: map_name,
+        rows,
+        audio: Vec::new(),
+    }
+}
 // ---------------------------------------------------------------- Cubase .drm (Responsibility 20a)
 
 const DRM_MAX_BYTES: usize = 16 * 1024 * 1024;
