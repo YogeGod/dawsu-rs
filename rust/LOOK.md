@@ -143,12 +143,13 @@ Each region is checked with a crop like the ones below.
 
 ## The timeline canvas, like for like
 
-Looks 1 to 10 compared the chrome with Tauri opened at 0:00 and native at the first hit, so the canvas was never compared. [screens/canvas-like-for-like.png](screens/canvas-like-for-like.png) moves Tauri's view to native's (first hit − 1 s, 0.2 px/ms, through the editor's own `view` action over CDP) and puts Tauri on top. What differs:
+Looks 1 to 10 compared the chrome with Tauri opened at 0:00 and native at the first hit, so the canvas was never compared. [screens/canvas-like-for-like.png](screens/canvas-like-for-like.png) moves Tauri's view to native's (first hit − 1 s, 0.2 px/ms, through the editor's own `view` action over CDP) and puts Tauri on top; it is the before picture for Look 11.
 
-- Song row objects: Tauri draws them with the preview skin's hit-circle images in the map's combo colours with combo numbers (`drawGameplay`; without a skin, plain circles in the combo colour with a white edge and the number). Native draws every object as the same red circle with no number, and slider bodies as plain red bars.
-- Song row waveform: Tauri colours each column by its low, mid and high bands (`blendWaveColour`); native draws it in one teal.
-- Ruler: Tauri's bar numbers are white semibold with beat ticks under them; native's are small and grey with no ticks.
-- Lanes: Tauri shades the active lane's row and draws no object lines through the lanes; native draws a teal line through every lane at each object and shades no row.
-- Volume panel: Tauri joins the bars' tops with a level line; native draws the bars only.
+- **Look 11, the canvas:** done. [screens/look-11-canvas.png](screens/look-11-canvas.png) has Tauri on top and native below, at the same view.
+  - Timing grid (`grid.rs`, a tested port of `drawTimingGrid`): bars, beats and snap steps in Tauri's faint whites over the song row and lanes; in the ruler white bar lines, 12 px beat ticks, the snap steps in osu!'s divisor colours and 13 px semibold bar numbers, thinned musically when zoomed out; the editor's own time-signature bars. The ruler on #08080a with its #2b2b30 edge, the song row on #121718.
+  - Song row (`wave.rs`, tested): the waveform coloured by its low, mid and high bands with the white RMS core; the objects in their combo colours with a 2 px white ring, the combo numbers, slider tracks in the colour's shade with a white edge, repeats at track size, spinners as a white bar.
+  - Lanes: Tauri's row fills (active #26262a, stripes #151517 and #0e0e10, folders #1c1c1f) with a #2b2b30 line under each; hit diamonds 8 px to each point.
+  - Volume panel: only the active lane's bars, or the lanes with a selected hit (`visibleVolumeLanes`); 5 px bars with a 5 px cap (white when selected), a faint line joining their tops, white ticks for other shown volumes; Tauri's guide lines and labels. This is a behaviour change too: the bubble and a click act on the bars shown.
+  - Left: with a skin loaded Tauri draws the Song row's circles from the skin's hit-circle images (`drawSkinCircle`); native always draws the plain circles. The waveform does not shift by the audio offset or mark clipped columns. A lane picked in the selection (not only the active one) is not lit, and a problem's hit has no red ring. The captured differences in object lines, the active lane and the lane set are the two apps' saved state, not the look.
 
 Also opened differently: Tauri opens a map at 0:00 at 0.12 px/ms (the editor's own view); native opens at the first hit − 1 s at 0.2 px/ms.

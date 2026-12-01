@@ -362,11 +362,43 @@ fn lane_rows(scene: &SceneSnapshot, visible: bool) -> Vec<Row> {
 }
 
 /// Each time with a hit, and its loudest unmuted hit's volume, for the volume lane.
-pub fn moment_volumes(lanes: &Lanes) -> Vec<(f64, i32)> {
-    let mut by_time: Vec<(f64, i32)> = lanes.rows.iter().flat_map(|r| r.hits_ms.iter().copied().zip(r.volumes.iter().copied())).filter_map(|(t, v)| v.map(|v| (t, v))).collect();
-    by_time.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
-    by_time.dedup_by(|later, earlier| later.0 == earlier.0);
-    by_time
+/// One bar of the volume panel: the moment's time, the volume it shows, whether a shown hit there
+/// is selected, and the other shown hits' volumes that differ from it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VolumeBar {
+    pub ms: f64,
+    pub volume: i32,
+    pub selected: bool,
+    pub others: Vec<i32>,
+}
+
+/// The volume panel's bars as Tauri shows them (`visibleVolumeLanes` and `paint`): the lanes with a
+/// selected hit, else the active lane; at each moment the active lane's hit (else the first shown)
+/// gives the bar.
+pub fn volume_bars(lanes: &Lanes, active: usize) -> Vec<VolumeBar> {
+    let any_selected = lanes.rows.iter().any(|r| r.selected.contains(&true));
+    let mut hits: Vec<(f64, bool, i32, bool)> = Vec::new();
+    for row in lanes.rows.iter().filter(|r| if any_selected { r.selected.contains(&true) } else { r.members.contains(&active) }) {
+        let primary = row.members.contains(&active);
+        for (i, &ms) in row.hits_ms.iter().enumerate() {
+            hits.push((ms, primary, row.gains.get(i).copied().unwrap_or(100), row.selected.get(i).copied().unwrap_or(false)));
+        }
+    }
+    // The active lane's hit first at each time; a stable sort keeps the rows' order otherwise.
+    hits.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
+    let mut bars: Vec<VolumeBar> = Vec::new();
+    for (ms, _, volume, selected) in hits {
+        match bars.last_mut() {
+            Some(bar) if bar.ms == ms => {
+                bar.selected |= selected;
+                if volume != bar.volume && !bar.others.contains(&volume) {
+                    bar.others.push(volume);
+                }
+            }
+            _ => bars.push(VolumeBar { ms, volume, selected, others: Vec::new() }),
+        }
+    }
+    bars
 }
 
 /// Keysounds mode: the roll takes the lanes' place (its state, Snap and the Draw tool's key).
@@ -484,11 +516,15 @@ pub struct Song {
     /// Each object point (kind, time, object) and each object's combo number, for the hit card.
     pub points: Vec<(&'static str, f64, usize)>,
     pub combos: Vec<u32>,
+    /// Each object's combo colour, and each span's kind and object (the Song row's objects).
+    pub colours: Vec<egui::Color32>,
+    pub gameplay_spans: Vec<(&'static str, f64, f64, usize)>,
 }
 
 pub fn song(app: &Application) -> Song {
     let Some(document) = app.document() else { return Song::default() };
     let overlay = dawsu_application::presentation::gameplay_overlay(document);
+    let combo = dawsu_application::presentation::combo_overlay(document);
     Song {
         duration_ms: app.duration_ms().max(document.duration_ms()),
         peaks: app.active_waveform().iter().map(|bin| bin.peak).collect(),
@@ -496,7 +532,9 @@ pub fn song(app: &Application) -> Song {
         spans: overlay.spans.iter().map(|&(_, start, end, _)| (start, end)).collect(),
         moments: document.composer.hitsounds().moments().iter().map(|m| (m.time().ms(), m.volume())).collect(),
         points: overlay.points.clone(),
-        combos: dawsu_application::presentation::combo_overlay(document).objects.iter().map(|&(number, _)| number).collect(),
+        combos: combo.objects.iter().map(|&(number, _)| number).collect(),
+        colours: combo.objects.iter().map(|&(_, index)| combo.colours.get(index).and_then(|c| crate::wave::hex_colour(c)).unwrap_or(crate::wave::OBJECT_WHITE)).collect(),
+        gameplay_spans: overlay.spans.clone(),
     }
 }
 
@@ -787,28 +825,65 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, p.canvas);
     painter.rect_filled(Rect::from_min_max(main.min, Pos2::new(time_left, main.bottom())), 0.0, p.panel);
-    painter.rect_filled(Rect::from_min_max(Pos2::new(time_left, main.top()), Pos2::new(main.right(), main.top() + RULER_H)), 0.0, p.chrome);
-    painter.rect_filled(song_row, 0.0, p.grid);
-
-    // Bars and beats: bar lines run through every row and carry the bar number in the ruler. A red
-    // line starts a new bar, so two bars can start a pixel apart: as the Tauri ruler does, a bar is
-    // labelled only with room for its number before the next tempo section starts.
-    let mut last_label = f32::NEG_INFINITY;
-    let tick_list = ticks(app, view, width);
-    let sections: Vec<f64> = app.document().map(|d| d.composer.tempo.sections().iter().map(|s| s.start.ms()).collect()).unwrap_or_default();
-    let cut_short = |ms: f64, bar: i64| sections.iter().find(|&&start| start > ms + 1e-6).is_some_and(|&start| view.x_of(start) - view.x_of(ms) < (bar.to_string().len() * 8 + 8) as f32);
-    for (ms, bar) in tick_list.iter().copied() {
-        let x = time_left + view.x_of(ms);
-        if x < time_left {
-            continue;
-        }
-        let colour = if bar.is_some() { p.major } else { p.grid };
-        painter.line_segment([Pos2::new(x, main.top() + if bar.is_some() { 0.0 } else { RULER_H - 6.0 }), Pos2::new(x, main.bottom())], Stroke::new(1.0, colour));
-        if let Some(bar) = bar.filter(|b| x - last_label >= 24.0 && !cut_short(ms, *b)) {
-            last_label = x;
-            painter.text(Pos2::new(x + 3.0, main.top() + 4.0), Align2::LEFT_TOP, bar.to_string(), FontId::proportional(12.0), p.secondary);
+    // Tauri's bands (`slateTimeline`): the 40 px ruler on #08080a with a #2b2b30 bottom edge, the
+    // song row on #121718.
+    let ruler_band = Rect::from_min_max(Pos2::new(time_left, main.top()), Pos2::new(main.right(), main.top() + RULER_H));
+    painter.rect_filled(ruler_band, 0.0, egui::Color32::from_rgb(8, 8, 10));
+    painter.rect_filled(song_row, 0.0, egui::Color32::from_rgb(0x12, 0x17, 0x18));
+    // The rows across the timeline (Tauri `paint`): the active lane's row #26262a, the others striped
+    // #151517 and #0e0e10 by their place, folder rows #1c1c1f, and a #2b2b30 line under each.
+    if keys.is_none() {
+        let rows_painter = painter.with_clip_rect(lanes);
+        let active = app.active_lane();
+        for (i, header_row) in lanes_data.header.iter().enumerate() {
+            let top = rows_top + i as f32 * ROW_H;
+            if top + ROW_H < lanes.top() || top > lanes.bottom() {
+                continue;
+            }
+            let fill = match header_row {
+                HeaderRow::Folder { .. } => egui::Color32::from_rgb(0x1c, 0x1c, 0x1f),
+                HeaderRow::Lane(lane) if lanes_data.rows[*lane].members.contains(&active) => egui::Color32::from_rgb(0x26, 0x26, 0x2a),
+                _ if i % 2 == 1 => egui::Color32::from_rgb(0x15, 0x15, 0x17),
+                _ => egui::Color32::from_rgb(0x0e, 0x0e, 0x10),
+            };
+            rows_painter.rect_filled(Rect::from_min_max(Pos2::new(time_left, top), Pos2::new(main.right(), top + ROW_H)), 0.0, fill);
+            rows_painter.hline(time_left..=main.right(), top + ROW_H - 0.5, Stroke::new(1.0, egui::Color32::from_rgb(0x2b, 0x2b, 0x30)));
         }
     }
+    // The timing grid (Tauri `drawTimingGrid`): over the song row and the lanes the beats, bars and
+    // snap steps in faint white; in the ruler white bar lines, 12 px beat ticks, the snap steps in
+    // their divisor colours and the bar numbers in 13 px semibold.
+    if let Some(spec) = app.document().map(crate::grid::Spec::of) {
+        let (start, end, zoom) = (view.start_ms, view.ms_of(width), 1.0 / view.ms_per_px);
+        for (band, top) in [(lanes, lanes.top())] {
+            let band_painter = painter.with_clip_rect(band);
+            for mark in crate::grid::marks(&spec, start, end, zoom, false) {
+                let alpha = match mark.kind {
+                    crate::grid::Kind::Sub(_) => 10,
+                    crate::grid::Kind::Beat => 18,
+                    _ => 66,
+                };
+                let x = time_left + mark.x.round() + 0.5;
+                band_painter.vline(x, top..=band.bottom(), Stroke::new(1.0, egui::Color32::from_white_alpha(alpha)));
+            }
+        }
+        let ruler_painter = painter.with_clip_rect(ruler_band);
+        let bottom = ruler_band.bottom();
+        for mark in crate::grid::marks(&spec, start, end, zoom, true) {
+            let x = time_left + mark.x.round() + 0.5;
+            let (colour, from) = match mark.kind {
+                crate::grid::Kind::Sub(d) => (crate::grid::snap_colour(d), bottom - crate::grid::snap_tick_height(d)),
+                crate::grid::Kind::Beat | crate::grid::Kind::LongSnap => (egui::Color32::WHITE, bottom - 12.0),
+                crate::grid::Kind::Bar => (egui::Color32::WHITE, ruler_band.top()),
+                crate::grid::Kind::EditorBar => (egui::Color32::from_rgb(0xf5, 0xf5, 0xf7), ruler_band.top()),
+            };
+            ruler_painter.vline(x, from..=bottom, Stroke::new(1.0, colour));
+            if let Some(number) = mark.label {
+                ruler_painter.text(Pos2::new(time_left + mark.x + 5.0, ruler_band.top() + 10.0), Align2::LEFT_TOP, number.to_string(), crate::theme::semibold(13.0), egui::Color32::from_rgb(0xf5, 0xf5, 0xf7));
+            }
+        }
+    }
+    painter.hline(time_left..=main.right(), main.top() + RULER_H - 0.5, Stroke::new(1.0, egui::Color32::from_rgb(0x2b, 0x2b, 0x30)));
 
     // The song row: the waveform, slider bodies and spinners as bands, circles and slider heads.
     // The ruler's tool row in the lane column (Tauri `.lane-title-controls`): zoom out and in, Fit
@@ -898,20 +973,41 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let stem = Rect::from_min_size(Pos2::new(rect.left() + 146.0, song_head.top() + 40.0), egui::vec2(39.0, 25.0));
     painter.rect_filled(stem, 4.0, egui::Color32::from_black_alpha(89));
     painter.text(stem.center(), Align2::CENTER_CENTER, "Song", crate::theme::semibold(11.0), p.teal);
-    if song.duration_ms > 0.0 && !song.peaks.is_empty() {
-        let ms_per_bin = song.duration_ms / song.peaks.len() as f64;
-        let mid = song_row.center().y;
-        for column in 0..width as usize {
-            let from = view.ms_of(column as f32) / ms_per_bin;
-            let to = view.ms_of(column as f32 + 1.0) / ms_per_bin;
-            let (a, b) = (from.max(0.0) as usize, (to.ceil().max(0.0) as usize).min(song.peaks.len()));
-            if a >= b {
+    // The waveform (Tauri `waveform`): each pixel column's peaks in the colour of its low, mid and
+    // high bands, with a faint white RMS core; 42 px each way at full scale.
+    let bins = app.active_waveform();
+    if song.duration_ms > 0.0 && !bins.is_empty() {
+        let bins_per_ms = bins.len() as f64 / song.duration_ms;
+        let (mid, height) = (song_row.center().y, song_row.height() / 2.0);
+        let wave_painter = painter.with_clip_rect(song_row);
+        for column in 0..width.ceil() as usize {
+            let t0 = view.ms_of(column as f32);
+            if t0 + view.ms_per_px < 0.0 {
                 continue;
             }
-            let peak = song.peaks[a..b].iter().copied().fold(0.0f32, f32::max).min(1.0);
-            let h = peak * (SONG_H / 2.0 - 4.0);
+            let a = (t0 * bins_per_ms).floor().max(0.0) as usize;
+            if a >= bins.len() {
+                break;
+            }
+            let b = (((t0 + view.ms_per_px) * bins_per_ms).ceil() as usize).max(a + 1).min(bins.len());
+            let Some(c) = crate::wave::column(&bins[a..b], height) else { continue };
             let x = time_left + column as f32;
-            painter.line_segment([Pos2::new(x, mid - h), Pos2::new(x, mid + h)], Stroke::new(1.0, p.teal.gamma_multiply(0.45)));
+            wave_painter.rect_filled(Rect::from_min_size(Pos2::new(x, mid - c.peak_l), egui::vec2(1.0, (c.peak_l + c.peak_r).max(1.0))), 0.0, c.colour);
+            if c.rms_l + c.rms_r >= 1.5 {
+                wave_painter.rect_filled(Rect::from_min_size(Pos2::new(x, mid - c.rms_l), egui::vec2(1.0, c.rms_l + c.rms_r)), 0.0, egui::Color32::from_white_alpha(51));
+            }
+        }
+    }
+    // The grid over the song row, on the waveform and under the objects (Tauri's order).
+    if let Some(spec) = app.document().map(crate::grid::Spec::of) {
+        let row_painter = painter.with_clip_rect(song_row);
+        for mark in crate::grid::marks(&spec, view.start_ms, view.ms_of(width), 1.0 / view.ms_per_px, false) {
+            let alpha = match mark.kind {
+                crate::grid::Kind::Sub(_) => 10,
+                crate::grid::Kind::Beat => 18,
+                _ => 66,
+            };
+            row_painter.vline(time_left + mark.x.round() + 0.5, song_row.y_range(), Stroke::new(1.0, egui::Color32::from_white_alpha(alpha)));
         }
     }
     // The node graph's preview: its curve or its hits over the waveform.
@@ -931,20 +1027,56 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
         _ => {}
     }
-    let object_y = song_row.center().y;
-    for &(start, end) in &song.spans {
-        let (a, b) = (time_left + view.x_of(start), time_left + view.x_of(end));
-        if b < time_left || a > main.right() {
-            continue;
+    // The objects (Tauri `drawGameplay` without a skin): slider tracks in their combo colour's shade
+    // with a white edge, spinners as a white bar, then each circle and slider node in its combo
+    // colour with a 2 px white ring, and the combo number on a head the next object leaves in view.
+    {
+        let object_y = song_row.center().y;
+        let diameter = crate::wave::OBJECT_SIZE.min(song_row.height());
+        let reach = crate::wave::OBJECT_SIZE / 2.0;
+        let objects_painter = painter.with_clip_rect(song_row);
+        let colour_of = |object: usize| song.colours.get(object).copied().unwrap_or(crate::wave::OBJECT_WHITE);
+        for &(kind, start, end, object) in &song.gameplay_spans {
+            let (left, right) = (time_left + view.x_of(start), time_left + view.x_of(end));
+            if right < time_left - reach || left > main.right() + reach {
+                continue;
+            }
+            if kind == "slider" {
+                let track = diameter * 0.66;
+                let r = Rect::from_min_max(Pos2::new(left, object_y - track / 2.0), Pos2::new(right, object_y + track / 2.0));
+                objects_painter.rect_filled(r, track.min(r.width()) / 2.0, crate::wave::track_shade(colour_of(object)));
+                let inner = r.shrink(1.0);
+                objects_painter.rect_stroke(inner, inner.height().min(inner.width()) / 2.0, Stroke::new(2.0, egui::Color32::from_white_alpha(217)), egui::StrokeKind::Middle);
+            } else {
+                objects_painter.rect_filled(Rect::from_min_max(Pos2::new(left.max(time_left), object_y - 2.5), Pos2::new(right.min(main.right()).max(left.max(time_left) + 1.0), object_y + 2.5)), 0.0, crate::wave::OBJECT_WHITE);
+            }
         }
-        painter.rect_filled(Rect::from_min_max(Pos2::new(a.max(time_left), object_y - 8.0), Pos2::new(b.min(main.right()), object_y + 8.0)), 8.0, OBJECT.gamma_multiply(0.55));
-    }
-    for &(_, time) in &song.objects {
-        let x = time_left + view.x_of(time);
-        if x < time_left - 10.0 || x > main.right() + 10.0 {
-            continue;
+        let radii = crate::wave::node_radii(&song.points, diameter);
+        let digit = (diameter * 0.47).round().max(8.0);
+        for (at, &(_, time, object)) in song.points.iter().enumerate() {
+            let x = time_left + view.x_of(time);
+            if x < time_left - reach || x > main.right() + reach {
+                continue;
+            }
+            // Later objects draw on top: one under 2 px from the next is hidden by it.
+            let next = song.points.get(at + 1).map(|n| (time_left + view.x_of(n.1), radii[at + 1].0));
+            if next.is_some_and(|(nx, _)| nx - x < 2.0) {
+                continue;
+            }
+            let (radius, head) = radii[at];
+            objects_painter.circle(Pos2::new(x, object_y), radius, colour_of(object), Stroke::new(2.0, egui::Color32::WHITE));
+            let number = song.combos.get(object).copied().unwrap_or(0);
+            let covered = next.is_some_and(|(nx, nr)| nx - nr < x + digit / 3.0);
+            if head && number > 0 && !covered {
+                let text = number.to_string();
+                let font = crate::theme::semibold(digit);
+                // The JS strokes the digits 3 px in black at 55 %; four 1 px offsets stand in for it.
+                for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+                    objects_painter.text(Pos2::new(x + dx, object_y + dy), Align2::CENTER_CENTER, &text, font.clone(), egui::Color32::from_black_alpha(140));
+                }
+                objects_painter.text(Pos2::new(x, object_y), Align2::CENTER_CENTER, text, font, egui::Color32::WHITE);
+            }
         }
-        painter.circle(Pos2::new(x, object_y), 9.0, OBJECT, Stroke::new(1.5, p.text));
     }
 
     if let Some(keys) = keys.as_mut() {
@@ -1164,9 +1296,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             }
             // Hit diamonds take their volume's colour; muted hits are grey (as the Tauri timeline draws them).
             let colour = volume.filter(|_| !row.muted).map_or(crate::theme::MUTED_HIT, crate::theme::volume_colour);
-            // A selected hit is larger, with the white selection ring (dawsu!'s selection colour).
+            // Tauri's `fillHitDiamond`: 8 px to each point; a selected hit keeps its size and takes a
+            // 2 px white ring (dawsu!'s selection colour).
             let selected = row.selected.get(hit_index).copied().unwrap_or(false);
-            let r = if selected { 7.5 } else { 6.0 };
+            let r = 8.0;
             painter.add(Shape::convex_polygon(
                 vec![Pos2::new(x, mid - r), Pos2::new(x + r, mid), Pos2::new(x, mid + r), Pos2::new(x - r, mid)],
                 colour,
@@ -1268,24 +1401,46 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             }).response.on_hover_text("Shape for the Ramp tool and Shift+drag");
         });
     }
-    // The guides at 25 % steps, numbered inside the lane's left edge as Tauri numbers them.
-    for guide in [0.0, 25.0, 50.0, 75.0, 100.0] {
-        let y = volume_lane.bottom() - volume_lane.height() * guide / 100.0;
-        if guide > 0.0 {
-            painter.line_segment([Pos2::new(time_left, y), Pos2::new(volume_lane.right(), y)], Stroke::new(1.0, p.grid));
+    // Tauri's guides: 100, 50 and 0 in #2b2b30, 75 and 25 fainter, each numbered under its line in
+    // 10 px #a3a3a3 (0 above it).
+    let lane_h = volume_lane.height();
+    let y_of = |volume: f32| volume_lane.top() + lane_h - 1.0 - volume.clamp(0.0, 100.0) * (lane_h - 3.0) / 100.0;
+    let volume_painter = painter.with_clip_rect(volume_lane);
+    for percent in [100.0f32, 75.0, 50.0, 25.0, 0.0] {
+        let y = y_of(percent);
+        let major = percent == 100.0 || percent == 50.0 || percent == 0.0;
+        volume_painter.hline(volume_lane.x_range(), y, Stroke::new(1.0, if major { egui::Color32::from_rgb(0x2b, 0x2b, 0x30) } else { egui::Color32::from_white_alpha(10) }));
+        if if major { lane_h >= 64.0 } else { lane_h >= 96.0 } {
+            let (at, align) = if percent == 0.0 { (y - 1.0, Align2::LEFT_BOTTOM) } else { (y + 2.0, Align2::LEFT_TOP) };
+            volume_painter.text(Pos2::new(time_left + 5.0, at), align, format!("{percent}"), FontId::proportional(10.0), egui::Color32::from_rgb(0xa3, 0xa3, 0xa3));
         }
-        let y = y.clamp(volume_lane.top() + 7.0, volume_lane.bottom() - 7.0);
-        painter.text(Pos2::new(time_left + 5.0, y), Align2::LEFT_CENTER, format!("{guide}"), FontId::proportional(9.0), p.muted);
     }
-    let bars = moment_volumes(lanes_data);
-    for &(ms, volume) in &bars {
-        let x = time_left + view.x_of(ms);
-        if x < time_left || x > volume_lane.right() {
+    // The bars: 5 px in the volume's colour with a 5 px cap (white when selected), a faint line
+    // joining their tops, and a white tick for another shown hit's different volume.
+    let shown = volume_bars(lanes_data, app.active_lane());
+    let mut previous: Option<Pos2> = None;
+    for bar in &shown {
+        let x = time_left + view.x_of(bar.ms);
+        let top = y_of(bar.volume as f32);
+        let point = Pos2::new(x, top);
+        if let Some(from) = previous
+            && from.x <= volume_lane.right() + 8.0
+            && x >= time_left - 8.0
+        {
+            volume_painter.line_segment([from, point], Stroke::new(1.25, egui::Color32::from_white_alpha(56)));
+        }
+        previous = Some(point);
+        if x < time_left - 8.0 || x > volume_lane.right() + 8.0 {
             continue;
         }
-        let h = volume_lane.height() * volume as f32 / 100.0;
-        painter.line_segment([Pos2::new(x, volume_lane.bottom()), Pos2::new(x, volume_lane.bottom() - h)], Stroke::new(3.0, crate::theme::volume_colour(volume)));
+        let colour = crate::theme::volume_colour(bar.volume);
+        volume_painter.rect_filled(Rect::from_min_max(Pos2::new(x - 2.5, top), Pos2::new(x + 2.5, volume_lane.bottom())), 0.0, colour);
+        volume_painter.rect_filled(Rect::from_min_size(Pos2::new(x - 2.5, (top - 2.0).max(volume_lane.top())), egui::vec2(5.0, 5.0)), 0.0, if bar.selected { egui::Color32::WHITE } else { colour });
+        for &other in &bar.others {
+            volume_painter.rect_filled(Rect::from_min_size(Pos2::new(x - 3.0, y_of(other as f32) - 0.5), egui::vec2(6.0, 1.5)), 0.0, egui::Color32::WHITE);
+        }
     }
+    let bars: Vec<(f64, i32)> = shown.iter().map(|b| (b.ms, b.volume)).collect();
     // The volume bubble: the bar under the pointer, and a double-click to type its volume.
     let hover = ui.input(|i| i.pointer.hover_pos()).filter(|p| volume_lane.contains(*p) && response.hovered());
     let double = ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary));
@@ -1358,8 +1513,6 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
 /// The box-select rectangle's blue (#77bdfa, filled at 8 %).
 const MARQUEE: egui::Color32 = egui::Color32::from_rgb(0x77, 0xbd, 0xfa);
 
-/// Object circles: the dark red of the Tauri timeline's song row.
-const OBJECT: egui::Color32 = egui::Color32::from_rgb(0xa8, 0x3a, 0x3a);
 
 #[cfg(test)]
 mod tests {
@@ -1495,6 +1648,45 @@ Version:Hard
         assert_eq!(overview_dots(&moments, 1000.0, 0), Vec::new());
         let points = [("circle", 0.0, 0), ("head", 500.0, 1), ("tail", 900.0, 1), ("circle", 501.0, 2)];
         assert_eq!(overview_bins(&points, 1000.0), vec![(0, 0.65), (150, 1.0)]);
+    }
+
+    /// `visibleVolumeLanes`: the active lane's bars; a selected hit shows its lanes' bars instead.
+    /// At a moment the active lane's hit is the bar, another shown volume a tick.
+    #[test]
+    fn the_volume_panel_shows_the_active_or_selected_lanes() {
+        let lane = |scene_row: usize, hits: &[(f64, i32, bool)]| Row {
+            scene_row,
+            key: String::new(),
+            members: vec![scene_row],
+            keys: Vec::new(),
+            colour_key: String::new(),
+            colour: None,
+            name: String::new(),
+            set: String::new(),
+            group: None,
+            muted: false,
+            solo: false,
+            family: None,
+            family_head: false,
+            layer: false,
+            can_add_layer: false,
+            remove: None,
+            source_key: String::new(),
+            vst: None,
+            gains: hits.iter().map(|h| h.1).collect(),
+            on_object: vec![false; hits.len()],
+            hits_ms: hits.iter().map(|h| h.0).collect(),
+            volumes: hits.iter().map(|h| Some(h.1)).collect(),
+            selected: hits.iter().map(|h| h.2).collect(),
+        };
+        let bar = |ms: f64, volume: i32, selected: bool, others: Vec<i32>| VolumeBar { ms, volume, selected, others };
+        let mut lanes = Lanes { rows: vec![lane(0, &[(0.0, 80, false), (100.0, 60, false)]), lane(1, &[(0.0, 50, false)])], ..Lanes::default() };
+        assert_eq!(volume_bars(&lanes, 0), vec![bar(0.0, 80, false, vec![]), bar(100.0, 60, false, vec![])]);
+        assert_eq!(volume_bars(&lanes, 5), Vec::new());
+        lanes.rows[1].selected = vec![true];
+        assert_eq!(volume_bars(&lanes, 0), vec![bar(0.0, 50, true, vec![])]);
+        lanes.rows[0].selected = vec![true, false];
+        assert_eq!(volume_bars(&lanes, 0), vec![bar(0.0, 80, true, vec![50]), bar(100.0, 60, false, vec![])]);
     }
 
     /// Tauri's hitsounds-parity test: eight pads at 1/4 of a 400 ms beat, steps 1 and 3 lit for

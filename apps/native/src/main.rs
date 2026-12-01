@@ -7,6 +7,8 @@
 mod add_lane;
 mod bounce;
 mod chrome;
+mod grid;
+mod wave;
 mod header;
 mod icon_data;
 mod browser;

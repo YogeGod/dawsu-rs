@@ -1,0 +1,236 @@
+//! The timing grid as Tauri draws it (`drawTimingGrid`, `sectionBars` and `musicalBarStride` in
+//! `ui/src/editor/canvas.js`; `snapColours`, `snapTickHeights` and `reducedDivisor` in
+//! `helpers.js`): the marks one pass makes over a band, for the ruler or for the rows under it.
+
+use dawsu_application::Document;
+use eframe::egui::Color32;
+
+/// What the grid is drawn from: the tempo sections (start, beat length, beats per bar), the
+/// editor's own time-signature bars (start, beat length, beats per bar, first bar number), and the
+/// snap (on with Grid or Relative, the long-snap beats and the divisor).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Spec {
+    pub sections: Vec<(f64, f64, u32)>,
+    pub editor_bars: Vec<(f64, f64, u32, i64)>,
+    pub snap_grid: bool,
+    pub beats: u32,
+    pub divisor: u32,
+}
+
+impl Spec {
+    pub fn of(document: &Document) -> Self {
+        let c = &document.composer;
+        Spec {
+            sections: c.tempo.sections().iter().map(|s| (s.start.ms(), s.beat_length_ms, s.beats_per_bar)).collect(),
+            editor_bars: document.editor_bars().iter().map(|b| (b.start, b.beat, b.numerator, b.bar)).collect(),
+            snap_grid: c.snap_enabled && c.snap_mode != dawsu_editor::tempo::SnapMode::Objects,
+            beats: c.spacing.beats(),
+            divisor: c.spacing.divisions(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    /// A snap step between beats, by its reduced divisor (2 for a half beat, 4 for a quarter...).
+    Sub(u32),
+    Beat,
+    /// A beat that starts a long snap (`beats` > 1).
+    LongSnap,
+    Bar,
+    /// A bar of the editor's own time signatures.
+    EditorBar,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark {
+    /// Pixels from the band's start time.
+    pub x: f32,
+    pub kind: Kind,
+    /// The bar number the ruler writes beside it.
+    pub label: Option<i64>,
+}
+
+/// `musicalBarStride`: bars doubled (1, 2, 4, 8...) until they span `min_px`.
+fn musical_bar_stride(width_of_bar: f64, min_px: f64) -> i64 {
+    // NaN and 0 both mean one bar, as JS `!(widthOfBar > 0)`.
+    if width_of_bar.is_nan() || width_of_bar <= 0.0 {
+        return 1;
+    }
+    let mut bars = 1;
+    while (bars as f64) * width_of_bar < min_px && bars < 1024 {
+        bars *= 2;
+    }
+    bars
+}
+
+/// `reducedDivisor`: the smallest divisor a step falls on (tick 2 of 4 is a half).
+pub fn reduced_divisor(tick: i64, divisor: u32) -> u32 {
+    let divisor = i64::from(divisor.max(1));
+    let (mut factor, mut remainder) = (divisor, (tick % divisor).abs());
+    while remainder != 0 {
+        (factor, remainder) = (remainder, factor % remainder);
+    }
+    (divisor / factor) as u32
+}
+
+/// `snapColours` (osu!lazer's divisor colours), red for any other divisor as `snapColour`.
+pub fn snap_colour(reduced: u32) -> Color32 {
+    let rgb = match reduced {
+        1 => 0xffffff,
+        2 => 0xed1121,
+        3 => 0x8866ee,
+        4 => 0x66ccff,
+        5 | 7 | 9 => 0xb3d944,
+        6 => 0xeeaa00,
+        8 => 0xffcc22,
+        12 => 0xcc6600,
+        16 => 0x6644cc,
+        _ => 0xff0000,
+    };
+    Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+/// `snapTickHeights`: a snap step's tick height in the ruler.
+pub fn snap_tick_height(reduced: u32) -> f32 {
+    match reduced {
+        2 => 9.0,
+        3 | 4 => 7.0,
+        6 | 8 => 5.0,
+        _ => 4.0,
+    }
+}
+
+/// `sectionBars`: the bar number each tempo section starts on.
+fn section_bars(sections: &[(f64, f64, u32)]) -> Vec<i64> {
+    let mut bars = Vec::with_capacity(sections.len());
+    let mut bar = 1i64;
+    for (i, &(origin, beat, meter)) in sections.iter().enumerate() {
+        bars.push(bar);
+        if let Some(&(next, _, _)) = sections.get(i + 1)
+            && beat > 0.0
+            && meter > 0
+        {
+            bar += (((next - origin) / (beat * f64::from(meter))) - 1e-9).ceil().max(0.0) as i64;
+        }
+    }
+    bars
+}
+
+/// The marks of one `drawTimingGrid` pass from `start` to `end` at `zoom` px/ms; `ruler` thins the
+/// editor's bars as the ruler does (60 px, not 28) and gives bar numbers.
+pub fn marks(spec: &Spec, start: f64, end: f64, zoom: f64, ruler: bool) -> Vec<Mark> {
+    let mut out = Vec::new();
+    let first_bars = section_bars(&spec.sections);
+    let x_of = |t: f64| ((t - start) * zoom) as f32;
+    for (i, &(origin, beat, meter)) in spec.sections.iter().enumerate() {
+        if beat <= 0.0 || meter == 0 {
+            continue;
+        }
+        let begin = start.max(if i > 0 { origin } else { start });
+        let next = spec.sections.get(i + 1).map(|s| s.0);
+        let until = end.min(next.unwrap_or(end));
+        if begin >= until {
+            continue;
+        }
+        let meter_i = i64::from(meter);
+        let width_of_bar = beat * f64::from(meter) * zoom;
+        let stride = if width_of_bar < 24.0 { meter_i * musical_bar_stride(width_of_bar, 28.0) } else if beat * zoom < 12.0 { meter_i } else { 1 };
+        if spec.snap_grid && spec.beats == 1 && spec.divisor > 1 {
+            let step = beat / f64::from(spec.divisor);
+            if step * zoom >= 6.0 {
+                let mut tick = ((begin - origin) / step).ceil() as i64;
+                while origin + tick as f64 * step < until {
+                    if tick % i64::from(spec.divisor) != 0 {
+                        out.push(Mark { x: x_of(origin + tick as f64 * step), kind: Kind::Sub(reduced_divisor(tick, spec.divisor)), label: None });
+                    }
+                    tick += 1;
+                }
+            }
+        }
+        let step = beat * stride as f64;
+        let every = musical_bar_stride(width_of_bar, 60.0);
+        let mut n = ((begin - origin) / step).ceil() as i64;
+        while origin + n as f64 * step < until {
+            let tick = n * stride;
+            let x = x_of(origin + n as f64 * step);
+            let bar = spec.editor_bars.is_empty() && tick % meter_i == 0;
+            let long_snap = spec.snap_grid && spec.beats > 1 && tick % i64::from(spec.beats) == 0;
+            let bar_index = tick.div_euclid(meter_i);
+            let number = first_bars[i] + bar_index;
+            let room = next.map_or(f64::INFINITY, |next| (next - start) * zoom - f64::from(x));
+            let label = (ruler && bar && bar_index.rem_euclid(every) == 0 && room >= (number.to_string().len() * 8 + 8) as f64).then_some(number);
+            let kind = if bar { Kind::Bar } else if long_snap { Kind::LongSnap } else { Kind::Beat };
+            out.push(Mark { x, kind, label });
+            n += 1;
+        }
+    }
+    for (i, &(section_start, beat, numerator, first)) in spec.editor_bars.iter().enumerate() {
+        let begin = start.max(section_start);
+        let until = end.min(spec.editor_bars.get(i + 1).map_or(end, |s| s.0));
+        let length = beat * f64::from(numerator);
+        let stride = musical_bar_stride(length * zoom, if ruler { 60.0 } else { 28.0 });
+        let step = length * stride as f64;
+        if begin >= until || !step.is_finite() || step <= 0.0 {
+            continue;
+        }
+        let mut n = ((begin - section_start) / step).ceil() as i64;
+        while section_start + n as f64 * step < until {
+            out.push(Mark { x: x_of(section_start + n as f64 * step), kind: Kind::EditorBar, label: ruler.then_some(first + n * stride) });
+            n += 1;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(sections: Vec<(f64, f64, u32)>) -> Spec {
+        Spec { sections, ..Spec::default() }
+    }
+
+    /// 120 BPM 4/4 from 0 at 0.2 px/ms: a beat is 100 px, so every beat is drawn and every bar
+    /// numbered; bar 2 starts at 2000 ms, 400 px in.
+    #[test]
+    fn beats_and_numbered_bars() {
+        let m = marks(&spec(vec![(0.0, 500.0, 4)]), 0.0, 2100.0, 0.2, true);
+        let kinds: Vec<_> = m.iter().map(|m| (m.x, m.kind, m.label)).collect();
+        assert_eq!(kinds, vec![
+            (0.0, Kind::Bar, Some(1)), (100.0, Kind::Beat, None), (200.0, Kind::Beat, None), (300.0, Kind::Beat, None),
+            (400.0, Kind::Bar, Some(2)),
+        ]);
+    }
+
+    /// Zoomed far out (a bar under 24 px) only bars are drawn, doubled until they span 28 px;
+    /// numbers go on bars doubled until 60 px.
+    #[test]
+    fn far_out_thins_bars_musically() {
+        // A bar is 2000 ms; at 0.005 px/ms it is 10 px: stride 4 bars (40 px), numbers every 8 bars.
+        let m = marks(&spec(vec![(0.0, 500.0, 4)]), 0.0, 64_000.0, 0.005, true);
+        assert!(m.iter().all(|m| m.kind == Kind::Bar));
+        assert_eq!(m.iter().map(|m| m.x).collect::<Vec<_>>(), vec![0.0, 40.0, 80.0, 120.0, 160.0, 200.0, 240.0, 280.0]);
+        assert_eq!(m.iter().filter_map(|m| m.label).collect::<Vec<_>>(), vec![1, 9, 17, 25]);
+    }
+
+    /// Snap on Grid at 1/4: three coloured quarter steps between beats, the half step taller.
+    #[test]
+    fn snap_steps_between_beats() {
+        let s = Spec { snap_grid: true, beats: 1, divisor: 4, ..spec(vec![(0.0, 500.0, 4)]) };
+        let subs: Vec<_> = marks(&s, 0.0, 499.0, 0.2, true).into_iter().filter_map(|m| match m.kind { Kind::Sub(d) => Some((m.x, d)), _ => None }).collect();
+        assert_eq!(subs, vec![(25.0, 4), (50.0, 2), (75.0, 4)]);
+        assert_eq!((snap_tick_height(2), snap_tick_height(4), snap_colour(2)), (9.0, 7.0, Color32::from_rgb(0xed, 0x11, 0x21)));
+    }
+
+    /// A second tempo section starts its own bar count; a bar too close to it is not numbered.
+    #[test]
+    fn sections_number_on_and_leave_room() {
+        // Bar 1 at 0, bar 2 at 2000; the section at 2050 starts bar 3. Bar 2 has 10 px of room.
+        let m = marks(&spec(vec![(0.0, 500.0, 4), (2050.0, 500.0, 4)]), 0.0, 4200.0, 0.2, true);
+        let labels: Vec<_> = m.iter().filter_map(|m| m.label.map(|l| (m.x, l))).collect();
+        assert_eq!(labels, vec![(0.0, 1), (410.0, 3), (810.0, 4)]);
+        assert_eq!(reduced_divisor(6, 8), 4);
+        assert_eq!(reduced_divisor(-3, 4), 4);
+    }
+}
