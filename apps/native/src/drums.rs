@@ -680,8 +680,8 @@ mod tests {
         app.set_snap_options(false, 1, 4, dawsu_editor::tempo::SnapMode::Grid);
         app.set_tool(ToolKind::Draw);
         let none = egui::Modifiers::NONE;
-        crate::tools::pointer(&mut app, PointerPhase::Down, 3000.0, row as i32, (0.0, 0.0), false, 1, none, &visible, None);
-        crate::tools::pointer(&mut app, PointerPhase::Up, 3000.0, row as i32, (0.0, 0.0), false, 1, none, &visible, None);
+        crate::tools::pointer(&mut app, PointerPhase::Down, 3000.0, row as i32, (0.0, 0.0), false, 1, none, (&visible, &[]), None);
+        crate::tools::pointer(&mut app, PointerPhase::Up, 3000.0, row as i32, (0.0, 0.0), false, 1, none, (&visible, &[]), None);
         drums.sync_on_document_open(&mut app);
         let count = |app: &Application, drums: &DrumView| shown(app, drums).0.rows.iter().find(|r| r.scene_row == row).map_or(0, |r| r.hits_ms.len());
         assert_eq!(count(&app, &drums), before + 1);

@@ -724,21 +724,21 @@ impl eframe::App for Native {
                         self.app.set_error(Some(error));
                     }
                 }
-                timeline::Action::Pointer { phase, ms, row, x, y, right, clicks, visible_rows, value } => {
+                timeline::Action::Pointer { phase, ms, row, x, y, right, clicks, visible_rows, value, volume_lanes } => {
                     // A held tool key takes its tool before the stroke starts, and gives it back once
                     // the stroke ends (Tauri `notifyStrokeStart`, `notifyStrokeEnd`).
                     if phase == dawsu_application::PointerPhase::Down {
                         self.stroke = true;
                         self.quasimode.stroke_start(&mut quasimode::AppHost { app: &mut self.app, dragging: true });
                     }
-                    tools::pointer(&mut self.app, phase, ms, row, (x, y), right, clicks, ctx.input(|i| i.modifiers), &visible_rows, value);
+                    tools::pointer(&mut self.app, phase, ms, row, (x, y), right, clicks, ctx.input(|i| i.modifiers), (&visible_rows, &volume_lanes), value);
                     if matches!(phase, dawsu_application::PointerPhase::Up | dawsu_application::PointerPhase::Cancel) {
                         self.stroke = false;
                         self.quasimode.stroke_end(&mut quasimode::AppHost { app: &mut self.app, dragging: false });
                     }
                 }
-                timeline::Action::MomentVolume { ms, value } => {
-                    self.app.set_moment_volume_at_scoped(ms, value, None);
+                timeline::Action::MomentVolume { ms, value, lanes } => {
+                    self.app.set_moment_volume_at_scoped(ms, value, Some(&lanes));
                 }
                 timeline::Action::Activate(row) => self.app.set_active_lane(row),
                 timeline::Action::Colour { colour_key, colour } => inspector::set_lane_colour(&mut self.app, &colour_key, colour, true),

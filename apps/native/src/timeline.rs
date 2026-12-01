@@ -362,6 +362,23 @@ fn lane_rows(scene: &SceneSnapshot, visible: bool) -> Vec<Row> {
 }
 
 /// Each time with a hit, and its loudest unmuted hit's volume, for the volume lane.
+/// Whether the volume panel shows a row's hits: a row with a selected hit while any is selected,
+/// else the active lane's row (Tauri `visibleVolumeLanes`).
+fn shows_volume(row: &Row, any_selected: bool, active: usize) -> bool {
+    if any_selected { row.selected.contains(&true) } else { row.members.contains(&active) }
+}
+
+/// The scene rows the volume panel shows, which its clicks and the tools' strokes edit (Tauri's
+/// `volume_lanes`); the active lane alone when none of its hits are on a row.
+pub fn volume_rows(lanes: &Lanes, active: usize) -> Vec<usize> {
+    let any_selected = lanes.rows.iter().any(|r| r.selected.contains(&true));
+    let mut rows: Vec<usize> = lanes.rows.iter().filter(|r| shows_volume(r, any_selected, active)).flat_map(|r| r.members.iter().copied()).collect();
+    if rows.is_empty() && !any_selected {
+        rows.push(active);
+    }
+    rows
+}
+
 /// One bar of the volume panel: the moment's time, the volume it shows, whether a shown hit there
 /// is selected, and the other shown hits' volumes that differ from it.
 #[derive(Clone, Debug, PartialEq)]
@@ -378,7 +395,7 @@ pub struct VolumeBar {
 pub fn volume_bars(lanes: &Lanes, active: usize) -> Vec<VolumeBar> {
     let any_selected = lanes.rows.iter().any(|r| r.selected.contains(&true));
     let mut hits: Vec<(f64, bool, i32, bool)> = Vec::new();
-    for row in lanes.rows.iter().filter(|r| if any_selected { r.selected.contains(&true) } else { r.members.contains(&active) }) {
+    for row in lanes.rows.iter().filter(|r| shows_volume(r, any_selected, active)) {
         let primary = row.members.contains(&active);
         for (i, &ms) in row.hits_ms.iter().enumerate() {
             hits.push((ms, primary, row.gains.get(i).copied().unwrap_or(100), row.selected.get(i).copied().unwrap_or(false)));
@@ -439,9 +456,11 @@ pub enum Action {
     DropSample { row: usize, drag: crate::browser::SampleDrag },
     /// A press, move or release on the lanes, for the editor's tools (`Application::pointer_in_view`):
     /// the time and scene row under the pointer (-1 off the lanes), and the rows on screen in order.
-    Pointer { phase: dawsu_application::PointerPhase, ms: f64, row: i32, x: f64, y: f64, right: bool, clicks: u32, visible_rows: Vec<usize>, value: Option<f64> },
-    /// A click or drag in the volume lane: the moment at `ms` takes `value` (the Tauri MomentVolume).
-    MomentVolume { ms: f64, value: i32 },
+    /// `volume_lanes` are the rows the volume panel shows, which a stroke's volume edits keep to.
+    Pointer { phase: dawsu_application::PointerPhase, ms: f64, row: i32, x: f64, y: f64, right: bool, clicks: u32, visible_rows: Vec<usize>, value: Option<f64>, volume_lanes: Vec<usize> },
+    /// A click or drag in the volume lane: the moment at `ms` takes `value` on the shown `lanes`
+    /// (the Tauri MomentVolume with its `volume_lanes`).
+    MomentVolume { ms: f64, value: i32, lanes: Vec<usize> },
     /// A click on a lane's name makes it the active lane (the Inspector's Lane section).
     Activate(usize),
     /// The bottom panel's Mixer tab was picked.
@@ -497,8 +516,10 @@ fn mute_solo(ui: &mut egui::Ui, centre_left: Pos2, label: &str, on: bool, on_fil
     response.on_hover_text(tip).clicked()
 }
 
+/// The volume at `y` in the volume panel, on the scale its bars are drawn at (Tauri's pointer
+/// `value`: `(height - y) / (height - 3) * 100`), from 5 to 100.
 pub fn volume_at(y: f32, top: f32, height: f32) -> i32 {
-    let ratio = 1.0 - ((y - top) / height.max(1.0)).clamp(0.0, 1.0);
+    let ratio = (height - (y - top)) / (height - 3.0).max(1.0);
     ((ratio * 100.0).round() as i32).clamp(5, 100)
 }
 
@@ -593,6 +614,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     #[expect(non_snake_case, reason = "was a constant; the lanes now take the editor's lane height")]
     let ROW_H = app.row_height();
     let time_left = rect.left() + HEADER_W;
+    let volume_scope = volume_rows(lanes_data, app.active_lane());
     let overview = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), rect.max);
     let lower_h = if view.mixer { 0.0 } else { VOLUME_H };
     let volume_lane = Rect::from_min_max(Pos2::new(rect.left() + HEADER_W, overview.top() - lower_h), Pos2::new(rect.right(), overview.top()));
@@ -765,6 +787,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             clicks,
             visible_rows: visible_rows.clone(),
             value: volume_lane.contains(pos).then(|| f64::from(volume_at(pos.y, volume_lane.top(), volume_lane.height()))),
+            volume_lanes: volume_scope.clone(),
         };
         // Select and Range can start a box anywhere on the lanes; the other tools need a lane.
         let boxes = !pressed_right && matches!(app.tool(), dawsu_editor::tools::ToolKind::Select | dawsu_editor::tools::ToolKind::Range);
@@ -775,7 +798,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         if on_volume && !ramp && (pressed_left || (view.pressing && moved)) {
             // Plain clicks and drags set the moment under the pointer, as the Tauri volume lane does.
             view.pressing = true;
-            actions.push(Action::MomentVolume { ms, value });
+            actions.push(Action::MomentVolume { ms, value, lanes: volume_scope.clone() });
         } else if on_volume && ramp && (pressed_left || pressed_right) {
             // Ramp (or Shift): the editor's own tool draws the ramp across the value lane.
             view.pressing = true;
@@ -1445,7 +1468,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let hover = ui.input(|i| i.pointer.hover_pos()).filter(|p| volume_lane.contains(*p) && response.hovered());
     let double = ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary));
     if let Some((ms, value)) = crate::volume_bubble::show(ui, &bars, volume_lane, view.ms_per_px, |ms| time_left + view.x_of(ms), |x| view.ms_of(x - time_left), hover, double) {
-        actions.push(Action::MomentVolume { ms, value });
+        actions.push(Action::MomentVolume { ms, value, lanes: volume_scope.clone() });
     }
     }
 
@@ -1683,10 +1706,16 @@ Version:Hard
         let mut lanes = Lanes { rows: vec![lane(0, &[(0.0, 80, false), (100.0, 60, false)]), lane(1, &[(0.0, 50, false)])], ..Lanes::default() };
         assert_eq!(volume_bars(&lanes, 0), vec![bar(0.0, 80, false, vec![]), bar(100.0, 60, false, vec![])]);
         assert_eq!(volume_bars(&lanes, 5), Vec::new());
+        // Clicks and strokes edit the shown lanes: the active one, even with no row of its own.
+        assert_eq!((volume_rows(&lanes, 0), volume_rows(&lanes, 5)), (vec![0], vec![5]));
         lanes.rows[1].selected = vec![true];
         assert_eq!(volume_bars(&lanes, 0), vec![bar(0.0, 50, true, vec![])]);
+        assert_eq!(volume_rows(&lanes, 0), vec![1]);
         lanes.rows[0].selected = vec![true, false];
         assert_eq!(volume_bars(&lanes, 0), vec![bar(0.0, 80, true, vec![50]), bar(100.0, 60, false, vec![])]);
+        assert_eq!(volume_rows(&lanes, 0), vec![0, 1]);
+        // Tauri's pointer scale, `(height - y) / (height - 3)`: 3 px from the top is 100, the bottom the floor of 5.
+        assert_eq!((volume_at(3.0, 0.0, 103.0), volume_at(53.0, 0.0, 103.0), volume_at(103.0, 0.0, 103.0)), (100, 50, 5));
     }
 
     /// Tauri's hitsounds-parity test: eight pads at 1/4 of a 400 ms beat, steps 1 and 3 lit for

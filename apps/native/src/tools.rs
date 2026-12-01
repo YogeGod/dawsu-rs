@@ -163,7 +163,7 @@ pub fn pointer(
     right: bool,
     clicks: u32,
     modifiers: egui::Modifiers,
-    visible_rows: &[usize],
+    (visible_rows, volume_lanes): (&[usize], &[usize]),
     value: Option<f64>,
 ) {
     let input = PointerInput {
@@ -177,7 +177,7 @@ pub fn pointer(
         x,
         y,
     };
-    app.pointer_in_view(phase, input, None, Some(visible_rows));
+    app.pointer_in_view(phase, input, Some(volume_lanes).filter(|l| !l.is_empty()), Some(visible_rows));
 }
 
 #[cfg(test)]
@@ -221,9 +221,9 @@ Version:Hard
         app.set_tool(ToolKind::Ramp);
         let none = egui::Modifiers::NONE;
         let rows = [crate::timeline::lanes(&app).rows[0].scene_row];
-        pointer(&mut app, PointerPhase::Down, 1000.0, -1, (0.0, 0.0), false, 1, none, &rows, Some(100.0));
-        pointer(&mut app, PointerPhase::Move, 2000.0, -1, (0.0, 0.0), false, 1, none, &rows, Some(20.0));
-        pointer(&mut app, PointerPhase::Up, 2000.0, -1, (0.0, 0.0), false, 1, none, &rows, Some(20.0));
+        pointer(&mut app, PointerPhase::Down, 1000.0, -1, (0.0, 0.0), false, 1, none, (&rows, &[]), Some(100.0));
+        pointer(&mut app, PointerPhase::Move, 2000.0, -1, (0.0, 0.0), false, 1, none, (&rows, &[]), Some(20.0));
+        pointer(&mut app, PointerPhase::Up, 2000.0, -1, (0.0, 0.0), false, 1, none, (&rows, &[]), Some(20.0));
         assert_eq!(crate::timeline::lanes(&app).rows[0].volumes, [Some(100), Some(60), Some(20)]);
     }
 
@@ -254,12 +254,12 @@ Version:Hard
         app.set_tool(ToolKind::Draw);
         let none = egui::Modifiers::NONE;
         // 1490 ms snaps to the 1/4 grid line at 1500 ms (125 ms steps at 120 BPM).
-        pointer(&mut app, PointerPhase::Down, 1490.0, row as i32, (0.0, 0.0), false, 1, none, &[row], None);
-        pointer(&mut app, PointerPhase::Up, 1490.0, row as i32, (0.0, 0.0), false, 1, none, &[row], None);
+        pointer(&mut app, PointerPhase::Down, 1490.0, row as i32, (0.0, 0.0), false, 1, none, (&[row], &[]), None);
+        pointer(&mut app, PointerPhase::Up, 1490.0, row as i32, (0.0, 0.0), false, 1, none, (&[row], &[]), None);
         assert_eq!(hits_on(&app, row), [1000.0, 1500.0, 2000.0]);
         app.set_tool(ToolKind::Erase);
-        pointer(&mut app, PointerPhase::Down, 1500.0, row as i32, (0.0, 0.0), false, 1, none, &[row], None);
-        pointer(&mut app, PointerPhase::Up, 1500.0, row as i32, (0.0, 0.0), false, 1, none, &[row], None);
+        pointer(&mut app, PointerPhase::Down, 1500.0, row as i32, (0.0, 0.0), false, 1, none, (&[row], &[]), None);
+        pointer(&mut app, PointerPhase::Up, 1500.0, row as i32, (0.0, 0.0), false, 1, none, (&[row], &[]), None);
         assert_eq!(hits_on(&app, row), [1000.0, 2000.0]);
 
         // The volume lane: a click sets the moment's volume (MomentVolume), and Undo restores it.
