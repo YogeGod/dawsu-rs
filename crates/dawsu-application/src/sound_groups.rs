@@ -120,6 +120,17 @@ pub(crate) fn group_lanes_by_sound(
                 }
             }
             None => {
+                // Missing/virtual custom file lanes (e.g. unbounced `vst-drum-*` kit pieces) all
+                // resolve `plays_as()` to `normal-hitnormal`, so keep them isolated as singletons
+                // instead of collapsing distinct kit rows into one group.
+                if matches!((&lane.source, &lane.identity), (LaneSource::Skin, SampleIdentity::File(_))) {
+                    if include_singleton_silent_or_slider {
+                        let group_idx = groups.len();
+                        groups.push(vec![idx]);
+                        group_of[idx] = Some(group_idx);
+                    }
+                    continue;
+                }
                 let key = lane.plays_as();
                 if let Some(&group_idx) = plays_as_buckets.get(&key) {
                     groups[group_idx].push(idx);

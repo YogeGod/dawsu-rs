@@ -300,7 +300,9 @@ fn drum_view_loads_builtin_presets_and_assigns_rows() {
     let shown = read(&drums, &app);
     assert_eq!(shown["drumView"]["enabled"], true);
     assert_eq!(shown["drumView"]["name"], "Two kicks");
-    assert_eq!(shown["drumView"]["presets"].as_array().unwrap().len(), 11);
+    let presets = shown["drumView"]["presets"].as_array().unwrap();
+    assert_eq!(presets.len(), 15);
+    assert!(presets.iter().any(|p| p == "GGD P5"));
     let setup_rows = shown["drumView"]["rows"].as_array().unwrap();
     assert!(!setup_rows.is_empty());
 

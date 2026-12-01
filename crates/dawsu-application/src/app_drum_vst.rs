@@ -6,12 +6,212 @@ use crate::vst3::{
 use crate::{Application, DrumVstSource, JobResult, bounce_plan, lane_name, mixes, pending, project};
 use dawsu_audio::AudioClip;
 use dawsu_foundation::SampleIdentity;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
+/// Filename prefix for editable virtual VST3 drum kit lanes (not written to disk until Bounce).
+pub const VST_DRUM_LANE_PREFIX: &str = "vst-drum-";
+
+fn clean_vst_drum_hit_name(raw: &str) -> String {
+    let stem = raw
+        .strip_suffix(".wav")
+        .or_else(|| raw.strip_suffix(".ogg"))
+        .or_else(|| raw.strip_suffix(".mp3"))
+        .unwrap_or(raw);
+    if let Some(rest) = stem.strip_prefix(VST_DRUM_LANE_PREFIX) {
+        // Strip `NNN-` note prefix (`vst-drum-024-kick` -> `kick`).
+        let stripped = rest
+            .split_once('-')
+            .filter(|(digits, tail)| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) && !tail.is_empty())
+            .map_or(rest, |(_, tail)| tail);
+        return stripped.to_string();
+    }
+    raw.to_string()
+}
+
+fn vst_drum_slug(name: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+        if out.len() >= 40 {
+            break;
+        }
+    }
+    let trimmed = out.trim_matches('-');
+    if trimmed.is_empty() {
+        "piece".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 impl Application {
+    pub fn drum_vst_attached_id(&self) -> Option<&str> {
+        self.drum_vst.as_ref().map(|v| v.instance_id.as_str())
+    }
+
+    pub fn cached_drum_vst_note_names(&self) -> &[(u8, String)] {
+        self.drum_vst
+            .as_ref()
+            .map_or(&[], drum_vst::DrumVstLiveHandle::cached_note_names)
+    }
+
+    pub fn drum_vst_plugin_name(&self) -> Option<&str> {
+        self.drum_vst.as_ref().map(|v| v.plugin_name.as_str())
+    }
+
+    pub fn saved_drum_map(&self) -> (Option<&str>, Option<bool>) {
+        self.document.as_ref().map_or((None, None), |d| {
+            (d.drum_map_json.as_deref(), d.drum_view_enabled)
+        })
+    }
+
+    pub fn set_saved_drum_map(&mut self, map_json: Option<String>, enabled: Option<bool>) {
+        let Some(doc) = &mut self.document else {
+            return;
+        };
+        if doc.drum_map_json == map_json && doc.drum_view_enabled == enabled {
+            return;
+        }
+        doc.drum_map_json = map_json;
+        doc.drum_view_enabled = enabled;
+        let _ = self.write_session(None, None, None, None);
+    }
+
+    /// Re-registers any `vst-drum-*` virtual lanes referenced by an already-saved `DrumMap` so
+    /// reopening a saved unbounced `Vst3Kit` diff restores editable rows immediately.
+    pub fn ensure_virtual_lanes_for_existing_rows(&mut self, kit: &dawsu_hitsounding::drums::DrumMap) {
+        let Some(doc) = &mut self.document else {
+            return;
+        };
+        let mut added = false;
+        for row in &kit.rows {
+            let Some(key) = row.lane.as_deref() else {
+                continue;
+            };
+            let Some(file) = key.strip_prefix("BeatmapFile|") else {
+                continue;
+            };
+            if !file.starts_with(VST_DRUM_LANE_PREFIX) {
+                continue;
+            }
+            let id = SampleIdentity::File(file.to_string());
+            doc.composer
+                .history
+                .update_external(|hits| hits.ensure_virtual_lane(&id));
+            if !doc.composer.lanes.contains(&id) {
+                doc.composer.lanes.push(id);
+            }
+            added = true;
+        }
+        if added {
+            self.bump_view_revision();
+        }
+    }
+
+    /// Creates editable virtual backing lanes (`vst-drum-NNN-slug.wav`) for unassigned VST3 kit
+    /// rows so mappers can draw, record, or import hits immediately on a fresh HS diff without
+    /// writing placeholder files to disk. On rebuild, hides 0-hit obsolete virtual lanes while
+    /// preserving any virtual lane that already holds hits.
+    pub fn ensure_vst_kit_lanes(
+        &mut self,
+        kit: &mut dawsu_hitsounding::drums::DrumMap,
+        assign_all_unassigned: bool,
+    ) {
+        let Some(doc) = &mut self.document else {
+            return;
+        };
+        if !assign_all_unassigned {
+            return;
+        }
+        let mut used_names: HashSet<String> = HashSet::new();
+        for row in &kit.rows {
+            if let Some(key) = row.lane.as_deref()
+                && let Some(file) = key.strip_prefix("BeatmapFile|")
+            {
+                used_names.insert(file.to_ascii_lowercase());
+            }
+        }
+        let mut active_virtual: HashSet<SampleIdentity> = HashSet::new();
+        for row in &mut kit.rows {
+            let Some(note) = row.midi_note else {
+                continue;
+            };
+            if let Some(key) = row.lane.as_deref() {
+                if let Some(file) = key.strip_prefix("BeatmapFile|")
+                    && file.starts_with(VST_DRUM_LANE_PREFIX)
+                {
+                    let id = SampleIdentity::File(file.to_string());
+                    doc.composer
+                        .history
+                        .update_external(|hits| hits.ensure_virtual_lane(&id));
+                    if !doc.composer.lanes.contains(&id) {
+                        doc.composer.lanes.push(id.clone());
+                    }
+                    active_virtual.insert(id);
+                }
+                continue;
+            }
+            let slug = vst_drum_slug(&row.name);
+            let mut candidate = format!("{VST_DRUM_LANE_PREFIX}{note:03}-{slug}.wav");
+            let mut suffix = 2usize;
+            while !used_names.insert(candidate.to_ascii_lowercase()) {
+                candidate = format!("{VST_DRUM_LANE_PREFIX}{note:03}-{slug}-{suffix}.wav");
+                suffix += 1;
+            }
+            let id = SampleIdentity::File(candidate.clone());
+            doc.composer
+                .history
+                .update_external(|hits| hits.ensure_virtual_lane(&id));
+            if !doc.composer.lanes.contains(&id) {
+                doc.composer.lanes.push(id.clone());
+            }
+            active_virtual.insert(id);
+            row.lane = Some(format!("BeatmapFile|{candidate}"));
+        }
+        // Hide obsolete 0-hit virtual lanes from a previous kit while keeping any lane that holds hits.
+        let lanes_with_hits: HashSet<SampleIdentity> = doc
+            .composer
+            .hitsounds()
+            .moments()
+            .iter()
+            .flat_map(|m| m.hits())
+            .cloned()
+            .collect();
+        let obsolete: Vec<SampleIdentity> = doc
+            .composer
+            .hitsounds()
+            .lanes()
+            .iter()
+            .filter_map(|lane| match &lane.identity {
+                SampleIdentity::File(name)
+                    if name.starts_with(VST_DRUM_LANE_PREFIX)
+                        && !active_virtual.contains(&lane.identity)
+                        && !lanes_with_hits.contains(&lane.identity) =>
+                {
+                    Some(lane.identity.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        if !obsolete.is_empty() {
+            doc.composer.history.update_external(|hits| {
+                for id in &obsolete {
+                    hits.set_lane_hidden(id, true);
+                }
+            });
+        }
+        self.bump_view_revision();
+    }
     pub(crate) fn clear_live_drum_vst(&mut self) {
         if let Some(a) = &self.audio {
             a.clear_live_source();
@@ -30,6 +230,7 @@ impl Application {
         plugin_uid: Option<String>,
         enabled: bool,
         state_b64: Option<String>,
+        note_names: Vec<(u8, String)>,
     ) -> Result<(), Vst3Error> {
         let shm = self.vst3.take_shm(&summary.id)?.ok_or_else(|| {
             Vst3Error::Bounce("VST3 shared-memory audio channel unavailable".to_string())
@@ -45,6 +246,7 @@ impl Application {
             enabled,
             Box::new(shm),
         );
+        handle.set_cached_note_names(note_names);
         // Seed skin lane defaults immediately until drum_view supplies explicit drum-map rows.
         if let Some(d) = &self.document {
             let mut notes = HashMap::new();
@@ -133,14 +335,16 @@ impl Application {
                 let _ = send.send(JobResult::DrumVstReady {
                     generation,
                     saved,
+                    note_names: Vec::new(),
                     result: Err("cancelled".into()),
                 });
                 return;
             }
-            let result = (|| -> Result<
+            type LoadedDrumSession = (
                 dawsu_audio_instruments::HostSession<dawsu_audio_instruments::ProcessTransport>,
-                String,
-            > {
+                Vec<(u8, String)>,
+            );
+            let result = (|| -> Result<LoadedDrumSession, String> {
                 let host_executable = host_exe.map_err(|e| e.to_string())?;
                 let config = dawsu_audio_instruments::Vst3HostConfig {
                     host_executable,
@@ -162,24 +366,36 @@ impl Application {
                 {
                     let _ = session.set_state(state_b64);
                 }
-                Ok(session)
+                let note_names = session.note_names().unwrap_or_default();
+                Ok((session, note_names))
             })();
             if cancel.load(Ordering::Relaxed) {
-                if let Ok(mut session) = result {
+                if let Ok((mut session, _)) = result {
                     let _ = session.quit();
                 }
                 return;
             }
+            let (note_names, session_result) = match result {
+                Ok((session, note_names)) => (note_names, Ok(session)),
+                Err(err) => (Vec::new(), Err(err)),
+            };
             let _ = send.send(JobResult::DrumVstReady {
                 generation,
                 saved,
-                result,
+                note_names,
+                result: session_result,
             });
         });
     }
 
     pub(crate) fn apply_drum_vst_job_result(&mut self, result: JobResult) {
-        let JobResult::DrumVstReady { generation, saved, result } = result else {
+        let JobResult::DrumVstReady {
+            generation,
+            saved,
+            note_names,
+            result,
+        } = result
+        else {
             return;
         };
         if generation != self.drum_vst_generation || self.document.is_none() {
@@ -219,6 +435,7 @@ impl Application {
                     saved.plugin_uid.clone(),
                     saved.enabled,
                     state_b64,
+                    note_names,
                 ) {
                     Ok(()) => {
                         self.drum_vst_saved = None;
@@ -261,12 +478,14 @@ impl Application {
             .vst3
             .load_instrument_at_rate(plugin_path.clone(), plugin_uid.clone(), sr)?;
         let state_b64 = self.vst3.get_plugin_state(&summary.id).ok();
+        let note_names = self.vst3.note_names(&summary.id).unwrap_or_default();
         if let Err(err) = self.attach_drum_vst_instance(
             &summary,
             &plugin_path,
             plugin_uid,
             true,
             state_b64,
+            note_names,
         ) {
             let _ = self.vst3.unload_plugin(&summary.id);
             return Err(err);
@@ -457,7 +676,7 @@ impl Application {
                     let volume = orig_vol.clamp(5, 100) as u8;
                     hits.push(Vst3DrumHit {
                         time_ms: moment.time().ms(),
-                        name: lane_name(lane),
+                        name: clean_vst_drum_hit_name(&lane_name(lane)),
                         pitch,
                         volume,
                     });
@@ -818,6 +1037,7 @@ impl Application {
             let mut selected = composer.selected.items().iter().cloned().collect::<Vec<_>>();
             composer.history.begin("Render VST3 drums");
             let _ = composer.history.edit(true, |hits| {
+                let mut touched_virtual: HashSet<SampleIdentity> = HashSet::new();
                 for assignment in &plan.assignments {
                     let (moment_idx, source_lane, orig_vol) = &hit_sources[assignment.hit_index];
                     let moment_id = dawsu_hitsounding::MomentId(*moment_idx);
@@ -825,11 +1045,21 @@ impl Application {
                     if source_lane != &target_lane {
                         hits.remove_hit(moment_id, source_lane);
                         hits.add_hit_with_volume(moment_id, target_lane.clone(), *orig_vol);
+                        if matches!(source_lane, SampleIdentity::File(name) if name.starts_with(VST_DRUM_LANE_PREFIX)) {
+                            touched_virtual.insert(source_lane.clone());
+                        }
                         for sel in &mut selected {
                             if sel.moment == *moment_idx && &sel.lane == source_lane {
                                 sel.lane = target_lane.clone();
                             }
                         }
+                    }
+                }
+                // Hide virtual VST3 lanes that now have 0 hits inside the same Undo transaction.
+                for vlane in touched_virtual {
+                    let still_used = hits.moments().iter().any(|m| m.has_hit(&vlane));
+                    if !still_used {
+                        hits.set_lane_hidden(&vlane, true);
                     }
                 }
                 Ok::<_, std::convert::Infallible>(())

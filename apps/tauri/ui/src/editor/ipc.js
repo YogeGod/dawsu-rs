@@ -890,6 +890,22 @@ export function attachIpc(ctx) {
       }
     }
     try { ctx.ui()?.update?.(state.view, state.scene); } catch (error) { (env.console ?? console).error(error); }
+    if (
+      state.scene?.starterMode === "vst3_kit" &&
+      !state.view?.drumVst?.loaded &&
+      state.autoOpenedDrumStudioFor !== state.scene.path
+    ) {
+      state.autoOpenedDrumStudioFor = state.scene.path;
+      const openPicker = () => {
+        try {
+          if (env !== globalThis) env.window?.dawsuUi?.bridge?.openModal?.("openDrumStudio", { force: true });
+          else bridge.openModal("openDrumStudio", { force: true });
+        } catch (error) { (env.console ?? console).error(error); }
+      };
+      const raf = env.requestAnimationFrame ?? globalThis.requestAnimationFrame;
+      if (typeof raf === "function") raf(openPicker);
+      else queueMicrotask(openPicker);
+    }
     setStatusNotice(missingUiParts());
     announceWrite(before, state.view, hadMap);
   }

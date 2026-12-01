@@ -160,7 +160,7 @@ pub(crate) fn pick_drum_map(
     state: State<'_, Editor>,
 ) -> Result<Option<ViewResponse>, String> {
     let Some(path) = rfd::FileDialog::new().set_parent(&window).set_title("Open drum map")
-        .add_filter("Drum map", &["dawsudrum"]).pick_file() else { return Ok(None) };
+        .add_filter("Drum map", &["dawsudrum", "drm", "nka"]).pick_file() else { return Ok(None) };
     ask(&state, |tx| Request::DrumView(map, Some(path), true, tx))?.map(Some)
 }
 
@@ -270,7 +270,7 @@ pub(crate) async fn drum_vst_action(
             let picked = rfd::AsyncFileDialog::new()
                 .set_parent(&window)
                 .set_title("Import drum map")
-                .add_filter("Drum maps", &["dawsudrum", "drm"])
+                .add_filter("Drum maps", &["dawsudrum", "drm", "nka"])
                 .pick_file()
                 .await;
             if let Some(handle) = picked {
@@ -454,6 +454,42 @@ pub(crate) fn handle_drum_vst_action(
                 "notes": names.into_iter().map(|(note, name)| json!({ "note": note, "name": name })).collect::<Vec<_>>()
             }))
         }
+        "build_kit_map" => {
+            let map = app
+                .document()
+                .ok_or("Open a difficulty first.")?
+                .path
+                .clone();
+            let plugin_name = payload
+                .get("pluginName")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            let include_chokes = payload
+                .get("includeChokes")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let create_virtual_lanes = payload
+                .get("createVirtualLanes")
+                .and_then(Value::as_bool);
+            let refresh_notes = payload
+                .get("refreshNotes")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let summary = drums.0.build_from_instrument(
+                app,
+                &map,
+                plugin_name,
+                include_chokes,
+                create_virtual_lanes,
+                refresh_notes,
+            )?;
+            Ok(json!({
+                "ok": true,
+                "source": summary.source,
+                "kitName": summary.kit_name,
+                "rowCount": summary.row_count,
+            }))
+        }
         "sync_state" => {
             app.save_drum_vst_session_state().map_err(|e| e.to_string())?;
             Ok(drum_vst_status_json(app))
@@ -578,6 +614,7 @@ pub(crate) fn handle_drum_vst_action(
             drums.0.sync_app(app);
             let (plan, outputs) =
                 app.render_drum_vst_with_options(mode, format, normalize, auto_trim)?;
+            drums.0.sync_app(app);
             Ok(json!({
                 "renderedCount": outputs.len(),
                 "hitCount": plan.assignments.len(),

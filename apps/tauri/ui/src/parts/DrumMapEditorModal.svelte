@@ -14,6 +14,8 @@
     onsetchoke = null,
     onimport = null,
     onexport = null,
+    onrebuild = null,
+    canRebuild = false,
     onclose = null,
   } = $props();
 
@@ -78,6 +80,9 @@
             </optgroup>
           {/if}
         </select>
+        <button type="button" disabled={!onrebuild || !canRebuild}
+          title={canRebuild ? "Rebuild rows and MIDI notes from the loaded drum VST3" : "Load a Drum VST3 instrument first"}
+          onclick={() => onrebuild?.()}>Rebuild from instrument</button>
         <button type="button" disabled={!onimport} onclick={() => onimport?.()}>Import…</button>
         <button type="button" disabled={!onexport} onclick={() => onexport?.()}>Save .dawsudrum…</button>
         <button type="button" aria-label="Close" onclick={closeModal}>✕</button>
@@ -136,6 +141,7 @@
   }
   .dme-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
   }
