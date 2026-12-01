@@ -690,7 +690,9 @@ impl eframe::App for Native {
                     Some(menus::Ask::Window("keysounds")) => self.keys_mode = true,
                     Some(menus::Ask::Window("drumMap")) => self.drum_ui.setup = true,
                     Some(menus::Ask::Window("copyHitsounds")) => {
-                        if let Some(scene) = self.scene.as_ref() {
+                        if !self.app.is_busy()
+                            && let Some(scene) = self.scene.as_ref()
+                        {
                             self.copy = copy_dialog::CopyDialog::start(scene);
                         }
                     }
