@@ -48,6 +48,7 @@ mod schemes;
 mod shared_base;
 mod skin;
 mod snap;
+mod sound_sets;
 mod strip;
 mod spectrum;
 mod status;
@@ -81,7 +82,7 @@ fn main() -> eframe::Result {
         // egui quits on Ctrl+Q by default, with no question about unsaved edits; the Tauri app
         // has no quit key.
         cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: true, preview_window: false, preview: preview::Preview::default(), midi_import: midi_import::MidiImport::default(), centre: false, lane_options: popovers::LaneOptions::default(), shared_base: shared_base::SharedBase::default(), toasts: toasts::Stack::default(), add_lane: add_lane::AddLane::default(), time_sig: time_sig::TimeSignatures::default(), edit_dialog: edit_dialogs::EditDialog::default(), quasimode: quasimode::Quasimode::default(), stroke: false, writes: announce::Seen::default() }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: true, preview_window: false, preview: preview::Preview::default(), midi_import: midi_import::MidiImport::default(), centre: false, lane_options: popovers::LaneOptions::default(), shared_base: shared_base::SharedBase::default(), toasts: toasts::Stack::default(), add_lane: add_lane::AddLane::default(), time_sig: time_sig::TimeSignatures::default(), edit_dialog: edit_dialogs::EditDialog::default(), quasimode: quasimode::Quasimode::default(), stroke: false, writes: announce::Seen::default(), playback_start: dawsu_application::presentation::PlaybackStart::default(), sound_sets: sound_sets::SoundSets::default() }))
     }))
 }
 
@@ -165,6 +166,10 @@ struct Native {
     stroke: bool,
     /// The toast a finished Save or Export write gets (Tauri `announceWrite`).
     writes: announce::Seen,
+    /// Playback › Start playing from (Tauri `PlaybackStart`).
+    playback_start: dawsu_application::presentation::PlaybackStart,
+    /// Sound sets: Place, Save selection, Placement.
+    sound_sets: sound_sets::SoundSets,
     /// Where the Browser and Inspector were drawn last frame (the status bar's hover hints).
     panel_rects: (Option<egui::Rect>, Option<egui::Rect>),
 }
@@ -302,7 +307,7 @@ impl eframe::App for Native {
                 self.roll.refresh(&mut self.app);
             }
         }
-        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !stems::modal(&self.stem_window) && !self.graph.modal() && !bounce::modal(&self.kit_bounce, &self.key_bounce) && !self.prefs.open && !self.revert.modal() && !self.midi_import.is_open() && !self.add_lane.open && !self.time_sig.open && !self.edit_dialog.is_open() && !self.start.home && !closing && !self.prompt_open && !ctx.egui_wants_keyboard_input();
+        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !stems::modal(&self.stem_window) && !self.graph.modal() && !bounce::modal(&self.kit_bounce, &self.key_bounce) && !self.prefs.open && !self.revert.modal() && !self.midi_import.is_open() && !self.add_lane.open && !self.time_sig.open && !self.edit_dialog.is_open() && !self.sound_sets.modal() && !self.start.home && !closing && !self.prompt_open && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
         // Keys over a floating window (the node graph, Export, Drum detection, a menu) belong to it,
         // not the timeline behind it; Space still plays.
@@ -402,7 +407,7 @@ impl eframe::App for Native {
 
         // The header row as Tauri's (`header.rs`): mark, menus, map chip, transport, Export…, Save, panels.
         let chrome_fill = theme::palette().chrome;
-        let used_only = self.lane_options.used.is_some();
+        let menu_checks = menus::Checks { used_only: self.lane_options.used.is_some(), show_waveform: self.view.show_waveform, sound_first: self.view.sound_first, playback_start: self.playback_start };
         let selection_time = self.scene.as_ref().and_then(|s| s.selection.as_ref()).filter(|s| s.count > 0).map(|s| transport::osu_timestamp(s.start));
         let mut header_right = header::Right::default();
         let asked = egui::Panel::top("menu").exact_size(52.0).frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0))).show(ui, |ui| {
@@ -416,7 +421,7 @@ impl eframe::App for Native {
                     // As wide as its six menus, as Tauri's 280 px menu pill.
                     ui.set_max_width(268.0);
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    egui::MenuBar::new().ui(ui, |ui| menus::show(ui, &mut self.app, used_only)).inner
+                    egui::MenuBar::new().ui(ui, |ui| menus::show(ui, &mut self.app, menu_checks)).inner
                 }).inner;
                 ui.add_space(12.0);
                 header::map_chip(ui, &mut self.app, self.scene.as_ref());
@@ -426,7 +431,7 @@ impl eframe::App for Native {
                     ui.add_space(((ui.available_width() - 562.0) / 2.0).max(8.0));
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.add_space(((ui.available_width() - 562.0) / 2.0).max(0.0));
-                        transport::show(ui, &mut self.app, &mut self.transport, selection_time.as_deref());
+                        transport::show(ui, &mut self.app, &mut self.transport, selection_time.as_deref(), self.playback_start);
                     });
                 });
                 asked
@@ -443,6 +448,7 @@ impl eframe::App for Native {
                         }
                     }
                     Some(menus::Ask::Palette) => self.palette.open(),
+                    Some(menus::Ask::PlaybackStart(mode)) => self.playback_start = mode,
                     Some(menus::Ask::Window("drumDetection")) => self.drum_window.open = true,
                     Some(menus::Ask::Window("separateDrumsAi")) => self.stem_window.show(),
                     Some(menus::Ask::Window("nodeGraph")) => self.graph.show(),
@@ -501,6 +507,58 @@ impl eframe::App for Native {
                         }
                     }
                     Some(menus::Ask::Window("clearDrumStem")) => self.app.clear_drum_stem(),
+                    Some(menus::Ask::Window("songWaveform")) => self.view.show_waveform = !self.view.show_waveform,
+                    Some(menus::Ask::Window("soundFirst")) => self.view.sound_first = !self.view.sound_first,
+                    Some(menus::Ask::Window("fit")) => {
+                        let width = f64::from(ctx.content_rect().width() - timeline::header_width(ctx.content_rect().width()) - if self.app.preferences().show_browser { 252.0 } else { 0.0 } - if self.app.preferences().show_inspector { 252.0 } else { 0.0 }).max(200.0);
+                        self.view.start_ms = 0.0;
+                        self.view.ms_per_px = self.app.duration_ms().max(1000.0) / width;
+                    }
+                    Some(menus::Ask::Window("deleteActiveLane")) => {
+                        let active = self.app.active_lane();
+                        let found = self.app.document().and_then(|d| {
+                            let lane = d.composer.hitsounds().lanes().get(active)?.identity.clone();
+                            Some((d.path.clone(), lane, d.composer.history.version()))
+                        });
+                        let result = found.ok_or_else(|| "No active lane to delete.".to_string()).and_then(|(map, lane, revision)| self.app.delete_lane(&map, &lane, revision));
+                        if let Err(error) = result {
+                            self.app.set_error(Some(error));
+                        }
+                    }
+                    Some(menus::Ask::Window("openKeysoundProject")) => {
+                        self.roll.run(&mut self.app, roll::Ask::Send(serde_json::json!({ "kind": "load_dawsuks" })));
+                    }
+                    Some(menus::Ask::Window("saveKeysoundProject")) => {
+                        self.roll.run(&mut self.app, roll::Ask::Send(serde_json::json!({ "kind": "save_dawsuks" })));
+                    }
+                    Some(menus::Ask::Window("exportMidi")) => {
+                        let suggested = self.app.document().and_then(|d| d.path.file_stem()).map(|s| format!("{}.mid", s.to_string_lossy())).unwrap_or_else(|| "hitsounds.mid".into());
+                        if let Some(path) = rfd::FileDialog::new().set_title("Export MIDI").set_file_name(&suggested).add_filter("MIDI file", &["mid"]).save_file() {
+                            match self.app.export_midi(&path) {
+                                Ok(count) => toasts::show(toasts::Input { tone: "success", title: "MIDI exported".into(), body: format!("{count} notes written to {}.", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()), ..Default::default() }),
+                                Err(error) => toasts::show(toasts::Input { tone: "error", title: "Export MIDI failed".into(), body: error, ..Default::default() }),
+                            }
+                        }
+                    }
+                    Some(menus::Ask::Window("importManiaHitsounds")) => {
+                        if let Some(path) = rfd::FileDialog::new().set_title("Import mania hitsounds").add_filter("osu! difficulty", &["osu"]).pick_file() {
+                            match self.app.import_mania_hitsound_diff(&path) {
+                                Ok(report) => toasts::show(toasts::Input { tone: "success", title: "Mania hitsounds imported".into(), body: format!("Imported {} hits across {} lanes. Press Ctrl+Z to undo.", report.hits_imported, report.lanes_touched), ..Default::default() }),
+                                Err(error) => toasts::show(toasts::Input { tone: "error", title: "Import mania hitsounds failed".into(), body: error, ..Default::default() }),
+                            }
+                        }
+                    }
+                    Some(menus::Ask::Window("reloadInOsu")) => {
+                        if let Some(doc) = self.app.document() {
+                            let id = dawsu_application::osu_link::SavedMapIdentity::from_document(doc);
+                            let res = dawsu_application::osu_link::reload_osu_editor(&doc.path, &id);
+                            let tone = if res.status == "reloaded" { "success" } else if res.status == "lazer_external_edit" { "info" } else { "warning" };
+                            toasts::show(toasts::Input { tone, title: "Reload in osu!".into(), body: res.message, ..Default::default() });
+                        }
+                    }
+                    Some(menus::Ask::Window("placeSoundSet")) => self.sound_sets.open_place(&self.app),
+                    Some(menus::Ask::Window("saveSoundSet")) => self.sound_sets.open_save(),
+                    Some(menus::Ask::Window("soundSetPlacement")) => self.sound_sets.open_placement(&self.app, self.scene.as_ref()),
                     Some(menus::Ask::Window(_)) => {}
                     None => {}
                 }
@@ -513,7 +571,7 @@ impl eframe::App for Native {
                 if entered {
                     self.roll_for = None;
                 }
-                ui.add_space(12.0);
+                ui.add_space(8.0);
                 if tools::show(ui, &mut self.app, self.scene.as_ref(), self.keys_mode, self.view.snap_group, &self.lanes, &mut self.lane_options, &mut self.centre) {
                     // Build the rows again on the next frame.
                     self.token = None;
@@ -615,7 +673,7 @@ impl eframe::App for Native {
             self.app.save_preferences();
         }
         self.mixer_rect = None;
-        if self.mixer.open {
+        if self.mixer.open && self.app.preferences().show_controller {
             let panel = egui::Panel::bottom("mixer").resizable(true).default_size(250.0).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if ui.button(if self.keys_mode { "Velocity" } else { "Volume" }).on_hover_text("The lane in this panel").clicked() {
@@ -687,7 +745,7 @@ impl eframe::App for Native {
             let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, self.graph.viewer());
             // The overview row's header cell (timeline.rs: the header's width, the bottom 45 px).
             let cell = egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - 45.0), egui::pos2(area.left() + timeline::header_width(ctx.content_rect().width()), area.bottom()));
-            diagnostics::show(ui, &mut self.app, self.scene.as_ref(), &mut self.ribbon, cell);
+            diagnostics::show(ui, &mut self.app, self.scene.as_ref(), &mut self.ribbon, cell, self.view.sound_first);
             // The problem strip's object ticks and view frame.
             self.inspector.view = (self.view.start_ms, f64::from(area.width() - timeline::header_width(ctx.content_rect().width())) * self.view.ms_per_px);
 
@@ -788,6 +846,14 @@ impl eframe::App for Native {
                     let on = menus::toggle(&self.app, id).unwrap_or(false);
                     menus::set_toggle(&mut self.app, id, !on);
                 }
+                timeline::Action::SongSolo(on) => self.app.set_song_solo(on),
+                timeline::Action::StemButton => {
+                    if self.app.has_drum_stem() {
+                        self.app.toggle_monitor_stem();
+                    } else {
+                        self.stem_window.show();
+                    }
+                }
                 timeline::Action::StepHit { row, ms } => {
                     self.app.toggle_step_hit(row, ms);
                 }
@@ -832,6 +898,7 @@ impl eframe::App for Native {
         self.add_lane.show(&ctx, &mut self.app);
         self.time_sig.show(&ctx, &mut self.app);
         self.edit_dialog.show(&ctx, &mut self.app, self.scene.as_ref());
+        sound_sets::show(&ctx, &mut self.app, &mut self.sound_sets);
         // The map preview in its own OS window; closing it brings the preview back to the Inspector.
         if self.preview_window && self.map_preview {
             let builder = egui::ViewportBuilder::default().with_title("Map preview").with_inner_size([560.0, 440.0]);

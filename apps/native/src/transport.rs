@@ -87,7 +87,7 @@ pub struct Transport {
 /// bar of 34 × 30 segments (go to start and end, cycle, stop, play, MIDI record; stop lit while
 /// stopped, play green while playing, cycle in the accent, record red while armed), then the black
 /// readout: the time in 18 px semibold (click to type one), BPM and TIME, and the selection.
-pub fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Transport, selection: Option<&str>) {
+pub fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Transport, selection: Option<&str>, playback_start: dawsu_application::presentation::PlaybackStart) {
     use crate::chrome;
     let p = crate::theme::palette();
     let has_map = app.document().is_some();
@@ -123,7 +123,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Transport, sel
                             app.command("stop");
                         }
                         if seg(ui, "Play", playing, if playing { p.play } else { p.text }).on_hover_text("Play or pause (Space)").clicked() {
-                            app.command("play");
+                            app.play_pause_from(playback_start.position(app));
                         }
                         if seg(ui, "Circle", false, if armed { p.error } else { p.text }).on_hover_text(if armed { "Stop MIDI recording and add the notes" } else { "Arm MIDI recording" }).clicked() {
                             let divisor = app.document().map(|d| d.composer.spacing.divisions());

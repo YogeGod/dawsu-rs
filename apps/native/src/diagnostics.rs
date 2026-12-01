@@ -57,7 +57,7 @@ fn siblings(scene: &SceneSnapshot) -> Vec<PathBuf> {
 }
 
 /// Draws "Diffs (N)" in the overview row's header cell (`cell`) and, while open, the rows above it.
-pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, ribbon: &mut Ribbon, cell: egui::Rect) {
+pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, ribbon: &mut Ribbon, cell: egui::Rect, sound_first: bool) {
     let Some(scene) = scene else {
         *ribbon = Ribbon { cache: std::mem::take(&mut ribbon.cache), ..Ribbon::default() };
         return;
@@ -73,7 +73,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     // a fix for the one under the playhead (or the first that has one), and Diffs.
     let empty: Vec<f64> = crate::coverage::normalize(&scene.coverage, &crate::coverage::moments(scene)).issues.iter().filter(|i| i.empty).map(|i| i.time).collect();
     let problems: Vec<crate::problems::Problem> = app.output_problems().iter().map(|p| crate::problems::Problem { target: p.target.to_string_lossy().into_owned(), time: p.time, message: p.message.clone() }).collect();
-    let diag = crate::problems::consolidate(&problems, &scene.orphaned_hits, &empty);
+    let orphans: &[f64] = if sound_first { &[] } else { &scene.orphaned_hits };
+    let diag = crate::problems::consolidate(&problems, orphans, &empty);
     let bar = egui::Rect::from_min_max(egui::pos2(cell.left() + 141.0, cell.top()), egui::pos2(cell.right() - 4.0, cell.bottom()));
     let mut toggle = false;
     ui.scope_builder(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {

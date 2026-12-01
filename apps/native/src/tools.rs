@@ -77,7 +77,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 });
             }
         });
-        ui.add_space(12.0);
+        ui.add_space(8.0);
         // Audition and Object lines as Tauri's toggle well.
         crate::chrome::well(ui, 32.0, |ui| {
             for (id, label, icon, tip) in [("audition", "Audition", "Audition", "Audition when placing hits"), ("objectLines", "Object lines", "ObjectLines", "Show vertical lines at gameplay objects")] {
@@ -87,9 +87,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 }
             }
         });
-        ui.add_space(12.0);
+        ui.add_space(8.0);
         crate::transport::playhead_group(ui, app, centre);
-        ui.add_space(12.0);
+        ui.add_space(8.0);
         let Some(scene) = scene else { return };
         let mode = match scene.snap_mode {
             "objects" => SnapMode::Objects,
@@ -101,11 +101,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         // Tauri `followGroup`: the wheel's group while it has the snap, else the snap's own.
         let group = crate::snap::next_group(group, beats, scene.divisor);
         let picked = crate::chrome::well(ui, 32.0, |ui| {
-            ui.add_space(9.0);
+            ui.add_space(8.0);
             let p = crate::theme::palette();
             if ui.add(egui::Label::new(egui::RichText::new("Snap").color(if on { p.secondary } else { p.muted })).sense(egui::Sense::click())).on_hover_text("Snap on or off").clicked() {
                 on = !on;
             }
+            ui.add_space(6.0);
             let picked = crate::snap::slider(ui, beats, scene.divisor, scene.snap, group);
             let title = if objects { "Snapping to beatmap objects — click to switch to beat grid" } else { "Snapping to beat grid — click to snap to beatmap objects" };
             let pill = if objects { "Objects" } else { "Grid" };

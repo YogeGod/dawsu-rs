@@ -133,10 +133,10 @@ pub fn collapsing(ui: &mut egui::Ui, title: &str, default_open: bool, add: impl 
         add(ui);
     }
     // Tauri's rule between sections.
-    ui.add_space(8.0);
+    ui.add_space(5.0);
     let (line, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
     ui.painter().rect_filled(line, 0.0, p.border);
-    ui.add_space(4.0);
+    ui.add_space(2.0);
 }
 
 /// A line of Inspector text (Tauri `.insp-summary`): inset 12 px from the rows' edge.
@@ -172,18 +172,18 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
             // Tauri's empty selection: the note, Edit range… and Scale by volume…, the insert volume,
             // and the Protect normals and Audition switches.
             let p = crate::theme::palette();
-            ui.add_space(4.0);
+            ui.add_space(2.0);
             summary(ui, RichText::new("Nothing selected").size(12.0).color(p.secondary));
-            ui.add_space(6.0);
+            ui.add_space(3.0);
             if button(ui, scene.range.is_some(), "Edit range…").on_disabled_hover_text("Mark a range with the Range tool first").clicked() {
                 app.command("editRange");
             }
             if button(ui, true, "Scale by volume…").clicked() {
                 app.command("scaleByVolume");
             }
-            ui.add_space(2.0);
+            ui.add_space(1.0);
             let mut insert = scene.insert_volume;
-            field_row(ui, "Insert volume", 34.0, |ui| {
+            field_row(ui, "Insert volume", 30.0, |ui| {
                 ui.label(RichText::new("%").size(11.0));
                 if ui.add(egui::DragValue::new(&mut insert).range(5..=100)).changed() {
                     app.set_insert_volume(insert);
@@ -192,7 +192,7 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
             for (id, label) in [("protect", "Protect normals"), ("audition", "Audition")] {
                 let on = crate::menus::toggle(app, id).unwrap_or(false);
                 let mut clicked = false;
-                field_row(ui, label, 30.0, |ui| clicked = crate::chrome::switch(ui, on).clicked());
+                field_row(ui, label, 28.0, |ui| clicked = crate::chrome::switch(ui, on).clicked());
                 if clicked {
                     crate::menus::set_toggle(app, id, !on);
                 }

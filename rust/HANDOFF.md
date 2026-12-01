@@ -1,6 +1,6 @@
 # Handoff: dawsu! to a pure Rust app
 
-Where it stands (2026-11-30): waves 0 to 4 are done (wave 4 ran as a chain, W4-1 to W4-4); stopped for Yoge's go-ahead on wave 5.
+Where it stands (2026-12-01): waves 0 to 4 and W5-1 are done (Batches 1–57; 103/103 tests, 0 clippy warnings, live 1600×900 polish screenshot `screens/w5-1-batch57-polish.png`); stopped for Yoge's go-ahead on W5-2 (packaging, updater, crash reporting).
 - W0: dawsu-native opens a map and plays; the view snapshot is shared (`dawsu_application::view`); dawsu!'s theme.
 - W1: bar ruler, song row and overview; transport and go-to-time; lane headers with mute and solo.
 - W2: editing through the editor's own tools, snap and keymap; the Inspector; the menu bar and the Ctrl+K palette; the samples browser.

@@ -28,11 +28,15 @@ pub struct View {
     pub row_scroll: f32,
     /// When the hit card shows (`hit_card::show`).
     pub card: crate::hit_card::Timing,
+    /// View › Song waveform (and the Song row's waveform button): true by default.
+    pub show_waveform: bool,
+    /// View › Sound-first (and the Song row's Music button): hides missing-object warnings.
+    pub sound_first: bool,
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, snap_group: None, row_scroll: 0.0, card: Default::default() }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, snap_group: None, row_scroll: 0.0, card: Default::default(), show_waveform: true, sound_first: false }
     }
 }
 
@@ -466,6 +470,10 @@ pub enum Action {
     Fit,
     /// A menu toggle flipped from the timeline (the song row's M: `muteSong`).
     Toggle(&'static str),
+    /// The song row's S button: solo the song.
+    SongSolo(bool),
+    /// The song row's stem button: toggle monitoring the drum stem, or open Separate drums (AI).
+    StemButton,
     /// The volume panel's curve shape for the Ramp tool and Shift+drag.
     RampShape(dawsu_editor::volume_ramp::RampShape),
     /// A sample-set folder's fold button.
@@ -636,7 +644,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let time_left = rect.left() + HEADER_W;
     let volume_scope = volume_rows(lanes_data, app.active_lane());
     let overview = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), rect.max);
-    let lower_h = if view.mixer { 0.0 } else { VOLUME_H };
+    let lower_h = if view.mixer || !app.preferences().show_controller { 0.0 } else { VOLUME_H };
     let volume_lane = Rect::from_min_max(Pos2::new(rect.left() + HEADER_W, overview.top() - lower_h), Pos2::new(rect.right(), overview.top()));
     let main = Rect::from_min_max(rect.min, Pos2::new(rect.right(), volume_lane.top()));
     let song_row = Rect::from_min_max(Pos2::new(time_left, main.top() + RULER_H), Pos2::new(main.right(), main.top() + RULER_H + SONG_H));
@@ -1015,16 +1023,31 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     if small(ui, 34.0, 24.0, "M", song_muted, true, "Mute the song") {
         actions.push(Action::Toggle("muteSong"));
     }
-    small(ui, 62.0, 24.0, "S", false, false, "Solo the song: not in the native app yet");
-    small(ui, 90.0, 24.0, "AudioWaveform", true, false, "The song's waveform (always shown in the native app)");
-    small(ui, 118.0, 24.0, "Music", false, false, "Sound-first view: not in the native app yet");
-    let stem = Rect::from_min_size(Pos2::new(rect.left() + 146.0, song_head.top() + 40.0), egui::vec2(39.0, 25.0));
-    painter.rect_filled(stem, 4.0, egui::Color32::from_black_alpha(89));
-    painter.text(stem.center(), Align2::CENTER_CENTER, "Song", crate::theme::semibold(11.0), p.teal);
+    let song_solo = app.song_solo();
+    if small(ui, 62.0, 24.0, "S", song_solo, true, "Solo the song") {
+        actions.push(Action::SongSolo(!song_solo));
+    }
+    if small(ui, 90.0, 24.0, "AudioWaveform", view.show_waveform, true, "Show or hide the song waveform") {
+        view.show_waveform = !view.show_waveform;
+    }
+    if small(ui, 118.0, 24.0, "Music", view.sound_first, true, "Sound-first · hide missing-object warnings") {
+        view.sound_first = !view.sound_first;
+    }
+    let has_stem = app.has_drum_stem();
+    let monitoring_stem = has_stem && app.is_monitoring_stem();
+    let stem_label = if !has_stem { "+ Stem" } else if monitoring_stem { "Drums" } else { "Song" };
+    let stem = Rect::from_min_size(Pos2::new(rect.left() + 146.0, song_head.top() + 40.0), egui::vec2(46.0, 25.0));
+    let stem_resp = ui.interact(stem, ui.scope_id().with("song-stem"), Sense::click());
+    let stem_fill = if monitoring_stem { p.teal } else if stem_resp.hovered() { p.hover } else { egui::Color32::from_black_alpha(89) };
+    painter.rect(stem, 4.0, stem_fill, Stroke::new(1.0, if has_stem { p.teal } else { p.border }), egui::StrokeKind::Inside);
+    painter.text(stem.center(), Align2::CENTER_CENTER, stem_label, crate::theme::semibold(11.0), if monitoring_stem { egui::Color32::BLACK } else if has_stem { p.teal } else { p.secondary });
+    if stem_resp.on_hover_text(if has_stem { "Switch between full song and separated drum stem" } else { "Separate or attach a drum stem" }).clicked() {
+        actions.push(Action::StemButton);
+    }
     // The waveform (Tauri `waveform`): each pixel column's peaks in the colour of its low, mid and
     // high bands, with a faint white RMS core; 42 px each way at full scale.
     let bins = app.active_waveform();
-    if song.duration_ms > 0.0 && !bins.is_empty() {
+    if view.show_waveform && song.duration_ms > 0.0 && !bins.is_empty() {
         let bins_per_ms = bins.len() as f64 / song.duration_ms;
         let (mid, height) = (song_row.center().y, song_row.height() / 2.0);
         let wave_painter = painter.with_clip_rect(song_row);
@@ -1316,12 +1339,12 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
         // The drum VST3 tag before them: lit while the lane plays through the instrument.
         if let Some(routed) = row.vst {
-            right -= 42.0;
-            let tag = Rect::from_min_size(Pos2::new(right, mid - 9.0), egui::vec2(34.0, 18.0));
+            right -= 30.0;
+            let tag = Rect::from_min_size(Pos2::new(right, mid - 8.5), egui::vec2(26.0, 17.0));
             let tip = if routed { "Plays through the drum VST3. Click to bypass it" } else { "Bypassed. Click to play it through the drum VST3" };
             let response = ui.interact(tag, ui.scope_id().with(("vst", row.scene_row)), Sense::click());
-            painter.rect(tag, 4.0, if routed { p.selected } else { egui::Color32::TRANSPARENT }, Stroke::new(1.0, if routed { p.accent } else { p.border }), egui::StrokeKind::Inside);
-            painter.text(tag.center(), Align2::CENTER_CENTER, "VST", crate::theme::semibold(10.0), if routed { p.accent } else { p.muted });
+            painter.rect(tag, 3.5, if routed { p.selected } else { egui::Color32::TRANSPARENT }, Stroke::new(1.0, if routed { p.accent } else { p.border }), egui::StrokeKind::Inside);
+            painter.text(tag.center(), Align2::CENTER_CENTER, "VST", crate::theme::semibold(9.5), if routed { p.accent } else { p.muted });
             if response.on_hover_text(tip).clicked() {
                 actions.push(Action::ToggleVst(row.scene_row));
             }
@@ -1331,12 +1354,14 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         if ui.interact(name_rect, ui.scope_id().with(("lane-name", row.scene_row)), Sense::click()).clicked() {
             actions.push(Action::Activate(row.scene_row));
         }
-        // The name gives way to the buttons at the header's end.
-        let name_painter = ui.painter_at(name_rect);
-        let mut job = egui::text::LayoutJob::simple_singleline(row.name.clone(), crate::theme::semibold(13.0), if row.muted { p.muted } else { p.text });
-        job.wrap = egui::text::TextWrapping::truncate_at_width((name_rect.width() - 6.0).max(8.0));
-        let galley = ui.fonts_mut(|f| f.layout_job(job));
-        name_painter.galley(Pos2::new(name_left + 4.0, mid - galley.size().y / 2.0), galley, p.text);
+        // The name gives way to the buttons at the header's end (hidden when View › Lane names is off).
+        if app.preferences().lane_names {
+            let name_painter = ui.painter_at(name_rect);
+            let mut job = egui::text::LayoutJob::simple_singleline(row.name.clone(), crate::theme::semibold(13.0), if row.muted { p.muted } else { p.text });
+            job.wrap = egui::text::TextWrapping::truncate_at_width((name_rect.width() - 6.0).max(8.0));
+            let galley = ui.fonts_mut(|f| f.layout_job(job));
+            name_painter.galley(Pos2::new(name_left + 4.0, mid - galley.size().y / 2.0), galley, p.text);
+        }
         for (hit_index, (&ms, &volume)) in row.hits_ms.iter().zip(&row.volumes).enumerate() {
             let x = time_left + view.x_of(ms);
             if x < time_left - 6.0 || x > main.right() + 6.0 {
@@ -1412,7 +1437,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     crate::hit_card::show(ui.ctx(), &mut view.card, hit, card);
 
     // The volume lane: each moment's loudest hit as a bar in its volume colour, over 0-100 guides.
-    if keys.is_none() && !view.mixer {
+    if keys.is_none() && !view.mixer && app.preferences().show_controller {
     let volume_header = Rect::from_min_max(Pos2::new(rect.left(), volume_lane.top()), Pos2::new(time_left, volume_lane.bottom()));
     painter.rect_filled(volume_header, 0.0, p.panel);
     painter.rect_filled(volume_lane, 0.0, p.canvas);

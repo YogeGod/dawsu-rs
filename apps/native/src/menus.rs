@@ -11,14 +11,18 @@ use eframe::egui;
 pub enum Ask {
     OpenMap,
     Palette,
+    PlaybackStart(dawsu_application::presentation::PlaybackStart),
     /// A row whose Tauri version opens a window the native app has: its id.
     Window(&'static str),
 }
 
 /// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
-pub const WINDOWS: [&str; 26] = [
+pub const WINDOWS: [&str; 36] = [
     "drumDetection", "separateDrumsAi", "attachDrumStem", "clearDrumStem", "nodeGraph", "preferences", "folders", "startScreen", "export", "quickStart",
     "audioOutput", "keysounds", "drumMap", "openFromOsu", "openCrashLogs", "helpWiki", "helpFaq", "helpBugReport", "revertOriginal", "undoRevert", "copyHitsounds", "mapPreview", "importMidi", "sharedBase", "addLane", "timeSignatures",
+    "fit", "deleteActiveLane", "openKeysoundProject", "saveKeysoundProject",
+    "exportMidi", "importManiaHitsounds", "reloadInOsu",
+    "placeSoundSet", "saveSoundSet", "soundSetPlacement",
 ];
 
 /// The rows that work with no difficulty open.
@@ -41,6 +45,8 @@ pub(crate) fn toggle(app: &Application, id: &str) -> Option<bool> {
         "hsMode" => app.document().is_some_and(|d| d.hs_mode),
         "browser" => p.show_browser,
         "inspector" => p.show_inspector,
+        "volumePanel" => p.show_controller,
+        "laneNames" => p.lane_names,
         // Playback › Tap record: A–L tap and record lanes 1–9 while armed.
         "tapRecord" => app.tap_recording_armed(),
         _ => return None,
@@ -89,12 +95,29 @@ pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
             app.update_preferences(|p| p.show_inspector = on);
             app.save_preferences();
         }
+        "volumePanel" => {
+            app.update_preferences(|p| p.show_controller = on);
+            app.save_preferences();
+        }
+        "laneNames" => {
+            app.update_preferences(|p| p.lane_names = on);
+            app.save_preferences();
+        }
         _ => {}
     }
 }
 
-/// `used_only` ticks View › Used lanes only, which lives with the Lanes ▾ options.
-pub fn show(ui: &mut egui::Ui, app: &mut Application, used_only: bool) -> Option<Ask> {
+/// View-state checkboxes owned by the native shell rather than `Application::preferences()`.
+#[derive(Clone, Copy, Default)]
+pub struct Checks {
+    pub used_only: bool,
+    pub show_waveform: bool,
+    pub sound_first: bool,
+    pub playback_start: dawsu_application::presentation::PlaybackStart,
+}
+
+/// Renders the menu bar.
+pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<Ask> {
     let mut ask = None;
     let keys: std::collections::HashMap<String, String> =
         app.shortcuts().into_iter().filter_map(|(id, _, keys)| keys.into_iter().next().map(|k| (id.to_string(), k))).collect();
@@ -128,13 +151,22 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, used_only: bool) -> Option
                             ui.close();
                         }
                     }
-                    // View › Used lanes only and Collapse sample layers do what Lanes ▾ does.
-                    Row::Item { id: id @ ("usedOnly" | "collapseLayers"), label, .. } => {
-                        let clicked = if id == "usedOnly" {
-                            let mut on = used_only;
-                            ui.add_enabled(has_map, egui::Checkbox::new(&mut on, label)).clicked()
-                        } else {
-                            ui.add_enabled(has_map, egui::Button::new(label)).clicked()
+                    // View › Used lanes only, Collapse sample layers, Song waveform and Sound-first.
+                    Row::Item { id: id @ ("usedOnly" | "collapseLayers" | "songWaveform" | "soundFirst"), label, .. } => {
+                        let clicked = match id {
+                            "usedOnly" => {
+                                let mut on = checks.used_only;
+                                ui.add_enabled(has_map, egui::Checkbox::new(&mut on, label)).clicked()
+                            }
+                            "songWaveform" => {
+                                let mut on = checks.show_waveform;
+                                ui.add_enabled(has_map, egui::Checkbox::new(&mut on, label)).clicked()
+                            }
+                            "soundFirst" => {
+                                let mut on = checks.sound_first;
+                                ui.add_enabled(has_map, egui::Checkbox::new(&mut on, label)).clicked()
+                            }
+                            _ => ui.add_enabled(has_map, egui::Button::new(label)).clicked(),
                         };
                         if clicked {
                             ask = Some(Ask::Window(id));
@@ -146,6 +178,24 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, used_only: bool) -> Option
                         if ui.add_enabled(has_map, egui::Checkbox::new(&mut on, label)).clicked() {
                             set_toggle(app, id, on);
                         }
+                    }
+                    Row::Item { id: "playbackStart", label, .. } => {
+                        use dawsu_application::presentation::PlaybackStart;
+                        ui.add_enabled_ui(has_map, |ui| {
+                            ui.menu_button(label, |ui| {
+                                for (mode, text) in [
+                                    (PlaybackStart::Cursor, "Playhead"),
+                                    (PlaybackStart::Left, "Left locator (L)"),
+                                    (PlaybackStart::Selection, "Selection start"),
+                                    (PlaybackStart::SelectionOrLeft, "Selection, else left locator"),
+                                ] {
+                                    if ui.radio(checks.playback_start == mode, text).clicked() {
+                                        ask = Some(Ask::PlaybackStart(mode));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
                     }
                     Row::Item { id: "speed", label, .. } => {
                         ui.add_enabled_ui(has_map, |ui| {
@@ -236,7 +286,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<&str> = ids.collect();
-        assert_eq!(ids.len(), 8, "{ids:?}");
+        assert_eq!(ids.len(), 10, "{ids:?}");
         for id in ids {
             for on in [true, false, true] {
                 set_toggle(&mut app, id, on);

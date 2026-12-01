@@ -186,11 +186,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         if has_map {
             let speed = app.playback_speed();
             let keep_pitch = app.preferences().keep_pitch;
-            // Tauri's speed and Pitch buttons: 11 px, lit #454545 with the accent.
-            let small = |text: String, on: bool| egui::Button::new(RichText::new(text).size(11.0).color(if on { p.accent } else { p.secondary })).fill(if on { egui::Color32::from_rgb(69, 69, 69) } else { egui::Color32::TRANSPARENT }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0));
+            // Tauri's speed and Pitch buttons: 11 px, active speed filled with accent (or subtle well for Pitch).
+            let speed_btn = |text: String, on: bool| egui::Button::new(RichText::new(text).size(11.0).family(if on { crate::theme::semi_family() } else { egui::FontFamily::Proportional }).color(if on { egui::Color32::from_rgb(13, 13, 15) } else { p.secondary })).fill(if on { p.accent } else { egui::Color32::TRANSPARENT }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 20.0));
+            let small = |text: String, on: bool| egui::Button::new(RichText::new(text).size(11.0).color(if on { p.accent } else { p.secondary })).fill(if on { egui::Color32::from_rgb(69, 69, 69) } else { egui::Color32::TRANSPARENT }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 20.0));
             ui.spacing_mut().item_spacing.x = 2.0;
             for s in PLAYBACK_SPEEDS {
-                if ui.add_enabled(!busy, small(format!("{}%", (s * 100.0).round()), speed == s)).on_hover_text(if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" }).clicked() {
+                if ui.add_enabled(!busy, speed_btn(format!("{}%", (s * 100.0).round()), speed == s)).on_hover_text(if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" }).clicked() {
                     app.set_speed(s);
                 }
             }
