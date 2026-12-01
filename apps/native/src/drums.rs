@@ -576,7 +576,10 @@ fn export(app: &Application, drums: &DrumView) -> Result<(), String> {
         return Ok(());
     };
     let text = dawsu_hitsounding::drums::write_dawsudrum(kit).map_err(|e| e.to_string())?;
-    std::fs::write(Path::new(&path), text.as_bytes()).map_err(|e| e.to_string())
+    std::fs::write(Path::new(&path), text.as_bytes()).map_err(|e| e.to_string())?;
+    // Tauri `DrumStudioHost`'s toast for a saved map.
+    crate::toasts::show(crate::toasts::Input { tone: "success", title: "Saved drum map".into(), body: path.display().to_string(), ..Default::default() });
+    Ok(())
 }
 
 #[cfg(test)]
