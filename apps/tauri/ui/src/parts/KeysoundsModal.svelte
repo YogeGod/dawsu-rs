@@ -5,7 +5,7 @@
   import {
     NO_PLUGINS, findNoteIndex, generateToast, instrumentChoices,
     keysoundsAdd, keysoundsAddNote, keysoundsDelete, keysoundsDeleteNote, keysoundsDeleteNotes, keysoundsGenerate,
-    keysoundsHumanise, keysoundsLoadVst3, keysoundsPreview, keysoundsRenameTrack, keysoundsScan,
+    keysoundsHumanise, keysoundsLoadVst3, keysoundsPreview, keysoundsRenameTrack,
     keysoundsSetVelocity, keysoundsSnapToGrid, keysoundsStrum, keysoundsSyncToObjects, keysoundsToggleMute,
     keysoundsToggleSolo, keysoundsTranspose, keysoundsTrimOverlaps, keysoundsVelocityRamp, keysoundsView,
     scalePitchMask, sidecarStatus, visibleRollPitches,
@@ -355,6 +355,19 @@
     if (path) await send({ kind: "import_midi", path });
   }
 
+  async function scanVst3() {
+    if (loading) return;
+    loading = true;
+    try {
+      await invoke("vst3_scan");
+      summary = await invoke("keysounds_action", { payload: keysoundsView() });
+    } catch (err) {
+      fail(err, "Scan VST3");
+    } finally {
+      loading = false;
+    }
+  }
+
   // Every control of this mode that sits outside this part (Inspector section, toolbar pills, File
   // and Edit menus) calls one of these by name through the "keysoundsUi" action.
   const ui = {
@@ -368,9 +381,19 @@
     setPlugin,
     loadVst3,
     // The Inspector's piano slot: a pick from its list loads at once; its Edit icon opens the window.
-    pickVst3: id => { if (loading) return; setPlugin(id); loadVst3(); },
+    // Re-picking the track's already-loaded VST3 keeps its live instance and unsaved patch state.
+    pickVst3: id => {
+      if (loading) return;
+      const picked = summary?.vst3Plugins?.find(p => p.id === id) ?? null;
+      const sameLoaded = Boolean(track?.hasVst3) && (
+        (track?.vst3Uid && track.vst3Uid === id) ||
+        (!track?.vst3Uid && picked?.path && track?.vst3Path === picked.path)
+      );
+      setPlugin(id);
+      if (!sameLoaded) loadVst3();
+    },
     editInstrument: () => { if (!loading && trackId != null) send({ kind: "open_editor", trackId }); },
-    scan: () => { if (!loading) send(keysoundsScan()); },
+    scan: scanVst3,
     loadSoundfont,
     selectPreset: selectSoundfontPreset,
     snapToGrid: () => trackAction(id => keysoundsSnapToGrid(id)),

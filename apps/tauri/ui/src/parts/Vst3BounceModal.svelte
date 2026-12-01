@@ -20,16 +20,21 @@
   } = $props();
 
   const targetDbfs = $derived(format === "wav16" ? "-1.0 dBFS" : "-1.5 dBFS");
+
+  function close() {
+    if (busy) oncancel?.();
+    onclose?.();
+  }
 </script>
 
-<svelte:window onkeydown={event => { if (open && event.key === "Escape") onclose?.(); }} />
+<svelte:window onkeydown={event => { if (open && event.key === "Escape") close(); }} />
 
 {#if open}
   <div class="vb-backdrop" role="dialog" aria-modal="true" aria-label="Bounce VST3 Drum Kit">
     <div class="vb-modal">
       <header class="vb-head">
         <h2>Bounce VST3 Drum Kit</h2>
-        <button type="button" aria-label="Close" onclick={() => onclose?.()}>✕</button>
+        <button type="button" aria-label="Close" onclick={close}>✕</button>
       </header>
       <div class="vb-controls">
         <label>

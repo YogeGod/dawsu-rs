@@ -47,6 +47,7 @@
       const cached = await invoke("keysounds_action", { payload: { kind: "view" } }).catch(() => null);
       if (cached?.vst3Plugins?.length) {
         plugins = cached.vst3Plugins;
+        sidecarAvailable = cached.sidecarAvailable !== false;
         return;
       }
     }
@@ -66,8 +67,9 @@
   async function selectInstrument(choice) {
     if (!choice) return;
     // The samples, or the VST3 already loaded: only the live switch changes, nothing reloads.
-    const sameVst = choice.kind !== "builtin" && loadedId && (choice.uid ?? choice.id) === loadedId;
-    if (choice.kind === "builtin" || sameVst) {
+    const isBuiltin = Boolean(choice.builtin || choice.kind === "builtin");
+    const sameVst = !isBuiltin && loadedId && (choice.uid ?? choice.id) === loadedId;
+    if (isBuiltin || sameVst) {
       try {
         if (drumVst?.loaded) await invoke("drum_vst_action", { payload: { kind: "toggle", enabled: Boolean(sameVst) } });
         bridge.callAction("act", null, true);

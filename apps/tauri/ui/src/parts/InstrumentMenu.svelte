@@ -14,18 +14,23 @@
   } = $props();
 
   let menu = $state(null);
+  let openUp = $state(false);
   let top = $state(0);
+  let bottom = $state(0);
   let left = $state(0);
   let maxHeight = $state(560);
 
   // Under the slot, or above it when the slot sits low (the Inspector's): never past the window.
+  // Opening upward anchors via `bottom` so a short list rests right above the slot instead of floating.
   $effect(() => {
     if (!open || !anchor?.getBoundingClientRect) return;
     const r = anchor.getBoundingClientRect();
     const height = globalThis.innerHeight ?? 1080;
     const below = height - r.bottom - 12, above = r.top - 12;
     maxHeight = Math.round(Math.min(560, Math.max(below, above)));
-    top = Math.round(below >= Math.min(560, above) ? r.bottom + 4 : r.top - 4 - maxHeight);
+    openUp = below < Math.min(560, above);
+    top = Math.round(r.bottom + 4);
+    bottom = Math.round(height - r.top + 4);
     left = Math.round(Math.max(8, Math.min(r.left, (globalThis.innerWidth ?? 1920) - 340)));
   });
 
@@ -46,7 +51,9 @@
 <svelte:window onpointerdown={outside} onkeydowncapture={key} />
 
 {#if open}
-  <div class="inst-menu" role="menu" aria-label={label} bind:this={menu} style:top="{top}px" style:left="{left}px" style:max-height="{maxHeight}px">
+  <div class="inst-menu" role="menu" aria-label={label} bind:this={menu}
+    style:top={openUp ? null : `${top}px`} style:bottom={openUp ? `${bottom}px` : null}
+    style:left="{left}px" style:max-height="{maxHeight}px">
     {#if status}<p class="inst-status" aria-live="polite">{status}</p>{/if}
     {#each groups as group (group.title)}
       <p class="inst-group">{group.title}</p>

@@ -89,7 +89,7 @@ impl Application {
         self.spawn_drum_vst_load_inner(saved, false);
     }
 
-    pub fn spawn_load_drum_vst(&mut self, plugin_path: PathBuf, plugin_uid: Option<String>) {
+    pub fn spawn_load_drum_vst(&mut self, plugin_path: PathBuf, plugin_uid: Option<String>) -> u64 {
         let saved = project::DrumVstSession {
             plugin_path: plugin_path.to_string_lossy().into_owned(),
             plugin_uid,
@@ -97,6 +97,7 @@ impl Application {
             state_b64: None,
         };
         self.spawn_drum_vst_load_inner(saved, true);
+        self.drum_vst_generation
     }
 
     fn spawn_drum_vst_load_inner(
@@ -111,6 +112,7 @@ impl Application {
         let (send, receive) = mpsc::channel();
         self.drum_vst_job = Some(receive);
         self.drum_vst_loading = true;
+        self.async_jobs.drum_vst_load_result = None;
         self.async_jobs.drum_vst_write_session_on_attach = write_session_on_attach;
         self.bump_view_revision();
         let generation = self.drum_vst_generation;
@@ -184,6 +186,12 @@ impl Application {
             if let Ok(mut session) = result {
                 let _ = session.quit();
             }
+            if generation == self.drum_vst_generation {
+                self.drum_vst_loading = false;
+                self.async_jobs.drum_vst_load_result =
+                    Some(Err("Difficulty closed before Drum VST3 finished loading.".into()));
+                self.bump_view_revision();
+            }
             return;
         }
         self.drum_vst_loading = false;
@@ -219,13 +227,16 @@ impl Application {
                         if explicit {
                             let _ = self.write_session(None, None, None, None);
                         }
+                        self.async_jobs.drum_vst_load_result = Some(Ok(()));
                     }
                     Err(err) => {
                         let _ = self.vst3.unload_plugin(&summary.id);
                         if !explicit {
                             self.drum_vst_saved = Some(saved);
                         }
-                        self.set_drum_vst_unavailable_status(&err.to_string());
+                        let msg = err.to_string();
+                        self.set_drum_vst_unavailable_status(&msg);
+                        self.async_jobs.drum_vst_load_result = Some(Err(msg));
                     }
                 }
             }
@@ -234,6 +245,7 @@ impl Application {
                     self.drum_vst_saved = Some(saved);
                 }
                 self.set_drum_vst_unavailable_status(&err);
+                self.async_jobs.drum_vst_load_result = Some(Err(err));
             }
         }
     }
@@ -262,7 +274,8 @@ impl Application {
         self.drum_vst_cancel.store(true, Ordering::Relaxed);
         self.drum_vst_job = None;
         self.drum_vst_loading = false;
-        self.drum_vst_generation += 1;
+        self.drum_vst_generation = self.drum_vst_generation.wrapping_add(1);
+        self.async_jobs.drum_vst_load_result = None;
         self.drum_vst_saved = None;
         self.sync_audio();
         let _ = self.write_session(None, None, None, None);
@@ -386,7 +399,8 @@ impl Application {
         self.drum_vst_cancel.store(true, Ordering::Relaxed);
         self.drum_vst_job = None;
         self.drum_vst_loading = false;
-        self.drum_vst_generation += 1;
+        self.drum_vst_generation = self.drum_vst_generation.wrapping_add(1);
+        self.async_jobs.drum_vst_load_result = None;
         self.drum_vst_saved = None;
         self.clear_live_drum_vst();
         self.sync_audio();

@@ -54,3 +54,11 @@ export const RAMP_KEYS_TIP = "Shift+drag: ramp · +Alt ease in · +Ctrl ease out
 // The next smaller form of the ramp key legend when the current one overflows the bottom panel:
 // all three lines, then one line, then none (the tab's tooltip still names the keys).
 export const shrinkLegend = fit => (fit === "full" ? "line" : "none");
+
+// True when `choice` (from `instrumentChoices`) is the VST3 loaded on `track`.
+export function isTrackVst3Active(track, choice, fallbackId = "") {
+  if (!track?.hasVst3 || !choice) return false;
+  if (track.vst3Uid) return choice.id === track.vst3Uid;
+  if (track.vst3Path) return Boolean(choice.path) && choice.path === track.vst3Path;
+  return Boolean(fallbackId) && choice.id === fallbackId;
+}

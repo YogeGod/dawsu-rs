@@ -1067,8 +1067,10 @@ impl MatchContext<'_> {
 
 /// `OrdinalSortByCaseStringComparer`: ordinal ignore-case, then lowercase before uppercase.
 fn compare_text(a: &str, b: &str) -> Ordering {
-    let upper = |s: &str| s.chars().flat_map(char::to_uppercase).collect::<String>();
-    upper(a).cmp(&upper(b)).then_with(|| b.cmp(a))
+    a.chars()
+        .flat_map(char::to_uppercase)
+        .cmp(b.chars().flat_map(char::to_uppercase))
+        .then_with(|| b.cmp(a))
 }
 
 /// `ShouldGroupBeatmapsTogether` inverted: these show one card per difficulty.

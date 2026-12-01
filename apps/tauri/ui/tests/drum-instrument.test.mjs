@@ -49,3 +49,23 @@ test("DrumInstrumentBar is the piano slot's list: instruments ticked, then the k
   assert.doesNotMatch(loaded, /plug-in window/);
   assert.equal(render(DrumInstrumentBar, { props: { open: false, plugins } }).body.includes("role=\"menu\""), false);
 });
+
+// Regression: BUILTIN_DRUM_KITS entries carry `builtin: true` (no `kind`), so picking a built-in
+// kit while a VST3 is loaded must recognize `choice.builtin` and toggle VST3 off.
+test("DrumStudioHost recognizes choice.builtin to switch back to samples and updates sidecarAvailable on cache hit", async () => {
+  const { readFileSync } = await import("node:fs");
+  const host = readFileSync(new URL("../src/parts/DrumStudioHost.svelte", import.meta.url), "utf8");
+  assert.match(host, /choice\.builtin/, "selectInstrument must check choice.builtin (BUILTIN_DRUM_KITS has no kind field)");
+  const cacheBlock = host.slice(host.indexOf("if (!force)"), host.indexOf("scanning = true"));
+  assert.match(cacheBlock, /sidecarAvailable\s*=/, "cached plugin lookup must also sync sidecarAvailable");
+  const bar = readFileSync(new URL("../src/parts/DrumInstrumentBar.svelte", import.meta.url), "utf8");
+  assert.match(bar, /key\s*!==\s*"scan".*onclose|onaction=\{key\s*=>\s*\{\s*if\s*\(key\s*!==\s*"scan"\)/, "Scan VST3 must keep the menu open so scanning status stays visible");
+  const menu = readFileSync(new URL("../src/parts/InstrumentMenu.svelte", import.meta.url), "utf8");
+  assert.match(menu, /style:bottom=/, "upward-opening InstrumentMenu must anchor via bottom so short lists do not float detached");
+  const bounce = readFileSync(new URL("../src/parts/Vst3BounceModal.svelte", import.meta.url), "utf8");
+  assert.match(bounce, /function close\(\)\s*\{\s*if \(busy\) oncancel\?\.\(\);\s*onclose\?\.\(\);\s*\}/, "Vst3BounceModal must cancel an active bounce in close()");
+  assert.match(bounce, /Escape"\)\s*close\(\)/, "Escape must call close()");
+  assert.match(bounce, /aria-label="Close" onclick=\{close\}/, "Close button must call close()");
+  const lanes = readFileSync(new URL("../src/editor/lanes.js", import.meta.url), "utf8");
+  assert.match(lanes, /live\?\.loaded\s*&&\s*live\.enabled\s*&&\s*!drumVst3\.enabled/, "Drum Map Setup must only report live VST3 playback when live.enabled is true");
+});

@@ -225,7 +225,8 @@ impl Application {
         self.drum_vst_cancel.store(true, Ordering::Relaxed);
         self.drum_vst_job = None;
         self.drum_vst_loading = false;
-        self.drum_vst_generation += 1;
+        self.drum_vst_generation = self.drum_vst_generation.wrapping_add(1);
+        self.async_jobs.drum_vst_load_result = None;
         self.drum_vst_saved = None;
         self.clear_live_drum_vst();
         self.unload_all_mixer_fx();
@@ -277,7 +278,8 @@ impl Application {
         self.drum_vst_cancel.store(true, Ordering::Relaxed);
         self.drum_vst_job = None;
         self.drum_vst_loading = false;
-        self.drum_vst_generation += 1;
+        self.drum_vst_generation = self.drum_vst_generation.wrapping_add(1);
+        self.async_jobs.drum_vst_load_result = None;
         self.drum_vst_saved = None;
         self.clear_live_drum_vst();
         self.unload_all_mixer_fx();
@@ -1198,6 +1200,8 @@ impl Application {
             self.drum_vst_cancel = Arc::new(AtomicBool::new(false));
             self.drum_vst_job = None;
             self.drum_vst_loading = false;
+            self.drum_vst_generation = self.drum_vst_generation.wrapping_add(1);
+            self.async_jobs.drum_vst_load_result = None;
         }
         let cancel = self.cancel.clone();
         let defaults = self.preferences.default_samples.clone();
@@ -1422,6 +1426,7 @@ impl Application {
                 self.drum_vst_job = None;
                 self.drum_vst_loading = false;
                 self.set_drum_vst_unavailable_status("background load stopped");
+                self.async_jobs.drum_vst_load_result = Some(Err("background load stopped".into()));
                 self.bump_view_revision();
                 None
             }
@@ -1566,10 +1571,11 @@ impl Application {
                     }
                     let keep_drum_vst = preserve.is_some() && self.drum_vst.is_some();
                     if !keep_drum_vst {
-                        self.drum_vst_generation = self.document_generation;
+                        self.drum_vst_generation = self.drum_vst_generation.wrapping_add(1);
                         self.drum_vst_cancel.store(true, Ordering::Relaxed);
                         self.drum_vst_job = None;
                         self.drum_vst_loading = false;
+                        self.async_jobs.drum_vst_load_result = None;
                         self.drum_vst_saved = None;
                         self.clear_live_drum_vst();
                     }

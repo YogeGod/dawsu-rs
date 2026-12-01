@@ -43,5 +43,5 @@
 
 <InstrumentMenu {open} {anchor} label="Drum instruments" {status} {groups} {actions}
   onpick={picked => onselect?.({ ...picked.choice, preset: autoMatchDrumPreset(picked.choice.name) })}
-  onaction={key => { onclose?.(); run[key]?.(); }}
+  onaction={key => { if (key !== "scan") onclose?.(); run[key]?.(); }}
   {onclose} />
