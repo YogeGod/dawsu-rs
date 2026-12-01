@@ -614,7 +614,7 @@ impl eframe::App for Native {
                 undo_revert: self.app.can_undo_revert(),
             }
         };
-        let menu_checks = menus::Checks { used_only: self.lane_options.used.is_some(), show_waveform: self.view.show_waveform, sound_first: self.view.sound_first, playback_start: self.playback_start, rules };
+        let menu_checks = menus::Checks { map_preview: self.map_preview, used_only: self.lane_options.used.is_some(), show_waveform: self.view.show_waveform, sound_first: self.view.sound_first, playback_start: self.playback_start, rules };
         let selection_time = self.scene.as_ref().and_then(|s| s.selection.as_ref()).filter(|s| s.count > 0).map(|s| transport::osu_timestamp(s.start));
         let mut header_right = header::Right::default();
         let asked = egui::Panel::top("menu").exact_size(52.0).frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0))).show(ui, |ui| {

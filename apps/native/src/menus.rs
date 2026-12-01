@@ -19,9 +19,9 @@ pub enum Ask {
 }
 
 /// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
-pub const WINDOWS: [&str; 37] = [
+pub const WINDOWS: [&str; 36] = [
     "drumDetection", "separateDrumsAi", "attachDrumStem", "clearDrumStem", "nodeGraph", "preferences", "folders", "startScreen", "export", "quickStart",
-    "audioOutput", "keysounds", "drumMap", "openFromOsu", "openCrashLogs", "helpWiki", "helpFaq", "helpBugReport", "revertOriginal", "undoRevert", "copyHitsounds", "mapPreview", "importMidi", "sharedBase", "addLane", "timeSignatures",
+    "audioOutput", "keysounds", "drumMap", "openFromOsu", "openCrashLogs", "helpWiki", "helpFaq", "helpBugReport", "revertOriginal", "undoRevert", "copyHitsounds", "importMidi", "sharedBase", "addLane", "timeSignatures",
     "fit", "deleteActiveLane", "openKeysoundProject", "saveKeysoundProject",
     "exportMidi", "importManiaHitsounds", "reloadInOsu",
     "placeSoundSet", "saveSoundSet", "soundSetPlacement", "viewSettings",
@@ -129,6 +129,7 @@ pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
 /// View-state checkboxes owned by the native shell rather than `Application::preferences()`.
 #[derive(Clone, Copy, Default)]
 pub struct Checks {
+    pub map_preview: bool,
     pub used_only: bool,
     pub show_waveform: bool,
     pub sound_first: bool,
@@ -215,9 +216,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                     Row::Separator => {
                         ui.separator();
                     }
-                    // Open map… is the native file dialog here.
-                    Row::Item { id: "openMap", label, .. } => {
-                        if ui.add_enabled(enabled("openMap", has_map, &checks.rules), egui::Button::new(label)).clicked() {
+                    // Open map… is the native file dialog here (keeps its catalogue shortcut text).
+                    Row::Item { id: "openMap", label, command } => {
+                        let shortcut = command.and_then(|c| keys.get(c)).map(String::as_str).unwrap_or("");
+                        if ui.add_enabled(enabled("openMap", has_map, &checks.rules), egui::Button::new(label).shortcut_text(shortcut)).clicked() {
                             ask = Some(Ask::OpenMap);
                             ui.close();
                         }
@@ -242,10 +244,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                             ui.close();
                         }
                     }
-                    // View › Used lanes only, Collapse sample layers, Song waveform and Sound-first.
-                    Row::Item { id: id @ ("usedOnly" | "collapseLayers" | "songWaveform" | "soundFirst"), label, .. } => {
+                    // View › Map preview, Used lanes only, Collapse sample layers, Song waveform and Sound-first.
+                    Row::Item { id: id @ ("mapPreview" | "usedOnly" | "collapseLayers" | "songWaveform" | "soundFirst"), label, .. } => {
                         let allow = enabled(id, has_map, &checks.rules);
                         let clicked = match id {
+                            "mapPreview" => {
+                                let mut on = checks.map_preview;
+                                ui.add_enabled(allow, egui::Checkbox::new(&mut on, label)).clicked()
+                            }
                             "usedOnly" => {
                                 let mut on = checks.used_only;
                                 ui.add_enabled(allow, egui::Checkbox::new(&mut on, label)).clicked()
@@ -457,5 +463,17 @@ mod tests {
         assert!(!enabled("viewSettings", false, &idle), "viewSettings off without map");
         assert!(!enabled("viewSettings", true, &Rules { busy: true, ..idle }), "viewSettings off while busy");
         assert!(enabled("viewSettings", true, &Rules { keys_mode: true, ..idle }), "viewSettings stays on in Keysounds");
+        assert!(enabled("mapPreview", true, &idle), "mapPreview on when map is open");
+        assert!(!enabled("mapPreview", false, &idle), "mapPreview off without map");
+        assert!(enabled("mapPreview", true, &Rules { keys_mode: true, ..idle }), "mapPreview stays on in Keysounds");
+        assert!(!WINDOWS.contains(&"mapPreview"), "mapPreview renders as a Checkbox, not a plain WINDOWS button");
+    }
+
+    #[test]
+    fn open_map_has_ctrl_o_shortcut_in_catalogue() {
+        let scratch = Scratch::new("native-menu-open-shortcut");
+        let app = Application::with_data_root(scratch.path("data"));
+        let open_keys = app.shortcuts().into_iter().find(|(id, _, _)| *id == "open").map(|(_, _, k)| k).unwrap_or_default();
+        assert!(open_keys.iter().any(|k| k.eq_ignore_ascii_case("Ctrl+O")), "expected Ctrl+O for open, got {open_keys:?}");
     }
 }

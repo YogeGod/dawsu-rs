@@ -36,6 +36,16 @@ pub fn db_text(gain: f64) -> String {
     if text == "-0.00" { "0.00".into() } else { text.replacen('-', "−", 1) }
 }
 
+/// Peak box readout: `db_text(peak)` above the `-60 dB` floor (`> 0.001`), else `"−∞"` so silent
+/// strips and the master output never show a blank peak box.
+pub fn peak_text(peak: f64) -> String {
+    if peak.is_finite() && peak > 0.001 {
+        db_text(peak)
+    } else {
+        "−∞".into()
+    }
+}
+
 /// `faderPosition`: where a gain sits on the fader's travel (0 top, 1 bottom).
 pub fn fader_position(gain: f64) -> f64 {
     let db = to_db(gain);
@@ -281,8 +291,7 @@ fn fader_in_rect(ui: &mut egui::Ui, rect: Rect, id: impl std::hash::Hash + std::
 enum StripIcon {
     Song,
     Hitsounds,
-    Skin,
-    File,
+    Lane(crate::lanes::LaneIcon),
 }
 
 fn draw_strip_icon(painter: &egui::Painter, rect: Rect, kind: StripIcon, colour: Color32) {
@@ -299,17 +308,7 @@ fn draw_strip_icon(painter: &egui::Painter, rect: Rect, kind: StripIcon, colour:
             painter.circle_stroke(rect.center(), 4.5 * s, ink);
             painter.circle_stroke(rect.center(), 1.8 * s, ink);
         }
-        StripIcon::File => {
-            let pts = [p(4.0, 2.5), p(9.5, 2.5), p(12.5, 5.5), p(12.5, 13.5), p(4.0, 13.5), p(4.0, 2.5)];
-            painter.add(egui::Shape::line(pts.to_vec(), ink));
-            for (x, y0, y1) in [(6.5, 11.0, 8.8), (8.3, 11.5, 7.5), (10.1, 11.0, 9.2)] {
-                painter.line_segment([p(x, y0), p(x, y1)], ink);
-            }
-        }
-        StripIcon::Skin => {
-            painter.circle_stroke(rect.center(), 4.5 * s, ink);
-            painter.circle_filled(rect.center(), 1.3 * s, colour);
-        }
+        StripIcon::Lane(kind) => crate::timeline::draw_lane_icon(painter, rect, kind, colour),
     }
 }
 
@@ -323,14 +322,16 @@ enum StripAsk {
 }
 
 /// One strip matching `MixerStrip.svelte` pixel-for-pixel: 84 px wide, full-width 20 px M/S and
-/// 15 px FX bars, flex fader with 30 px slot + 11 px stereo meter, 16 px dB boxes, 14 px foot with
-/// 12×12 stroked set icon, and full-bleed 22 px color-coded bottom name plate (`#000` ink).
+/// 15 px FX bars, flex fader with 30 px slot + 11 px stereo meter, 16 px dB boxes, optional sample
+/// subtitle when height allows, 14 px foot with 12×12 per-lane icon, and full-bleed 22 px
+/// color-coded bottom name plate (`#000` ink).
 #[expect(clippy::too_many_arguments, reason = "a strip's parts, as the Tauri MixerStrip props")]
 fn strip(
     ui: &mut egui::Ui,
     id: impl std::hash::Hash + Copy + std::fmt::Debug,
     height: f32,
     name: &str,
+    subtitle: Option<&str>,
     foot: (&str, &str),
     icon: StripIcon,
     colour: Option<&str>,
@@ -402,7 +403,8 @@ fn strip(
         y += 20.0;
     }
 
-    // Bottom-up fixed rows: 22 px full-bleed name plate, 14 px foot metadata, 16 px dB boxes.
+    // Bottom-up fixed rows: 22 px full-bleed name plate, 14 px foot metadata, optional sample
+    // filename subtitle when space allows, and 16 px dB boxes.
     let plate = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 22.0), rect.max);
     let plate_fill = if quiet { p.disabled } else { strip_col };
     painter.rect_filled(plate, egui::CornerRadius { nw: 0, ne: 0, sw: 4, se: 4 }, plate_fill);
@@ -410,11 +412,17 @@ fn strip(
     name_job.wrap = egui::text::TextWrapping::truncate_at_width((plate.width() - 12.0).max(10.0));
     let name_g = ui.fonts_mut(|f| f.layout_job(name_job));
     painter.galley(Pos2::new(plate.left() + 6.0, plate.center().y - name_g.size().y / 2.0), name_g, Color32::BLACK);
-    if ui.interact(plate, ui.scope_id().with(("strip-select", id)), egui::Sense::click()).on_hover_text("Select this lane").clicked() {
+    let is_lane = matches!(icon, StripIcon::Lane(_));
+    let plate_tip = match (is_lane, subtitle) {
+        (true, Some(sample)) => format!("{name}\n{sample}\nClick to select lane"),
+        (true, None) => format!("{name}\nClick to select lane"),
+        (false, _) => name.to_string(),
+    };
+    if ui.interact(plate, ui.scope_id().with(("strip-select", id)), egui::Sense::click()).on_hover_text(plate_tip).clicked() {
         asks.push(StripAsk::Select);
     }
 
-    // 14 px foot metadata (`12×12` set icon + set name left, lane number right).
+    // 14 px foot metadata (`12×12` per-lane icon + set name left, lane number right).
     let foot_r = Rect::from_min_max(Pos2::new(x0 + 2.0, plate.top() - 4.0 - 14.0), Pos2::new(rect.right() - 7.0, plate.top() - 4.0));
     let icon_r = Rect::from_min_size(Pos2::new(foot_r.left(), foot_r.center().y - 6.0), egui::vec2(12.0, 12.0));
     draw_strip_icon(&painter, icon_r, icon, strip_col);
@@ -428,18 +436,38 @@ fn strip(
     if !foot.1.is_empty() {
         painter.text(Pos2::new(foot_r.right(), foot_r.center().y), Align2::RIGHT_CENTER, foot.1, crate::theme::semibold(10.0), p.secondary);
     }
+    if !foot.0.is_empty() || subtitle.is_some() {
+        let foot_tip = match (foot.0.is_empty(), subtitle) {
+            (false, Some(sample)) => format!("{}\n{sample}", foot.0),
+            (false, None) => foot.0.to_string(),
+            (true, Some(sample)) => sample.to_string(),
+            (true, None) => String::new(),
+        };
+        ui.interact(foot_r, ui.scope_id().with(("strip-foot", id)), egui::Sense::hover()).on_hover_text(foot_tip);
+    }
 
-    // 16 px dB readout boxes (left: gain dB, right: peak dB).
-    let box_y = foot_r.top() - 4.0 - 16.0;
+    // Optional muted sample filename subtitle when the strip is tall enough.
+    let box_bottom = if let Some(sample) = subtitle.filter(|_| height >= 230.0) {
+        let sub_r = Rect::from_min_max(Pos2::new(x0 + 2.0, foot_r.top() - 2.0 - 11.0), Pos2::new(rect.right() - 7.0, foot_r.top() - 2.0));
+        let mut sub_job = egui::text::LayoutJob::simple_singleline(sample.to_string(), FontId::proportional(9.5), p.muted);
+        sub_job.wrap = egui::text::TextWrapping::truncate_at_width(sub_r.width().max(8.0));
+        let sub_g = ui.fonts_mut(|f| f.layout_job(sub_job));
+        painter.galley(Pos2::new(sub_r.left(), sub_r.center().y - sub_g.size().y / 2.0), sub_g, p.muted);
+        ui.interact(sub_r, ui.scope_id().with(("strip-sub", id)), egui::Sense::hover()).on_hover_text(sample);
+        sub_r.top() - 3.0
+    } else {
+        foot_r.top() - 4.0
+    };
+
+    // 16 px dB readout boxes (left: gain dB, right: peak dB or muted "−∞" when silent).
+    let box_y = box_bottom - 16.0;
     let level_r = Rect::from_min_size(Pos2::new(x0, box_y), egui::vec2(half_w, 16.0));
     let peak_r = Rect::from_min_size(Pos2::new(x0 + half_w + 3.0, box_y), egui::vec2(half_w, 16.0));
     painter.rect_filled(level_r, 3.0, Color32::from_black_alpha(115));
     painter.text(level_r.center(), Align2::CENTER_CENTER, db_text(gain), FontId::proportional(10.0), p.text);
-    let has_peak = peak > 0.001;
+    let has_peak = peak.is_finite() && peak > 0.001;
     painter.rect_filled(peak_r, 3.0, Color32::from_black_alpha(if has_peak { 115 } else { 52 }));
-    if has_peak {
-        painter.text(peak_r.center(), Align2::CENTER_CENTER, db_text(peak), FontId::proportional(10.0), p.text);
-    }
+    painter.text(peak_r.center(), Align2::CENTER_CENTER, peak_text(peak), FontId::proportional(10.0), if has_peak { p.text } else { p.muted });
 
     // Fader fills the remaining vertical space cleanly between top bars and dB boxes.
     let fader_bottom = (box_y - 4.0).max(y + 44.0);
@@ -493,123 +521,137 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
 
-            // Scrollable channel strips (`gap: 2 px`).
+            // Scrollable channel strips (`gap: 2 px`) with a visible solid horizontal scrollbar.
             ui.allocate_ui_with_layout(egui::vec2(strips_w, inner_h), egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                egui::ScrollArea::horizontal().id_salt("mixer-strips").max_width(strips_w).max_height(inner_h).show(ui, |ui| {
-                    ui.horizontal_top(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        let strip_h = (inner_h - 6.0).max(170.0);
-                        for ask in strip(
-                            ui,
-                            "song",
-                            strip_h,
-                            "Song",
-                            ("", ""),
-                            StripIcon::Song,
-                            Some(SONG_COLOUR),
-                            (prefs.song_muted, app.song_solo(), false, prefs.song_muted || (app.hitsounds_solo() && !app.song_solo())),
-                            f64::from(prefs.song_gain),
-                            (0.0, 1.0),
-                            f64::from(song_peak),
-                            Some(fx_count(mixer, "song")),
-                            fx_open(mixer, "song"),
-                        ) {
-                            match ask {
-                                StripAsk::Gain(g) => {
-                                    app.update_preferences(|p| p.song_gain = g.clamp(0.0, 1.0) as f32);
-                                    app.gains_changed();
-                                }
-                                StripAsk::Mute => {
-                                    app.update_preferences(|p| p.song_muted = !p.song_muted);
-                                    app.gains_changed();
-                                }
-                                StripAsk::Solo => app.set_song_solo(!app.song_solo()),
-                                StripAsk::Fx => toggle_fx(mixer, "song", "Song"),
-                                StripAsk::Select => {}
-                            }
-                        }
-                        for ask in strip(
-                            ui,
-                            "hitsounds",
-                            strip_h,
-                            "Hitsounds",
-                            ("", ""),
-                            StripIcon::Hitsounds,
-                            Some(HITSOUND_COLOUR),
-                            (prefs.hitsounds_muted, app.hitsounds_solo(), false, prefs.hitsounds_muted || (app.song_solo() && !app.hitsounds_solo())),
-                            f64::from(prefs.hitsound_gain),
-                            (0.0, 2.0),
-                            f64::from(hitsound_peak),
-                            Some(fx_count(mixer, "hitsounds")),
-                            fx_open(mixer, "hitsounds"),
-                        ) {
-                            match ask {
-                                StripAsk::Gain(g) => {
-                                    app.update_preferences(|p| p.hitsound_gain = g.clamp(0.0, 2.0) as f32);
-                                    app.gains_changed();
-                                }
-                                StripAsk::Mute => {
-                                    app.update_preferences(|p| p.hitsounds_muted = !p.hitsounds_muted);
-                                    app.gains_changed();
-                                }
-                                StripAsk::Solo => app.set_hitsounds_solo(!app.hitsounds_solo()),
-                                StripAsk::Fx => toggle_fx(mixer, "hitsounds", "Hitsounds"),
-                                StripAsk::Select => {}
-                            }
-                        }
-                        let any_solo = lanes.rows.iter().any(|r| r.solo);
-                        let playhead_ms = app.position_ms();
-                        let bus_gain = if prefs.hitsounds_muted { 0.0 } else { f64::from(prefs.hitsound_gain) };
-                        let mut number = 0;
-                        for header in &lanes.header {
-                            let crate::lanes::HeaderRow::Lane(index) = header else { continue };
-                            let row = &lanes.rows[*index];
-                            number += 1;
-                            if row.hits_ms.is_empty() {
-                                continue;
-                            }
-                            let lane = scene.and_then(|s| s.lanes.get(row.scene_row));
-                            let gain = lane.map_or(1.0, |l| l.gain);
-                            let key = lane.and_then(|l| strip_fx_key(&l.fx_key, &l.colour_key, &l.source_key));
-                            let quiet = row.muted || (any_solo && !row.solo);
-                            let peak = if playing && !quiet { estimate_lane_peak(&row.hits_ms, &row.gains, playhead_ms, gain, bus_gain) } else { 0.0 };
-                            let selected = row.members.contains(&app.active_lane());
-                            let open = key.as_deref().is_some_and(|k| fx_open(mixer, k));
-                            let count = key.as_deref().map(|k| fx_count(mixer, k));
-                            let icon = if row.source_key.starts_with("File") { StripIcon::File } else { StripIcon::Skin };
+                let mut scroll = egui::style::ScrollStyle::solid();
+                scroll.bar_width = 8.0;
+                scroll.bar_inner_margin = 4.0;
+                scroll.bar_outer_margin = 0.0;
+                ui.spacing_mut().scroll = scroll;
+                egui::ScrollArea::horizontal()
+                    .id_salt("mixer-strips")
+                    .max_width(strips_w)
+                    .max_height(inner_h)
+                    .auto_shrink([false, false])
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                    .show(ui, |ui| {
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            let strip_h = (inner_h - 14.0).max(164.0);
                             for ask in strip(
                                 ui,
-                                row.scene_row,
+                                "song",
                                 strip_h,
-                                &row.name,
-                                (&row.set, &number.to_string()),
-                                icon,
-                                row.colour.as_deref(),
-                                (row.muted, row.solo, selected, quiet),
-                                gain,
-                                (0.0, 2.0),
-                                peak,
-                                count,
-                                open,
+                                "Song",
+                                None,
+                                ("", ""),
+                                StripIcon::Song,
+                                Some(SONG_COLOUR),
+                                (prefs.song_muted, app.song_solo(), false, prefs.song_muted || (app.hitsounds_solo() && !app.song_solo())),
+                                f64::from(prefs.song_gain),
+                                (0.0, 1.0),
+                                f64::from(song_peak),
+                                Some(fx_count(mixer, "song")),
+                                fx_open(mixer, "song"),
                             ) {
                                 match ask {
-                                    StripAsk::Gain(g) => dawsu_application::presentation::set_row_gain(app, row.scene_row, g as f32),
-                                    StripAsk::Mute | StripAsk::Solo => {
-                                        let lanes: Vec<_> = row.keys.iter().filter_map(|k| dawsu_application::presentation::lane_by_key(app, k).ok()).collect();
-                                        let clicked = lanes.first().cloned();
-                                        dawsu_application::presentation::mix_lanes(app, lanes, if matches!(ask, StripAsk::Mute) { "mute" } else { "solo" }, clicked);
+                                    StripAsk::Gain(g) => {
+                                        app.update_preferences(|p| p.song_gain = g.clamp(0.0, 1.0) as f32);
+                                        app.gains_changed();
                                     }
-                                    StripAsk::Fx => {
-                                        if let Some(k) = &key {
-                                            toggle_fx(mixer, k, &row.name);
-                                        }
+                                    StripAsk::Mute => {
+                                        app.update_preferences(|p| p.song_muted = !p.song_muted);
+                                        app.gains_changed();
                                     }
-                                    StripAsk::Select => app.set_active_lane(row.scene_row),
+                                    StripAsk::Solo => app.set_song_solo(!app.song_solo()),
+                                    StripAsk::Fx => toggle_fx(mixer, "song", "Song"),
+                                    StripAsk::Select => {}
                                 }
                             }
-                        }
+                            for ask in strip(
+                                ui,
+                                "hitsounds",
+                                strip_h,
+                                "Hitsounds",
+                                None,
+                                ("", ""),
+                                StripIcon::Hitsounds,
+                                Some(HITSOUND_COLOUR),
+                                (prefs.hitsounds_muted, app.hitsounds_solo(), false, prefs.hitsounds_muted || (app.song_solo() && !app.hitsounds_solo())),
+                                f64::from(prefs.hitsound_gain),
+                                (0.0, 2.0),
+                                f64::from(hitsound_peak),
+                                Some(fx_count(mixer, "hitsounds")),
+                                fx_open(mixer, "hitsounds"),
+                            ) {
+                                match ask {
+                                    StripAsk::Gain(g) => {
+                                        app.update_preferences(|p| p.hitsound_gain = g.clamp(0.0, 2.0) as f32);
+                                        app.gains_changed();
+                                    }
+                                    StripAsk::Mute => {
+                                        app.update_preferences(|p| p.hitsounds_muted = !p.hitsounds_muted);
+                                        app.gains_changed();
+                                    }
+                                    StripAsk::Solo => app.set_hitsounds_solo(!app.hitsounds_solo()),
+                                    StripAsk::Fx => toggle_fx(mixer, "hitsounds", "Hitsounds"),
+                                    StripAsk::Select => {}
+                                }
+                            }
+                            let any_solo = lanes.rows.iter().any(|r| r.solo);
+                            let playhead_ms = app.position_ms();
+                            let bus_gain = if prefs.hitsounds_muted { 0.0 } else { f64::from(prefs.hitsound_gain) };
+                            let mut number = 0;
+                            for header in &lanes.header {
+                                let crate::lanes::HeaderRow::Lane(index) = header else { continue };
+                                let row = &lanes.rows[*index];
+                                number += 1;
+                                if row.hits_ms.is_empty() {
+                                    continue;
+                                }
+                                let lane = scene.and_then(|s| s.lanes.get(row.scene_row));
+                                let gain = lane.map_or(1.0, |l| l.gain);
+                                let key = lane.and_then(|l| strip_fx_key(&l.fx_key, &l.colour_key, &l.source_key));
+                                let quiet = row.muted || (any_solo && !row.solo);
+                                let peak = if playing && !quiet { estimate_lane_peak(&row.hits_ms, &row.gains, playhead_ms, gain, bus_gain) } else { 0.0 };
+                                let selected = row.members.contains(&app.active_lane());
+                                let open = key.as_deref().is_some_and(|k| fx_open(mixer, k));
+                                let count = key.as_deref().map(|k| fx_count(mixer, k));
+                                let icon = StripIcon::Lane(row.icon);
+                                for ask in strip(
+                                    ui,
+                                    row.scene_row,
+                                    strip_h,
+                                    &row.name,
+                                    row.caption.as_deref(),
+                                    (&row.set, &number.to_string()),
+                                    icon,
+                                    row.colour.as_deref(),
+                                    (row.muted, row.solo, selected, quiet),
+                                    gain,
+                                    (0.0, 2.0),
+                                    peak,
+                                    count,
+                                    open,
+                                ) {
+                                    match ask {
+                                        StripAsk::Gain(g) => dawsu_application::presentation::set_row_gain(app, row.scene_row, g as f32),
+                                        StripAsk::Mute | StripAsk::Solo => {
+                                            let lanes: Vec<_> = row.keys.iter().filter_map(|k| dawsu_application::presentation::lane_by_key(app, k).ok()).collect();
+                                            let clicked = lanes.first().cloned();
+                                            dawsu_application::presentation::mix_lanes(app, lanes, if matches!(ask, StripAsk::Mute) { "mute" } else { "solo" }, clicked);
+                                        }
+                                        StripAsk::Fx => {
+                                            if let Some(k) = &key {
+                                                toggle_fx(mixer, k, &row.name);
+                                            }
+                                        }
+                                        StripAsk::Select => app.set_active_lane(row.scene_row),
+                                    }
+                                }
+                            }
+                        });
                     });
-                });
             });
 
             if mixer.fx_strip.is_some() {
@@ -661,14 +703,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             let (r, _) = ui.allocate_exact_size(egui::vec2(81.0, 18.0), egui::Sense::hover());
                             ui.painter().rect_filled(r, 3.0, Color32::from_black_alpha(if dimmed { 52 } else { 115 }));
                             if !text.is_empty() {
-                                ui.painter().text(r.center(), Align2::CENTER_CENTER, text, FontId::proportional(11.0), p.text);
+                                ui.painter().text(r.center(), Align2::CENTER_CENTER, text, FontId::proportional(11.0), if dimmed { p.muted } else { p.text });
                             }
                         };
                         ui.label(RichText::new("Level").size(11.0).color(p.muted));
                         draw_box(ui, db_text(f64::from(prefs.master_gain)), false);
                         ui.label(RichText::new("Peak").size(11.0).color(p.muted));
-                        let has_peak = master_peak > 0.001;
-                        draw_box(ui, if has_peak { db_text(f64::from(master_peak)) } else { String::new() }, !has_peak);
+                        let has_peak = master_peak.is_finite() && master_peak > 0.001;
+                        draw_box(ui, peak_text(f64::from(master_peak)), !has_peak);
 
                         // Stereo peak bars (2× 4 px, gap 3 px).
                         ui.add_space(2.0);
@@ -916,6 +958,18 @@ mod tests {
             let s = |k: &str| x[1][k].as_str().unwrap_or("").to_string();
             assert_eq!(strip_fx_key(&s("fxKey"), &s("colourKey"), &s("sourceKey")).as_deref(), x[2].as_str(), "{x}");
         }
+    }
+
+    #[test]
+    fn peak_text_shows_minus_infinity_when_silent_and_db_when_active() {
+        assert_eq!(peak_text(0.0), "−∞");
+        assert_eq!(peak_text(0.001), "−∞");
+        assert_eq!(peak_text(-0.5), "−∞");
+        assert_eq!(peak_text(f64::NAN), "−∞");
+        assert_eq!(peak_text(f64::INFINITY), "−∞");
+        assert_eq!(peak_text(1.0), "0.00");
+        assert_eq!(peak_text(0.5), "−6.02");
+        assert_eq!(peak_text(0.002), db_text(0.002));
     }
 
     #[test]

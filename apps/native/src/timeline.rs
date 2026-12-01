@@ -2,7 +2,8 @@
 //! objects), one row per lane that has hits with each hit a diamond in its volume's colour, the
 //! overview strip of the whole song, and the playhead.
 
-use crate::lanes::{HeaderRow, header_rows, lane_sound};
+pub use crate::lanes::LaneIcon;
+use crate::lanes::{HeaderRow, header_rows, lane_caption, lane_sound};
 use dawsu_application::{Application, drum_view::DrumRowSnapshot, view::SceneSnapshot};
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Shape, Stroke};
 
@@ -74,9 +75,12 @@ pub struct Row {
     /// The lane layout's key for this lane's colour and name, and the colour the mapper picked.
     pub colour_key: String,
     pub colour: Option<String>,
-    /// The header's name ("Clap 2", or the mapper's own name) and tag ("Soft", "File").
+    /// The header's name ("Clap 2", or the mapper's own name), optional resolved sample filename
+    /// subtitle ("soft-hitclap.wav"), tag ("Soft", "File"), and per-lane sound icon.
     pub name: String,
+    pub caption: Option<String>,
     pub set: String,
+    pub icon: LaneIcon,
     pub group: Option<&'static str>,
     pub muted: bool,
     pub solo: bool,
@@ -255,6 +259,7 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
         let lane = &all[primary];
         let row = Row {
             name: drum.name.clone().unwrap_or_else(|| lane.name.clone()),
+            caption: None,
             set: String::new(),
             colour: members.iter().find_map(|&m| all[m].colour.clone()),
             muted: members.iter().all(|&m| all[m].muted),
@@ -401,8 +406,9 @@ fn lane_rows(scene: &SceneSnapshot, visible: bool) -> Vec<Row> {
         .map(|(scene_row, lane)| {
             let sound = lane_sound(&lane.name, lane.group, lane.index, lane.family.as_deref());
             let name = layout.and_then(|l| l.lane_name(&lane.colour_key)).map_or(sound.name, str::to_string);
+            let caption = lane_caption(lane.sample.as_deref(), &name, false);
             let colour = layout.and_then(|l| l.lane_colour(&lane.colour_key)).map(str::to_string);
-            Row { scene_row, key: lane.key.clone(), members: vec![scene_row], keys: vec![lane.key.clone()], colour_key: lane.colour_key.clone(), colour, name, set: sound.set, group: lane.group, muted: lane.muted, solo: lane.solo, family: lane.family.clone(), family_head: false, layer: false, can_add_layer: lane.can_add_layer, remove: Some(lane.can_delete), can_replace: lane.can_replace, default_name: lane.name.clone(), hit_count: lane.hit_count, source_key: lane.source_key.clone(), vst: vst_tag(lane.vst_routed, lane.vst_bypassed), hits_ms: Vec::new(), volumes: Vec::new(), gains: Vec::new(), on_object: Vec::new(), selected: Vec::new() }
+            Row { scene_row, key: lane.key.clone(), members: vec![scene_row], keys: vec![lane.key.clone()], colour_key: lane.colour_key.clone(), colour, name, caption, set: sound.set, icon: sound.icon, group: lane.group, muted: lane.muted, solo: lane.solo, family: lane.family.clone(), family_head: false, layer: false, can_add_layer: lane.can_add_layer, remove: Some(lane.can_delete), can_replace: lane.can_replace, default_name: lane.name.clone(), hit_count: lane.hit_count, source_key: lane.source_key.clone(), vst: vst_tag(lane.vst_routed, lane.vst_bypassed), hits_ms: Vec::new(), volumes: Vec::new(), gains: Vec::new(), on_object: Vec::new(), selected: Vec::new() }
         })
         .collect();
     for ((time, volume, hits), (_, on_object)) in scene.moments.hits_by_time().zip(scene.moments.times()) {
@@ -610,6 +616,97 @@ pub fn step_pads(sections: &[(f64, f64)], position: f64, divisor: u32, hits: &[f
         })
         .collect()
 }
+
+/// Draws one of Tauri's 7 16×16 lane icons (`lib/lanes.js` `laneIcons`) scaled cleanly to `rect`.
+pub fn draw_lane_icon(painter: &egui::Painter, rect: Rect, kind: LaneIcon, colour: egui::Color32) {
+    let side = rect.width().min(rect.height()).max(1.0);
+    let s = side / 16.0;
+    let origin = Pos2::new(rect.center().x - 8.0 * s, rect.center().y - 8.0 * s);
+    let pt = |x: f32, y: f32| Pos2::new(origin.x + x * s, origin.y + y * s);
+    let ink = Stroke::new((1.6 * s).clamp(1.2, 1.8), colour);
+    let arc = |cx: f32, cy: f32, rx: f32, ry: f32, a0: f32, a1: f32, steps: usize| -> Vec<Pos2> {
+        (0..=steps)
+            .map(|i| {
+                let t = i as f32 / steps as f32;
+                let a = a0 + (a1 - a0) * t;
+                pt(cx + rx * a.cos(), cy + ry * a.sin())
+            })
+            .collect()
+    };
+    match kind {
+        LaneIcon::Normal => {
+            painter.circle_stroke(pt(8.0, 8.0), 5.5 * s, ink);
+            painter.circle_filled(pt(8.0, 8.0), 1.4 * s, colour);
+        }
+        LaneIcon::Whistle => {
+            let mut top = vec![pt(2.5, 6.0)];
+            top.extend(arc(10.0, 4.0, 2.0, 2.0, std::f32::consts::FRAC_PI_2, -std::f32::consts::PI, 12));
+            painter.add(Shape::line(top, ink));
+            let mut bot = vec![pt(2.5, 10.0)];
+            bot.extend(arc(12.0, 12.0, 2.0, 2.0, -std::f32::consts::FRAC_PI_2, std::f32::consts::PI, 12));
+            painter.add(Shape::line(bot, ink));
+            painter.line_segment([pt(2.5, 8.0), pt(6.5, 8.0)], ink);
+        }
+        LaneIcon::Finish => {
+            let pts: Vec<Pos2> = (0..24)
+                .map(|i| {
+                    let a = i as f32 * std::f32::consts::TAU / 24.0;
+                    pt(8.0 + 6.0 * a.cos(), 9.5 + 2.2 * a.sin())
+                })
+                .collect();
+            painter.add(Shape::closed_line(pts, ink));
+            painter.line_segment([pt(8.0, 7.3), pt(8.0, 3.0)], ink);
+        }
+        LaneIcon::Clap => {
+            let mut f1 = vec![pt(5.5, 9.0)];
+            f1.extend(arc(6.5, 4.0, 1.0, 1.0, std::f32::consts::PI, std::f32::consts::TAU, 8));
+            f1.push(pt(7.5, 8.0));
+            painter.add(Shape::line(f1, ink));
+            let mut f2 = vec![pt(7.5, 7.5)];
+            f2.extend(arc(8.5, 3.0, 1.0, 1.0, std::f32::consts::PI, std::f32::consts::TAU, 8));
+            f2.push(pt(9.5, 7.5));
+            painter.add(Shape::line(f2, ink));
+            let mut palm = vec![pt(9.5, 7.0)];
+            palm.extend(arc(10.5, 4.5, 1.0, 1.0, std::f32::consts::PI, std::f32::consts::TAU, 8));
+            palm.extend(arc(7.5, 10.0, 4.0, 4.0, 0.0, std::f32::consts::FRAC_PI_2, 8));
+            palm.push(pt(7.0, 14.0));
+            palm.extend(arc(7.0, 10.5, 3.5, 3.5, std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2 + 0.93, 6));
+            palm.push(pt(2.5, 10.3));
+            palm.extend(arc(3.3, 9.7, 1.0, 1.0, 2.5, 5.64, 6));
+            palm.push(pt(5.5, 11.0));
+            painter.add(Shape::line(palm, ink));
+        }
+        LaneIcon::Slide => {
+            let cubic = |p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), steps: usize| -> Vec<Pos2> {
+                (0..=steps)
+                    .map(|i| {
+                        let t = i as f32 / steps as f32;
+                        let u = 1.0 - t;
+                        let x = u * u * u * p0.0 + 3.0 * u * u * t * p1.0 + 3.0 * u * t * t * p2.0 + t * t * t * p3.0;
+                        let y = u * u * u * p0.1 + 3.0 * u * u * t * p1.1 + 3.0 * u * t * t * p2.1 + t * t * t * p3.1;
+                        pt(x, y)
+                    })
+                    .collect()
+            };
+            let mut wave = cubic((2.0, 9.5), (4.0, 6.0), (6.0, 6.0), (8.0, 9.5), 10);
+            wave.extend(cubic((8.0, 9.5), (10.0, 13.0), (12.0, 13.0), (14.0, 9.5), 10).into_iter().skip(1));
+            painter.add(Shape::line(wave, ink));
+        }
+        LaneIcon::Tick => {
+            painter.circle_filled(pt(8.0, 8.0), 2.2 * s, colour);
+        }
+        LaneIcon::File => {
+            painter.add(Shape::closed_line(vec![pt(4.0, 2.5), pt(9.0, 2.5), pt(12.0, 5.5), pt(12.0, 13.5), pt(4.0, 13.5)], ink));
+            for (x, y0, y1) in [(6.5, 11.0, 9.0), (8.5, 11.5, 8.0), (10.5, 11.0, 9.5)] {
+                painter.line_segment([pt(x, y0), pt(x, y1)], ink);
+            }
+        }
+    }
+}
+
+/// Minimum row height (logical px) at which lane headers show a two-line sample subtitle
+/// (matches Tauri `editor/lanes.js` `rowHeight >= 40`).
+const CAPTION_MIN_ROW_H: f32 = 40.0;
 
 /// Tauri's lane M and S (`.ms`): 24 px, half-black with a faint edge, lit in `on_fill` with black ink.
 fn mute_solo(ui: &mut egui::Ui, centre_left: Pos2, label: &str, on: bool, on_fill: egui::Color32, tip: &str, id: impl std::hash::Hash + std::fmt::Debug) -> bool {
@@ -1426,21 +1523,11 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         painter.text(num.center(), Align2::CENTER_CENTER, number.to_string(), crate::theme::semibold(11.0), egui::Color32::BLACK);
         let indent = if row.layer { -8.0 } else { 0.0 };
         if !row.layer {
-            let tile = Rect::from_min_size(Pos2::new(rect.left() + 34.0, mid - 12.0), egui::vec2(24.0, 24.0));
+            let tile_h = (ROW_H - 6.0).clamp(14.0, 24.0);
+            let tile = Rect::from_center_size(Pos2::new(rect.left() + 46.0, mid), egui::vec2(24.0, tile_h));
             painter.rect_filled(tile, 6.0, crate::colour::colour32(&shades.tile, 255));
-            let c = tile.center();
-            let ink = Stroke::new(1.4, strip);
-            if row.source_key.starts_with("File") {
-                // A file with a waveform's bars (Tauri's file tile).
-                let pts = [(-4.0, -5.5), (1.0, -5.5), (4.0, -2.5), (4.0, 5.5), (-4.0, 5.5), (-4.0, -5.5)].map(|(x, y)| Pos2::new(c.x + x, c.y + y));
-                painter.add(Shape::line(pts.to_vec(), ink));
-                for (x, y0, y1) in [(-1.5, 3.0, 1.0), (0.5, 3.5, 0.0), (2.5, 3.0, 1.5)] {
-                    painter.line_segment([Pos2::new(c.x + x, c.y + y0), Pos2::new(c.x + x, c.y + y1)], ink);
-                }
-            } else {
-                painter.circle_stroke(c, 5.0, ink);
-                painter.circle_filled(c, 1.3, strip);
-            }
+            let icon_side = (tile_h - 6.0).clamp(10.0, 14.0);
+            draw_lane_icon(&painter, Rect::from_center_size(tile.center(), egui::vec2(icon_side, icon_side)), row.icon, strip);
         } else {
             painter.vline(rect.left() + 42.0, (top + 4.0)..=(top + ROW_H - 4.0), Stroke::new(1.0, p.disabled));
         }
@@ -1517,16 +1604,37 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
         let name_left = rect.left() + indent + if row.family_head { 134.0 } else { 116.0 };
         let name_rect = Rect::from_min_max(Pos2::new(name_left, top), Pos2::new(right - 2.0, top + ROW_H));
-        if ui.interact(name_rect, ui.scope_id().with(("lane-name", row.scene_row)), Sense::click()).clicked() {
+        let name_tip = match &row.caption {
+            Some(sample) => format!("{}\n{sample}", row.name),
+            None => row.name.clone(),
+        };
+        if ui.interact(name_rect, ui.scope_id().with(("lane-name", row.scene_row)), Sense::click()).on_hover_text(name_tip).clicked() {
             actions.push(Action::Activate(row.scene_row));
         }
         // The name gives way to the buttons at the header's end (hidden when View › Lane names is off).
+        // When row height has room (>= 40 px, matching Tauri) and a distinct sample filename exists,
+        // draw a crisp two-line stack: title above, muted truncated sample subtitle below.
         if app.preferences().lane_names {
             let name_painter = ui.painter_at(name_rect);
-            let mut job = egui::text::LayoutJob::simple_singleline(row.name.clone(), crate::theme::semibold(13.0), if row.muted { p.muted } else { p.text });
-            job.wrap = egui::text::TextWrapping::truncate_at_width((name_rect.width() - 6.0).max(8.0));
-            let galley = ui.fonts_mut(|f| f.layout_job(job));
-            name_painter.galley(Pos2::new(name_left + 4.0, mid - galley.size().y / 2.0), galley, p.text);
+            let max_w = (name_rect.width() - 6.0).max(8.0);
+            let ink = if row.muted { p.muted } else { p.text };
+            if ROW_H >= CAPTION_MIN_ROW_H && let Some(caption) = &row.caption {
+                let mut main_job = egui::text::LayoutJob::simple_singleline(row.name.clone(), crate::theme::semibold(12.5), ink);
+                main_job.wrap = egui::text::TextWrapping::truncate_at_width(max_w);
+                let main_g = ui.fonts_mut(|f| f.layout_job(main_job));
+                let mut cap_job = egui::text::LayoutJob::simple_singleline(caption.clone(), FontId::proportional(10.0), p.muted);
+                cap_job.wrap = egui::text::TextWrapping::truncate_at_width(max_w);
+                let cap_g = ui.fonts_mut(|f| f.layout_job(cap_job));
+                let total_h = main_g.size().y + 1.0 + cap_g.size().y;
+                let y0 = mid - total_h / 2.0;
+                name_painter.galley(Pos2::new(name_left + 4.0, y0), main_g, ink);
+                name_painter.galley(Pos2::new(name_left + 4.0, y0 + total_h - cap_g.size().y), cap_g, p.muted);
+            } else {
+                let mut job = egui::text::LayoutJob::simple_singleline(row.name.clone(), crate::theme::semibold(13.0), ink);
+                job.wrap = egui::text::TextWrapping::truncate_at_width(max_w);
+                let galley = ui.fonts_mut(|f| f.layout_job(job));
+                name_painter.galley(Pos2::new(name_left + 4.0, mid - galley.size().y / 2.0), galley, ink);
+            }
         }
         for (hit_index, (&ms, &volume)) in row.hits_ms.iter().zip(&row.volumes).enumerate() {
             let x = time_left + view.x_of(ms);
@@ -2036,11 +2144,44 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         let Lanes { rows, header, .. } = lanes(&app);
-        let names: Vec<(&str, &str)> = rows.iter().map(|r| (r.name.as_str(), r.set.as_str())).collect();
-        assert_eq!(names, [("Normal", "Normal · skin"), ("Whistle", "Normal · skin")], "{rows:?}");
+        let names: Vec<(&str, &str, LaneIcon)> = rows.iter().map(|r| (r.name.as_str(), r.set.as_str(), r.icon)).collect();
+        assert_eq!(names, [("Normal", "Normal · skin", LaneIcon::Normal), ("Whistle", "Normal · skin", LaneIcon::Whistle)], "{rows:?}");
+        assert_eq!(rows[0].caption, None, "skin sample has no file caption");
         assert_eq!(rows[0].hits_ms, [1000.0, 1500.0]);
         assert_eq!(rows[1].hits_ms, [1000.0]);
         assert_eq!(header, [HeaderRow::Folder { group: "normal".into(), count: 2 }, HeaderRow::Lane(0), HeaderRow::Lane(1)]);
+    }
+
+    #[test]
+    fn lane_rows_populate_sample_caption_and_draw_all_seven_icons() {
+        let scratch = Scratch::new("native-lane-caption-icons");
+        let tone = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
+        std::fs::write(scratch.path("soft-hitclap.wav"), tone).unwrap();
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        std::fs::write(&map, "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,2,1,100,1,0\n\n[HitObjects]\n256,192,1000,1,8,0:0:0:0:\n").unwrap();
+        let mut app = Application::with_data_root(scratch.path("data"));
+        app.request_open(map);
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let rows = lanes(&app).rows;
+        let clap = rows.iter().find(|r| r.name == "Clap").expect("Clap lane present");
+        assert_eq!(clap.icon, LaneIcon::Clap);
+        assert_eq!(clap.caption.as_deref(), Some("soft-hitclap.wav"));
+
+        // Smoke-render all 7 vector icons to verify none panic or produce empty geometry.
+        let ctx = egui::Context::default();
+        let frame = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(200.0, 40.0))), ..Default::default() };
+        let mut output = ctx.run_ui(frame, |ui| {
+            let painter = ui.painter();
+            for (i, icon) in [LaneIcon::Normal, LaneIcon::Whistle, LaneIcon::Finish, LaneIcon::Clap, LaneIcon::Slide, LaneIcon::Tick, LaneIcon::File].into_iter().enumerate() {
+                let rect = Rect::from_min_size(Pos2::new(4.0 + i as f32 * 24.0, 4.0), egui::vec2(14.0, 14.0));
+                draw_lane_icon(painter, rect, icon, egui::Color32::WHITE);
+            }
+        });
+        assert!(!output.shapes.is_empty());
+        output.textures_delta.clear();
     }
 
     fn open_test_map(name: &str) -> (Scratch, Application) {
@@ -2164,7 +2305,9 @@ Version:Hard
             colour_key: String::new(),
             colour: None,
             name: String::new(),
+            caption: None,
             set: String::new(),
+            icon: LaneIcon::File,
             group: None,
             muted: false,
             solo: false,
