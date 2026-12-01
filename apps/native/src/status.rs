@@ -15,6 +15,7 @@ pub const ZOOM_MIN: f64 = -3.301;
 pub const ZOOM_MAX: f64 = 0.477;
 
 /// `splitFileName`: the file name cut so its tail ("[Hard].osu") always shows.
+#[cfg_attr(not(test), expect(dead_code, reason = "Tauri keeps its file name hidden in the status bar; kept with its recorded cases"))]
 pub fn split_file_name(path: &str) -> (String, String) {
     if path.is_empty() {
         return (String::new(), String::new());
@@ -155,7 +156,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         // meets it, so a long status or problem line no longer draws over the file name.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let (text, tip) = audio_label(app.device_name());
-            if ui.button(text).on_hover_text(tip).clicked() {
+            if ui.add(egui::Button::new(RichText::new(text).size(12.0).color(p.secondary)).frame(false)).on_hover_text(tip).clicked() {
                 ask = Some(Ask::Audio);
             }
             if let Some(scene) = scene.filter(|_| has_map) {
@@ -163,35 +164,41 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 if ui.add(egui::Slider::new(&mut value, ZOOM_MIN..=ZOOM_MAX).show_value(false)).on_hover_text("Timeline zoom").changed() {
                     ask = Some(Ask::Zoom(value));
                 }
-                if ui.add_enabled(!busy, egui::Button::new("Fit")).on_hover_text("Fit the difficulty in the timeline").clicked() {
+                let bar_button = |text: &str, on: bool| egui::Button::new(RichText::new(text).size(13.0).color(if on { p.accent } else { p.secondary })).fill(if on { p.selected } else { p.control }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 24.0));
+                if ui.add_enabled(!busy, bar_button("Fit", false)).on_hover_text("Fit the difficulty in the timeline").clicked() {
                     ask = Some(Ask::Fit);
                 }
                 // Beat step pads on the lane headers (Tauri's Pads toggle, kept in the preferences).
                 let pads = app.preferences().step_pads_mode;
-                if ui.add_enabled(!busy, egui::Button::selectable(pads, "Pads")).on_hover_text("Show compact beat step pads on lane rows").clicked() {
+                if ui.add_enabled(!busy, bar_button("Pads", pads)).on_hover_text("Show compact beat step pads on lane rows").clicked() {
                     app.set_step_pads_mode(!pads);
                 }
                 let hits = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
-                ui.label(RichText::new(hit_lane_counts(hits, scene.lane_order.len())).color(p.secondary));
-                let path = app.document().map(|d| d.path.to_string_lossy().into_owned()).unwrap_or_default();
-                let (head, tail) = split_file_name(&path);
-                ui.label(RichText::new(format!("{head}{tail}")).small().color(p.muted)).on_hover_text(&path);
+                ui.add_space(6.0);
+                ui.label(RichText::new(hit_lane_counts(hits, scene.lane_order.len())).size(13.0).color(p.secondary));
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
         if has_map {
             let speed = app.playback_speed();
             let keep_pitch = app.preferences().keep_pitch;
+            // Tauri's speed and Pitch buttons: 11 px, lit #454545 with the accent.
+            let small = |text: String, on: bool| egui::Button::new(RichText::new(text).size(11.0).color(if on { p.accent } else { p.secondary })).fill(if on { egui::Color32::from_rgb(69, 69, 69) } else { egui::Color32::TRANSPARENT }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0));
+            ui.spacing_mut().item_spacing.x = 2.0;
             for s in PLAYBACK_SPEEDS {
-                if ui.add_enabled(!busy, egui::Button::selectable(speed == s, format!("{}%", (s * 100.0).round()))).on_hover_text(if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" }).clicked() {
+                if ui.add_enabled(!busy, small(format!("{}%", (s * 100.0).round()), speed == s)).on_hover_text(if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" }).clicked() {
                     app.set_speed(s);
                 }
             }
             let tip = if keep_pitch { "Keep pitch: On (click to pitch-shift with speed)" } else { "Keep pitch: Off (click to preserve song pitch)" };
-            if ui.add_enabled(!busy, egui::Button::selectable(keep_pitch, "Pitch")).on_hover_text(tip).clicked() {
+            ui.add_space(2.0);
+            if ui.add_enabled(!busy, small("Pitch".into(), keep_pitch)).on_hover_text(tip).clicked() {
                 app.set_keep_pitch(!keep_pitch);
             }
-            ui.label(RichText::new(if app.is_playing() { "Playing" } else { "Stopped" }).color(if app.is_playing() { p.play } else { p.secondary }));
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.add_space(4.0);
+            ui.label(RichText::new(if app.is_playing() { "Playing" } else { "Stopped" }).size(13.0).color(if app.is_playing() { p.play } else { p.secondary }));
+            ui.label(RichText::new("•").size(8.0).color(p.muted));
         }
         let selected = scene.and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
         if selected > 0 {
@@ -217,14 +224,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 *next_problem = index + 1;
             }
         }
-        let warnings: Vec<String> = app.warnings().to_vec();
-        if !warnings.is_empty() {
-            ui.menu_button("Audio warnings", |ui| {
-                for w in &warnings {
-                    ui.label(w);
-                }
-            });
-        }
         if busy && ui.button("Cancel job").clicked() {
             app.cancel_job();
         }
@@ -234,12 +233,21 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         let priority = app.error().is_some() || busy;
         let hints = if has_map && !priority { hints_for(zone, crate::tools::name(app.tool()), &app.preferences().key_preset) } else { Vec::new() };
         if hints.is_empty() {
-            ui.label(RichText::new(&status).color(if app.error().is_some() { p.error } else { p.text })).on_hover_text(&status);
+            ui.label(RichText::new(&status).size(13.0).color(if app.error().is_some() { p.error } else { p.secondary })).on_hover_text(&status);
         } else {
             for (keys, action) in hints {
                 ui.label(RichText::new(keys).monospace().small().background_color(p.control));
                 ui.label(RichText::new(action).small().color(p.secondary));
             }
+        }
+        let warnings: Vec<String> = app.warnings().to_vec();
+        if !warnings.is_empty() {
+            let text = RichText::new("Audio warnings").size(13.0).color(p.secondary);
+            egui::containers::menu::MenuButton::from_button(egui::Button::new(text).fill(p.control).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 24.0))).ui(ui, |ui| {
+                for w in &warnings {
+                    ui.label(w);
+                }
+            });
         }
             });
         });

@@ -74,7 +74,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     let empty: Vec<f64> = crate::coverage::normalize(&scene.coverage, &crate::coverage::moments(scene)).issues.iter().filter(|i| i.empty).map(|i| i.time).collect();
     let problems: Vec<crate::problems::Problem> = app.output_problems().iter().map(|p| crate::problems::Problem { target: p.target.to_string_lossy().into_owned(), time: p.time, message: p.message.clone() }).collect();
     let diag = crate::problems::consolidate(&problems, &scene.orphaned_hits, &empty);
-    let bar = egui::Rect::from_min_max(egui::pos2(cell.left() + 62.0, cell.top()), egui::pos2(cell.right() - 4.0, cell.bottom()));
+    let bar = egui::Rect::from_min_max(egui::pos2(cell.left() + 141.0, cell.top()), egui::pos2(cell.right() - 4.0, cell.bottom()));
     let mut toggle = false;
     ui.scope_builder(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
@@ -84,7 +84,15 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             1 => ("1 issue".to_string(), crate::theme::palette().warning),
             n => (format!("{n} issues"), crate::theme::palette().warning),
         };
-        ui.label(RichText::new(badge).small().color(colour)).on_hover_text(format!("{} conflicts, {} orphaned, {} empty", diag.problem_count, diag.orphaned_count, diag.empty_count));
+        // Tauri's badge: the colour's text on a 14 % wash of it, fully rounded.
+        let wash = egui::Color32::from_rgba_unmultiplied(colour.r(), colour.g(), colour.b(), 36);
+        // Painted at a fixed 16 px: a Frame here stretches to the row's height and turns round.
+        let galley = ui.painter().layout_no_wrap(badge.clone(), egui::FontId::proportional(10.0), colour);
+        let (pill, response) = ui.allocate_exact_size(egui::vec2(galley.size().x + 12.0, 16.0), egui::Sense::hover());
+        ui.painter().rect_filled(pill, 8.0, wash);
+        ui.painter().galley(pill.center() - galley.size() / 2.0, galley, colour);
+        response.on_hover_text(format!("{} conflicts, {} orphaned, {} empty", diag.problem_count, diag.orphaned_count, diag.empty_count));
+        ui.add_space(2.0);
         if total > 0 {
             let now = app.position_ms();
             if ui.small_button("◀").on_hover_text("Previous issue").clicked() && let Some(p) = crate::problems::step(&diag.points, now, false) {
@@ -102,7 +110,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 }
             }
         }
-        if !siblings.is_empty() && ui.add(egui::Button::selectable(ribbon.open, RichText::new(format!("Diffs ({})", siblings.len())).small())).on_hover_text("Preview coverage across up to 4 sibling difficulties").clicked() {
+        let p = crate::theme::palette();
+        let diffs = egui::Button::new(RichText::new(format!("Diffs ({})", siblings.len())).size(10.0).color(p.text)).fill(if ribbon.open { p.selected } else { p.panel }).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(4).min_size(egui::vec2(0.0, 18.0));
+        if !siblings.is_empty() && ui.add(diffs).on_hover_text("Preview coverage across up to 4 sibling difficulties").clicked() {
             toggle = true;
         }
     });

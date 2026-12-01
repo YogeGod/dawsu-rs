@@ -113,3 +113,8 @@ Each region is checked with a crop like the ones below.
   - Head: the black search field with its icon; the open-mapset and open-library folder buttons; Mapset and Library as a segmented control; the small tag chips.
   - List: 28 px rows with a speaker icon and '…' names under a 'Mapset samples' root row. Library folders use the same rows.
   - Foot: '+ Add as lane', 'Browse…' (a file for the active lane, Tauri's `pick_sample`) and 'Use in …' at the panel's foot.
+- **Look 5, volume panel, overview and status bar:** done. [screens/look-5-bottom.png](screens/look-5-bottom.png) has Tauri on top and native below.
+  - Volume: Volume and Mixer as a segmented control, the ramp shape menu under it, the panel 160 px tall with its 0 to 100 guides numbered inside the lane.
+  - Overview: 45 px with an 'Objects overview' label, the green 'All clear' pill and the 'Diffs (N)' button.
+  - Status bar: 32 px on #303036; the speed and Pitch buttons, 'Stopped •' then the status, then 'Audio warnings'; Pads and Fit as filled buttons; the file name is gone, as in Tauri.
+  - Left: Tauri draws each object in the overview as its own small marker in two rows; native draws one band per row. The volume slider is not filled up to its knob.

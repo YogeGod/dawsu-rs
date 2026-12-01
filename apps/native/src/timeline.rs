@@ -339,6 +339,8 @@ pub enum Action {
     Fit,
     /// A menu toggle flipped from the timeline (the song row's M: `muteSong`).
     Toggle(&'static str),
+    /// The volume panel's curve shape for the Ramp tool and Shift+drag.
+    RampShape(dawsu_editor::volume_ramp::RampShape),
     /// A sample-set folder's fold button.
     ToggleFolder(String),
     /// A beat step pad clicked: toggle the lane's hit at that time.
@@ -479,8 +481,8 @@ pub fn header_width(window_width: f32) -> f32 {
 }
 const RULER_H: f32 = 40.0;
 const SONG_H: f32 = 84.0;
-const OVERVIEW_H: f32 = 28.0;
-const VOLUME_H: f32 = 110.0;
+const OVERVIEW_H: f32 = 45.0;
+const VOLUME_H: f32 = 160.0;
 
 /// Draws the timeline into the rest of `ui`: the bar ruler, the song row (waveform and objects),
 /// the lanes, and the overview strip of the whole song. The wheel follows the key preset
@@ -1138,12 +1140,47 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let volume_header = Rect::from_min_max(Pos2::new(rect.left(), volume_lane.top()), Pos2::new(time_left, volume_lane.bottom()));
     painter.rect_filled(volume_header, 0.0, p.panel);
     painter.rect_filled(volume_lane, 0.0, p.canvas);
-    painter.text(Pos2::new(rect.left() + 10.0, volume_lane.top() + 12.0), Align2::LEFT_CENTER, "Volume", FontId::proportional(13.0), p.text);
-    painter.text(Pos2::new(rect.left() + 10.0, volume_lane.top() + 30.0), Align2::LEFT_CENTER, "Shift or Ramp tool: draw a ramp", FontId::proportional(10.0), p.muted);
-    for guide in [25.0, 50.0, 75.0, 100.0] {
+    // Tauri's volume panel head: Volume and Mixer as a segmented control, then the curve shape the
+    // Ramp tool and Shift+drag draw with.
+    let seg = Rect::from_min_size(Pos2::new(rect.left() + 12.0, volume_lane.top() + 12.0), egui::vec2(HEADER_W - 25.0, 30.0));
+    painter.rect_filled(seg, 6.0, p.chrome);
+    let half = (seg.width() - 6.0) / 2.0;
+    let volume_tab = Rect::from_min_size(Pos2::new(seg.left() + 2.0, seg.top() + 2.0), egui::vec2(half, 26.0));
+    let mixer_tab = Rect::from_min_size(Pos2::new(volume_tab.right() + 2.0, seg.top() + 2.0), egui::vec2(half, 26.0));
+    painter.rect_filled(volume_tab, 4.0, p.selected);
+    painter.text(volume_tab.center(), Align2::CENTER_CENTER, "Volume", FontId::proportional(13.0), p.accent);
+    let mixer = ui.interact(mixer_tab, ui.scope_id().with("mixer-tab"), Sense::click());
+    if mixer.hovered() {
+        painter.rect_filled(mixer_tab, 4.0, p.hover);
+    }
+    painter.text(mixer_tab.center(), Align2::CENTER_CENTER, "Mixer", FontId::proportional(13.0), p.secondary);
+    if mixer.on_hover_text("The mixer in this panel").clicked() {
+        actions.push(Action::OpenMixer);
+    }
+    let shape_rect = Rect::from_min_size(Pos2::new(seg.left(), seg.bottom() + 12.0), egui::vec2(seg.width(), 28.0));
+    {
+        use dawsu_editor::volume_ramp::RampShape;
+        let shapes = [(RampShape::Linear, "Linear"), (RampShape::EaseIn, "Ease in"), (RampShape::EaseOut, "Ease out"), (RampShape::SCurve, "S-curve")];
+        let now = app.ramp_shape();
+        let shown = shapes.iter().find(|(s, _)| *s == now).map_or("Linear", |(_, n)| *n);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(shape_rect), |ui| {
+            egui::ComboBox::from_id_salt("ramp-shape").width(shape_rect.width() - 8.0).selected_text(egui::RichText::new(shown).size(13.0).color(p.muted)).show_ui(ui, |ui| {
+                for (shape, name) in shapes {
+                    if ui.selectable_label(shape == now, name).clicked() && shape != now {
+                        actions.push(Action::RampShape(shape));
+                    }
+                }
+            }).response.on_hover_text("Shape for the Ramp tool and Shift+drag");
+        });
+    }
+    // The guides at 25 % steps, numbered inside the lane's left edge as Tauri numbers them.
+    for guide in [0.0, 25.0, 50.0, 75.0, 100.0] {
         let y = volume_lane.bottom() - volume_lane.height() * guide / 100.0;
-        painter.line_segment([Pos2::new(time_left, y), Pos2::new(volume_lane.right(), y)], Stroke::new(1.0, p.grid));
-        painter.text(Pos2::new(time_left - 4.0, y), Align2::RIGHT_CENTER, format!("{guide}"), FontId::proportional(9.0), p.muted);
+        if guide > 0.0 {
+            painter.line_segment([Pos2::new(time_left, y), Pos2::new(volume_lane.right(), y)], Stroke::new(1.0, p.grid));
+        }
+        let y = y.clamp(volume_lane.top() + 7.0, volume_lane.bottom() - 7.0);
+        painter.text(Pos2::new(time_left + 5.0, y), Align2::LEFT_CENTER, format!("{guide}"), FontId::proportional(9.0), p.muted);
     }
     let bars = moment_volumes(lanes_data);
     for &(ms, volume) in &bars {
@@ -1164,7 +1201,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
 
     // Overview: every moment of the song as a dot in its volume band, and the part in view.
     painter.rect_filled(overview, 0.0, p.panel);
-    painter.text(Pos2::new(overview.left() + 10.0, overview.center().y), Align2::LEFT_CENTER, "Overview", FontId::proportional(11.0), p.muted);
+    painter.hline(overview.x_range(), overview.top(), Stroke::new(1.0, p.border));
+    painter.text(Pos2::new(overview.left() + 3.0, overview.center().y), Align2::LEFT_CENTER, "Objects overview", FontId::proportional(11.0), p.secondary);
     let strip = Rect::from_min_max(Pos2::new(time_left, overview.top() + 4.0), Pos2::new(overview.right() - 8.0, overview.bottom() - 4.0));
     if song.duration_ms > 0.0 {
         let x_of = |ms: f64| strip.left() + (ms / song.duration_ms) as f32 * strip.width();
@@ -1179,12 +1217,6 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     // The box-select (and Range) rectangle while the editor's tool draws one, from the press to the
     // pointer, as the Tauri canvas draws it.
     // The bottom panel's tabs: the lane shown here, or the Mixer in its place.
-    if !view.mixer {
-        let tab = Rect::from_min_size(Pos2::new(rect.left() + HEADER_W - 64.0, volume_lane.top() + 4.0), egui::vec2(56.0, 20.0));
-        if ui.put(tab, egui::Button::new("Mixer").small()).on_hover_text("The mixer in this panel").clicked() {
-            actions.push(Action::OpenMixer);
-        }
-    }
 
     let marquee = keys.is_none() && matches!(app.document().map(|d| d.composer.preview), Some(dawsu_editor::tools::ToolPreview::Marquee { .. } | dawsu_editor::tools::ToolPreview::RangeBand { .. }));
     if let (true, Some((ms, y)), Some(to)) = (marquee && view.pressing, view.press_at, view.last_pointer) {

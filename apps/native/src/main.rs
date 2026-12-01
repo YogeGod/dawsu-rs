@@ -506,7 +506,8 @@ impl eframe::App for Native {
         let inside = |r: Option<egui::Rect>| pointer.zip(r).is_some_and(|(p, r)| r.contains(p));
         let zone = if inside(self.mixer_rect) { "mixer" } else if inside(self.panel_rects.0) { "browser" } else if inside(self.panel_rects.1) { "inspector" } else if pointer.is_some() { "timeline" } else { "" };
         let zoom = 1.0 / self.view.ms_per_px;
-        let asked = egui::Panel::bottom("status").show(ui, |ui| status::show(ui, &mut self.app, self.scene.as_ref(), zone, zoom, &mut self.next_problem)).inner;
+        // The status bar as Tauri's: 32 px on #303036.
+        let asked = egui::Panel::bottom("status").exact_size(32.0).frame(egui::Frame::new().fill(egui::Color32::from_rgb(48, 48, 54)).inner_margin(egui::Margin::symmetric(12, 0))).show(ui, |ui| status::show(ui, &mut self.app, self.scene.as_ref(), zone, zoom, &mut self.next_problem)).inner;
         match asked {
             Some(status::Ask::Zoom(value)) => self.view.ms_per_px = 1.0 / 10f64.powf(value),
             // Fit: the whole difficulty across the timeline's width.
@@ -620,8 +621,8 @@ impl eframe::App for Native {
             let keys = self.keys_mode.then_some(timeline::Keys { roll: &mut self.roll, snap: &snap, draw_key: draw_key.as_deref() });
             let area = ui.available_rect_before_wrap();
             let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, self.graph.viewer());
-            // The overview row's header cell (timeline.rs: 180 px wide, the bottom 28 px).
-            let cell = egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - 28.0), egui::pos2(area.left() + timeline::header_width(ctx.content_rect().width()), area.bottom()));
+            // The overview row's header cell (timeline.rs: the header's width, the bottom 45 px).
+            let cell = egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - 45.0), egui::pos2(area.left() + timeline::header_width(ctx.content_rect().width()), area.bottom()));
             diagnostics::show(ui, &mut self.app, self.scene.as_ref(), &mut self.ribbon, cell);
             // The problem strip's object ticks and view frame.
             self.inspector.view = (self.view.start_ms, f64::from(area.width() - timeline::header_width(ctx.content_rect().width())) * self.view.ms_per_px);
@@ -629,6 +630,7 @@ impl eframe::App for Native {
             for action in actions { match action {
                 timeline::Action::Keys(ask) => self.roll.run(&mut self.app, ask),
                 timeline::Action::OpenMixer => self.mixer.open(),
+                timeline::Action::RampShape(shape) => self.app.set_ramp_shape(shape),
                 timeline::Action::Seek(ms) => self.app.seek(ms),
                 timeline::Action::Snap(divisor) => {
                     // The wheel keeps snap on or off and its mode, as the Tauri `stepWheelSnap` does.
