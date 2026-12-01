@@ -1,6 +1,6 @@
 # Handoff: dawsu! to a pure Rust app
 
-Where it stands (2026-12-01): waves 0 to 4 and W5-1 are done (Batches 1–57; 103/103 tests, 0 clippy warnings, live 1600×900 polish screenshot `screens/w5-1-batch57-polish.png`); stopped for Yoge's go-ahead on W5-2 (packaging, updater, crash reporting).
+Where it stands (2026-12-01): waves 0 to 4, W5-1, and W5-2 are done (127/127 tests, 0 clippy warnings, live 1600×900 polish screenshot `screens/w5-1-batch57-polish.png`, `package-release.ps1 -Native` verified); stopped for Yoge's go-ahead on W5-3 (cutover and deleting `apps/tauri/ui` + Tauri shell).
 - W0: dawsu-native opens a map and plays; the view snapshot is shared (`dawsu_application::view`); dawsu!'s theme.
 - W1: bar ruler, song row and overview; transport and go-to-time; lane headers with mute and solo.
 - W2: editing through the editor's own tools, snap and keymap; the Inspector; the menu bar and the Ctrl+K palette; the samples browser.

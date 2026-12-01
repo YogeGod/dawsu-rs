@@ -4,10 +4,18 @@
 //!
 //! `dawsu-native [path/to/map.osu]`
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod add_lane;
 mod announce;
 mod bounce;
 mod chrome;
+#[allow(dead_code)]
+#[path = "../../tauri/src/crash.rs"]
+mod crash;
+#[allow(dead_code)]
+#[path = "../../tauri/src/updater.rs"]
+mod updater;
 mod grid;
 mod wave;
 mod header;
@@ -68,21 +76,24 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 fn main() -> eframe::Result {
+    crash::install();
     let mut app = Application::new();
     if let Some(map) = std::env::args_os().nth(1) {
         app.request_open(PathBuf::from(map));
     }
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("dawsu!").with_inner_size([1600.0, 900.0]),
-        ..Default::default()
-    };
+    let mut viewport = egui::ViewportBuilder::default().with_title("dawsu!").with_inner_size([1600.0, 900.0]);
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../../tauri/icons/icon.png")) {
+        viewport = viewport.with_icon(std::sync::Arc::new(icon));
+    }
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
+    let update_state = std::sync::Arc::new(updater::StagedUpdate::default());
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
         theme::set_palette(&cc.egui_ctx, schemes::native_palette(&schemes::read()));
         // egui quits on Ctrl+Q by default, with no question about unsaved edits; the Tauri app
         // has no quit key.
         cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: true, preview_window: false, preview: preview::Preview::default(), midi_import: midi_import::MidiImport::default(), centre: false, lane_options: popovers::LaneOptions::default(), shared_base: shared_base::SharedBase::default(), toasts: toasts::Stack::default(), add_lane: add_lane::AddLane::default(), time_sig: time_sig::TimeSignatures::default(), edit_dialog: edit_dialogs::EditDialog::default(), quasimode: quasimode::Quasimode::default(), stroke: false, writes: announce::Seen::default(), playback_start: dawsu_application::presentation::PlaybackStart::default(), sound_sets: sound_sets::SoundSets::default() }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: true, preview_window: false, preview: preview::Preview::default(), midi_import: midi_import::MidiImport::default(), centre: false, lane_options: popovers::LaneOptions::default(), shared_base: shared_base::SharedBase::default(), toasts: toasts::Stack::default(), add_lane: add_lane::AddLane::default(), time_sig: time_sig::TimeSignatures::default(), edit_dialog: edit_dialogs::EditDialog::default(), quasimode: quasimode::Quasimode::default(), stroke: false, writes: announce::Seen::default(), playback_start: dawsu_application::presentation::PlaybackStart::default(), sound_sets: sound_sets::SoundSets::default(), update_state }))
     }))
 }
 
@@ -170,6 +181,8 @@ struct Native {
     playback_start: dawsu_application::presentation::PlaybackStart,
     /// Sound sets: Place, Save selection, Placement.
     sound_sets: sound_sets::SoundSets,
+    /// Shared GitHub Releases updater state (launched on exit when armed).
+    update_state: std::sync::Arc<updater::StagedUpdate>,
     /// Where the Browser and Inspector were drawn last frame (the status bar's hover hints).
     panel_rects: (Option<egui::Rect>, Option<egui::Rect>),
 }
@@ -894,7 +907,7 @@ impl eframe::App for Native {
             self.key_bounce.show();
         }
         bounce::kit_window(&ctx, &mut self.app, &mut self.drums, &mut self.kit_bounce);
-        prefs::window(&ctx, &mut self.app, &mut self.prefs);
+        prefs::window(&ctx, &mut self.app, &mut self.prefs, &self.update_state);
         self.add_lane.show(&ctx, &mut self.app);
         self.time_sig.show(&ctx, &mut self.app);
         self.edit_dialog.show(&ctx, &mut self.app, self.scene.as_ref());
@@ -935,5 +948,9 @@ impl eframe::App for Native {
         } else {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
+    }
+
+    fn on_exit(&mut self) {
+        self.update_state.launch_if_staged(&dawsu_application::data_folder());
     }
 }

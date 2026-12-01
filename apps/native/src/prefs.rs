@@ -13,7 +13,7 @@ use dawsu_application::{Application, OutputBackend};
 use eframe::egui::{self, RichText};
 
 pub const SCALES: [u32; 7] = [90, 100, 110, 125, 150, 175, 200];
-const TABS: [(&str, &str); 6] = [("general", "General"), ("folders", "Folders"), ("audio", "Audio output"), ("colours", "Colours"), ("shortcuts", "Shortcuts"), ("vst3", "VST3 & SoundFonts")];
+const TABS: [(&str, &str); 7] = [("general", "General"), ("folders", "Folders"), ("audio", "Audio output"), ("colours", "Colours"), ("shortcuts", "Shortcuts"), ("vst3", "VST3 & SoundFonts"), ("updates", "Updates")];
 const AUTOSAVE: [(u32, &str); 5] = [(0, "Off"), (15, "15s"), (30, "30s (default)"), (60, "60s"), (120, "120s")];
 
 /// `bufferError`: MME and DirectSound need at least 10 ms, WASAPI and ASIO 2 ms; empty is the
@@ -59,11 +59,17 @@ pub struct Prefs {
     /// The colour choice and the Colours row whose sliders are open.
     colours: crate::schemes::ColorConfig,
     colour_row: Option<&'static str>,
+    /// Background GitHub Releases update check / download channels and results.
+    update_check_rx: Option<std::sync::mpsc::Receiver<Result<crate::updater::UpdateCheckResult, String>>>,
+    update_check: Option<Result<crate::updater::UpdateCheckResult, String>>,
+    update_dl_rx: Option<std::sync::mpsc::Receiver<Result<crate::updater::VerifiedDownload, String>>>,
+    update_dl: Option<Result<crate::updater::VerifiedDownload, String>>,
+    update_armed: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None, scanning: false, scan: None, soundfont: None, colours: crate::schemes::ColorConfig::default(), colour_row: None }
+        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None, scanning: false, scan: None, soundfont: None, colours: crate::schemes::ColorConfig::default(), colour_row: None, update_check_rx: None, update_check: None, update_dl_rx: None, update_dl: None, update_armed: false }
     }
 }
 
@@ -139,9 +145,24 @@ fn caption(ui: &mut egui::Ui, text: &str) {
 }
 
 /// Draws Preferences while it is open. A shortcut being captured takes the next key press.
-pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs) {
+pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, update_state: &std::sync::Arc<crate::updater::StagedUpdate>) {
     if !state.open {
         return;
+    }
+    if let Some(rx) = &state.update_check_rx
+        && let Ok(res) = rx.try_recv()
+    {
+        state.update_check = Some(res);
+        state.update_check_rx = None;
+    }
+    if let Some(rx) = &state.update_dl_rx
+        && let Ok(res) = rx.try_recv()
+    {
+        state.update_dl = Some(res);
+        state.update_dl_rx = None;
+    }
+    if state.update_check_rx.is_some() || state.update_dl_rx.is_some() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(150));
     }
     if let Some(id) = state.capturing.clone() {
         capture(ctx, app, state, &id);
@@ -176,6 +197,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs) {
                         "audio" => audio(ui, app, state),
                         "shortcuts" => shortcuts(ui, app, state),
                         "vst3" => vst3(ui, app, state),
+                        "updates" => updates(ui, app, state, update_state),
                         "colours" => {
                             if let Some(next) = crate::schemes::tab(ui, &state.colours, &mut state.colour_row) {
                                 crate::schemes::apply(ui.ctx(), &next);
@@ -218,6 +240,115 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs) {
     if !open || (state.capturing.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
         state.open = false;
         state.capturing = None;
+    }
+}
+
+fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_state: &std::sync::Arc<crate::updater::StagedUpdate>) {
+    let p = crate::theme::palette();
+    ui.label(RichText::new(format!("dawsu! v{}", crate::updater::CURRENT_VERSION)).strong());
+    let install_kind = if crate::updater::is_installed_copy() { "Installed copy" } else { "Portable build" };
+    caption(ui, &format!("{install_kind} · Updates are downloaded from GitHub Releases and verified with SHA-256."));
+    ui.add_space(6.0);
+    let mut auto = app.preferences().auto_check_updates;
+    if ui.checkbox(&mut auto, "Check for updates automatically").changed() {
+        app.set_auto_check_updates(auto);
+    }
+    ui.add_space(8.0);
+    let checking = state.update_check_rx.is_some();
+    let downloading = state.update_dl_rx.is_some();
+    ui.horizontal(|ui| {
+        if ui.add_enabled(!checking && !downloading, egui::Button::new(if checking { "Checking…" } else { "Check for updates" })).clicked() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let shared = std::sync::Arc::clone(update_state);
+            state.update_check_rx = Some(rx);
+            state.update_dl = None;
+            state.update_armed = false;
+            std::thread::spawn(move || {
+                let out = crate::updater::check_latest_release_parsed().map(|(res, parsed)| {
+                    shared.record_release(parsed);
+                    res
+                });
+                let _ = tx.send(out);
+            });
+        }
+        if ui.button("Open crash logs folder").clicked() {
+            open_folder(app, Folder::CrashLogs);
+        }
+    });
+    ui.add_space(8.0);
+    if let Some(res) = state.update_check.clone() {
+        match res {
+            Err(err) => {
+                ui.label(RichText::new(err).color(p.error));
+            }
+            Ok(info) if !info.update_available => {
+                ui.label(RichText::new(format!("You are up to date (latest: v{}).", info.latest_version)).color(p.play));
+            }
+            Ok(info) => {
+                ui.label(RichText::new(format!("Update available: v{}", info.latest_version)).strong().color(p.accent));
+                if !info.notes.trim().is_empty() {
+                    egui::Frame::new().fill(p.chrome).corner_radius(4).inner_margin(8).show(ui, |ui| {
+                        let preview: String = info.notes.chars().take(400).collect();
+                        ui.label(RichText::new(preview).small().color(p.secondary));
+                    });
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!downloading && !state.update_armed, egui::Button::new(if downloading { "Downloading & verifying…" } else { "Download & verify update" })).clicked()
+                        && let Some(release) = update_state.last_release()
+                    {
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        let shared = std::sync::Arc::clone(update_state);
+                        let data_root = dawsu_application::data_folder();
+                        state.update_dl_rx = Some(rx);
+                        std::thread::spawn(move || {
+                            let out = crate::updater::download_and_verify_release(&data_root, &release).map(|(_, dl)| {
+                                shared.record_download(dl.clone());
+                                dl
+                            });
+                            let _ = tx.send(out);
+                        });
+                    }
+                    if !info.release_url.is_empty() && ui.button("Open release page").clicked() {
+                        let _ = dawsu_application::folders::open_external_url(&info.release_url);
+                    }
+                });
+            }
+        }
+    }
+    if let Some(dl) = state.update_dl.clone() {
+        ui.add_space(6.0);
+        match dl {
+            Err(err) => {
+                ui.label(RichText::new(err).color(p.error));
+            }
+            Ok(verified) => {
+                ui.label(RichText::new(format!("Verified v{} (SHA-256 OK).", verified.version)).color(p.play));
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!state.update_armed, egui::Button::new("Install when closing")).clicked() {
+                        match update_state.arm_verified_download(&dawsu_application::data_folder()) {
+                            Ok(_) => {
+                                state.update_armed = true;
+                                crate::toasts::show(crate::toasts::Input { tone: "success", title: "Update armed".into(), body: "The update will install when you close dawsu!.".into(), ..Default::default() });
+                            }
+                            Err(err) => {
+                                crate::toasts::show(crate::toasts::Input { tone: "error", title: "Could not arm update".into(), body: err, ..Default::default() });
+                            }
+                        }
+                    }
+                    if ui.button("Install & quit now").clicked() {
+                        if !state.update_armed {
+                            if let Err(err) = update_state.arm_verified_download(&dawsu_application::data_folder()) {
+                                crate::toasts::show(crate::toasts::Input { tone: "error", title: "Could not arm update".into(), body: err, ..Default::default() });
+                                return;
+                            }
+                            state.update_armed = true;
+                        }
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                });
+            }
+        }
     }
 }
 
