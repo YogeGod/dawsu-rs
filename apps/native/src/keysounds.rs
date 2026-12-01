@@ -3,6 +3,7 @@
 //! `keysounds_action` command makes), cached and replaced by each action's answer. The helpers
 //! below are ported from `lib/midi.js`, `lib/rollPaint.js`, `lib/rollSnap.js` and `lib/keysounds.js`.
 
+use crate::colour::js_round;
 use eframe::egui::Color32;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -140,11 +141,6 @@ impl Summary {
 pub fn act(app: &mut dawsu_application::Application, payload: Value) -> Result<Summary, String> {
     let answer = app.keysounds_action(&payload)?;
     serde_json::from_value(answer).map_err(|e| format!("Keysounds: {e}"))
-}
-
-/// JS `Math.round`: halves go up.
-fn js_round(x: f64) -> f64 {
-    (x + 0.5).floor()
 }
 
 /// midi.js `whole`: rounded, then clamped (non-numbers are 0).

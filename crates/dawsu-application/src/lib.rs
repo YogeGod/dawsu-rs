@@ -6,7 +6,6 @@ mod drum_editing;
 pub mod drum_view;
 pub mod export_manifest;
 pub mod folders;
-pub mod home_route;
 pub mod library;
 pub mod mixer_fx;
 pub mod osu_link;

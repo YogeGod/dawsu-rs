@@ -114,7 +114,7 @@ test("tools/verify-handoff.mjs --ui-only --with-everyday skips Clippy, Rust test
   assert.match(res.stdout, /\[SKIP\] Clippy lints/);
   assert.match(res.stdout, /\[SKIP\] Rust tests/);
   assert.match(res.stdout, /\[SKIP\] Editor build \(cargo build -p dawsu-native --locked\)/);
-  assert.match(res.stdout, /\[SKIP\] Everyday check \(node tools\/everyday-check\.mjs\)/);
+  assert.match(res.stdout, /\[SKIP\] Everyday check \(manual native checklist\)/);
   assert.match(res.stdout, /ALL CHECKS PASSED/);
 });
 

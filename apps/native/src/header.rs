@@ -65,8 +65,7 @@ pub fn map_chip(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSn
     let response = response.on_hover_text(tip);
     egui::Popup::menu(&response).show(|ui| {
         for difficulty in &scene.difficulties {
-            let name = difficulty.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            let version = name.rfind('[').map_or(name.clone(), |i| name[i + 1..].trim_end_matches(']').to_string());
+            let version = crate::strip::label(difficulty);
             let current = *difficulty == scene.path;
             if ui.radio(current, version).clicked() && !current {
                 app.request_open(difficulty.clone());

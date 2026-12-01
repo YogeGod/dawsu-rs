@@ -50,7 +50,6 @@ fn crate_respects_module_map_and_rule_r9() {
             "dawsu-editor-composer",
             "dawsu-foundation",
             "dawsu-graph",
-            "dawsu-hitsounding",
         ]
     );
 }
