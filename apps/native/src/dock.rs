@@ -156,10 +156,10 @@ impl Dock {
     /// end, which starts a drag.
     pub fn grip(&mut self, ui: &mut egui::Ui, section: Section, top: f32, bottom: f32) {
         self.rects.push((section, top, bottom));
-        let grip = egui::Rect::from_min_size(egui::pos2(ui.max_rect().right() - 22.0, top + 1.0), egui::vec2(20.0, 18.0));
+        let grip = egui::Rect::from_min_size(egui::pos2(ui.max_rect().left(), top + 5.0), egui::vec2(14.0, 18.0));
         let response = ui.interact(grip, ui.scope_id().with(("dock-grip", section.id())), egui::Sense::drag()).on_hover_text("Drag to move this section, or out of the Inspector to float it").on_hover_cursor(egui::CursorIcon::Grab);
         let colour = if response.hovered() || response.dragged() { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
-        ui.painter().text(grip.center(), egui::Align2::CENTER_CENTER, "⠿", egui::FontId::proportional(14.0), colour);
+        ui.painter().text(grip.center(), egui::Align2::CENTER_CENTER, "⠿", egui::FontId::proportional(12.0), colour);
         if response.drag_started()
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
         {

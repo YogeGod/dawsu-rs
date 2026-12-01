@@ -112,17 +112,84 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     }
 }
 
+/// A section as Tauri's Inspector draws it (`.insp-head`): a 28 px head with the chevron and the
+/// title in 12 px (the dock grip sits before it), then the body while open.
+pub fn collapsing(ui: &mut egui::Ui, title: &str, default_open: bool, add: impl FnOnce(&mut egui::Ui)) {
+    let p = crate::theme::palette();
+    let id = ui.make_persistent_id(("inspector-section", title));
+    let mut open = ui.data_mut(|d| *d.get_persisted_mut_or(id, default_open));
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::click());
+    if let Some(t) = crate::chrome::icon(ui.ctx(), if open { "ChevronDown" } else { "ChevronRight" }) {
+        let r = egui::Rect::from_center_size(egui::pos2(rect.left() + 22.0, rect.center().y), egui::vec2(12.0, 12.0));
+        ui.painter().image(t.id(), r, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), p.secondary);
+    }
+    ui.painter().text(egui::pos2(rect.left() + 34.0, rect.center().y), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(12.0), p.text);
+    if response.clicked() {
+        open = !open;
+        ui.data_mut(|d| d.insert_persisted(id, open));
+    }
+    if open {
+        egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 0, top: 0, bottom: 0 }).show(ui, add);
+    }
+    // Tauri's rule between sections.
+    ui.add_space(8.0);
+    let (line, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().rect_filled(line, 0.0, p.border);
+    ui.add_space(4.0);
+}
+
+/// One of Tauri's Inspector rows (`.insp-row`): the chrome colour, 4 px corners, a 12 px label at
+/// the left and the control at the right.
+fn field_row(ui: &mut egui::Ui, label: &str, height: f32, control: impl FnOnce(&mut egui::Ui)) {
+    let p = crate::theme::palette();
+    egui::Frame::new().fill(p.chrome).corner_radius(4).inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| {
+        ui.set_height(height);
+        ui.horizontal_centered(|ui| {
+            ui.label(RichText::new(label).size(12.0).color(p.secondary));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+        });
+    });
+}
+
+/// A 26 px Inspector button (Tauri's control-coloured buttons).
+fn button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
+    ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(12.0)).fill(crate::theme::palette().control).corner_radius(4).min_size(egui::vec2(0.0, 26.0)))
+}
+
 /// One Inspector section.
 #[expect(clippy::too_many_arguments, reason = "the Inspector's state, each owned elsewhere")]
 fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lanes: &Lanes, state: &mut Inspector, keys: bool, path: &Option<std::path::PathBuf>, which: Section) {
     match which {
     Section::Selection => if !keys {
-    egui::CollapsingHeader::new("Selection").default_open(true).show(ui, |ui| {
+    collapsing(ui, "Selection", true, |ui| {
         let Some(selection) = scene.selection.as_ref().filter(|s| s.count > 0) else {
-            ui.label(RichText::new("Nothing selected").weak());
+            // Tauri's empty selection: the note, Edit range… and Scale by volume…, the insert volume,
+            // and the Protect normals and Audition switches.
+            let p = crate::theme::palette();
+            ui.add_space(4.0);
+            ui.label(RichText::new("Nothing selected").size(12.0).color(p.secondary));
+            ui.add_space(6.0);
+            if button(ui, scene.range.is_some(), "Edit range…").on_disabled_hover_text("Mark a range with the Range tool first").clicked() {
+                app.command("editRange");
+            }
+            if button(ui, true, "Scale by volume…").clicked() {
+                app.command("scaleByVolume");
+            }
+            ui.add_space(2.0);
             let mut insert = scene.insert_volume;
-            if ui.add(egui::Slider::new(&mut insert, 5..=100).text("Insert volume %")).changed() {
-                app.set_insert_volume(insert);
+            field_row(ui, "Insert volume", 34.0, |ui| {
+                ui.label(RichText::new("%").size(11.0));
+                if ui.add(egui::DragValue::new(&mut insert).range(5..=100)).changed() {
+                    app.set_insert_volume(insert);
+                }
+            });
+            for (id, label) in [("protect", "Protect normals"), ("audition", "Audition")] {
+                let on = crate::menus::toggle(app, id).unwrap_or(false);
+                let mut clicked = false;
+                field_row(ui, label, 30.0, |ui| clicked = crate::chrome::switch(ui, on).clicked());
+                if clicked {
+                    crate::menus::set_toggle(app, id, !on);
+                }
             }
             return;
         };
@@ -226,7 +293,7 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
 
     },
     Section::Lane => {
-    egui::CollapsingHeader::new("Lane").default_open(true).show(ui, |ui| {
+    collapsing(ui, "Lane", true, |ui| {
         // The active lane (click a lane's name to change it): its name, mute, solo, audition and
         // its sample, which a file from disk can replace.
         let active = app.active_lane();
@@ -234,14 +301,27 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
             ui.label(RichText::new("Click a lane's name to pick it").weak());
             return;
         };
-        ui.label(if row.set.is_empty() { row.name.clone() } else { format!("{} · {}", row.name, row.set) });
-        // The lane's colour: grey until picked; the swatches, a custom colour, or clear it.
-        ui.horizontal(|ui| {
-            let shown = row.colour.clone().unwrap_or_else(crate::colour::lane_grey);
-            let (swatch, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-            ui.painter().rect_filled(swatch, 3.0, crate::colour::colour32(&shown, 255));
-            ui.label(row.colour.as_deref().map_or("No colour", crate::colour::tint_name));
-            ui.menu_button("Colour…", |ui| {
+        let p = crate::theme::palette();
+        let folder = row.group.map(crate::lanes::folder_name);
+        ui.add_space(4.0);
+        ui.label(RichText::new(folder.map_or(row.name.clone(), |f| format!("{} · {f}", row.name))).size(12.0).color(p.text));
+        if let Some(file) = scene.lanes.get(active).and_then(|l| l.sample.clone()) {
+            ui.label(RichText::new(file).size(12.0).color(p.muted));
+        }
+        ui.add_space(4.0);
+        // Lane colour as Tauri's row: a round swatch and the colour's name; a click opens the
+        // swatches, a custom colour, or clears it.
+        let shown = row.colour.clone().unwrap_or_else(crate::colour::lane_grey);
+        field_row(ui, "Lane colour", 32.0, |ui| {
+            let name = row.colour.as_deref().map_or("None", crate::colour::tint_name);
+            let g = ui.painter().layout_no_wrap(name.to_string(), egui::FontId::proportional(12.0), p.text);
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(g.size().x + 36.0, 26.0), egui::Sense::click());
+            if response.hovered() {
+                ui.painter().rect_filled(rect, 4.0, p.hover);
+            }
+            ui.painter().circle_filled(egui::pos2(rect.left() + 15.0, rect.center().y), 9.0, crate::colour::colour32(&shown, 255));
+            ui.painter().galley(egui::pos2(rect.left() + 30.0, rect.center().y - g.size().y / 2.0), g, p.text);
+            egui::Popup::menu(&response).show(|ui| {
                 egui::Grid::new("lane-swatches").spacing(egui::vec2(2.0, 2.0)).min_col_width(14.0).show(ui, |ui| {
                     for (i, hex) in crate::colour::palette().into_iter().enumerate() {
                         let (cell, response) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
@@ -272,21 +352,9 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
                 }
             });
         });
+        ui.add_space(4.0);
         let lane = app.document().and_then(|d| d.composer.lanes.get(active).cloned());
-        ui.horizontal(|ui| {
-            if let Some(lane) = &lane {
-                if ui.selectable_label(row.muted, "Mute").clicked() {
-                    app.mute(lane.clone());
-                }
-                if ui.selectable_label(row.solo, "Solo").clicked() {
-                    app.solo(lane.clone());
-                }
-                if ui.button("▶").on_hover_text("Audition the lane's sample").clicked() {
-                    app.audition(lane);
-                }
-            }
-        });
-        if ui.button("Replace sample…").clicked()
+        if button(ui, true, "Replace sample…").clicked()
             && let (Some(lane), Some(map)) = (lane, path.clone())
             && let Some(file) = rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()
             && let Err(error) = app.replace_lane_sample(&map, &lane, &file)
@@ -296,7 +364,7 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
     });
     }
     Section::Difficulty => {
-    egui::CollapsingHeader::new("Difficulty").default_open(true).show(ui, |ui| {
+    collapsing(ui, "Difficulty", true, |ui| {
         // The problem strip (Tauri `ProblemMap`): a click on a mark goes to its time.
         if let Some(time) = crate::problems::show_strip(ui, &crate::problems::strip_data(app, scene, &state.objects, state.view.0, state.view.1)) {
             app.seek(time);
@@ -312,7 +380,7 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
     });
     }
     Section::Bookmarks => {
-    egui::CollapsingHeader::new("Bookmarks").default_open(true).show(ui, |ui| {
+    collapsing(ui, "Bookmarks", true, |ui| {
         let bookmarks: Vec<(f64, Option<String>)> =
             app.document().map(|d| d.bookmarks().iter().map(|b| (b.time.ms(), b.label.clone())).collect()).unwrap_or_default();
         if bookmarks.is_empty() {
@@ -338,7 +406,7 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
     Section::History => {
     // History (Tauri `InspectorHistory`): every step, newest first; a click goes back or forward to
     // it. These are hitsound edits, so Keysounds mode cannot pick one (Undo follows the roll there).
-    egui::CollapsingHeader::new("History").default_open(false).show(ui, |ui| {
+    collapsing(ui, "History", false, |ui| {
         let steps: Vec<String> = std::iter::once("Opened difficulty".to_string()).chain(scene.history.iter().cloned()).collect();
         let rows = history_rows(&steps, scene.history_position);
         egui::ScrollArea::vertical().id_salt("history").max_height(180.0).show(ui, |ui| {

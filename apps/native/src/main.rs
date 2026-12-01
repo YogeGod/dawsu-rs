@@ -520,18 +520,33 @@ impl eframe::App for Native {
         }
         // View › Browser and View › Inspector fold their panels.
         let (mut show_browser, mut show_inspector) = (self.app.preferences().show_browser, self.app.preferences().show_inspector);
-        let browser_panel = egui::Panel::left("browser").exact_size(240.0).show_collapsible(ui, &mut show_browser, |ui| {
-            ui.heading("Browser");
+        // The side panels as Tauri's: 246 px on the panel colour with a 6 px dock grip on the canvas
+        // colour towards the timeline, and a title row with its fold button.
+        let grip_colour = theme::palette().canvas;
+        let side = |left: i8, right: i8| egui::Frame::new().fill(theme::palette().panel).inner_margin(egui::Margin { left, right, top: 0, bottom: 0 });
+        let browser_panel = egui::Panel::left("browser").exact_size(252.0).frame(side(16, 22)).show_collapsible(ui, &mut show_browser, |ui| {
+            let r = ui.max_rect();
+            ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(r.right() + 16.0, r.top()), egui::pos2(r.right() + 22.0, r.bottom())), 0.0, grip_colour);
+            if chrome::panel_title(ui, "Browser", "PanelLeft") {
+                self.app.update_preferences(|p| p.show_browser = false);
+                self.app.save_preferences();
+            }
             browser::show(ui, &mut self.app, self.scene.as_ref(), &mut self.browser);
         });
-        let inspector_panel = egui::Panel::right("inspector").exact_size(290.0).show_collapsible(ui, &mut show_inspector, |ui| {
+        let inspector_panel = egui::Panel::right("inspector").exact_size(252.0).frame(side(18, 12)).show_collapsible(ui, &mut show_inspector, |ui| {
+            let r = ui.max_rect();
+            ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(r.left() - 18.0, r.top()), egui::pos2(r.left() - 12.0, r.bottom())), 0.0, grip_colour);
+            if chrome::panel_title(ui, "Inspector", "PanelRight") {
+                self.app.update_preferences(|p| p.show_inspector = false);
+                self.app.save_preferences();
+            }
             egui::ScrollArea::vertical().show(ui, |ui| {
                 if self.keys_mode {
                     roll::inspector(ui, &mut self.app, &mut self.roll, self.scene.as_ref().is_some_and(|s| s.snap));
                 }
                 // The map preview sits at the top of the Inspector while View › Map preview is on.
                 if self.map_preview {
-                    egui::CollapsingHeader::new("Map preview").default_open(true).show(ui, |ui| preview::show(ui, &self.app, &mut self.preview));
+                    inspector::collapsing(ui, "Map preview", true, |ui| preview::show(ui, &self.app, &mut self.preview));
                 }
                 inspector::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.inspector, self.keys_mode);
             });

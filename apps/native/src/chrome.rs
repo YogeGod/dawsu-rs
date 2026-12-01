@@ -35,6 +35,32 @@ pub fn well<R>(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui) -
     }).inner
 }
 
+/// Tauri's toggle switch (an `input[type=checkbox]` styled as a switch): 28 × 16, grey off, the
+/// light accent on, with a white knob.
+pub fn switch(ui: &mut egui::Ui, on: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(28.0, 16.0), Sense::click());
+    let fill = if on { Color32::from_rgb(119, 189, 250) } else { Color32::from_rgb(69, 69, 69) };
+    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+    let x = if on { rect.right() - 8.0 } else { rect.left() + 8.0 };
+    ui.painter().circle_filled(egui::pos2(x, rect.center().y), 6.0, Color32::WHITE);
+    response
+}
+
+/// A side panel's title row (Tauri `Browser` / `Inspector`): 13 px text and a 28 px fold button
+/// with `icon` at the right end. Returns whether the fold button was clicked.
+pub fn panel_title(ui: &mut egui::Ui, title: &str, icon_name: &str) -> bool {
+    let p = crate::theme::palette();
+    let mut fold = false;
+    ui.horizontal(|ui| {
+        ui.set_height(36.0);
+        ui.label(egui::RichText::new(title).size(13.0).color(p.text));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            fold = icon_button(ui, icon_name, vec2(28.0, 28.0), 16.0, Color32::TRANSPARENT, p.selected, false, p.secondary).on_hover_text(format!("Hide the {title}")).clicked();
+        });
+    });
+    fold
+}
+
 /// A 1 × 24 px divider (Tauri `.header-divider`).
 pub fn divider(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(1.0, 24.0), Sense::hover());

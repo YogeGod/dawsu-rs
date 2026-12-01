@@ -102,3 +102,10 @@ Each region is checked with a crop like the ones below.
     - The strip's Capture, Apply and Apply all, and its matched counts.
     - The Song row's S, sound-first and Song stem buttons are drawn but greyed (no native feature behind them yet).
     - Tauri's disabled ↕ glyph in the ruler tools.
+- **Look 3, Inspector and panel frames:** done. [screens/look-3-inspector.png](screens/look-3-inspector.png) has Tauri on the left and native on the right.
+  - Both side panels are Tauri's 246 px with the 6 px dock grip on the canvas colour, so the timeline area is Tauri's 1096 px.
+  - Each panel has a title row with a fold button.
+  - The Inspector's section heads are Tauri's: the grip on the left, then the chevron and a 12 px title. Bodies are indented 12 px, with a rule between sections.
+  - The empty Selection: Edit range… and Scale by volume… (they run those commands), the Insert volume field, and Protect normals and Audition as switches (`chrome::switch`).
+  - Lane: the name with its folder, the sample file, Lane colour as a round swatch with the colour's name, and Replace sample…. Mute, Solo and ▶ left this section; Tauri has them on the lane row.
+  - Left: Map preview is off by default in native (Tauri keeps it on in its view state), and native has no 'Open in its own window'.
