@@ -12,6 +12,8 @@ pub enum Ask {
     OpenMap,
     Palette,
     PlaybackStart(dawsu_application::presentation::PlaybackStart),
+    /// Undo (`true`) or Redo (`false`) routed to the Keysounds piano roll while in Keysounds mode.
+    KeysHistory(bool),
     /// A row whose Tauri version opens a window the native app has: its id.
     Window(&'static str),
 }
@@ -25,8 +27,23 @@ pub const WINDOWS: [&str; 36] = [
     "placeSoundSet", "saveSoundSet", "soundSetPlacement",
 ];
 
-/// The rows that work with no difficulty open.
-const WITHOUT_MAP: [&str; 8] = ["preferences", "folders", "quickStart", "openFromOsu", "openCrashLogs", "helpWiki", "helpFaq", "helpBugReport"];
+/// The rows that work with no difficulty open (`enabled: "idle"` in Tauri `commands.js`, plus `quickStart`).
+const WITHOUT_MAP: [&str; 9] = ["preferences", "folders", "quickStart", "openFromOsu", "openCrashLogs", "helpWiki", "helpFaq", "helpBugReport", "audioOutput"];
+
+/// Rows whose Tauri `enabled` rule is `"document"` (need a map and no running job; stay on in Keysounds mode and mid-stroke).
+const DOCUMENT_ROWS: [&str; 12] = [
+    "importMidi", "importManiaHitsounds", "exportMidi", "openKeysoundProject", "saveKeysoundProject",
+    "reloadInOsu", "export", "tapRecord", "separateDrumsAi", "attachDrumStem", "keysounds", "mapPreview",
+];
+
+/// Rows that stay enabled in Keysounds mode under the default `"edit"` rule (Tauri `keysoundsSafe` in `commands.js`).
+const KEYSOUNDS_SAFE: [&str; 26] = [
+    "openFolder", "save", "startScreen",
+    "play", "stop", "goToStart", "goToEnd", "playbackStart", "returnOnStop", "follow", "cycle", "playLocatorRange", "speed", "muteSong",
+    "difficulty",
+    "browser", "inspector", "volumePanel", "laneNames", "songWaveform", "objectLines", "zoomIn", "zoomOut", "fit", "viewSettings",
+    "quickStart",
+];
 
 /// Tauri's `PLAYBACK_SPEEDS`.
 const SPEEDS: [f64; 6] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5];
@@ -117,12 +134,17 @@ pub struct Checks {
     pub rules: Rules,
 }
 
-/// What Tauri's `menuRules` (`menus.js`) read to grey out a row: busy, Keysounds mode, the selection,
-/// range, sound-set placement, undo history, the drum stem, the active lane and the revert backups.
+/// What Tauri's `menuRules` (`menus.js`) read to grey out a row: busy/stroke, Keysounds mode, the
+/// selection, range, sound-set placement, undo history, the drum stem, the active lane and the revert backups.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Rules {
+    /// Background job running (`Application::is_busy`).
+    pub busy_job: bool,
+    /// Background job running or timeline pointer stroke open (`canEditFromMenu` / `idle`).
     pub busy: bool,
     pub keys_mode: bool,
+    pub keys_can_undo: bool,
+    pub keys_can_redo: bool,
     pub selection: usize,
     pub range: bool,
     pub placement: bool,
@@ -134,27 +156,32 @@ pub struct Rules {
     pub undo_revert: bool,
 }
 
-/// Whether a menu row with a map open is enabled (Tauri `menuRules` by each row's `enabled`);
-/// `None` for a row without a rule. Keysounds mode turns off rows that edit the hidden hitsound
-/// lanes (`canEditHits`, `keysoundsOff`); there Undo and Redo go to the keysound history.
-// shortcut: Undo/Redo stay on in Keysounds mode (the roll's own history is not read here); read it when the roll exposes can_undo.
-pub fn rule(id: &str, r: &Rules) -> Option<bool> {
-    let edit = !r.busy;
+/// Whether a menu row is enabled (Tauri `menuRules`, `keysoundsSafe` and `keysoundsOff` in `menus.js` / `commands.js`).
+pub fn enabled(id: &str, has_map: bool, r: &Rules) -> bool {
+    let busy_any = r.busy || r.busy_job;
+    if id == "openMap" || WITHOUT_MAP.contains(&id) {
+        return !busy_any;
+    }
+    if !has_map {
+        return false;
+    }
+    let edit = !busy_any;
     let edit_hits = edit && !r.keys_mode;
-    Some(match id {
+    match id {
         "cut" | "copy" | "delete" | "duplicate" | "quantize" | "repeat" | "patternStamp" | "saveSoundSet" => edit_hits && r.selection > 0,
         "editRange" => edit_hits && r.range,
         "soundSetPlacement" => edit_hits && r.placement,
-        "undo" => edit && (r.keys_mode || r.history_position != 0),
-        "redo" => edit && (r.keys_mode || r.history_position != r.history_len),
+        "undo" => if r.keys_mode { !r.busy_job && r.keys_can_undo } else { edit && r.history_position != 0 },
+        "redo" => if r.keys_mode { !r.busy_job && r.keys_can_redo } else { edit && r.history_position != r.history_len },
         "deleteActiveLane" => edit_hits && r.active_lane_deletable,
         "toggleStemMonitor" | "clearDrumStem" => edit && r.stem_loaded,
-        "revertOriginal" => edit && !r.keys_mode && r.original_snapshot,
-        "undoRevert" => edit && !r.keys_mode && r.undo_revert,
-        "sharedBase" => edit && !r.keys_mode,
+        "revertOriginal" => edit_hits && r.original_snapshot,
+        "undoRevert" => edit_hits && r.undo_revert,
+        "sharedBase" => !r.busy_job && !r.keys_mode,
         "exportStyle" => false,
-        _ => return None,
-    })
+        id if DOCUMENT_ROWS.contains(&id) => !r.busy_job,
+        _ => edit && (!r.keys_mode || KEYSOUNDS_SAFE.contains(&id)),
+    }
 }
 
 /// Exact width of the top-level menu labels + 14 px gaps so `egui::MenuBar` hugs its content cleanly.
@@ -188,7 +215,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                     }
                     // Open map… is the native file dialog here.
                     Row::Item { id: "openMap", label, .. } => {
-                        if ui.button(label).clicked() {
+                        if ui.add_enabled(enabled("openMap", has_map, &checks.rules), egui::Button::new(label)).clicked() {
                             ask = Some(Ask::OpenMap);
                             ui.close();
                         }
@@ -196,34 +223,38 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                     Row::Item { id, label, command: Some(command) } => {
                         let shortcut = keys.get(command).map(String::as_str).unwrap_or("");
                         let button = egui::Button::new(label).shortcut_text(shortcut);
-                        if ui.add_enabled(has_map && rule(id, &checks.rules).unwrap_or(true), button).clicked() {
-                            app.command(command);
+                        if ui.add_enabled(enabled(id, has_map, &checks.rules), button).clicked() {
+                            if checks.rules.keys_mode && matches!(id, "undo" | "redo") {
+                                ask = Some(Ask::KeysHistory(id == "undo"));
+                            } else {
+                                app.command(command);
+                            }
                             ui.close();
                         }
                     }
                     Row::Item { id, label, command: None } if WINDOWS.contains(&id) => {
-                        let enabled = (has_map || WITHOUT_MAP.contains(&id)) && (!has_map || rule(id, &checks.rules).unwrap_or(true));
-                        if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                        if ui.add_enabled(enabled(id, has_map, &checks.rules), egui::Button::new(label)).clicked() {
                             ask = Some(Ask::Window(id));
                             ui.close();
                         }
                     }
                     // View › Used lanes only, Collapse sample layers, Song waveform and Sound-first.
                     Row::Item { id: id @ ("usedOnly" | "collapseLayers" | "songWaveform" | "soundFirst"), label, .. } => {
+                        let allow = enabled(id, has_map, &checks.rules);
                         let clicked = match id {
                             "usedOnly" => {
                                 let mut on = checks.used_only;
-                                ui.add_enabled(has_map, egui::Checkbox::new(&mut on, label)).clicked()
+                                ui.add_enabled(allow, egui::Checkbox::new(&mut on, label)).clicked()
                             }
                             "songWaveform" => {
                                 let mut on = checks.show_waveform;
-                                ui.add_enabled(has_map, egui::Checkbox::new(&mut on, label)).clicked()
+                                ui.add_enabled(allow, egui::Checkbox::new(&mut on, label)).clicked()
                             }
                             "soundFirst" => {
                                 let mut on = checks.sound_first;
-                                ui.add_enabled(has_map, egui::Checkbox::new(&mut on, label)).clicked()
+                                ui.add_enabled(allow, egui::Checkbox::new(&mut on, label)).clicked()
                             }
-                            _ => ui.add_enabled(has_map, egui::Button::new(label)).clicked(),
+                            _ => ui.add_enabled(allow, egui::Button::new(label)).clicked(),
                         };
                         if clicked {
                             ask = Some(Ask::Window(id));
@@ -232,13 +263,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                     }
                     Row::Item { id, label, command: None } if toggle(app, id).is_some() => {
                         let mut on = toggle(app, id).unwrap_or(false);
-                        if ui.add_enabled(has_map, egui::Checkbox::new(&mut on, label)).clicked() {
+                        if ui.add_enabled(enabled(id, has_map, &checks.rules), egui::Checkbox::new(&mut on, label)).clicked() {
                             set_toggle(app, id, on);
                         }
                     }
                     Row::Item { id: "playbackStart", label, .. } => {
                         use dawsu_application::presentation::PlaybackStart;
-                        ui.add_enabled_ui(has_map, |ui| {
+                        ui.add_enabled_ui(enabled("playbackStart", has_map, &checks.rules), |ui| {
                             ui.menu_button(label, |ui| {
                                 for (mode, text) in [
                                     (PlaybackStart::Cursor, "Playhead"),
@@ -255,7 +286,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                         });
                     }
                     Row::Item { id: "speed", label, .. } => {
-                        ui.add_enabled_ui(has_map, |ui| {
+                        ui.add_enabled_ui(enabled("speed", has_map, &checks.rules), |ui| {
                             ui.menu_button(label, |ui| {
                                 let now = app.playback_speed();
                                 for speed in SPEEDS {
@@ -269,7 +300,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                     }
                     // Difficulty: the mapset's difficulties, the open one ticked; a pick opens it.
                     Row::Item { id: "difficulty", label, .. } => {
-                        ui.add_enabled_ui(has_map, |ui| {
+                        ui.add_enabled_ui(enabled("difficulty", has_map, &checks.rules), |ui| {
                             ui.menu_button(label, |ui| {
                                 let open = app.document().map(|d| d.path.clone());
                                 let mut maps: Vec<std::path::PathBuf> = open.as_ref().and_then(|p| p.parent()).and_then(|dir| std::fs::read_dir(dir).ok()).into_iter().flatten()
@@ -289,7 +320,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                         });
                     }
                     Row::Item { id: "goToEnd", label, .. } => {
-                        if ui.add_enabled(has_map, egui::Button::new(label)).clicked() {
+                        if ui.add_enabled(enabled("goToEnd", has_map, &checks.rules), egui::Button::new(label)).clicked() {
                             app.seek(app.duration_ms());
                             ui.close();
                         }
@@ -352,25 +383,43 @@ mod tests {
         }
     }
 
-    /// Tauri `menuRules`: rows grey out with nothing to act on, while busy, and (hit edits) in
-    /// Keysounds mode; rows without a rule keep the map rule.
+    /// Tauri `menuRules`, `keysoundsSafe` and `keysoundsOff`: rows grey out with nothing to act on,
+    /// while busy/mid-stroke, and (hit edits) in Keysounds mode; Keysounds Undo/Redo follow the roll's history.
     #[test]
     fn menu_rows_follow_tauri_s_rules() {
         let idle = Rules { history_len: 2, history_position: 2, ..Rules::default() };
-        assert_eq!(rule("copy", &idle), Some(false), "nothing selected");
-        assert_eq!(rule("copy", &Rules { selection: 1, ..idle }), Some(true));
-        assert_eq!(rule("copy", &Rules { selection: 1, keys_mode: true, ..idle }), Some(false), "Keysounds hides the hits");
-        assert_eq!(rule("copy", &Rules { selection: 1, busy: true, ..idle }), Some(false));
-        assert_eq!(rule("undo", &idle), Some(true));
-        assert_eq!(rule("undo", &Rules { history_position: 0, ..idle }), Some(false), "nothing to undo");
-        assert_eq!(rule("redo", &idle), Some(false), "at the newest step");
-        assert_eq!(rule("redo", &Rules { history_position: 1, ..idle }), Some(true));
-        assert_eq!(rule("editRange", &idle), Some(false));
-        assert_eq!(rule("editRange", &Rules { range: true, ..idle }), Some(true));
-        assert_eq!(rule("clearDrumStem", &idle), Some(false), "no stem");
-        assert_eq!(rule("toggleStemMonitor", &Rules { stem_loaded: true, ..idle }), Some(true));
-        assert_eq!(rule("deleteActiveLane", &Rules { active_lane_deletable: true, ..idle }), Some(true));
-        assert_eq!(rule("undoRevert", &Rules { undo_revert: true, keys_mode: true, ..idle }), Some(false));
-        assert_eq!(rule("play", &idle), None, "no rule: the map rule stays");
+        assert!(!enabled("copy", true, &idle), "nothing selected");
+        assert!(enabled("copy", true, &Rules { selection: 1, ..idle }));
+        assert!(!enabled("copy", true, &Rules { selection: 1, keys_mode: true, ..idle }), "Keysounds hides the hits");
+        assert!(!enabled("copy", true, &Rules { selection: 1, busy: true, ..idle }));
+        assert!(enabled("undo", true, &idle));
+        assert!(!enabled("undo", true, &Rules { history_position: 0, ..idle }), "nothing to undo");
+        assert!(!enabled("redo", true, &idle), "at the newest step");
+        assert!(enabled("redo", true, &Rules { history_position: 1, ..idle }));
+        assert!(!enabled("undo", true, &Rules { keys_mode: true, keys_can_undo: false, ..idle }));
+        assert!(enabled("undo", true, &Rules { keys_mode: true, keys_can_undo: true, ..idle }));
+        assert!(!enabled("redo", true, &Rules { keys_mode: true, keys_can_redo: false, ..idle }));
+        assert!(enabled("redo", true, &Rules { keys_mode: true, keys_can_redo: true, ..idle }));
+        assert!(!enabled("editRange", true, &idle));
+        assert!(enabled("editRange", true, &Rules { range: true, ..idle }));
+        assert!(!enabled("clearDrumStem", true, &idle), "no stem");
+        assert!(enabled("toggleStemMonitor", true, &Rules { stem_loaded: true, ..idle }));
+        assert!(enabled("deleteActiveLane", true, &Rules { active_lane_deletable: true, ..idle }));
+        assert!(!enabled("undoRevert", true, &Rules { undo_revert: true, keys_mode: true, ..idle }));
+        assert!(!enabled("sharedBase", true, &Rules { keys_mode: true, ..idle }));
+        assert!(enabled("sharedBase", true, &Rules { busy: true, busy_job: false, ..idle }), "document rule allows open stroke");
+        assert!(!enabled("sharedBase", true, &Rules { busy_job: true, ..idle }));
+        assert!(enabled("export", true, &Rules { keys_mode: true, ..idle }), "document rule stays on in Keysounds");
+        assert!(enabled("save", true, &Rules { keys_mode: true, ..idle }), "keysoundsSafe stays on");
+        assert!(enabled("play", true, &Rules { keys_mode: true, ..idle }), "keysoundsSafe stays on");
+        assert!(!enabled("paste", true, &Rules { keys_mode: true, ..idle }), "default edit off in Keysounds");
+        assert!(!enabled("selectAll", true, &Rules { keys_mode: true, ..idle }), "default edit off in Keysounds");
+        assert!(!enabled("addLane", true, &Rules { keys_mode: true, ..idle }), "default edit off in Keysounds");
+        assert!(!enabled("save", true, &Rules { busy: true, ..idle }), "default edit off while busy/stroke");
+        assert!(enabled("openMap", false, &idle), "idle row works with no map");
+        assert!(enabled("audioOutput", false, &idle), "idle row works with no map");
+        assert!(!enabled("openMap", false, &Rules { busy: true, ..idle }), "idle row off while busy");
+        assert!(!enabled("play", false, &idle), "map row off with no map");
+        assert!(!enabled("exportStyle", true, &idle), "never rule");
     }
 }

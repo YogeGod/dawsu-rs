@@ -592,9 +592,13 @@ impl eframe::App for Native {
         let rules = {
             let scene = self.scene.as_ref();
             let active = self.app.active_lane();
+            let busy_job = self.app.is_busy();
             menus::Rules {
-                busy: self.app.is_busy() || self.app.is_stroke_open(),
+                busy_job,
+                busy: busy_job || self.app.is_stroke_open(),
                 keys_mode: self.keys_mode,
+                keys_can_undo: self.roll.summary.as_ref().is_some_and(|s| s.can_undo),
+                keys_can_redo: self.roll.summary.as_ref().is_some_and(|s| s.can_redo),
                 selection: scene.and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count),
                 range: scene.is_some_and(|s| s.range.is_some()),
                 placement: scene.is_some_and(|s| s.placement.is_some()),
@@ -693,6 +697,9 @@ impl eframe::App for Native {
                     }
                     Some(menus::Ask::Palette) => self.palette.open(),
                     Some(menus::Ask::PlaybackStart(mode)) => self.playback_start = mode,
+                    Some(menus::Ask::KeysHistory(undo)) => {
+                        self.roll.send(&mut self.app, serde_json::json!({ "kind": if undo { "undo" } else { "redo" } }));
+                    }
                     Some(menus::Ask::Window("drumDetection")) => self.drum_window.open = true,
                     Some(menus::Ask::Window("separateDrumsAi")) => self.stem_window.show(),
                     Some(menus::Ask::Window("nodeGraph")) => self.graph.show(),
