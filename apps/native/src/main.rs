@@ -455,6 +455,7 @@ impl eframe::App for Native {
             || self.midi_import.is_open()
             || self.add_lane.open
             || self.lane_menu.modal()
+            || self.inspector.modal()
             || self.copy.open
             || self.time_sig.open
             || self.edit_dialog.is_open()
@@ -951,7 +952,19 @@ impl eframe::App for Native {
                     });
                     inspector::static_grip(ui, top);
                 }
-                inspector::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.inspector, self.keys_mode);
+                match inspector::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.inspector, self.keys_mode) {
+                    Some(inspector::Ask::Generate) => self.app.command("generate"),
+                    Some(inspector::Ask::NewDifficulty) => self.app.command("newDiff"),
+                    Some(inspector::Ask::Copy) => {
+                        if !self.app.is_busy()
+                            && let Some(scene) = self.scene.as_ref()
+                        {
+                            self.copy = copy_dialog::CopyDialog::start(scene);
+                        }
+                    }
+                    Some(inspector::Ask::MergeSettings) => self.inspector.open_merge_settings(&self.app),
+                    None => {}
+                }
             });
         });
         self.panel_rects = (browser_panel.map(|r| r.response.rect), inspector_panel.map(|r| r.response.rect));
@@ -1203,6 +1216,11 @@ impl eframe::App for Native {
         prefs::window(&ctx, &mut self.app, &mut self.prefs, &self.update_state);
         self.add_lane.show(&ctx, &mut self.app);
         self.time_sig.show(&ctx, &mut self.app);
+        if self.app.requested_edit() == Some("newDiff") {
+            self.app.take_requested_edit();
+            self.inspector.open_new_difficulty(&self.app);
+        }
+        self.inspector.dialogs(&ctx, &mut self.app);
         self.edit_dialog.show(&ctx, &mut self.app, self.scene.as_ref());
         self.copy.show(&ctx, &mut self.app);
         sound_sets::show(&ctx, &mut self.app, &mut self.sound_sets);
