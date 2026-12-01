@@ -34,6 +34,7 @@ mod export;
 mod input;
 mod keysounds;
 mod inspector;
+mod lane_menu;
 mod lanes;
 mod menus;
 mod midi_import;
@@ -93,7 +94,7 @@ fn main() -> eframe::Result {
         // egui quits on Ctrl+Q by default, with no question about unsaved edits; the Tauri app
         // has no quit key.
         cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), auto_opened_drum_picker_for: None, keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: true, preview_window: false, preview: preview::Preview::default(), midi_import: midi_import::MidiImport::default(), centre: false, lane_options: popovers::LaneOptions::default(), shared_base: shared_base::SharedBase::default(), toasts: toasts::Stack::default(), add_lane: add_lane::AddLane::default(), time_sig: time_sig::TimeSignatures::default(), edit_dialog: edit_dialogs::EditDialog::default(), quasimode: quasimode::Quasimode::default(), stroke: false, writes: announce::Seen::default(), playback_start: dawsu_application::presentation::PlaybackStart::default(), sound_sets: sound_sets::SoundSets::default(), update_state, strip_matched: std::collections::HashMap::new(), last_zoom: initial_zoom }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), auto_opened_drum_picker_for: None, keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: true, preview_window: false, preview: preview::Preview::default(), midi_import: midi_import::MidiImport::default(), centre: false, lane_options: popovers::LaneOptions::default(), shared_base: shared_base::SharedBase::default(), toasts: toasts::Stack::default(), add_lane: add_lane::AddLane::default(), lane_menu: lane_menu::LaneMenu::default(), time_sig: time_sig::TimeSignatures::default(), edit_dialog: edit_dialogs::EditDialog::default(), quasimode: quasimode::Quasimode::default(), stroke: false, writes: announce::Seen::default(), playback_start: dawsu_application::presentation::PlaybackStart::default(), sound_sets: sound_sets::SoundSets::default(), update_state, strip_matched: std::collections::HashMap::new(), last_zoom: initial_zoom }))
     }))
 }
 
@@ -170,6 +171,8 @@ struct Native {
     toasts: toasts::Stack,
     /// Edit › Add lane… and the lane column's Add lane row.
     add_lane: add_lane::AddLane,
+    /// The lane header's right-click menu and its dialogs (Tauri `openLaneMenu`).
+    lane_menu: lane_menu::LaneMenu,
     /// View › Time signatures….
     time_sig: time_sig::TimeSignatures,
     /// Quantize…, Repeat…, Pattern stamp…, Edit range… and Scale by volume….
@@ -264,6 +267,94 @@ fn mix(app: &mut Application, keys: &[String], operation: &str) {
     dawsu_application::presentation::mix_lanes(app, lanes, operation, clicked);
 }
 
+impl Native {
+    /// Saves a change to the lane layout (names, order) with the session, as the folder fold does.
+    fn edit_layout(&mut self, change: impl FnOnce(&mut dawsu_application::LaneLayout)) {
+        let mut layout = self.app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
+        change(&mut layout);
+        if let Err(error) = self.app.set_lane_layout(layout).and_then(|()| self.app.save_session()) {
+            self.app.set_error(Some(error));
+        }
+    }
+
+    /// Deletes the lane with this scene source key, in one undo step (the − button, Delete lane…).
+    fn remove_lane(&mut self, key: &str) {
+        let found = self.app.document().and_then(|d| {
+            let lane = d.composer.hitsounds().lanes().iter().find(|l| dawsu_application::presentation::scene_lane_key(&l.identity) == key)?.identity.clone();
+            Some((d.path.clone(), lane, d.composer.history.version()))
+        });
+        let result = found.ok_or_else(|| "A chosen lane no longer exists. Pick the lanes again.".to_string()).and_then(|(map, lane, revision)| self.app.delete_lane(&map, &lane, revision));
+        if let Err(error) = result {
+            self.app.set_error(Some(error));
+        }
+    }
+
+    /// Runs a lane menu item on `self.lanes.rows[row]` (Tauri `runMenuEntry`'s lane and onLane rows).
+    fn lane_item(&mut self, item: lane_menu::Item, row: usize) {
+        use lane_menu::Item;
+        let (Some(lane), Some(map)) = (self.lanes.rows.get(row).cloned(), self.app.document().map(|d| d.path.clone())) else { return };
+        let target = lane_menu::Target { map: map.clone(), source_key: lane.source_key.clone() };
+        let result = match item {
+            Item::Rename => {
+                let alias = self.app.document().and_then(|d| d.lane_layout()).and_then(|l| l.lane_names.get(&lane.colour_key).cloned()).unwrap_or_default();
+                self.lane_menu.rename = Some((target, lane.colour_key.clone(), lane.default_name.clone(), alias));
+                Ok(())
+            }
+            Item::MoveUp | Item::MoveDown => {
+                let dir = if item == Item::MoveUp { -1 } else { 1 };
+                let adjacent = lane_menu::adjacent_for_move(&self.lanes, row, dir, self.inspector.drums).map(|a| self.lanes.rows[a].colour_key.clone());
+                if let (Some(adjacent), Some(scene)) = (adjacent, self.scene.as_ref()) {
+                    // Every shown lane in its saved order, not only the filtered rows (Tauri `savedLaneRows`).
+                    let base: Vec<usize> = if scene.lane_order.is_empty() { (0..scene.lanes.len()).collect() } else { scene.lane_order.clone() };
+                    let saved: Vec<String> = timeline::saved_order(scene, base).into_iter().filter_map(|r| scene.lanes.get(r).map(|l| l.colour_key.clone())).collect();
+                    let old = self.app.document().and_then(|d| d.lane_layout()).map(|l| l.lane_order.clone()).unwrap_or_default();
+                    if let Some(order) = lane_menu::move_order(&saved, &old, &lane.colour_key, &adjacent, dir) {
+                        self.edit_layout(|layout| layout.lane_order = order);
+                    }
+                }
+                Ok(())
+            }
+            Item::ReplaceSample => {
+                // `replace_lane_sample` works on the active lane.
+                self.app.set_active_lane(lane.scene_row);
+                let identity = self.app.document().and_then(|d| d.composer.lanes.get(lane.scene_row).cloned());
+                match (identity, rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()) {
+                    (Some(identity), Some(file)) => self.app.replace_lane_sample(&map, &identity, &file),
+                    _ => Ok(()),
+                }
+            }
+            Item::Colour => {
+                self.lane_menu.colour = Some((lane.colour_key.clone(), lane.name.clone()));
+                Ok(())
+            }
+            Item::AddLayer => {
+                if !self.app.is_busy() {
+                    self.app.set_active_lane(lane.scene_row);
+                    self.app.command("addNumberedLayer");
+                }
+                Ok(())
+            }
+            Item::Clone => self.app.clone_sample_variant(lane.scene_row).map(|_| ()),
+            Item::Alternate => self.app.alternate_variants(lane.scene_row, lane.scene_row + 1).map(|_| ()),
+            Item::AddLane => {
+                self.add_lane.open(&mut self.app);
+                Ok(())
+            }
+            Item::Delete => {
+                if lane.hit_count == 0 {
+                    self.remove_lane(&lane.source_key);
+                } else {
+                    self.lane_menu.delete = Some((target, lane.name.clone(), lane.hit_count));
+                }
+                Ok(())
+            }
+        };
+        if let Err(error) = result {
+            self.app.set_error(Some(error));
+        }
+    }
+}
+
 impl eframe::App for Native {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -349,6 +440,7 @@ impl eframe::App for Native {
             || self.revert.modal()
             || self.midi_import.is_open()
             || self.add_lane.open
+            || self.lane_menu.modal()
             || self.time_sig.open
             || self.edit_dialog.is_open()
             || self.sound_sets.modal()
@@ -406,6 +498,14 @@ impl eframe::App for Native {
             }
             keysound_keys(&ctx, &mut self.app, &mut self.roll);
         } else if keys_free {
+            // The Menu key or Shift+F10 opens the active lane's menu at its header (Tauri `openLaneMenu`).
+            if !over_graph && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Menu) || i.consume_key(egui::Modifiers::SHIFT, egui::Key::F10)) {
+                let active = self.app.active_lane();
+                let at = self.view.header_rects.iter().find(|(row, _)| self.lanes.rows.get(*row).is_some_and(|r| r.members.contains(&active)));
+                if let (Some(&(row, rect)), Some(map)) = (at, path.clone()) {
+                    self.lane_menu.open = Some((lane_menu::Target { map, source_key: self.lanes.rows[row].source_key.clone() }, rect.left_bottom()));
+                }
+            }
             // Tool keys: a tap picks the tool, a hold picks it until release (Tauri's quasimodes).
             let now = ctx.input(|i| i.time) * 1000.0;
             let tool_keys = quasimode::build_tool_key_map(&self.app.shortcuts());
@@ -626,14 +726,11 @@ impl eframe::App for Native {
                         self.view.ms_per_px = self.app.duration_ms().max(1000.0) / width;
                     }
                     Some(menus::Ask::Window("deleteActiveLane")) => {
+                        // As Tauri's `deleteActiveLane`: at once without hits, else after a question.
                         let active = self.app.active_lane();
-                        let found = self.app.document().and_then(|d| {
-                            let lane = d.composer.hitsounds().lanes().get(active)?.identity.clone();
-                            Some((d.path.clone(), lane, d.composer.history.version()))
-                        });
-                        let result = found.ok_or_else(|| "No active lane to delete.".to_string()).and_then(|(map, lane, revision)| self.app.delete_lane(&map, &lane, revision));
-                        if let Err(error) = result {
-                            self.app.set_error(Some(error));
+                        match self.lanes.rows.iter().position(|r| r.scene_row == active) {
+                            Some(row) => self.lane_item(lane_menu::Item::Delete, row),
+                            None => self.app.set_error(Some("No active lane to delete.".to_string())),
                         }
                     }
                     Some(menus::Ask::Window("openKeysoundProject")) => {
@@ -900,14 +997,12 @@ impl eframe::App for Native {
                         self.app.command("addNumberedLayer");
                     }
                 }
-                timeline::Action::RemoveLane(key) => {
-                    let found = self.app.document().and_then(|d| {
-                        let lane = d.composer.hitsounds().lanes().iter().find(|l| dawsu_application::presentation::scene_lane_key(&l.identity) == key)?.identity.clone();
-                        Some((d.path.clone(), lane, d.composer.history.version()))
-                    });
-                    let result = found.ok_or_else(|| "A chosen lane no longer exists. Pick the lanes again.".to_string()).and_then(|(map, lane, revision)| self.app.delete_lane(&map, &lane, revision));
-                    if let Err(error) = result {
-                        self.app.set_error(Some(error));
+                timeline::Action::RemoveLane(key) => self.remove_lane(&key),
+                timeline::Action::LaneMenu { row, at } => {
+                    if let (Some(lane), Some(map)) = (self.lanes.rows.get(row), path.clone())
+                        && !self.app.is_busy()
+                    {
+                        self.lane_menu.open = Some((lane_menu::Target { map, source_key: lane.source_key.clone() }, at));
                     }
                 }
                 timeline::Action::ToggleFolder(group) => {
@@ -1009,6 +1104,25 @@ impl eframe::App for Native {
         });
         }
 
+        let rules = lane_menu::Ctx {
+            busy: self.app.is_busy() || self.app.is_stroke_open(),
+            drum_view: self.inspector.drums,
+            selection: self.scene.as_ref().and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count),
+            lane_count: self.scene.as_ref().map_or(0, |s| s.lanes.len()),
+        };
+        if let Some((item, row)) = self.lane_menu.show(&ctx, &self.lanes, &rules, path.as_deref()) {
+            self.lane_item(item, row);
+        }
+        let (renamed, deleted) = self.lane_menu.dialogs(&ctx, &mut self.app);
+        if let Some((_, colour_key, name)) = renamed.filter(|(t, ..)| path.as_ref() == Some(&t.map)) {
+            self.edit_layout(|layout| match name {
+                Some(name) => _ = layout.lane_names.insert(colour_key, name),
+                None => _ = layout.lane_names.remove(&colour_key),
+            });
+        }
+        if let Some(target) = deleted.filter(|t| path.as_ref() == Some(&t.map)) {
+            self.remove_lane(&target.source_key);
+        }
         drums::windows(&ctx, &mut self.app, &mut self.drums, self.drum_view.as_ref(), self.scene.as_ref(), &mut self.drum_ui);
         export::window(&ctx, &mut self.app, &mut self.export);
         drum_detect::window(&ctx, &mut self.app, &mut self.drum_window);

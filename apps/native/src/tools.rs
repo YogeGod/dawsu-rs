@@ -234,6 +234,27 @@ Version:Hard
         assert_eq!(crate::timeline::lanes(&app).rows[0].volumes, [Some(100), Some(60), Some(20)]);
     }
 
+    /// Select + right-click on a hit erases it (Tauri; user decision 2026-12-01), as the native
+    /// timeline sends it: the press carries the right button, the release does not.
+    #[test]
+    fn select_right_click_on_a_hit_erases_it() {
+        let scratch = Scratch::new("native-select-right");
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        std::fs::write(&map, "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n").unwrap();
+        let mut app = Application::with_data_root(scratch.path("data"));
+        app.request_open(map);
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let row = crate::timeline::lanes(&app).rows[0].scene_row;
+        app.set_tool(ToolKind::Select);
+        let none = egui::Modifiers::NONE;
+        pointer(&mut app, PointerPhase::Down, 1000.0, row as i32, (0.0, 0.0), true, 1, none, (&[row], &[]), None);
+        pointer(&mut app, PointerPhase::Up, 1000.0, row as i32, (0.0, 0.0), false, 1, none, (&[row], &[]), None);
+        assert_eq!(hits_on(&app, row), [2000.0], "exact time");
+    }
+
     #[test]
     fn the_pills_are_every_tool_with_the_keymaps_keys() {
         let scratch = Scratch::new("native-pills");

@@ -248,7 +248,7 @@ impl Application {
             self.bump_view_revision();
         }
     }
-    pub(crate) fn is_stroke_open(&self) -> bool {
+    pub fn is_stroke_open(&self) -> bool {
         self.controller_stroke.is_some() || self.tools.is_stroke_open()
     }
     pub(crate) fn cancel_controller_stroke(&mut self) {

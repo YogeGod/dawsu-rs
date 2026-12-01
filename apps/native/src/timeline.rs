@@ -8,7 +8,7 @@ use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Shape, Stroke};
 
 /// What part of the song the timeline shows: its left edge and its zoom, and whether a press that
 /// started on the lanes is still held (its moves and release go to the editor's tools).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct View {
     pub start_ms: f64,
     pub ms_per_px: f64,
@@ -34,11 +34,13 @@ pub struct View {
     pub show_waveform: bool,
     /// View › Sound-first (and the Song row's Music button): hides missing-object warnings.
     pub sound_first: bool,
+    /// Last frame's lane header rects (index into `Lanes::rows`), for the Menu key's lane menu.
+    pub header_rects: Vec<(usize, Rect)>,
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, card: Default::default(), show_waveform: true, sound_first: false }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new() }
     }
 }
 
@@ -84,6 +86,12 @@ pub struct Row {
     /// + adds a numbered layer; − removes the lane (`None`: no − at all, as for a drum row).
     pub can_add_layer: bool,
     pub remove: Option<bool>,
+    /// The lane's sample can be replaced (and cloned); false for slider lanes (`SceneLane::can_replace`).
+    pub can_replace: bool,
+    /// The lane's own name before any rename (`SceneLane::name`), which a rename back to it clears.
+    pub default_name: String,
+    /// The lane's hits in the map (`SceneLane::hit_count`), not counting folded layers.
+    pub hit_count: usize,
     /// The scene's key for the lane's sample, which removing it names.
     pub source_key: String,
     /// The drum VST3 tag: `Some(true)` when the lane plays through the instrument, `Some(false)`
@@ -259,6 +267,7 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
             layer: false,
             can_add_layer: false,
             remove: None,
+            can_replace: false,
             gains: hits.iter().map(|h| h.3).collect(),
             on_object: hits.iter().map(|h| h.4).collect(),
             members,
@@ -336,6 +345,44 @@ pub fn vst_tag(routed: Option<bool>, bypassed: Option<bool>) -> Option<bool> {
     }
 }
 
+/// Tauri `savedLaneRows`: `rows` stably sorted by each lane's place in the saved lane order (by
+/// colour key); lanes the order does not name go after the named ones, in their scene order.
+pub fn saved_order(scene: &SceneSnapshot, mut rows: Vec<usize>) -> Vec<usize> {
+    let saved = scene.lane_layout.as_ref().map_or(&[][..], |l| l.lane_order());
+    if saved.is_empty() {
+        return rows;
+    }
+    let rank = |row: &usize| scene.lanes.get(*row).and_then(|l| saved.iter().position(|k| *k == l.colour_key)).unwrap_or(saved.len());
+    rows.sort_by_key(rank);
+    rows
+}
+
+/// Tauri `familyOrder`: numbered layers sit directly under their family's main lane (lane 1, else
+/// its first lane 0), by number; a layer without a shown main lane stays where it is.
+pub fn family_order(scene: &SceneSnapshot, rows: Vec<usize>) -> Vec<usize> {
+    let lane = |row: usize| scene.lanes.get(row);
+    let mut mains: Vec<(&str, usize)> = Vec::new();
+    for &row in &rows {
+        let Some(l) = lane(row) else { continue };
+        let Some(family) = l.family.as_deref() else { continue };
+        let known = mains.iter().position(|m| m.0 == family);
+        match (l.index, known) {
+            (Some(1), Some(at)) => mains[at].1 = row,
+            (Some(1), None) | (Some(0), None) => mains.push((family, row)),
+            _ => {}
+        }
+    }
+    let main_of = |row: usize| lane(row).and_then(|l| l.family.as_deref()).and_then(|f| mains.iter().find(|m| m.0 == f)).map(|m| m.1).filter(|&m| m != row);
+    let mut ordered = Vec::with_capacity(rows.len());
+    for &row in rows.iter().filter(|&&r| main_of(r).is_none()) {
+        ordered.push(row);
+        let mut layers: Vec<usize> = rows.iter().copied().filter(|&r| main_of(r) == Some(row)).collect();
+        layers.sort_by_key(|&r| (lane(r).and_then(|l| l.index).unwrap_or(0), r));
+        ordered.extend(layers);
+    }
+    ordered
+}
+
 /// One row per scene lane, in scene order, with its hits.
 /// The lanes' rows with their hits: those that show (`visible`, Tauri `laneOrder`) or every lane in
 /// scene order (the Drums view looks lanes up by scene row).
@@ -343,6 +390,9 @@ fn lane_rows(scene: &SceneSnapshot, visible: bool) -> Vec<Row> {
     let layout = scene.lane_layout.as_ref();
     // The lanes that show, in the scene's order (Tauri `laneOrder`); all of them without one.
     let order: Vec<usize> = if !visible || scene.lane_order.is_empty() { (0..scene.lanes.len()).collect() } else { scene.lane_order.clone() };
+    // Shown lanes follow the mapper's moves, layers under their main lane (Tauri `orderedLaneRows`);
+    // the Drums view (`!visible`) indexes rows by scene row, so it keeps scene order.
+    let order = if visible { family_order(scene, saved_order(scene, order)) } else { order };
     let mut rows: Vec<Row> = order
         .into_iter()
         .filter_map(|scene_row| scene.lanes.get(scene_row).map(|lane| (scene_row, lane)))
@@ -350,7 +400,7 @@ fn lane_rows(scene: &SceneSnapshot, visible: bool) -> Vec<Row> {
             let sound = lane_sound(&lane.name, lane.group, lane.index, lane.family.as_deref());
             let name = layout.and_then(|l| l.lane_name(&lane.colour_key)).map_or(sound.name, str::to_string);
             let colour = layout.and_then(|l| l.lane_colour(&lane.colour_key)).map(str::to_string);
-            Row { scene_row, key: lane.key.clone(), members: vec![scene_row], keys: vec![lane.key.clone()], colour_key: lane.colour_key.clone(), colour, name, set: sound.set, group: lane.group, muted: lane.muted, solo: lane.solo, family: lane.family.clone(), family_head: false, layer: false, can_add_layer: lane.can_add_layer, remove: Some(lane.can_delete), source_key: lane.source_key.clone(), vst: vst_tag(lane.vst_routed, lane.vst_bypassed), hits_ms: Vec::new(), volumes: Vec::new(), gains: Vec::new(), on_object: Vec::new(), selected: Vec::new() }
+            Row { scene_row, key: lane.key.clone(), members: vec![scene_row], keys: vec![lane.key.clone()], colour_key: lane.colour_key.clone(), colour, name, set: sound.set, group: lane.group, muted: lane.muted, solo: lane.solo, family: lane.family.clone(), family_head: false, layer: false, can_add_layer: lane.can_add_layer, remove: Some(lane.can_delete), can_replace: lane.can_replace, default_name: lane.name.clone(), hit_count: lane.hit_count, source_key: lane.source_key.clone(), vst: vst_tag(lane.vst_routed, lane.vst_bypassed), hits_ms: Vec::new(), volumes: Vec::new(), gains: Vec::new(), on_object: Vec::new(), selected: Vec::new() }
         })
         .collect();
     for ((time, volume, hits), (_, on_object)) in scene.moments.hits_by_time().zip(scene.moments.times()) {
@@ -511,6 +561,8 @@ pub enum Action {
     ToggleFamily(String),
     /// Ctrl+wheel on a lane's header: the lane (by its layout key) takes this colour, or none.
     Colour { colour_key: String, colour: Option<String> },
+    /// Right-click on a lane's header (index into `Lanes::rows`): its menu opens at `at`.
+    LaneMenu { row: usize, at: Pos2 },
 }
 
 /// The volume (5 to 100) at `y` in a volume lane from `top` to `top + height`: 100 at the top.
@@ -1233,6 +1285,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
     }
     object_lines(lanes.top(), lanes.bottom());
+    view.header_rects.clear();
     for (i, header_row) in lanes_data.header.iter().enumerate().filter(|_| keys.is_none()) {
         let top = rows_top + i as f32 * ROW_H;
         // Only whole rows show: one partly scrolled off is not drawn over the song row or the volume lane.
@@ -1244,6 +1297,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
         let mid = top + ROW_H / 2.0;
         painter.line_segment([Pos2::new(rect.left(), top + ROW_H), Pos2::new(main.right(), top + ROW_H)], Stroke::new(1.0, p.grid));
+        let lane_index;
         let row = match header_row {
             HeaderRow::Folder { group, count } => {
                 // A sample-set folder as Tauri's: the grey fold button with the folder icon, M and S for
@@ -1284,7 +1338,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 }
                 continue;
             }
-            HeaderRow::Lane(index) => &lanes_data.rows[*index],
+            HeaderRow::Lane(index) => {
+                lane_index = *index;
+                &lanes_data.rows[*index]
+            }
         };
         // The header in the lane's shades (grey until the mapper picks a colour, ADR 0068), lit when
         // active or holding selected hits, with its colour strip; drawn first, so buttons stay on top.
@@ -1292,6 +1349,15 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let active = row.members.contains(&app.active_lane()) || row.selected.iter().any(|&s| s);
         let header_rect = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H - 1.0));
         let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|h| header_rect.contains(h));
+        view.header_rects.push((lane_index, header_rect));
+        // Right-click anywhere on the header, its buttons and name included, opens the lane menu
+        // (Tauri `openLaneMenu`); not under a popup or window drawn over it.
+        if let Some(at) = ui.input(|i| i.pointer.secondary_clicked().then(|| i.pointer.interact_pos()).flatten())
+            && header_rect.contains(at)
+            && ui.ctx().layer_id_at(at).is_none_or(|layer| layer == ui.layer_id())
+        {
+            actions.push(Action::LaneMenu { row: lane_index, at });
+        }
         painter.rect_filled(header_rect, 0.0, crate::colour::colour32(if active { &shades.selected } else if hovered { &shades.hover } else { &shades.header }, 255));
         // Tauri's row start: the folder's grey spine, the lane number on the lane's strip colour, then
         // (a numbered layer aside) the tile with the lane's kind: a target for a skin sound, a file.
@@ -1675,6 +1741,41 @@ const MARQUEE: egui::Color32 = egui::Color32::from_rgb(0x77, 0xbd, 0xfa);
 mod tests {
     use super::*;
 
+    fn opened(name: &str, objects: &str) -> (dawsu_test_support::Scratch, Application) {
+        let scratch = dawsu_test_support::Scratch::new(name);
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        std::fs::write(&map, format!("osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n{objects}")).unwrap();
+        let mut app = Application::with_data_root(scratch.path("data"));
+        app.request_open(map);
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        (scratch, app)
+    }
+
+    fn shown(app: &Application) -> Vec<String> {
+        let scene = dawsu_application::view::snapshot_view(app, true).scene.unwrap();
+        lanes_with(&scene, &crate::popovers::LaneOptions::default()).rows.iter().map(|r| r.colour_key.clone()).collect()
+    }
+
+    /// Tauri `savedLaneRows`: a saved lane order (lane moves) orders the shown rows; without one
+    /// the rows keep the scene's order.
+    #[test]
+    fn a_saved_lane_order_orders_the_shown_lanes() {
+        // Hitnormal and whistle at 1000 ms, a clap at 2000 ms.
+        let (_scratch, mut app) = opened("native-lane-order", "256,192,1000,1,2,0:0:0:0:\n256,192,2000,1,8,0:0:0:0:\n");
+        let before = shown(&app);
+        assert!(before.len() >= 3, "{before:?}");
+        let mut layout = app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
+        layout.lane_order = vec![before[2].clone(), before[0].clone()];
+        app.set_lane_layout(layout).unwrap();
+        let after = shown(&app);
+        let mut want = vec![before[2].clone(), before[0].clone()];
+        want.extend(before.iter().filter(|k| **k != before[0] && **k != before[2]).cloned());
+        assert_eq!(after, want);
+    }
+
     /// `familyMains`: lane 1 is the main lane, else the first lane 0; no family, no main.
     #[test]
     fn a_family_s_main_lane_is_its_lane_1_else_its_first_lane_0() {
@@ -1856,6 +1957,9 @@ Version:Hard
             layer: false,
             can_add_layer: false,
             remove: None,
+            can_replace: false,
+            default_name: String::new(),
+            hit_count: 0,
             source_key: String::new(),
             vst: None,
             gains: hits.iter().map(|h| h.1).collect(),

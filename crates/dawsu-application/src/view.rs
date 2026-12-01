@@ -232,6 +232,10 @@ impl SceneLaneLayout {
     pub fn lane_colour(&self, colour_key: &str) -> Option<&str> {
         self.lane_colours.get(colour_key).map(String::as_str)
     }
+    /// The mapper's lane order (lane moves), by `SceneLane::colour_key`; empty when never moved.
+    pub fn lane_order(&self) -> &[String] {
+        &self.lane_order
+    }
     /// Whether the lanes show as one list, without the sample-set folders.
     pub fn plain_list(&self) -> bool {
         self.plain_list
