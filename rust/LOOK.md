@@ -87,8 +87,6 @@ Each region is checked with a crop like the ones below.
   - Ribbon: the mode well with icons and the instrument chip; Select, Draw and Erase with ▾ for the other tools; Audition and Object lines; the Playhead well with icon toggles; Snap with the Objects pill, the 1/4 chip and ▾ for the grid options.
   - Left:
     - Semibold text: egui draws the variable Inter at one weight. A static Inter SemiBold file would fix the dawsu! mark, Export… and the chips, but cutting one needs fontTools, which is not installed; installing it is a download.
-    - Small differences: Tauri's ◂ tab before the transport is missing.
-    - Small differences: Lanes ▾ is still in the ribbon; in Tauri it is in the lane column's toolbar.
 - **Look 2, lane column:** done. [screens/look-2-lane-column.png](screens/look-2-lane-column.png) has Tauri on the left and native on the right; the rows line up to the pixel.
   - The lanes that show are now the scene's `lane_order`, as Tauri's are: 8 lanes on [Dignity], not 18. This is a behaviour fix: native showed the unused default skin lanes the map hides.
   - New rows: 'Show 12 default lanes' when some are hidden (`show_default_skin_lanes`), then Add lane.
@@ -120,3 +118,9 @@ Each region is checked with a crop like the ones below.
 - **Look 6, overview markers:** done. [screens/look-6-overview.png](screens/look-6-overview.png) has Tauri on top and native below.
   - Objects as grey diamonds binned into 300 columns (Tauri `overviewBins`), and under them one dot per lane row and column in its moment's volume band (`overviewLaneDots`). The dots come from the scene, so they follow edits; before, the overview kept the moments the map opened with.
   - The zoom slider is filled with the accent up to its knob.
+- **Look 7, top rows and strip:** done. [screens/look-7-top.png](screens/look-7-top.png) has Tauri on top and native below.
+  - Transport: the 18 px ◂ tab that folds the go-to-start and go-to-end buttons away (Tauri's `collapsed`).
+  - Playhead well: Tauri's glyph, a 1 px line under a small accent triangle, before 'Playhead'.
+  - Lanes ▾ is gone from the ribbon. Tauri has no button for its Lanes popover: Filter lanes… (Ctrl+F) opens it with the filter focused, and native now does the same. Before, native's Filter lanes… did nothing (the edit dialog dropped the request).
+  - Strip: Capture, and Apply and Apply all while the Shared Base is on. Capture and Apply run at once with Tauri's toasts; a Capture over an existing Base and Apply all ask first in the Base Studio window.
+  - Left: the tabs' matched counts; about 16 px more space after the instrument chip than in Tauri; semibold text (above).

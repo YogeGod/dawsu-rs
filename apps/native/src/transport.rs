@@ -17,6 +17,10 @@ pub fn playhead_group(ui: &mut egui::Ui, app: &mut Application, centre: &mut boo
     // the accent with black ink when on.
     crate::chrome::well(ui, 32.0, |ui| {
         ui.add_space(7.0);
+        // Tauri's glyph: a 1 px focus-coloured line under a 9 × 5 accent triangle.
+        let (glyph, _) = ui.allocate_exact_size(egui::vec2(9.0, 16.0), egui::Sense::hover());
+        ui.painter().vline(glyph.left() + 4.5, glyph.y_range(), egui::Stroke::new(1.0, p.focus));
+        ui.painter().add(egui::Shape::convex_polygon(vec![glyph.left_top(), glyph.right_top(), egui::pos2(glyph.left() + 4.5, glyph.top() + 5.0)], p.accent, egui::Stroke::NONE));
         ui.label(RichText::new("Playhead").color(p.secondary));
         ui.add_space(4.0);
         let toggle = |ui: &mut egui::Ui, enabled: bool, name: &str, on: bool, tip: &str| {
@@ -75,6 +79,8 @@ pub fn parse_time(text: &str) -> Option<f64> {
 #[derive(Default)]
 pub struct Transport {
     typing: Option<String>,
+    /// The ◂ tab folded the go-to-start and go-to-end buttons away (Tauri's `collapsed`).
+    collapsed: bool,
 }
 
 /// The transport as Tauri draws it (`TransportBar.svelte`): on a panel-coloured 40 px plate, a black
@@ -97,11 +103,18 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Transport, sel
                         let cycle = app.cycle_enabled();
                         let armed = app.tap_recording_armed();
                         let seg = |ui: &mut egui::Ui, name: &str, on: bool, ink: egui::Color32| chrome::icon_button(ui, name, egui::vec2(34.0, 30.0), 15.0, p.chrome, p.selected, on, ink);
-                        if seg(ui, "SkipBack", false, p.text).on_hover_text("Go to start (Z; twice: the song's start)").clicked() {
-                            app.command("first");
+                        // Tauri's tab: 18 px on #1e1e1e, a 12 px chevron in #98989f.
+                        let tab = chrome::icon_button(ui, if state.collapsed { "ChevronRight" } else { "ChevronLeft" }, egui::vec2(18.0, 30.0), 12.0, egui::Color32::from_rgb(30, 30, 30), p.selected, false, egui::Color32::from_rgb(152, 152, 159));
+                        if tab.on_hover_text("Go to start and Go to end").clicked() {
+                            state.collapsed = !state.collapsed;
                         }
-                        if seg(ui, "SkipForward", false, p.text).on_hover_text("Go to end (V; twice: the song's end)").clicked() {
-                            app.command("last");
+                        if !state.collapsed {
+                            if seg(ui, "SkipBack", false, p.text).on_hover_text("Go to start (Z; twice: the song's start)").clicked() {
+                                app.command("first");
+                            }
+                            if seg(ui, "SkipForward", false, p.text).on_hover_text("Go to end (V; twice: the song's end)").clicked() {
+                                app.command("last");
+                            }
                         }
                         if seg(ui, "Repeat2", cycle, if cycle { p.accent } else { p.text }).on_hover_text("Cycle between L and R").clicked() {
                             app.set_cycle(!cycle);

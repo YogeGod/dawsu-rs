@@ -1,9 +1,9 @@
 //! The Base and difficulty strip above the timeline (Tauri `BaseDiffStrip.svelte`): Base, then a
 //! tab per difficulty of the mapset (the open one outlined in the accent; a click opens another),
-//! and Base Studio… at the right end. 33 px on the panel colour.
+//! and Capture, Apply and Apply all (while the Shared Base is on) and Base Studio… at the right
+//! end. 33 px on the panel colour.
 //!
-//! Not here yet: Capture, Apply and Apply all, and the per-difficulty matched counts, which need
-//! the Shared Base status the native Shared Base window reads for itself.
+//! Not here yet: the per-difficulty matched counts on the tabs, which read the Base file.
 
 use dawsu_application::view::SceneSnapshot;
 use eframe::egui::{self, Color32, CornerRadius, FontId, Sense, Stroke, vec2};
@@ -12,6 +12,9 @@ use std::path::PathBuf;
 pub enum Ask {
     Open(PathBuf),
     Studio,
+    Capture,
+    Apply,
+    ApplyAll,
 }
 
 /// A difficulty's tab label: the version in the file name's brackets (Tauri `diffLabel`).
@@ -38,7 +41,7 @@ fn tab(ui: &mut egui::Ui, text: &str, active: bool, dot: bool, tip: &str) -> boo
     response.on_hover_text(tip).clicked()
 }
 
-pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool) -> Option<Ask> {
+pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool) -> Option<Ask> {
     let p = crate::theme::palette();
     let mut ask = None;
     egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 10, right: 10, top: 2, bottom: 3 }).show(ui, |ui| {
@@ -61,10 +64,20 @@ pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool) -> Option<Ask>
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let text = egui::RichText::new("Base Studio…").size(11.0).color(p.text);
-                    let button = egui::Button::new(text).fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(4).min_size(vec2(0.0, 28.0));
-                    if ui.add(button).on_hover_text("Open Shared Base rules, overrides & volume curve").clicked() {
+                    let button = |text: &str| egui::Button::new(egui::RichText::new(text).size(11.0).color(p.text)).fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(4).min_size(vec2(0.0, 28.0));
+                    if ui.add(button("Base Studio…")).on_hover_text("Open Shared Base rules, overrides & volume curve").clicked() {
                         ask = Some(Ask::Studio);
+                    }
+                    if base_on {
+                        if ui.add(button("Apply all")).on_hover_text("Apply Shared Base to every difficulty in the mapset").clicked() {
+                            ask = Some(Ask::ApplyAll);
+                        }
+                        if ui.add(button("Apply")).on_hover_text("Apply Shared Base to the open difficulty").clicked() {
+                            ask = Some(Ask::Apply);
+                        }
+                    }
+                    if ui.add(button("Capture")).on_hover_text("Capture this difficulty's hitsounds into the Shared Base").clicked() {
+                        ask = Some(Ask::Capture);
                     }
                 });
             });

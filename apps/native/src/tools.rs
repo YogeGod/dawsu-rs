@@ -130,9 +130,23 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         // Grid options and Lane options (Tauri's popovers beside the snap).
         // They stay open while their controls are used, as Tauri's popovers do; a click outside closes them.
         let stay = || egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        egui::containers::menu::MenuButton::new("▾").config(stay()).ui(ui, |ui| crate::popovers::grid_options(ui, app, scene, group));
-        if !keys {
-            egui::containers::menu::MenuButton::new("Lanes ▾").config(stay()).ui(ui, |ui| lanes_changed = crate::popovers::lane_options(ui, app, scene, lanes, lane_options));
+        let (grid, _) = egui::containers::menu::MenuButton::new("▾").config(stay()).ui(ui, |ui| crate::popovers::grid_options(ui, app, scene, group));
+        // Tauri's Lanes popover has no button: Filter lanes… (Ctrl+F) opens it with the filter
+        // focused (ipc.js `shortcutAction` "filter"); a click outside closes it.
+        let open_id = ui.scope_id().with("lane-options-open");
+        if !keys && app.requested_edit() == Some("filter") {
+            app.cancel_timeline_edit();
+            ui.data_mut(|d| d.insert_temp(open_id, true));
+            crate::popovers::FOCUS_FILTER.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        if !keys && ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
+            let area = egui::Area::new(open_id.with("area")).order(egui::Order::Foreground).fixed_pos(grid.rect.left_bottom() + egui::vec2(0.0, 4.0)).show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| lanes_changed = crate::popovers::lane_options(ui, app, scene, lanes, lane_options));
+            });
+            let outside = ui.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer();
+            if outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                ui.data_mut(|d| d.remove::<bool>(open_id));
+            }
         }
     });
     lanes_changed

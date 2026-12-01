@@ -590,9 +590,21 @@ impl eframe::App for Native {
             if !self.keys_mode
                 && let Some(scene) = self.scene.as_ref()
             {
-                match strip::show(ui, scene, self.app.is_busy()) {
+                match strip::show(ui, scene, self.app.is_busy(), self.app.shared_base_enabled()) {
                     Some(strip::Ask::Open(path)) => self.app.request_open(path),
                     Some(strip::Ask::Studio) => self.shared_base.show_window(),
+                    // Tauri `captureBase`: ask first when a Base is already there, else capture and say how many moments.
+                    Some(strip::Ask::Capture) if self.app.shared_base_status().has_base => self.shared_base.confirm(shared_base::Ask::Capture),
+                    Some(strip::Ask::Capture) => toasts::show(match self.app.shared_base_capture_current() {
+                        Ok(status) => toasts::Input { tone: "success", title: "Shared Base captured".into(), body: format!("{} moments saved to Base.", status.base_moment_count), ..Default::default() },
+                        Err(error) => toasts::Input { tone: "error", title: "Shared Base".into(), body: error, ..Default::default() },
+                    }),
+                    // Tauri `applyBase(false)`: 5 ms leniency, the difficulty's overrides kept.
+                    Some(strip::Ask::Apply) => toasts::show(match self.app.shared_base_apply_to_current(5.0, false) {
+                        Ok(r) => toasts::Input { tone: "success", title: "Applied Base to this difficulty".into(), body: shared_base::apply_summary(r.applied_moments, r.skipped_overrides, r.unmatched_base_moments), ..Default::default() },
+                        Err(error) => toasts::Input { tone: "error", title: "Apply Base".into(), body: error, ..Default::default() },
+                    }),
+                    Some(strip::Ask::ApplyAll) => self.shared_base.confirm(shared_base::Ask::ApplyAll),
                     None => {}
                 }
             }

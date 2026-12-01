@@ -115,6 +115,9 @@ pub fn grid_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
     }
 }
 
+/// Set when Filter lanes… (Ctrl+F) opens the popover: its filter field takes the keyboard.
+pub static FOCUS_FILTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Lane options: lane height, Collapse sample layers, Used only, Group by sample set and the filter.
 /// Returns whether which lanes show changed, so the rows are built again.
 pub fn lane_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lanes: &crate::timeline::Lanes, options: &mut LaneOptions) -> bool {
@@ -150,7 +153,11 @@ pub fn lane_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
                 app.set_error(Some(error));
             }
         }
-        if ui.add(egui::TextEdit::singleline(&mut options.filter).hint_text("Filter lanes").desired_width(150.0)).changed() {
+        let filter = ui.add(egui::TextEdit::singleline(&mut options.filter).hint_text("Filter lanes").desired_width(150.0));
+        if FOCUS_FILTER.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            filter.request_focus();
+        }
+        if filter.changed() {
             changed = true;
         }
     });

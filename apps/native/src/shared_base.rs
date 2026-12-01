@@ -55,7 +55,7 @@ pub fn apply_all_summary(updated: usize, moments: usize, skipped: usize, failed:
 
 /// A question asked before a step that writes or forgets something (Tauri's confirms).
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Ask {
+pub enum Ask {
     Capture,
     ApplyAll,
     ResetOverrides,
@@ -107,6 +107,12 @@ pub struct SharedBase {
 impl SharedBase {
     pub fn show_window(&mut self) {
         *self = SharedBase { open: true, leniency: "5".into(), rule_volume: "80".into(), point_volume: "100".into(), ..SharedBase::default() };
+    }
+
+    /// Opens the window on a question the strip's Capture or Apply all asks first.
+    pub fn confirm(&mut self, ask: Ask) {
+        self.show_window();
+        self.asking = Some(ask);
     }
 
     fn result<T>(&mut self, result: Result<T, String>, notice: impl FnOnce(&T) -> String) {
