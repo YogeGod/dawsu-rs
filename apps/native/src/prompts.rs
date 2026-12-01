@@ -1,29 +1,128 @@
 //! The editor's own questions as dialogs (MAP.md W4-1, Tauri `modal.js`'s state dialogs): an error,
 //! the save problems, Review Save, unsaved changes before opening another map, Revert, the files an
-//! action will write, and the first launch's keyboard preset. One shows at a time, in the Tauri
-//! order; each answer is the call the Tauri `act` action makes.
+//! action will write, Generate hitsound difficulty options, and the first launch's keyboard preset.
+//! One shows at a time, in the Tauri order; each answer is the call the Tauri `act` action makes.
 
 use dawsu_application::Application;
 use eframe::egui::{self, RichText};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn name_of(path: &Path) -> String {
-    path.file_name().map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned())
+    path.file_name().map_or_else(|| display_path(&path.to_string_lossy()), |n| n.to_string_lossy().into_owned())
 }
 
-/// A modal window with `title`, its body and its buttons (the last one is the default).
-fn modal(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut egui::Ui), buttons: &[&str]) -> Option<usize> {
+/// Strips Windows extended-length path prefixes (`\\?\` and `\\?\UNC\`) for UI display.
+pub fn display_path(raw: &str) -> String {
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        if rest.as_bytes().get(..4).is_some_and(|b| b.eq_ignore_ascii_case(br"UNC\")) {
+            return format!(r"\\{}", &rest[4..]);
+        }
+        return rest.to_string();
+    }
+    raw.to_string()
+}
+
+/// Map › Generate hitsound difficulty… options modal (Tauri `openGenerate` in `editor/dialogs-copy.js`):
+/// asks whether to include slider slide/whistle/tick audio before flowing into the Output review modal.
+#[derive(Default)]
+pub struct GenerateDialog {
+    pub open: bool,
+    source: PathBuf,
+    slider_audio: bool,
+}
+
+impl GenerateDialog {
+    pub fn open(&mut self, app: &Application) {
+        if app.is_busy() {
+            return;
+        }
+        if let Some(doc) = app.document() {
+            self.open = true;
+            self.source = doc.path.clone();
+            self.slider_audio = false;
+        }
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, app: &mut Application) {
+        if !self.open {
+            return;
+        }
+        if app.document().map(|d| d.path.as_path()) != Some(self.source.as_path()) {
+            self.open = false;
+            return;
+        }
+        let busy = app.is_busy();
+        let mut open = self.open;
+        let mut submit = false;
+        let mut spec = crate::chrome::ModalSpec::new("generate-options", "Generate hitsound difficulty", 460.0);
+        spec.max_height = 280.0;
+        let source_name = name_of(&self.source);
+        crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+            m.body(|ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                ui.label(format!("Generate from {source_name}"));
+                ui.add_space(4.0);
+                ui.checkbox(&mut self.slider_audio, "Include slider slide, whistle and tick audio");
+            });
+            let mut cancel = false;
+            m.footer(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if crate::chrome::primary_button(ui, "Review output", !busy).clicked() {
+                        submit = true;
+                    }
+                    if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+            if cancel {
+                m.close();
+            }
+        });
+        if !submit && open && !busy && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+            submit = true;
+        }
+        if submit {
+            self.open = false;
+            app.generate_with_slider_audio(self.slider_audio);
+        } else {
+            self.open = open;
+        }
+    }
+}
+
+/// A modal window with `title`, explicit width/max_height, its body and its buttons (the last one is the default).
+fn modal_sized(
+    ctx: &egui::Context,
+    title: &str,
+    width: f32,
+    max_height: f32,
+    body: impl FnOnce(&mut egui::Ui),
+    buttons: &[&str],
+) -> (Option<usize>, egui::Rect) {
     let mut picked = None;
     let mut open = true;
     let modal_id = format!("prompt:{title}");
-    let mut spec = crate::chrome::ModalSpec::new(&modal_id, title, 520.0);
-    spec.max_height = 420.0;
+    let mut spec = crate::chrome::ModalSpec::new(&modal_id, title, width);
+    spec.max_height = max_height;
     spec.close_on_backdrop = false;
     spec.close_on_escape = buttons.len() == 1 || buttons.contains(&"Cancel");
     spec.show_close = spec.close_on_escape;
-    crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+    let scroll_h = (max_height - 28.0).max(160.0);
+    let rect = crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
-            egui::ScrollArea::vertical().max_height(360.0).show(ui, body);
+            let inner_w = ui.available_width();
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            egui::ScrollArea::vertical()
+                .id_salt((&modal_id, "scroll"))
+                .max_height(scroll_h)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.set_width(inner_w);
+                    ui.set_max_width(inner_w);
+                    body(ui);
+                });
         });
         m.footer(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -53,7 +152,77 @@ fn modal(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut egui::Ui), but
     if picked.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
         picked = Some(buttons.len() - 1);
     }
-    picked
+    (picked, rect)
+}
+
+/// A modal window with `title`, its body and its buttons (the last one is the default).
+fn modal(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut egui::Ui), buttons: &[&str]) -> Option<usize> {
+    modal_sized(ctx, title, 520.0, 420.0, body, buttons).0
+}
+
+fn draw_output_review(
+    ctx: &egui::Context,
+    review: &serde_json::Value,
+    map: Option<&str>,
+) -> (Option<usize>, Option<usize>, egui::Rect) {
+    let p = &crate::theme::palette();
+    let mut audition = None;
+    let label = review["label"].as_str().unwrap_or("Files this action will write").to_string();
+    let (picked, rect) = modal_sized(ctx, &label, 680.0, 520.0, |ui| {
+        if let Some(map) = map {
+            ui.label(format!("Editing {map}"));
+        }
+        ui.label(RichText::new("Files this action will write").strong());
+        for file in review["files"].as_array().into_iter().flatten() {
+            let verb = if file["replace"].as_bool().unwrap_or(false) { "Replace" } else { "Create" };
+            let shown = display_path(file["path"].as_str().unwrap_or(""));
+            ui.add(egui::Label::new(RichText::new(format!("{verb}: {shown}")).monospace().small()).wrap_mode(egui::TextWrapMode::Wrap));
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!(
+                        "{} objects changed · {} added · {} removed · {} timing lines affected",
+                        file["changed"], file["added"], file["removed"], file["timing"]
+                    ))
+                    .small()
+                    .color(p.secondary),
+                )
+                .wrap_mode(egui::TextWrapMode::Wrap),
+            );
+        }
+        // New and reused .wav files apart, each mix keeping its audition index (`reviewMixSections`).
+        let (sections, volumes, details) = review_mix_sections(review);
+        for (title, rows) in sections {
+            ui.add_space(4.0);
+            ui.label(RichText::new(title).strong());
+            for (path, index) in rows {
+                let shown = display_path(&path);
+                ui.horizontal(|ui| {
+                    ui.set_max_width(ui.available_width());
+                    if let Some(index) = index
+                        && ui.small_button("Audition mix").clicked()
+                    {
+                        audition = Some(index);
+                    }
+                    ui.add(egui::Label::new(RichText::new(&shown).small()).wrap_mode(egui::TextWrapMode::Wrap));
+                });
+            }
+        }
+        if !volumes.is_empty() {
+            ui.add_space(4.0);
+            ui.label(RichText::new("Volumes").strong());
+            for line in &volumes {
+                ui.add(egui::Label::new(RichText::new(line).small()).wrap_mode(egui::TextWrapMode::Wrap));
+            }
+        }
+        // True-peak and other sample warnings (`reviewSampleWarnings`).
+        for warning in review_sample_warnings(review) {
+            ui.add(egui::Label::new(RichText::new(format!("⚠ {warning}")).small().color(p.warning)).wrap_mode(egui::TextWrapMode::Wrap));
+        }
+        for line in details {
+            ui.add(egui::Label::new(RichText::new(line).small().color(p.secondary)).wrap_mode(egui::TextWrapMode::Wrap));
+        }
+    }, &["Cancel", "Write files"]);
+    (picked, audition, rect)
 }
 
 /// Shows the question the editor is waiting on, if any. True while one is open (the timeline's
@@ -78,11 +247,11 @@ pub fn show(ctx: &egui::Context, app: &mut Application) -> bool {
         };
         let title = format!("Save hitsounds · {} {}", problems.len(), if problems.len() == 1 { "problem" } else { "problems" });
         let buttons: &[&str] = if reviewed { &["Show first problem", "Cancel", "Save"] } else { &["Cancel", "Show first problem", "Continue to Save"] };
-        let picked = modal(ctx, &title, |ui| {
+        let (picked, _) = modal_sized(ctx, &title, 640.0, 480.0, |ui| {
             ui.label(RichText::new(format!("Difficulty  {}", name_of(&map))).strong());
             ui.label(RichText::new(note).small().color(p.secondary));
             for (index, problem) in problems.iter().enumerate() {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(&problem.message);
                     if problem.target != map {
                         ui.label(RichText::new(name_of(&problem.target)).small().color(p.muted));
@@ -113,18 +282,18 @@ pub fn show(ctx: &egui::Context, app: &mut Application) -> bool {
         }
         return true;
     }
-    if let Some(files) = app.save_review_files().map(|f| f.into_iter().map(|(op, path)| format!("{op} · {}", path.display())).collect::<Vec<_>>()) {
+    if let Some(files) = app.save_review_files().map(|f| f.into_iter().map(|(op, path)| format!("{op} · {}", display_path(&path.to_string_lossy()))).collect::<Vec<_>>()) {
         let map = app.document().map(|d| name_of(&d.path)).unwrap_or_default();
         let last = if files.is_empty() { "Done" } else { "Save" };
-        match modal(ctx, "Review Save", |ui| {
+        match modal_sized(ctx, "Review Save", 680.0, 520.0, |ui| {
             ui.label(format!("Editing {map}"));
             if files.is_empty() {
                 ui.label("No files need to change.");
             }
             for file in &files {
-                ui.label(RichText::new(file).monospace().small());
+                ui.add(egui::Label::new(RichText::new(file).monospace().small()).wrap_mode(egui::TextWrapMode::Wrap));
             }
-        }, &["Cancel", last]) {
+        }, &["Cancel", last]).0 {
             Some(1) => app.answer_save_review(true),
             Some(_) => app.answer_save_review(false),
             None => {}
@@ -152,47 +321,8 @@ pub fn show(ctx: &egui::Context, app: &mut Application) -> bool {
         let view = dawsu_application::view::snapshot_view(app, false);
         let review = serde_json::to_value(&view.review).unwrap_or_default();
         let map = app.document().map(|d| name_of(&d.path));
-        let mut audition = None;
-        let label = review["label"].as_str().unwrap_or("Files this action will write").to_string();
-        match modal(ctx, &label, |ui| {
-            if let Some(map) = &map {
-                ui.label(format!("Editing {map}"));
-            }
-            ui.label(RichText::new("Files this action will write").strong());
-            for file in review["files"].as_array().into_iter().flatten() {
-                let verb = if file["replace"].as_bool().unwrap_or(false) { "Replace" } else { "Create" };
-                ui.label(RichText::new(format!("{verb}: {}", file["path"].as_str().unwrap_or(""))).monospace().small());
-                ui.label(RichText::new(format!("{} objects changed · {} added · {} removed · {} timing lines affected", file["changed"], file["added"], file["removed"], file["timing"])).small().color(p.secondary));
-            }
-            // New and reused .wav files apart, each mix keeping its audition index (`reviewMixSections`).
-            let (sections, volumes, details) = review_mix_sections(&review);
-            for (title, rows) in sections {
-                ui.label(RichText::new(title).strong());
-                for (path, index) in rows {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(&path).small());
-                        if let Some(index) = index
-                            && ui.small_button("Audition mix").clicked()
-                        {
-                            audition = Some(index);
-                        }
-                    });
-                }
-            }
-            if !volumes.is_empty() {
-                ui.label(RichText::new("Volumes").strong());
-                for line in &volumes {
-                    ui.label(RichText::new(line).small());
-                }
-            }
-            // True-peak and other sample warnings (`reviewSampleWarnings`).
-            for warning in review_sample_warnings(&review) {
-                ui.label(RichText::new(format!("⚠ {warning}")).small().color(p.warning));
-            }
-            for line in details {
-                ui.label(RichText::new(line).small().color(p.secondary));
-            }
-        }, &["Cancel", "Write files"]) {
+        let (picked, audition, _) = draw_output_review(ctx, &review, map.as_deref());
+        match picked {
             Some(1) => app.apply_output(),
             Some(_) => app.clear_output_review(),
             None => {}
@@ -248,6 +378,71 @@ pub fn review_sample_warnings(review: &serde_json::Value) -> Vec<String> {
 mod review_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn display_path_strips_windows_verbatim_and_unc_prefixes() {
+        assert_eq!(display_path(r"\\?\E:\Maps\Song\diff.osu"), r"E:\Maps\Song\diff.osu");
+        assert_eq!(display_path(r"\\?\UNC\server\share\Songs\diff.osu"), r"\\server\share\Songs\diff.osu");
+        assert_eq!(display_path(r"\\?\unc\server\share\diff.osu"), r"\\server\share\diff.osu");
+        assert_eq!(display_path(r"\\?\音楽\song.osu"), r"音楽\song.osu");
+        assert_eq!(display_path(r"E:\Maps\Song\diff.osu"), r"E:\Maps\Song\diff.osu");
+        assert_eq!(display_path("/home/user/Songs/diff.osu"), "/home/user/Songs/diff.osu");
+        assert_eq!(display_path(""), "");
+    }
+
+    #[test]
+    fn generate_dialog_closes_when_document_missing() {
+        let scratch = dawsu_test_support::Scratch::new("generate-dialog-stale");
+        let mut app = Application::with_data_root(scratch.path("data"));
+        let ctx = egui::Context::default();
+        let mut dialog = GenerateDialog { open: true, source: PathBuf::from("a [Insane].osu"), slider_audio: true };
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| dialog.show(ui.ctx(), &mut app));
+        out.textures_delta.clear();
+        assert!(!dialog.open);
+    }
+
+    #[test]
+    fn output_review_modal_wraps_long_paths_without_overflowing_frame() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let long_path = format!(
+            r"\\?\E:\osu\Songs\1234567_Very_Long_Artist_Name_With_Collaborators_-_Extremely_Long_Song_Title_Extended_Mix\{}_[Hitsounds].osu",
+            "Long_Beatmap_File_Segment".repeat(4)
+        );
+        let review = json!({
+            "label": "Generate hitsound difficulty",
+            "files": [{ "path": long_path, "replace": true, "changed": 42, "added": 12, "removed": 0, "timing": 3 }],
+            "mixes": [r"\\?\E:\osu\Songs\1234567\soft-hitclap101_very_long_mix_sample_name.wav"],
+            "createdMixes": [r"\\?\E:\osu\Songs\1234567\soft-hitclap101_very_long_mix_sample_name.wav"],
+            "reusedMixes": [],
+            "volumeSummary": ["Per-object .osu volumes only: 42 object(s) updated, 0 new timing lines needed."],
+            "details": ["All gameplay objects are removed in the generated difficulty."],
+            "sampleWarnings": []
+        });
+        let raw = |w: f32, h: f32| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
+            ..Default::default()
+        };
+        let mut rect_720 = egui::Rect::NOTHING;
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(raw(1280.0, 720.0), |ui| {
+                rect_720 = draw_output_review(ui.ctx(), &review, Some("Song [Insane].osu")).2;
+            });
+            out.textures_delta.clear();
+        }
+        assert!(rect_720.width() <= 682.0, "output review overflowed 720p modal width: {:?}", rect_720);
+        assert!(rect_720.height() <= 700.0, "output review overflowed 720p height: {:?}", rect_720);
+
+        let mut rect_600 = egui::Rect::NOTHING;
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(raw(800.0, 600.0), |ui| {
+                rect_600 = draw_output_review(ui.ctx(), &review, Some("Song [Insane].osu")).2;
+            });
+            out.textures_delta.clear();
+        }
+        assert!(rect_600.width() <= 682.0, "output review overflowed 600p modal width: {:?}", rect_600);
+        assert!(rect_600.height() <= 580.0, "output review overflowed 600p height: {:?}", rect_600);
+    }
 
     /// Tauri's review test cases.
     #[test]

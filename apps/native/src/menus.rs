@@ -180,7 +180,7 @@ pub fn enabled(id: &str, has_map: bool, r: &Rules) -> bool {
         "revertOriginal" => edit_hits && r.original_snapshot,
         "undoRevert" => edit_hits && r.undo_revert,
         "sharedBase" => !r.busy_job && !r.keys_mode,
-        "exportStyle" => false,
+        "exportStyle" => edit && !r.keys_mode,
         id if DOCUMENT_ROWS.contains(&id) => !r.busy_job,
         _ => edit && (!r.keys_mode || KEYSOUNDS_SAFE.contains(&id)),
     }
@@ -226,7 +226,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                         let shortcut = keys.get(command).map(String::as_str).unwrap_or("");
                         let button = egui::Button::new(label).shortcut_text(shortcut);
                         if ui.add_enabled(enabled(id, has_map, &checks.rules), button).clicked() {
-                            if id == "importOsz" || id == "shortcuts" {
+                            if matches!(id, "importOsz" | "shortcuts" | "generate") {
                                 ask = Some(Ask::Window(id));
                             } else if checks.rules.keys_mode && matches!(id, "undo" | "redo") {
                                 ask = Some(Ask::KeysHistory(id == "undo"));
@@ -319,6 +319,15 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                                         app.request_open(map);
                                         ui.close();
                                     }
+                                }
+                            });
+                        });
+                    }
+                    Row::Item { id: "exportStyle", label, .. } => {
+                        ui.add_enabled_ui(enabled("exportStyle", has_map, &checks.rules), |ui| {
+                            ui.menu_button(label, |ui| {
+                                if ui.radio(true, "Per-object").clicked() {
+                                    ui.close();
                                 }
                             });
                         });
@@ -436,6 +445,12 @@ mod tests {
         assert!(!enabled("openMap", false, &Rules { busy: true, ..idle }), "idle row off while busy");
         assert!(!enabled("importOsz", false, &Rules { busy: true, ..idle }), "idle row off while busy");
         assert!(!enabled("play", false, &idle), "map row off with no map");
-        assert!(!enabled("exportStyle", true, &idle), "never rule");
+        assert!(enabled("exportStyle", true, &idle), "exportStyle submenu opens when map is open and idle");
+        assert!(!enabled("exportStyle", false, &idle), "exportStyle off without map");
+        assert!(!enabled("exportStyle", true, &Rules { busy: true, ..idle }), "exportStyle off while busy");
+        assert!(!enabled("exportStyle", true, &Rules { keys_mode: true, ..idle }), "exportStyle off in Keysounds");
+        assert!(enabled("generate", true, &idle), "generate opens when map is open and idle");
+        assert!(!enabled("generate", false, &idle), "generate off without map");
+        assert!(!enabled("generate", true, &Rules { keys_mode: true, ..idle }), "generate off in Keysounds");
     }
 }
