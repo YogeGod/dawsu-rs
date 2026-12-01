@@ -115,11 +115,11 @@ pub fn medium(size: f32) -> FontId {
 /// Puts dawsu!'s fonts, sizes, spacing and colours on `ctx`.
 pub fn apply(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    let fonts_dir = include_bytes!("../../tauri/dist/studio-assets/fonts/Inter-Variable.ttf");
+    let fonts_dir = include_bytes!("../assets/fonts/Inter-Variable.ttf");
     fonts.font_data.insert("Inter".into(), Arc::new(FontData::from_static(fonts_dir)));
     fonts.font_data.insert(
         "Roboto Mono".into(),
-        Arc::new(FontData::from_static(include_bytes!("../../tauri/dist/studio-assets/fonts/RobotoMono-Regular.ttf"))),
+        Arc::new(FontData::from_static(include_bytes!("../assets/fonts/RobotoMono-Regular.ttf"))),
     );
     fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "Inter".into());
     // Tauri's `font-weight: 600`: the same variable Inter with its weight axis at 600, as its own
@@ -195,7 +195,7 @@ mod tests {
     /// The palette must stay the CSS one while the Tauri app still ships (ADR-003).
     #[test]
     fn the_palette_equals_tokens_css() {
-        let css = include_str!("../../tauri/ui/src/tokens.css");
+        let css = include_str!("cases/tokens.css");
         let token = |name: &str| -> Color32 {
             let at = css.find(&format!("--dark-{name}:")).unwrap_or_else(|| panic!("--dark-{name} missing"));
             let value = css[at..].split(':').nth(1).unwrap().trim_start();

@@ -1,6 +1,6 @@
 # Handoff: dawsu! to a pure Rust app
 
-Where it stands (2026-12-01): waves 0 to 4, W5-1, W5-2, and full `origin/main` parity (PRs #172/#173/#174 + timeline/Mixer/Start/Shared Base/scale polish) are done (`0.2.0-alpha.1`, 130/130 tests, 0 clippy warnings, live 1600×900 screenshot `screens/w5-2-parity-polish.png`, `package-release.ps1 -Native` verified); stopped for Yoge's go-ahead on W5-3 (cutover and deleting `apps/tauri/ui` + Tauri shell).
+Where it stands (2026-12-01): **all waves (0 to 5, including W5-3 cutover) are DONE.** `apps/tauri` and the Svelte/JS UI are deleted; `dawsu-native` (`v0.2.0-alpha.1`) is the sole app in the workspace (`default-members = ["apps/native"]`). Ready for independent `/ready-review` on PR #171 and merge to `main`.
 - W0: dawsu-native opens a map and plays; the view snapshot is shared (`dawsu_application::view`); dawsu!'s theme.
 - W1: bar ruler, song row and overview; transport and go-to-time; lane headers with mute and solo.
 - W2: editing through the editor's own tools, snap and keymap; the Inspector; the menu bar and the Ctrl+K palette; the samples browser.

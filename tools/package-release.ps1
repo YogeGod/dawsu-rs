@@ -93,9 +93,7 @@ function ConvertTo-WindowsNumericVersion {
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $RootCargoTomlPath = Join-Path $RepoRoot "Cargo.toml"
-$CargoTomlPath = if ($Native) { Join-Path $RepoRoot "apps\native\Cargo.toml" } else { Join-Path $RepoRoot "apps\tauri\Cargo.toml" }
-
-$TauriConfPath = Join-Path $RepoRoot "apps/tauri/tauri.conf.json"
+$CargoTomlPath = Join-Path $RepoRoot "apps\native\Cargo.toml"
 
 $toml = [System.IO.File]::ReadAllText($CargoTomlPath)
 if ($toml -match '(?m)^version\s*=\s*"([^"]+)"') {
@@ -110,15 +108,6 @@ if ($toml -match '(?m)^version\s*=\s*"([^"]+)"') {
 } else {
     throw "Could not read version from $CargoTomlPath"
 }
-if (-not $Native) {
-    $ConfVersion = ([System.IO.File]::ReadAllText($TauriConfPath) | ConvertFrom-Json).version
-    if (-not $ConfVersion) {
-        throw "Could not read version from $TauriConfPath"
-    }
-    if ($CargoVersion -ne $ConfVersion) {
-        throw "Version mismatch: Cargo.toml has $CargoVersion but tauri.conf.json has $ConfVersion."
-    }
-}
 if (-not $Version) {
     $Version = $CargoVersion
 } elseif ($Version.TrimStart("v", "V") -ne $CargoVersion) {
@@ -131,19 +120,11 @@ if (-not $OutputDir) {
 }
 $StageDir = Join-Path $RepoRoot "dist\stage\windows-x64"
 
-$Flavor = if ($Native) { "native" } else { "tauri" }
-Write-Host "==> Packaging dawsu! v$Version ($Profile, $Flavor)"
+Write-Host "==> Packaging dawsu! v$Version ($Profile, native)"
 
 if (-not $SkipBuild) {
-    if (-not $Native) {
-        Write-Host "==> Building UI bundle..."
-        & npm --prefix (Join-Path $RepoRoot "apps\tauri\ui") run build
-        if ($LASTEXITCODE -ne 0) { throw "UI build failed with exit code $LASTEXITCODE" }
-    }
-
-    $PkgName = if ($Native) { "dawsu-native" } else { "dawsu-tauri" }
-    Write-Host "==> Building $PkgName ($Profile)..."
-    $cargoArgs = @("build", "-p", $PkgName, "--locked")
+    Write-Host "==> Building dawsu-native ($Profile)..."
+    $cargoArgs = @("build", "-p", "dawsu-native", "--locked")
     if ($Profile -eq "release") {
         $cargoArgs += "--release"
     }
@@ -156,9 +137,8 @@ if (-not $SkipBuild) {
     }
 }
 
-$BinName = if ($Native) { "dawsu-native.exe" } else { "dawsu-tauri.exe" }
 $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $RepoRoot "target" }
-$AppExe = Join-Path $TargetDir "$Profile\$BinName"
+$AppExe = Join-Path $TargetDir "$Profile\dawsu-native.exe"
 if (-not (Test-Path $AppExe)) {
     throw "Expected binary not found at $AppExe (run without -SkipBuild first)."
 }

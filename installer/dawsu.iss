@@ -46,7 +46,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
 OutputBaseFilename=dawsu-v{#MyAppVersion}-windows-x64-setup
-SetupIconFile=..\apps\tauri\icons\icon.ico
+SetupIconFile=..\apps\native\icons\icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
 Compression=lzma2/ultra64
@@ -91,7 +91,7 @@ Root: HKA; Subkey: "Software\Classes\dawsu.Mapset\shell\open\command"; ValueType
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
-; Silent auto-update relaunch triggered by apps/tauri/src/updater.rs when /relaunch=1 is passed.
+; Silent auto-update relaunch triggered by apps/native/src/updater.rs when /relaunch=1 is passed.
 Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: Relaunch
 
 [InstallDelete]

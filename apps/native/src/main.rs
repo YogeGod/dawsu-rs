@@ -11,10 +11,8 @@ mod announce;
 mod bounce;
 mod chrome;
 #[allow(dead_code)]
-#[path = "../../tauri/src/crash.rs"]
 mod crash;
 #[allow(dead_code)]
-#[path = "../../tauri/src/updater.rs"]
 mod updater;
 mod grid;
 mod wave;
@@ -82,7 +80,7 @@ fn main() -> eframe::Result {
         app.request_open(PathBuf::from(map));
     }
     let mut viewport = egui::ViewportBuilder::default().with_title("dawsu!").with_inner_size([1600.0, 900.0]);
-    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../../tauri/icons/icon.png")) {
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../icons/icon.png")) {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
