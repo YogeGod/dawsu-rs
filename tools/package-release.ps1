@@ -39,7 +39,39 @@ function Assert-FlatStageDir {
     }
 }
 
+function ConvertTo-WindowsNumericVersion {
+    param([Parameter(Mandatory)][string]$SemVer)
+    if ($SemVer -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$') {
+        throw "Invalid SemVer string '$SemVer' for Windows numeric version conversion."
+    }
+    $major = [int]$Matches[1]
+    $minor = [int]$Matches[2]
+    $patch = [int]$Matches[3]
+    $pre = $Matches[4]
+    $build = 0
+    if ($pre) {
+        if ($pre -match '^alpha\.(\d+)$') {
+            $build = [int]$Matches[1]
+        } elseif ($pre -match '^beta\.(\d+)$') {
+            $build = 10000 + [int]$Matches[1]
+        } elseif ($pre -match '^rc\.(\d+)$') {
+            $build = 20000 + [int]$Matches[1]
+        } elseif ($pre -match '(\d+)') {
+            $build = [int]$Matches[1]
+        } else {
+            $build = 1
+        }
+    }
+    foreach ($part in @($major, $minor, $patch, $build)) {
+        if ($part -lt 0 -or $part -gt 65535) {
+            throw "Windows PE version component out of 0..65535 range in '$SemVer' ($major.$minor.$patch.$build)."
+        }
+    }
+    return "$major.$minor.$patch.$build"
+}
+
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$RootCargoTomlPath = Join-Path $RepoRoot "Cargo.toml"
 $CargoTomlPath = Join-Path $RepoRoot "apps\tauri\Cargo.toml"
 
 $TauriConfPath = Join-Path $RepoRoot "apps/tauri/tauri.conf.json"
@@ -47,6 +79,13 @@ $TauriConfPath = Join-Path $RepoRoot "apps/tauri/tauri.conf.json"
 $toml = Get-Content -Raw $CargoTomlPath
 if ($toml -match '(?m)^version\s*=\s*"([^"]+)"') {
     $CargoVersion = $Matches[1]
+} elseif ($toml -match '(?m)^version\.workspace\s*=\s*true\b') {
+    $rootToml = Get-Content -Raw $RootCargoTomlPath
+    if ($rootToml -match '(?ms)^\[workspace\.package\]\s*.*?^version\s*=\s*"([^"]+)"') {
+        $CargoVersion = $Matches[1]
+    } else {
+        throw "Could not read [workspace.package] version from $RootCargoTomlPath"
+    }
 } else {
     throw "Could not read version from $CargoTomlPath"
 }
@@ -157,8 +196,9 @@ if (-not $SkipInstaller) {
 
     if ($Iscc) {
         $IssPath = Join-Path $RepoRoot "installer\dawsu.iss"
-        Write-Host "==> Building Inno Setup installer via $Iscc"
-        & $Iscc "/DMyAppVersion=$Version" "/DSourceDir=$StageDir" "/DOutputDir=$OutputDir" $IssPath
+        $NumericVersion = ConvertTo-WindowsNumericVersion $Version
+        Write-Host "==> Building Inno Setup installer via $Iscc (numeric version $NumericVersion)"
+        & $Iscc "/DMyAppVersion=$Version" "/DMyAppNumericVersion=$NumericVersion" "/DSourceDir=$StageDir" "/DOutputDir=$OutputDir" $IssPath
         if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE" }
     } else {
         Write-Host "==> Inno Setup (ISCC.exe) not found; skipping installer build."
