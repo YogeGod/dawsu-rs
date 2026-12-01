@@ -20,7 +20,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | audio-prefs | Ported | `prefs.rs` (`bufferError`, `canApply`; 320 cases) |
 | bottom-panel | Native test (helpers, `faderKey` with the test's own values); the ramp legend is drawn; the rest is Svelte layout | `mixer.rs` |
 | bounce | Ported | `bounce.rs` |
-| browser | Ported (`previewLength`, `outlineBars`; the preview, Use in the active lane, + Add as lane, the instrument tag chips and Find similar sound through the backend's fingerprint index); Missing: dropping a sample on a lane, arrow-key picking | `browser.rs` |
+| browser | Ported (`previewLength`, `outlineBars`; the preview, Use in the active lane, + Add as lane, the instrument tag chips and Find similar sound through the backend's fingerprint index, `sampleDropAction` (Native test from Tauri's case) and dropping a sample on a lane row, `sampleKey`'s Up, Down and Enter on a focused sample row) | `browser.rs`, `timeline.rs` |
 | chord-resolver | Ported | `roll.rs` chord window, `keysounds.rs` |
 | colour | Ported | `colour.rs` |
 | command-palette | Ported (`scoreMatch`, `filterAndRank` with recent commands, `recordRecent`) | `palette.rs` |

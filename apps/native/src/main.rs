@@ -320,8 +320,11 @@ impl eframe::App for Native {
             if self.quasimode.is_active() {
                 ctx.request_repaint_after(std::time::Duration::from_millis(30));
             }
+            let browser_keys = self.browser.row_focused;
             let presses: Vec<_> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
                 egui::Event::Key { key, pressed: true, .. } if over_graph && *key != egui::Key::Space => None,
+                // A focused Browser sample row takes Up, Down and Enter (Tauri `sampleKey`).
+                egui::Event::Key { key: egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::Enter, pressed: true, .. } if browser_keys => None,
                 egui::Event::Key { key, pressed: true, modifiers, .. } if taken.contains(key) && !(modifiers.ctrl || modifiers.shift || modifiers.alt || modifiers.command) => None,
                 egui::Event::Key { key, pressed: true, modifiers, .. } if over_mixer && !(modifiers.ctrl || modifiers.alt || modifiers.command) && matches!(key, egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::PageUp | egui::Key::PageDown | egui::Key::Home | egui::Key::End) => None,
                 egui::Event::Key { key, pressed: true, modifiers, .. } => input::chord(*key, *modifiers),
@@ -629,6 +632,23 @@ impl eframe::App for Native {
                 timeline::Action::Mute(keys) => mix(&mut self.app, &keys, "mute"),
                 timeline::Action::Solo(keys) => mix(&mut self.app, &keys, "solo"),
                 timeline::Action::DrumSetup(_) => self.drum_ui.setup = true,
+                timeline::Action::DropSample { row, drag } => {
+                    let lane = self.scene.as_ref().and_then(|s| s.lanes.get(row)).map(|l| (l.source_key.clone(), l.can_replace));
+                    let map = self.app.document().map(|d| d.path.clone());
+                    // The backend replaces the active lane's sample, so the lane under the drop is made active
+                    // first, as Tauri's drop does.
+                    if lane.as_ref().is_some_and(|(_, can_replace)| *can_replace) {
+                        self.app.set_active_lane(row);
+                    }
+                    let set = match (map, browser::drop_action(&drag, lane.as_ref().map(|(k, c)| (k.as_str(), *c)))) {
+                        (Some(map), Some(browser::SampleDrop::Mapset { lane, path })) => dawsu_application::presentation::assign_sample(&mut self.app, &map, &lane, std::path::PathBuf::from(path), true),
+                        (Some(map), Some(browser::SampleDrop::Library { lane, root, path })) => dawsu_application::library::Location::new(root.clone(), std::path::PathBuf::from(path)).sample(Some(&root)).and_then(|s| dawsu_application::presentation::assign_sample(&mut self.app, &map, &lane, s, false)),
+                        _ => Ok(()),
+                    };
+                    if let Err(error) = set {
+                        self.app.set_error(Some(error));
+                    }
+                }
             } }
         });
         }

@@ -18,6 +18,62 @@ pub const BROWSER_TAGS: [&str; 7] = ["Kick", "Snare", "Clap", "Hat", "Tom", "Cym
 /// `browserRowLimit`.
 const ROW_LIMIT: usize = 500;
 
+/// A Browser sample being dragged (Tauri `sampleDragType`): its path in the tab's folder, and the
+/// library folder when it comes from the Library.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SampleDrag {
+    pub path: String,
+    pub library: bool,
+    pub root: Option<PathBuf>,
+}
+
+/// What a drop sets: the lane (its source key) and the sample, from the Mapset or the Library.
+#[derive(Debug, PartialEq)]
+pub enum SampleDrop {
+    Mapset { lane: String, path: String },
+    Library { lane: String, root: PathBuf, path: String },
+}
+
+/// `sampleDropAction`: a sample dropped on a lane (its source key and whether its sample can be
+/// replaced) becomes that lane's sample, as Use does for the active lane; none for a slider-body
+/// lane, no lane, or a Library sample with no library folder.
+pub fn drop_action(drag: &SampleDrag, lane: Option<(&str, bool)>) -> Option<SampleDrop> {
+    let (key, can_replace) = lane?;
+    if drag.path.is_empty() || !can_replace {
+        return None;
+    }
+    let lane = key.to_string();
+    if drag.library {
+        return drag.root.clone().map(|root| SampleDrop::Library { lane, root, path: drag.path.clone() });
+    }
+    Some(SampleDrop::Mapset { lane, path: drag.path.clone() })
+}
+
+/// A sample row: picked by a click, dragged onto a lane, and focused for the arrow keys.
+fn sample_row(ui: &mut egui::Ui, selected: bool, label: &str, drag: SampleDrag, focus: bool) -> egui::Response {
+    let row = ui.add(egui::Button::selectable(selected, label).sense(egui::Sense::click_and_drag()));
+    row.dnd_set_drag_payload(drag);
+    if focus || row.clicked() {
+        row.request_focus();
+    }
+    row
+}
+
+/// `sampleKey`: with a sample row focused, Down and Up pick the next or previous sample, Enter
+/// uses the focused one in the active lane. Returns the row to pick and whether to use it.
+fn row_keys(ui: &egui::Ui, count: usize, focused: Option<usize>) -> Option<(usize, bool)> {
+    let at = focused?;
+    let (down, up, enter) = ui.input(|i| {
+        let plain = !(i.modifiers.ctrl || i.modifiers.alt || i.modifiers.shift || i.modifiers.command);
+        (plain && i.key_pressed(egui::Key::ArrowDown), plain && i.key_pressed(egui::Key::ArrowUp), plain && i.key_pressed(egui::Key::Enter))
+    });
+    if enter {
+        return Some((at, true));
+    }
+    let next = if down { at + 1 } else if up { at.checked_sub(1)? } else { return None };
+    (next < count).then_some((next, false))
+}
+
 /// `byFolderThenName` (ui/src/editor/helpers.js): folders first, then names as JS `localeCompare`
 /// orders them, which for ASCII names means case is ignored first and lowercase goes first on a tie.
 /// Differs from ICU on accented letters and some punctuation (`é` sorts after `z` here).
@@ -66,6 +122,11 @@ pub struct Browser {
     tag: Option<&'static str>,
     similar_to: Option<String>,
     fingerprints: Option<SampleFingerprintCache>,
+    /// The sample row the arrow keys moved to (focused on the next frame), whether a sample row has
+    /// the keyboard (the timeline then leaves Up, Down and Enter to it), and an Enter to use it.
+    focus_next: Option<String>,
+    pub row_focused: bool,
+    assign: bool,
 }
 
 /// `previewLength`: v3's "0.21 s".
@@ -186,7 +247,8 @@ fn preview_and_actions(ui: &mut egui::Ui, app: &mut Application, scene: Option<&
             app.set_error(Some(error));
         }
         let label = target.as_ref().map_or_else(|| "Use in active lane".to_string(), |t| format!("Use in {}", t.1));
-        if ui.add_enabled(target.is_some() && picked.is_some(), egui::Button::new(&label)).on_hover_text(&label).clicked()
+        let enter = std::mem::take(&mut state.assign);
+        if (ui.add_enabled(target.is_some() && picked.is_some(), egui::Button::new(&label)).on_hover_text(&label).clicked() || (enter && target.is_some()))
             && let (Some((lane_key, _)), Some(map), Some(source)) = (target.clone(), map.clone(), picked.clone())
         {
             let assigned = match source {
@@ -239,14 +301,32 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 ui.label(RichText::new("No samples in this folder.").weak());
             }
             let mut picked = None;
+            let shown: Vec<(String, usize)> = samples.into_iter().filter(|(s, _)| matches(s)).collect();
+            let mut focused = None;
             egui::ScrollArea::vertical().id_salt("browser-mapset").max_height(ui.available_height() - if state.preview.is_some() { 200.0 } else { 80.0 }).show(ui, |ui| {
-                for (sample, row) in samples.into_iter().filter(|(s, _)| matches(s)) {
-                    let selected = state.mapset_selected.as_ref().is_some_and(|s| s.0 == sample);
-                    if ui.selectable_label(selected, &sample).on_hover_text("Click to audition").clicked() {
-                        picked = Some((sample, row));
+                for (i, (sample, row)) in shown.iter().enumerate() {
+                    let selected = state.mapset_selected.as_ref().is_some_and(|s| s.0 == *sample);
+                    let drag = SampleDrag { path: sample.clone(), library: false, root: None };
+                    let r = sample_row(ui, selected, sample, drag, state.focus_next.as_deref() == Some(sample.as_str())).on_hover_text("Click to audition, or drag onto a lane");
+                    if r.has_focus() {
+                        focused = Some(i);
+                    }
+                    if r.clicked() {
+                        picked = Some((sample.clone(), *row));
                     }
                 }
             });
+            state.row_focused = focused.is_some();
+            if let Some((at, assign)) = row_keys(ui, shown.len(), focused) {
+                let (sample, row) = shown[at].clone();
+                state.focus_next = Some(sample.clone());
+                state.assign = assign;
+                if !assign || state.mapset_selected.as_ref().is_none_or(|s| s.0 != sample) {
+                    picked = Some((sample, row));
+                }
+            } else if focused.is_some() {
+                state.focus_next = None;
+            }
             if let Some((sample, row)) = picked {
                 state.mapset_selected = Some((sample.clone(), row));
                 pick(app, state, sample, Source::Lane(row));
@@ -285,6 +365,8 @@ fn semantic(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     let mapset = scene.map(mapset_samples).unwrap_or_default();
     let mut picked = None;
     let mut shown = 0;
+    let mut keys: Vec<(String, String, Option<usize>)> = Vec::new();
+    let mut focused = None;
     egui::ScrollArea::vertical().id_salt("browser-semantic").max_height(ui.available_height() - if state.preview.is_some() { 200.0 } else { 80.0 }).show(ui, |ui| {
         for hit in &result.entries {
             let rel = rel_path(Path::new(&hit.rel_path));
@@ -301,16 +383,31 @@ fn semantic(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             // `Math.round(similarity * 100)`.
             let badge = hit.similarity.map_or_else(|| hit.tag.clone(), |s| format!("{}%", (f64::from(s) * 100.0 + 0.5).floor()));
             ui.horizontal(|ui| {
-                if ui.selectable_label(selected, &name).on_hover_text(&rel).clicked() {
+                let drag = SampleDrag { path: rel.clone(), library, root: library.then(|| root.clone()) };
+                let r = sample_row(ui, selected, &name, drag, state.focus_next.as_deref() == Some(rel.as_str())).on_hover_text(&rel);
+                if r.has_focus() {
+                    focused = Some(keys.len());
+                }
+                if r.clicked() {
                     picked = Some((rel.clone(), name.clone(), row));
                 }
                 ui.label(RichText::new(&badge).small().color(crate::theme::palette().secondary));
             });
+            keys.push((rel.clone(), name.clone(), row));
         }
         if shown == 0 && !scanning {
             ui.label(RichText::new("No matching samples.").weak());
         }
     });
+    state.row_focused = focused.is_some();
+    if let Some((at, assign)) = row_keys(ui, keys.len(), focused) {
+        let (rel, name, row) = keys[at].clone();
+        state.focus_next = Some(rel.clone());
+        state.assign = assign;
+        picked = Some((rel, name, row));
+    } else if focused.is_some() {
+        state.focus_next = None;
+    }
     if let Some((rel, name, row)) = picked {
         if let Some(row) = row.filter(|_| !library) {
             state.mapset_selected = Some((rel, row));
@@ -349,6 +446,8 @@ fn library(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, matche
     });
     let mut open = None;
     let mut picked: Option<(String, PathBuf)> = None;
+    let mut files: Vec<(String, PathBuf)> = Vec::new();
+    let mut focused = None;
     egui::ScrollArea::vertical().id_salt("browser-library").max_height(ui.available_height() - if state.preview.is_some() { 200.0 } else { 80.0 }).show(ui, |ui| match entries {
         Err(error) => {
             ui.label(RichText::new(error.as_str()).color(crate::theme::palette().error));
@@ -356,22 +455,39 @@ fn library(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, matche
         Ok(list) => {
             for (name, folder) in list.iter().filter(|(n, f)| *f || matches(n)) {
                 let path = state.folder.join(name);
-                let label = if *folder { format!("📁 {name}") } else { name.clone() };
-                if ui.selectable_label(state.selected.as_deref() == Some(path.as_path()), label).clicked() {
-                    if *folder {
+                if *folder {
+                    if ui.selectable_label(false, format!("📁 {name}")).clicked() {
                         open = Some(path);
-                    } else {
-                        state.selected = Some(path.clone());
-                        picked = Some((name.clone(), path));
                     }
+                    continue;
                 }
+                let rel = rel_path(&path);
+                let drag = SampleDrag { path: rel.clone(), library: true, root: Some(root.clone()) };
+                let r = sample_row(ui, state.selected.as_deref() == Some(path.as_path()), name, drag, state.focus_next.as_deref() == Some(rel.as_str()));
+                if r.has_focus() {
+                    focused = Some(files.len());
+                }
+                if r.clicked() {
+                    picked = Some((name.clone(), path.clone()));
+                }
+                files.push((name.clone(), path));
             }
         }
     });
     if let Some(folder) = open {
         state.folder = folder;
     }
+    state.row_focused = focused.is_some();
+    if let Some((at, assign)) = row_keys(ui, files.len(), focused) {
+        let (name, path) = files[at].clone();
+        state.focus_next = Some(rel_path(&path));
+        state.assign = assign;
+        picked = Some((name, path));
+    } else if focused.is_some() {
+        state.focus_next = None;
+    }
     if let Some((name, path)) = picked {
+        state.selected = Some(path.clone());
         pick(app, state, name, Source::Library(root, path));
     }
 }
@@ -391,6 +507,20 @@ mod tests {
             let want: Vec<(f64, f64, f64, f64)> = x[1].as_array().unwrap().iter().map(|b| (b["x"].as_f64().unwrap(), b["y"].as_f64().unwrap(), b["width"].as_f64().unwrap(), b["height"].as_f64().unwrap())).collect();
             assert_eq!(outline_bars(&peaks), want, "{x}");
         }
+    }
+
+    /// Tauri's browser test: a sample dropped on a lane row replaces that lane's sample.
+    #[test]
+    fn a_dropped_sample_replaces_the_lane_s_sample() {
+        let lane = Some(("file:kick.wav", true));
+        let mapset = SampleDrag { path: "drums/snare.wav".into(), library: false, root: None };
+        assert_eq!(drop_action(&mapset, lane), Some(SampleDrop::Mapset { lane: "file:kick.wav".into(), path: "drums/snare.wav".into() }));
+        let library = SampleDrag { path: "kits/clap.wav".into(), library: true, root: Some("E:/lib".into()) };
+        assert_eq!(drop_action(&library, lane), Some(SampleDrop::Library { lane: "file:kick.wav".into(), root: "E:/lib".into(), path: "kits/clap.wav".into() }));
+        let a = SampleDrag { path: "a.wav".into(), library: false, root: None };
+        assert_eq!(drop_action(&a, Some(("file:kick.wav", false))), None, "a slider-body lane keeps its sample");
+        assert_eq!(drop_action(&a, None), None, "no lane under the drop");
+        assert_eq!(drop_action(&SampleDrag { library: true, ..a }, lane), None);
     }
 
     /// Recorded from the original: `byFolderThenName` in ui/src/editor/helpers.js sorting these

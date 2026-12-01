@@ -321,6 +321,8 @@ pub enum Action {
     Solo(Vec<String>),
     /// A click on a drum with no lane: Drum Map Setup, at that drum's row.
     DrumSetup(Option<usize>),
+    /// A Browser sample let go on a lane row (its scene row).
+    DropSample { row: usize, drag: crate::browser::SampleDrag },
     /// A press, move or release on the lanes, for the editor's tools (`Application::pointer_in_view`):
     /// the time and scene row under the pointer (-1 off the lanes), and the rows on screen in order.
     Pointer { phase: dawsu_application::PointerPhase, ms: f64, row: i32, x: f64, y: f64, right: bool, clicks: u32, visible_rows: Vec<usize>, value: Option<f64> },
@@ -643,6 +645,25 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             actions.push(pointer(dawsu_application::PointerPhase::Move, 1));
         }
     }
+    }
+    // A Browser sample dragged over a lane row lights the row; let go, the sample becomes its lane's.
+    if keys.is_none()
+        && egui::DragAndDrop::has_payload_of_type::<crate::browser::SampleDrag>(ui.ctx())
+        && let Some(hover) = ui.input(|i| i.pointer.hover_pos()).filter(|h| lanes.contains(*h) || (h.y >= lanes.top() && h.y < lanes.bottom() && h.x >= rect.left() && h.x < time_left))
+    {
+        let rows_top = lanes.top() - view.row_scroll;
+        let slot = ((hover.y - rows_top) / ROW_H).floor();
+        let row = match lanes_data.header.get(slot.max(0.0) as usize) {
+            Some(HeaderRow::Lane(i)) => Some(lanes_data.rows[*i].scene_row),
+            _ => None,
+        };
+        if let Some(row) = row {
+            let band = Rect::from_min_max(Pos2::new(rect.left(), rows_top + slot * ROW_H), Pos2::new(main.right(), rows_top + (slot + 1.0) * ROW_H)).intersect(Rect::from_min_max(Pos2::new(rect.left(), lanes.top()), main.max));
+            ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("sample-drop"))).rect_stroke(band, 0.0, Stroke::new(2.0, p.accent), egui::StrokeKind::Inside);
+            if let Some(drag) = response.dnd_release_payload::<crate::browser::SampleDrag>() {
+                actions.push(Action::DropSample { row, drag: (*drag).clone() });
+            }
+        }
     }
     view.start_ms = view.start_ms.max(-1000.0);
 
