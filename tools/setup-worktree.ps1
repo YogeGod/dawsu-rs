@@ -1,7 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$BuildRoot = "",
-    [switch]$ForceNpmCi
+    [string]$BuildRoot = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -20,10 +19,8 @@ $Slug = ((Split-Path -Leaf $RepoRoot) -replace '[^a-zA-Z0-9._-]', '-')
 $TargetDest = Join-Path $BuildRoot "wt\$Slug\target"
 $TmpDir = Join-Path $BuildRoot "tmp"
 $SccacheDir = Join-Path $BuildRoot "sccache"
-$NpmCacheDir = Join-Path $BuildRoot "npm-cache"
-$UiCacheRoot = Join-Path $BuildRoot "ui-node-cache"
 
-foreach ($dir in @($TargetDest, $TmpDir, $SccacheDir, $NpmCacheDir, $UiCacheRoot)) {
+foreach ($dir in @($TargetDest, $TmpDir, $SccacheDir)) {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
 }
 
@@ -48,108 +45,11 @@ if ($null -eq $TargetItem) {
 } elseif ($TargetItem.Attributes -band [IO.FileAttributes]::ReparsePoint) {
     $curTarget = if ($TargetItem.Target) { ($TargetItem.Target | Select-Object -First 1) } else { $TargetDest }
     $TargetStatus = "kept junction -> $curTarget"
+} elseif ((Normalize-WinPath $TargetLink) -eq (Normalize-WinPath $TargetDest)) {
+    $TargetStatus = "in-place -> $TargetDest"
 } else {
     Write-Warning "target/ already exists as a regular directory at $TargetLink; leaving intact."
     $TargetStatus = "regular dir (untouched)"
-}
-
-# 2. apps/tauri/ui/node_modules cache + junction
-$UiDir = Join-Path $RepoRoot "apps\tauri\ui"
-$LockPath = Join-Path $UiDir "package-lock.json"
-$PkgPath = Join-Path $UiDir "package.json"
-if (-not (Test-Path -LiteralPath $LockPath)) {
-    throw "Missing lockfile: $LockPath"
-}
-
-$LockHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $LockPath).Hash.Substring(0, 12).ToLowerInvariant()
-$CacheEntryDir = Join-Path $UiCacheRoot $LockHash
-$CacheDir = Join-Path $CacheEntryDir "node_modules"
-$CacheLockMarker = Join-Path $CacheDir ".package-lock.json"
-
-if ($ForceNpmCi -or -not (Test-Path -LiteralPath $CacheLockMarker)) {
-    New-Item -ItemType Directory -Force -Path $CacheEntryDir | Out-Null
-    $StageDir = Join-Path $UiCacheRoot ".stage-$LockHash-$PID"
-    if (Test-Path -LiteralPath $StageDir) {
-        Remove-Item -LiteralPath $StageDir -Recurse -Force
-    }
-    New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
-
-    try {
-        $MainUiDir = "E:\GitHub\dawsu-rs-main\apps\tauri\ui"
-        $MainLockPath = Join-Path $MainUiDir "package-lock.json"
-        $MainNmPath = Join-Path $MainUiDir "node_modules"
-        $MainNmMarker = Join-Path $MainNmPath ".package-lock.json"
-        $SeededFromMain = $false
-
-        if (-not $ForceNpmCi -and (Test-Path -LiteralPath $MainLockPath) -and (Test-Path -LiteralPath $MainNmMarker)) {
-            $MainLockHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $MainLockPath).Hash.Substring(0, 12).ToLowerInvariant()
-            if ($MainLockHash -eq $LockHash) {
-                $StageNm = Join-Path $StageDir "node_modules"
-                New-Item -ItemType Directory -Force -Path $StageNm | Out-Null
-                & robocopy "$MainNmPath" "$StageNm" /E /NFL /NDL /NJH /NJS /NP | Out-Null
-                if ($LASTEXITCODE -ge 8) {
-                    throw "robocopy from $MainNmPath failed with exit code $LASTEXITCODE"
-                }
-                $SeededFromMain = $true
-            }
-        }
-
-        if (-not $SeededFromMain) {
-            Copy-Item -LiteralPath $PkgPath -Destination (Join-Path $StageDir "package.json") -Force
-            Copy-Item -LiteralPath $LockPath -Destination (Join-Path $StageDir "package-lock.json") -Force
-            Push-Location $StageDir
-            try {
-                & npm ci --prefer-offline --no-audit --no-fund --cache "$NpmCacheDir"
-                if ($LASTEXITCODE -ne 0) {
-                    throw "npm ci failed with exit code $LASTEXITCODE"
-                }
-            } finally {
-                Pop-Location
-            }
-        }
-
-        if ((Test-Path -LiteralPath $CacheDir) -and ($ForceNpmCi -or -not (Test-Path -LiteralPath $CacheLockMarker))) {
-            Remove-Item -LiteralPath $CacheDir -Recurse -Force
-        }
-        if (-not (Test-Path -LiteralPath $CacheLockMarker)) {
-            try {
-                Move-Item -LiteralPath (Join-Path $StageDir "node_modules") -Destination $CacheDir -ErrorAction Stop
-            } catch {
-                if (-not (Test-Path -LiteralPath $CacheLockMarker)) {
-                    throw
-                }
-            }
-        }
-    } finally {
-        if (Test-Path -LiteralPath $StageDir) {
-            Remove-Item -LiteralPath $StageDir -Recurse -Force -ErrorAction SilentlyContinue
-        }
-    }
-}
-
-$NodeModulesLink = Join-Path $UiDir "node_modules"
-$NmItem = Get-Item -LiteralPath $NodeModulesLink -Force -ErrorAction SilentlyContinue
-$NmStatus = ""
-if ($null -eq $NmItem) {
-    New-Junction $NodeModulesLink $CacheDir
-    $NmStatus = "linked ($LockHash) -> $CacheDir"
-} elseif ($NmItem.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-    $RawTarget = $NmItem.Target | Select-Object -First 1
-    $CurNorm = if ($RawTarget) { Normalize-WinPath $RawTarget } else { "" }
-    $WantNorm = Normalize-WinPath $CacheDir
-    if ($CurNorm -eq $WantNorm) {
-        $NmStatus = "kept junction ($LockHash) -> $CacheDir"
-    } else {
-        & cmd /c rmdir "$NodeModulesLink" | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            throw "Failed to remove stale junction $NodeModulesLink ($LASTEXITCODE)"
-        }
-        New-Junction $NodeModulesLink $CacheDir
-        $NmStatus = "relinked ($LockHash) -> $CacheDir"
-    }
-} else {
-    Write-Warning "apps/tauri/ui/node_modules already exists as a regular directory; leaving intact."
-    $NmStatus = "regular dir (untouched)"
 }
 
 $SccacheCmd = Get-Command sccache -ErrorAction SilentlyContinue
@@ -199,4 +99,4 @@ $Libclang = if (-not [string]::IsNullOrWhiteSpace($env:LIBCLANG_PATH)) {
     "unset"
 }
 
-Write-Output "setup-worktree: target=$TargetStatus | node_modules=$NmStatus | CARGO_TARGET_DIR=$CargoTargetDir | sccache=$SccacheInfo | LIBCLANG_PATH=$Libclang"
+Write-Output "setup-worktree: target=$TargetStatus | CARGO_TARGET_DIR=$CargoTargetDir | sccache=$SccacheInfo | LIBCLANG_PATH=$Libclang"
