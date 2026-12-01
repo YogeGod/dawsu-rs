@@ -210,8 +210,10 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
         // The rhythm gallery (Tauri `rhythmGallery.js`): stamp the selection at a musical step.
         ui.horizontal(|ui| {
             ui.label(RichText::new("Rhythm gallery").small().weak());
-            // Pattern stamp… opens an edit dialog native does not have yet (it reads no edit request).
-            ui.add_enabled(false, egui::Button::new("Custom…").small()).on_disabled_hover_text("The Pattern stamp dialog is not in the native app yet");
+            // Custom… runs Pattern stamp…, whose dialog asks for the repeats and step.
+            if ui.add_enabled(!app.is_busy(), egui::Button::new("Custom…").small()).on_hover_text("Pattern stamp…").clicked() {
+                app.command("patternStamp");
+            }
         });
         ui.horizontal_wrapped(|ui| {
             for preset in rhythm_presets(active_bar_ms(scene.pattern_stamp_step, None, None), 4.0) {
