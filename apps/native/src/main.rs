@@ -632,6 +632,9 @@ impl eframe::App for Native {
                 timeline::Action::Mute(keys) => mix(&mut self.app, &keys, "mute"),
                 timeline::Action::Solo(keys) => mix(&mut self.app, &keys, "solo"),
                 timeline::Action::DrumSetup(_) => self.drum_ui.setup = true,
+                timeline::Action::StepHit { row, ms } => {
+                    self.app.toggle_step_hit(row, ms);
+                }
                 timeline::Action::DropSample { row, drag } => {
                     let lane = self.scene.as_ref().and_then(|s| s.lanes.get(row)).map(|l| (l.source_key.clone(), l.can_replace));
                     let map = self.app.document().map(|d| d.path.clone());

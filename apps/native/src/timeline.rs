@@ -321,6 +321,8 @@ pub enum Action {
     Solo(Vec<String>),
     /// A click on a drum with no lane: Drum Map Setup, at that drum's row.
     DrumSetup(Option<usize>),
+    /// A beat step pad clicked: toggle the lane's hit at that time.
+    StepHit { row: usize, ms: f64 },
     /// A Browser sample let go on a lane row (its scene row).
     DropSample { row: usize, drag: crate::browser::SampleDrag },
     /// A press, move or release on the lanes, for the editor's tools (`Application::pointer_in_view`):
@@ -349,6 +351,29 @@ pub enum Action {
 }
 
 /// The volume (5 to 100) at `y` in a volume lane from `top` to `top + height`: 100 at the top.
+/// `StepPadsRow`'s steps: eight steps of 1/divisor beat from the start of the 4/4 bar under the
+/// playhead (in the last tempo section starting by then, 500 ms beats before any), each with its
+/// time, whether the lane has a hit within 4 ms of it, and whether it starts a beat.
+pub fn step_pads(sections: &[(f64, f64)], position: f64, divisor: u32, hits: &[f64]) -> Vec<(f64, bool, bool)> {
+    let (mut red, mut beat) = (0.0, 500.0);
+    for &(start, length) in sections {
+        if start <= position + 1.0 {
+            red = start;
+            beat = if length > 0.0 { length } else { 500.0 };
+        }
+    }
+    let divisor = divisor.max(1);
+    let step = beat / f64::from(divisor);
+    let bar = beat * 4.0;
+    let bar_start = red + ((position - red).max(0.0) / bar).floor() * bar;
+    (0..8u32)
+        .map(|i| {
+            let t = (bar_start + f64::from(i) * step + 0.5).floor();
+            (t, hits.iter().any(|h| (h - t).abs() <= 4.0), i % divisor == 0)
+        })
+        .collect()
+}
+
 pub fn volume_at(y: f32, top: f32, height: f32) -> i32 {
     let ratio = 1.0 - ((y - top) / height.max(1.0)).clamp(0.0, 1.0);
     ((ratio * 100.0).round() as i32).clamp(5, 100)
@@ -853,6 +878,23 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 actions.push(Action::AddLayer(row.scene_row));
             }
         }
+        // Beat step pads (Tauri `StepPadsRow`): the bar under the playhead in eight steps; a click
+        // toggles the lane's hit there.
+        if app.preferences().step_pads_mode
+            && let Some(document) = app.document()
+        {
+            let sections: Vec<(f64, f64)> = document.composer.tempo.sections().iter().map(|s| (s.start.ms(), s.beat_length_ms)).collect();
+            right -= 8.0 * 8.0 + 4.0;
+            for (i, (time, on, downbeat)) in step_pads(&sections, playhead_ms, document.composer.spacing.divisions(), &row.hits_ms).into_iter().enumerate() {
+                let pad = Rect::from_min_size(Pos2::new(right + 2.0 + i as f32 * 8.0, mid - 7.0), egui::vec2(7.0, 14.0));
+                let response = ui.interact(pad, ui.scope_id().with(("step-pad", row.scene_row, i)), Sense::click());
+                let fill = if on { p.accent } else if downbeat { p.hover } else { p.control };
+                painter.rect_filled(pad, 2.0, if response.hovered() && !on { p.selected } else { fill });
+                if response.on_hover_text(format!("{} step {} at {time} ms", row.name, i + 1)).clicked() && !busy {
+                    actions.push(Action::StepHit { row: row.scene_row, ms: time });
+                }
+            }
+        }
         // A family's main lane folds its layers; a layer is indented under it by a guide.
         if row.family_head && let Some(family) = &row.family {
             let collapsed = !lanes_data.rows.iter().any(|r| r.layer && r.family.as_ref() == Some(family));
@@ -1136,5 +1178,17 @@ Version:Hard
         for (volume, colour) in [(100, pink), (75, pink), (74, purple), (45, purple), (44, blue), (5, blue), (0, blue)] {
             assert_eq!(overview_colour(volume), colour, "volume {volume}");
         }
+    }
+
+    /// Tauri's hitsounds-parity test: eight pads at 1/4 of a 400 ms beat, steps 1 and 3 lit for
+    /// the lane's hits at 0 and 200 ms (another lane's hit at 300 ms is not its own).
+    #[test]
+    fn the_step_pads_follow_the_bar_under_the_playhead() {
+        let pads = step_pads(&[(0.0, 400.0)], 0.0, 4, &[0.0, 200.0]);
+        assert_eq!(pads.iter().map(|p| p.0).collect::<Vec<_>>(), [0.0, 100.0, 200.0, 300.0, 400.0, 500.0, 600.0, 700.0]);
+        assert_eq!(pads.iter().filter(|p| p.1).map(|p| p.0).collect::<Vec<_>>(), [0.0, 200.0]);
+        assert_eq!(pads.iter().filter(|p| p.2).count(), 2);
+        // The second bar, once the playhead is in it.
+        assert_eq!(step_pads(&[(0.0, 400.0)], 1700.0, 4, &[])[0].0, 1600.0);
     }
 }

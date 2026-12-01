@@ -166,6 +166,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 if ui.add_enabled(!busy, egui::Button::new("Fit")).on_hover_text("Fit the difficulty in the timeline").clicked() {
                     ask = Some(Ask::Fit);
                 }
+                // Beat step pads on the lane headers (Tauri's Pads toggle, kept in the preferences).
+                let pads = app.preferences().step_pads_mode;
+                if ui.add_enabled(!busy, egui::Button::selectable(pads, "Pads")).on_hover_text("Show compact beat step pads on lane rows").clicked() {
+                    app.set_step_pads_mode(!pads);
+                }
                 let hits = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
                 ui.label(RichText::new(hit_lane_counts(hits, scene.lane_order.len())).color(p.secondary));
                 let path = app.document().map(|d| d.path.to_string_lossy().into_owned()).unwrap_or_default();

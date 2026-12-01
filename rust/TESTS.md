@@ -36,7 +36,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | export-window | Ported (choices, preview, the export rule); Missing: what MAP.md W4-1 lists as left | `export.rs` |
 | general-tab | Ported | `prefs.rs` |
 | hit-card | Ported: `tooltipDelay`, the card's two lines and `hitObjectName` (Native tests from Tauri's cases) and the card itself | `hit_card.rs` |
-| hitsounds-parity | Ported (export choices); Missing: status bar toggles | `export.rs` |
+| hitsounds-parity | Ported (export choices, the status bar's Pads toggle and the beat step pads on the lane headers, `StepPadsRow`'s grid as a Native test from Tauri's case; Keep Pitch is the status bar's Pitch, ported with it) | `export.rs`, `status.rs`, `timeline.rs` |
 | inspector-bookmarks | Ported: `historyRows` (Native test from Tauri's case) and the History section; bookmark rows are links with their labels, without v3's dot | `inspector.rs` |
 | inspector-dock | Ported: `normalizeOrder`, `reorderIds`, `computeDropIndex`, `shouldDetach`, `clampFloatingPosition` (cases recorded), the saved order and floating sections; a grip drags, where Tauri drags the header | `dock.rs`, `inspector.rs` |
 | inspector-sections | Ported (tints); Native test | `colour.rs`, `inspector.rs` |
