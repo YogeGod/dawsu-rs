@@ -1,6 +1,6 @@
 # Third-party notices
 
-dawsu! ships with no licence of its own (ADR 0023). Some of its code is ported from projects under the MIT Licence, and keeps their notice (ADR 0027). It also ships osu!'s default sounds, which are under CC BY-NC 4.0 (last section).
+dawsu!'s source code is licensed under the GNU General Public License v3.0 or later (`GPL-3.0-or-later`; see [LICENSE](LICENSE)). Some of its code is ported from projects under the MIT Licence and keeps their notices (ADR 0027). When compiled with the default `bundle-osu-defaults` Cargo feature, it also bundles osu!'s default sounds under **CC BY-NC 4.0** (isolated in `assets/osu-defaults-cc-by-nc/`; see the last section). Building with `--no-default-features` excludes those CC BY-NC assets and uses lightweight synthesized fallbacks instead.
 
 ## osu!lazer (ppy/osu)
 
@@ -129,8 +129,8 @@ dawsu! does not include these files. Playback › Separate drums (AI)… downloa
 - **ONNX Runtime 1.22.0** (Microsoft, MIT Licence), from the official `Microsoft.ML.OnnxRuntime` NuGet package.
 - **HT-Demucs ONNX model** `htdemucs_fp16weights.onnx`, from the Hugging Face repository `StemSplitio/htdemucs-onnx` at revision `d54ed9eb60e258ea82131c6ee14578628816456a`. That repository is marked MIT. It converts Meta's Demucs (facebookresearch/demucs, MIT code), whose README says the licence of the trained weights is not clear.
 
-## osu! default sounds (ppy/osu-resources)
+## osu! default sounds (ppy/osu-resources, optional `bundle-osu-defaults` feature)
 
-dawsu! ships 21 of osu!'s default sounds, unchanged: hitnormal, hitwhistle, hitfinish, hitclap, sliderslide, slidertick and sliderwhistle for the normal, soft and drum sets. They are in `crates/dawsu-application/assets/default-sounds/`, copied from [`osu.Game.Resources/Skins/Legacy/`](https://github.com/ppy/osu-resources/tree/46d344264e5938e168cfbbd2c8fab5f572ebeda4/osu.Game.Resources/Skins/Legacy) at tag `2026.1021.0` (commit `46d344264e5938e168cfbbd2c8fab5f572ebeda4`).
+When compiled with the default `bundle-osu-defaults` Cargo feature, dawsu! bundles 21 of osu!'s default sounds, unchanged: hitnormal, hitwhistle, hitfinish, hitclap, sliderslide, slidertick and sliderwhistle for the normal, soft and drum sets. They are isolated in `assets/osu-defaults-cc-by-nc/`, copied from [`osu.Game.Resources/Skins/Legacy/`](https://github.com/ppy/osu-resources/tree/46d344264e5938e168cfbbd2c8fab5f572ebeda4/osu.Game.Resources/Skins/Legacy) at tag `2026.1021.0` (commit `46d344264e5938e168cfbbd2c8fab5f572ebeda4`).
 
-Copyright (c) ppy Pty Ltd and osu-resources contributors. Licensed under the [Creative Commons Attribution-NonCommercial 4.0 International](https://creativecommons.org/licenses/by-nc/4.0/) licence; the full text is in `crates/dawsu-application/assets/default-sounds/LICENCE.md`. They are provided as-is, with no warranty. They may be shared for non-commercial purposes only, so no build that contains them may be sold. This is not an endorsement by ppy.
+Copyright (c) ppy Pty Ltd and osu-resources contributors. Licensed under the [Creative Commons Attribution-NonCommercial 4.0 International](https://creativecommons.org/licenses/by-nc/4.0/) licence; the full text is in `assets/osu-defaults-cc-by-nc/LICENSE.txt`. They are provided as-is, with no warranty. These audio assets are licensed separately from dawsu!'s `GPL-3.0-or-later` source code and may be shared for non-commercial purposes only, so any build compiled with `bundle-osu-defaults` must not be sold. Build with `--no-default-features` to omit them and use synthesized in-memory fallbacks. This is not an endorsement by ppy.

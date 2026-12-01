@@ -3,6 +3,7 @@ name = "dawsu-graph-audio"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 # Audio analysis for the node graph (module map: references dawsu-foundation and dawsu-graph only).

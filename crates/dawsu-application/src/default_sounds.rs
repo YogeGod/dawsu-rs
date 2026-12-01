@@ -1,27 +1,34 @@
-//! osu!'s default hit and slider sounds, shipped inside dawsu!.
+//! osu!'s default hit and slider sounds, optionally shipped inside dawsu!.
 //!
 //! The default sounds folder from the Preferences comes first, as a player's skin comes before
-//! osu!'s own sounds. A sound that folder lacks plays from the copy dawsu! ships, so no default
-//! hitnormal, whistle, finish, clap, slide, slider whistle or tick is "Sample unavailable".
+//! osu!'s own sounds. A sound that folder lacks plays from the fallback copy dawsu! provides, so
+//! no default hitnormal, whistle, finish, clap, slide, slider whistle or tick is "Sample
+//! unavailable".
 //!
-//! The 21 files are unchanged copies of osu!'s classic skin sounds, `Skins/Legacy/` in
-//! ppy/osu-resources at tag 2026.1021.0 (commit 46d344264e5938e168cfbbd2c8fab5f572ebeda4): the
-//! resources package osu!lazer 131fe72 uses (osu.Game/osu.Game.csproj:42), and the folder its
-//! default classic skin reads (osu.Game/Skinning/DefaultLegacySkin.cs:42). They are licensed
-//! CC BY-NC 4.0 by ppy Pty Ltd: see `assets/default-sounds/README.md` and
-//! THIRD-PARTY-NOTICES.md.
+//! When compiled with the default `bundle-osu-defaults` feature, the 21 files are unchanged copies
+//! of osu!'s classic skin sounds, `Skins/Legacy/` in ppy/osu-resources at tag 2026.1021.0 (commit
+//! 46d344264e5938e168cfbbd2c8fab5f572ebeda4): the resources package osu!lazer 131fe72 uses
+//! (osu.Game/osu.Game.csproj:42), and the folder its default classic skin reads
+//! (osu.Game/Skinning/DefaultLegacySkin.cs:42). They are licensed CC BY-NC 4.0 by ppy Pty Ltd:
+//! see `assets/osu-defaults-cc-by-nc/README.md`, `assets/osu-defaults-cc-by-nc/LICENSE.txt`, and
+//! `THIRD-PARTY-NOTICES.md`.
+//!
+//! When compiled without `bundle-osu-defaults` (`--no-default-features`), no CC BY-NC audio assets
+//! are embedded; lightweight synthesized in-memory PCM WAV buffers are generated on demand instead.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(feature = "bundle-osu-defaults")]
 macro_rules! sound {
     ($name:literal) => {
-        ($name, include_bytes!(concat!("../assets/default-sounds/", $name)) as &[u8])
+        ($name, include_bytes!(concat!("../../../assets/osu-defaults-cc-by-nc/", $name)) as &[u8])
     };
 }
 
-/// The shipped sounds by file name: the four hit sounds and the three slider sounds of each set.
+/// The shipped osu! default sounds by file name: the four hit sounds and the three slider sounds of each set.
+#[cfg(feature = "bundle-osu-defaults")]
 pub(crate) const DEFAULT_SOUNDS: [(&str, &[u8]); 21] = [
     sound!("normal-hitnormal.wav"),
     sound!("normal-hitwhistle.wav"),
@@ -46,31 +53,156 @@ pub(crate) const DEFAULT_SOUNDS: [(&str, &[u8]); 21] = [
     sound!("drum-sliderwhistle.wav"),
 ];
 
+#[cfg(not(feature = "bundle-osu-defaults"))]
+#[derive(Clone, Copy)]
+enum FallbackKind {
+    Tone(f32, u32),
+    Clap(f32, u32),
+}
+
+#[cfg(not(feature = "bundle-osu-defaults"))]
+const FALLBACK_SPECS: [(&str, FallbackKind); 21] = [
+    ("normal-hitnormal.wav", FallbackKind::Tone(68.0, 36)),
+    ("normal-hitwhistle.wav", FallbackKind::Tone(2800.0, 32)),
+    ("normal-hitfinish.wav", FallbackKind::Tone(440.0, 48)),
+    ("normal-hitclap.wav", FallbackKind::Clap(2400.0, 42)),
+    ("normal-sliderslide.wav", FallbackKind::Tone(330.0, 40)),
+    ("normal-slidertick.wav", FallbackKind::Tone(1100.0, 18)),
+    ("normal-sliderwhistle.wav", FallbackKind::Tone(990.0, 36)),
+    ("soft-hitnormal.wav", FallbackKind::Tone(62.0, 36)),
+    ("soft-hitwhistle.wav", FallbackKind::Tone(2500.0, 32)),
+    ("soft-hitfinish.wav", FallbackKind::Tone(392.0, 48)),
+    ("soft-hitclap.wav", FallbackKind::Clap(2100.0, 42)),
+    ("soft-sliderslide.wav", FallbackKind::Tone(294.0, 40)),
+    ("soft-slidertick.wav", FallbackKind::Tone(988.0, 18)),
+    ("soft-sliderwhistle.wav", FallbackKind::Tone(880.0, 36)),
+    ("drum-hitnormal.wav", FallbackKind::Tone(56.0, 36)),
+    ("drum-hitwhistle.wav", FallbackKind::Tone(3200.0, 32)),
+    ("drum-hitfinish.wav", FallbackKind::Tone(330.0, 48)),
+    ("drum-hitclap.wav", FallbackKind::Clap(2700.0, 42)),
+    ("drum-sliderslide.wav", FallbackKind::Tone(260.0, 40)),
+    ("drum-slidertick.wav", FallbackKind::Tone(1040.0, 18)),
+    ("drum-sliderwhistle.wav", FallbackKind::Tone(820.0, 36)),
+];
+
+#[cfg(not(feature = "bundle-osu-defaults"))]
+fn synthesize_pcm_wav(kind: FallbackKind) -> Vec<u8> {
+    const SAMPLE_RATE: u32 = 44_100;
+    let duration_ms = match kind {
+        FallbackKind::Tone(_, ms) | FallbackKind::Clap(_, ms) => ms,
+    };
+    let frames = (SAMPLE_RATE * duration_ms) / 1000;
+    let data_bytes = frames * 2;
+    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes()); // PCM chunk size
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM format
+    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+    wav.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+    wav.extend_from_slice(&(SAMPLE_RATE * 2).to_le_bytes()); // byte rate
+    wav.extend_from_slice(&2u16.to_le_bytes()); // block align
+    wav.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    for i in 0..frames {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let sample = match kind {
+            FallbackKind::Tone(freq_hz, _) => {
+                let env = (1.0 - (i as f32 / frames as f32)).powi(2);
+                (2.0 * std::f32::consts::PI * freq_hz * t).sin() * env * 14_000.0
+            }
+            FallbackKind::Clap(freq_hz, _) => {
+                // Three spaced transient bursts inside 42 ms so acoustic drum detection hears a clap.
+                let ms = t * 1000.0;
+                let burst = [2.0_f32, 15.0, 28.0]
+                    .iter()
+                    .map(|&center| {
+                        let d = (ms - center) / 2.2;
+                        (-d * d).exp()
+                    })
+                    .fold(0.0_f32, f32::max);
+                let carrier = 0.6 * (2.0 * std::f32::consts::PI * freq_hz * t).sin()
+                    + 0.4 * (2.0 * std::f32::consts::PI * (freq_hz * 1.47) * t).sin();
+                carrier * burst * 14_000.0
+            }
+        };
+        wav.extend_from_slice(&(sample as i16).to_le_bytes());
+    }
+    wav
+}
+
+#[cfg(not(feature = "bundle-osu-defaults"))]
+fn fallback_sounds() -> &'static [(&'static str, Vec<u8>)] {
+    static FALLBACKS: OnceLock<Vec<(&'static str, Vec<u8>)>> = OnceLock::new();
+    FALLBACKS.get_or_init(|| {
+        FALLBACK_SPECS
+            .iter()
+            .map(|&(name, kind)| (name, synthesize_pcm_wav(kind)))
+            .collect()
+    })
+}
+
+fn find_sound(file_name: &str) -> Option<(&'static str, &'static [u8])> {
+    #[cfg(feature = "bundle-osu-defaults")]
+    {
+        DEFAULT_SOUNDS
+            .iter()
+            .copied()
+            .find(|(name, _)| name.eq_ignore_ascii_case(file_name))
+    }
+    #[cfg(not(feature = "bundle-osu-defaults"))]
+    {
+        fallback_sounds()
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(file_name))
+            .map(|(name, bytes)| (*name, bytes.as_slice()))
+    }
+}
+
+fn content_hash() -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mut mix = |bytes: &[u8]| {
+        for &b in bytes {
+            hash = (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    #[cfg(feature = "bundle-osu-defaults")]
+    for (name, bytes) in DEFAULT_SOUNDS {
+        mix(name.as_bytes());
+        mix(bytes);
+    }
+    #[cfg(not(feature = "bundle-osu-defaults"))]
+    for (name, bytes) in fallback_sounds() {
+        mix(name.as_bytes());
+        mix(bytes);
+    }
+    hash
+}
+
 /// The folder in dawsu!'s own data folder (one per user, never a shared temporary folder) the
-/// shipped sounds are written to, so the audio code can read them like any other file. Its name
-/// carries a hash of the sounds, so another dawsu! version never reads this version's files.
+/// fallback sounds are written to, so the audio code can read them like any other file. Its name
+/// carries a hash of the sounds, so another dawsu! version or build variant never collides.
 fn folder() -> &'static PathBuf {
     static FOLDER: OnceLock<PathBuf> = OnceLock::new();
     FOLDER.get_or_init(|| {
-        let hash = DEFAULT_SOUNDS
-            .iter()
-            .flat_map(|(name, bytes)| name.as_bytes().iter().chain(bytes.iter()))
-            .fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3));
+        let hash = content_hash();
         crate::data_folder().join(format!("default-sounds-{hash:016x}"))
     })
 }
 
-/// The shipped sound named `file_name` (any letter case, such as `soft-hitclap.wav`), on
-/// disk. It is written again when the file is missing or changed. `None` when dawsu! ships no
-/// sound by that name, or the folder can't be written.
+/// The default sound named `file_name` (any letter case, such as `soft-hitclap.wav`), on
+/// disk. It is written again when the file is missing or changed. `None` when dawsu! has no
+/// default sound by that name, or the folder can't be written.
 pub(crate) fn path(file_name: &str) -> Option<PathBuf> {
     path_in(folder(), file_name)
 }
 
 fn path_in(folder: &Path, file_name: &str) -> Option<PathBuf> {
-    let (name, bytes) = DEFAULT_SOUNDS.iter().find(|(name, _)| name.eq_ignore_ascii_case(file_name))?;
+    let (name, bytes) = find_sound(file_name)?;
     let target = folder.join(name);
-    let intact = || std::fs::read(&target).is_ok_and(|on_disk| on_disk == *bytes);
+    let intact = || std::fs::read(&target).is_ok_and(|on_disk| on_disk == bytes);
     if intact() {
         return Some(target);
     }
@@ -106,14 +238,15 @@ mod tests {
                 let name = format!("{set}-{sound}.wav");
                 let path = path(&name).unwrap_or_else(|| panic!("{name} is shipped"));
                 assert_eq!(path.file_name().unwrap(), name.as_str());
-                let (_, bytes) = DEFAULT_SOUNDS.iter().find(|(n, _)| *n == name).unwrap();
-                assert_eq!(std::fs::read(&path).unwrap(), *bytes, "{name} on disk");
+                let (_, bytes) = find_sound(&name).unwrap();
+                assert_eq!(std::fs::read(&path).unwrap(), bytes, "{name} on disk");
                 let clip = dawsu_audio::decode(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
                 assert!(!clip.samples.is_empty() && clip.samples.iter().any(|s| s.abs() > 0.01), "{name} is not silent");
             }
         }
     }
 
+    #[cfg(feature = "bundle-osu-defaults")]
     #[test]
     fn the_files_are_the_unchanged_osu_resources_files() {
         // Sizes from `git ls-tree -l 2026.1021.0 osu.Game.Resources/Skins/Legacy/` in ppy/osu-resources.
@@ -147,6 +280,18 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "bundle-osu-defaults"))]
+    #[test]
+    fn synthetic_fallbacks_are_lightweight_valid_wavs() {
+        let sounds = fallback_sounds();
+        assert_eq!(sounds.len(), 21);
+        for (name, bytes) in sounds {
+            assert_eq!(&bytes[..4], b"RIFF", "{name}");
+            assert_eq!(&bytes[8..12], b"WAVE", "{name}");
+            assert!(bytes.len() < 8_192, "{name} should stay lightweight ({} bytes)", bytes.len());
+        }
+    }
+
     #[test]
     fn names_match_in_any_letter_case_and_other_names_are_not_shipped() {
         assert_eq!(path("Soft-SliderSlide.WAV").unwrap().file_name().unwrap(), "soft-sliderslide.wav");
@@ -157,18 +302,18 @@ mod tests {
 
     #[test]
     fn a_missing_or_changed_file_is_written_again() {
-        const DRUM_TICK: &[u8] = DEFAULT_SOUNDS[19].1;
+        let (_, drum_tick) = find_sound("drum-slidertick.wav").unwrap();
         let scratch = dawsu_test_support::Scratch::new("default-sounds");
         let folder = scratch.path("sounds");
         let path = path_in(&folder, "drum-slidertick.wav").unwrap();
         assert_eq!(path, folder.join("drum-slidertick.wav"));
-        assert_eq!(std::fs::read(&path).unwrap(), DRUM_TICK);
+        assert_eq!(std::fs::read(&path).unwrap(), drum_tick);
         std::fs::write(&path, b"changed").unwrap();
         assert_eq!(path_in(&folder, "drum-slidertick.wav").unwrap(), path);
-        assert_eq!(std::fs::read(&path).unwrap(), DRUM_TICK, "a changed file is written again");
+        assert_eq!(std::fs::read(&path).unwrap(), drum_tick, "a changed file is written again");
         std::fs::remove_file(&path).unwrap();
         path_in(&folder, "drum-slidertick.wav").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), DRUM_TICK, "a missing file is written again");
+        assert_eq!(std::fs::read(&path).unwrap(), drum_tick, "a missing file is written again");
         let left: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(left, ["drum-slidertick.wav"], "no part file is left");
     }

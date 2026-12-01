@@ -120,7 +120,7 @@ if ($Vst3HostExe) {
     Write-Warning "dawsu_vst3_host.exe not found; packaging without VST3 sidecar."
 }
 
-foreach ($doc in @("README.md", "THIRD-PARTY-NOTICES.md")) {
+foreach ($doc in @("LICENSE", "README.md", "THIRD-PARTY-NOTICES.md")) {
     $docPath = Join-Path $RepoRoot $doc
     if (Test-Path $docPath) {
         Copy-Item $docPath (Join-Path $StageDir $doc)

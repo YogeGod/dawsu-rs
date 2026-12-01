@@ -21,6 +21,7 @@ default-members = ["apps/tauri"]
 [workspace.package]
 edition = "2024"
 rust-version = "1.100.0"
+license = "GPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
