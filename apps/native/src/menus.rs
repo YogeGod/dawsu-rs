@@ -28,7 +28,10 @@ pub const WINDOWS: [&str; 36] = [
 ];
 
 /// The rows that work with no difficulty open (`enabled: "idle"` in Tauri `commands.js`, plus `quickStart`).
-const WITHOUT_MAP: [&str; 9] = ["preferences", "folders", "quickStart", "openFromOsu", "openCrashLogs", "helpWiki", "helpFaq", "helpBugReport", "audioOutput"];
+const WITHOUT_MAP: [&str; 11] = [
+    "preferences", "folders", "quickStart", "openFromOsu", "openCrashLogs",
+    "helpWiki", "helpFaq", "helpBugReport", "audioOutput", "importOsz", "shortcuts",
+];
 
 /// Rows whose Tauri `enabled` rule is `"document"` (need a map and no running job; stay on in Keysounds mode and mid-stroke).
 const DOCUMENT_ROWS: [&str; 12] = [
@@ -37,12 +40,11 @@ const DOCUMENT_ROWS: [&str; 12] = [
 ];
 
 /// Rows that stay enabled in Keysounds mode under the default `"edit"` rule (Tauri `keysoundsSafe` in `commands.js`).
-const KEYSOUNDS_SAFE: [&str; 26] = [
+const KEYSOUNDS_SAFE: [&str; 25] = [
     "openFolder", "save", "startScreen",
     "play", "stop", "goToStart", "goToEnd", "playbackStart", "returnOnStop", "follow", "cycle", "playLocatorRange", "speed", "muteSong",
     "difficulty",
     "browser", "inspector", "volumePanel", "laneNames", "songWaveform", "objectLines", "zoomIn", "zoomOut", "fit", "viewSettings",
-    "quickStart",
 ];
 
 /// Tauri's `PLAYBACK_SPEEDS`.
@@ -224,7 +226,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                         let shortcut = keys.get(command).map(String::as_str).unwrap_or("");
                         let button = egui::Button::new(label).shortcut_text(shortcut);
                         if ui.add_enabled(enabled(id, has_map, &checks.rules), button).clicked() {
-                            if checks.rules.keys_mode && matches!(id, "undo" | "redo") {
+                            if id == "importOsz" || id == "shortcuts" {
+                                ask = Some(Ask::Window(id));
+                            } else if checks.rules.keys_mode && matches!(id, "undo" | "redo") {
                                 ask = Some(Ask::KeysHistory(id == "undo"));
                             } else {
                                 app.command(command);
@@ -398,13 +402,20 @@ mod tests {
         assert!(enabled("redo", true, &Rules { history_position: 1, ..idle }));
         assert!(!enabled("undo", true, &Rules { keys_mode: true, keys_can_undo: false, ..idle }));
         assert!(enabled("undo", true, &Rules { keys_mode: true, keys_can_undo: true, ..idle }));
+        assert!(!enabled("undo", true, &Rules { keys_mode: true, keys_can_undo: true, busy_job: true, ..idle }));
         assert!(!enabled("redo", true, &Rules { keys_mode: true, keys_can_redo: false, ..idle }));
         assert!(enabled("redo", true, &Rules { keys_mode: true, keys_can_redo: true, ..idle }));
+        assert!(!enabled("redo", true, &Rules { keys_mode: true, keys_can_redo: true, busy_job: true, ..idle }));
         assert!(!enabled("editRange", true, &idle));
         assert!(enabled("editRange", true, &Rules { range: true, ..idle }));
+        assert!(!enabled("soundSetPlacement", true, &idle));
+        assert!(enabled("soundSetPlacement", true, &Rules { placement: true, ..idle }));
         assert!(!enabled("clearDrumStem", true, &idle), "no stem");
         assert!(enabled("toggleStemMonitor", true, &Rules { stem_loaded: true, ..idle }));
         assert!(enabled("deleteActiveLane", true, &Rules { active_lane_deletable: true, ..idle }));
+        assert!(!enabled("revertOriginal", true, &idle));
+        assert!(enabled("revertOriginal", true, &Rules { original_snapshot: true, ..idle }));
+        assert!(!enabled("revertOriginal", true, &Rules { original_snapshot: true, keys_mode: true, ..idle }));
         assert!(!enabled("undoRevert", true, &Rules { undo_revert: true, keys_mode: true, ..idle }));
         assert!(!enabled("sharedBase", true, &Rules { keys_mode: true, ..idle }));
         assert!(enabled("sharedBase", true, &Rules { busy: true, busy_job: false, ..idle }), "document rule allows open stroke");
@@ -418,7 +429,12 @@ mod tests {
         assert!(!enabled("save", true, &Rules { busy: true, ..idle }), "default edit off while busy/stroke");
         assert!(enabled("openMap", false, &idle), "idle row works with no map");
         assert!(enabled("audioOutput", false, &idle), "idle row works with no map");
+        assert!(enabled("importOsz", false, &idle), "idle row works with no map");
+        assert!(enabled("importOsz", true, &Rules { keys_mode: true, ..idle }), "idle row stays on in Keysounds");
+        assert!(enabled("shortcuts", false, &idle), "idle row works with no map");
+        assert!(enabled("shortcuts", true, &Rules { keys_mode: true, ..idle }), "idle row stays on in Keysounds");
         assert!(!enabled("openMap", false, &Rules { busy: true, ..idle }), "idle row off while busy");
+        assert!(!enabled("importOsz", false, &Rules { busy: true, ..idle }), "idle row off while busy");
         assert!(!enabled("play", false, &idle), "map row off with no map");
         assert!(!enabled("exportStyle", true, &idle), "never rule");
     }

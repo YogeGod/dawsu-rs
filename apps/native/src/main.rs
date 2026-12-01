@@ -693,8 +693,16 @@ impl eframe::App for Native {
                     Some(menus::Ask::OpenMap) => {
                         if let Some(map) = rfd::FileDialog::new().add_filter("osu! difficulty", &["osu"]).pick_file() {
                             self.app.request_open(map);
+                            self.start.home = false;
                         }
                     }
+                    Some(menus::Ask::Window("importOsz")) => {
+                        if let Some(path) = rfd::FileDialog::new().set_title("Import an .osz").add_filter("osu! beatmap archive", &["osz"]).pick_file() {
+                            self.app.request_open(path);
+                            self.start.home = false;
+                        }
+                    }
+                    Some(menus::Ask::Window("shortcuts")) => self.prefs.show_tab("shortcuts"),
                     Some(menus::Ask::Palette) => self.palette.open(),
                     Some(menus::Ask::PlaybackStart(mode)) => self.playback_start = mode,
                     Some(menus::Ask::KeysHistory(undo)) => {
