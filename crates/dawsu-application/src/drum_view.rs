@@ -247,6 +247,8 @@ impl DrumView {
             && let Ok(json) = write_dawsudrum(&kit.preset)
         {
             app.set_saved_drum_map(Some(json), Some(kit.enabled));
+        } else {
+            app.set_saved_drum_map(None, None);
         }
     }
 
@@ -415,9 +417,9 @@ impl DrumView {
             if let Some(mut kit) = self.mapsets.remove(&folder) {
                 app.ensure_vst_kit_lanes(&mut kit.preset, true);
                 self.per_diff.insert(expected_map.to_path_buf(), kit);
-                self.persist_per_diff(app);
             }
         }
+        self.persist_per_diff(app);
         self.sync_app(app);
         Ok(())
     }

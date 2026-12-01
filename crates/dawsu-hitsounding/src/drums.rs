@@ -867,7 +867,17 @@ pub fn drum_map_from_kit(
         if trimmed.is_empty() {
             "Instrument kit".to_string()
         } else {
-            trimmed.chars().take(MAX_NAME_UTF16).collect()
+            let mut out = String::new();
+            let mut units = 0usize;
+            for ch in trimmed.chars() {
+                let len = ch.len_utf16();
+                if units + len > MAX_NAME_UTF16 {
+                    break;
+                }
+                out.push(ch);
+                units += len;
+            }
+            out
         }
     };
     let mut tom_num = 0usize;

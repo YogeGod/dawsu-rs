@@ -284,5 +284,29 @@ mod drum_vst_routing_tests {
         let restored = fresh_drums.active_map(&app).expect("saved drum map should restore");
         assert_eq!(restored.name, "GGD P5");
         assert_eq!(restored.rows.len(), summary.row_count);
+
+        // Switching away to a built-in osu! preset must clear saved per-diff drum_map_json so
+        // GGD P5 does not resurrect on the next reopen.
+        fresh_drums
+            .apply_action_and_sync(
+                &mut app,
+                &hs_path,
+                crate::drum_view::DrumMapAction::LoadBuiltin {
+                    name: "Two kicks".into(),
+                },
+            )
+            .expect("switch to built-in preset");
+        assert_eq!(app.saved_drum_map(), (None, None));
+        app.request_open(hs_path.clone());
+        while app.busy {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let mut reopened_drums = crate::drum_view::DrumView::for_editor();
+        reopened_drums.sync_on_document_open(&mut app);
+        assert!(
+            reopened_drums.active_map(&app).is_none(),
+            "old GGD P5 per-diff kit must not resurrect after switching away"
+        );
     }
 }
