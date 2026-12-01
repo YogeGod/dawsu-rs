@@ -259,6 +259,7 @@ impl eframe::App for Native {
             return;
         };
         let app: &mut Application = &mut guard;
+        let jobs = jobs::Jobs { shared: shared.clone(), busy: self.busy.clone() };
         app.poll();
         let closing = closing::guard(&ctx, &mut *app, &mut self.closing);
         let path = app.document().map(|d| d.path.clone());
@@ -525,7 +526,7 @@ impl eframe::App for Native {
         egui::Panel::top("transport").exact_size(43.0).frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0))).show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                let entered = chrome::well(ui, 32.0, |ui| drums::mode_bar(ui, &mut *app, &mut self.drums, self.drum_view.as_ref(), &mut self.drum_ui, &mut self.keys_mode));
+                let entered = chrome::well(ui, 32.0, |ui| drums::mode_bar(ui, &mut *app, &mut self.drums, self.drum_view.as_ref(), &mut self.drum_ui, &mut self.keys_mode, &jobs));
                 if entered {
                     self.roll_for = None;
                 }
@@ -599,7 +600,7 @@ impl eframe::App for Native {
             egui::ScrollArea::vertical().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).show(ui, |ui| {
                 ui.set_style(inner);
                 if self.keys_mode {
-                    roll::inspector(ui, &mut *app, &mut self.roll, self.scene.as_ref().is_some_and(|s| s.snap));
+                    roll::inspector(ui, &mut *app, &mut self.roll, self.scene.as_ref().is_some_and(|s| s.snap), &jobs);
                 }
                 // The map preview sits at the top of the Inspector while View › Map preview is on.
                 if self.map_preview {
@@ -639,7 +640,7 @@ impl eframe::App for Native {
                     }
                     let _ = ui.add(egui::Button::selectable(true, "Mixer"));
                 });
-                mixer::show(ui, &mut *app, self.scene.as_ref(), &self.lanes, &mut self.mixer);
+                mixer::show(ui, &mut *app, self.scene.as_ref(), &self.lanes, &mut self.mixer, &jobs);
             });
             self.mixer_rect = Some(panel.response.rect);
         }
@@ -839,11 +840,11 @@ impl eframe::App for Native {
         if std::mem::take(&mut self.drum_ui.advanced) {
             self.drum_vst.show();
         }
-        drum_vst::window(&ctx, &mut *app, &mut self.drums, &mut self.drum_vst);
+        drum_vst::window(&ctx, &mut *app, &mut self.drums, &mut self.drum_vst, &jobs);
         if std::mem::take(&mut self.roll.bounce) {
             self.key_bounce.show();
         }
-        bounce::kit_window(&ctx, &mut *app, &mut self.drums, &mut self.kit_bounce);
+        bounce::kit_window(&ctx, &mut *app, &mut self.drums, &mut self.kit_bounce, &jobs);
         prefs::window(&ctx, &mut *app, &mut self.prefs);
         self.add_lane.show(&ctx, &mut *app);
         self.time_sig.show(&ctx, &mut *app);
@@ -873,7 +874,7 @@ impl eframe::App for Native {
         let draw = dawsu_editor::tools::ToolKind::Draw.command().id;
         let draw_key = app.shortcuts().into_iter().find(|(id, _, _)| *id == draw).and_then(|s| s.2.first().cloned());
         quick_start::show(&ctx, &*app, self.start.home, draw_key.as_deref(), &mut self.quick);
-        bounce::keys_window(&ctx, &mut *app, &mut self.roll, &mut self.key_bounce);
+        bounce::keys_window(&ctx, &mut *app, &mut self.roll, &mut self.key_bounce, &jobs);
         self.prompt_open = prompts::show(&ctx, &mut *app);
         if self.keys_mode {
             roll::chord_window(&ctx, &mut *app, &mut self.roll);

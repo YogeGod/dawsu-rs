@@ -54,6 +54,10 @@ pub struct Roll {
     policy: &'static str,
     /// Bounce & Deduplicate… was picked (the app opens the dialog).
     pub bounce: bool,
+    /// Generate [Keysounds] running on its own thread (`jobs.rs`).
+    generating: Option<crate::jobs::Pending<Result<Value, String>>>,
+    /// A track's VST3 or SoundFont load running on its own thread, with what it loads.
+    loading: Option<(Value, crate::jobs::Pending<Result<Value, String>>)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -74,7 +78,7 @@ impl Ramp {
 
 impl Default for Roll {
     fn default() -> Self {
-        Roll { summary: None, selected: None, ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, ramp: None, scanning: false, typing: ks::Typing::default(), held: Vec::new(), chords_open: false, policy: "flatten_polyphonic", bounce: false }
+        Roll { summary: None, selected: None, ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, ramp: None, scanning: false, typing: ks::Typing::default(), held: Vec::new(), chords_open: false, policy: "flatten_polyphonic", bounce: false, generating: None, loading: None }
     }
 }
 
@@ -663,7 +667,26 @@ fn instrument_choices(summary: &Summary) -> Vec<&ks::Plugin> {
 /// The Inspector in Keysounds mode (Tauri `InspectorKeysounds`): the active track, its instrument
 /// slot (the piano button opens the list, the Edit icon the VST3's window), the note tools, the
 /// scale, and the project. Every button sends the action the Tauri section sends.
-pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap_on: bool) {
+pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap_on: bool, jobs: &crate::jobs::Jobs) {
+    // A load's answer: the summary it brings, and the SoundFont's toast.
+    if let Some((payload, answer)) = roll.loading.as_ref().and_then(|(payload, p)| p.poll().map(|a| (payload.clone(), a.and_then(|a| a)))) {
+        roll.loading = None;
+        let loaded = answer.and_then(|a| serde_json::from_value::<Summary>(a).map_err(|e| format!("Keysounds: {e}")));
+        if roll.take(loaded) && payload["kind"] == "load_soundfont" {
+            crate::toasts::show(crate::toasts::Input { tone: "success", title: "SoundFont loaded".into(), body: payload["path"].as_str().unwrap_or_default().into(), ..Default::default() });
+        }
+    }
+    // Generate's answer, once its thread has one.
+    if let Some(answer) = roll.generating.as_ref().and_then(crate::jobs::Pending::poll) {
+        roll.generating = None;
+        match answer.and_then(|a| a) {
+            Ok(answer) => {
+                crate::bounce::tell_generated(app, &answer["generated"]);
+                roll.take_answer(answer);
+            }
+            Err(error) => crate::toasts::show(crate::toasts::Input { tone: "error", title: "Generate [Keysounds]".into(), body: error, ..Default::default() }),
+        }
+    }
     let p = &crate::theme::palette();
     if roll.scanning
         && let Some(result) = app.poll_vst3_scan()
@@ -721,7 +744,6 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                     if ui.add_enabled(summary.sidecar_available, egui::Button::new(label)).clicked()
                         && let Some(t) = &track
                     {
-                        // shortcut: loads on the UI thread (a large sampler takes seconds).
                         asks.push(Ask::Send(json!({ "kind": "load_vst3", "trackId": t.id, "pluginPath": plugin.path, "pluginUid": plugin.id, "pluginName": plugin.name })));
                         ui.close();
                     }
@@ -867,16 +889,22 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         });
     });
     for ask in asks {
-        roll.run(app, ask);
-    }
-    if generate {
-        match app.keysounds_action(&json!({ "kind": "generate_keysounds" })) {
-            Ok(answer) => {
-                crate::bounce::tell_generated(app, &answer["generated"]);
-                roll.take_answer(answer);
+        match ask {
+            // A track's plug-in or SoundFont loads on its own thread under the busy screen (plan
+            // task 4); a load cannot be cancelled.
+            Ask::Send(payload) if matches!(payload["kind"].as_str(), Some("load_vst3" | "load_soundfont")) => {
+                if roll.loading.is_none() {
+                    let what = payload["pluginName"].as_str().map(str::to_string).or_else(|| payload["path"].as_str().and_then(|p| std::path::Path::new(p).file_name()).map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| "the instrument".into());
+                    let sent = payload.clone();
+                    roll.loading = Some((payload, jobs.spawn(&format!("Loading {what}…"), None, move |app| app.keysounds_action(&sent))));
+                }
             }
-            Err(error) => crate::toasts::show(crate::toasts::Input { tone: "error", title: "Generate [Keysounds]".into(), body: error, ..Default::default() }),
+            ask => roll.run(app, ask),
         }
+    }
+    if generate && roll.generating.is_none() {
+        // The render runs on its own thread, with Cancel on the busy screen (plan task 3).
+        roll.generating = Some(jobs.spawn("Generating [Keysounds]…", Some(app.bounce_cancel.clone()), |app| app.keysounds_action(&json!({ "kind": "generate_keysounds" }))));
     }
 }
 

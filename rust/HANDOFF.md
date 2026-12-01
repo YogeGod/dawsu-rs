@@ -21,6 +21,8 @@ Where it stands (2026-11-30): waves 0 to 4 are done (wave 4 ran as a chain, W4-1
 
 Next: wave 5 (MAP.md); each unit's Left column lists what wave 4 left out.
 
+Long jobs (branch `claude/native-editor-thread`, plan docs/plans/2026-11-30-native-editor-thread.md): the app is `Arc<Mutex<Application>>`; `ui()` locks it each frame. `jobs.rs` runs a render or a plug-in load on its own thread with the lock held, names it in the busy slot (the UI draws the busy screen, with Cancel for renders, instead of touching the app) and answers through `Pending`. A window keeps its `Pending` and applies the answer when it arrives: the bounce dialogs, Generate [Keysounds], VST3 Settings, the drum instrument slot, a keysound track's VST3 or SoundFont, and the Mixer's Add FX.
+
 Live checks: the VST3 host sidecar is not in this worktree; point `DAWSU_VST3_HOST` at
 `E:\dawsu-build\vst3-host-build\bin\dawsu_vst3_host.exe`. A recent Tauri build for side-by-sides is
 `E:\dawsu-build\wt\capture-v5\target\debug\dawsu-tauri.exe` (read-only; it opens maps through its

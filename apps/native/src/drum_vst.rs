@@ -19,6 +19,9 @@ pub struct DrumVstWindow {
     render: String,
     /// The render plan's line, read again each second (not each frame) and when Exact changes.
     plan: Option<(f64, bool, String)>,
+    /// Render drums to WAVs, and a plug-in load, running on their own threads (`jobs.rs`).
+    rendering: Option<crate::jobs::Pending<Result<String, String>>>,
+    loading: Option<crate::jobs::Pending<Result<(), String>>>,
 }
 
 impl DrumVstWindow {
@@ -35,7 +38,21 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, state: &mut DrumVstWindow) {
+pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, state: &mut DrumVstWindow, jobs: &crate::jobs::Jobs) {
+    if let Some(answer) = state.rendering.as_ref().and_then(crate::jobs::Pending::poll) {
+        state.rendering = None;
+        state.render = answer.and_then(|a| a).unwrap_or_else(|error| error);
+    }
+    if let Some(answer) = state.loading.as_ref().and_then(crate::jobs::Pending::poll) {
+        state.loading = None;
+        match answer.and_then(|a| a) {
+            Ok(()) => {
+                drums.sync_app(app);
+                state.status.clear();
+            }
+            Err(error) => state.status = error,
+        }
+    }
     if !state.open {
         return;
     }
@@ -144,26 +161,23 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
             ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
         }
         ui.label(RichText::new(plan).small().color(p.secondary));
-        if ui.add_enabled(loaded, egui::Button::new("Render drums to WAVs…")).clicked() {
+        if ui.add_enabled(loaded && state.rendering.is_none(), egui::Button::new("Render drums to WAVs…")).clicked() {
             drums.sync_app(app);
-            state.render = match app.render_drum_vst_with_options(mode(state.exact), BounceAudioFormat::Wav16, false, true) {
-                Ok((plan, outputs)) => format!("Staged {} and switched {} onto lanes (written to the mapset when you Save).", plural(outputs.len(), "WAV file", "WAV files"), plural(plan.assignments.len(), "mapped hit", "mapped hits")),
-                Err(error) => error,
-            };
+            // The render runs on its own thread, with Cancel on the busy screen (plan task 3).
+            let exact = state.exact;
+            state.rendering = Some(jobs.spawn("Rendering drums to WAVs…", Some(app.bounce_cancel.clone()), move |app| {
+                app.render_drum_vst_with_options(mode(exact), BounceAudioFormat::Wav16, false, true)
+                    .map(|(plan, outputs)| format!("Staged {} and switched {} onto lanes (written to the mapset when you Save).", plural(outputs.len(), "WAV file", "WAV files"), plural(plan.assignments.len(), "mapped hit", "mapped hits")))
+            }));
         }
         if !state.render.is_empty() {
             ui.label(RichText::new(&state.render).small());
         }
     });
-    if let Some(path) = load {
-        // The plug-in loads on the UI thread, as the instrument slot's pick does.
-        match app.load_drum_vst(path, None) {
-            Ok(_) => {
-                drums.sync_app(app);
-                state.status.clear();
-            }
-            Err(error) => state.status = error.to_string(),
-        }
+    if let Some(path) = load.filter(|_| state.loading.is_none()) {
+        // The plug-in loads on its own thread; a load cannot be cancelled (plan task 4).
+        let name = format!("Loading {}…", path.file_stem().map_or_else(|| "the plug-in".into(), |s| s.to_string_lossy().into_owned()));
+        state.loading = Some(jobs.spawn(&name, None, move |app| app.load_drum_vst(path, None).map(|_| ()).map_err(|e| e.to_string())));
     }
     if !open {
         state.open = false;

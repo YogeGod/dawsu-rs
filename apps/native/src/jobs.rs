@@ -23,19 +23,16 @@ impl BusySlot {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "the jobs move behind spawn in task 3 of the plan"))]
     fn set(&self, busy: Option<Busy>) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = busy;
     }
 }
 
 /// A job's answer, once it has one. A job that panicked answers with the panic's message.
-#[cfg_attr(not(test), expect(dead_code, reason = "the jobs move behind spawn in task 3 of the plan"))]
 pub struct Pending<T> {
     rx: mpsc::Receiver<Result<T, String>>,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the jobs move behind spawn in task 3 of the plan"))]
 impl<T> Pending<T> {
     pub fn poll(&self) -> Option<Result<T, String>> {
         self.rx.try_recv().ok()
@@ -44,7 +41,6 @@ impl<T> Pending<T> {
 
 /// Runs `work` on its own thread with the shared value locked for the whole job. The slot names
 /// the job until the lock is free again.
-#[cfg_attr(not(test), expect(dead_code, reason = "the jobs move behind spawn in task 3 of the plan"))]
 pub fn spawn<A: Send + 'static, T: Send + 'static>(shared: &Arc<Mutex<A>>, busy: &BusySlot, name: &str, cancel: Option<BounceCancelToken>, work: impl FnOnce(&mut A) -> T + Send + 'static) -> Pending<T> {
     busy.set(Some(Busy { name: name.to_string(), cancel }));
     let (tx, rx) = mpsc::channel();
@@ -60,8 +56,20 @@ pub fn spawn<A: Send + 'static, T: Send + 'static>(shared: &Arc<Mutex<A>>, busy:
     Pending { rx }
 }
 
+/// What a window needs to start a job: the shared app and the busy slot.
+#[derive(Clone)]
+pub struct Jobs {
+    pub shared: Arc<Mutex<dawsu_application::Application>>,
+    pub busy: BusySlot,
+}
+
+impl Jobs {
+    pub fn spawn<T: Send + 'static>(&self, name: &str, cancel: Option<BounceCancelToken>, work: impl FnOnce(&mut dawsu_application::Application) -> T + Send + 'static) -> Pending<T> {
+        spawn(&self.shared, &self.busy, name, cancel, work)
+    }
+}
+
 /// The lock, poisoned or not.
-#[cfg_attr(not(test), expect(dead_code, reason = "the jobs move behind spawn in task 3 of the plan"))]
 pub fn lock<A>(shared: &Mutex<A>) -> MutexGuard<'_, A> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }

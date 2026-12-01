@@ -173,6 +173,8 @@ struct Choice {
 /// being typed in Drum Map Setup.
 #[derive(Default)]
 pub struct DrumUi {
+    /// The instrument slot's plug-in load running on its own thread (`jobs.rs`).
+    loading: Option<crate::jobs::Pending<Result<(), String>>>,
     pub setup: bool,
     pub editor: bool,
     /// Bounce VST3 Kit… was picked (the app opens the dialog).
@@ -239,7 +241,15 @@ fn act(app: &mut Application, drums: &mut DrumView, action: DrumMapAction) {
 /// The Hitsounds / Drums / Keysounds switch (the Tauri toolbar's mode buttons: Drums again opens
 /// Drum Map Setup) and, in the Drums view or with a VST3 loaded, the drum instrument slot. True
 /// when Keysounds mode was just entered.
-pub fn mode_bar(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: Option<&DrumViewSnapshot>, state: &mut DrumUi, keys: &mut bool) -> bool {
+pub fn mode_bar(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: Option<&DrumViewSnapshot>, state: &mut DrumUi, keys: &mut bool, jobs: &crate::jobs::Jobs) -> bool {
+    if let Some(answer) = state.loading.as_ref().and_then(crate::jobs::Pending::poll) {
+        state.loading = None;
+        let answer = answer.and_then(|a| a);
+        if answer.is_ok() {
+            drums.sync_app(app);
+        }
+        report(app, answer);
+    }
     if state.scanning {
         poll_scan(app, state);
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
@@ -268,7 +278,7 @@ pub fn mode_bar(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, 
     }
     let live = app.drum_vst().map(|v| (v.plugin_name.clone(), v.plugin_uid.clone().unwrap_or_else(|| v.plugin_path.clone()), v.is_enabled(), v.routed_notes().len()));
     if (enabled && !*keys) || live.is_some() {
-        instrument_slot(ui, app, drums, live, state);
+        instrument_slot(ui, app, live, state, jobs);
     }
     entered
 }
@@ -276,7 +286,7 @@ pub fn mode_bar(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, 
 /// The drum instrument slot: the piano button names what plays the kit and opens the list (the
 /// built-in kits, the scanned VST3 instruments, Scan, Drum Map…); the Edit instrument icon beside
 /// it opens the loaded VST3's own window.
-fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, live: Option<(String, String, bool, usize)>, state: &mut DrumUi) {
+fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, live: Option<(String, String, bool, usize)>, state: &mut DrumUi, jobs: &crate::jobs::Jobs) {
     let active = live.as_ref().filter(|l| l.2);
     let name = active.map_or("Samples".to_string(), |l| l.0.clone());
     // Tauri's instrument chip: the piano icon and the name in 12 px semibold accent, cut at about
@@ -328,14 +338,11 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
                 let same = live.as_ref().is_some_and(|l| l.1 == choice.uid || l.1 == choice.path.to_string_lossy());
                 if same {
                     app.set_drum_vst_enabled(true);
-                } else {
-                    // shortcut: loads on the UI thread (a large sampler takes seconds); move to a
-                    // thread with the W4-4 bounce work.
-                    let loaded = app.load_drum_vst(choice.path.clone(), Some(choice.uid.clone()).filter(|u| !u.is_empty())).map_err(|e| e.to_string());
-                    if loaded.is_ok() {
-                        drums.sync_app(app);
-                    }
-                    report(app, loaded.map(|_| ()));
+                } else if state.loading.is_none() {
+                    // A large sampler takes seconds to load: it loads on its own thread under the
+                    // busy screen (editor-thread plan task 4); a load cannot be cancelled.
+                    let (path, uid) = (choice.path.clone(), Some(choice.uid.clone()).filter(|u| !u.is_empty()));
+                    state.loading = Some(jobs.spawn(&format!("Loading {}…", choice.name), None, move |app| app.load_drum_vst(path, uid).map(|_| ()).map_err(|e| e.to_string())));
                 }
                 ui.close();
             }

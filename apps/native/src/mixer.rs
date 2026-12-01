@@ -162,6 +162,8 @@ pub fn latency_label(samples: f64, sample_rate: f64) -> String {
 /// The Mixer's state between frames: whether it shows, the strip whose FX are open, the FX state.
 #[derive(Default)]
 pub struct Mixer {
+    /// Add FX's plug-in load running on its own thread (`jobs.rs`).
+    adding: Option<crate::jobs::Pending<Result<dawsu_application::mixer_fx::MixerFxSnapshot, String>>>,
     pub open: bool,
     /// The spectrum panel beside the master strip.
     pub spectrum: crate::spectrum::Spectrum,
@@ -276,7 +278,17 @@ fn strip(ui: &mut egui::Ui, name: &str, foot: (&str, &str), colour: Option<&str>
 }
 
 /// The Mixer tab: the strips, the open strip's FX, the master output.
-pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, lanes: &Lanes, mixer: &mut Mixer) {
+pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, lanes: &Lanes, mixer: &mut Mixer, jobs: &crate::jobs::Jobs) {
+    if let Some(answer) = mixer.adding.as_ref().and_then(crate::jobs::Pending::poll) {
+        mixer.adding = None;
+        match answer.and_then(|a| a) {
+            Ok(snapshot) => {
+                mixer.fx = Some(snapshot);
+                mixer.fx_error = None;
+            }
+            Err(error) => mixer.fx_error = Some(error),
+        }
+    }
     let p = &crate::theme::palette();
     let prefs = app.preferences().clone();
     let (master_peak, song_peak, hitsound_peak) = app.audio_peaks();
@@ -368,7 +380,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         });
         if mixer.fx_strip.is_some() {
             ui.separator();
-            fx_bar(ui, app, mixer);
+            fx_bar(ui, app, mixer, jobs);
         }
         ui.separator();
         // The master output: its fader (0.2 to 1), level and peak, and its FX.
@@ -405,12 +417,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
 
 /// The open strip's VST3 inserts (Tauri `PluginWrapperBar`): each insert's power, name, latency,
 /// order, A/B bank, mix and window; Add FX from the scanned effects; the FX undo and redo.
-fn fx_bar(ui: &mut egui::Ui, app: &mut Application, mixer: &mut Mixer) {
+fn fx_bar(ui: &mut egui::Ui, app: &mut Application, mixer: &mut Mixer, jobs: &crate::jobs::Jobs) {
     let p = &crate::theme::palette();
     let Some((key, label)) = mixer.fx_strip.clone() else { return };
     let Some(fx) = mixer.fx.clone() else { return };
     let slots = fx.strips.get(&key).cloned().unwrap_or_default();
     let mut result: Option<Result<MixerFxSnapshot, String>> = None;
+    let mut adding = None;
     ui.vertical(|ui| {
         ui.set_width(316.0);
         ui.horizontal(|ui| {
@@ -492,12 +505,17 @@ fn fx_bar(ui: &mut egui::Ui, app: &mut Application, mixer: &mut Mixer) {
                         ui.selectable_value(&mut mixer.effect, i, label);
                     }
                 });
-                if ui.add_enabled(slots.len() < 8, egui::Button::new("Add FX")).clicked() {
-                    result = Some(app.mixer_fx_add_insert(&key, picked.path.to_string_lossy().into_owned(), picked.uid.clone(), Some(picked.name.clone())));
+                if ui.add_enabled(slots.len() < 8 && mixer.adding.is_none(), egui::Button::new("Add FX")).clicked() {
+                    // The insert's plug-in loads on its own thread under the busy screen (plan task 4).
+                    let (key, path, uid, name) = (key.clone(), picked.path.to_string_lossy().into_owned(), picked.uid.clone(), picked.name.clone());
+                    adding = Some(jobs.spawn(&format!("Loading {name}…"), None, move |app| app.mixer_fx_add_insert(&key, path, uid, Some(name))));
                 }
             }
         });
     });
+    if adding.is_some() {
+        mixer.adding = adding;
+    }
     match result {
         Some(Ok(snapshot)) => {
             mixer.fx = Some(snapshot);

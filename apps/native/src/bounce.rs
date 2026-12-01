@@ -126,11 +126,13 @@ pub struct KitBounce {
     bounced: f64,
     /// A render asked for: it runs next frame, once "Rendering…" has shown.
     job: Option<(Job, bool)>,
+    /// The render running on its own thread (`jobs.rs`), and what it is.
+    pending: Option<(Job, crate::jobs::Pending<Result<Value, String>>)>,
 }
 
 impl Default for KitBounce {
     fn default() -> Self {
-        KitBounce { open: false, exact: false, format: "ogg_vorbis", auto_trim: true, normalize: true, samples: Vec::new(), base: 0.0, bounced: 0.0, job: None }
+        KitBounce { open: false, exact: false, format: "ogg_vorbis", auto_trim: true, normalize: true, samples: Vec::new(), base: 0.0, bounced: 0.0, job: None, pending: None }
     }
 }
 
@@ -149,44 +151,46 @@ impl KitBounce {
     }
 }
 
-pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, state: &mut KitBounce) {
+pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, state: &mut KitBounce, jobs: &crate::jobs::Jobs) {
     if !state.open {
         return;
     }
-    match state.job {
-        Some((job, true)) => {
-            state.job = None;
-            drums.sync_app(app);
-            if job == Job::Render {
-                match app.preview_drum_vst_render_with_options(state.mode(), state.audio_format(), state.normalize, state.auto_trim) {
-                    Ok(res) => {
-                        state.samples = res["samples"].as_array().cloned().unwrap_or_default();
-                        state.base = res["baseBytes"].as_f64().unwrap_or(0.0);
-                        state.bounced = res["bouncedBytes"].as_f64().unwrap_or(0.0);
-                    }
-                    Err(error) => {
-                        state.samples.clear();
-                        app.set_error(Some(format!("Bounce Preview: {error}")));
-                    }
-                }
-            } else {
-                match app.render_drum_vst_with_options(state.mode(), state.audio_format(), state.normalize, state.auto_trim) {
-                    Ok((plan, outputs)) => {
-                        app.set_status(format!("Bounced VST3 drums: staged {} samples across {} hits.", outputs.len(), plan.assignments.len()));
-                        state.open = false;
-                        return;
-                    }
-                    Err(error) => app.set_error(Some(format!("Bounce VST3 Kit: {error}"))),
-                }
+    // The render's answer, once its thread has one (a job that panicked answers with an error).
+    if let Some((job, answer)) = state.pending.as_ref().and_then(|(job, p)| p.poll().map(|a| (*job, a.and_then(|r| r)))) {
+        state.pending = None;
+        match (job, answer) {
+            (Job::Render, Ok(res)) => {
+                state.samples = res["samples"].as_array().cloned().unwrap_or_default();
+                state.base = res["baseBytes"].as_f64().unwrap_or(0.0);
+                state.bounced = res["bouncedBytes"].as_f64().unwrap_or(0.0);
             }
+            (Job::Render, Err(error)) => {
+                state.samples.clear();
+                app.set_error(Some(format!("Bounce Preview: {error}")));
+            }
+            (Job::Commit, Ok(res)) => {
+                app.set_status(format!("Bounced VST3 drums: staged {} samples across {} hits.", res["staged"], res["hits"]));
+                state.open = false;
+                return;
+            }
+            (Job::Commit, Err(error)) => app.set_error(Some(format!("Bounce VST3 Kit: {error}"))),
         }
-        Some((job, false)) => {
-            state.job = Some((job, true));
-            ctx.request_repaint();
-        }
-        None => {}
     }
-    let busy = state.job.is_some();
+    // A render asked for runs on its own thread, with Cancel on the busy screen (plan task 3).
+    if let Some((job, _)) = state.job.take() {
+        drums.sync_app(app);
+        let (mode, format, normalize, trim) = (state.mode(), state.audio_format(), state.normalize, state.auto_trim);
+        let cancel = Some(app.bounce_cancel.clone());
+        let pending = match job {
+            Job::Render => jobs.spawn("Rendering the VST3 kit preview…", cancel, move |app| app.preview_drum_vst_render_with_options(mode, format, normalize, trim)),
+            Job::Commit => jobs.spawn("Bouncing the VST3 kit…", cancel, move |app| {
+                app.render_drum_vst_with_options(mode, format, normalize, trim).map(|(plan, outputs)| json!({ "staged": outputs.len(), "hits": plan.assignments.len() }))
+            }),
+        };
+        state.pending = Some((job, pending));
+        ctx.request_repaint();
+    }
+    let busy = state.job.is_some() || state.pending.is_some();
     let mut open = true;
     egui::Window::new("Bounce VST3 Drum Kit").id(egui::Id::unique("bounce-kit")).open(&mut open).collapsible(false).default_width(520.0).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
         ui.add_enabled_ui(!busy, |ui| {
@@ -238,11 +242,13 @@ pub struct KeyBounce {
     format: &'static str,
     preview: Option<Value>,
     job: Option<(Job, bool)>,
+    /// The render running on its own thread (`jobs.rs`), and what it is.
+    pending: Option<(Job, crate::jobs::Pending<Result<Value, String>>)>,
 }
 
 impl Default for KeyBounce {
     fn default() -> Self {
-        KeyBounce { open: false, velocity_buckets: 4, duration_ms: 50, flatten: true, format: "ogg_vorbis", preview: None, job: None }
+        KeyBounce { open: false, velocity_buckets: 4, duration_ms: 50, flatten: true, format: "ogg_vorbis", preview: None, job: None, pending: None }
     }
 }
 
@@ -277,37 +283,36 @@ pub fn generated_text(generated: &Value) -> Option<String> {
     Some(format!("[Keysounds] generated: wrote {file} with {notes}{}", if unsynced > 0 { format!(" ({unsynced} not on an object).") } else { ".".into() }))
 }
 
-pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate::roll::Roll, state: &mut KeyBounce) {
+pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate::roll::Roll, state: &mut KeyBounce, jobs: &crate::jobs::Jobs) {
     if !state.open {
         return;
     }
-    match state.job {
-        Some((job, true)) => {
-            state.job = None;
-            let kind = if job == Job::Render { "preview_bounce" } else { "generate_keysounds" };
-            match app.keysounds_action(&state.options(kind)) {
-                Ok(answer) => {
-                    if job == Job::Render {
-                        state.preview = answer.get("bouncePreview").cloned();
-                    } else {
-                        tell_generated(app, &answer["generated"]);
-                        state.open = false;
-                    }
-                    roll.take_answer(answer);
-                    if !state.open {
-                        return;
-                    }
+    if let Some((job, answer)) = state.pending.as_ref().and_then(|(job, p)| p.poll().map(|a| (*job, a.and_then(|r| r)))) {
+        state.pending = None;
+        match answer {
+            Ok(answer) => {
+                if job == Job::Render {
+                    state.preview = answer.get("bouncePreview").cloned();
+                } else {
+                    tell_generated(app, &answer["generated"]);
+                    state.open = false;
                 }
-                Err(error) => crate::toasts::show(crate::toasts::Input { tone: "error", title: (if job == Job::Render { "Bounce preview" } else { "Generate [Keysounds]" }).into(), body: error, ..Default::default() }),
+                roll.take_answer(answer);
+                if !state.open {
+                    return;
+                }
             }
+            Err(error) => crate::toasts::show(crate::toasts::Input { tone: "error", title: (if job == Job::Render { "Bounce preview" } else { "Generate [Keysounds]" }).into(), body: error, ..Default::default() }),
         }
-        Some((job, false)) => {
-            state.job = Some((job, true));
-            ctx.request_repaint();
-        }
-        None => {}
     }
-    let busy = state.job.is_some();
+    if let Some((job, _)) = state.job.take() {
+        let kind = if job == Job::Render { "preview_bounce" } else { "generate_keysounds" };
+        let options = state.options(kind);
+        let name = if job == Job::Render { "Rendering the keysound preview…" } else { "Generating [Keysounds]…" };
+        state.pending = Some((job, jobs.spawn(name, Some(app.bounce_cancel.clone()), move |app| app.keysounds_action(&options))));
+        ctx.request_repaint();
+    }
+    let busy = state.job.is_some() || state.pending.is_some();
     let empty = Vec::new();
     let preview = state.preview.clone().unwrap_or_default();
     let samples = preview["samples"].as_array().unwrap_or(&empty);
