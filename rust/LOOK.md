@@ -85,7 +85,7 @@ Each region is checked with a crop like the ones below.
   - Icons: the 79 icons are embedded (`assets/icons`, `icon_data.rs`); the pieces live in `chrome.rs` (well, pill, icon button, divider).
   - Header (`header.rs`): the ◆ dawsu! mark, the menus pill, the map chip with its difficulty list, the transport (segments with Tauri's states, the readout with BPM, TIME and the selection as osu!'s timestamp), Export… in the accent, Save, and the three panel switches.
   - Ribbon: the mode well with icons and the instrument chip; Select, Draw and Erase with ▾ for the other tools; Audition and Object lines; the Playhead well with icon toggles; Snap with the Objects pill, the 1/4 chip and ▾ for the grid options.
-  - Left:
+  - Left: nothing; the semibold text and the ◂ tab it listed are done in Looks 7 and 10.
 - **Look 2, lane column:** done. [screens/look-2-lane-column.png](screens/look-2-lane-column.png) has Tauri on the left and native on the right; the rows line up to the pixel.
   - The lanes that show are now the scene's `lane_order`, as Tauri's are: 8 lanes on [Dignity], not 18. This is a behaviour fix: native showed the unused default skin lanes the map hides.
   - New rows: 'Show 12 default lanes' when some are hidden (`show_default_skin_lanes`), then Add lane.
@@ -96,7 +96,7 @@ Each region is checked with a crop like the ones below.
     - the 40 px ruler with zoom out and in, Fit all, shorter and taller lanes;
     - the 83 px Song row with its teal strip and M.
   - Left:
-    - The strip's Capture, Apply and Apply all, and its matched counts.
+    - The strip's matched counts (Capture, Apply and Apply all are in Look 7).
     - The Song row's S, sound-first and Song stem buttons are drawn but greyed (no native feature behind them yet).
     - Tauri's disabled ↕ glyph in the ruler tools.
 - **Look 3, Inspector and panel frames:** done. [screens/look-3-inspector.png](screens/look-3-inspector.png) has Tauri on the left and native on the right.
@@ -105,7 +105,7 @@ Each region is checked with a crop like the ones below.
   - The Inspector's section heads are Tauri's: the grip on the left, then the chevron and a 12 px title. Bodies are indented 12 px, with a rule between sections.
   - The empty Selection: Edit range… and Scale by volume… (they run those commands), the Insert volume field, and Protect normals and Audition as switches (`chrome::switch`).
   - Lane: the name with its folder, the sample file, Lane colour as a round swatch with the colour's name, and Replace sample…. Mute, Solo and ▶ left this section; Tauri has them on the lane row.
-  - Left: Map preview is off by default in native (Tauri keeps it on in its view state), and native has no 'Open in its own window'.
+  - Left: nothing; Map preview's default and its own window are in Look 9.
 - **Look 4, Browser:** done. [screens/look-4-browser.png](screens/look-4-browser.png) has Tauri on the left and native on the right.
   - Head: the black search field with its icon; the open-mapset and open-library folder buttons; Mapset and Library as a segmented control; the small tag chips.
   - List: 28 px rows with a speaker icon and '…' names under a 'Mapset samples' root row. Library folders use the same rows.
@@ -122,12 +122,13 @@ Each region is checked with a crop like the ones below.
   - Playhead well: Tauri's glyph, a 1 px line under a small accent triangle, before 'Playhead'.
   - Lanes ▾ is gone from the ribbon. Tauri has no button for its Lanes popover: Filter lanes… (Ctrl+F) opens it with the filter focused, and native now does the same. Before, native's Filter lanes… did nothing (the edit dialog dropped the request).
   - Strip: Capture, and Apply and Apply all while the Shared Base is on. Capture and Apply run at once with Tauri's toasts; a Capture over an existing Base and Apply all ask first in the Base Studio window.
-  - Left: the tabs' matched counts; about 16 px more space after the instrument chip than in Tauri; semibold text (above).
+  - Not tried by hand (each needs a click or a key): the Lanes popover through Filter lanes… and Ctrl+F (the binding is `commands.rs` `filter`, Ctrl+F), the strip's Capture, Apply and Apply all, and the ◂ tab. Built, clippy-clean and drawn in the captures; their behaviour is unchecked.
+  - Left: the tabs' matched counts; about 16 px more space after the instrument chip than in Tauri.
 - **Look 8, lane column:** done. [screens/look-8-lanes.png](screens/look-8-lanes.png) has Tauri on the left and native on the right.
   - Lane toolbar: Tauri's muted ↕ glyph before Shorter and Taller lanes.
   - Song row: the AudioLines bars on the teal strip; the waveform and sound-first toggles as Tauri's AudioWaveform and Music icons.
   - '+ Show 12 default lanes' and '+ Add lane' as Tauri's text rows: a 14 px + at 23 px and the 13 px label from 38 px.
-  - Left: semibold names; Song solo and Sound-first are not in the native app yet, so they stay greyed.
+  - Left: Song solo and Sound-first are not in the native app yet, so they stay greyed.
 - **Look 9, Map preview:** done. [screens/look-9-map-preview.png](screens/look-9-map-preview.png) has Tauri on the left and native on the right.
   - On at start, as Tauri's `mapPreview`, at the top of the Inspector.
   - The playfield at most 176 px wide and centred; under it 'Skin' with Browse… at the right, the skin list across the panel, and 'Open in its own window'.
@@ -139,3 +140,15 @@ Each region is checked with a crop like the ones below.
   - Inspector: buttons and rows flush with the section heads, text lines inset 12 px (`summary`), and an always-shown scroll bar in the right gutter in Tauri's greys.
   - Browser: the search row 8 px lower, as in Tauri.
   - Left: the scroll bar is 9 px; Tauri's (the WebView's) is a 9 px thumb on a 15 px track. Inspector sections run a few px taller than Tauri's.
+
+## The timeline canvas, like for like
+
+Looks 1 to 10 compared the chrome with Tauri opened at 0:00 and native at the first hit, so the canvas was never compared. [screens/canvas-like-for-like.png](screens/canvas-like-for-like.png) moves Tauri's view to native's (first hit − 1 s, 0.2 px/ms, through the editor's own `view` action over CDP) and puts Tauri on top. What differs:
+
+- Song row objects: Tauri draws them with the preview skin's hit-circle images in the map's combo colours with combo numbers (`drawGameplay`; without a skin, plain circles in the combo colour with a white edge and the number). Native draws every object as the same red circle with no number, and slider bodies as plain red bars.
+- Song row waveform: Tauri colours each column by its low, mid and high bands (`blendWaveColour`); native draws it in one teal.
+- Ruler: Tauri's bar numbers are white semibold with beat ticks under them; native's are small and grey with no ticks.
+- Lanes: Tauri shades the active lane's row and draws no object lines through the lanes; native draws a teal line through every lane at each object and shades no row.
+- Volume panel: Tauri joins the bars' tops with a level line; native draws the bars only.
+
+Also opened differently: Tauri opens a map at 0:00 at 0.12 px/ms (the editor's own view); native opens at the first hit − 1 s at 0.2 px/ms.
