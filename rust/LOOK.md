@@ -1,0 +1,80 @@
+# How native looks next to Tauri: the main editor at 1600 × 900
+
+Captured 2026-12-01 from this branch's own builds (`dawsu-tauri.exe` with the UI built from
+`apps/tauri/ui`, and `dawsu-native.exe`). Both opened the scratch [Dignity] with the same data
+folder. Each window's client area was sized to 1600 × 900 and grabbed with PrintWindow; no key or
+click was sent. Picture: [screens/w5-1-side-by-side-editor.png](screens/w5-1-side-by-side-editor.png)
+(Tauri on top).
+
+The two views do not start at the same place: Tauri opened at bar 1, native at bar 18 (each reads
+its own saved view). So this list compares layout and look; it does not compare hit positions.
+
+Pixel-identical is not the goal: a browser and egui draw text and anti-aliasing differently. The
+goal is the same layout, sizes, colours, icons and grouping, so the two read alike at a glance.
+Each region is checked with a crop like the ones below.
+
+## Gaps, region by region (Tauri → native)
+
+### 1. Top bar (the biggest difference)
+- Tauri has one 50 px header row:
+  - the ◆ dawsu! logo, then the menus;
+  - the difficulty chip ("Pan | Dignity ▾");
+  - the transport buttons as icons in one grouped well (back, forward, loop, stop, play, record ○);
+  - a large time readout (00:00.000), then small stat blocks with captions (130.0 BPM · 4/4 TIME · No selection SELECTION);
+  - a filled accent Export… button and Save with an icon;
+  - three panel-toggle icons.
+- Native has a plain menu bar with the window title and text-only Export… and Save, then a separate row with text-only transport buttons and a small monospace readout ("0.4.435 130.0 BPM 4/4").
+- Tauri's second row has:
+  - the mode pills (Hitsounds, Drums, Keysounds) with icons, in a well;
+  - the VST chip ("Matt Garstka Signatur… ▾") and its icon button;
+  - three tool pills (Select, Draw, Erase) with icons, plus ▾ for the other tools;
+  - Audition and Object lines as outlined toggles;
+  - the Playhead group as an icon cluster;
+  - Snap, its slider, an Objects pill and a 1/4 pill.
+- Native has all seven tools as text, Snap as a checkbox, Grid ▾ and Lanes ▾, the Playhead group as text toggles, and the mode buttons after it. Nothing has an icon or a well.
+
+### 2. Browser (left)
+- Tauri: a 'Browser' header in the panel's title size with a collapse icon; a search field with a search icon and two folder buttons; Mapset and Library as a segmented control (the chosen one filled with the accent); the tag chips small and outlined; the samples as a tree under 'Mapset samples', with a folder icon and a speaker icon per file; '+ Add as lane', 'Browse…' and a full-width 'Use in …' at the bottom.
+- Native: a large 'Browser' heading; plain tabs; no icons; a flat list; Browse… only in Library; the actions directly under the list instead of at the panel's foot.
+
+### 3. Lane column and timeline
+- Tauri has, above the lanes:
+  - the difficulty tab strip (Base · Copy · Dignity · Hitsounds · Keysounds, plus Capture and Base Studio…);
+  - a toolbar of icon buttons (zoom out and in, ↔ Fit all, the row-height steps).
+- Native has neither.
+- Tauri's lane rows: a lane-number column (1–8); an arm ◎ icon; folder rows with a folder icon and a count badge; names in semibold with no subtitle; VST only on lanes routed to the drum VST3.
+- Native's lane rows: no number column, no icons, a 'Normal · skin' subtitle under every name, and VST on every drum-kit lane.
+- Tauri hides the unused default skin lanes (the project's `hidden_lanes`) and offers 'Show 12 default lanes' and 'Add lane' rows. Native shows all 18 lanes. This one is a behaviour gap, not only a look gap.
+- The Song row: Tauri's header has a teal strip and the waveform / notes / Song buttons. Native has a plain label.
+- The ruler: Tauri has bar numbers with beat ticks on a darker band. Native has bar numbers on the chrome colour with no beat ticks.
+
+### 4. Volume lane and overview
+- Tauri's header has Volume and Mixer as a segmented control, a 'Linear' curve dropdown, and guide numbers 100 / 75 / 50 / 25 / 0 at the lane's left edge.
+- Native's header has 'Volume', a hint line and a Mixer button, with the guide numbers at the header's right edge.
+- The overview: Tauri says 'Objects overview' and shows 'All clear' and 'Diffs (3)' as chips. Native shows the same as plain text.
+
+### 5. Inspector (right)
+- Tauri has an 'Inspector' header with a collapse icon, and each section's drag grip ⠿ on the left before its chevron. Native has no header, and the grips are on the right.
+- Section order: Tauri starts with Map preview (on in its view state). Native starts with Selection.
+- Selection: Tauri has Edit range… and Scale by volume… buttons, an Insert volume number field with %, and Protect normals and Audition as toggle switches. Native has an Insert volume slider; Protect and Audition are only in the Edit menu.
+- Lane: Tauri shows 'Normal 100 · Normal set' in semibold with the sample file under it, and Lane colour as a round swatch with its name. Native shows 'Normal 100 · Normal', a checkbox with 'No colour', and Colour….
+
+### 6. Status bar
+- Tauri: the speeds with 100 % filled; 'Stopped · Difficulty loaded' with a dot between them; Audio warnings as a chip; on the right the counts, Pads, Fit, a zoom slider filled with the accent, and the output device.
+- Native: the same parts, but it also shows the file name (Tauri keeps it hidden), there is no dot, and the slider is not filled.
+
+### 7. Everywhere
+- Tauri draws a 1 px border between the panels and between toolbar groups; native mostly does not.
+- Tauri uses icons throughout (`apps/tauri/ui/src/icons/*.svg`, 27 stroke icons); native uses none.
+- Text sizes: Tauri's body text is 13 px Inter and its panel titles 14 px semibold. Native's panel headings are larger (the Browser's about 20 px), and its toolbar text is about the same size as Tauri's.
+
+## How it is closed
+- Icons: the 27 SVGs are rendered once to PNG and decoded with eframe's own PNG loader (as the skin sprites are), tinted per state. No new dependency.
+- Order: by how much of the screen each region takes.
+  1. Top bar and second row.
+  2. Lane column (with `hidden_lanes`).
+  3. Inspector.
+  4. Browser.
+  5. Volume lane and overview.
+  6. Status bar.
+- Each step is checked against a Tauri crop of the same region and recorded in MAP.md.
