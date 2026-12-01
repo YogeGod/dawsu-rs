@@ -12,16 +12,26 @@ pub fn playhead_group(ui: &mut egui::Ui, app: &mut Application, centre: &mut boo
     let ready = app.document().is_some() && !app.is_busy();
     let follow = crate::menus::toggle(app, "follow").unwrap_or(false);
     let returns = crate::menus::toggle(app, "returnOnStop").unwrap_or(false);
-    ui.label("Playhead");
-    if ui.add_enabled(ready, egui::Button::selectable(follow, "Follow")).on_hover_text("Scroll the timeline to keep the playhead visible").clicked() {
-        crate::menus::set_toggle(app, "follow", !follow);
-    }
-    if ui.add_enabled(ready && follow, egui::Button::selectable(*centre, "Centre")).on_hover_text("Keep the playhead in the middle while following").clicked() {
-        *centre = !*centre;
-    }
-    if ui.add_enabled(ready, egui::Button::selectable(returns, "Return")).on_hover_text("Return to the playback start when stopping").clicked() {
-        crate::menus::set_toggle(app, "returnOnStop", !returns);
-    }
+    let p = crate::theme::palette();
+    // Tauri's Playhead well: the label, then Follow, Centre and Return as 26 px icon toggles, lit in
+    // the accent with black ink when on.
+    crate::chrome::well(ui, 32.0, |ui| {
+        ui.add_space(7.0);
+        ui.label(RichText::new("Playhead").color(p.secondary));
+        ui.add_space(4.0);
+        let toggle = |ui: &mut egui::Ui, enabled: bool, name: &str, on: bool, tip: &str| {
+            ui.add_enabled_ui(enabled, |ui| crate::chrome::icon_button(ui, name, egui::vec2(26.0, 26.0), 15.0, egui::Color32::TRANSPARENT, p.accent, on, if on { egui::Color32::BLACK } else { p.secondary })).inner.on_hover_text(tip).clicked()
+        };
+        if toggle(ui, ready, "LocateFixed", follow, "Follow: scroll the timeline to keep the playhead visible") {
+            crate::menus::set_toggle(app, "follow", !follow);
+        }
+        if toggle(ui, ready && follow, "Crosshair", *centre, "Centre: keep the playhead in the middle while following") {
+            *centre = !*centre;
+        }
+        if toggle(ui, ready, "UndoDot", returns, "Return to the playback start when stopping") {
+            crate::menus::set_toggle(app, "returnOnStop", !returns);
+        }
+    });
 }
 
 /// The playhead time as the Tauri readout writes it: `01:46.052` (`clock` in transport.js).
@@ -61,123 +71,114 @@ pub fn parse_time(text: &str) -> Option<f64> {
     Some((head.parse::<f64>().ok()? * 1000.0).round())
 }
 
-/// The transport's drawn icons (the Tauri bar's glyphs, drawn rather than taken from a font).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Icon {
-    First,
-    Last,
-    Cycle,
-    Stop,
-    Play,
-    Pause,
-}
-
-/// A 28 x 24 button with `kind` drawn in it; lit when `on` (cycle on, playing).
-fn icon(ui: &mut egui::Ui, kind: Icon, on: bool) -> egui::Response {
-    use egui::{Pos2, Shape, Stroke, pos2, vec2};
-    let (rect, response) = ui.allocate_exact_size(vec2(28.0, 24.0), egui::Sense::click());
-    let p = &crate::theme::palette();
-    let fill = if on { p.selected } else if response.hovered() { p.hover } else { p.control };
-    let ink = if on { p.accent } else if ui.is_enabled() { p.text } else { p.disabled };
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 6.0, fill);
-    let c = rect.center();
-    let tri = |dir: f32, at: Pos2| Shape::convex_polygon(vec![pos2(at.x - 4.0 * dir, at.y - 5.0), pos2(at.x + 4.0 * dir, at.y), pos2(at.x - 4.0 * dir, at.y + 5.0)], ink, Stroke::NONE);
-    match kind {
-        Icon::Play => {
-            painter.add(Shape::convex_polygon(vec![pos2(c.x - 4.0, c.y - 6.0), pos2(c.x + 6.0, c.y), pos2(c.x - 4.0, c.y + 6.0)], ink, Stroke::NONE));
-        }
-        Icon::Pause => {
-            for dx in [-3.0, 3.0] {
-                painter.rect_filled(egui::Rect::from_center_size(pos2(c.x + dx, c.y), vec2(3.0, 11.0)), 1.0, ink);
-            }
-        }
-        Icon::Stop => {
-            painter.rect_filled(egui::Rect::from_center_size(c, vec2(10.0, 10.0)), 1.5, ink);
-        }
-        Icon::First => {
-            painter.rect_filled(egui::Rect::from_center_size(pos2(c.x - 5.0, c.y), vec2(2.0, 10.0)), 0.0, ink);
-            painter.add(tri(-1.0, pos2(c.x + 1.0, c.y)));
-        }
-        Icon::Last => {
-            painter.add(tri(1.0, pos2(c.x - 1.0, c.y)));
-            painter.rect_filled(egui::Rect::from_center_size(pos2(c.x + 5.0, c.y), vec2(2.0, 10.0)), 0.0, ink);
-        }
-        Icon::Cycle => {
-            // Two arrows chasing round a loop.
-            let r = 5.5;
-            painter.circle_stroke(c, r, Stroke::new(1.6, ink));
-            painter.add(Shape::convex_polygon(vec![pos2(c.x + r - 3.0, c.y - 1.0), pos2(c.x + r + 3.0, c.y - 1.0), pos2(c.x + r, c.y + 3.0)], ink, Stroke::NONE));
-            painter.add(Shape::convex_polygon(vec![pos2(c.x - r - 3.0, c.y + 1.0), pos2(c.x - r + 3.0, c.y + 1.0), pos2(c.x - r, c.y - 3.0)], ink, Stroke::NONE));
-        }
-    }
-    response
-}
-
 /// What the readout is doing: showing the time, or holding the text being typed.
 #[derive(Default)]
 pub struct Transport {
     typing: Option<String>,
 }
 
-pub fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Transport) {
+/// The transport as Tauri draws it (`TransportBar.svelte`): on a panel-coloured 40 px plate, a black
+/// bar of 34 × 30 segments (go to start and end, cycle, stop, play, MIDI record; stop lit while
+/// stopped, play green while playing, cycle in the accent, record red while armed), then the black
+/// readout: the time in 18 px semibold (click to type one), BPM and TIME, and the selection.
+pub fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Transport, selection: Option<&str>) {
+    use crate::chrome;
+    let p = crate::theme::palette();
     let has_map = app.document().is_some();
-    ui.add_enabled_ui(has_map, |ui| {
-        ui.horizontal(|ui| {
-            if icon(ui, Icon::First, false).on_hover_text("First object or hit (Z); twice: song start").clicked() {
-                app.command("first");
-            }
-            if icon(ui, Icon::Last, false).on_hover_text("Last object or hit (V); twice: song end").clicked() {
-                app.command("last");
-            }
-            let cycle = app.cycle_enabled();
-            if icon(ui, Icon::Cycle, cycle).on_hover_text("Cycle between the locators").clicked() {
-                app.set_cycle(!cycle);
-            }
-            if icon(ui, Icon::Stop, false).on_hover_text("Stop; when stopped, go to start").clicked() {
-                app.command("stop");
-            }
-            let playing = app.is_playing();
-            let play = icon(ui, if playing { Icon::Pause } else { Icon::Play }, playing).on_hover_text("Play or pause (Space)");
-            if play.clicked() {
-                app.command("play");
-            }
-            ui.separator();
-
-            // The time readout: click to type a time, Enter goes there, Esc keeps the playhead.
-            let position = app.position_ms();
-            match &mut state.typing {
-                None => {
-                    let label = egui::Button::new(RichText::new(clock(position)).monospace().size(18.0)).frame(false);
-                    if ui.add(label).on_hover_text("Go to time: click and type 01:54.385, 1:54 or 114.5").clicked() {
-                        state.typing = Some(clock(position));
-                    }
-                }
-                Some(text) => {
-                    let edit = ui.add(egui::TextEdit::singleline(text).desired_width(110.0).font(egui::TextStyle::Monospace));
-                    edit.request_focus();
-                    let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
-                    if enter {
-                        if let Some(ms) = parse_time(text) {
-                            app.seek(ms);
+    egui::Frame::new().fill(p.panel).corner_radius(8).inner_margin(egui::Margin::symmetric(5, 3)).show(ui, |ui| {
+        ui.set_height(34.0);
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.horizontal_centered(|ui| {
+            ui.add_enabled_ui(has_map, |ui| {
+                egui::Frame::new().fill(chrome::WELL).corner_radius(6).inner_margin(1).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 1.0;
+                    ui.horizontal(|ui| {
+                        let playing = app.is_playing();
+                        let cycle = app.cycle_enabled();
+                        let armed = app.tap_recording_armed();
+                        let seg = |ui: &mut egui::Ui, name: &str, on: bool, ink: egui::Color32| chrome::icon_button(ui, name, egui::vec2(34.0, 30.0), 15.0, p.chrome, p.selected, on, ink);
+                        if seg(ui, "SkipBack", false, p.text).on_hover_text("Go to start (Z; twice: the song's start)").clicked() {
+                            app.command("first");
                         }
-                        state.typing = None;
-                    } else if escape || edit.lost_focus() {
-                        state.typing = None;
+                        if seg(ui, "SkipForward", false, p.text).on_hover_text("Go to end (V; twice: the song's end)").clicked() {
+                            app.command("last");
+                        }
+                        if seg(ui, "Repeat2", cycle, if cycle { p.accent } else { p.text }).on_hover_text("Cycle between L and R").clicked() {
+                            app.set_cycle(!cycle);
+                        }
+                        if seg(ui, "Square", !playing, p.text).on_hover_text("Stop").clicked() {
+                            app.command("stop");
+                        }
+                        if seg(ui, "Play", playing, if playing { p.play } else { p.text }).on_hover_text("Play or pause (Space)").clicked() {
+                            app.command("play");
+                        }
+                        if seg(ui, "Circle", false, if armed { p.error } else { p.text }).on_hover_text(if armed { "Stop MIDI recording and add the notes" } else { "Arm MIDI recording" }).clicked() {
+                            let divisor = app.document().map(|d| d.composer.spacing.divisions());
+                            if let Err(error) = app.toggle_midi_recording(None, None, divisor) {
+                                app.set_error(Some(error));
+                            }
+                        }
+                    });
+                });
+            });
+            // The readout: time, BPM, TIME and the selection, on black.
+            egui::Frame::new().fill(chrome::WELL).corner_radius(7).inner_margin(egui::Margin::symmetric(0, 0)).show(ui, |ui| {
+                ui.set_height(34.0);
+                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.horizontal_centered(|ui| {
+                    let position = app.position_ms();
+                    match &mut state.typing {
+                        None => {
+                            let label = egui::Button::new(RichText::new(clock(position)).size(18.0).strong()).frame(false).min_size(egui::vec2(113.0, 34.0));
+                            if ui.add_enabled(has_map, label).on_hover_text("Click and type a time, such as 01:54:385, to go there").clicked() {
+                                state.typing = Some(clock(position));
+                            }
+                        }
+                        Some(text) => {
+                            let edit = ui.add(egui::TextEdit::singleline(text).desired_width(105.0).font(egui::FontId::proportional(18.0)));
+                            edit.request_focus();
+                            let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+                            if enter {
+                                if let Some(ms) = parse_time(text) {
+                                    app.seek(ms);
+                                }
+                                state.typing = None;
+                            } else if escape || edit.lost_focus() {
+                                state.typing = None;
+                            }
+                        }
                     }
-                }
-            }
-
-            // "bar.beat.tick · 130.0 BPM · 4/4 · snap", split as the Tauri readout splits it.
-            let text = musical_position_text(app, position).unwrap_or_default();
-            let mut fields = text.split(" · ");
-            let (bar_beat, tempo, meter) = (fields.next().unwrap_or("–"), fields.next().unwrap_or("–"), fields.next().unwrap_or("–"));
-            ui.separator();
-            ui.label(RichText::new(bar_beat).monospace());
-            ui.label(RichText::new(tempo).monospace());
-            ui.label(RichText::new(meter).monospace());
+                    let text = musical_position_text(app, position).unwrap_or_default();
+                    let mut fields = text.split(" · ").skip(1);
+                    let (tempo, meter) = (fields.next().unwrap_or("–").trim_end_matches(" BPM").to_string(), fields.next().unwrap_or("–").to_string());
+                    let cell = |ui: &mut egui::Ui, value: &str, caption: &str, size: f32, ink: egui::Color32| {
+                        chrome_divider(ui);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.add_space(2.0);
+                            ui.label(RichText::new(value).size(size).color(ink));
+                            ui.label(RichText::new(caption).size(11.0).color(p.muted));
+                        });
+                    };
+                    cell(ui, &tempo, "BPM", 12.0, p.text);
+                    cell(ui, &meter, "TIME", 12.0, p.text);
+                    cell(ui, selection.unwrap_or("No selection"), "SELECTION", 13.0, if selection.is_some() { p.text } else { p.disabled });
+                    ui.add_space(0.0);
+                });
+            });
         });
     });
+}
+
+/// The readout's 1 × 22 px dividers (`#2b2b30`).
+fn chrome_divider(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, 22.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, crate::theme::palette().border);
+}
+
+/// `osuTimestamp`: the time as osu!'s editor writes it, `00:29:582 -`.
+pub fn osu_timestamp(ms: f64) -> String {
+    format!("{} -", clock(ms).replacen('.', ":", 1))
 }
 
 /// True while the readout holds typed text, so Space types a space instead of playing.

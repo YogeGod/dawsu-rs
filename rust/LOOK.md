@@ -78,3 +78,14 @@ Each region is checked with a crop like the ones below.
   5. Volume lane and overview.
   6. Status bar.
 - Each step is checked against a Tauri crop of the same region and recorded in MAP.md.
+
+## Progress
+
+- **Look 1, top bar and ribbon:** done. [screens/look-1-top-rows.png](screens/look-1-top-rows.png) has Tauri on top and native below.
+  - Icons: the 79 icons are embedded (`assets/icons`, `icon_data.rs`); the pieces live in `chrome.rs` (well, pill, icon button, divider).
+  - Header (`header.rs`): the ◆ dawsu! mark, the menus pill, the map chip with its difficulty list, the transport (segments with Tauri's states, the readout with BPM, TIME and the selection as osu!'s timestamp), Export… in the accent, Save, and the three panel switches.
+  - Ribbon: the mode well with icons and the instrument chip; Select, Draw and Erase with ▾ for the other tools; Audition and Object lines; the Playhead well with icon toggles; Snap with the Objects pill, the 1/4 chip and ▾ for the grid options.
+  - Left:
+    - Semibold text: egui draws the variable Inter at one weight. A static Inter SemiBold file would fix the dawsu! mark, Export… and the chips, but cutting one needs fontTools, which is not installed; installing it is a download.
+    - Small differences: Tauri's ◂ tab before the transport is missing.
+    - Small differences: Lanes ▾ is still in the ribbon; in Tauri it is in the lane column's toolbar.

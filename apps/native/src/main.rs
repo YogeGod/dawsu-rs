@@ -6,6 +6,9 @@
 
 mod add_lane;
 mod bounce;
+mod chrome;
+mod header;
+mod icon_data;
 mod browser;
 mod closing;
 mod colour;
@@ -370,9 +373,43 @@ impl eframe::App for Native {
             }
         }
 
-        egui::Panel::top("menu").show(ui, |ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
-                match menus::show(ui, &mut self.app, self.lane_options.used.is_some()) {
+        // The header row as Tauri's (`header.rs`): mark, menus, map chip, transport, Export…, Save, panels.
+        let chrome_fill = theme::palette().chrome;
+        let used_only = self.lane_options.used.is_some();
+        let selection_time = self.scene.as_ref().and_then(|s| s.selection.as_ref()).filter(|s| s.count > 0).map(|s| transport::osu_timestamp(s.start));
+        let mut header_right = header::Right::default();
+        let asked = egui::Panel::top("menu").exact_size(52.0).frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0))).show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                header::brand(ui);
+                ui.add_space(12.0);
+                chrome::divider(ui);
+                ui.add_space(12.0);
+                let asked = egui::Frame::new().fill(theme::palette().panel).corner_radius(6).inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| {
+                    ui.set_height(32.0);
+                    // As wide as its six menus, as Tauri's 280 px menu pill.
+                    ui.set_max_width(268.0);
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    egui::MenuBar::new().ui(ui, |ui| menus::show(ui, &mut self.app, used_only)).inner
+                }).inner;
+                ui.add_space(12.0);
+                header::map_chip(ui, &mut self.app, self.scene.as_ref());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    header_right = header::right(ui, &mut self.app, &mut self.mixer.open);
+                    // The transport sits in the middle of the room left, as Tauri centres it.
+                    ui.add_space(((ui.available_width() - 562.0) / 2.0).max(8.0));
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add_space(((ui.available_width() - 562.0) / 2.0).max(0.0));
+                        transport::show(ui, &mut self.app, &mut self.transport, selection_time.as_deref());
+                    });
+                });
+                asked
+            }).inner
+        }).inner;
+        if header_right.export {
+            self.export.open = true;
+        }
+        {
+                match asked {
                     Some(menus::Ask::OpenMap) => {
                         if let Some(map) = rfd::FileDialog::new().add_filter("osu! difficulty", &["osu"]).pick_file() {
                             self.app.request_open(map);
@@ -437,38 +474,17 @@ impl eframe::App for Native {
                     Some(menus::Ask::Window(_)) => {}
                     None => {}
                 }
-                ui.separator();
-                let title = self.app.document().map(|d| d.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
-                ui.label(title.unwrap_or_else(|| "No map open".into()));
-                // Export and Save, as the Tauri title bar has them.
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let open = self.app.document().is_some();
-                    if ui.add_enabled(open, egui::Button::new("Save")).on_hover_text("Save the difficulty (Ctrl+S)").clicked() {
-                        self.app.command("save");
-                    }
-                    if ui.add_enabled(open, egui::Button::new("Export…")).on_hover_text("Copy the hitsounds into the mapset's other difficulties").clicked() {
-                        self.export.open = true;
-                    }
-                });
-            });
-        });
-        egui::Panel::top("transport").show(ui, |ui| {
-            // Wraps onto a second row when the window is too narrow, so Snap is never cut off.
-            ui.horizontal_wrapped(|ui| {
-                transport::show(ui, &mut self.app, &mut self.transport);
-                ui.separator();
-                transport::playhead_group(ui, &mut self.app, &mut self.centre);
-                ui.separator();
-                if drums::mode_bar(ui, &mut self.app, &mut self.drums, self.drum_view.as_ref(), &mut self.drum_ui, &mut self.keys_mode) {
+        }
+        // The ribbon as Tauri's (`#editor-ribbon`): 43 px on the chrome colour, groups in black wells.
+        egui::Panel::top("transport").exact_size(43.0).frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0))).show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let entered = chrome::well(ui, 32.0, |ui| drums::mode_bar(ui, &mut self.app, &mut self.drums, self.drum_view.as_ref(), &mut self.drum_ui, &mut self.keys_mode));
+                if entered {
                     self.roll_for = None;
                 }
-                // The tools and Snap (about 760 px) wrap onto a second row together when they don't fit.
-                if ui.max_rect().right() - ui.cursor().left() < 760.0 {
-                    ui.end_row();
-                } else {
-                    ui.separator();
-                }
-                if tools::show(ui, &mut self.app, self.scene.as_ref(), self.keys_mode, self.view.snap_group, &self.lanes, &mut self.lane_options) {
+                ui.add_space(12.0);
+                if tools::show(ui, &mut self.app, self.scene.as_ref(), self.keys_mode, self.view.snap_group, &self.lanes, &mut self.lane_options, &mut self.centre) {
                     // Build the rows again on the next frame.
                     self.token = None;
                 }

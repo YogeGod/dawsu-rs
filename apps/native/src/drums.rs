@@ -246,14 +246,15 @@ pub fn mode_bar(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, 
     }
     let enabled = view.is_some_and(|v| v.enabled);
     let open = app.document().is_some();
-    if ui.add_enabled(open, egui::Button::selectable(!enabled && !*keys, "Hitsounds")).on_hover_text("The hitsound lanes").clicked() {
+    let pill = |ui: &mut egui::Ui, icon: &str, text: &str, on: bool| ui.add_enabled_ui(open, |ui| crate::chrome::pill(ui, crate::chrome::Pill { font: 12.0, icon_size: 13.0, ..crate::chrome::Pill::new(Some(icon), text, on) })).inner;
+    if pill(ui, "ModeHitsounds", "Hitsounds", !enabled && !*keys).on_hover_text("The hitsound lanes").clicked() {
         *keys = false;
         if enabled {
             set_view(app, drums, false);
         }
     }
     let hint = if enabled { "Drum Map Setup: which lane each drum plays" } else { "Show the lanes as drum rows" };
-    if ui.add_enabled(open, egui::Button::selectable(enabled && !*keys, "Drums")).on_hover_text(hint).clicked() {
+    if pill(ui, "ModeDrums", "Drums", enabled && !*keys).on_hover_text(hint).clicked() {
         if enabled && !*keys {
             state.setup = true;
         } else if !enabled {
@@ -261,7 +262,7 @@ pub fn mode_bar(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, 
         }
         *keys = false;
     }
-    let entered = ui.add_enabled(open, egui::Button::selectable(*keys, "Keysounds")).on_hover_text("Melodic Keysounding (Piano Roll)").clicked() && !*keys;
+    let entered = pill(ui, "ModeKeysounds", "Keysounds", *keys).on_hover_text("Melodic Keysounding (Piano Roll)").clicked() && !*keys;
     if entered {
         *keys = true;
     }
@@ -278,7 +279,18 @@ pub fn mode_bar(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, 
 fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, live: Option<(String, String, bool, usize)>, state: &mut DrumUi) {
     let active = live.as_ref().filter(|l| l.2);
     let name = active.map_or("Samples".to_string(), |l| l.0.clone());
-    let menu = ui.menu_button(format!("      {name}"), |ui| {
+    // Tauri's instrument chip: the piano icon and the name in 12 px semibold accent, cut at about
+    // 140 px, then ▾; lit while an instrument plays the kit.
+    let p = crate::theme::palette();
+    let short = if name.chars().count() > 22 { format!("{}…", name.chars().take(21).collect::<String>()) } else { name.clone() };
+    let ink = if active.is_some() { p.accent } else { p.text };
+    let text = egui::RichText::new(format!("{short}  ▾")).size(12.0).color(ink);
+    let button = match crate::chrome::icon(ui.ctx(), "Piano") {
+        Some(t) => egui::Button::image_and_text(egui::Image::new((t.id(), egui::vec2(13.0, 13.0))).tint(ink), text),
+        None => egui::Button::new(text),
+    };
+    let button = button.fill(if active.is_some() { p.selected } else { egui::Color32::TRANSPARENT }).corner_radius(4).min_size(egui::vec2(0.0, 26.0));
+    let menu = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
         // The scan's list as it is now (another scan, the Keysounds one too, may have ended since).
         if !state.scanning {
             poll_scan(app, state);
@@ -351,10 +363,10 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
         Some((plugin, _, true, lanes)) => format!("Drum instrument: {plugin} plays {lanes} lanes. Click to choose another"),
         _ => "Drum instrument: the lanes' samples play. Click to choose a VST3 instrument".to_string(),
     };
-    let response = menu.response.on_hover_text(title);
-    piano_icon(ui, response.rect);
+    menu.0.on_hover_text(title);
     let loaded = live.as_ref().map(|l| l.0.clone());
-    let edit = ui.add_enabled(loaded.is_some(), egui::Button::new("Edit")).on_hover_text(loaded.as_ref().map_or("Load a VST3 instrument first".into(), |n| format!("Open {n}'s window")));
+    let edit = ui.add_enabled_ui(loaded.is_some(), |ui| crate::chrome::icon_button(ui, "EditInstrument", egui::vec2(31.0, 26.0), 13.0, egui::Color32::TRANSPARENT, p.selected, false, p.text)).inner;
+    let edit = edit.on_hover_text(loaded.as_ref().map_or("Load a VST3 instrument first".into(), |n| format!("Open {n}'s window")));
     if edit.clicked() {
         let result = app.open_drum_vst_editor();
         report(app, result);

@@ -31,7 +31,8 @@ pub fn pills() -> [(ToolKind, &'static str); 7] {
 /// The tool pills and Snap. In Keysounds mode only Select, Draw and Erase: the roll treats the
 /// other tools as Select (Tauri `rollTool`).
 /// Returns whether the lane options changed which lanes show.
-pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, keys: bool, group: Option<crate::snap::Group>, lanes: &crate::timeline::Lanes, lane_options: &mut crate::popovers::LaneOptions) -> bool {
+#[expect(clippy::too_many_arguments, reason = "the ribbon's groups, each owned elsewhere")]
+pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, keys: bool, group: Option<crate::snap::Group>, lanes: &crate::timeline::Lanes, lane_options: &mut crate::popovers::LaneOptions, centre: &mut bool) -> bool {
     let mut lanes_changed = false;
     ui.add_enabled_ui(app.document().is_some(), |ui| {
         let tool = app.tool();
@@ -41,13 +42,54 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             let id = kind.command().id;
             shortcuts.iter().find(|(c, _, _)| *c == id).map(|(_, about, keys)| crate::status::tool_title(about, keys.first().map(String::as_str)))
         };
-        let hints: Vec<Option<String>> = pills().iter().map(|(kind, _)| hint(*kind)).collect();
-        for ((kind, label), hint) in pills().into_iter().zip(hints).filter(|((kind, _), _)| !keys || matches!(kind, ToolKind::Select | ToolKind::Draw | ToolKind::Erase)) {
-            if ui.selectable_label(tool == kind, label).on_hover_text(hint.unwrap_or_default()).clicked() {
-                app.set_tool(kind);
+        let hints: Vec<(ToolKind, String)> = pills().iter().map(|(k, _)| (*k, hint(*k).unwrap_or_default())).collect();
+        drop(shortcuts);
+        let hint = |kind: ToolKind| hints.iter().find(|(k, _)| *k == kind).map(|(_, t)| t.clone());
+        // Tauri's tool well: Select, Draw and Erase, then ▾ for the others (the current one shown by
+        // its icon when it is one of them), in a black well of 26 px pills.
+        let icon_of = |kind: ToolKind| match kind {
+            ToolKind::Select => "MousePointer2",
+            ToolKind::Grab => "Hand",
+            ToolKind::Range => "Scan",
+            ToolKind::Draw => "Drumstick",
+            ToolKind::Erase => "Eraser",
+            ToolKind::Mute => "VolumeX",
+            ToolKind::Ramp => "TrendingUp",
+        };
+        let main = [ToolKind::Select, ToolKind::Draw, ToolKind::Erase];
+        crate::chrome::well(ui, 32.0, |ui| {
+            for (kind, label) in pills().into_iter().filter(|(k, _)| main.contains(k)) {
+                if crate::chrome::pill(ui, crate::chrome::Pill::new(Some(icon_of(kind)), label, tool == kind)).on_hover_text(hint(kind).unwrap_or_default()).clicked() {
+                    app.set_tool(kind);
+                }
             }
-        }
-        ui.separator();
+            if !keys {
+                let other = !main.contains(&tool);
+                let tip = if other { format!("{}, More tools (4)", name(tool)) } else { "More tools (4)".to_string() };
+                let more = crate::chrome::pill(ui, crate::chrome::Pill::new(other.then(|| icon_of(tool)), "▾", other)).on_hover_text(tip);
+                egui::Popup::menu(&more).show(|ui| {
+                    for (kind, label) in pills().into_iter().filter(|(k, _)| !main.contains(k)) {
+                        if ui.add(egui::Button::selectable(tool == kind, label)).on_hover_text(hint(kind).unwrap_or_default()).clicked() {
+                            app.set_tool(kind);
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
+        ui.add_space(12.0);
+        // Audition and Object lines as Tauri's toggle well.
+        crate::chrome::well(ui, 32.0, |ui| {
+            for (id, label, icon, tip) in [("audition", "Audition", "Audition", "Audition when placing hits"), ("objectLines", "Object lines", "ObjectLines", "Show vertical lines at gameplay objects")] {
+                let on = crate::menus::toggle(app, id).unwrap_or(false);
+                if crate::chrome::pill(ui, crate::chrome::Pill::new(Some(icon), label, on)).on_hover_text(tip).clicked() {
+                    crate::menus::set_toggle(app, id, !on);
+                }
+            }
+        });
+        ui.add_space(12.0);
+        crate::transport::playhead_group(ui, app, centre);
+        ui.add_space(12.0);
         let Some(scene) = scene else { return };
         let mode = match scene.snap_mode {
             "objects" => SnapMode::Objects,
@@ -58,14 +100,27 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         let beats = scene.beats.max(1);
         // Tauri `followGroup`: the wheel's group while it has the snap, else the snap's own.
         let group = crate::snap::next_group(group, beats, scene.divisor);
-        let picked = ui.horizontal(|ui| {
-            ui.checkbox(&mut on, "Snap");
+        let picked = crate::chrome::well(ui, 32.0, |ui| {
+            ui.add_space(9.0);
+            let p = crate::theme::palette();
+            if ui.add(egui::Label::new(egui::RichText::new("Snap").color(if on { p.secondary } else { p.muted })).sense(egui::Sense::click())).on_hover_text("Snap on or off").clicked() {
+                on = !on;
+            }
             let picked = crate::snap::slider(ui, beats, scene.divisor, scene.snap, group);
             let title = if objects { "Snapping to beatmap objects — click to switch to beat grid" } else { "Snapping to beat grid — click to snap to beatmap objects" };
             let pill = if objects { "Objects" } else { "Grid" };
-            ui.toggle_value(&mut objects, pill).on_hover_text(title);
+            // Tauri's mode pill: fully rounded, the accent outline and a faint accent fill when on.
+            let text = egui::RichText::new(pill).size(11.0).color(p.text);
+            let fill = if objects { egui::Color32::from_rgba_unmultiplied(56, 189, 248, 41) } else { egui::Color32::TRANSPARENT };
+            let stroke = egui::Stroke::new(1.0, if objects { p.accent } else { p.border });
+            if ui.add(egui::Button::new(text).fill(fill).stroke(stroke).corner_radius(99).min_size(egui::vec2(59.0, 28.0))).on_hover_text(title).clicked() {
+                objects = !objects;
+            }
+            ui.add_space(8.0);
+            crate::snap::chip(ui, beats, scene.divisor);
+            ui.add_space(4.0);
             picked
-        }).inner;
+        });
         let new_mode = if objects { SnapMode::Objects } else if mode == SnapMode::Objects { SnapMode::Grid } else { mode };
         // A stop is 1/x, so a pick sets beats to 1 (`snapAction`).
         let (beats, divisor) = picked.map_or((beats, scene.divisor), |d| (1, d));
@@ -75,7 +130,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         // Grid options and Lane options (Tauri's popovers beside the snap).
         // They stay open while their controls are used, as Tauri's popovers do; a click outside closes them.
         let stay = || egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        egui::containers::menu::MenuButton::new("Grid ▾").config(stay()).ui(ui, |ui| crate::popovers::grid_options(ui, app, scene, group));
+        egui::containers::menu::MenuButton::new("▾").config(stay()).ui(ui, |ui| crate::popovers::grid_options(ui, app, scene, group));
         if !keys {
             egui::containers::menu::MenuButton::new("Lanes ▾").config(stay()).ui(ui, |ui| lanes_changed = crate::popovers::lane_options(ui, app, scene, lanes, lane_options));
         }

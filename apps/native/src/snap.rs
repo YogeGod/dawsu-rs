@@ -129,6 +129,15 @@ fn colour(hex: &str) -> egui::Color32 {
 /// stop of its own, as 1/5 or 4/1), then the snap as a chip. Click or drag picks a stop; with
 /// keyboard focus (Tab) the arrows step finer or coarser and Home and End jump to the ends. Returns
 /// the 1/x picked when it differs from the snap.
+/// The snap's value chip after the mode pill (Tauri `.chip`): `#3a3a41`, 4 px corners, 22 px tall.
+pub fn chip(ui: &mut egui::Ui, beats: u32, divisor: u32) {
+    let p = crate::theme::palette();
+    let g = ui.painter().layout_no_wrap(format!("{beats}/{divisor}"), egui::FontId::proportional(13.0), p.text);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, 22.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 4.0, p.selected);
+    ui.painter().galley(egui::pos2(rect.left() + 8.0, rect.center().y - g.size().y / 2.0), g, p.text);
+}
+
 pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Group) -> Option<u32> {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(168.0, 20.0), egui::Sense::click_and_drag());
     let response = response.on_hover_text(format!("Snap {beats}/{divisor}{}", if on { "" } else { ", snap off" }));
@@ -163,7 +172,6 @@ pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Grou
     if response.has_focus() {
         painter.rect_stroke(rect.expand(2.0), 4.0, ui.visuals().selection.stroke, egui::StrokeKind::Outside);
     }
-    ui.label(egui::RichText::new(format!("{beats}/{divisor}")).strong().underline().color(snap));
     // A move sends a change only when the stop differs from the snap (`changesSnap`).
     picked.map(|k| STOPS[k]).filter(|&stop| divisor != beats * stop)
 }
