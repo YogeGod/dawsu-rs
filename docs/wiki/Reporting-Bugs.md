@@ -28,4 +28,4 @@ When dawsu! encounters an unexpected error, it writes a timestamped report (with
 
 ## 4. Requesting Features
 
-Before opening a **Feature Request**, check [FEATURE-COVERAGE.md](../../FEATURE-COVERAGE.md) and the other wiki pages to see if the capability is already planned or built. When filing a request, explain the mapping problem you want to solve, how you imagine it working in the editor, and how you currently work around it.
+Before opening a **Feature Request**, check [FEATURE-COVERAGE.md](../FEATURE-COVERAGE.md) and the other wiki pages to see if the capability is already planned or built. When filing a request, explain the mapping problem you want to solve, how you imagine it working in the editor, and how you currently work around it.

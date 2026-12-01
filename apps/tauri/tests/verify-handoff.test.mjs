@@ -47,7 +47,7 @@ test("isRustAffectingPath returns false for UI-only and docs/scripts paths", () 
     "apps/tauri/ui/src/parts/ToastStack.svelte",
     "apps/tauri/tests/confirm.test.mjs",
     "AGENTS.md",
-    "NOW.md",
+    "docs/PRODUCT.md",
     "tools/everyday-check.mjs",
   ];
   for (const p of uiOnlyPaths) {

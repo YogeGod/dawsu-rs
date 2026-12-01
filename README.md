@@ -48,7 +48,7 @@ New to dawsu!? Read [Setting Up](docs/wiki/Setting-Up.md) and walk through [Firs
 - **Windows 10/11 (x64):** Supported today (Setup installer and Portable ZIP).
 - **macOS & Linux:** Planned; builds and runtime checks are not yet available.
 
-See [FEATURE-COVERAGE.md](FEATURE-COVERAGE.md) for the detailed capability and verification status of every feature.
+See [docs/FEATURE-COVERAGE.md](docs/FEATURE-COVERAGE.md) for the detailed capability and verification status of every feature.
 
 ## Your Files & Credits
 

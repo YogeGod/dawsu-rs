@@ -31,7 +31,7 @@ Still open: live VST3 effect mixer returns, licensed sound packs & online map se
 
 ## Operating Context
 
-Project rules and architecture invariants live in [AGENTS.md](AGENTS.md), current sprint tracking in [NOW.md](NOW.md), capability verification in [FEATURE-COVERAGE.md](FEATURE-COVERAGE.md), and full specs/ADRs in the design vault (`E:/Obsidian/Workspace/dawsu-rewrite`). Validation uses copied maps or `tests/fixtures/` only and never modifies original mapsets, sample banks, or plug-in installations.
+Project rules and architecture invariants live in [AGENTS.md](../AGENTS.md), visual system notes in [DESIGN.md](DESIGN.md), capability verification in [FEATURE-COVERAGE.md](FEATURE-COVERAGE.md), and full specs/ADRs in the design vault (`E:/Obsidian/Workspace/dawsu-rewrite`). Validation uses copied maps or `tests/fixtures/` only and never modifies original mapsets, sample banks, or plug-in installations.
 
 ## Product Principles
 
