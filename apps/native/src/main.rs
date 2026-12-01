@@ -957,7 +957,7 @@ impl eframe::App for Native {
                     inspector::static_grip(ui, top);
                 }
                 match inspector::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.inspector, self.keys_mode) {
-                    Some(inspector::Ask::Generate) => self.app.command("generate"),
+                    Some(inspector::Ask::Generate) => self.generate.open(&self.app),
                     Some(inspector::Ask::NewDifficulty) => self.app.command("newDiff"),
                     Some(inspector::Ask::Copy) => {
                         if !self.app.is_busy()
