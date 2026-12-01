@@ -589,7 +589,24 @@ impl eframe::App for Native {
         // On the Start screen (no open map or File › Start screen), show only brand + menus pill.
         let showing_start = self.app.document().is_none() || self.start.home;
         let chrome_fill = theme::palette().chrome;
-        let menu_checks = menus::Checks { used_only: self.lane_options.used.is_some(), show_waveform: self.view.show_waveform, sound_first: self.view.sound_first, playback_start: self.playback_start };
+        let rules = {
+            let scene = self.scene.as_ref();
+            let active = self.app.active_lane();
+            menus::Rules {
+                busy: self.app.is_busy() || self.app.is_stroke_open(),
+                keys_mode: self.keys_mode,
+                selection: scene.and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count),
+                range: scene.is_some_and(|s| s.range.is_some()),
+                placement: scene.is_some_and(|s| s.placement.is_some()),
+                history_position: scene.map_or(0, |s| s.history_position),
+                history_len: scene.map_or(0, |s| s.history.len()),
+                stem_loaded: self.app.has_drum_stem(),
+                active_lane_deletable: scene.and_then(|s| s.lanes.get(active)).is_some_and(|l| l.can_delete),
+                original_snapshot: self.app.has_original_snapshot(),
+                undo_revert: self.app.can_undo_revert(),
+            }
+        };
+        let menu_checks = menus::Checks { used_only: self.lane_options.used.is_some(), show_waveform: self.view.show_waveform, sound_first: self.view.sound_first, playback_start: self.playback_start, rules };
         let selection_time = self.scene.as_ref().and_then(|s| s.selection.as_ref()).filter(|s| s.count > 0).map(|s| transport::osu_timestamp(s.start));
         let mut header_right = header::Right::default();
         let asked = egui::Panel::top("menu").exact_size(52.0).frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0))).show(ui, |ui| {
