@@ -228,11 +228,6 @@ fn keysound_keys(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Ro
                         roll.send(app, serde_json::json!({ "kind": "delete_note", "trackId": track, "noteIndex": index }));
                     }
                 }
-                Key::Num1 | Key::Num2 | Key::Num3 | Key::Num4 => {
-                    if let Some(chord) = input::chord(key, m) {
-                        app.key(chord);
-                    }
-                }
                 _ => {}
             }
         }
@@ -314,10 +309,32 @@ impl eframe::App for Native {
         let over_graph = ctx.input(|i| i.pointer.hover_pos()).and_then(|p| ctx.layer_id_at(p)).is_some_and(|layer| layer.order != egui::Order::Background);
         let over_mixer = self.mixer.open && ctx.input(|i| i.pointer.hover_pos()).zip(self.mixer_rect).is_some_and(|(p, r)| r.contains(p));
         // A menu, window or the loss of focus ends a held tool key (Tauri `quasimode.cancel`).
-        if self.quasimode.is_active() && (!keys_free || self.keys_mode || !ctx.input(|i| i.focused)) {
+        if self.quasimode.is_active() && (!keys_free || !ctx.input(|i| i.focused)) {
             self.quasimode.cancel(&mut quasimode::AppHost { app: &mut self.app, dragging: self.stroke }, true);
         }
         if keys_free && self.keys_mode && !over_graph {
+            // Plain 1 to 4 are the tool quasimode here too (Tauri `keysoundsToolKey`); every other key
+            // stays with Keysounds mode.
+            let now = ctx.input(|i| i.time) * 1000.0;
+            let tool_keys = quasimode::build_tool_key_map(&self.app.shortcuts());
+            let digits: Vec<(egui::Key, bool, bool, egui::Modifiers)> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
+                egui::Event::Key { key: key @ (egui::Key::Num1 | egui::Key::Num2 | egui::Key::Num3 | egui::Key::Num4), pressed, repeat, modifiers, .. }
+                    if !*pressed || !(modifiers.ctrl || modifiers.command || modifiers.shift || modifiers.alt) => Some((*key, *pressed, *repeat, *modifiers)),
+                _ => None,
+            }).collect());
+            let mut host = quasimode::AppHost { app: &mut self.app, dragging: self.stroke };
+            for (key, pressed, repeat, m) in digits {
+                let Some(c) = quasimode::key_char(key) else { continue };
+                if pressed {
+                    self.quasimode.key_down(&mut host, &tool_keys, c, m.ctrl || m.command, m.shift, m.alt, repeat, now);
+                } else {
+                    self.quasimode.key_up(&mut host, c, now);
+                }
+            }
+            self.quasimode.tick(&mut host, now);
+            if self.quasimode.is_active() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            }
             keysound_keys(&ctx, &mut self.app, &mut self.roll);
         } else if keys_free {
             // Tool keys: a tap picks the tool, a hold picks it until release (Tauri's quasimodes).

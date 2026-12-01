@@ -3,7 +3,7 @@
 //! until release; tapped, Tauri opens its More tools picker, which native does not have (every
 //! tool has its pill), so a tap picks Erase, as the keymap's 4 did before. A pointer stroke
 //! started while a key is down counts as holding it, and the old tool comes back only once the
-//! stroke ends. Keysounds mode keeps the plain keymap.
+//! stroke ends. In Keysounds mode only plain 1 to 4 reach it (Tauri `keysoundsToolKey`).
 
 use dawsu_application::Application;
 use dawsu_editor::tools::ToolKind;
