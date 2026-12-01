@@ -106,7 +106,7 @@ pub struct SharedBase {
 
 impl SharedBase {
     pub fn modal(&self) -> bool {
-        self.open || self.asking.is_some()
+        self.open
     }
 
     pub fn show_window(&mut self) {
@@ -434,6 +434,7 @@ impl SharedBase {
         });
         if !open {
             self.open = false;
+            self.asking = None;
         }
     }
 

@@ -116,6 +116,16 @@ pub struct Checks {
     pub playback_start: dawsu_application::presentation::PlaybackStart,
 }
 
+/// Exact width of the top-level menu labels + 14 px gaps so `egui::MenuBar` hugs its content cleanly.
+pub fn bar_width(ui: &egui::Ui) -> f32 {
+    let labels: f32 = MENUS
+        .iter()
+        .map(|(title, _)| ui.painter().layout_no_wrap((*title).into(), egui::FontId::proportional(13.0), egui::Color32::WHITE).size().x)
+        .sum();
+    let gaps = 14.0 * MENUS.len().saturating_sub(1) as f32;
+    (labels + gaps + 2.0).ceil()
+}
+
 /// Renders the menu bar.
 pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<Ask> {
     let mut ask = None;
@@ -124,8 +134,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
     let p = crate::theme::palette();
     let has_map = app.document().is_some();
     for (title, rows) in MENUS {
-        ui.menu_button(egui::RichText::new(title).size(13.0).color(p.text), |ui| {
+        ui.menu_button(egui::RichText::new(title).size(13.0), |ui| {
             ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
+            ui.visuals_mut().widgets.inactive.fg_stroke.color = p.text;
             ui.visuals_mut().widgets.hovered.bg_fill = p.control;
             ui.visuals_mut().widgets.hovered.weak_bg_fill = p.control;
             ui.visuals_mut().widgets.hovered.fg_stroke.color = p.text;

@@ -348,7 +348,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
         palette.open = false;
         palette.recent = record_recent(&palette.recent, &id);
         if let Ok(text) = serde_json::to_string(&palette.recent) {
-            let _ = std::fs::write(recent_file(), text);
+            let _ = dawsu_foundation::safe_write::write_new(&recent_file(), text.as_bytes());
         }
         app.command(&id);
     } else if escape {

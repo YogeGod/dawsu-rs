@@ -91,7 +91,7 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, mixer_active: bool) -> Ri
     let open = app.document().is_some();
     let prefs = app.preferences().clone();
     for (name, on, tip, which) in [("Sliders", mixer_active, "Volume and Mixer", 2), ("PanelRight", prefs.show_inspector, "Inspector", 1), ("PanelLeft", prefs.show_browser, "Browser", 0)] {
-        if chrome::icon_button(ui, name, vec2(32.0, 32.0), 16.0, Color32::TRANSPARENT, p.selected, on, p.text).on_hover_text(tip).clicked() {
+        if chrome::icon_button(ui, name, vec2(32.0, 32.0), 16.0, Color32::TRANSPARENT, p.selected, on, if on { p.text } else { p.muted }).on_hover_text(tip).clicked() {
             match which {
                 0 => {
                     app.update_preferences(|pr| pr.show_browser = !on);

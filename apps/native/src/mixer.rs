@@ -694,9 +694,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         // Bottom 20 px FX / Spectrum tool buttons (sized so "Spectrum" never clips).
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            let fx_w = if master_fx_count > 0 { 32.0 } else { 26.0 };
-                            let spec_w = 81.0 - 4.0 - fx_w;
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            let fx_w = if master_fx_count > 0 { 30.0 } else { 26.0 };
+                            let spec_w = 81.0 - 3.0 - fx_w;
                             let fx_label = if master_fx_count > 0 { format!("FX {master_fx_count}") } else { "FX".into() };
                             let tool_btn = |ui: &mut egui::Ui, w: f32, label: &str, active: bool, accent_text: bool, tip: &str| {
                                 let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 20.0), egui::Sense::click());

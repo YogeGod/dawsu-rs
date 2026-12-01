@@ -485,17 +485,23 @@ impl eframe::App for Native {
                 ui.add_space(12.0);
                 let asked = egui::Frame::new().fill(theme::palette().panel).corner_radius(6).inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| {
                     ui.set_height(32.0);
+                    let w = menus::bar_width(ui);
+                    ui.set_max_width(w);
                     ui.horizontal_centered(|ui| {
-                        let p = theme::palette();
-                        ui.spacing_mut().item_spacing.x = 14.0;
-                        ui.spacing_mut().button_padding = egui::vec2(0.0, 4.0);
-                        ui.visuals_mut().button_frame = false;
-                        ui.visuals_mut().widgets.hovered.bg_fill = egui::Color32::TRANSPARENT;
-                        ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
-                        ui.visuals_mut().widgets.open.weak_bg_fill = egui::Color32::TRANSPARENT;
-                        ui.visuals_mut().widgets.hovered.fg_stroke.color = p.focus;
-                        ui.visuals_mut().widgets.open.fg_stroke.color = p.focus;
-                        menus::show(ui, &mut self.app, menu_checks)
+                        egui::MenuBar::new().ui(ui, |ui| {
+                            let p = theme::palette();
+                            ui.spacing_mut().item_spacing.x = 14.0;
+                            ui.spacing_mut().button_padding = egui::vec2(0.0, 4.0);
+                            ui.visuals_mut().button_frame = false;
+                            ui.visuals_mut().widgets.inactive.fg_stroke.color = p.text;
+                            ui.visuals_mut().widgets.hovered.bg_fill = egui::Color32::TRANSPARENT;
+                            ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
+                            ui.visuals_mut().widgets.open.bg_fill = egui::Color32::TRANSPARENT;
+                            ui.visuals_mut().widgets.open.weak_bg_fill = egui::Color32::TRANSPARENT;
+                            ui.visuals_mut().widgets.hovered.fg_stroke.color = p.focus;
+                            ui.visuals_mut().widgets.open.fg_stroke.color = p.focus;
+                            menus::show(ui, &mut self.app, menu_checks)
+                        }).inner
                     }).inner
                 }).inner;
                 if !showing_start {
@@ -804,7 +810,7 @@ impl eframe::App for Native {
             });
             self.app.save_preferences();
         }
-        self.view.mixer = self.mixer.open;
+        self.view.mixer = self.mixer.open && self.app.preferences().show_controller;
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             // The Base and difficulty strip above the timeline (Tauri `BaseDiffStrip`).
@@ -869,7 +875,13 @@ impl eframe::App for Native {
 
             for action in actions { match action {
                 timeline::Action::Keys(ask) => self.roll.run(&mut self.app, ask),
-                timeline::Action::OpenMixer => self.mixer.open(),
+                timeline::Action::OpenMixer => {
+                    if !self.app.preferences().show_controller {
+                        self.app.update_preferences(|pr| pr.show_controller = true);
+                        self.app.save_preferences();
+                    }
+                    self.mixer.open();
+                }
                 timeline::Action::CloseMixer => self.mixer.open = false,
                 timeline::Action::RampShape(shape) => self.app.set_ramp_shape(shape),
                 timeline::Action::Seek(ms) => self.app.seek(ms),
