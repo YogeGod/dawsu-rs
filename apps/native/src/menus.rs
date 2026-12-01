@@ -16,9 +16,9 @@ pub enum Ask {
 }
 
 /// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
-pub const WINDOWS: [&str; 25] = [
+pub const WINDOWS: [&str; 26] = [
     "drumDetection", "separateDrumsAi", "attachDrumStem", "clearDrumStem", "nodeGraph", "preferences", "folders", "startScreen", "export", "quickStart",
-    "audioOutput", "keysounds", "drumMap", "openFromOsu", "openCrashLogs", "helpWiki", "helpFaq", "helpBugReport", "revertOriginal", "undoRevert", "copyHitsounds", "mapPreview", "importMidi", "sharedBase", "addLane",
+    "audioOutput", "keysounds", "drumMap", "openFromOsu", "openCrashLogs", "helpWiki", "helpFaq", "helpBugReport", "revertOriginal", "undoRevert", "copyHitsounds", "mapPreview", "importMidi", "sharedBase", "addLane", "timeSignatures",
 ];
 
 /// The rows that work with no difficulty open.

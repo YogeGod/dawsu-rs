@@ -109,8 +109,10 @@ pub fn grid_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
     if ui.add_enabled(ready, egui::Checkbox::new(&mut triplets, "Triplets")).on_hover_text("Step through 1/3, 1/6 and 1/12 with the wheel").changed() {
         app.set_snap_options(scene.snap, 1, triplet_divisor(triplets), mode);
     }
-    // Native has no time signature dialog yet (View › Time signatures… is greyed too).
-    ui.add_enabled(false, egui::Button::new("Time signatures…"));
+    if ui.add_enabled(ready, egui::Button::new("Time signatures…")).clicked() {
+        crate::time_sig::ASK.store(true, std::sync::atomic::Ordering::Relaxed);
+        ui.close();
+    }
 }
 
 /// Lane options: lane height, Collapse sample layers, Used only, Group by sample set and the filter.
