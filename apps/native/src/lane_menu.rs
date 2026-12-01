@@ -185,27 +185,38 @@ impl LaneMenu {
             self.delete = None;
         }
         let (mut renamed, mut deleted) = (None, None);
+        let p = crate::theme::palette();
         if let Some((target, colour_key, default_name, text)) = &mut self.rename {
-            let (mut apply, mut close) = (false, false);
-            let modal = egui::Modal::new(egui::Id::unique("lane-rename")).show(ctx, |ui| {
-                ui.heading("Rename lane");
-                let field = ui.add(egui::TextEdit::singleline(text).hint_text(default_name.as_str()).char_limit(120).desired_width(280.0));
-                if !self.rename_focused {
-                    field.request_focus();
-                    self.rename_focused = true;
-                }
-                ui.label(egui::RichText::new("Leave blank to use the sample's name.").small().weak());
-                apply = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                ui.horizontal(|ui| {
-                    close = ui.button("Cancel").clicked();
-                    apply |= ui.button("Rename").clicked();
+            let (mut apply, mut cancel, mut open) = (false, false, true);
+            let spec = crate::chrome::ModalSpec::new("lane-rename", "Rename lane", 380.0);
+            crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+                m.body(|ui| {
+                    let field = ui.add(egui::TextEdit::singleline(text).hint_text(default_name.as_str()).char_limit(120).desired_width(ui.available_width()));
+                    if !self.rename_focused {
+                        field.request_focus();
+                        self.rename_focused = true;
+                    }
+                    ui.label(egui::RichText::new("Leave blank to use the sample's name.").size(11.5).color(p.muted));
+                    apply = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                });
+                m.footer(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::chrome::primary_button(ui, "Rename", true).clicked() {
+                            apply = true;
+                        }
+                        if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                            cancel = true;
+                        }
+                    });
                 });
             });
-            close |= !modal.any_popup_open && modal.should_close();
+            if !open && !egui::Popup::is_any_open(ctx) {
+                ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            }
             if apply {
                 renamed = Some((target.clone(), colour_key.clone(), lane_name(text, default_name)));
             }
-            if apply || close {
+            if apply || cancel || !open {
                 self.rename = None;
                 self.rename_focused = false;
             }
@@ -213,14 +224,27 @@ impl LaneMenu {
         if let Some((_, colour_key, name)) = &self.colour {
             let current = app.document().and_then(|d| d.lane_layout()).and_then(|l| l.lane_colours.get(colour_key).cloned());
             let (key, name) = (colour_key.clone(), name.clone());
-            let mut close = false;
-            let modal = egui::Modal::new(egui::Id::unique("lane-colour")).show(ctx, |ui| {
-                ui.heading(format!("Lane colour · {name}"));
-                close = crate::inspector::swatches(ui, app, &key, current.as_deref(), &mut self.colour_unsaved);
-                close |= ui.button("Done").clicked();
+            let title = format!("Lane colour · {name}");
+            let (mut done, mut open) = (false, true);
+            let spec = crate::chrome::ModalSpec::new("lane-colour", &title, 340.0);
+            crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+                m.body(|ui| {
+                    if crate::inspector::swatches(ui, app, &key, current.as_deref(), &mut self.colour_unsaved) {
+                        done = true;
+                    }
+                });
+                m.footer(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::chrome::primary_button(ui, "Done", true).clicked() {
+                            done = true;
+                        }
+                    });
+                });
             });
-            close |= !modal.any_popup_open && modal.should_close();
-            if close {
+            if !open && !egui::Popup::is_any_open(ctx) {
+                ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            }
+            if done || !open {
                 if std::mem::take(&mut self.colour_unsaved) {
                     let colour = app.document().and_then(|d| d.lane_layout()).and_then(|l| l.lane_colours.get(&key).cloned());
                     crate::inspector::set_lane_colour(app, &key, colour, true);
@@ -229,21 +253,31 @@ impl LaneMenu {
             }
         }
         if let Some((target, name, hits)) = &self.delete {
-            let (mut yes, mut no) = (false, false);
-            let modal = egui::Modal::new(egui::Id::unique("lane-delete")).show(ctx, |ui| {
-                ui.heading("Delete lane");
-                ui.label(format!("Delete {name} and its {hits} {}?", if *hits == 1 { "hit" } else { "hits" }));
-                ui.label("Undo restores the lane and its hits. The sample file stays in the map folder.");
-                ui.horizontal(|ui| {
-                    no = ui.button("Cancel").clicked();
-                    yes = ui.button("Delete").clicked();
+            let (mut yes, mut cancel, mut open) = (false, false, true);
+            let spec = crate::chrome::ModalSpec::new("lane-delete", "Delete lane", 400.0);
+            crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+                m.body(|ui| {
+                    ui.label(egui::RichText::new(format!("Delete {name} and its {hits} {}?", if *hits == 1 { "hit" } else { "hits" })).color(p.text));
+                    ui.label(egui::RichText::new("Undo restores the lane and its hits. The sample file stays in the map folder.").size(12.0).color(p.muted));
+                });
+                m.footer(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::chrome::danger_button(ui, "Delete", true, true).clicked() {
+                            yes = true;
+                        }
+                        if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                            cancel = true;
+                        }
+                    });
                 });
             });
-            no |= !modal.any_popup_open && modal.should_close();
+            if !open && !egui::Popup::is_any_open(ctx) {
+                ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            }
             if yes {
                 deleted = Some(target.clone());
             }
-            if yes || no {
+            if yes || cancel || !open {
                 self.delete = None;
             }
         }
@@ -265,7 +299,9 @@ mod tests {
             colour_key: key.into(),
             colour: None,
             name: key.into(),
+            caption: None,
             set: String::new(),
+            icon: crate::lanes::LaneIcon::File,
             group,
             muted: false,
             solo: false,
@@ -427,13 +463,41 @@ mod tests {
         }).textures_delta.clear();
         let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
         let mut esc_remaining = true;
-        ctx.run_pass(frame(vec![esc]), |ctx| {
+        ctx.run_pass(frame(vec![esc.clone()]), |ctx| {
             out = menu.dialogs(ctx, &mut app);
             esc_remaining = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         }).textures_delta.clear();
         assert_eq!(out, (None, None));
         assert!(menu.rename.is_none());
         assert!(!esc_remaining, "Escape must be consumed by the Rename modal");
+
+        // Lane colour and Delete modals also render in chrome::modal_frame and consume Escape.
+        menu.colour = Some((target.map.clone(), "Skin|normal-hitnormal".into(), "Normal".into()));
+        ctx.run_pass(frame(Vec::new()), |ctx| {
+            let _ = menu.dialogs(ctx, &mut app);
+        }).textures_delta.clear();
+        assert!(menu.colour.is_some());
+        let mut colour_esc_remaining = true;
+        ctx.run_pass(frame(vec![esc.clone()]), |ctx| {
+            let _ = menu.dialogs(ctx, &mut app);
+            colour_esc_remaining = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        }).textures_delta.clear();
+        assert!(menu.colour.is_none());
+        assert!(!colour_esc_remaining, "Escape must be consumed by the Lane colour modal");
+
+        menu.delete = Some((target.clone(), "Normal".into(), 2));
+        ctx.run_pass(frame(Vec::new()), |ctx| {
+            let _ = menu.dialogs(ctx, &mut app);
+        }).textures_delta.clear();
+        assert!(menu.delete.is_some());
+        let mut delete_esc_remaining = true;
+        ctx.run_pass(frame(vec![esc]), |ctx| {
+            out = menu.dialogs(ctx, &mut app);
+            delete_esc_remaining = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        }).textures_delta.clear();
+        assert_eq!(out, (None, None));
+        assert!(menu.delete.is_none());
+        assert!(!delete_esc_remaining, "Escape must be consumed by the Delete modal");
 
         let other_map = scratch.path("Other.osu");
         menu.rename = Some((Target { map: other_map.clone(), source_key: "a".into() }, "k".into(), "d".into(), "x".into()));
