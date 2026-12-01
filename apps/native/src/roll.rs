@@ -688,7 +688,8 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 }
             } else {
                 let shown = summary.tracks.iter().position(|t| Some(t.id) == summary.active_track_id).map_or_else(String::new, |i| format!("{} · {}", i + 1, summary.tracks[i].name));
-                egui::ComboBox::from_id_salt("ks-track").selected_text(shown).width(170.0).show_ui(ui, |ui| {
+                // At most 170 px, and never wider than the Inspector has left beside the label.
+                egui::ComboBox::from_id_salt("ks-track").selected_text(shown).width((ui.available_width() - 24.0).clamp(80.0, 170.0)).truncate().show_ui(ui, |ui| {
                     for (i, t) in summary.tracks.iter().enumerate() {
                         if ui.selectable_label(Some(t.id) == summary.active_track_id, format!("{} · {}", i + 1, t.name)).clicked() {
                             asks.push(Ask::SelectTrack(t.id));
@@ -701,7 +702,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
             ui.label(RichText::new(ks::track_caption(Some(t))).weak());
         }
         let choices = instrument_choices(&summary);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Instrument");
             // The slot names the track's instrument; a new track shows "No instrument" until a VST3 or
             // SoundFont is on it ("Kontakt 7 (vst3-2)" drops its instance id).
@@ -748,7 +749,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
             }
         });
         if let Some(t) = track.as_ref().filter(|t| t.is_soundfont && t.soundfont_presets.len() > 1) {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Preset");
                 let shown = t.soundfont_presets.get(t.soundfont_preset).cloned().unwrap_or_default();
                 egui::ComboBox::from_id_salt("ks-sf-preset").selected_text(shown).show_ui(ui, |ui| {
@@ -789,7 +790,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
             tool(ui, notes > 0, "Humanise", "Subtly humanise timing (±10 ms) and velocity (±12)", json!({ "kind": "humanise_notes", "trackId": id, "timingMs": 10, "velocityRange": 12 }));
             tool(ui, notes > 0, "Sync to objects", "Move each note onto the nearest hit object (50 ms at most)", json!({ "kind": "sync_to_objects", "trackId": id, "maxShiftMs": 50 }));
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Transpose");
             for (label, semitones) in [("−12", -12), ("−1", -1), ("+1", 1), ("+12", 12)] {
                 if ui.add_enabled(notes > 0, egui::Button::new(label).small()).clicked() {
@@ -805,7 +806,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         }
 
         ui.label(RichText::new("Scale").weak().small());
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Root");
             egui::ComboBox::from_id_salt("ks-root").selected_text(ks::NAMES[usize::from(roll.scale_root)]).width(60.0).show_ui(ui, |ui| {
                 for (root, name) in ks::NAMES.iter().enumerate() {
@@ -813,7 +814,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 }
             });
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Scale");
             let label = ks::SCALES.iter().find(|s| s.0 == roll.scale).map_or("Chromatic", |s| s.1);
             egui::ComboBox::from_id_salt("ks-scale").selected_text(label).width(130.0).show_ui(ui, |ui| {
@@ -831,7 +832,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         ui.add_enabled(!chromatic, egui::Checkbox::new(&mut roll.fold, "Fold rows to scale"));
 
         // The keysound project (the Tauri File menu's Save and Open keysound project).
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button(if summary.dirty { "Save keysound project •" } else { "Save keysound project" }).clicked() {
                 asks.push(Ask::Send(json!({ "kind": "save_dawsuks" })));
             }
@@ -848,7 +849,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         }
         // Generate [Keysounds], with Bounce & Deduplicate… beside it.
         let (_, disabled) = ks::generate_footer(summary.chord_conflicts.len(), any_notes, false);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.add_enabled(!disabled, egui::Button::new(RichText::new("Generate [Keysounds]").strong())).clicked() {
                 generate = true;
             }
