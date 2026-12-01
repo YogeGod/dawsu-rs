@@ -258,11 +258,66 @@ impl SharedBase {
                 }
                 Tab::Volume => {
                     let envelope = app.shared_base_volume_envelope(diff.as_deref());
-                    if envelope.points.is_empty() {
-                        ui.label(RichText::new("No volume curve: 100% everywhere").weak());
-                    }
                     let mut points = envelope.points.clone();
                     let mut changed = false;
+                    // Visual volume curve canvas (0–100% over song duration; click to add a point).
+                    {
+                        let p = crate::theme::palette();
+                        let duration = app.duration_ms().max(1000.0);
+                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width().max(260.0), 110.0), egui::Sense::click());
+                        let painter = ui.painter_at(rect);
+                        painter.rect(rect, 4.0, p.canvas, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                        let inner = rect.shrink2(egui::vec2(28.0, 10.0));
+                        let x_of = |ms: f64| inner.left() + ((ms / duration).clamp(0.0, 1.0) as f32) * inner.width();
+                        let y_of = |vol: f32| inner.bottom() - (vol.clamp(0.0, 100.0) / 100.0) * inner.height();
+                        for pct in [100.0f32, 50.0, 0.0] {
+                            let y = y_of(pct);
+                            painter.hline(inner.x_range(), y, egui::Stroke::new(1.0, p.grid));
+                            painter.text(egui::pos2(rect.left() + 4.0, y), egui::Align2::LEFT_CENTER, format!("{pct:.0}"), egui::FontId::proportional(9.0), p.muted);
+                        }
+                        let play_x = x_of(app.position_ms());
+                        painter.vline(play_x, inner.y_range(), egui::Stroke::new(1.0, p.play));
+                        let mut sorted = points.clone();
+                        sorted.sort_by_key(|pt| pt.time_ms);
+                        let line_stroke = egui::Stroke::new(2.0, p.accent);
+                        if sorted.is_empty() {
+                            painter.hline(inner.x_range(), y_of(100.0), egui::Stroke::new(1.5, p.muted));
+                        } else {
+                            let first_y = y_of(sorted[0].volume as f32);
+                            painter.line_segment([egui::pos2(inner.left(), first_y), egui::pos2(x_of(sorted[0].time_ms as f64), first_y)], line_stroke);
+                            for win in sorted.windows(2) {
+                                let (a, b) = (&win[0], &win[1]);
+                                let (ax, ay) = (x_of(a.time_ms as f64), y_of(a.volume as f32));
+                                let (bx, by) = (x_of(b.time_ms as f64), y_of(b.volume as f32));
+                                if a.curve == CurveKind::Step {
+                                    painter.line_segment([egui::pos2(ax, ay), egui::pos2(bx, ay)], line_stroke);
+                                    painter.line_segment([egui::pos2(bx, ay), egui::pos2(bx, by)], line_stroke);
+                                } else {
+                                    painter.line_segment([egui::pos2(ax, ay), egui::pos2(bx, by)], line_stroke);
+                                }
+                            }
+                            let last = sorted.last().unwrap();
+                            let last_y = y_of(last.volume as f32);
+                            painter.line_segment([egui::pos2(x_of(last.time_ms as f64), last_y), egui::pos2(inner.right(), last_y)], line_stroke);
+                            for pt in &sorted {
+                                let pos = egui::pos2(x_of(pt.time_ms as f64), y_of(pt.volume as f32));
+                                painter.circle(pos, 4.0, p.accent, egui::Stroke::new(1.5, egui::Color32::WHITE));
+                            }
+                        }
+                        if resp.clicked() && !busy
+                            && let Some(pos) = resp.interact_pointer_pos()
+                            && inner.contains(pos)
+                        {
+                            let time_ms = (((pos.x - inner.left()) / inner.width().max(1.0)) as f64 * duration).round() as i64;
+                            let vol = (((inner.bottom() - pos.y) / inner.height().max(1.0)) * 100.0).round().clamp(5.0, 100.0) as u32;
+                            points.push(VolumePoint { time_ms, volume: vol, curve: CurveKind::Linear });
+                            changed = true;
+                        }
+                        resp.on_hover_text("Click on the graph to add a volume curve point");
+                    }
+                    if points.is_empty() {
+                        ui.label(RichText::new("No volume curve: 100% everywhere").weak());
+                    }
                     let mut remove = None;
                     for (index, point) in points.iter_mut().enumerate() {
                         ui.horizontal(|ui| {

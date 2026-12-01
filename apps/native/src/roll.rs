@@ -718,12 +718,15 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 // A long list scrolls, so Load SFZ / SF2 and Scan stay in reach.
                 egui::ScrollArea::vertical().id_salt("track-instruments").max_height(320.0).show(ui, |ui| {
                 for plugin in &choices {
+                    let active = ks::is_track_vst3_active(track.as_ref(), &plugin.id, &plugin.path, "");
                     let label = if plugin.vendor.is_empty() { plugin.name.clone() } else { format!("{} · {}", plugin.name, plugin.vendor) };
-                    if ui.add_enabled(summary.sidecar_available, egui::Button::new(label)).clicked()
+                    if ui.add_enabled(summary.sidecar_available, egui::Button::selectable(active, label)).clicked()
                         && let Some(t) = &track
                     {
-                        // shortcut: loads on the UI thread (a large sampler takes seconds).
-                        asks.push(Ask::Send(json!({ "kind": "load_vst3", "trackId": t.id, "pluginPath": plugin.path, "pluginUid": plugin.id, "pluginName": plugin.name })));
+                        // Re-picking the track's already-loaded VST3 keeps its live instance and patch state (PR #172).
+                        if !active {
+                            asks.push(Ask::Send(json!({ "kind": "load_vst3", "trackId": t.id, "pluginPath": plugin.path, "pluginUid": plugin.id, "pluginName": plugin.name })));
+                        }
                         ui.close();
                     }
                 }

@@ -634,7 +634,7 @@ const VOLUME_H: f32 = 160.0;
 /// (`status::wheel_intent`); a click on the overview moves the view there. Returns the time a click on the ruler, the song row or the lanes asks
 /// the playhead to move to.
 #[expect(clippy::too_many_arguments, reason = "the editor's state the timeline draws, each owned elsewhere")]
-pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Song, view: &mut View, playhead_ms: f64, mut keys: Option<Keys<'_>>, viewer: Option<&dawsu_application::ViewerOverlay>) -> Vec<Action> {
+pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Song, view: &mut View, playhead_ms: f64, mut keys: Option<Keys<'_>>, viewer: Option<&dawsu_application::ViewerOverlay>, skin: &mut crate::skin::Skin) -> Vec<Action> {
     let p = &crate::theme::palette();
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     #[expect(non_snake_case, reason = "was a constant; the column now follows the window as Tauri's does")]
@@ -1044,15 +1044,17 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     if stem_resp.on_hover_text(if has_stem { "Switch between full song and separated drum stem" } else { "Separate or attach a drum stem" }).clicked() {
         actions.push(Action::StemButton);
     }
-    // The waveform (Tauri `waveform`): each pixel column's peaks in the colour of its low, mid and
-    // high bands, with a faint white RMS core; 42 px each way at full scale.
+    // The waveform (Tauri `waveform`): shifted by the audio offset, coloured by low/mid/high bands,
+    // with the white RMS core and red clip caps where peaks hit >= 0.99.
     let bins = app.active_waveform();
+    let offset_ms = app.song_offset();
     if view.show_waveform && song.duration_ms > 0.0 && !bins.is_empty() {
         let bins_per_ms = bins.len() as f64 / song.duration_ms;
         let (mid, height) = (song_row.center().y, song_row.height() / 2.0);
         let wave_painter = painter.with_clip_rect(song_row);
+        let clip_red = egui::Color32::from_rgb(0xff, 0x45, 0x3a);
         for column in 0..width.ceil() as usize {
-            let t0 = view.ms_of(column as f32);
+            let t0 = view.ms_of(column as f32) - offset_ms;
             if t0 + view.ms_per_px < 0.0 {
                 continue;
             }
@@ -1066,6 +1068,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             wave_painter.rect_filled(Rect::from_min_size(Pos2::new(x, mid - c.peak_l), egui::vec2(1.0, (c.peak_l + c.peak_r).max(1.0))), 0.0, c.colour);
             if c.rms_l + c.rms_r >= 1.5 {
                 wave_painter.rect_filled(Rect::from_min_size(Pos2::new(x, mid - c.rms_l), egui::vec2(1.0, c.rms_l + c.rms_r)), 0.0, egui::Color32::from_white_alpha(51));
+            }
+            if c.clipped {
+                wave_painter.rect_filled(Rect::from_min_size(Pos2::new(x, (mid - c.peak_l).max(song_row.top())), egui::vec2(1.0, 2.0)), 0.0, clip_red);
+                wave_painter.rect_filled(Rect::from_min_size(Pos2::new(x, (mid + c.peak_r - 2.0).min(song_row.bottom() - 2.0)), egui::vec2(1.0, 2.0)), 0.0, clip_red);
             }
         }
     }
@@ -1135,17 +1141,20 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 continue;
             }
             let (radius, head) = radii[at];
-            objects_painter.circle(Pos2::new(x, object_y), radius, colour_of(object), Stroke::new(2.0, egui::Color32::WHITE));
             let number = song.combos.get(object).copied().unwrap_or(0);
             let covered = next.is_some_and(|(nx, nr)| nx - nr < x + digit / 3.0);
-            if head && number > 0 && !covered {
-                let text = number.to_string();
-                let font = crate::theme::semibold(digit);
-                // The JS strokes the digits 3 px in black at 55 %; four 1 px offsets stand in for it.
-                for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
-                    objects_painter.text(Pos2::new(x + dx, object_y + dy), Align2::CENTER_CENTER, &text, font.clone(), egui::Color32::from_black_alpha(140));
+            let shown_combo = if head && number > 0 && !covered { number } else { 0 };
+            if !skin.piece(&objects_painter, Pos2::new(x, object_y), radius, colour_of(object), 1.0, shown_combo) {
+                objects_painter.circle(Pos2::new(x, object_y), radius, colour_of(object), Stroke::new(2.0, egui::Color32::WHITE));
+                if shown_combo > 0 {
+                    let text = shown_combo.to_string();
+                    let font = crate::theme::semibold(digit);
+                    // The JS strokes the digits 3 px in black at 55 %; four 1 px offsets stand in for it.
+                    for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+                        objects_painter.text(Pos2::new(x + dx, object_y + dy), Align2::CENTER_CENTER, &text, font.clone(), egui::Color32::from_black_alpha(140));
+                    }
+                    objects_painter.text(Pos2::new(x, object_y), Align2::CENTER_CENTER, text, font, egui::Color32::WHITE);
                 }
-                objects_painter.text(Pos2::new(x, object_y), Align2::CENTER_CENTER, text, font, egui::Color32::WHITE);
             }
         }
     }

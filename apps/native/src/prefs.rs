@@ -13,6 +13,26 @@ use dawsu_application::{Application, OutputBackend};
 use eframe::egui::{self, RichText};
 
 pub const SCALES: [u32; 7] = [90, 100, 110, 125, 150, 175, 200];
+
+fn scale_file() -> std::path::PathBuf {
+    dawsu_application::data_folder().join("ui-scale.txt")
+}
+
+/// Reads the persisted interface scale (0.9..=2.0), defaulting to 1.0.
+pub fn read_scale() -> f32 {
+    std::fs::read_to_string(scale_file())
+        .ok()
+        .and_then(|s| s.trim().parse::<f32>().ok())
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(0.9, 2.0))
+        .unwrap_or(1.0)
+}
+
+/// Persists the interface scale so it survives restarts.
+pub fn write_scale(zoom: f32) {
+    let clamped = zoom.clamp(0.9, 2.0);
+    let _ = dawsu_foundation::safe_write::write_new(&scale_file(), format!("{clamped:.2}").as_bytes());
+}
 const TABS: [(&str, &str); 7] = [("general", "General"), ("folders", "Folders"), ("audio", "Audio output"), ("colours", "Colours"), ("shortcuts", "Shortcuts"), ("vst3", "VST3 & SoundFonts"), ("updates", "Updates")];
 const AUTOSAVE: [(u32, &str); 5] = [(0, "Off"), (15, "15s"), (30, "30s (default)"), (60, "60s"), (120, "120s")];
 

@@ -249,6 +249,8 @@ pub struct Start {
     result: Option<SongsSearchResult>,
     /// What the screen read from disk, and when: read again every 2 s, not every frame.
     disk: Option<Disk>,
+    /// Cached mapset background thumbnails keyed by folder (decoded lazily, max 2 per frame).
+    thumbs: std::collections::HashMap<String, Option<egui::TextureHandle>>,
 }
 
 struct Disk {
@@ -260,8 +262,25 @@ struct Disk {
 
 impl Default for Start {
     fn default() -> Self {
-        Start { home: false, dismissed: false, practice_tried: false, query: String::new(), hide_offline: false, sort: SortMode::Artist, mode: None, converts: true, group: GroupMode::None, wanted_group: String::new(), collection: String::new(), stars: (0.0, STARS_MAX), stars_held: None, selected: None, reference: None, intake: None, cache: None, pending: None, asked: None, result: None, disk: None }
+        Start { home: false, dismissed: false, practice_tried: false, query: String::new(), hide_offline: false, sort: SortMode::Artist, mode: None, converts: true, group: GroupMode::None, wanted_group: String::new(), collection: String::new(), stars: (0.0, STARS_MAX), stars_held: None, selected: None, reference: None, intake: None, cache: None, pending: None, asked: None, result: None, disk: None, thumbs: std::collections::HashMap::new() }
     }
+}
+
+fn load_thumb(ctx: &egui::Context, folder: &str, sample_osu: &str) -> Option<egui::TextureHandle> {
+    if sample_osu.is_empty() {
+        return None;
+    }
+    let bg = dawsu_application::view::resolve_mapset_background_path(std::path::Path::new(sample_osu))?;
+    let meta = std::fs::metadata(&bg).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > 12 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = std::fs::read(&bg).ok()?;
+    let decoded = image::load_from_memory(&bytes).ok()?;
+    let small = decoded.thumbnail(160, 90).to_rgba8();
+    let size = [small.width() as usize, small.height() as usize];
+    let img = egui::ColorImage::from_rgba_unmultiplied(size, small.as_raw());
+    Some(ctx.load_texture(format!("bg-{folder}"), img, egui::TextureOptions::LINEAR))
 }
 
 /// What the start screen asks of the app beyond the backend calls it makes itself.
@@ -696,48 +715,65 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
                 continue;
             }
         }
+        let mut decoded_this_frame = 0usize;
         for set in &result.matches {
-            let first = set.diffs.iter().find(|d| d.matched).map_or("", |d| d.path.as_str());
+            let first = set.diffs.iter().find(|d| d.matched).or_else(|| set.diffs.first()).map_or("", |d| d.path.as_str());
             let card = format!("{}|{first}", set.folder);
             let selected = start.selected.as_deref() == Some(card.as_str());
+            if !start.thumbs.contains_key(&set.folder) && decoded_this_frame < 2 {
+                decoded_this_frame += 1;
+                let tex = load_thumb(ui.ctx(), &set.folder, first);
+                start.thumbs.insert(set.folder.clone(), tex);
+                if decoded_this_frame == 2 {
+                    ui.ctx().request_repaint();
+                }
+            }
+            let thumb_id = start.thumbs.get(&set.folder).and_then(|t| t.as_ref()).map(|t| t.id());
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    let heading = RichText::new(mapset_heading(&set.artist, &set.title, &set.folder)).strong();
-                    if ui.add(egui::Button::selectable(selected, heading)).on_hover_text("Show the mapset's difficulties and how to start").clicked() {
-                        start.selected = if selected { None } else { Some(card.clone()) };
-                        start.reference = None;
+                    if let Some(id) = thumb_id {
+                        ui.add(egui::Image::new((id, egui::vec2(72.0, 40.0))).corner_radius(4.0));
                     }
-                    if !set.creator.is_empty() {
-                        ui.label(RichText::new(format!("mapped by {}", set.creator)).small().color(p.secondary));
-                    }
-                });
-                if selected {
-                    if let Some(pick) = mapset_panel(ui, set, &mut start.reference, busy) {
-                        ask = Some(pick);
-                    }
-                    return;
-                }
-                let (shown, hidden) = card_diffs(&set.diffs, |d| d.matched, 6);
-                ui.horizontal_wrapped(|ui| {
-                    for diff in shown {
-                        let mut text = diff.version.clone();
-                        if is_hitsound_version(&diff.version) {
-                            text.push_str(" · HS");
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            let heading = RichText::new(mapset_heading(&set.artist, &set.title, &set.folder)).strong();
+                            if ui.add(egui::Button::selectable(selected, heading)).on_hover_text("Show the mapset's difficulties and how to start").clicked() {
+                                start.selected = if selected { None } else { Some(card.clone()) };
+                                start.reference = None;
+                            }
+                            if !set.creator.is_empty() {
+                                ui.label(RichText::new(format!("mapped by {}", set.creator)).small().color(p.secondary));
+                            }
+                        });
+                        if selected {
+                            if let Some(pick) = mapset_panel(ui, set, &mut start.reference, busy) {
+                                ask = Some(pick);
+                            }
+                            return;
                         }
-                        if let Some(mode) = mode_label(diff.mode) {
-                            text.push_str(&format!(" · {mode}"));
-                        }
-                        if diff.stars > 0.0 {
-                            text.push_str(&format!(" · {}★", crate::node_graph::fixed(diff.stars, 2)));
-                        }
-                        if ui.add_enabled(!busy, egui::Button::new(text)).on_hover_text(&diff.path).clicked() {
-                            ask = Some(Pick::Open(PathBuf::from(&diff.path)));
-                        }
-                    }
-                    if hidden > 0 {
-                        ui.label(RichText::new(format!("+{hidden} more")).small().color(p.secondary));
-                    }
+                        let (shown, hidden) = card_diffs(&set.diffs, |d| d.matched, 6);
+                        ui.horizontal_wrapped(|ui| {
+                            for diff in shown {
+                                let mut text = diff.version.clone();
+                                if is_hitsound_version(&diff.version) {
+                                    text.push_str(" · HS");
+                                }
+                                if let Some(mode) = mode_label(diff.mode) {
+                                    text.push_str(&format!(" · {mode}"));
+                                }
+                                if diff.stars > 0.0 {
+                                    text.push_str(&format!(" · {}★", crate::node_graph::fixed(diff.stars, 2)));
+                                }
+                                if ui.add_enabled(!busy, egui::Button::new(text)).on_hover_text(&diff.path).clicked() {
+                                    ask = Some(Pick::Open(PathBuf::from(&diff.path)));
+                                }
+                            }
+                            if hidden > 0 {
+                                ui.label(RichText::new(format!("+{hidden} more")).small().color(p.secondary));
+                            }
+                        });
+                    });
                 });
             });
         }
@@ -807,6 +843,9 @@ fn mapset_panel(ui: &mut egui::Ui, set: &dawsu_application::songs_index::SongMap
         }
         if ui.add_enabled(enabled, egui::Button::new("12 osu! default lanes\nStarts with osu!'s 12 default skin sounds in Drum Map order.").wrap()).clicked() {
             pick = reference.clone().map(|r| Pick::Create(PathBuf::from(r), M::Default12));
+        }
+        if ui.add_enabled(enabled, egui::Button::new("Drum VST3 kit\nBlank [Hitsounds] diff ready for a drum plugin like GGD P5. Auto-builds the full kit map.").wrap()).clicked() {
+            pick = reference.clone().map(|r| Pick::Create(PathBuf::from(r), M::Vst3Kit));
         }
     };
     if let Some(hs) = hs {

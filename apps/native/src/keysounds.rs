@@ -36,6 +36,8 @@ pub struct Track {
     pub note_count: usize,
     pub instrument: String,
     pub has_vst3: bool,
+    pub vst3_uid: Option<String>,
+    pub vst3_path: Option<String>,
     pub is_soundfont: bool,
     pub soundfont_preset: usize,
     pub soundfont_presets: Vec<String>,
@@ -70,6 +72,18 @@ pub const CHORD_STRATEGIES: [(&str, &str, &str); 2] = [
     ("flatten_polyphonic", "Flatten Chord to 1 Polyphonic Sample (Recommended)", "Renders all chord notes together into one reusable sample on the hit circle."),
     ("top_note_only", "Top Note Only", "Keeps the highest melody note on the hit circle and mutes lower voices."),
 ];
+
+/// `isTrackVst3Active`: true when `choice` is the VST3 already loaded on `track`.
+pub fn is_track_vst3_active(track: Option<&Track>, choice_id: &str, choice_path: &str, fallback_id: &str) -> bool {
+    let Some(track) = track.filter(|t| t.has_vst3) else { return false };
+    if let Some(uid) = track.vst3_uid.as_deref().filter(|s| !s.is_empty()) {
+        return choice_id == uid;
+    }
+    if let Some(path) = track.vst3_path.as_deref().filter(|s| !s.is_empty()) {
+        return !choice_path.is_empty() && choice_path == path;
+    }
+    !fallback_id.is_empty() && choice_id == fallback_id
+}
 
 /// `formatChordPitches`: "C4 + E4 + G4", low to high.
 pub fn format_chord_pitches(pitches: &[u8]) -> String {
@@ -959,5 +973,24 @@ mod tests {
             let summary = Summary { sidecar_available: x[0]["sidecarAvailable"].as_bool().unwrap(), loaded_plugins: x[0]["loadedPlugins"].as_array().unwrap().clone(), ..Summary::default() };
             assert_eq!(sidecar_status(&summary), x[1].as_str().unwrap(), "{x}");
         }
+    }
+
+    #[test]
+    fn is_track_vst3_active_matches_by_uid_path_or_fallback() {
+        let by_uid = Track { has_vst3: true, vst3_uid: Some("uid-1".into()), vst3_path: Some("/a.vst3".into()), ..Track::default() };
+        assert!(is_track_vst3_active(Some(&by_uid), "uid-1", "/other.vst3", ""));
+        assert!(!is_track_vst3_active(Some(&by_uid), "uid-2", "/a.vst3", "uid-2"));
+
+        let by_path = Track { has_vst3: true, vst3_uid: None, vst3_path: Some("/a.vst3".into()), ..Track::default() };
+        assert!(is_track_vst3_active(Some(&by_path), "any", "/a.vst3", ""));
+        assert!(!is_track_vst3_active(Some(&by_path), "any", "/b.vst3", "any"));
+
+        let fallback = Track { has_vst3: true, vst3_uid: None, vst3_path: None, ..Track::default() };
+        assert!(is_track_vst3_active(Some(&fallback), "uid-x", "", "uid-x"));
+        assert!(!is_track_vst3_active(Some(&fallback), "uid-x", "", ""));
+
+        let unloaded = Track { has_vst3: false, vst3_uid: Some("uid-1".into()), ..Track::default() };
+        assert!(!is_track_vst3_active(Some(&unloaded), "uid-1", "/a.vst3", "uid-1"));
+        assert!(!is_track_vst3_active(None, "uid-1", "/a.vst3", "uid-1"));
     }
 }

@@ -90,10 +90,12 @@ fn main() -> eframe::Result {
     eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
         theme::set_palette(&cc.egui_ctx, schemes::native_palette(&schemes::read()));
+        let initial_zoom = prefs::read_scale();
+        cc.egui_ctx.set_zoom_factor(initial_zoom);
         // egui quits on Ctrl+Q by default, with no question about unsaved edits; the Tauri app
         // has no quit key.
         cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: true, preview_window: false, preview: preview::Preview::default(), midi_import: midi_import::MidiImport::default(), centre: false, lane_options: popovers::LaneOptions::default(), shared_base: shared_base::SharedBase::default(), toasts: toasts::Stack::default(), add_lane: add_lane::AddLane::default(), time_sig: time_sig::TimeSignatures::default(), edit_dialog: edit_dialogs::EditDialog::default(), quasimode: quasimode::Quasimode::default(), stroke: false, writes: announce::Seen::default(), playback_start: dawsu_application::presentation::PlaybackStart::default(), sound_sets: sound_sets::SoundSets::default(), update_state }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), auto_opened_drum_picker_for: None, keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: true, preview_window: false, preview: preview::Preview::default(), midi_import: midi_import::MidiImport::default(), centre: false, lane_options: popovers::LaneOptions::default(), shared_base: shared_base::SharedBase::default(), toasts: toasts::Stack::default(), add_lane: add_lane::AddLane::default(), time_sig: time_sig::TimeSignatures::default(), edit_dialog: edit_dialogs::EditDialog::default(), quasimode: quasimode::Quasimode::default(), stroke: false, writes: announce::Seen::default(), playback_start: dawsu_application::presentation::PlaybackStart::default(), sound_sets: sound_sets::SoundSets::default(), update_state, strip_matched: std::collections::HashMap::new(), last_zoom: initial_zoom }))
     }))
 }
 
@@ -117,6 +119,8 @@ struct Native {
     drum_view: Option<dawsu_application::drum_view::DrumViewSnapshot>,
     drum_rev: u64,
     drum_ui: drums::DrumUi,
+    /// Tracks which `vst3_kit` starter map already auto-opened the drum instrument picker (PR #174).
+    auto_opened_drum_picker_for: Option<PathBuf>,
     /// Keysounds mode: the piano roll in the lanes' place, and the map its summary was read for.
     keys_mode: bool,
     roll: roll::Roll,
@@ -183,6 +187,10 @@ struct Native {
     sound_sets: sound_sets::SoundSets,
     /// Shared GitHub Releases updater state (launched on exit when armed).
     update_state: std::sync::Arc<updater::StagedUpdate>,
+    /// Per-difficulty matched counts for the Shared Base difficulty strip.
+    strip_matched: std::collections::HashMap<PathBuf, usize>,
+    /// Last persisted UI zoom factor.
+    last_zoom: f32,
     /// Where the Browser and Inspector were drawn last frame (the status bar's hover hints).
     panel_rects: (Option<egui::Rect>, Option<egui::Rect>),
 }
@@ -285,6 +293,24 @@ impl eframe::App for Native {
                 (Some(scene), None) => timeline::lanes_with(scene, &self.lane_options),
                 _ => timeline::Lanes::default(),
             };
+            self.strip_matched.clear();
+            if self.app.shared_base_enabled() {
+                for diff in self.app.shared_base_diff_projections(5.0) {
+                    self.strip_matched.insert(PathBuf::from(diff.path), diff.matched);
+                }
+            }
+        }
+        // Persist interface scale whenever changed via Preferences or Ctrl+=/Ctrl+-/Ctrl+0.
+        let zoom_now = ctx.zoom_factor();
+        if (zoom_now - self.last_zoom).abs() > 0.005 {
+            self.last_zoom = zoom_now;
+            prefs::write_scale(zoom_now);
+        }
+        // Handle .osu / .osz files dropped onto the native window.
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        if let Some(file) = dropped.into_iter().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu") || e.eq_ignore_ascii_case("osz"))) {
+            self.app.request_open(file);
+            self.start.home = false;
         }
         self.token = Some(token);
         let lazer = self.app.document().is_some_and(|d| dawsu_application::osu_link::is_lazer_external_edit_path(&d.path));
@@ -302,6 +328,15 @@ impl eframe::App for Native {
                 self.token = None;
             }
             self.inspector.objects = self.song.points.iter().map(|p| p.1).collect();
+        }
+        // PR #174: auto-open drum instrument picker once when opening a `vst3_kit` starter map with no VST3 loaded.
+        if let Some(scene) = self.scene.as_ref()
+            && scene.starter_mode == Some("vst3_kit")
+            && self.app.drum_vst().is_none()
+            && self.auto_opened_drum_picker_for.as_ref() != Some(&scene.path)
+        {
+            self.auto_opened_drum_picker_for = Some(scene.path.clone());
+            self.drum_ui.force_open_picker = true;
         }
         self.inspector.drums = self.drum_view.as_ref().is_some_and(|v| v.enabled);
         // The waveform arrives after the map opens: refresh the song row when it does.
@@ -713,7 +748,7 @@ impl eframe::App for Native {
             if !self.keys_mode
                 && let Some(scene) = self.scene.as_ref()
             {
-                match strip::show(ui, scene, self.app.is_busy(), self.app.shared_base_enabled()) {
+                match strip::show(ui, scene, self.app.is_busy(), self.app.shared_base_enabled(), &self.strip_matched) {
                     Some(strip::Ask::Open(path)) => self.app.request_open(path),
                     Some(strip::Ask::Studio) => self.shared_base.show_window(),
                     // Tauri `captureBase`: ask first when a Base is already there, else capture and say how many moments.
@@ -755,7 +790,7 @@ impl eframe::App for Native {
             };
             let keys = self.keys_mode.then_some(timeline::Keys { roll: &mut self.roll, snap: &snap, draw_key: draw_key.as_deref() });
             let area = ui.available_rect_before_wrap();
-            let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, self.graph.viewer());
+            let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, self.graph.viewer(), &mut self.preview.skin);
             // The overview row's header cell (timeline.rs: the header's width, the bottom 45 px).
             let cell = egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - 45.0), egui::pos2(area.left() + timeline::header_width(ctx.content_rect().width()), area.bottom()));
             diagnostics::show(ui, &mut self.app, self.scene.as_ref(), &mut self.ribbon, cell, self.view.sound_first);

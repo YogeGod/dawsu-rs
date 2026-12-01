@@ -173,6 +173,26 @@ pub struct Mixer {
     fx_error: Option<String>,
 }
 
+/// Estimates a lane strip's live meter peak from its hits near `playhead_ms` (exponential decay
+/// over 220 ms, weighted by hit volume, lane gain, and hitsounds bus gain).
+pub(crate) fn estimate_lane_peak(hits_ms: &[f64], gains: &[i32], playhead_ms: f64, lane_gain: f64, bus_gain: f64) -> f64 {
+    if hits_ms.is_empty() || lane_gain <= 0.0 || bus_gain <= 0.0 {
+        return 0.0;
+    }
+    let end = hits_ms.partition_point(|&t| t <= playhead_ms);
+    let mut peak = 0.0f64;
+    for i in (0..end).rev() {
+        let age = playhead_ms - hits_ms[i];
+        if age > 220.0 {
+            break;
+        }
+        let vol = f64::from(gains.get(i).copied().unwrap_or(100).clamp(0, 100)) / 100.0;
+        let decay = (-age / 85.0).exp();
+        peak = peak.max(vol * lane_gain * bus_gain * decay);
+    }
+    peak.min(1.2)
+}
+
 /// A fader with its scale and meter (v3 §6): a drag sets the gain; arrows step it by 1 dB.
 fn fader(ui: &mut egui::Ui, size: egui::Vec2, gain: f64, (min, max): (f64, f64), peak: f64) -> Option<f64> {
     let p = &crate::theme::palette();
@@ -329,8 +349,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         StripAsk::Select => {}
                     }
                 }
-                // A strip per lane with hits, in the lanes' order; its meter is the bus's while playing.
+                // A strip per lane with hits, in the lanes' order; its meter estimates live hits near the playhead.
                 let any_solo = lanes.rows.iter().any(|r| r.solo);
+                let playhead_ms = app.position_ms();
+                let bus_gain = if prefs.hitsounds_muted { 0.0 } else { f64::from(prefs.hitsound_gain) };
                 let mut number = 0;
                 for header in &lanes.header {
                     let crate::lanes::HeaderRow::Lane(index) = header else { continue };
@@ -343,7 +365,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     let gain = lane.map_or(1.0, |l| l.gain);
                     let key = lane.and_then(|l| strip_fx_key(&l.fx_key, &l.colour_key, &l.source_key));
                     let quiet = row.muted || (any_solo && !row.solo);
-                    let peak = if playing && !quiet { f64::from(hitsound_peak) * gain } else { 0.0 };
+                    let peak = if playing && !quiet { estimate_lane_peak(&row.hits_ms, &row.gains, playhead_ms, gain, bus_gain) } else { 0.0 };
                     let selected = row.members.contains(&app.active_lane());
                     let open = key.as_deref().is_some_and(|k| fx_open(mixer, k));
                     let count = key.as_deref().map(|k| fx_count(mixer, k));
@@ -587,5 +609,16 @@ mod tests {
             let s = |k: &str| x[1][k].as_str().unwrap_or("").to_string();
             assert_eq!(strip_fx_key(&s("fxKey"), &s("colourKey"), &s("sourceKey")).as_deref(), x[2].as_str(), "{x}");
         }
+    }
+
+    #[test]
+    fn lane_meter_estimates_decay_from_nearby_hits() {
+        let hits = [1000.0, 2000.0];
+        let gains = [80, 100];
+        assert_eq!(estimate_lane_peak(&hits, &gains, 999.0, 1.0, 1.0), 0.0);
+        assert!((estimate_lane_peak(&hits, &gains, 1000.0, 1.0, 1.0) - 0.8).abs() < 1e-6);
+        let mid = estimate_lane_peak(&hits, &gains, 1085.0, 1.0, 1.0);
+        assert!(mid > 0.25 && mid < 0.35, "expected ~0.294 decay, got {mid}");
+        assert_eq!(estimate_lane_peak(&hits, &gains, 1250.0, 1.0, 1.0), 0.0);
     }
 }

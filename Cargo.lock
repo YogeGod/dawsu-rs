@@ -1624,7 +1624,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-native"
-version = "1.3.0-alpha.1"
+version = "0.2.0-alpha.1"
 dependencies = [
  "dawsu-application",
  "dawsu-editor",
@@ -1632,6 +1632,7 @@ dependencies = [
  "dawsu-hitsounding",
  "dawsu-test-support",
  "eframe",
+ "image",
  "rfd",
  "serde",
  "serde_json",
@@ -3244,6 +3245,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

@@ -179,6 +179,8 @@ pub struct DrumUi {
     pub bounce: bool,
     /// VST3 Settings & State… was picked.
     pub advanced: bool,
+    /// Set once when opening a `starterMode == "vst3_kit"` map with no VST3 loaded (PR #174).
+    pub force_open_picker: bool,
     plugins: Option<Vec<Choice>>,
     sidecar: bool,
     scanning: bool,
@@ -266,18 +268,40 @@ pub fn mode_bar(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, 
     if entered {
         *keys = true;
     }
-    let live = app.drum_vst().map(|v| (v.plugin_name.clone(), v.plugin_uid.clone().unwrap_or_else(|| v.plugin_path.clone()), v.is_enabled(), v.routed_notes().len()));
-    if (enabled && !*keys) || live.is_some() {
+    let live = app.drum_vst().map(|v| (v.plugin_name.clone(), v.plugin_uid.clone().unwrap_or_default(), v.plugin_path.clone(), v.is_enabled(), v.routed_notes().len()));
+    if (enabled && !*keys) || live.is_some() || state.force_open_picker {
         instrument_slot(ui, app, drums, live, state);
     }
     entered
 }
 
+/// True when a drum VST3 choice matches the already-loaded instrument by UID or path (PR #172).
+pub(crate) fn is_same_drum_vst(loaded_uid: &str, loaded_path: &str, choice_uid: &str, choice_path: &str) -> bool {
+    (!loaded_uid.is_empty() && !choice_uid.is_empty() && loaded_uid == choice_uid)
+        || (!loaded_path.is_empty() && !choice_path.is_empty() && loaded_path == choice_path)
+}
+
+fn rebuild_from_instrument(app: &mut Application, drums: &mut DrumView) {
+    let Some(map) = app.document().map(|d| d.path.clone()) else { return };
+    let plugin_name = app.drum_vst().map(|v| v.plugin_name.clone());
+    match drums.build_from_instrument(app, &map, plugin_name.as_deref(), false, Some(true), true) {
+        Ok(summary) => {
+            crate::toasts::show(crate::toasts::Input {
+                tone: "success",
+                title: format!("Rebuilt {} drum map", summary.kit_name),
+                body: format!("{} kit pieces mapped to MIDI.", summary.row_count),
+                ..Default::default()
+            });
+        }
+        Err(error) => app.set_error(Some(format!("Rebuild Drum Map: {error}"))),
+    }
+}
+
 /// The drum instrument slot: the piano button names what plays the kit and opens the list (the
 /// built-in kits, the scanned VST3 instruments, Scan, Drum Map…); the Edit instrument icon beside
 /// it opens the loaded VST3's own window.
-fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, live: Option<(String, String, bool, usize)>, state: &mut DrumUi) {
-    let active = live.as_ref().filter(|l| l.2);
+fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, live: Option<(String, String, String, bool, usize)>, state: &mut DrumUi) {
+    let active = live.as_ref().filter(|l| l.3);
     let name = active.map_or("Samples".to_string(), |l| l.0.clone());
     // Tauri's instrument chip: the piano icon and the name in 12 px semibold accent, cut at about
     // 140 px, then ▾; lit while an instrument plays the kit.
@@ -290,7 +314,8 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
         None => egui::Button::new(text),
     };
     let button = button.fill(if active.is_some() { p.selected } else { egui::Color32::TRANSPARENT }).corner_radius(4).min_size(egui::vec2(0.0, 26.0));
-    let menu = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+    let stay = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    let menu = egui::containers::menu::MenuButton::from_button(button).config(stay).ui(ui, |ui| {
         // The scan's list as it is now (another scan, the Keysounds one too, may have ended since).
         if !state.scanning {
             poll_scan(app, state);
@@ -322,18 +347,27 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
         // A long list scrolls, so Scan, Drum Map and Bounce stay at the bottom edge (as in Tauri).
         egui::ScrollArea::vertical().id_salt("drum-instruments").max_height(320.0).show(ui, |ui| {
         for choice in plugins {
-            let on = active.is_some_and(|l| l.1 == choice.uid || l.1 == choice.path.to_string_lossy());
+            let choice_path = choice.path.to_string_lossy();
+            let on = active.is_some_and(|l| is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
             let label = if choice.vendor.is_empty() { choice.name.clone() } else { format!("{} · {}", choice.name, choice.vendor) };
             if ui.add(egui::Button::selectable(on, label)).clicked() {
-                let same = live.as_ref().is_some_and(|l| l.1 == choice.uid || l.1 == choice.path.to_string_lossy());
+                let same = live.as_ref().is_some_and(|l| is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
                 if same {
                     app.set_drum_vst_enabled(true);
                 } else {
-                    // shortcut: loads on the UI thread (a large sampler takes seconds); move to a
-                    // thread with the W4-4 bounce work.
                     let loaded = app.load_drum_vst(choice.path.clone(), Some(choice.uid.clone()).filter(|u| !u.is_empty())).map_err(|e| e.to_string());
                     if loaded.is_ok() {
                         drums.sync_app(app);
+                        if let Some(map) = app.document().map(|d| d.path.clone())
+                            && let Ok(summary) = drums.build_from_instrument(app, &map, Some(&choice.name), false, None, false)
+                        {
+                            crate::toasts::show(crate::toasts::Input {
+                                tone: "success",
+                                title: format!("Built {} drum map", summary.kit_name),
+                                body: format!("{} kit pieces mapped to MIDI.", summary.row_count),
+                                ..Default::default()
+                            });
+                        }
                     }
                     report(app, loaded.map(|_| ()));
                 }
@@ -342,9 +376,14 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
         }
         });
         ui.separator();
+        // Clicking Scan VST3 keeps the popover open (PR #172).
         if ui.add_enabled(!state.scanning, egui::Button::new(if state.scanning { "Scanning…" } else { "Scan VST3" })).clicked() {
             app.spawn_vst3_scan(false);
             state.scanning = true;
+        }
+        if ui.add_enabled(live.is_some(), egui::Button::new("Rebuild from instrument")).on_hover_text("Rebuild rows and MIDI notes from the loaded drum VST3").clicked() {
+            rebuild_from_instrument(app, drums);
+            ui.close();
         }
         if ui.button("Drum Map…").clicked() {
             state.editor = true;
@@ -359,8 +398,11 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
             ui.close();
         }
     });
+    if std::mem::take(&mut state.force_open_picker) {
+        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&menu.0));
+    }
     let title = match &live {
-        Some((plugin, _, true, lanes)) => format!("Drum instrument: {plugin} plays {lanes} lanes. Click to choose another"),
+        Some((plugin, _, _, true, lanes)) => format!("Drum instrument: {plugin} plays {lanes} lanes. Click to choose another"),
         _ => "Drum instrument: the lanes' samples play. Click to choose a VST3 instrument".to_string(),
     };
     menu.0.on_hover_text(title);
@@ -437,7 +479,7 @@ fn map_setup(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, vie
         preset_picker(ui, app, drums, view, false);
         if ui.button("Open .dawsudrum file…").clicked()
             && let Some(map) = app.document().map(|d| d.path.clone())
-            && let Some(file) = rfd::FileDialog::new().set_title("Open drum map").add_filter("Drum maps", &["dawsudrum", "drm"]).pick_file()
+            && let Some(file) = rfd::FileDialog::new().set_title("Open drum map").add_filter("Drum maps", &["dawsudrum", "drm", "nka"]).pick_file()
         {
             let result = drums.open_or_toggle_and_sync(app, &map, Some(&file), true);
             report(app, result);
@@ -526,11 +568,15 @@ fn map_setup(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, vie
 /// MIDI notes, choke groups, presets and .dawsudrum files (the Tauri Drum Map Editor).
 fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: &DrumViewSnapshot) {
     let map = app.document().map(|d| d.path.clone());
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         preset_picker(ui, app, drums, view, true);
+        let can_rebuild = app.drum_vst().is_some();
+        if ui.add_enabled(can_rebuild, egui::Button::new("Rebuild from instrument")).on_hover_text(if can_rebuild { "Rebuild rows and MIDI notes from the loaded drum VST3" } else { "Load a Drum VST3 instrument first" }).clicked() {
+            rebuild_from_instrument(app, drums);
+        }
         if ui.button("Import…").clicked()
             && let Some(map) = &map
-            && let Some(file) = rfd::FileDialog::new().set_title("Import drum map").add_filter("Drum maps", &["dawsudrum", "drm"]).pick_file()
+            && let Some(file) = rfd::FileDialog::new().set_title("Import drum map").add_filter("Drum maps", &["dawsudrum", "drm", "nka"]).pick_file()
         {
             let result = drums.load_and_sync(app, map, &file);
             report(app, result);
@@ -859,5 +905,13 @@ mod tests {
         }
         let names = ["Full kit, all 12 samples", "GGD Matt Garstka", "SD3 Default", "General MIDI", "Invasion", "Superior Drummer", "Yoge Expanded Kit"];
         assert_eq!(group_drum_presets(&names), (vec!["Full kit, all 12 samples", "General MIDI", "Yoge Expanded Kit"], vec!["GGD Matt Garstka", "SD3 Default", "Invasion", "Superior Drummer"]));
+    }
+
+    #[test]
+    fn same_drum_vst_matches_uid_or_path() {
+        assert!(is_same_drum_vst("uid-ggd", "/p/ggd.vst3", "uid-ggd", "/other.vst3"));
+        assert!(is_same_drum_vst("", "/p/ggd.vst3", "", "/p/ggd.vst3"));
+        assert!(!is_same_drum_vst("uid-ggd", "/p/ggd.vst3", "uid-sd3", "/p/sd3.vst3"));
+        assert!(!is_same_drum_vst("", "", "", ""));
     }
 }

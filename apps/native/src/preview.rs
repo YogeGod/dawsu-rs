@@ -300,7 +300,7 @@ pub fn arrows_shown(model: &Model, o: &Object, time: f64) -> Vec<(f64, f64, f64,
 #[derive(Default)]
 pub struct Preview {
     model: Option<(std::path::PathBuf, Option<Model>)>,
-    skin: crate::skin::Skin,
+    pub skin: crate::skin::Skin,
 }
 
 fn colour(hex: &str, alpha: f64) -> Color32 {

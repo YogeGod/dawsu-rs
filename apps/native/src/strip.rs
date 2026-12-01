@@ -43,7 +43,7 @@ fn tab(ui: &mut egui::Ui, text: &str, active: bool, dot: bool, tip: &str) -> boo
     response.on_hover_text(tip).clicked()
 }
 
-pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool) -> Option<Ask> {
+pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool, matched: &std::collections::HashMap<PathBuf, usize>) -> Option<Ask> {
     let p = crate::theme::palette();
     let mut ask = None;
     egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 10, right: 10, top: 2, bottom: 3 }).show(ui, |ui| {
@@ -61,7 +61,15 @@ pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool)
                 for path in &scene.difficulties {
                     let current = *path == scene.path;
                     let name = label(path);
-                    if tab(ui, &name, current, false, &name) && !current {
+                    let display = match matched.get(path) {
+                        Some(&count) if base_on => format!("{name} ({count})"),
+                        _ => name.clone(),
+                    };
+                    let tip = match matched.get(path) {
+                        Some(&count) if base_on => format!("{name} · {count} matched with Base"),
+                        _ => name,
+                    };
+                    if tab(ui, &display, current, false, &tip) && !current {
                         ask = Some(Ask::Open(path.clone()));
                     }
                 }

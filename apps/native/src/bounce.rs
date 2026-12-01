@@ -172,6 +172,7 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
             } else {
                 match app.render_drum_vst_with_options(state.mode(), state.audio_format(), state.normalize, state.auto_trim) {
                     Ok((plan, outputs)) => {
+                        drums.sync_app(app);
                         app.set_status(format!("Bounced VST3 drums: staged {} samples across {} hits.", outputs.len(), plan.assignments.len()));
                         state.open = false;
                         return;

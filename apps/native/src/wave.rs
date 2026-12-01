@@ -19,6 +19,7 @@ pub struct Column {
     pub rms_l: f32,
     pub rms_r: f32,
     pub colour: Color32,
+    pub clipped: bool,
 }
 
 /// The column over bins `a..b`, `height` px each way at full scale.
@@ -52,6 +53,7 @@ pub fn column(bins: &[WaveBin], height: f32) -> Option<Column> {
         rms_l: (sq_l / count).sqrt().clamp(0.0, 1.0) * height * 0.72,
         rms_r: (sq_r / count).sqrt().clamp(0.0, 1.0) * height * 0.72,
         colour: wave_colour(band(w_low, sum_low), band(w_mid, sum_mid), band(w_high, sum_high)),
+        clipped: max_l >= 0.99 || max_r >= 0.99,
     })
 }
 
@@ -118,6 +120,8 @@ mod tests {
     fn a_column_takes_its_bands_colour_and_scale() {
         let c = column(&[bin(0.5, 0.0, 1.0, 0.0), bin(0.5, 0.0, 1.0, 0.0)], 40.0).expect("bins");
         assert_eq!((c.peak_l, c.peak_r), (20.5, 20.5));
+        assert!(!c.clipped);
+        assert!(column(&[bin(1.0, 0.5, 0.5, 0.0)], 40.0).unwrap().clipped);
         assert!((c.rms_l - 14.4).abs() < 1e-4);
         assert_eq!(c.colour, Color32::from_rgba_unmultiplied(32, 216, 206, 242));
         assert_eq!(column(&[], 40.0), None);

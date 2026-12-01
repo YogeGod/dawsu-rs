@@ -147,7 +147,10 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
         if ui.add_enabled(loaded, egui::Button::new("Render drums to WAVs…")).clicked() {
             drums.sync_app(app);
             state.render = match app.render_drum_vst_with_options(mode(state.exact), BounceAudioFormat::Wav16, false, true) {
-                Ok((plan, outputs)) => format!("Staged {} and switched {} onto lanes (written to the mapset when you Save).", plural(outputs.len(), "WAV file", "WAV files"), plural(plan.assignments.len(), "mapped hit", "mapped hits")),
+                Ok((plan, outputs)) => {
+                    drums.sync_app(app);
+                    format!("Staged {} and switched {} onto lanes (written to the mapset when you Save).", plural(outputs.len(), "WAV file", "WAV files"), plural(plan.assignments.len(), "mapped hit", "mapped hits"))
+                }
                 Err(error) => error,
             };
         }
