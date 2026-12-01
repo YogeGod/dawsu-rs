@@ -80,7 +80,7 @@ impl GenerateDialog {
                 m.close();
             }
         });
-        if !submit && open && !busy && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if !submit && open && !busy && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
             submit = true;
         }
         if submit {
@@ -149,7 +149,7 @@ fn modal_sized(
     if !open && picked.is_none() {
         picked = buttons.iter().position(|b| *b == "Cancel").or(Some(0));
     }
-    if picked.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+    if picked.is_none() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
         picked = Some(buttons.len() - 1);
     }
     (picked, rect)
@@ -464,5 +464,47 @@ mod review_tests {
         let warning = "hot-cymbal.wav reaches +0.5 dBTP (above -0.3 dBTP) — inter-sample clipping risk in lossy decode or playback.";
         assert_eq!(review_sample_warnings(&json!({ "sampleWarnings": [warning] })), vec![warning.to_string()]);
         assert!(review_sample_warnings(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn generate_dialog_enter_is_consumed_and_does_not_auto_confirm_output_review() {
+        let scratch = dawsu_test_support::Scratch::new("native-prompts-enter-consume");
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        std::fs::write(&map, "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n").unwrap();
+        let mut app = Application::with_data_root(scratch.path("data"));
+        app.request_open(map);
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let ctx = egui::Context::default();
+        let mut dlg = GenerateDialog::default();
+        dlg.open(&app);
+        assert!(dlg.open);
+
+        let enter = egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+            events: vec![enter],
+            ..Default::default()
+        };
+        let mut enter_remaining = true;
+        let mut out = ctx.run_ui(raw, |ui| {
+            dlg.show(ui.ctx(), &mut app);
+            enter_remaining = ui.ctx().input(|i| i.key_pressed(egui::Key::Enter));
+            // Simulate a synchronous modal queued right after Generate/Bookmark submit.
+            app.set_error(Some("Check me".into()));
+            show(ui.ctx(), &mut app);
+        });
+        out.textures_delta.clear();
+        assert!(!dlg.open, "GenerateDialog should submit on Enter");
+        assert!(!enter_remaining, "Key::Enter must be consumed so same-frame prompts::show cannot auto-confirm");
+        assert_eq!(app.error(), Some("Check me"), "same-frame prompts::show must not auto-confirm from GenerateDialog's Enter");
     }
 }

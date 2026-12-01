@@ -744,17 +744,21 @@ fn midi_and_vst3(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
     });
     caption(ui, "MIDI Record in the transport bar listens on this port.");
     let ports = state.midi_ports.clone().unwrap_or_default();
-    if ports.is_empty() {
+    let saved = app.preferences().midi_input_port.clone();
+    let has_saved = saved.as_deref().map(str::trim).is_some_and(|s| !s.is_empty());
+    if ports.is_empty() && !has_saved {
         caption(ui, "No MIDI input ports found. Connect a MIDI keyboard or drum pad, then press Refresh.");
     } else {
-        let saved = app.preferences().midi_input_port.clone();
+        if ports.is_empty() {
+            caption(ui, "No MIDI input ports connected. Connect a device and press Refresh, or reset to First available port.");
+        }
         let selected_idx = selected_midi_port_index(saved.as_deref(), &ports);
         let shown = midi_port_label(saved.as_deref(), &ports);
         let mut picked: Option<Option<(usize, String)>> = None;
         ui.horizontal(|ui| {
             ui.label("Input port");
             egui::ComboBox::from_id_salt("pref-midi-port").selected_text(shown).width(300.0).show_ui(ui, |ui| {
-                if ui.selectable_label(saved.is_none(), "First available port").clicked() {
+                if ui.selectable_label(!has_saved, "First available port").clicked() {
                     picked = Some(None);
                 }
                 for (index, name) in ports.iter().enumerate() {

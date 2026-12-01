@@ -193,7 +193,8 @@ pub fn parse_clock(text: &str) -> Option<f64> {
             (Some(b':'), Some(p)) => p.parse::<f64>().ok()?,
             _ => 0.0,
         };
-        return Some(minutes * 60_000.0 + seconds * 1_000.0 + millis);
+        let ms = minutes * 60_000.0 + seconds * 1_000.0 + millis;
+        return ms.is_finite().then_some(ms);
     }
     let (whole, fraction) = value.split_once('.').map_or((value, None), |(w, f)| (w, Some(f)));
     if !digits(whole) || fraction.is_some_and(|f| !digits(f)) {
@@ -284,6 +285,7 @@ struct SliderKey {
 #[derive(Default)]
 pub struct Inspector {
     start: Option<String>,
+    start_key: Option<(Option<PathBuf>, u64)>,
     /// Live drag value for the Selection volume slider, discarded if selection changes externally.
     slider_draft: Option<i32>,
     slider_key: Option<SliderKey>,
@@ -375,7 +377,7 @@ impl Inspector {
                         resp.request_focus();
                         modal.focus_needed = false;
                     }
-                    if !busy && resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    if !busy && resp.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
                         submit = true;
                     }
                 });
@@ -440,7 +442,7 @@ impl Inspector {
                         resp.request_focus();
                         modal.focus_needed = false;
                     }
-                    if can_submit && resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    if can_submit && resp.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
                         submit = true;
                     }
                 });
@@ -886,20 +888,27 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
             summary(ui, format!("{} hit{plural} selected{}", selection.count, if sounds.is_empty() { String::new() } else { format!(" · {sounds}") }));
 
             // Start: type a time and click Move or press Enter (Tauri `moveStart`).
+            let start_key = (path.clone(), selection.start.to_bits());
+            if state.start_key.as_ref() != Some(&start_key) {
+                state.start_key = Some(start_key);
+                state.start = Some(clock(selection.start));
+            }
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Start").size(12.0).color(p.secondary));
                 let text = state.start.get_or_insert_with(|| clock(selection.start));
                 let edit = ui
                     .add_enabled(!busy, egui::TextEdit::singleline(text).desired_width(88.0).font(egui::TextStyle::Monospace).hint_text("00:00.000"))
                     .on_hover_text("Start, as 01:45.263 or in milliseconds");
-                let enter = !busy && edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let enter = !busy && edit.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+                let escape = edit.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
                 let move_clicked = button(ui, !busy, "Move").clicked();
                 if enter || move_clicked {
                     if let (Some(ms), Some(doc_path)) = (parse_move_start(text, selection.start), path.clone()) {
                         app.apply_timeline_edit(&doc_path, TimelineEdit::MoveSelectionStart(ms));
                     }
-                    state.start = None;
-                } else if !edit.has_focus() {
+                    state.start = Some(clock(selection.start));
+                    state.start_key = None;
+                } else if escape {
                     state.start = Some(clock(selection.start));
                 }
             });
@@ -1065,6 +1074,7 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
             });
         } else {
             state.start = None;
+            state.start_key = None;
             state.slider_draft = None;
             state.slider_key = None;
             ui.add_space(2.0);
@@ -1209,7 +1219,7 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
         crate::coverage::show(ui, app, scene, &mut state.coverage_filter);
         // Tauri `InspectorDifficulty.svelte`: Generate…, New…, Copy…, Merge settings….
         ui.add_space(4.0);
-        let ready = !busy;
+        let ready = !busy && !keys;
         ui.horizontal_wrapped(|ui| {
             if button(ui, ready, "Generate…").clicked() {
                 asked = Some(Ask::Generate);
@@ -1235,7 +1245,8 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
     });
     }
     Section::Bookmarks => {
-    let ready = !busy && path.is_some();
+    let locked = busy || keys;
+    let ready = !locked && path.is_some();
     let add_clicked = collapsing_with_plus(ui, "Bookmarks", true, Some((ready, "Add bookmark at the playhead (Ctrl+B)")), |ui| {
         let p = crate::theme::palette();
         let bookmarks: Vec<(f64, Option<String>)> =
@@ -1250,10 +1261,10 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
         } else {
             egui::ScrollArea::vertical().id_salt("bookmarks").max_height(160.0).show(ui, |ui| {
                 for row in &rows {
-                    let (rect, mut resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), if busy { egui::Sense::hover() } else { egui::Sense::click() });
+                    let (rect, mut resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), if locked { egui::Sense::hover() } else { egui::Sense::click() });
                     if row.current {
                         ui.painter().rect_filled(rect, 4.0, p.selected);
-                    } else if !busy && resp.hovered() {
+                    } else if !locked && resp.hovered() {
                         ui.painter().rect_filled(rect, 4.0, p.hover);
                     }
                     let dot_colour = if row.current { p.accent } else { p.secondary };
@@ -1272,7 +1283,7 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
                             resp = resp.on_hover_text(&row.label);
                         }
                     }
-                    if !busy && let Some(doc_path) = path.clone() {
+                    if !locked && let Some(doc_path) = path.clone() {
                         if resp.double_clicked() {
                             state.bookmark_pick = Some((doc_path.clone(), row.time));
                             state.open_bookmark_modal(doc_path, row.time, true, row.label.clone());
@@ -1285,7 +1296,7 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
             });
         }
         let picked_row = rows.iter().find(|r| r.current);
-        let picked_enabled = !busy && picked_row.is_some();
+        let picked_enabled = !locked && picked_row.is_some();
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             if button(ui, picked_enabled, "Go to").clicked()
@@ -1637,5 +1648,12 @@ mod tests {
         assert_eq!(slots, vec!["b", "a", "c"]);
         assert_eq!(move_priority(&mut slots, 0, 1), Some(1));
         assert_eq!(slots, vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn parse_clock_rejects_overflowing_minutes() {
+        let huge = format!("{}:00", "9".repeat(400));
+        assert_eq!(parse_clock(&huge), None);
+        assert_eq!(parse_move_start(&huge, 1000.0), None);
     }
 }
