@@ -28,6 +28,44 @@ pub struct Inspector {
     pub view: (f64, f64),
 }
 
+/// The lane colour picker (Tauri's swatches): the palette, a custom colour and Clear colour. A custom
+/// colour applies live and is saved later (`unsaved`); true once a swatch or Clear is picked.
+pub fn swatches(ui: &mut egui::Ui, app: &mut Application, colour_key: &str, colour: Option<&str>, unsaved: &mut bool) -> bool {
+    let shown = colour.map_or_else(crate::colour::lane_grey, str::to_string);
+    let mut done = false;
+    egui::Grid::new(("lane-swatches", colour_key)).spacing(egui::vec2(2.0, 2.0)).min_col_width(14.0).show(ui, |ui| {
+        for (i, hex) in crate::colour::palette().into_iter().enumerate() {
+            let (cell, response) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
+            ui.painter().rect_filled(cell, 2.0, crate::colour::colour32(&hex, 255));
+            if colour == Some(hex.as_str()) {
+                ui.painter().rect_stroke(cell, 2.0, egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Inside);
+            }
+            if response.on_hover_text(&hex).clicked() {
+                set_lane_colour(app, colour_key, Some(hex), true);
+                *unsaved = false;
+                done = true;
+            }
+            if i % 18 == 17 {
+                ui.end_row();
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        let mut rgb = crate::colour::colour32(&shown, 255);
+        if ui.color_edit_button_srgba(&mut rgb).changed() {
+            set_lane_colour(app, colour_key, Some(format!("#{:02x}{:02x}{:02x}", rgb.r(), rgb.g(), rgb.b())), false);
+            *unsaved = true;
+        }
+        ui.label("Custom colour");
+    });
+    if colour.is_some() && ui.button("Clear colour").clicked() {
+        set_lane_colour(app, colour_key, None, true);
+        *unsaved = false;
+        done = true;
+    }
+    done
+}
+
 /// Gives the lane with layout key `colour_key` a colour (or none) and, with `persist`, saves the
 /// layout with the session, as the Tauri lane colour dialog does (`set_lane_layout`, `save_session`).
 pub fn set_lane_colour(app: &mut Application, colour_key: &str, colour: Option<String>, persist: bool) {
@@ -335,32 +373,7 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
             ui.painter().circle_filled(egui::pos2(rect.left() + 15.0, rect.center().y), 9.0, crate::colour::colour32(&shown, 255));
             ui.painter().galley(egui::pos2(rect.left() + 30.0, rect.center().y - g.size().y / 2.0), g, p.text);
             egui::Popup::menu(&response).show(|ui| {
-                egui::Grid::new("lane-swatches").spacing(egui::vec2(2.0, 2.0)).min_col_width(14.0).show(ui, |ui| {
-                    for (i, hex) in crate::colour::palette().into_iter().enumerate() {
-                        let (cell, response) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
-                        ui.painter().rect_filled(cell, 2.0, crate::colour::colour32(&hex, 255));
-                        if row.colour.as_deref() == Some(hex.as_str()) {
-                            ui.painter().rect_stroke(cell, 2.0, egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Inside);
-                        }
-                        if response.on_hover_text(&hex).clicked() {
-                            set_lane_colour(app, &row.colour_key, Some(hex), true);
-                            ui.close();
-                        }
-                        if i % 18 == 17 {
-                            ui.end_row();
-                        }
-                    }
-                });
-                ui.horizontal(|ui| {
-                    let mut rgb = crate::colour::colour32(&shown, 255);
-                    if ui.color_edit_button_srgba(&mut rgb).changed() {
-                        set_lane_colour(app, &row.colour_key, Some(format!("#{:02x}{:02x}{:02x}", rgb.r(), rgb.g(), rgb.b())), false);
-                        state.colour_unsaved = true;
-                    }
-                    ui.label("Custom colour");
-                });
-                if row.colour.is_some() && ui.button("Clear colour").clicked() {
-                    set_lane_colour(app, &row.colour_key, None, true);
+                if swatches(ui, app, &row.colour_key, row.colour.as_deref(), &mut state.colour_unsaved) {
                     ui.close();
                 }
             });
@@ -597,6 +610,9 @@ mod tests {
             layer: false,
             can_add_layer: false,
             remove: None,
+            can_replace: false,
+            default_name: String::new(),
+            hit_count: 0,
             source_key: String::new(),
             vst: None,
             gains: Vec::new(),

@@ -8,7 +8,7 @@ use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Shape, Stroke};
 
 /// What part of the song the timeline shows: its left edge and its zoom, and whether a press that
 /// started on the lanes is still held (its moves and release go to the editor's tools).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct View {
     pub start_ms: f64,
     pub ms_per_px: f64,
@@ -34,11 +34,15 @@ pub struct View {
     pub show_waveform: bool,
     /// View › Sound-first (and the Song row's Music button): hides missing-object warnings.
     pub sound_first: bool,
+    /// Last frame's lane header rects (index into `Lanes::rows`), for the Menu key's lane menu.
+    pub header_rects: Vec<(usize, Rect)>,
+    /// The held press on the lanes is the right button (Tauri `gesture.button`), for its moves.
+    pub press_right: bool,
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, card: Default::default(), show_waveform: true, sound_first: false }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false }
     }
 }
 
@@ -84,6 +88,12 @@ pub struct Row {
     /// + adds a numbered layer; − removes the lane (`None`: no − at all, as for a drum row).
     pub can_add_layer: bool,
     pub remove: Option<bool>,
+    /// The lane's sample can be replaced (and cloned); false for slider lanes (`SceneLane::can_replace`).
+    pub can_replace: bool,
+    /// The lane's own name before any rename (`SceneLane::name`), which a rename back to it clears.
+    pub default_name: String,
+    /// The lane's hits in the map (`SceneLane::hit_count`), not counting folded layers.
+    pub hit_count: usize,
     /// The scene's key for the lane's sample, which removing it names.
     pub source_key: String,
     /// The drum VST3 tag: `Some(true)` when the lane plays through the instrument, `Some(false)`
@@ -259,6 +269,7 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
             layer: false,
             can_add_layer: false,
             remove: None,
+            can_replace: false,
             gains: hits.iter().map(|h| h.3).collect(),
             on_object: hits.iter().map(|h| h.4).collect(),
             members,
@@ -336,6 +347,44 @@ pub fn vst_tag(routed: Option<bool>, bypassed: Option<bool>) -> Option<bool> {
     }
 }
 
+/// Tauri `savedLaneRows`: `rows` stably sorted by each lane's place in the saved lane order (by
+/// colour key); lanes the order does not name go after the named ones, in their scene order.
+pub fn saved_order(scene: &SceneSnapshot, mut rows: Vec<usize>) -> Vec<usize> {
+    let saved = scene.lane_layout.as_ref().map_or(&[][..], |l| l.lane_order());
+    if saved.is_empty() {
+        return rows;
+    }
+    let rank = |row: &usize| scene.lanes.get(*row).and_then(|l| saved.iter().position(|k| *k == l.colour_key)).unwrap_or(saved.len());
+    rows.sort_by_key(rank);
+    rows
+}
+
+/// Tauri `familyOrder`: numbered layers sit directly under their family's main lane (lane 1, else
+/// its first lane 0), by number; a layer without a shown main lane stays where it is.
+pub fn family_order(scene: &SceneSnapshot, rows: Vec<usize>) -> Vec<usize> {
+    let lane = |row: usize| scene.lanes.get(row);
+    let mut mains: Vec<(&str, usize)> = Vec::new();
+    for &row in &rows {
+        let Some(l) = lane(row) else { continue };
+        let Some(family) = l.family.as_deref() else { continue };
+        let known = mains.iter().position(|m| m.0 == family);
+        match (l.index, known) {
+            (Some(1), Some(at)) => mains[at].1 = row,
+            (Some(1), None) | (Some(0), None) => mains.push((family, row)),
+            _ => {}
+        }
+    }
+    let main_of = |row: usize| lane(row).and_then(|l| l.family.as_deref()).and_then(|f| mains.iter().find(|m| m.0 == f)).map(|m| m.1).filter(|&m| m != row);
+    let mut ordered = Vec::with_capacity(rows.len());
+    for &row in rows.iter().filter(|&&r| main_of(r).is_none()) {
+        ordered.push(row);
+        let mut layers: Vec<usize> = rows.iter().copied().filter(|&r| main_of(r) == Some(row)).collect();
+        layers.sort_by_key(|&r| (lane(r).and_then(|l| l.index).unwrap_or(0), r));
+        ordered.extend(layers);
+    }
+    ordered
+}
+
 /// One row per scene lane, in scene order, with its hits.
 /// The lanes' rows with their hits: those that show (`visible`, Tauri `laneOrder`) or every lane in
 /// scene order (the Drums view looks lanes up by scene row).
@@ -343,6 +392,9 @@ fn lane_rows(scene: &SceneSnapshot, visible: bool) -> Vec<Row> {
     let layout = scene.lane_layout.as_ref();
     // The lanes that show, in the scene's order (Tauri `laneOrder`); all of them without one.
     let order: Vec<usize> = if !visible || scene.lane_order.is_empty() { (0..scene.lanes.len()).collect() } else { scene.lane_order.clone() };
+    // Shown lanes follow the mapper's moves, layers under their main lane (Tauri `orderedLaneRows`);
+    // the Drums view (`!visible`) indexes rows by scene row, so it keeps scene order.
+    let order = if visible { family_order(scene, saved_order(scene, order)) } else { order };
     let mut rows: Vec<Row> = order
         .into_iter()
         .filter_map(|scene_row| scene.lanes.get(scene_row).map(|lane| (scene_row, lane)))
@@ -350,7 +402,7 @@ fn lane_rows(scene: &SceneSnapshot, visible: bool) -> Vec<Row> {
             let sound = lane_sound(&lane.name, lane.group, lane.index, lane.family.as_deref());
             let name = layout.and_then(|l| l.lane_name(&lane.colour_key)).map_or(sound.name, str::to_string);
             let colour = layout.and_then(|l| l.lane_colour(&lane.colour_key)).map(str::to_string);
-            Row { scene_row, key: lane.key.clone(), members: vec![scene_row], keys: vec![lane.key.clone()], colour_key: lane.colour_key.clone(), colour, name, set: sound.set, group: lane.group, muted: lane.muted, solo: lane.solo, family: lane.family.clone(), family_head: false, layer: false, can_add_layer: lane.can_add_layer, remove: Some(lane.can_delete), source_key: lane.source_key.clone(), vst: vst_tag(lane.vst_routed, lane.vst_bypassed), hits_ms: Vec::new(), volumes: Vec::new(), gains: Vec::new(), on_object: Vec::new(), selected: Vec::new() }
+            Row { scene_row, key: lane.key.clone(), members: vec![scene_row], keys: vec![lane.key.clone()], colour_key: lane.colour_key.clone(), colour, name, set: sound.set, group: lane.group, muted: lane.muted, solo: lane.solo, family: lane.family.clone(), family_head: false, layer: false, can_add_layer: lane.can_add_layer, remove: Some(lane.can_delete), can_replace: lane.can_replace, default_name: lane.name.clone(), hit_count: lane.hit_count, source_key: lane.source_key.clone(), vst: vst_tag(lane.vst_routed, lane.vst_bypassed), hits_ms: Vec::new(), volumes: Vec::new(), gains: Vec::new(), on_object: Vec::new(), selected: Vec::new() }
         })
         .collect();
     for ((time, volume, hits), (_, on_object)) in scene.moments.hits_by_time().zip(scene.moments.times()) {
@@ -403,6 +455,26 @@ pub fn nearest_hit_ms(lanes: &Lanes, ms: f64, scope: &[usize], tolerance: f64) -
         }
     }
     best.map(|b| b.1)
+}
+
+/// Tauri's `hitHalfWidth`: a hit is this many pixels wide either side, at every zoom.
+const HIT_HALF_WIDTH: f64 = 10.0;
+
+/// Tauri `timeline.js`'s grid pointer: on a lane (`scope`, its scene rows), a right press or a
+/// Select, Erase, Mute or Ramp press lands on the lane's nearest hit within 10 px, and so do the
+/// right button's, Erase's and Mute's drags; otherwise the time stays where the pointer is.
+pub fn grid_hit_ms(lanes: &Lanes, ms: f64, scope: &[usize], ms_per_px: f64, phase: dawsu_application::PointerPhase, tool: dawsu_editor::tools::ToolKind, right: bool) -> f64 {
+    use dawsu_application::PointerPhase;
+    use dawsu_editor::tools::ToolKind;
+    let snaps = match phase {
+        PointerPhase::Down => right || matches!(tool, ToolKind::Select | ToolKind::Erase | ToolKind::Mute | ToolKind::Ramp),
+        PointerPhase::Move => right || matches!(tool, ToolKind::Erase | ToolKind::Mute),
+        _ => false,
+    };
+    if !snaps || scope.is_empty() {
+        return ms;
+    }
+    nearest_hit_ms(lanes, ms, scope, HIT_HALF_WIDTH * ms_per_px).unwrap_or(ms)
 }
 
 /// One bar of the volume panel: the moment's time, the volume it shows, whether a shown hit there
@@ -511,6 +583,8 @@ pub enum Action {
     ToggleFamily(String),
     /// Ctrl+wheel on a lane's header: the lane (by its layout key) takes this colour, or none.
     Colour { colour_key: String, colour: Option<String> },
+    /// Right-click on a lane's header (index into `Lanes::rows`): its menu opens at `at`.
+    LaneMenu { row: usize, at: Pos2 },
 }
 
 /// The volume (5 to 100) at `y` in a volume lane from `top` to `top + height`: 100 at the top.
@@ -784,6 +858,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         thumb = Some((Rect::from_min_max(Pos2::new(scrollbar.left() + 2.0, thumb_top), Pos2::new(scrollbar.right() - 1.0, thumb_top + thumb_h)), if bar.hovered() || bar.dragged() { p.text } else { p.muted }));
     }
 
+    let was_pressing = view.pressing;
     // The lanes: presses, moves and releases go to the editor's tools as the Tauri canvas sends them.
     if keys.is_none() {
     let visible_rows: Vec<usize> = lanes_data.header.iter().filter_map(|h| match h { HeaderRow::Lane(i) => Some(lanes_data.rows[*i].scene_row), _ => None }).collect();
@@ -804,8 +879,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             _ => None,
         }
     };
-    let (pos, pressed_left, pressed_right, released, double) = ui.input(|i| {
-        (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.secondary_pressed(), i.pointer.any_released(),
+    let (pos, pressed_left, pressed_right, released_left, released_right, double) = ui.input(|i| {
+        (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.secondary_pressed(), i.pointer.primary_released(), i.pointer.secondary_released(),
          i.pointer.button_double_clicked(egui::PointerButton::Primary))
     });
     let moved = pos.is_some() && pos != view.last_pointer;
@@ -813,20 +888,28 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     if let Some(pos) = pos {
         let ms = view.ms_of(pos.x - time_left).max(0.0);
         // A press starts a new gesture; its row is the last lane it passed over (-1 until one).
-        if pressed_left || pressed_right {
+        if !view.pressing && (pressed_left || pressed_right) {
             view.last_row = None;
+            view.press_right = pressed_right;
         }
         if let Some(row) = lane_at(pos.y, true) {
             view.last_row = Some(row);
         }
         let row = view.last_row.unwrap_or(-1);
-        let pointer = |phase, clicks| Action::Pointer {
+        let right = view.press_right;
+        let released = if right { released_right } else { released_left };
+        // The lane right under the pointer (not clamped), and its rows: a drum row's lanes too.
+        let scope: Vec<usize> = lane_at(pos.y, false).and_then(|r| lanes_data.rows.iter().find(|row| row.scene_row as i32 == r)).map(|row| row.members.clone()).unwrap_or_default();
+        // Alt draws (Tauri: `event.altKey ? "Draw"`).
+        let tool = if ui.input(|i| i.modifiers.alt) { dawsu_editor::tools::ToolKind::Draw } else { app.tool() };
+        let (ms_per_px, at) = (view.ms_per_px, ms);
+        let pointer = |phase, clicks, right| Action::Pointer {
             phase,
-            ms,
+            ms: grid_hit_ms(lanes_data, at, &scope, ms_per_px, phase, tool, right),
             row,
             x: f64::from(pos.x - time_left),
             y: f64::from(pos.y - rows_top),
-            right: pressed_right,
+            right,
             clicks,
             visible_rows: visible_rows.clone(),
             value: volume_lane.contains(pos).then(|| f64::from(volume_at(pos.y, volume_lane.top(), volume_lane.height()))),
@@ -842,33 +925,55 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         // `nearestHitTime(ms, hitScope, zoom)` on `down`, not with Alt); the backend finds a moment
         // only within 5 ms of the time it gets.
         let pressed_at = if on_volume_press(pressed_left || pressed_right, ui.input(|i| i.modifiers.alt)) { nearest_hit_ms(lanes_data, ms, &volume_scope, 10.0 * view.ms_per_px).unwrap_or(ms) } else { ms };
-        if on_volume && !ramp && (pressed_left || (view.pressing && moved)) {
+        if on_volume && !ramp && ((!view.pressing && pressed_left) || (view.pressing && !right && moved)) {
             // Plain clicks and drags set the moment under the pointer, as the Tauri volume lane does.
-            view.pressing = true;
+            view.pressing = !released_left;
             actions.push(Action::MomentVolume { ms: if pressed_left { pressed_at } else { ms }, value, lanes: volume_scope.clone() });
-        } else if on_volume && ramp && (pressed_left || pressed_right) {
+        } else if !view.pressing && on_volume && ramp && (pressed_left || pressed_right) {
             // Ramp (or Shift): the editor's own tool draws the ramp across the value lane.
             view.pressing = true;
-            let mut down = pointer(dawsu_application::PointerPhase::Down, 1);
+            let mut down = pointer(dawsu_application::PointerPhase::Down, 1, right);
             if let Action::Pointer { value: v, row, ms: at, .. } = &mut down {
                 *v = Some(f64::from(value));
                 *row = -1;
                 *at = pressed_at;
             }
             actions.push(down);
-        } else if (pressed_left || pressed_right) && on_lanes {
+            if released {
+                view.pressing = false;
+                view.press_right = false;
+                let mut up = pointer(dawsu_application::PointerPhase::Up, 1, right);
+                if let Action::Pointer { value: v, row, ms: at, .. } = &mut up {
+                    *v = Some(f64::from(value));
+                    *row = -1;
+                    *at = pressed_at;
+                }
+                actions.push(up);
+            }
+        } else if !view.pressing && (pressed_left || pressed_right) && on_lanes {
             view.pressing = true;
             view.press_at = Some((ms, pos.y));
-            actions.push(pointer(dawsu_application::PointerPhase::Down, 1));
-        } else if double && on_lanes {
-            actions.push(pointer(dawsu_application::PointerPhase::Down, 2));
-            actions.push(pointer(dawsu_application::PointerPhase::Up, 2));
+            actions.push(pointer(dawsu_application::PointerPhase::Down, 1, right));
+            // A click whose press and release land in one frame (a quick tap) still ends its stroke;
+            // otherwise the editor waits for an Up that never comes and ignores the next press.
+            if released {
+                view.pressing = false;
+                view.press_right = false;
+                view.press_at = None;
+                actions.push(pointer(dawsu_application::PointerPhase::Up, 1, right));
+            }
         } else if view.pressing && released {
             view.pressing = false;
+            view.press_right = false;
             view.press_at = None;
-            actions.push(pointer(dawsu_application::PointerPhase::Up, 1));
+            actions.push(pointer(dawsu_application::PointerPhase::Up, 1, right));
         } else if view.pressing && moved {
-            actions.push(pointer(dawsu_application::PointerPhase::Move, 1));
+            actions.push(pointer(dawsu_application::PointerPhase::Move, 1, right));
+        }
+        // Double-click fires on the second release after its 1-click stroke has closed.
+        if double && on_lanes && !view.pressing {
+            actions.push(pointer(dawsu_application::PointerPhase::Down, 2, false));
+            actions.push(pointer(dawsu_application::PointerPhase::Up, 2, false));
         }
     }
     }
@@ -1233,6 +1338,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
     }
     object_lines(lanes.top(), lanes.bottom());
+    view.header_rects.clear();
     for (i, header_row) in lanes_data.header.iter().enumerate().filter(|_| keys.is_none()) {
         let top = rows_top + i as f32 * ROW_H;
         // Only whole rows show: one partly scrolled off is not drawn over the song row or the volume lane.
@@ -1244,6 +1350,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
         let mid = top + ROW_H / 2.0;
         painter.line_segment([Pos2::new(rect.left(), top + ROW_H), Pos2::new(main.right(), top + ROW_H)], Stroke::new(1.0, p.grid));
+        let lane_index;
         let row = match header_row {
             HeaderRow::Folder { group, count } => {
                 // A sample-set folder as Tauri's: the grey fold button with the folder icon, M and S for
@@ -1284,7 +1391,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 }
                 continue;
             }
-            HeaderRow::Lane(index) => &lanes_data.rows[*index],
+            HeaderRow::Lane(index) => {
+                lane_index = *index;
+                &lanes_data.rows[*index]
+            }
         };
         // The header in the lane's shades (grey until the mapper picks a colour, ADR 0068), lit when
         // active or holding selected hits, with its colour strip; drawn first, so buttons stay on top.
@@ -1292,6 +1402,17 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let active = row.members.contains(&app.active_lane()) || row.selected.iter().any(|&s| s);
         let header_rect = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H - 1.0));
         let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|h| header_rect.contains(h));
+        view.header_rects.push((lane_index, header_rect));
+        // Right-click anywhere on the header, its buttons and name included, opens the lane menu
+        // (Tauri `openLaneMenu`); not under a popup or window drawn over it.
+        if !was_pressing
+            && let Some(at) = ui.input(|i| i.pointer.secondary_clicked().then(|| i.pointer.interact_pos()).flatten())
+            && header_rect.contains(at)
+            && ui.input(|i| i.pointer.press_origin()).is_none_or(|o| header_rect.contains(o))
+            && ui.ctx().layer_id_at(at).is_none_or(|layer| layer == ui.layer_id())
+        {
+            actions.push(Action::LaneMenu { row: lane_index, at });
+        }
         painter.rect_filled(header_rect, 0.0, crate::colour::colour32(if active { &shades.selected } else if hovered { &shades.hover } else { &shades.header }, 255));
         // Tauri's row start: the folder's grey spine, the lane number on the lane's strip colour, then
         // (a numbered layer aside) the tile with the lane's kind: a target for a skin sound, a file.
@@ -1675,6 +1796,202 @@ const MARQUEE: egui::Color32 = egui::Color32::from_rgb(0x77, 0xbd, 0xfa);
 mod tests {
     use super::*;
 
+    fn opened(name: &str, objects: &str) -> (dawsu_test_support::Scratch, Application) {
+        let scratch = dawsu_test_support::Scratch::new(name);
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        std::fs::write(&map, format!("osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n{objects}")).unwrap();
+        let mut app = Application::with_data_root(scratch.path("data"));
+        app.request_open(map);
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        (scratch, app)
+    }
+
+    fn shown(app: &Application) -> Vec<String> {
+        let scene = dawsu_application::view::snapshot_view(app, true).scene.unwrap();
+        lanes_with(&scene, &crate::popovers::LaneOptions::default()).rows.iter().map(|r| r.colour_key.clone()).collect()
+    }
+
+    /// Tauri `savedLaneRows`: a saved lane order (lane moves) orders the shown rows; without one
+    /// the rows keep the scene's order.
+    #[test]
+    fn a_saved_lane_order_orders_the_shown_lanes() {
+        // Hitnormal and whistle at 1000 ms, a clap at 2000 ms.
+        let (_scratch, mut app) = opened("native-lane-order", "256,192,1000,1,2,0:0:0:0:\n256,192,2000,1,8,0:0:0:0:\n");
+        let before = shown(&app);
+        assert!(before.len() >= 3, "{before:?}");
+        let mut layout = app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
+        layout.lane_order = vec![before[2].clone(), before[0].clone()];
+        app.set_lane_layout(layout).unwrap();
+        let after = shown(&app);
+        let mut want = vec![before[2].clone(), before[0].clone()];
+        want.extend(before.iter().filter(|k| **k != before[0] && **k != before[2]).cloned());
+        assert_eq!(after, want);
+    }
+
+    /// `familyOrder` after `saved_order`: moving a main lane carries its numbered layers with it.
+    #[test]
+    fn a_saved_lane_order_keeps_numbered_layers_under_their_main_lane() {
+        let scratch = dawsu_test_support::Scratch::new("native-lane-order-layers");
+        let defaults = scratch.path("skin");
+        std::fs::create_dir_all(&defaults).unwrap();
+        let tone = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
+        std::fs::write(defaults.join("normal-hitclap.wav"), tone).unwrap();
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        std::fs::write(&map, "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,2,0:0:0:0:\n256,192,2000,1,8,0:0:0:0:\n").unwrap();
+        let mut app = Application::with_data_root(scratch.path("data"));
+        app.update_preferences(|p| p.default_samples = defaults);
+        app.request_open(map);
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let scene = dawsu_application::view::snapshot_view(&app, true).scene.unwrap();
+        let clap_row = scene.lanes.iter().position(|l| l.colour_key == "Skin|normal-hitclap").unwrap();
+        app.set_error(None);
+        app.set_active_lane(clap_row);
+        app.command("addNumberedLayer");
+        assert!(app.error().is_none(), "{:?}", app.error());
+        let before = shown(&app);
+        let clap_idx = before.iter().position(|k| k == "Skin|normal-hitclap").unwrap();
+        assert_eq!(before.get(clap_idx + 1).map(String::as_str), Some("Standard|normal-hitclap2.wav"));
+
+        let mut layout = app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
+        layout.lane_order = vec!["Skin|normal-hitclap".into(), "Skin|normal-hitnormal".into()];
+        app.set_lane_layout(layout).unwrap();
+        let after = shown(&app);
+        assert_eq!(after.first().map(String::as_str), Some("Skin|normal-hitclap"));
+        assert_eq!(after.get(1).map(String::as_str), Some("Standard|normal-hitclap2.wav"));
+        assert_eq!(after.get(2).map(String::as_str), Some("Skin|normal-hitnormal"));
+    }
+
+    /// Gap 1b: Select + right-click 25 ms off a hit's centre snaps to the hit within 10 px and
+    /// erases it (Undo restores it), and a right-drag sweeps multiple hits.
+    #[test]
+    fn select_right_click_off_centre_erases_with_undo_and_right_drag_sweeps() {
+        use dawsu_application::PointerPhase::{Down, Move, Up};
+        let (_scratch, mut app) = opened("native-select-right-snap", "256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n");
+        let lanes_data = super::lanes(&app);
+        let row = lanes_data.rows[0].scene_row;
+        let scope = [row];
+        app.set_tool(dawsu_editor::tools::ToolKind::Select);
+        let none = egui::Modifiers::NONE;
+        let down_ms = grid_hit_ms(&lanes_data, 1025.0, &scope, 5.0, Down, dawsu_editor::tools::ToolKind::Select, true);
+        assert_eq!(down_ms, 1000.0);
+        crate::tools::pointer(&mut app, Down, down_ms, row as i32, (0.0, 0.0), true, 1, none, (&scope, &[]), None);
+        crate::tools::pointer(&mut app, Up, 1025.0, row as i32, (0.0, 0.0), true, 1, none, (&scope, &[]), None);
+        assert_eq!(super::lanes(&app).rows[0].hits_ms, [2000.0]);
+        app.command("undo");
+        assert_eq!(super::lanes(&app).rows[0].hits_ms, [1000.0, 2000.0]);
+
+        let lanes_data = super::lanes(&app);
+        let down_ms = grid_hit_ms(&lanes_data, 1020.0, &scope, 5.0, Down, dawsu_editor::tools::ToolKind::Select, true);
+        let move_ms = grid_hit_ms(&lanes_data, 2020.0, &scope, 5.0, Move, dawsu_editor::tools::ToolKind::Select, true);
+        let up_ms = grid_hit_ms(&lanes_data, 2020.0, &scope, 5.0, Up, dawsu_editor::tools::ToolKind::Select, true);
+        assert_eq!((down_ms, move_ms), (1000.0, 2000.0));
+        crate::tools::pointer(&mut app, Down, down_ms, row as i32, (0.0, 0.0), true, 1, none, (&scope, &[]), None);
+        crate::tools::pointer(&mut app, Move, move_ms, row as i32, (0.0, 0.0), true, 1, none, (&scope, &[]), None);
+        crate::tools::pointer(&mut app, Up, up_ms, row as i32, (0.0, 0.0), true, 1, none, (&scope, &[]), None);
+        assert!(super::lanes(&app).rows.is_empty());
+        app.command("undo");
+        assert_eq!(super::lanes(&app).rows[0].hits_ms, [1000.0, 2000.0]);
+    }
+
+    /// Drives `timeline::show` end-to-end: a same-frame right-click 20 ms off a hit on the grid
+    /// emits both Down and Up (`right = true`), erases the hit, and leaves no open stroke; a
+    /// header right-click emits only `Action::LaneMenu`, and dragging from the grid onto the
+    /// header never opens the menu.
+    #[test]
+    fn same_frame_grid_right_click_erases_and_header_right_click_opens_menu_only() {
+        let (_scratch, mut app) = opened("native-timeline-right-click", "256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n");
+        app.set_tool(dawsu_editor::tools::ToolKind::Select);
+        let mut view = View { start_ms: 0.0, ms_per_px: 5.0, ..View::default() };
+        let mut skin = crate::skin::Skin::default();
+        let ctx = egui::Context::default();
+        let frame = |events| egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 720.0))), events, ..Default::default() };
+        let run_frame = |app: &Application, view: &mut View, skin: &mut crate::skin::Skin, events| {
+            let scene = dawsu_application::view::snapshot_view(app, true).scene.unwrap();
+            let lanes_data = lanes_with(&scene, &crate::popovers::LaneOptions::default());
+            let song_data = song(app);
+            let mut actions = Vec::new();
+            ctx.run_ui(frame(events), |ui| {
+                actions = show(ui, app, &lanes_data, &song_data, view, 0.0, None, None, skin);
+            }).textures_delta.clear();
+            actions
+        };
+        let apply_pointers = |app: &mut Application, actions: &[Action]| {
+            for action in actions {
+                if let Action::Pointer { phase, ms, row, x, y, right, clicks, visible_rows, value, volume_lanes } = action {
+                    crate::tools::pointer(app, *phase, *ms, *row, (*x, *y), *right, *clicks, egui::Modifiers::NONE, (visible_rows, volume_lanes), *value);
+                }
+            }
+        };
+
+        let _ = run_frame(&app, &mut view, &mut skin, vec![egui::Event::PointerMoved(Pos2::new(400.0, 200.0))]);
+        assert!(!view.header_rects.is_empty());
+        let (lane_idx, header_rect) = view.header_rects[0];
+        let grid_pos = Pos2::new(header_rect.right() + view.x_of(1020.0), header_rect.center().y);
+        let header_pos = header_rect.center();
+
+        let actions = run_frame(&app, &mut view, &mut skin, vec![
+            egui::Event::PointerMoved(grid_pos),
+            egui::Event::PointerButton { pos: grid_pos, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE },
+            egui::Event::PointerButton { pos: grid_pos, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE },
+        ]);
+        assert!(!view.pressing);
+        assert!(!actions.iter().any(|a| matches!(a, Action::LaneMenu { .. })));
+        assert!(actions.iter().any(|a| matches!(a, Action::Pointer { phase: dawsu_application::PointerPhase::Down, ms, right: true, .. } if (*ms - 1000.0).abs() < 1e-6)));
+        assert!(actions.iter().any(|a| matches!(a, Action::Pointer { phase: dawsu_application::PointerPhase::Up, right: true, .. })));
+        apply_pointers(&mut app, &actions);
+        assert!(!app.is_stroke_open());
+        assert_eq!(super::lanes(&app).rows[0].hits_ms, [2000.0]);
+
+        let actions = run_frame(&app, &mut view, &mut skin, vec![
+            egui::Event::PointerMoved(header_pos),
+            egui::Event::PointerButton { pos: header_pos, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE },
+            egui::Event::PointerButton { pos: header_pos, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE },
+        ]);
+        assert!(actions.iter().any(|a| matches!(a, Action::LaneMenu { row, .. } if *row == lane_idx)));
+        assert!(!actions.iter().any(|a| matches!(a, Action::Pointer { .. })));
+        assert_eq!(super::lanes(&app).rows[0].hits_ms, [2000.0]);
+
+        let drag_down = run_frame(&app, &mut view, &mut skin, vec![
+            egui::Event::PointerMoved(grid_pos),
+            egui::Event::PointerButton { pos: grid_pos, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE },
+        ]);
+        apply_pointers(&mut app, &drag_down);
+        let drag_up = run_frame(&app, &mut view, &mut skin, vec![
+            egui::Event::PointerMoved(header_pos),
+            egui::Event::PointerButton { pos: header_pos, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE },
+        ]);
+        apply_pointers(&mut app, &drag_up);
+        assert!(!drag_up.iter().any(|a| matches!(a, Action::LaneMenu { .. })), "right-drag from grid onto header must not open lane menu");
+        assert!(!view.pressing);
+        assert!(!app.is_stroke_open());
+    }
+
+    /// Tauri `timeline.js` grid pointer: a right press, or a Select/Erase/Mute/Ramp press, lands on
+    /// the lane's nearest hit within 10 px; drags snap only for the right button, Erase and Mute.
+    #[test]
+    fn grid_presses_land_on_the_nearest_hit_within_ten_pixels() {
+        use dawsu_application::PointerPhase::{Down, Move, Up};
+        use dawsu_editor::tools::ToolKind::{Draw, Erase, Select};
+        let (_scratch, app) = opened("native-grid-snap", "256,192,1000,1,0,0:0:0:0:\n");
+        let lanes = super::lanes(&app);
+        let scope = [lanes.rows[0].scene_row];
+        // 5 ms/px: 10 px is 50 ms.
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Down, Select, false), 1000.0);
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Down, Draw, true), 1000.0, "right press");
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Down, Draw, false), 1020.0, "Draw places where pressed");
+        assert_eq!(grid_hit_ms(&lanes, 1060.0, &scope, 5.0, Down, Select, false), 1060.0, "beyond 10 px");
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Move, Select, false), 1020.0, "Select drags box");
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Move, Erase, false), 1000.0);
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Up, Select, true), 1020.0);
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &[], 5.0, Down, Select, true), 1020.0, "no lane, no snap");
+    }
+
     /// `familyMains`: lane 1 is the main lane, else the first lane 0; no family, no main.
     #[test]
     fn a_family_s_main_lane_is_its_lane_1_else_its_first_lane_0() {
@@ -1856,6 +2173,9 @@ Version:Hard
             layer: false,
             can_add_layer: false,
             remove: None,
+            can_replace: false,
+            default_name: String::new(),
+            hit_count: 0,
             source_key: String::new(),
             vst: None,
             gains: hits.iter().map(|h| h.1).collect(),
