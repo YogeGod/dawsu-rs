@@ -127,9 +127,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Transport, sel
                         }
                         if seg(ui, "Circle", false, if armed { p.error } else { p.text }).on_hover_text(if armed { "Stop MIDI recording and add the notes" } else { "Arm MIDI recording" }).clicked() {
                             let divisor = app.document().map(|d| d.composer.spacing.divisions());
-                            if let Err(error) = app.toggle_midi_recording(None, None, divisor) {
-                                app.set_error(Some(error));
-                            }
+                            let (tone, title, body) = match app.toggle_midi_recording(None, None, divisor) {
+                                Ok(status) => record_toast(&status),
+                                Err(error) => ("error", "MIDI Record", error),
+                            };
+                            crate::toasts::show(crate::toasts::Input { tone, title: title.into(), body, ..Default::default() });
                         }
                     });
                 });
@@ -199,9 +201,35 @@ pub fn typing(state: &Transport) -> bool {
     state.typing.is_some()
 }
 
+/// Tauri's `tapAwareRecordToast` (lib/tapRecord.js, then `recordToast` in lib/midi.js): what the
+/// record button says it did, as (tone, title, body).
+pub fn record_toast(status: &dawsu_application::MidiRecordStatus) -> (&'static str, &'static str, String) {
+    if status.armed {
+        return match &status.port_name {
+            None => ("info", "Tap recording armed", "Press Space to play and tap A–L or Numpad 1–9. Click Record again to commit as one Undo step.".into()),
+            Some(port) => ("info", "MIDI recording armed", format!("Listening on {port}. Press Space to play and record.")),
+        };
+    }
+    match status.committed_notes {
+        0 => ("info", "MIDI recording stopped", "No notes were recorded.".into()),
+        n => ("success", "MIDI recorded", format!("Added {n} {}. Press Ctrl+Z to undo.", if n == 1 { "hit" } else { "hits" })),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_record_button_says_what_it_did() {
+        use dawsu_application::MidiRecordStatus;
+        let status = |armed: bool, port: Option<&str>, committed: usize| MidiRecordStatus { armed, port_name: port.map(String::from), buffered_notes: 0, committed_notes: committed };
+        assert_eq!(record_toast(&status(true, None, 0)).1, "Tap recording armed");
+        assert_eq!(record_toast(&status(true, Some("Keys"), 0)), ("info", "MIDI recording armed", "Listening on Keys. Press Space to play and record.".into()));
+        assert_eq!(record_toast(&status(false, Some("Keys"), 0)), ("info", "MIDI recording stopped", "No notes were recorded.".into()));
+        assert_eq!(record_toast(&status(false, None, 1)).2, "Added 1 hit. Press Ctrl+Z to undo.");
+        assert_eq!(record_toast(&status(false, None, 3)), ("success", "MIDI recorded", "Added 3 hits. Press Ctrl+Z to undo.".into()));
+    }
 
     /// Recorded from the original: `clock` in ui/src/lib/transport.js, run with Node (2026-11-29).
     #[test]

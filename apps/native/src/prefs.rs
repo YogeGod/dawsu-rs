@@ -96,6 +96,18 @@ fn open_folder(app: &mut Application, folder: Folder) {
     }
 }
 
+/// A key preset picked, with Tauri's `pickPreset` toast.
+fn pick_preset(app: &mut Application, preset: &str) {
+    app.choose_key_preset(preset);
+    let body = if preset == "osu!" { "Switched to osu! editor controls." } else { "Switched to DAW-like keys." };
+    toast("success", "Controls updated", body.into());
+}
+
+/// Tauri's Preferences toasts (`PreferencesModal.svelte`).
+fn toast(tone: &'static str, title: &str, body: String) {
+    crate::toasts::show(crate::toasts::Input { tone, title: title.into(), body, ..Default::default() });
+}
+
 fn pick_songs(app: &mut Application) {
     if app.first_launch() {
         app.set_error(Some("Choose a keyboard preset first.".into()));
@@ -253,10 +265,10 @@ fn general(ui: &mut egui::Ui, app: &mut Application) {
     let osu = app.preferences().key_preset == "osu!";
     ui.horizontal(|ui| {
         if ui.add(egui::Button::selectable(osu, "osu! editor controls")).clicked() {
-            app.choose_key_preset("osu!");
+            pick_preset(app, "osu!");
         }
         if ui.add(egui::Button::selectable(!osu, "DAW-like keys")).clicked() {
-            app.choose_key_preset("DAW");
+            pick_preset(app, "DAW");
         }
     });
     caption(ui, if osu { "Wheel scrolls time, Alt+wheel zooms, osu! editor shortcuts active." } else { "Wheel scrolls the lanes, Ctrl+wheel zooms in time, 1-4 pick tools." });
@@ -402,9 +414,12 @@ fn audio(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
                 Ok(()) => {
                     load_audio(app, state, Some(backend));
                     let current = state.audio.as_ref().map(|a| a.current.clone()).unwrap_or_default();
-                    app.set_status(format!("Audio output updated: {}", if current.is_empty() { "Active device applied." } else { &current }));
+                    toast("success", "Audio output updated", if current.is_empty() { "Active device applied.".into() } else { current });
                 }
-                Err(error) => state.apply_error = error,
+                Err(error) => {
+                    toast("error", "Audio output", error.clone());
+                    state.apply_error = error;
+                }
             }
         }
         if app.is_playing() {
@@ -530,10 +545,10 @@ fn shortcuts(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
     let osu = app.preferences().key_preset == "osu!";
     ui.horizontal(|ui| {
         if ui.add(egui::Button::selectable(osu, "osu!")).clicked() {
-            app.choose_key_preset("osu!");
+            pick_preset(app, "osu!");
         }
         if ui.add(egui::Button::selectable(!osu, "DAW-like")).clicked() {
-            app.choose_key_preset("DAW");
+            pick_preset(app, "DAW");
         }
         ui.add(egui::TextEdit::singleline(&mut state.query).hint_text("Search commands or keys").desired_width(220.0));
         if ui.button("Reset all").clicked() {
@@ -564,7 +579,7 @@ fn shortcuts(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
     if let Some(id) = clear
         && let Err(error) = app.change_shortcut(&id, None)
     {
-        app.set_error(Some(error));
+        toast("error", "Shortcut", error);
     }
 }
 
@@ -599,7 +614,7 @@ fn capture(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, id: &s
     }
     let result = crate::input::chord(key, modifiers).ok_or_else(|| "This key is unavailable for shortcuts.".to_string()).and_then(|chord| app.change_shortcut(id, Some(chord.combination())));
     if let Err(error) = result {
-        app.set_error(Some(error));
+        toast("error", "Shortcut", error);
     }
 }
 

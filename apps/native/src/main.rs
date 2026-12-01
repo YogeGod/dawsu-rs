@@ -5,6 +5,7 @@
 //! `dawsu-native [path/to/map.osu]`
 
 mod add_lane;
+mod announce;
 mod bounce;
 mod chrome;
 mod grid;
@@ -80,7 +81,7 @@ fn main() -> eframe::Result {
         // egui quits on Ctrl+Q by default, with no question about unsaved edits; the Tauri app
         // has no quit key.
         cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
-        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: true, preview_window: false, preview: preview::Preview::default(), midi_import: midi_import::MidiImport::default(), centre: false, lane_options: popovers::LaneOptions::default(), shared_base: shared_base::SharedBase::default(), toasts: toasts::Stack::default(), add_lane: add_lane::AddLane::default(), time_sig: time_sig::TimeSignatures::default(), edit_dialog: edit_dialogs::EditDialog::default(), quasimode: quasimode::Quasimode::default(), stroke: false }))
+        Ok(Box::new(Native { app, view: timeline::View::default(), lanes: timeline::Lanes::default(), song: timeline::Song::default(), rows_for: None, transport: transport::Transport::default(), last_playhead: 0.0, token: None, inspector: inspector::Inspector::default(), scene: None, palette: palette::Palette::default(), browser: browser::Browser::default(), drums: dawsu_application::drum_view::DrumView::for_editor(), drum_view: None, drum_rev: 0, drum_ui: drums::DrumUi::default(), keys_mode: false, roll: roll::Roll::default(), roll_for: None, mixer: mixer::Mixer::default(), mixer_rect: None, prompt_open: false, export: export::Export::default(), drum_window: drum_detect::DrumWindow::default(), stem_window: stems::StemWindow::default(), graph: graph_window::GraphWindow::default(), kit_bounce: bounce::KitBounce::default(), key_bounce: bounce::KeyBounce::default(), prefs: prefs::Prefs::default(), start: start::Start::default(), quick: quick_start::QuickStart::default(), closing: closing::Closing::default(), drum_vst: drum_vst::DrumVstWindow::default(), revert: revert::Revert::default(), next_problem: 0, panel_rects: Default::default(), ribbon: diagnostics::Ribbon::default(), map_preview: true, preview_window: false, preview: preview::Preview::default(), midi_import: midi_import::MidiImport::default(), centre: false, lane_options: popovers::LaneOptions::default(), shared_base: shared_base::SharedBase::default(), toasts: toasts::Stack::default(), add_lane: add_lane::AddLane::default(), time_sig: time_sig::TimeSignatures::default(), edit_dialog: edit_dialogs::EditDialog::default(), quasimode: quasimode::Quasimode::default(), stroke: false, writes: announce::Seen::default() }))
     }))
 }
 
@@ -162,6 +163,8 @@ struct Native {
     /// The hold-key tool quasimode, and whether a pointer stroke on the timeline is under way.
     quasimode: quasimode::Quasimode,
     stroke: bool,
+    /// The toast a finished Save or Export write gets (Tauri `announceWrite`).
+    writes: announce::Seen,
     /// Where the Browser and Inspector were drawn last frame (the status bar's hover hints).
     panel_rects: (Option<egui::Rect>, Option<egui::Rect>),
 }
@@ -271,6 +274,8 @@ impl eframe::App for Native {
             };
         }
         self.token = Some(token);
+        let lazer = self.app.document().is_some_and(|d| dawsu_application::osu_link::is_lazer_external_edit_path(&d.path));
+        self.writes.frame(announce::View { status: self.app.status().to_string(), error: self.app.error().is_some(), dirty: self.app.is_dirty(), has_map: self.app.document().is_some(), lazer });
         if path != self.rows_for {
             self.song = timeline::song(&self.app);
             self.rows_for = path.clone();
@@ -445,13 +450,16 @@ impl eframe::App for Native {
                     Some(menus::Ask::Window("openCrashLogs")) => {
                         let folder = dawsu_application::folders::Folder::CrashLogs;
                         if let Err(error) = folder.resolve(None, None, &dawsu_application::data_folder(), None).and_then(|path| folder.open(&path)) {
+                            toasts::show(toasts::Input { tone: "error", title: "Could not open crash log folder".into(), body: error.clone(), ..Default::default() });
                             self.app.set_error(Some(format!("Could not open crash log folder: {error}")));
                         }
                     }
                     Some(menus::Ask::Window(id @ ("helpWiki" | "helpFaq" | "helpBugReport"))) => {
                         use dawsu_application::folders::HelpLink;
-                        let link = match id { "helpWiki" => HelpLink::Wiki, "helpFaq" => HelpLink::Faq, _ => HelpLink::BugReport };
+                        let (link, label) = match id { "helpWiki" => (HelpLink::Wiki, "Wiki"), "helpFaq" => (HelpLink::Faq, "FAQ"), _ => (HelpLink::BugReport, "Bug Report") };
                         if let Err(error) = dawsu_application::folders::open_external_url(link.url()) {
+                            // Tauri `openHelpLink`: the status says it and a toast too.
+                            toasts::show(toasts::Input { tone: "error", title: format!("Could not open {label}"), body: error.clone(), ..Default::default() });
                             self.app.set_error(Some(error));
                         }
                     }

@@ -110,7 +110,7 @@ impl Roll {
     }
 
     /// Takes an action's answer: the new summary, or the error on the status line.
-    fn take(&mut self, app: &mut Application, answer: Result<Summary, String>) -> bool {
+    fn take(&mut self, answer: Result<Summary, String>) -> bool {
         match answer {
             Ok(summary) => {
                 let notes = summary.active().map_or(0, |t| t.notes.len());
@@ -119,27 +119,28 @@ impl Roll {
                 true
             }
             Err(error) => {
-                app.set_error(Some(error));
+                // Tauri `fail`: with the status row gone, a failed action says so in a toast.
+                crate::toasts::show(crate::toasts::Input { tone: "error", title: "Keysounds".into(), body: error, ..Default::default() });
                 false
             }
         }
     }
 
     /// Takes a keysounds answer another window got (a bounce preview, Generate).
-    pub fn take_answer(&mut self, app: &mut Application, answer: Value) {
+    pub fn take_answer(&mut self, answer: Value) {
         let summary = serde_json::from_value(answer).map_err(|e| format!("Keysounds: {e}"));
-        self.take(app, summary);
+        self.take(summary);
     }
 
     /// Reads the summary again (entering the mode, another map).
     pub fn refresh(&mut self, app: &mut Application) {
         let answer = ks::act(app, json!({ "kind": "view" }));
-        self.take(app, answer);
+        self.take(answer);
     }
 
     pub fn send(&mut self, app: &mut Application, payload: Value) -> bool {
         let answer = ks::act(app, payload);
-        self.take(app, answer)
+        self.take(answer)
     }
 
     pub fn preview(&mut self, app: &mut Application, pitch: u8, velocity: u8) {
@@ -153,7 +154,18 @@ impl Roll {
         let track = self.track_id();
         match ask {
             Ask::Send(payload) => {
-                self.send(app, payload);
+                if self.send(app, payload.clone()) {
+                    let path = || payload["path"].as_str().unwrap_or_default().to_string();
+                    let told = match payload["kind"].as_str() {
+                        Some("load_soundfont") => Some(("SoundFont loaded", path())),
+                        Some("load_dawsuks") => Some(("Opened Keysound project", path())),
+                        Some("sync_to_objects") => self.summary.as_ref().and_then(|s| s.sync_result.as_ref()).map(|r| ("Synced to beatmap objects", sync_text(r))),
+                        _ => None,
+                    };
+                    if let Some((title, body)) = told {
+                        crate::toasts::show(crate::toasts::Input { tone: "success", title: title.into(), body, ..Default::default() });
+                    }
+                }
             }
             Ask::Add { start, length, pitch } => {
                 let Some(track) = track else { return };
@@ -860,14 +872,19 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
     if generate {
         match app.keysounds_action(&json!({ "kind": "generate_keysounds" })) {
             Ok(answer) => {
-                if let Some(text) = crate::bounce::generated_text(&answer["generated"]) {
-                    app.set_status(text);
-                }
-                roll.take_answer(app, answer);
+                crate::bounce::tell_generated(app, &answer["generated"]);
+                roll.take_answer(answer);
             }
-            Err(error) => app.set_error(Some(format!("Generate [Keysounds]: {error}"))),
+            Err(error) => crate::toasts::show(crate::toasts::Input { tone: "error", title: "Generate [Keysounds]".into(), body: error, ..Default::default() }),
         }
     }
+}
+
+/// Tauri's Synced to beatmap objects body: how many notes moved onto an object, and how many had none.
+pub fn sync_text(result: &Value) -> String {
+    let synced = result["syncedCount"].as_u64().unwrap_or(0);
+    let unsynced = result["unsyncedCount"].as_u64().unwrap_or(0);
+    format!("{synced} {} synced{}", if synced == 1 { "note" } else { "notes" }, if unsynced > 0 { format!(" ({unsynced} not near an object).") } else { ".".into() })
 }
 
 /// The chord resolver (Tauri `ChordResolverPopover`): the first chord, the two ways to resolve it,
@@ -908,5 +925,17 @@ pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll)
     }
     for ask in asks {
         roll.run(app, ask);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tauri `syncToObjects`' toast body.
+    #[test]
+    fn sync_says_how_many_notes_moved() {
+        assert_eq!(sync_text(&json!({ "syncedCount": 1, "unsyncedCount": 0 })), "1 note synced.");
+        assert_eq!(sync_text(&json!({ "syncedCount": 4, "unsyncedCount": 2 })), "4 notes synced (2 not near an object).");
     }
 }

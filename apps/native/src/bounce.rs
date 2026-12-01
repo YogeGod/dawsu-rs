@@ -258,6 +258,17 @@ impl KeyBounce {
 }
 
 /// `generateToast`'s words, for the status line.
+/// Generate's answer told as Tauri does (`generateToast` in lib/midi.js), and kept in the status.
+pub fn tell_generated(app: &mut Application, generated: &Value) {
+    let (Some(text), Some(file)) = (generated_text(generated), generated["fileName"].as_str()) else { return };
+    let synced = generated["syncedCount"].as_u64().unwrap_or(0);
+    let unsynced = generated["unsyncedCount"].as_u64().unwrap_or(0);
+    let notes = if synced == 1 { "1 synced note".to_string() } else { format!("{synced} synced notes") };
+    let body = format!("Wrote {file} with {notes}{}", if unsynced > 0 { format!(" ({unsynced} not on an object).") } else { ".".into() });
+    crate::toasts::show(crate::toasts::Input { tone: "success", title: "[Keysounds] generated".into(), body, ..Default::default() });
+    app.set_status(text);
+}
+
 pub fn generated_text(generated: &Value) -> Option<String> {
     let file = generated["fileName"].as_str()?;
     let synced = generated["syncedCount"].as_u64().unwrap_or(0);
@@ -279,17 +290,15 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
                     if job == Job::Render {
                         state.preview = answer.get("bouncePreview").cloned();
                     } else {
-                        if let Some(text) = generated_text(&answer["generated"]) {
-                            app.set_status(text);
-                        }
+                        tell_generated(app, &answer["generated"]);
                         state.open = false;
                     }
-                    roll.take_answer(app, answer);
+                    roll.take_answer(answer);
                     if !state.open {
                         return;
                     }
                 }
-                Err(error) => app.set_error(Some(format!("{}: {error}", if job == Job::Render { "Bounce preview" } else { "Generate [Keysounds]" }))),
+                Err(error) => crate::toasts::show(crate::toasts::Input { tone: "error", title: (if job == Job::Render { "Bounce preview" } else { "Generate [Keysounds]" }).into(), body: error, ..Default::default() }),
             }
         }
         Some((job, false)) => {
