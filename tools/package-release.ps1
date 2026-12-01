@@ -3,8 +3,8 @@
     Builds and packages dawsu! for Windows x64 GitHub Releases.
 
 .DESCRIPTION
-    1. Optionally builds the Svelte UI bundle and `dawsu-tauri.exe` (via `cargo build --locked`).
-    2. Stages `dawsu-tauri.exe` as `dawsu.exe`, `dawsu_vst3_host.exe` (if built), and docs into a flat folder.
+    1. Optionally builds `dawsu-native.exe` (via `cargo build --locked`).
+    2. Stages `dawsu-native.exe` as `dawsu.exe`, `dawsu_vst3_host.exe` (if built), and docs into a flat folder.
     3. Produces `dawsu-v<version>-windows-x64-portable.zip`.
     4. Invokes Inno Setup (`ISCC.exe`) if installed to produce `dawsu-v<version>-windows-x64-setup.exe`.
     5. Writes `SHA256SUMS.txt` covering every release artifact in the output directory.
