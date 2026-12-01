@@ -524,9 +524,10 @@ impl eframe::App for Native {
         // colour towards the timeline, and a title row with its fold button.
         let grip_colour = theme::palette().canvas;
         let side = |left: i8, right: i8| egui::Frame::new().fill(theme::palette().panel).inner_margin(egui::Margin { left, right, top: 0, bottom: 0 });
-        let browser_panel = egui::Panel::left("browser").exact_size(252.0).frame(side(16, 22)).show_collapsible(ui, &mut show_browser, |ui| {
+        let browser_panel = egui::Panel::left("browser").exact_size(252.0).frame(side(8, 14)).show_collapsible(ui, &mut show_browser, |ui| {
             let r = ui.max_rect();
-            ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(r.right() + 16.0, r.top()), egui::pos2(r.right() + 22.0, r.bottom())), 0.0, grip_colour);
+            ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(r.right() + 8.0, r.top()), egui::pos2(r.right() + 14.0, r.bottom())), 0.0, grip_colour);
+            ui.add_space(0.0);
             if chrome::panel_title(ui, "Browser", "PanelLeft") {
                 self.app.update_preferences(|p| p.show_browser = false);
                 self.app.save_preferences();

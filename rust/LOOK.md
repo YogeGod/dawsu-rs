@@ -109,3 +109,7 @@ Each region is checked with a crop like the ones below.
   - The empty Selection: Edit range… and Scale by volume… (they run those commands), the Insert volume field, and Protect normals and Audition as switches (`chrome::switch`).
   - Lane: the name with its folder, the sample file, Lane colour as a round swatch with the colour's name, and Replace sample…. Mute, Solo and ▶ left this section; Tauri has them on the lane row.
   - Left: Map preview is off by default in native (Tauri keeps it on in its view state), and native has no 'Open in its own window'.
+- **Look 4, Browser:** done. [screens/look-4-browser.png](screens/look-4-browser.png) has Tauri on the left and native on the right.
+  - Head: the black search field with its icon; the open-mapset and open-library folder buttons; Mapset and Library as a segmented control; the small tag chips.
+  - List: 28 px rows with a speaker icon and '…' names under a 'Mapset samples' root row. Library folders use the same rows.
+  - Foot: '+ Add as lane', 'Browse…' (a file for the active lane, Tauri's `pick_sample`) and 'Use in …' at the panel's foot.

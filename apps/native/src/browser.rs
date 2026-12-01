@@ -51,12 +51,37 @@ pub fn drop_action(drag: &SampleDrag, lane: Option<(&str, bool)>) -> Option<Samp
 
 /// A sample row: picked by a click, dragged onto a lane, and focused for the arrow keys.
 fn sample_row(ui: &mut egui::Ui, selected: bool, label: &str, drag: SampleDrag, focus: bool) -> egui::Response {
-    let row = ui.add(egui::Button::selectable(selected, label).sense(egui::Sense::click_and_drag()));
+    let row = list_row(ui, Some("Volume1"), 25.0, label, selected, egui::Sense::click_and_drag());
     row.dnd_set_drag_payload(drag);
     if focus || row.clicked() {
         row.request_focus();
     }
     row
+}
+
+/// One of Tauri's Browser rows (`.browser-row`): 28 px, 6 px corners, the icon, then the name in
+/// 12 px cut with '…'; lit `#3a3a41` when picked.
+fn list_row(ui: &mut egui::Ui, icon: Option<&str>, icon_x: f32, label: &str, selected: bool, sense: egui::Sense) -> egui::Response {
+    let p = crate::theme::palette();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), sense);
+    let fill = if selected { p.selected } else if response.hovered() { p.hover } else { egui::Color32::TRANSPARENT };
+    ui.painter().rect_filled(rect, 6.0, fill);
+    if let Some(t) = icon.and_then(|n| crate::chrome::icon(ui.ctx(), n)) {
+        let r = egui::Rect::from_center_size(egui::pos2(rect.left() + icon_x, rect.center().y), egui::vec2(13.0, 13.0));
+        ui.painter().image(t.id(), r, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), p.muted);
+    }
+    let left = rect.left() + icon_x + 24.0;
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_string(), egui::FontId::proportional(12.0), p.text);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((rect.right() - left - 8.0).max(8.0));
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    ui.painter().galley(egui::pos2(left, rect.center().y - galley.size().y / 2.0), galley, p.text);
+    response
+}
+
+/// A 28 px Browser button on the control colour (Tauri's 11.5 px buttons).
+fn foot_button(ui: &mut egui::Ui, enabled: bool, text: &str, width: f32) -> egui::Response {
+    let p = crate::theme::palette();
+    ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(11.5)).fill(p.control).stroke(egui::Stroke::NONE).corner_radius(6).min_size(egui::vec2(width, 28.0)))
 }
 
 /// `sampleKey`: with a sample row focused, Down and Up pick the next or previous sample, Enter
@@ -197,9 +222,63 @@ fn preview_and_actions(ui: &mut egui::Ui, app: &mut Application, scene: Option<&
     };
     // The picked sample's path in the tab's folder, for Find similar sound.
     let picked_path = if library { state.selected.as_ref().map(|p| rel_path(p)) } else { state.mapset_selected.as_ref().map(|s| s.0.clone()) };
+    // Drawn bottom up, so the actions sit at the panel's foot as Tauri's do.
+    ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+    ui.add_space(8.0);
+    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+    let full = ui.available_width();
+    let map = app.document().map(|d| d.path.clone());
+    let active = scene.and_then(|s| s.lanes.get(app.active_lane()));
+    // The lane Use replaces, by the name its header shows (Tauri `laneTitle`: "Soft Normal").
+    let target = active.filter(|l| l.can_replace && !busy).map(|l| {
+        let sound = crate::lanes::lane_sound(&l.name, l.group, l.index, l.family.as_deref());
+        let title = match l.group {
+            Some(group) => format!("{}{} {}", group[..1].to_uppercase(), &group[1..], sound.name),
+            None => sound.name,
+        };
+        (l.source_key.clone(), title)
+    });
+    let label = target.as_ref().map_or_else(|| "Use in active lane".to_string(), |t| format!("Use in {}", t.1));
+    let enter = std::mem::take(&mut state.assign);
+    if (foot_button(ui, target.is_some() && picked.is_some(), &label, full).on_hover_text(&label).clicked() || (enter && target.is_some()))
+        && let (Some((lane_key, _)), Some(map), Some(source)) = (target.clone(), map.clone(), picked.clone())
+    {
+        let assigned = match source {
+            Source::Library(lib, path) => Location::new(lib.clone(), path).sample(Some(&lib)).and_then(|s| dawsu_application::presentation::assign_sample(app, &map, &lane_key, s, false)),
+            Source::Lane(_) => {
+                let sample = state.mapset_selected.as_ref().map(|s| PathBuf::from(&s.0)).unwrap_or_default();
+                dawsu_application::presentation::assign_sample(app, &map, &lane_key, sample, true)
+            }
+        };
+        if let Err(error) = assigned {
+            app.set_error(Some(error));
+        }
+    }
+    ui.horizontal(|ui| {
+        let half = (full - 6.0) / 2.0;
+        // A Mapset sample already has its lane, so Add is for library samples.
+        let can_add = !busy && map.is_some() && library && state.selected.is_some();
+        let add = foot_button(ui, can_add, "+ Add as lane", half);
+        let add = if !library && state.mapset_selected.is_some() { add.on_disabled_hover_text("This sample's lane is already on the timeline") } else { add };
+        if add.clicked()
+            && let (Some(Source::Library(lib, path)), Some(map)) = (picked.clone(), map.clone())
+            && let Err(error) = Location::new(lib.clone(), path).sample(Some(&lib)).and_then(|s| app.add_lane_from_file(&map, &s))
+        {
+            app.set_error(Some(error));
+        }
+        // Browse…: a sample file from disk for the active lane (Tauri `pick_sample`).
+        if foot_button(ui, !busy && map.is_some(), "Browse…", half).on_hover_text("Pick a sample file for the active lane").clicked()
+            && let (Some(map), Some(lane)) = (map.clone(), app.document().and_then(|d| d.composer.lanes.get(app.active_lane()).cloned()))
+            && let Some(file) = rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()
+            && let Err(error) = app.replace_lane_sample(&map, &lane, &file)
+        {
+            app.set_error(Some(error));
+        }
+    });
+    ui.add_space(4.0);
     if let Some((name, outline)) = state.preview.clone() {
-        ui.separator();
-        ui.label(RichText::new(&name).strong());
+        ui.vertical(|ui| {
+        ui.label(RichText::new(&name).size(12.0).strong());
         if let Some(outline) = &outline {
             ui.label(RichText::new(format!("Sample preview · {}", preview_length(outline.ms))).small().color(p.secondary));
         }
@@ -223,72 +302,74 @@ fn preview_and_actions(ui: &mut egui::Ui, app: &mut Application, scene: Option<&
                 }
             }
         });
+        });
     }
-    let map = app.document().map(|d| d.path.clone());
-    let active = scene.and_then(|s| s.lanes.get(app.active_lane()));
-    // The lane Use replaces, by the name its header shows (Tauri `laneTitle`: "Soft Normal").
-    let target = active.filter(|l| l.can_replace && !busy).map(|l| {
-        let sound = crate::lanes::lane_sound(&l.name, l.group, l.index, l.family.as_deref());
-        let title = match l.group {
-            Some(group) => format!("{}{} {}", group[..1].to_uppercase(), &group[1..], sound.name),
-            None => sound.name,
-        };
-        (l.source_key.clone(), title)
-    });
-    ui.horizontal_wrapped(|ui| {
-        // A Mapset sample already has its lane, so Add is for library samples.
-        let can_add = !busy && map.is_some() && library && state.selected.is_some();
-        let add = ui.add_enabled(can_add, egui::Button::new("+ Add as lane"));
-        let add = if !library && state.mapset_selected.is_some() { add.on_disabled_hover_text("This sample's lane is already on the timeline") } else { add };
-        if add.clicked()
-            && let (Some(Source::Library(lib, path)), Some(map)) = (picked.clone(), map.clone())
-            && let Err(error) = Location::new(lib.clone(), path).sample(Some(&lib)).and_then(|s| app.add_lane_from_file(&map, &s))
-        {
-            app.set_error(Some(error));
-        }
-        let label = target.as_ref().map_or_else(|| "Use in active lane".to_string(), |t| format!("Use in {}", t.1));
-        let enter = std::mem::take(&mut state.assign);
-        if (ui.add_enabled(target.is_some() && picked.is_some(), egui::Button::new(&label)).on_hover_text(&label).clicked() || (enter && target.is_some()))
-            && let (Some((lane_key, _)), Some(map), Some(source)) = (target.clone(), map.clone(), picked.clone())
-        {
-            let assigned = match source {
-                Source::Library(lib, path) => Location::new(lib.clone(), path).sample(Some(&lib)).and_then(|s| dawsu_application::presentation::assign_sample(app, &map, &lane_key, s, false)),
-                Source::Lane(_) => {
-                    let sample = state.mapset_selected.as_ref().map(|s| PathBuf::from(&s.0)).unwrap_or_default();
-                    dawsu_application::presentation::assign_sample(app, &map, &lane_key, sample, true)
-                }
-            };
-            if let Err(error) = assigned {
-                app.set_error(Some(error));
-            }
-        }
     });
 }
 
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser) {
+    let p = crate::theme::palette();
+    ui.spacing_mut().item_spacing = egui::vec2(4.0, 6.0);
+    // The search field (black, with the search icon) and the mapset's and the library's folders.
     ui.horizontal(|ui| {
-        // A similar search starts from a sample of one tab's folder, so another tab ends it.
-        if ui.selectable_value(&mut state.tab, Tab::Mapset, "Mapset").clicked() | ui.selectable_value(&mut state.tab, Tab::Library, "Library").clicked() {
-            state.similar_to = None;
+        egui::Frame::new().fill(crate::chrome::WELL).corner_radius(6).inner_margin(egui::Margin { left: 8, right: 4, top: 0, bottom: 0 }).show(ui, |ui| {
+            ui.set_width(154.0);
+            ui.set_height(30.0);
+            ui.horizontal_centered(|ui| {
+                if let Some(img) = crate::chrome::icon(ui.ctx(), "Search") {
+                    ui.add(egui::Image::new((img.id(), egui::vec2(13.0, 13.0))).tint(p.muted));
+                }
+                ui.add(egui::TextEdit::singleline(&mut state.search).hint_text(RichText::new("Search samples").size(12.0)).frame(egui::Frame::NONE).font(egui::FontId::proportional(12.0)).desired_width(120.0));
+            });
+        });
+        for (icon, folder, tip) in [("FolderOpen", dawsu_application::folders::Folder::Map, "Open mapset folder"), ("Folder", dawsu_application::folders::Folder::Library, "Open sample library folder")] {
+            if crate::chrome::icon_button(ui, icon, egui::vec2(28.0, 28.0), 15.0, egui::Color32::TRANSPARENT, p.selected, false, p.secondary).on_hover_text(tip).clicked() {
+                let resolved = folder.resolve(app.document().map(|d| d.path.as_path()), app.preferences().hitsound_library.as_deref(), &dawsu_application::data_folder(), app.last_hitsound_only_export());
+                if let Err(error) = resolved.and_then(|path| folder.open(&path)) {
+                    app.set_error(Some(error));
+                }
+            }
         }
     });
-    ui.add(egui::TextEdit::singleline(&mut state.search).hint_text("Search samples"));
+    // Mapset and Library as Tauri's segmented control.
+    egui::Frame::new().fill(p.chrome).corner_radius(6).inner_margin(2).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.horizontal(|ui| {
+            let half = (ui.available_width() - 2.0) / 2.0;
+            for (tab, label) in [(Tab::Mapset, "Mapset"), (Tab::Library, "Library")] {
+                let on = state.tab == tab;
+                let text = RichText::new(label).size(12.0).color(if on { p.accent } else { p.secondary });
+                if ui.add(egui::Button::new(text).fill(if on { p.selected } else { egui::Color32::TRANSPARENT }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(half, 24.0))).clicked() && !on {
+                    state.tab = tab;
+                    // A similar search starts from a sample of one tab's folder, so another tab ends it.
+                    state.similar_to = None;
+                }
+            }
+        });
+    });
     let search = state.search.to_lowercase();
     let matches = |name: &str| search.is_empty() || name.to_lowercase().contains(&search);
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
+        let chip = |ui: &mut egui::Ui, text: &str, on: bool| {
+            let text = RichText::new(text).size(10.5).color(if on { p.accent } else { p.secondary });
+            ui.add(egui::Button::new(text).fill(if on { p.selected } else { p.control }).stroke(egui::Stroke::NONE).corner_radius(3).min_size(egui::vec2(0.0, 20.0)))
+        };
         for tag in BROWSER_TAGS {
-            if ui.add(egui::Button::selectable(state.tag == Some(tag), RichText::new(tag).small())).clicked() {
+            if chip(ui, tag, state.tag == Some(tag)).clicked() {
                 state.tag = if state.tag == Some(tag) { None } else { Some(tag) };
             }
         }
         if let Some(similar) = state.similar_to.clone() {
             let name = similar.rsplit('/').next().unwrap_or(&similar).to_string();
-            if ui.add(egui::Button::selectable(true, RichText::new(format!("Similar: {name} ×")).small())).clicked() {
+            if chip(ui, &format!("Similar: {name} ×"), true).clicked() {
                 state.similar_to = None;
             }
         }
     });
-    ui.separator();
+    ui.add_space(4.0);
+    // Tauri's rows touch.
+    ui.spacing_mut().item_spacing.y = 0.0;
     if state.tag.is_some() || state.similar_to.is_some() {
         semantic(ui, app, scene, state, &search);
         preview_and_actions(ui, app, scene, state);
@@ -300,6 +381,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             if samples.is_empty() {
                 ui.label(RichText::new("No samples in this folder.").weak());
             }
+            list_row(ui, Some("Folder"), 16.0, "Mapset samples", false, egui::Sense::hover());
             let mut picked = None;
             let shown: Vec<(String, usize)> = samples.into_iter().filter(|(s, _)| matches(s)).collect();
             let mut focused = None;
@@ -456,7 +538,7 @@ fn library(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, matche
             for (name, folder) in list.iter().filter(|(n, f)| *f || matches(n)) {
                 let path = state.folder.join(name);
                 if *folder {
-                    if ui.selectable_label(false, format!("📁 {name}")).clicked() {
+                    if list_row(ui, Some("Folder"), 16.0, name, false, egui::Sense::click()).clicked() {
                         open = Some(path);
                     }
                     continue;

@@ -53,6 +53,8 @@ pub fn panel_title(ui: &mut egui::Ui, title: &str, icon_name: &str) -> bool {
     let mut fold = false;
     ui.horizontal(|ui| {
         ui.set_height(36.0);
+        // Tauri's titles start 16 px in, whatever the panel's own margin.
+        ui.add_space((16.0 - (ui.max_rect().left() - ui.ctx().content_rect().left()).min(16.0)).max(0.0));
         ui.label(egui::RichText::new(title).size(13.0).color(p.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             fold = icon_button(ui, icon_name, vec2(28.0, 28.0), 16.0, Color32::TRANSPARENT, p.selected, false, p.secondary).on_hover_text(format!("Hide the {title}")).clicked();
