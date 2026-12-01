@@ -36,11 +36,13 @@ pub struct View {
     pub sound_first: bool,
     /// Last frame's lane header rects (index into `Lanes::rows`), for the Menu key's lane menu.
     pub header_rects: Vec<(usize, Rect)>,
+    /// The held press on the lanes is the right button (Tauri `gesture.button`), for its moves.
+    pub press_right: bool,
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new() }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false }
     }
 }
 
@@ -453,6 +455,26 @@ pub fn nearest_hit_ms(lanes: &Lanes, ms: f64, scope: &[usize], tolerance: f64) -
         }
     }
     best.map(|b| b.1)
+}
+
+/// Tauri's `hitHalfWidth`: a hit is this many pixels wide either side, at every zoom.
+const HIT_HALF_WIDTH: f64 = 10.0;
+
+/// Tauri `timeline.js`'s grid pointer: on a lane (`scope`, its scene rows), a right press or a
+/// Select, Erase, Mute or Ramp press lands on the lane's nearest hit within 10 px, and so do the
+/// right button's, Erase's and Mute's drags; otherwise the time stays where the pointer is.
+pub fn grid_hit_ms(lanes: &Lanes, ms: f64, scope: &[usize], ms_per_px: f64, phase: dawsu_application::PointerPhase, tool: dawsu_editor::tools::ToolKind, right: bool) -> f64 {
+    use dawsu_application::PointerPhase;
+    use dawsu_editor::tools::ToolKind;
+    let snaps = match phase {
+        PointerPhase::Down => right || matches!(tool, ToolKind::Select | ToolKind::Erase | ToolKind::Mute | ToolKind::Ramp),
+        PointerPhase::Move => right || matches!(tool, ToolKind::Erase | ToolKind::Mute),
+        _ => false,
+    };
+    if !snaps || scope.is_empty() {
+        return ms;
+    }
+    nearest_hit_ms(lanes, ms, scope, HIT_HALF_WIDTH * ms_per_px).unwrap_or(ms)
 }
 
 /// One bar of the volume panel: the moment's time, the volume it shows, whether a shown hit there
@@ -872,13 +894,23 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             view.last_row = Some(row);
         }
         let row = view.last_row.unwrap_or(-1);
+        // The button that started the gesture stays with its moves and release (Tauri `gesture.button`).
+        if pressed_left || pressed_right {
+            view.press_right = pressed_right;
+        }
+        let right = view.press_right;
+        // The lane right under the pointer (not clamped), and its rows: a drum row's lanes too.
+        let scope: Vec<usize> = lane_at(pos.y, false).and_then(|r| lanes_data.rows.iter().find(|row| row.scene_row as i32 == r)).map(|row| row.members.clone()).unwrap_or_default();
+        // Alt draws (Tauri: `event.altKey ? "Draw"`).
+        let tool = if ui.input(|i| i.modifiers.alt) { dawsu_editor::tools::ToolKind::Draw } else { app.tool() };
+        let (ms_per_px, at) = (view.ms_per_px, ms);
         let pointer = |phase, clicks| Action::Pointer {
             phase,
-            ms,
+            ms: grid_hit_ms(lanes_data, at, &scope, ms_per_px, phase, tool, right),
             row,
             x: f64::from(pos.x - time_left),
             y: f64::from(pos.y - rows_top),
-            right: pressed_right,
+            right,
             clicks,
             visible_rows: visible_rows.clone(),
             value: volume_lane.contains(pos).then(|| f64::from(volume_at(pos.y, volume_lane.top(), volume_lane.height()))),
@@ -1774,6 +1806,26 @@ mod tests {
         let mut want = vec![before[2].clone(), before[0].clone()];
         want.extend(before.iter().filter(|k| **k != before[0] && **k != before[2]).cloned());
         assert_eq!(after, want);
+    }
+
+    /// Tauri `timeline.js` grid pointer: a right press, or a Select/Erase/Mute/Ramp press, lands on
+    /// the lane's nearest hit within 10 px; drags snap only for the right button, Erase and Mute.
+    #[test]
+    fn grid_presses_land_on_the_nearest_hit_within_ten_pixels() {
+        use dawsu_application::PointerPhase::{Down, Move, Up};
+        use dawsu_editor::tools::ToolKind::{Draw, Erase, Select};
+        let (_scratch, app) = opened("native-grid-snap", "256,192,1000,1,0,0:0:0:0:\n");
+        let lanes = super::lanes(&app);
+        let scope = [lanes.rows[0].scene_row];
+        // 5 ms/px: 10 px is 50 ms.
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Down, Select, false), 1000.0);
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Down, Draw, true), 1000.0, "right press");
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Down, Draw, false), 1020.0, "Draw places where pressed");
+        assert_eq!(grid_hit_ms(&lanes, 1060.0, &scope, 5.0, Down, Select, false), 1060.0, "beyond 10 px");
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Move, Select, false), 1020.0, "Select drags box");
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Move, Erase, false), 1000.0);
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Up, Select, true), 1020.0);
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &[], 5.0, Down, Select, true), 1020.0, "no lane, no snap");
     }
 
     /// `familyMains`: lane 1 is the main lane, else the first lane 0; no family, no main.
