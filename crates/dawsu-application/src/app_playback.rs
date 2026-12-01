@@ -831,24 +831,46 @@ impl Application {
                 .then(|| composer.listen_muted.iter().map(|k| (k.moment, &k.lane)).collect());
         let mut sounds = Vec::new();
         let mut midi_cues = Vec::new();
-        for cue in cue_list_filtered(hits, &self.muted, &self.solo, |moment, lane| {
+        let is_listen_muted = |moment: usize, lane: &SampleIdentity| -> bool {
             if let Some(set) = &muted_set {
                 set.contains(&(moment, lane))
             } else {
-                composer.listen_muted.iter().any(|k| k.moment == moment && &k.lane == lane)
+                composer
+                    .listen_muted
+                    .iter()
+                    .any(|k| k.moment == moment && &k.lane == lane)
             }
+        };
+        let audible = |lane: &SampleIdentity| {
+            !self.muted.contains(lane) && (self.solo.is_empty() || self.solo.contains(lane))
+        };
+        let routed_vst_note = |lane: &SampleIdentity| -> Option<u8> {
+            let vst = self.drum_vst.as_ref()?;
+            vst.routed_note_for(lane).or_else(|| {
+                let played = hits.lane(lane)?.plays_as();
+                (&played != lane).then(|| vst.routed_note_for(&played)).flatten()
+            })
+        };
+        if self.drum_vst.as_ref().is_some_and(|v| v.is_enabled()) {
+            for (moment_idx, m) in hits.moments().iter().enumerate() {
+                for lane in m.hits().filter(|l| audible(l) && !is_listen_muted(moment_idx, l)) {
+                    if let Some(note) = routed_vst_note(lane) {
+                        let lane_gain = self.lane_gain(lane);
+                        let hit_gain = m.hit_volume(lane).clamp(5, 100) as f32 / 100.0;
+                        midi_cues.push(drum_vst::DrumMidiCue {
+                            at_ms: m.time().ms(),
+                            note,
+                            velocity: drum_vst::gain_to_midi_velocity(hit_gain * lane_gain),
+                        });
+                    }
+                }
+            }
+            midi_cues.sort_by(|a, b| a.at_ms.total_cmp(&b.at_ms));
+        }
+        for cue in cue_list_filtered(hits, &self.muted, &self.solo, |moment, lane| {
+            is_listen_muted(moment, lane) || routed_vst_note(lane).is_some()
         }) {
             let lane_gain = self.lane_gain(cue.sample());
-            if let Some(vst) = &self.drum_vst
-                && let Some(note) = vst.routed_note_for(cue.sample())
-            {
-                midi_cues.push(drum_vst::DrumMidiCue {
-                    at_ms: cue.time().ms(),
-                    note,
-                    velocity: drum_vst::gain_to_midi_velocity(cue.gain() as f32 * lane_gain),
-                });
-                continue;
-            }
             if let Some(clip) = self.samples.get(cue.sample()) {
                 sounds.push(ScheduledSound {
                     at_ms: cue.time().ms(),

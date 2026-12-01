@@ -245,6 +245,22 @@ mod drum_vst_routing_tests {
         let burst = app.plan_audition_burst(&[kick_lane.clone(), snare_lane.clone()]);
         assert_eq!(burst.len(), 2, "both Kick and Snare virtual lanes must audition");
 
+        // Playback scheduling on virtual VST3 lanes MUST emit DrumMidiCues (not fall back to skin).
+        app.document
+            .as_mut()
+            .unwrap()
+            .composer
+            .history
+            .update_external(|hits| {
+                let moment = hits.add_moment(dawsu_foundation::SongTime::from_ms(1000.0), 80);
+                hits.add_hit(moment, kick_lane.clone());
+                hits.add_hit(moment, snare_lane.clone());
+            });
+        let (sounds, midi) = app.scheduled_audio_and_midi(app.document().unwrap());
+        assert!(sounds.is_empty(), "VST3-routed virtual hits must not schedule fallback skin audio");
+        let notes: Vec<u8> = midi.iter().map(|c| c.note).collect();
+        assert!(notes.contains(&24) && notes.contains(&26), "expected MIDI notes 24 & 26, got {notes:?}");
+
         // Opening sibling gameplay diff must NOT inherit the per-diff VST3 kit.
         app.request_open(insane.clone());
         while app.busy {

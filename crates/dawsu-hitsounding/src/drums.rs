@@ -711,10 +711,10 @@ pub fn ggd_p5() -> Vec<Articulation> {
         a("SNARE", "Ruff", Some(28)),
         a("SNARE", "Wires Off", Some(29)),
         a("SNARE", "Sidestick", Some(30)),
-        a("TOMS", "Rack Tom 1: Hit", Some(33)),
-        a("TOMS", "Rack Tom 2: Hit", Some(34)),
-        a("TOMS", "Floor Tom 1: Hit", Some(35)),
-        a("TOMS", "Floor Tom 2: Hit", Some(36)),
+        a("TOMS", "Tom 1: Hit", Some(33)),
+        a("TOMS", "Tom 2: Hit", Some(34)),
+        a("TOMS", "Tom 3: Hit", Some(35)),
+        a("TOMS", "Tom 4: Hit", Some(36)),
         a("HATS", "Tip Tight", Some(41)),
         a("HATS", "Edge Tight", Some(42)),
         a("HATS", "Tip Closed", Some(43)),
@@ -749,10 +749,10 @@ pub fn ggd_invasion() -> Vec<Articulation> {
         a("SNARE", "Ruff", Some(28)),
         a("SNARE", "Wires Off", Some(29)),
         a("SNARE", "Sidestick", Some(30)),
-        a("TOMS", "Rack Tom 1: Hit", Some(33)),
-        a("TOMS", "Rack Tom 2: Hit", Some(34)),
-        a("TOMS", "Floor Tom 1: Hit", Some(35)),
-        a("TOMS", "Floor Tom 2: Hit", Some(36)),
+        a("TOMS", "Tom 1: Hit", Some(33)),
+        a("TOMS", "Tom 2: Hit", Some(34)),
+        a("TOMS", "Tom 3: Hit", Some(35)),
+        a("TOMS", "Tom 4: Hit", Some(36)),
         a("HATS", "Tip Tight", Some(41)),
         a("HATS", "Edge Tight", Some(42)),
         a("HATS", "Tip Closed", Some(43)),
@@ -783,10 +783,10 @@ pub fn general_midi_kit() -> Vec<Articulation> {
         a("SNARE", "Sidestick", Some(37)),
         a("SNARE", "Hit", Some(38)),
         a("AUX", "Clap", Some(39)),
-        a("TOMS", "High Tom: Hit", Some(50)),
-        a("TOMS", "Mid Tom: Hit", Some(47)),
-        a("TOMS", "Low Tom: Hit", Some(45)),
-        a("TOMS", "Floor Tom: Hit", Some(41)),
+        a("TOMS", "Tom 1: Hit", Some(50)),
+        a("TOMS", "Tom 2: Hit", Some(47)),
+        a("TOMS", "Tom 3: Hit", Some(45)),
+        a("TOMS", "Tom 4: Hit", Some(41)),
         a("HATS", "Closed Hat", Some(42)),
         a("HATS", "Pedal Hat", Some(44)),
         a("HATS", "Open Hat", Some(46)),
@@ -827,8 +827,16 @@ fn is_hihat_row(name: &str) -> bool {
         || lower == "ohh"
 }
 
+fn is_tom_row(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "tom" || w == "toms")
+        && !lower.contains("choke")
+        && !lower.contains("rim")
+}
+
 /// Builds a validated `DrumMap` from a kit's articulations (from VST3 note names, `.nka`, or a
-/// bundled instrument preset), assigning Hi-Hat Choke Group A (`Some(1)`) automatically.
+/// bundled instrument preset), numbering toms sequentially (`Tom 1`..`Tom N`) and assigning
+/// Hi-Hat Choke Group A (`Some(1)`) automatically.
 pub fn drum_map_from_kit(
     name: &str,
     kit: &[Articulation],
@@ -843,16 +851,25 @@ pub fn drum_map_from_kit(
             trimmed.chars().take(MAX_NAME_UTF16).collect()
         }
     };
+    let mut tom_num = 0usize;
     let rows = kit_rows(kit, include_chokes)
         .into_iter()
         .take(MAX_ROWS)
-        .map(|row| DrumRow {
-            id: new_id(),
-            choke_group: is_hihat_row(&row.name).then_some(1),
-            name: row.name,
-            lane: None,
-            slot: None,
-            midi_note: Some(row.note),
+        .map(|row| {
+            let display_name = if is_tom_row(&row.name) {
+                tom_num += 1;
+                format!("Tom {tom_num}")
+            } else {
+                row.name
+            };
+            DrumRow {
+                id: new_id(),
+                choke_group: is_hihat_row(&display_name).then_some(1),
+                name: display_name,
+                lane: None,
+                slot: None,
+                midi_note: Some(row.note),
+            }
         })
         .collect();
     DrumMap {
