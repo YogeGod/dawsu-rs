@@ -537,14 +537,24 @@ impl eframe::App for Native {
             }
             browser::show(ui, &mut self.app, self.scene.as_ref(), &mut self.browser);
         });
-        let inspector_panel = egui::Panel::right("inspector").exact_size(252.0).frame(side(18, 12)).show_collapsible(ui, &mut show_inspector, |ui| {
+        let inspector_panel = egui::Panel::right("inspector").exact_size(252.0).frame(side(18, 2)).show_collapsible(ui, &mut show_inspector, |ui| {
             let r = ui.max_rect();
             ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(r.left() - 18.0, r.top()), egui::pos2(r.left() - 12.0, r.bottom())), 0.0, grip_colour);
-            if chrome::panel_title(ui, "Inspector", "PanelRight") {
-                self.app.update_preferences(|p| p.show_inspector = false);
-                self.app.save_preferences();
-            }
-            egui::ScrollArea::vertical().show(ui, |ui| {
+            // The title keeps Tauri's 12 px right margin; the list below runs to the panel's edge with
+            // an always-shown scroll bar in the 15 px gutter, as Tauri's Inspector scrolls.
+            egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 10, top: 0, bottom: 0 }).show(ui, |ui| {
+                if chrome::panel_title(ui, "Inspector", "PanelRight") {
+                    self.app.update_preferences(|p| p.show_inspector = false);
+                    self.app.save_preferences();
+                }
+            });
+            let inner = ui.style().clone();
+            let style = ui.style_mut();
+            style.spacing.scroll = egui::style::ScrollStyle { bar_width: 9.0, bar_inner_margin: 12.0, bar_outer_margin: 1.0, dormant_background_opacity: 1.0, active_background_opacity: 1.0, interact_background_opacity: 1.0, dormant_handle_opacity: 1.0, active_handle_opacity: 1.0, interact_handle_opacity: 1.0, ..egui::style::ScrollStyle::solid() };
+            style.visuals.extreme_bg_color = egui::Color32::from_gray(44);
+            style.visuals.widgets.inactive.bg_fill = egui::Color32::from_gray(159);
+            egui::ScrollArea::vertical().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).show(ui, |ui| {
+                ui.set_style(inner);
                 if self.keys_mode {
                     roll::inspector(ui, &mut self.app, &mut self.roll, self.scene.as_ref().is_some_and(|s| s.snap));
                 }

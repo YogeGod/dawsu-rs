@@ -87,7 +87,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         // Tauri's badge: the colour's text on a 14 % wash of it, fully rounded.
         let wash = egui::Color32::from_rgba_unmultiplied(colour.r(), colour.g(), colour.b(), 36);
         // Painted at a fixed 16 px: a Frame here stretches to the row's height and turns round.
-        let galley = ui.painter().layout_no_wrap(badge.clone(), egui::FontId::proportional(10.0), colour);
+        let galley = ui.painter().layout_no_wrap(badge.clone(), crate::theme::semibold(10.0), colour);
         let (pill, response) = ui.allocate_exact_size(egui::vec2(galley.size().x + 12.0, 16.0), egui::Sense::hover());
         ui.painter().rect_filled(pill, 8.0, wash);
         ui.painter().galley(pill.center() - galley.size() / 2.0, galley, colour);

@@ -55,7 +55,7 @@ pub fn panel_title(ui: &mut egui::Ui, title: &str, icon_name: &str) -> bool {
         ui.set_height(36.0);
         // Tauri's titles start 16 px in, whatever the panel's own margin.
         ui.add_space((16.0 - (ui.max_rect().left() - ui.ctx().content_rect().left()).min(16.0)).max(0.0));
-        ui.label(egui::RichText::new(title).size(13.0).color(p.text));
+        ui.label(egui::RichText::new(title).size(13.0).family(crate::theme::semi_family()).color(p.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             fold = icon_button(ui, icon_name, vec2(28.0, 28.0), 16.0, Color32::TRANSPARENT, p.selected, false, p.secondary).on_hover_text(format!("Hide the {title}")).clicked();
         });
@@ -77,11 +77,12 @@ pub struct Pill<'a> {
     pub height: f32,
     pub font: f32,
     pub icon_size: f32,
+    pub semibold: bool,
 }
 
 impl<'a> Pill<'a> {
     pub fn new(icon: Option<&'a str>, text: &'a str, on: bool) -> Self {
-        Pill { icon, text, on, height: 26.0, font: 13.0, icon_size: 14.0 }
+        Pill { icon, text, on, height: 26.0, font: 13.0, icon_size: 14.0, semibold: false }
     }
 }
 
@@ -91,7 +92,7 @@ pub fn pill(ui: &mut egui::Ui, p: Pill<'_>) -> egui::Response {
     let pal = crate::theme::palette();
     let enabled = ui.is_enabled();
     let ink = if !enabled { pal.disabled } else if p.on { pal.accent } else { pal.text };
-    let font = egui::FontId::proportional(p.font);
+    let font = if p.semibold { crate::theme::semibold(p.font) } else { egui::FontId::proportional(p.font) };
     let galley = (!p.text.is_empty()).then(|| ui.painter().layout_no_wrap(p.text.to_string(), font.clone(), ink));
     let icon_w = if p.icon.is_some() { p.icon_size } else { 0.0 };
     let gap = if p.icon.is_some() && galley.is_some() { 6.0 } else { 0.0 };

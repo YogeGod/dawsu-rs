@@ -132,7 +132,7 @@ fn colour(hex: &str) -> egui::Color32 {
 /// The snap's value chip after the mode pill (Tauri `.chip`): `#3a3a41`, 4 px corners, 22 px tall.
 pub fn chip(ui: &mut egui::Ui, beats: u32, divisor: u32) {
     let p = crate::theme::palette();
-    let g = ui.painter().layout_no_wrap(format!("{beats}/{divisor}"), egui::FontId::proportional(13.0), p.text);
+    let g = ui.painter().layout_no_wrap(format!("{beats}/{divisor}"), crate::theme::semibold(13.0), p.text);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, 22.0), egui::Sense::hover());
     ui.painter().rect_filled(rect, 4.0, p.selected);
     ui.painter().galley(egui::pos2(rect.left() + 8.0, rect.center().y - g.size().y / 2.0), g, p.text);

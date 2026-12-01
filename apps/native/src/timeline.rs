@@ -461,7 +461,7 @@ fn mute_solo(ui: &mut egui::Ui, centre_left: Pos2, label: &str, on: bool, on_fil
     let response = ui.interact(r, ui.scope_id().with(("ms", label, id)), Sense::click());
     ui.painter().rect(r, 4.0, if on { on_fill } else { egui::Color32::from_black_alpha(128) }, if on { Stroke::NONE } else { Stroke::new(1.0, egui::Color32::from_white_alpha(36)) }, egui::StrokeKind::Inside);
     let ink = if on { egui::Color32::BLACK } else if response.hovered() { p.text } else { p.secondary };
-    ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(12.0), ink);
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(12.0), ink);
     response.on_hover_text(tip).clicked()
 }
 
@@ -826,7 +826,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             ui.painter().image(t.id(), Rect::from_center_size(at, egui::vec2(15.0, 15.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), p.text);
         }
         if !label.is_empty() {
-            ui.painter().text(Pos2::new(r.left() + 26.0, r.center().y), Align2::LEFT_CENTER, label, FontId::proportional(13.0), p.text);
+            ui.painter().text(Pos2::new(r.left() + 26.0, r.center().y), Align2::LEFT_CENTER, label, crate::theme::medium(13.0), p.text);
         }
         response.on_hover_text(tip).clicked()
     };
@@ -870,7 +870,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let top_y = strip.center().y - 7.0;
         painter.line_segment([Pos2::new(left + at(x), top_y + at(top)), Pos2::new(left + at(x), top_y + at(bottom))], Stroke::new(1.5, egui::Color32::from_rgb(18, 23, 24)));
     }
-    painter.text(Pos2::new(rect.left() + 34.0, song_head.top() + 26.0), Align2::LEFT_CENTER, "Song · objects", FontId::proportional(13.0), p.text);
+    painter.text(Pos2::new(rect.left() + 34.0, song_head.top() + 26.0), Align2::LEFT_CENTER, "Song · objects", crate::theme::semibold(13.0), p.text);
     let song_muted = app.preferences().song_muted;
     let small = |ui: &mut egui::Ui, x: f32, w: f32, text: &str, on: bool, enabled: bool, tip: &str| {
         let r = Rect::from_min_size(Pos2::new(rect.left() + x, song_head.top() + 40.0), egui::vec2(w, 25.0));
@@ -884,7 +884,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 ui.painter().image(t.id(), Rect::from_center_size(r.center(), egui::vec2(14.0, 14.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), ink);
             }
             None => {
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, text, FontId::proportional(12.0), ink);
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, text, crate::theme::semibold(12.0), ink);
             }
         }
         response.on_hover_text(tip).clicked()
@@ -897,7 +897,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     small(ui, 118.0, 24.0, "Music", false, false, "Sound-first view: not in the native app yet");
     let stem = Rect::from_min_size(Pos2::new(rect.left() + 146.0, song_head.top() + 40.0), egui::vec2(39.0, 25.0));
     painter.rect_filled(stem, 4.0, egui::Color32::from_black_alpha(89));
-    painter.text(stem.center(), Align2::CENTER_CENTER, "Song", FontId::proportional(11.0), p.teal);
+    painter.text(stem.center(), Align2::CENTER_CENTER, "Song", crate::theme::semibold(11.0), p.teal);
     if song.duration_ms > 0.0 && !song.peaks.is_empty() {
         let ms_per_bin = song.duration_ms / song.peaks.len() as f64;
         let mid = song_row.center().y;
@@ -1021,10 +1021,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 if mute_solo(ui, Pos2::new(rect.left() + 62.0, mid), "S", all_solo, p.warning, &format!("Solo {}", crate::lanes::folder_name(group)), ("folder", group.as_str())) {
                     actions.push(Action::Solo(keys));
                 }
-                painter.text(Pos2::new(rect.left() + 92.0, mid), Align2::LEFT_CENTER, crate::lanes::folder_name(group), FontId::proportional(13.0), p.text);
+                painter.text(Pos2::new(rect.left() + 92.0, mid), Align2::LEFT_CENTER, crate::lanes::folder_name(group), crate::theme::semibold(13.0), p.text);
                 let chip = Rect::from_min_size(Pos2::new(time_left - 28.0, mid - 9.0), egui::vec2(19.0, 18.0));
                 painter.rect_filled(chip, 9.0, egui::Color32::from_black_alpha(77));
-                painter.text(chip.center(), Align2::CENTER_CENTER, count.to_string(), FontId::proportional(11.0), p.secondary);
+                painter.text(chip.center(), Align2::CENTER_CENTER, count.to_string(), crate::theme::semibold(11.0), p.secondary);
                 continue;
             }
             HeaderRow::Drum { name, index } => {
@@ -1054,7 +1054,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let number = lanes_data.header[..i].iter().filter(|h| matches!(h, HeaderRow::Lane(_))).count() + 1;
         let num = Rect::from_min_size(Pos2::new(rect.left() + 6.0, top), egui::vec2(24.0, header_rect.height()));
         painter.rect_filled(num, 0.0, strip);
-        painter.text(num.center(), Align2::CENTER_CENTER, number.to_string(), FontId::proportional(11.0), egui::Color32::BLACK);
+        painter.text(num.center(), Align2::CENTER_CENTER, number.to_string(), crate::theme::semibold(11.0), egui::Color32::BLACK);
         let indent = if row.layer { -8.0 } else { 0.0 };
         if !row.layer {
             let tile = Rect::from_min_size(Pos2::new(rect.left() + 34.0, mid - 12.0), egui::vec2(24.0, 24.0));
@@ -1097,14 +1097,14 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             right -= 22.0;
             let minus = Rect::from_min_size(Pos2::new(right, mid - 9.0), egui::vec2(14.0, 18.0));
             let tip = format!("Remove {}", row.name);
-            if ui.add_enabled_ui(can_delete && !busy, |ui| ui.put(minus, egui::Button::new(egui::RichText::new("−").color(p.muted)).frame(false))).inner.on_hover_text(&tip).on_disabled_hover_text(format!("{tip}: not while busy or for a protected lane")).clicked() {
+            if ui.add_enabled_ui(can_delete && !busy, |ui| ui.put(minus, egui::Button::new(egui::RichText::new("−").family(crate::theme::semi_family()).color(p.muted)).frame(false))).inner.on_hover_text(&tip).on_disabled_hover_text(format!("{tip}: not while busy or for a protected lane")).clicked() {
                 actions.push(Action::RemoveLane(row.source_key.clone()));
             }
         }
         if row.can_add_layer {
             right -= 18.0;
             let plus = Rect::from_min_size(Pos2::new(right, mid - 9.0), egui::vec2(14.0, 18.0));
-            if ui.add_enabled_ui(!busy, |ui| ui.put(plus, egui::Button::new(egui::RichText::new("+").color(p.muted)).frame(false))).inner.on_hover_text(format!("Add numbered {} layer", row.name)).clicked() {
+            if ui.add_enabled_ui(!busy, |ui| ui.put(plus, egui::Button::new(egui::RichText::new("+").family(crate::theme::semi_family()).color(p.muted)).frame(false))).inner.on_hover_text(format!("Add numbered {} layer", row.name)).clicked() {
                 actions.push(Action::AddLayer(row.scene_row));
             }
         }
@@ -1141,7 +1141,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             let tip = if routed { "Plays through the drum VST3. Click to bypass it" } else { "Bypassed. Click to play it through the drum VST3" };
             let response = ui.interact(tag, ui.scope_id().with(("vst", row.scene_row)), Sense::click());
             painter.rect(tag, 4.0, if routed { p.selected } else { egui::Color32::TRANSPARENT }, Stroke::new(1.0, if routed { p.accent } else { p.border }), egui::StrokeKind::Inside);
-            painter.text(tag.center(), Align2::CENTER_CENTER, "VST", FontId::proportional(10.0), if routed { p.accent } else { p.muted });
+            painter.text(tag.center(), Align2::CENTER_CENTER, "VST", crate::theme::semibold(10.0), if routed { p.accent } else { p.muted });
             if response.on_hover_text(tip).clicked() {
                 actions.push(Action::ToggleVst(row.scene_row));
             }
@@ -1153,7 +1153,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
         // The name gives way to the buttons at the header's end.
         let name_painter = ui.painter_at(name_rect);
-        let mut job = egui::text::LayoutJob::simple_singleline(row.name.clone(), FontId::proportional(13.0), if row.muted { p.muted } else { p.text });
+        let mut job = egui::text::LayoutJob::simple_singleline(row.name.clone(), crate::theme::semibold(13.0), if row.muted { p.muted } else { p.text });
         job.wrap = egui::text::TextWrapping::truncate_at_width((name_rect.width() - 6.0).max(8.0));
         let galley = ui.fonts_mut(|f| f.layout_job(job));
         name_painter.galley(Pos2::new(name_left + 4.0, mid - galley.size().y / 2.0), galley, p.text);

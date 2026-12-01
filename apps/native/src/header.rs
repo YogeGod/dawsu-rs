@@ -20,7 +20,7 @@ fn brand_inner(ui: &mut egui::Ui) {
     let r = 8.0;
     ui.painter().add(egui::Shape::convex_polygon(vec![egui::pos2(c.x, c.y - r), egui::pos2(c.x + r, c.y), egui::pos2(c.x, c.y + r), egui::pos2(c.x - r, c.y)], p.accent, egui::Stroke::NONE));
     ui.add_space(6.0);
-    ui.label(RichText::new("dawsu!").size(18.0).strong().color(p.text));
+    ui.label(RichText::new("dawsu!").size(18.0).family(crate::theme::semi_family()).color(p.text));
 }
 
 /// The map chip: the song title and the difficulty in a pill, on black; a click lists the mapset's
@@ -29,7 +29,7 @@ pub fn map_chip(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSn
     let p = crate::theme::palette();
     let Some(scene) = scene else { return };
     let title = if scene.map_title.is_empty() { scene.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() } else { scene.map_title.clone() };
-    let font = egui::FontId::proportional(13.0);
+    let font = crate::theme::medium(13.0);
     let title_g = ui.painter().layout_no_wrap(title, font.clone(), p.text);
     let version_g = ui.painter().layout_no_wrap(scene.version.clone(), egui::FontId::new(13.0, egui::FontFamily::Proportional), p.text);
     let width = 12.0 + title_g.size().x + 8.0 + version_g.size().x + 16.0 + 8.0 + 14.0 + 10.0;
@@ -93,7 +93,7 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, mixer_open: &mut bool) ->
     chrome::divider(ui);
     ui.add_space(8.0);
     ui.add_enabled_ui(open, |ui| {
-        let save = chrome::pill(ui, chrome::Pill { height: 32.0, icon_size: 15.0, ..chrome::Pill::new(Some("Save"), "Save", false) });
+        let save = chrome::pill(ui, chrome::Pill { height: 32.0, icon_size: 15.0, semibold: true, ..chrome::Pill::new(Some("Save"), "Save", false) });
         if save.on_hover_text("Save the difficulty (Ctrl+S)").clicked() {
             app.command("save");
         }
@@ -102,7 +102,7 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, mixer_open: &mut bool) ->
     chrome::divider(ui);
     ui.add_space(8.0);
     // Export…: the accent fill with dark ink, as Tauri's primary button.
-    let font = egui::FontId::proportional(13.0);
+    let font = crate::theme::semibold(13.0);
     let g = ui.painter().layout_no_wrap("Export…".into(), font, p.accent_ink);
     let (rect, response) = ui.allocate_exact_size(vec2(12.0 + 15.0 + 6.0 + g.size().x + 12.0, 32.0), if open { Sense::click() } else { Sense::hover() });
     let fill = if !open { p.control } else if response.hovered() { p.focus } else { p.accent };

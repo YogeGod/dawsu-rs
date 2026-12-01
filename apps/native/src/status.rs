@@ -201,7 +201,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             }
             ui.spacing_mut().item_spacing.x = 8.0;
             ui.add_space(4.0);
-            ui.label(RichText::new(if app.is_playing() { "Playing" } else { "Stopped" }).size(13.0).color(if app.is_playing() { p.play } else { p.secondary }));
+            ui.label(RichText::new(if app.is_playing() { "Playing" } else { "Stopped" }).size(13.0).family(crate::theme::semi_family()).color(if app.is_playing() { p.play } else { p.secondary }));
             ui.label(RichText::new("•").size(8.0).color(p.muted));
         }
         let selected = scene.and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);

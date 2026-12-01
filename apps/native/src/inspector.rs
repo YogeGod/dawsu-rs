@@ -123,19 +123,25 @@ pub fn collapsing(ui: &mut egui::Ui, title: &str, default_open: bool, add: impl 
         let r = egui::Rect::from_center_size(egui::pos2(rect.left() + 22.0, rect.center().y), egui::vec2(12.0, 12.0));
         ui.painter().image(t.id(), r, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), p.secondary);
     }
-    ui.painter().text(egui::pos2(rect.left() + 34.0, rect.center().y), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(12.0), p.text);
+    ui.painter().text(egui::pos2(rect.left() + 34.0, rect.center().y), egui::Align2::LEFT_CENTER, title, crate::theme::semibold(12.0), p.text);
     if response.clicked() {
         open = !open;
         ui.data_mut(|d| d.insert_persisted(id, open));
     }
+    // The body flush with the head, as Tauri's rows and buttons are; text lines take `summary`'s inset.
     if open {
-        egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 0, top: 0, bottom: 0 }).show(ui, add);
+        add(ui);
     }
     // Tauri's rule between sections.
     ui.add_space(8.0);
     let (line, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
     ui.painter().rect_filled(line, 0.0, p.border);
     ui.add_space(4.0);
+}
+
+/// A line of Inspector text (Tauri `.insp-summary`): inset 12 px from the rows' edge.
+pub fn summary(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
+    egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 0, top: 0, bottom: 0 }).show(ui, |ui| ui.label(text));
 }
 
 /// One of Tauri's Inspector rows (`.insp-row`): the chrome colour, 4 px corners, a 12 px label at
@@ -167,7 +173,7 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
             // and the Protect normals and Audition switches.
             let p = crate::theme::palette();
             ui.add_space(4.0);
-            ui.label(RichText::new("Nothing selected").size(12.0).color(p.secondary));
+            summary(ui, RichText::new("Nothing selected").size(12.0).color(p.secondary));
             ui.add_space(6.0);
             if button(ui, scene.range.is_some(), "Edit range…").on_disabled_hover_text("Mark a range with the Range tool first").clicked() {
                 app.command("editRange");
@@ -195,7 +201,7 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
         };
         let sounds = selected_sounds(lanes);
         let plural = if selection.count == 1 { "" } else { "s" };
-        ui.label(format!("{} hit{plural} selected{}", selection.count, if sounds.is_empty() { String::new() } else { format!(" · {sounds}") }));
+        summary(ui, format!("{} hit{plural} selected{}", selection.count, if sounds.is_empty() { String::new() } else { format!(" · {sounds}") }));
 
         // Start: type a time and press Enter to move the selection there (as the Tauri Move button does).
         ui.horizontal(|ui| {
@@ -265,7 +271,7 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
                 }
             });
         }
-        ui.label(RichText::new(format!("On object: {}", selection.object)).weak());
+        summary(ui, RichText::new(format!("On object: {}", selection.object)).weak());
         ui.horizontal(|ui| {
             if ui.button("Duplicate").clicked() {
                 app.command("duplicate");
@@ -298,15 +304,15 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
         // its sample, which a file from disk can replace.
         let active = app.active_lane();
         let Some(row) = lanes.rows.iter().find(|r| r.scene_row == active) else {
-            ui.label(RichText::new("Click a lane's name to pick it").weak());
+            summary(ui, RichText::new("Click a lane's name to pick it").weak());
             return;
         };
         let p = crate::theme::palette();
         let folder = row.group.map(crate::lanes::folder_name);
         ui.add_space(4.0);
-        ui.label(RichText::new(folder.map_or(row.name.clone(), |f| format!("{} · {f}", row.name))).size(12.0).color(p.text));
+        summary(ui, RichText::new(folder.map_or(row.name.clone(), |f| format!("{} · {f}", row.name))).size(12.0).family(crate::theme::semi_family()).color(p.text));
         if let Some(file) = scene.lanes.get(active).and_then(|l| l.sample.clone()) {
-            ui.label(RichText::new(file).size(12.0).color(p.muted));
+            summary(ui, RichText::new(file).size(12.0).color(p.muted));
         }
         ui.add_space(4.0);
         // Lane colour as Tauri's row: a round swatch and the colour's name; a click opens the
@@ -384,7 +390,7 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
         let bookmarks: Vec<(f64, Option<String>)> =
             app.document().map(|d| d.bookmarks().iter().map(|b| (b.time.ms(), b.label.clone())).collect()).unwrap_or_default();
         if bookmarks.is_empty() {
-            ui.label(RichText::new("No bookmarks").weak());
+            summary(ui, RichText::new("No bookmarks").weak());
         }
         for (time, label) in bookmarks {
             ui.horizontal(|ui| {

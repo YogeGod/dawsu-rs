@@ -110,7 +110,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             let title = if objects { "Snapping to beatmap objects — click to switch to beat grid" } else { "Snapping to beat grid — click to snap to beatmap objects" };
             let pill = if objects { "Objects" } else { "Grid" };
             // Tauri's mode pill: fully rounded, the accent outline and a faint accent fill when on.
-            let text = egui::RichText::new(pill).size(11.0).color(p.text);
+            let text = egui::RichText::new(pill).size(11.0).family(crate::theme::semi_family()).color(p.text);
             let fill = if objects { egui::Color32::from_rgba_unmultiplied(56, 189, 248, 41) } else { egui::Color32::TRANSPARENT };
             let stroke = egui::Stroke::new(1.0, if objects { p.accent } else { p.border });
             if ui.add(egui::Button::new(text).fill(fill).stroke(stroke).corner_radius(99).min_size(egui::vec2(59.0, 28.0))).on_hover_text(title).clicked() {

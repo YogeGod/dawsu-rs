@@ -21,7 +21,7 @@ pub fn playhead_group(ui: &mut egui::Ui, app: &mut Application, centre: &mut boo
         let (glyph, _) = ui.allocate_exact_size(egui::vec2(9.0, 16.0), egui::Sense::hover());
         ui.painter().vline(glyph.left() + 4.5, glyph.y_range(), egui::Stroke::new(1.0, p.focus));
         ui.painter().add(egui::Shape::convex_polygon(vec![glyph.left_top(), glyph.right_top(), egui::pos2(glyph.left() + 4.5, glyph.top() + 5.0)], p.accent, egui::Stroke::NONE));
-        ui.label(RichText::new("Playhead").color(p.secondary));
+        ui.label(RichText::new("Playhead").font(crate::theme::medium(13.0)).color(p.secondary));
         ui.add_space(4.0);
         let toggle = |ui: &mut egui::Ui, enabled: bool, name: &str, on: bool, tip: &str| {
             ui.add_enabled_ui(enabled, |ui| crate::chrome::icon_button(ui, name, egui::vec2(26.0, 26.0), 15.0, egui::Color32::TRANSPARENT, p.accent, on, if on { egui::Color32::BLACK } else { p.secondary })).inner.on_hover_text(tip).clicked()
@@ -142,7 +142,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Transport, sel
                     let position = app.position_ms();
                     match &mut state.typing {
                         None => {
-                            let label = egui::Button::new(RichText::new(clock(position)).size(18.0).strong()).frame(false).min_size(egui::vec2(113.0, 34.0));
+                            let label = egui::Button::new(RichText::new(clock(position)).size(18.0).family(crate::theme::semi_family())).frame(false).min_size(egui::vec2(113.0, 34.0));
                             if ui.add_enabled(has_map, label).on_hover_text("Click and type a time, such as 01:54:385, to go there").clicked() {
                                 state.typing = Some(clock(position));
                             }

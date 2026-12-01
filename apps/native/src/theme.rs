@@ -98,6 +98,20 @@ pub fn volume_colour(volume: i32) -> Color32 {
 /// A muted hit (`#858585` in the Tauri timeline).
 pub const MUTED_HIT: Color32 = hex(0x858585);
 
+/// Inter at weight 600, Tauri's semibold (brand, titles, lane names, M and S...).
+pub fn semi_family() -> FontFamily {
+    FontFamily::Name("semibold".into())
+}
+
+pub fn semibold(size: f32) -> FontId {
+    FontId::new(size, semi_family())
+}
+
+/// Inter at weight 500, Tauri's medium.
+pub fn medium(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("medium".into()))
+}
+
 /// Puts dawsu!'s fonts, sizes, spacing and colours on `ctx`.
 pub fn apply(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
@@ -108,6 +122,18 @@ pub fn apply(ctx: &egui::Context) {
         Arc::new(FontData::from_static(include_bytes!("../../tauri/dist/studio-assets/fonts/RobotoMono-Regular.ttf"))),
     );
     fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "Inter".into());
+    // Tauri's `font-weight: 600`: the same variable Inter with its weight axis at 600, as its own
+    // family so painter text can ask for it too. The fallbacks stay those of the regular family.
+    let semi = egui::epaint::text::FontTweak { coords: egui::epaint::text::VariationCoords::new([(b"wght", 600.0)]), ..Default::default() };
+    fonts.font_data.insert("Inter SemiBold".into(), Arc::new(FontData::from_static(fonts_dir).tweak(semi)));
+    let mut semibold_list = fonts.families[&FontFamily::Proportional].clone();
+    semibold_list[0] = "Inter SemiBold".into();
+    fonts.families.insert(semi_family(), semibold_list.clone());
+    // And `font-weight: 500` (the map chip's title, the Playhead label, the lane toolbar).
+    let medium = egui::epaint::text::FontTweak { coords: egui::epaint::text::VariationCoords::new([(b"wght", 500.0)]), ..Default::default() };
+    fonts.font_data.insert("Inter Medium".into(), Arc::new(FontData::from_static(fonts_dir).tweak(medium)));
+    semibold_list[0] = "Inter Medium".into();
+    fonts.families.insert(FontFamily::Name("medium".into()), semibold_list);
     fonts.families.entry(FontFamily::Monospace).or_default().insert(0, "Roboto Mono".into());
     ctx.set_fonts(fonts);
     apply_visuals(ctx);

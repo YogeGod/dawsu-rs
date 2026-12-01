@@ -310,6 +310,7 @@ fn preview_and_actions(ui: &mut egui::Ui, app: &mut Application, scene: Option<&
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser) {
     let p = crate::theme::palette();
     ui.spacing_mut().item_spacing = egui::vec2(4.0, 6.0);
+    ui.add_space(8.0);
     // The search field (black, with the search icon) and the mapset's and the library's folders.
     ui.horizontal(|ui| {
         egui::Frame::new().fill(crate::chrome::WELL).corner_radius(6).inner_margin(egui::Margin { left: 8, right: 4, top: 0, bottom: 0 }).show(ui, |ui| {

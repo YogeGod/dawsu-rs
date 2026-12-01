@@ -29,7 +29,9 @@ pub fn label(path: &std::path::Path) -> String {
 fn tab(ui: &mut egui::Ui, text: &str, active: bool, dot: bool, tip: &str) -> bool {
     let p = crate::theme::palette();
     let ink = if active { p.text } else { p.secondary };
-    let g = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(11.0), ink);
+    // Tauri's active tab and Base are semibold.
+    let font = if active || dot { crate::theme::semibold(11.0) } else { FontId::proportional(11.0) };
+    let g = ui.painter().layout_no_wrap(text.to_string(), font, ink);
     let lead = if dot { 15.0 } else { 9.0 };
     let (rect, response) = ui.allocate_exact_size(vec2(lead + g.size().x + 9.0, 28.0), Sense::click());
     let fill = if active { Color32::from_rgba_unmultiplied(88, 166, 255, 36) } else if response.hovered() { p.hover } else { Color32::TRANSPARENT };

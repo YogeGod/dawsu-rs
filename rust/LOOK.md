@@ -86,7 +86,6 @@ Each region is checked with a crop like the ones below.
   - Header (`header.rs`): the ◆ dawsu! mark, the menus pill, the map chip with its difficulty list, the transport (segments with Tauri's states, the readout with BPM, TIME and the selection as osu!'s timestamp), Export… in the accent, Save, and the three panel switches.
   - Ribbon: the mode well with icons and the instrument chip; Select, Draw and Erase with ▾ for the other tools; Audition and Object lines; the Playhead well with icon toggles; Snap with the Objects pill, the 1/4 chip and ▾ for the grid options.
   - Left:
-    - Semibold text: egui draws the variable Inter at one weight. A static Inter SemiBold file would fix the dawsu! mark, Export… and the chips, but cutting one needs fontTools, which is not installed; installing it is a download.
 - **Look 2, lane column:** done. [screens/look-2-lane-column.png](screens/look-2-lane-column.png) has Tauri on the left and native on the right; the rows line up to the pixel.
   - The lanes that show are now the scene's `lane_order`, as Tauri's are: 8 lanes on [Dignity], not 18. This is a behaviour fix: native showed the unused default skin lanes the map hides.
   - New rows: 'Show 12 default lanes' when some are hidden (`show_default_skin_lanes`), then Add lane.
@@ -134,3 +133,9 @@ Each region is checked with a crop like the ones below.
   - The playfield at most 176 px wide and centred; under it 'Skin' with Browse… at the right, the skin list across the panel, and 'Open in its own window'.
   - Open in its own window opens a second OS window (an egui viewport); the panel then says 'The map preview is in its own window.' with Show it here, and closing the window brings the preview back. Not yet tried by hand: it needs a click.
   - Left: the Map preview head has no ⠿ grip (the other sections' grips come from the dock, which does not hold the preview).
+- **Look 10, type weights and Inspector spacing:** done. [screens/look-10-semibold.png](screens/look-10-semibold.png) and [screens/look-10-inspector.png](screens/look-10-inspector.png) have Tauri first.
+  - Semibold and medium without a new font file: egui 0.37 sets a variable font's axes (`FontTweak.coords`), so the bundled Inter is registered twice more, at wght 600 ('semibold') and 500 ('medium').
+  - Semibold where the Tauri dump has `font-weight: 600`: the dawsu! mark, Export… and Save, the time readout, Objects and the 1/4 chip, the Browser and Inspector titles, the Inspector section heads and the lane summary, the strip's Base and open tab, the lane column (Song · objects, M, S, +, −, names, folder names, counts, numbers, VST), All clear and Stopped. Medium: the map chip's title, Playhead and the lane toolbar.
+  - Inspector: buttons and rows flush with the section heads, text lines inset 12 px (`summary`), and an always-shown scroll bar in the right gutter in Tauri's greys.
+  - Browser: the search row 8 px lower, as in Tauri.
+  - Left: the scroll bar is 9 px; Tauri's (the WebView's) is a 9 px thumb on a 15 px track. Inspector sections run a few px taller than Tauri's.
