@@ -124,3 +124,8 @@ Each region is checked with a crop like the ones below.
   - Lanes ▾ is gone from the ribbon. Tauri has no button for its Lanes popover: Filter lanes… (Ctrl+F) opens it with the filter focused, and native now does the same. Before, native's Filter lanes… did nothing (the edit dialog dropped the request).
   - Strip: Capture, and Apply and Apply all while the Shared Base is on. Capture and Apply run at once with Tauri's toasts; a Capture over an existing Base and Apply all ask first in the Base Studio window.
   - Left: the tabs' matched counts; about 16 px more space after the instrument chip than in Tauri; semibold text (above).
+- **Look 8, lane column:** done. [screens/look-8-lanes.png](screens/look-8-lanes.png) has Tauri on the left and native on the right.
+  - Lane toolbar: Tauri's muted ↕ glyph before Shorter and Taller lanes.
+  - Song row: the AudioLines bars on the teal strip; the waveform and sound-first toggles as Tauri's AudioWaveform and Music icons.
+  - '+ Show 12 default lanes' and '+ Add lane' as Tauri's text rows: a 14 px + at 23 px and the 13 px label from 38 px.
+  - Left: semibold names; Song solo and Sound-first are not in the native app yet, so they stay greyed.

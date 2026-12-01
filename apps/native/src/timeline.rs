@@ -840,6 +840,17 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         actions.push(Action::Fit);
     }
     painter.vline(rect.left() + 137.0, (tools.top() + 12.0)..=(tools.top() + 28.0), Stroke::new(1.0, p.border));
+    // Tauri's `lane-tool-glyph`: a muted up-and-down arrow that names the two lane-height buttons.
+    {
+        let (x, y) = (rect.left() + 153.0, tools.top() + 20.0);
+        let ink = Stroke::new(1.0, egui::Color32::from_rgb(110, 110, 117));
+        painter.vline(x, (y - 7.5)..=(y + 7.5), ink);
+        for dir in [-1.0, 1.0] {
+            let tip = Pos2::new(x, y + dir * 7.5);
+            painter.line_segment([tip, Pos2::new(x - 3.5, tip.y - dir * 3.5)], ink);
+            painter.line_segment([tip, Pos2::new(x + 3.5, tip.y - dir * 3.5)], ink);
+        }
+    }
     if tool(ui, 166.0, 28.0, "ChevronsDownUp", "", "Shorter lanes") {
         actions.push(Action::Command("rowsOut"));
     }
@@ -850,7 +861,15 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     // toggles on dark teal-grey.
     let song_head = Rect::from_min_max(Pos2::new(rect.left(), song_row.top()), Pos2::new(time_left, song_row.bottom() - 1.0));
     painter.rect_filled(song_head, 0.0, egui::Color32::from_rgb(18, 23, 24));
-    painter.rect_filled(Rect::from_min_size(song_head.min, egui::vec2(24.0, song_head.height())), 0.0, p.teal);
+    let strip = Rect::from_min_size(song_head.min, egui::vec2(24.0, song_head.height()));
+    painter.rect_filled(strip, 0.0, p.teal);
+    // Tauri's `.song-strip` icon: six bars of the AudioLines glyph in 14 px, dark on the teal.
+    for (x, top, bottom) in [(2.0, 10.0, 13.0), (6.0, 6.0, 17.0), (10.0, 3.0, 21.0), (14.0, 8.0, 15.0), (18.0, 5.0, 18.0), (22.0, 10.0, 13.0)] {
+        let at = |v: f32| v * 14.0 / 24.0;
+        let left = strip.center().x - 7.0;
+        let top_y = strip.center().y - 7.0;
+        painter.line_segment([Pos2::new(left + at(x), top_y + at(top)), Pos2::new(left + at(x), top_y + at(bottom))], Stroke::new(1.5, egui::Color32::from_rgb(18, 23, 24)));
+    }
     painter.text(Pos2::new(rect.left() + 34.0, song_head.top() + 26.0), Align2::LEFT_CENTER, "Song · objects", FontId::proportional(13.0), p.text);
     let song_muted = app.preferences().song_muted;
     let small = |ui: &mut egui::Ui, x: f32, w: f32, text: &str, on: bool, enabled: bool, tip: &str| {
@@ -859,15 +878,23 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let fill = if on { p.teal } else { egui::Color32::from_black_alpha(89) };
         ui.painter().rect_filled(r, 4.0, fill);
         let ink = if on { egui::Color32::BLACK } else if enabled { p.secondary } else { p.disabled };
-        ui.painter().text(r.center(), Align2::CENTER_CENTER, text, FontId::proportional(12.0), ink);
+        // M and S are letters; the view toggles are Tauri's AudioWaveform and Music icons.
+        match crate::chrome::icon(ui.ctx(), text) {
+            Some(t) => {
+                ui.painter().image(t.id(), Rect::from_center_size(r.center(), egui::vec2(14.0, 14.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), ink);
+            }
+            None => {
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, text, FontId::proportional(12.0), ink);
+            }
+        }
         response.on_hover_text(tip).clicked()
     };
     if small(ui, 34.0, 24.0, "M", song_muted, true, "Mute the song") {
         actions.push(Action::Toggle("muteSong"));
     }
     small(ui, 62.0, 24.0, "S", false, false, "Solo the song: not in the native app yet");
-    small(ui, 90.0, 24.0, "∿", true, false, "The song's waveform (always shown in the native app)");
-    small(ui, 118.0, 24.0, "♪", false, false, "Sound-first view: not in the native app yet");
+    small(ui, 90.0, 24.0, "AudioWaveform", true, false, "The song's waveform (always shown in the native app)");
+    small(ui, 118.0, 24.0, "Music", false, false, "Sound-first view: not in the native app yet");
     let stem = Rect::from_min_size(Pos2::new(rect.left() + 146.0, song_head.top() + 40.0), egui::vec2(39.0, 25.0));
     painter.rect_filled(stem, 4.0, egui::Color32::from_black_alpha(89));
     painter.text(stem.center(), Align2::CENTER_CENTER, "Song", FontId::proportional(11.0), p.teal);
@@ -1151,20 +1178,30 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     // 'Show N default lanes' (Tauri `show-default-skin-lanes`) when the map hides some of osu!'s
     // default lanes, then the lane column's last row: Add lane (Tauri `LaneHeaders`' add-lane row).
     let show_top = rows_top + lanes_data.header.len() as f32 * ROW_H;
+    // Tauri's text rows under the lanes: a 14 px + at 23 px, the 13 px label from 38 px.
+    let busy = app.is_busy();
+    let row_button = |ui: &mut egui::Ui, top: f32, label: &str, tip: &str| {
+        let r = Rect::from_min_size(Pos2::new(rect.left() + 4.0, top + 2.0), egui::vec2(HEADER_W - 8.0, ROW_H - 4.0));
+        let response = ui.interact(r, ui.scope_id().with(("lane-text-row", label)), if busy { Sense::hover() } else { Sense::click() });
+        if response.hovered() && !busy {
+            ui.painter().rect_filled(r, 4.0, p.hover);
+        }
+        let ink = if busy { p.disabled } else { p.secondary };
+        if let Some(t) = crate::chrome::icon(ui.ctx(), "Plus") {
+            ui.painter().image(t.id(), Rect::from_center_size(Pos2::new(rect.left() + 23.0, r.center().y), egui::vec2(14.0, 14.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), ink);
+        }
+        ui.painter().text(Pos2::new(rect.left() + 38.0, r.center().y), Align2::LEFT_CENTER, label, FontId::proportional(13.0), if busy { p.disabled } else { p.text });
+        response.on_hover_text(tip).clicked()
+    };
     if keys.is_none() && lanes_data.hidden_skin > 0 && show_top >= lanes.top() - 0.5 && show_top + ROW_H <= lanes.bottom() + 0.5 {
-        let show = Rect::from_min_size(Pos2::new(rect.left() + 8.0, show_top + 4.0), egui::vec2(HEADER_W - 16.0, ROW_H - 8.0));
         // Tauri's label names osu!'s twelve default hit sounds, whatever the count.
-        let label = "+ Show 12 default lanes";
-        if ui.add_enabled_ui(!app.is_busy(), |ui| ui.put(show, egui::Button::new(label).frame(false))).inner.on_hover_text("Reveal osu!'s default skin lanes in one undoable step").clicked() {
+        if row_button(ui, show_top, "Show 12 default lanes", "Reveal osu!'s default skin lanes in one undoable step") {
             actions.push(Action::ShowDefaultLanes);
         }
     }
     let add_top = show_top + if lanes_data.hidden_skin > 0 { ROW_H } else { 0.0 };
-    if keys.is_none() && add_top >= lanes.top() - 0.5 && add_top + ROW_H <= lanes.bottom() + 0.5 {
-        let add = Rect::from_min_size(Pos2::new(rect.left() + 8.0, add_top + 4.0), egui::vec2(HEADER_W - 16.0, ROW_H - 8.0));
-        if ui.add_enabled_ui(!app.is_busy(), |ui| ui.put(add, egui::Button::new("+ Add lane").frame(false))).inner.on_hover_text("Add a lane for a sample in the map folder, or show a hidden lane").clicked() {
-            actions.push(Action::AddLane);
-        }
+    if keys.is_none() && add_top >= lanes.top() - 0.5 && add_top + ROW_H <= lanes.bottom() + 0.5 && row_button(ui, add_top, "Add lane", "Add a lane for a sample in the map folder, or show a hidden lane") {
+        actions.push(Action::AddLane);
     }
     if let Some((rect, colour)) = thumb {
         painter.rect_filled(rect, 3.0, colour);
