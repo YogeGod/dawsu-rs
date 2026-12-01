@@ -323,11 +323,15 @@ impl eframe::App for Native {
             if self.quasimode.is_active() {
                 ctx.request_repaint_after(std::time::Duration::from_millis(30));
             }
-            let browser_keys = self.browser.row_focused;
+            // Set again by their parts this frame when they still have the keyboard.
+            let browser_keys = std::mem::take(&mut self.browser.row_focused);
+            let mark_keys = problems::MARK_FOCUSED.swap(false, std::sync::atomic::Ordering::Relaxed);
             let presses: Vec<_> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
                 egui::Event::Key { key, pressed: true, .. } if over_graph && *key != egui::Key::Space => None,
                 // A focused Browser sample row takes Up, Down and Enter (Tauri `sampleKey`).
                 egui::Event::Key { key: egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::Enter, pressed: true, .. } if browser_keys => None,
+                // A focused problem-strip mark takes Left, Right, Home and End (Tauri `problemMarkHandlers`).
+                egui::Event::Key { key: egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::Home | egui::Key::End, pressed: true, .. } if mark_keys => None,
                 egui::Event::Key { key, pressed: true, modifiers, .. } if taken.contains(key) && !(modifiers.ctrl || modifiers.shift || modifiers.alt || modifiers.command) => None,
                 egui::Event::Key { key, pressed: true, modifiers, .. } if over_mixer && !(modifiers.ctrl || modifiers.alt || modifiers.command) && matches!(key, egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::PageUp | egui::Key::PageDown | egui::Key::Home | egui::Key::End) => None,
                 egui::Event::Key { key, pressed: true, modifiers, .. } => input::chord(*key, *modifiers),

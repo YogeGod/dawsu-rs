@@ -173,6 +173,26 @@ pub fn strip_data(app: &Application, scene: &dawsu_application::view::SceneSnaps
 }
 
 /// Draws the strip; a click on a mark returns its time.
+/// Whether a strip mark had the keyboard last frame: the timeline then leaves Left, Right, Home and
+/// End to the strip.
+pub static MARK_FOCUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `problemMarkHandlers().key`: the mark Left, Right, Home or End moves to from `index` of `count`
+/// marks (kept within them); none for other keys (Enter clicks the mark as usual).
+pub fn mark_key(key: egui::Key, index: usize, count: usize) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let next = match key {
+        egui::Key::ArrowLeft => index.saturating_sub(1),
+        egui::Key::ArrowRight => index + 1,
+        egui::Key::Home => 0,
+        egui::Key::End => count - 1,
+        _ => return None,
+    };
+    Some(next.min(count - 1))
+}
+
 pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
     let p = &crate::theme::palette();
     let width = ui.available_width();
@@ -189,14 +209,27 @@ pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
         painter.rect_stroke(Rect::from_min_max(Pos2::new(x(left), rect.top()), Pos2::new(x(left + span).max(x(left) + 2.0), rect.bottom())), 2.0, Stroke::new(1.0, Color32::from_white_alpha(90)), egui::StrokeKind::Inside);
     }
     let mut jump = None;
+    let mut focused = None;
     for (index, mark) in strip.marks.iter().enumerate() {
         // Save problems are the amber squares (dawsu's output-problem colour), hits with no object the accent.
         let colour = if mark.orphaned { p.accent } else { Color32::from_rgb(0xf5, 0x9e, 0x0b) };
         let square = Rect::from_center_size(Pos2::new(x(mark.left).clamp(rect.left() + 3.0, rect.right() - 3.0), rect.center().y - 2.0), egui::vec2(6.0, 6.0));
         let response = ui.interact(square.expand(2.0), ui.scope_id().with(("problem-mark", index)), egui::Sense::click()).on_hover_text(&mark.label);
         painter.rect_filled(square, 1.0, if response.hovered() { Color32::WHITE } else { colour });
+        if response.has_focus() {
+            focused = Some(index);
+            painter.rect_stroke(square.expand(2.0), 2.0, Stroke::new(1.0, p.focus), egui::StrokeKind::Outside);
+        }
         if response.clicked() {
             jump = Some(mark.time);
+        }
+    }
+    // The strip is one Tab stop; Left, Right, Home and End move between its marks.
+    if let Some(at) = focused {
+        MARK_FOCUSED.store(true, std::sync::atomic::Ordering::Relaxed);
+        let pressed = ui.input(|i| [egui::Key::ArrowLeft, egui::Key::ArrowRight, egui::Key::Home, egui::Key::End].into_iter().find(|k| i.key_pressed(*k) && i.modifiers.is_none()));
+        if let Some(next) = pressed.and_then(|k| mark_key(k, at, strip.marks.len())) {
+            ui.memory_mut(|m| m.request_focus(ui.scope_id().with(("problem-mark", next))));
         }
     }
     ui.horizontal(|ui| {
@@ -233,6 +266,18 @@ mod tests {
 
     fn pct(v: &Value) -> f64 {
         v.as_str().unwrap().trim_end_matches('%').parse().unwrap()
+    }
+
+    /// Tauri's problem-map test: Left, Right, Home and End move between four marks, kept within them.
+    #[test]
+    fn the_strip_keys_move_between_marks() {
+        use egui::Key::*;
+        assert_eq!(mark_key(ArrowRight, 0, 4), Some(1));
+        assert_eq!(mark_key(ArrowRight, 3, 4), Some(3), "the last mark stays");
+        assert_eq!(mark_key(ArrowLeft, 0, 4), Some(0));
+        assert_eq!(mark_key(Home, 2, 4), Some(0));
+        assert_eq!(mark_key(End, 0, 4), Some(3));
+        assert_eq!(mark_key(Enter, 1, 4), None, "Enter clicks the mark as usual");
     }
 
     #[test]
