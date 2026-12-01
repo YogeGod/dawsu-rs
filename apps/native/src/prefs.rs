@@ -188,49 +188,74 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
         capture(ctx, app, state, &id);
     }
     let mut open = true;
-    egui::Window::new("Preferences").id(egui::Id::unique("preferences")).open(&mut open).collapsible(false).default_size([760.0, 560.0]).min_width(760.0).max_height(ctx.content_rect().height() - 60.0).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
-        ui.horizontal(|ui| {
-            if ui.add(egui::Button::selectable(!state.map_scope, "App")).clicked() {
-                state.map_scope = false;
-            }
-            if ui.add_enabled(app.document().is_some(), egui::Button::selectable(state.map_scope, "This map")).clicked() {
-                state.map_scope = true;
-            }
+    let has_doc = app.document().is_some();
+    let mut spec = crate::chrome::ModalSpec::new("preferences", "Preferences", 880.0);
+    spec.header_h = 56.0;
+    spec.max_height = 540.0;
+    spec.body_margin = egui::Margin::same(0);
+    spec.close_on_escape = state.capturing.is_none();
+    crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+        m.header(|ui| {
+            crate::chrome::segmented_tabs(ui, &mut state.map_scope, &[(false, "App", true), (true, "This map", has_doc)]);
         });
-        ui.separator();
-        if state.map_scope && app.document().is_some() {
-            this_map(ui, app);
-        } else {
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(150.0);
-                    for (id, label) in TABS {
-                        if ui.add(egui::Button::selectable(state.tab == id, label).min_size(egui::vec2(140.0, 0.0))).clicked() {
-                            state.tab = id;
-                            state.capturing = None;
-                        }
-                    }
+        m.body(|ui| {
+            let p = crate::theme::palette();
+            let body_h = (ui.ctx().content_rect().height() - 180.0).clamp(320.0, 520.0);
+            if state.map_scope && has_doc {
+                egui::Frame::NONE.inner_margin(egui::Margin::symmetric(28, 22)).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(body_h - 44.0).show(ui, |ui| this_map(ui, app));
                 });
-                ui.vertical(|ui| {
-                    egui::ScrollArea::vertical().max_height(440.0).show(ui, |ui| match state.tab {
-                        "folders" => folders(ui, app),
-                        "audio" => audio(ui, app, state),
-                        "shortcuts" => shortcuts(ui, app, state),
-                        "vst3" => vst3(ui, app, state),
-                        "updates" => updates(ui, app, state, update_state),
-                        "colours" => {
-                            if let Some(next) = crate::schemes::tab(ui, &state.colours, &mut state.colour_row) {
-                                crate::schemes::apply(ui.ctx(), &next);
-                                state.colours = next;
-                            }
-                        }
-                        _ => general(ui, app),
+            } else {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    // Left navigation rail (184 px, rgba(11,14,20,0.45), 1 px right border).
+                    let nav_resp = egui::Frame::new()
+                        .fill(egui::Color32::from_rgba_unmultiplied(11, 14, 20, 115))
+                        .inner_margin(egui::Margin::symmetric(10, 14))
+                        .show(ui, |ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(164.0);
+                                ui.set_min_height(body_h - 28.0);
+                                ui.spacing_mut().item_spacing.y = 4.0;
+                                for (id, label) in TABS {
+                                    if crate::chrome::nav_item(ui, 164.0, state.tab == id, label).clicked() {
+                                        state.tab = id;
+                                        state.capturing = None;
+                                    }
+                                }
+                            });
+                        });
+                    let nr = nav_resp.response.rect;
+                    ui.painter().line_segment([egui::pos2(nr.right() - 0.5, nr.top()), egui::pos2(nr.right() - 0.5, nr.bottom())], egui::Stroke::new(1.0, p.border));
+                    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(28, 22)).show(ui, |ui| {
+                        ui.vertical(|ui| {
+                            let pane_w = (ui.available_width()).max(300.0);
+                            ui.set_width(pane_w);
+                            egui::ScrollArea::vertical().id_salt("prefs-body").max_height(body_h - 44.0).auto_shrink(false).show(ui, |ui| {
+                                ui.set_width(pane_w - 16.0);
+                                ui.spacing_mut().item_spacing.y = 8.0;
+                                match state.tab {
+                                    "folders" => folders(ui, app),
+                                    "audio" => audio(ui, app, state),
+                                    "shortcuts" => shortcuts(ui, app, state),
+                                    "vst3" => vst3(ui, app, state),
+                                    "updates" => updates(ui, app, state, update_state),
+                                    "colours" => {
+                                        if let Some(next) = crate::schemes::tab(ui, &state.colours, &mut state.colour_row) {
+                                            crate::schemes::apply(ui.ctx(), &next);
+                                            state.colours = next;
+                                        }
+                                    }
+                                    _ => general(ui, app),
+                                }
+                            });
+                        });
                     });
                 });
-            });
-        }
-        ui.separator();
-        ui.horizontal(|ui| {
+            }
+        });
+        let mut close_now = false;
+        m.footer(|ui| {
             let reset = match (state.map_scope, state.tab) {
                 (false, "general") => Some("Reset scale to 100%"),
                 (false, "shortcuts") => Some("Reset all shortcuts"),
@@ -238,7 +263,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
                 _ => None,
             };
             if let Some(label) = reset
-                && ui.button(label).clicked()
+                && crate::chrome::secondary_button(ui, label, true).clicked()
             {
                 if state.tab == "general" {
                     ui.ctx().set_zoom_factor(1.0);
@@ -251,13 +276,16 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button(RichText::new("Close").strong()).clicked() {
-                    state.open = false;
+                if crate::chrome::primary_button(ui, "Close", true).clicked() {
+                    close_now = true;
                 }
             });
         });
+        if close_now {
+            m.close();
+        }
     });
-    if !open || (state.capturing.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
+    if !open {
         state.open = false;
         state.capturing = None;
     }
@@ -270,7 +298,9 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
     caption(ui, &format!("{install_kind} · Updates are downloaded from GitHub Releases and verified with SHA-256."));
     ui.add_space(6.0);
     let mut auto = app.preferences().auto_check_updates;
-    if ui.checkbox(&mut auto, "Check for updates automatically").changed() {
+    let was = auto;
+    crate::chrome::switch_row(ui, &mut auto, "Check for updates automatically", true);
+    if auto != was {
         app.set_auto_check_updates(auto);
     }
     ui.add_space(8.0);
@@ -383,7 +413,9 @@ fn this_map(ui: &mut egui::Ui, app: &mut Application) {
         }
     });
     let mut hs = app.document().is_some_and(|d| d.hs_mode);
-    if ui.checkbox(&mut hs, "Hitsounding mode (show drawn hits as live circles)").changed() {
+    let was = hs;
+    crate::chrome::switch_row(ui, &mut hs, "Hitsounding mode (show drawn hits as live circles)", true);
+    if hs != was {
         app.set_hs_mode(hs);
     }
     ui.separator();
@@ -401,6 +433,7 @@ fn this_map(ui: &mut egui::Ui, app: &mut Application) {
 fn general(ui: &mut egui::Ui, app: &mut Application) {
     ui.horizontal(|ui| {
         ui.label(RichText::new("Interface scale").strong());
+        ui.add_space(8.0);
         caption(ui, "Ctrl + = / Ctrl + -, Ctrl + 0 resets");
     });
     let now = (ui.ctx().zoom_factor() * 100.0).round() as u32;
@@ -413,15 +446,10 @@ fn general(ui: &mut egui::Ui, app: &mut Application) {
     });
     ui.separator();
     ui.label(RichText::new("Controls").strong());
-    let osu = app.preferences().key_preset == "osu!";
-    ui.horizontal(|ui| {
-        if ui.add(egui::Button::selectable(osu, "osu! editor controls")).clicked() {
-            pick_preset(app, "osu!");
-        }
-        if ui.add(egui::Button::selectable(!osu, "DAW-like keys")).clicked() {
-            pick_preset(app, "DAW");
-        }
-    });
+    let mut osu = app.preferences().key_preset == "osu!";
+    if crate::chrome::segmented_tabs(ui, &mut osu, &[(true, "osu! editor controls", true), (false, "DAW-like keys", true)]) {
+        pick_preset(app, if osu { "osu!" } else { "DAW" });
+    }
     caption(ui, if osu { "Wheel scrolls time, Alt+wheel zooms, osu! editor shortcuts active." } else { "Wheel scrolls the lanes, Ctrl+wheel zooms in time, 1-4 pick tools." });
     ui.separator();
     ui.label(RichText::new("osu! Songs folder").strong());
@@ -438,13 +466,17 @@ fn general(ui: &mut egui::Ui, app: &mut Application) {
     ui.separator();
     ui.label(RichText::new("Save & Export").strong());
     let mut clean = app.preferences().clean_redundant_greenlines;
-    if ui.checkbox(&mut clean, "Clean redundant greenlines on Save & Export").changed() {
+    let was_clean = clean;
+    crate::chrome::switch_row(ui, &mut clean, "Clean redundant greenlines on Save & Export", true);
+    if clean != was_clean {
         app.update_preferences(|p| p.clean_redundant_greenlines = clean);
         app.save_preferences();
     }
     caption(ui, "Removes extra green timing lines that don't change sample set, volume, slider velocity, or kiai. Off by default so untouched .osu lines stay identical.");
     let mut reload = app.preferences().reload_osu_after_save;
-    if ui.checkbox(&mut reload, "Reload osu! editor after Save").changed() {
+    let was_reload = reload;
+    crate::chrome::switch_row(ui, &mut reload, "Reload osu! editor after Save", true);
+    if reload != was_reload {
         app.set_reload_osu_after_save(reload);
     }
     caption(ui, "On Windows, brings osu!stable forward and sends Ctrl+L when the open difficulty matches. For osu!lazer external edits, reminds you to click Finish.");
@@ -558,7 +590,7 @@ fn audio(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
         caption(ui, "Choose an ASIO driver first.");
     }
     ui.horizontal(|ui| {
-        if ui.add_enabled(can_apply(locked, &load_error, &id, &state.device, &state.buffer), egui::Button::new("Apply output")).clicked() {
+        if crate::chrome::primary_button(ui, "Apply output", can_apply(locked, &load_error, &id, &state.device, &state.buffer)).clicked() {
             let ms = if state.buffer.is_empty() { None } else { Some(js_number(&state.buffer) as u32) };
             let device = Some(state.device.clone()).filter(|d| !d.is_empty());
             match app.set_output_settings(backend, device, ms) {
@@ -587,12 +619,16 @@ fn audio(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
         }
     });
     let mut back = app.preferences().return_on_stop;
-    if ui.checkbox(&mut back, "Return playhead to start position on Stop").changed() {
+    let was_back = back;
+    crate::chrome::switch_row(ui, &mut back, "Return playhead to start position on Stop", true);
+    if back != was_back {
         app.update_preferences(|p| p.return_on_stop = back);
         app.save_preferences();
     }
     let mut pitch = app.preferences().keep_pitch;
-    if ui.checkbox(&mut pitch, "Keep song pitch when playback speed is slowed or sped up").changed() {
+    let was_pitch = pitch;
+    crate::chrome::switch_row(ui, &mut pitch, "Keep song pitch when playback speed is slowed or sped up", true);
+    if pitch != was_pitch {
         app.set_keep_pitch(pitch);
     }
 }

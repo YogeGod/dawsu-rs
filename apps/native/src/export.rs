@@ -192,216 +192,247 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
             Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
         }
     }
-    egui::Window::new(title).id(egui::Id::unique("export-window")).open(&mut open).default_width(720.0).default_height(560.0).show(ctx, |ui| {
-        let Some(document) = app.document() else {
-            ui.label("Open a difficulty to export it.");
-            return;
-        };
-        let version = document.composer.history.version();
-        let source = document.path.clone();
-        let c = &mut export.choices;
-        ui.columns(2, |cols| {
-            let ui = &mut cols[0];
-            ui.label(RichText::new("Write into").strong());
-            if targets.is_empty() {
-                ui.label(RichText::new("No other difficulty in this mapset.").weak());
-            }
-            for target in &targets {
-                let name = name_of(target);
-                let mut on = !c.left_out.contains(&name);
-                ui.horizontal(|ui| {
-                    if ui.checkbox(&mut on, &name).changed() {
-                        if on { c.left_out.retain(|l| *l != name) } else { c.left_out.push(name.clone()) }
-                    }
-                    if ui.small_button("▶").on_hover_text("Listen to this difficulty as Export would write it").clicked() {
-                        listen = Some(target.clone());
-                    }
-                });
-            }
-            ui.checkbox(&mut c.base, "Also write the base [Hitsounds] difficulty");
-            ui.add_enabled(c.base, egui::Checkbox::new(&mut c.slider_audio, "with slider slide, whistle and tick audio"));
-            ui.separator();
-            ui.label(RichText::new("Matching").strong());
-            ui.horizontal(|ui| {
-                ui.label("Match within");
-                ui.add(egui::DragValue::new(&mut c.match_within).range(0.0..=1000.0).speed(0.5).suffix(" ms"));
-            });
-            ui.checkbox(&mut c.copy_volumes, "Copy volumes");
-            ui.checkbox(&mut c.later_wins, "Later moment wins (instead of merging nearby hits)");
-            ui.checkbox(&mut c.slider_end_mute.enabled, "Mute slider ends");
-            if c.slider_end_mute.enabled {
-                ui.horizontal(|ui| {
-                    ui.label("at least");
-                    ui.add(egui::DragValue::new(&mut c.slider_end_mute.min_beats).range(0.0..=64.0).speed(0.05).suffix(" beats"));
-                });
-                egui::ComboBox::from_label("Beat snap").selected_text(divisor_preset(&c.slider_end_mute.divisors)).show_ui(ui, |ui| {
-                    for (name, divisors) in DIVISOR_PRESETS {
-                        if ui.selectable_label(divisor_preset(&c.slider_end_mute.divisors) == name, name).clicked() {
-                            c.slider_end_mute.divisors = divisors.to_vec();
-                        }
-                    }
-                });
-                ui.checkbox(&mut c.slider_end_mute.mute_spinner_ends, "and spinner ends");
-                ui.checkbox(&mut c.slider_end_mute.only_unhit, "only ends with no hitsound");
-                ui.label(RichText::new("5% volume · keeps hitsounded ends").small().color(p.muted));
-            }
-            // Tauri's Fallback sound: a hitnormal for target objects no source hit matched.
-            ui.horizontal(|ui| {
-                let sets = [(None, "Off"), (Some(SampleSet::Normal), "Normal"), (Some(SampleSet::Soft), "Soft"), (Some(SampleSet::Drum), "Drum")];
-                let now = c.fallback_sound.as_ref().map(|f| f.set);
-                let shown = sets.iter().find(|(s, _)| *s == now).map_or("Off", |(_, n)| *n);
-                egui::ComboBox::from_label("Fallback sound").selected_text(shown).show_ui(ui, |ui| {
-                    for (set, name) in sets {
-                        if ui.selectable_label(set == now, name).clicked() {
-                            let volume = c.fallback_sound.as_ref().map_or(80, |f| f.volume);
-                            c.fallback_sound = set.map(|set| FallbackSound { set, sound: Hitsound::Normal, volume });
-                        }
-                    }
-                }).response.on_hover_text("Optional hitsound for target objects that did not match any source hit");
-                if let Some(fallback) = c.fallback_sound.as_mut() {
-                    ui.add(egui::DragValue::new(&mut fallback.volume).range(5..=100).suffix(" %"));
-                }
-            });
-
-            let ui = &mut cols[1];
-            ui.label(RichText::new("Output").strong());
-            egui::ComboBox::from_label("Mix format").selected_text(format!("{:?}", c.mix_format)).show_ui(ui, |ui| {
-                for (format, label) in [(MixFormat::Wav16, "WAV 16-bit"), (MixFormat::Wav32f, "WAV 32-bit float"), (MixFormat::OggVorbis, "OGG Vorbis")] {
-                    ui.selectable_value(&mut c.mix_format, format, label);
-                }
-            });
-            egui::ComboBox::from_label("Single samples").selected_text(format!("{:?}", c.single_format)).show_ui(ui, |ui| {
-                ui.selectable_value(&mut c.single_format, SingleSampleFormat::Source, "Keep as they are");
-                ui.selectable_value(&mut c.single_format, SingleSampleFormat::MatchMixFormat, "Match the mix format");
-            });
-            egui::ComboBox::from_label("Addition-only hitnormal").selected_text(format!("{:?}", c.addition_only_normal)).show_ui(ui, |ui| {
-                for (policy, label) in [(AdditionOnlyNormal::Difficulty, "The difficulty's"), (AdditionOnlyNormal::AdditionsSet, "The additions' set"), (AdditionOnlyNormal::SkinNormal, "Skin normal"), (AdditionOnlyNormal::SkinSoft, "Skin soft"), (AdditionOnlyNormal::SkinDrum, "Skin drum"), (AdditionOnlyNormal::Silent, "Silent")] {
-                    ui.selectable_value(&mut c.addition_only_normal, policy, label);
-                }
-            });
-            egui::ComboBox::from_label("Slider ticks").selected_text(format!("{:?}", c.tick_policy)).show_ui(ui, |ui| {
-                ui.selectable_value(&mut c.tick_policy, TickPolicy::Ignore, "Ignore unmatched ticks");
-                ui.selectable_value(&mut c.tick_policy, TickPolicy::Render, "Render them as slider ticks");
-            });
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut c.write_mode, ExportWriteMode::Direct, "Into the mapset");
-                ui.radio_value(&mut c.write_mode, ExportWriteMode::HitsoundOnly, "Hitsound-only folder");
-            });
-            if c.write_mode == ExportWriteMode::HitsoundOnly {
-                ui.horizontal(|ui| {
-                    ui.label(c.hitsound_only_dir.as_ref().map_or("A folder beside the mapset".into(), |d| d.display().to_string()));
-                    if ui.small_button("Choose…").clicked()
-                        && let Some(folder) = rfd::FileDialog::new().set_title("Hitsound-only folder").pick_folder()
-                    {
-                        c.hitsound_only_dir = Some(folder);
-                    }
-                });
-            }
-            ui.checkbox(&mut c.allow_schema_growth, "New mixes may take new custom indexes");
-            ui.checkbox(&mut c.auto_cleanup_stale, "Archive stale dawsu! mixes");
-            ui.checkbox(&mut c.take_over_samples, "Also archive the mapper's unused samples (backed up)");
-            ui.checkbox(&mut c.apply_volume_envelope, "Apply the volume envelope");
-            ui.checkbox(&mut c.auto_fix_staged_mixes, "Fix new mixes for ranking (silence, length, size)");
-        });
-        ui.separator();
-
-        // The preview: this window's own, of the map as it is now (`exportState`).
-        let status = app.export_status();
-        let mine = export.sent.as_ref().is_some_and(|(id, sent)| status.preview.is_some_and(|p| p.id == *id) && sent == c);
-        let preview = status.preview.filter(|_| mine);
-        let stale = preview.is_some_and(|p| status.stale || p.plan.version != version || p.plan.source != source);
-        let count = options(c, &targets).targets.len() + usize::from(c.base);
-        let can_export = preview.is_some() && !stale && count > 0 && !app.is_busy() && !status.writing && match_within_valid(c.match_within);
-        ui.horizontal(|ui| {
+    let mut spec = crate::chrome::ModalSpec::new("export-window", &title, 960.0);
+    spec.max_height = 660.0;
+    spec.radius = 12;
+    spec.backdrop_alpha = 148;
+    spec.fill = Some(p.canvas);
+    let mut footer_info: Option<(bool, bool, usize, Option<u64>, bool)> = None;
+    crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+        m.body(|ui| {
+            let Some(document) = app.document() else {
+                ui.label("Open a difficulty to export it.");
+                return;
+            };
+            let version = document.composer.history.version();
+            let source = document.path.clone();
+            let c = &mut export.choices;
+            let status = app.export_status();
+            let mine = export.sent.as_ref().is_some_and(|(id, sent)| status.preview.is_some_and(|p| p.id == *id) && sent == c);
+            let preview = status.preview.filter(|_| mine);
+            let stale = preview.is_some_and(|p| status.stale || p.plan.version != version || p.plan.source != source);
+            let count = options(c, &targets).targets.len() + usize::from(c.base);
+            let can_export = preview.is_some() && !stale && count > 0 && !app.is_busy() && !status.writing && match_within_valid(c.match_within);
             let previewing = status.running || status.waiting;
-            if ui.add_enabled(!previewing && count > 0 && match_within_valid(c.match_within), egui::Button::new("Preview")).clicked() {
-                ask_preview = true;
-            }
-            if let Some((done, total)) = status.progress.filter(|_| previewing) {
-                ui.label(format!("Previewing {done}/{total}…"));
-            }
-            let label = format!("Export {count} {}", if count == 1 { "difficulty" } else { "difficulties" });
-            if ui.add_enabled(can_export, egui::Button::new(RichText::new(label).strong())).on_disabled_hover_text("Preview first; Export writes what the preview shows").clicked() {
-                ask_export = preview.map(|p| p.id);
-            }
-            if export.listening && ui.button("Stop listening").clicked() {
-                listen = Some(PathBuf::new());
-            }
-        });
-        if let Some(error) = status.error.or(status.write_error) {
-            ui.label(RichText::new(error).color(p.error));
-        }
-        if status.writing {
-            ui.label("Writing…");
-        } else if let Some(written) = status.written {
-            ui.label(RichText::new(format!("Wrote {written} {}. Backups are in {}.", if written == 1 { "file" } else { "files" }, app.backups_folder().display())).color(p.accent));
-        }
-        if stale {
-            ui.label(RichText::new("The map or the options changed since this preview. Preview again.").color(p.warning));
-        }
-        if let Some(preview) = preview {
-            egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                ui.label(RichText::new(&preview.plan.label).strong());
-                for counts in &preview.plan.targets {
-                    let planned = preview.plan.files.iter().find(|f| f.path == counts.path);
-                    let diff = planned.map(|f| f.diff_summary());
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(name_of(&counts.path)).strong());
-                        ui.label(format!("{} matched · {} unmatched · {} changed · {} collisions · {} muted", counts.matched, counts.unmatched, counts.changed, counts.collisions, counts.muted));
-                        if diff.is_some_and(|d| d.byte_identical) {
-                            ui.label(RichText::new("unchanged").color(p.muted));
-                        } else if let Some(d) = diff {
-                            ui.label(RichText::new(format!("+{} −{} lines", d.added, d.removed)).color(p.secondary));
+            let can_preview = !previewing && count > 0 && match_within_valid(c.match_within);
+            footer_info = Some((can_preview, can_export, count, preview.map(|p| p.id), previewing));
+
+            egui::ScrollArea::vertical().id_salt("export-body").max_height(520.0).auto_shrink(false).show(ui, |ui| {
+                ui.columns(2, |cols| {
+                    let ui = &mut cols[0];
+                    egui::Frame::new().fill(p.panel).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(8).inner_margin(12).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new("Write into").size(13.0).family(crate::theme::semi_family()));
+                        if targets.is_empty() {
+                            ui.label(RichText::new("No other difficulty in this mapset.").color(p.muted));
                         }
-                    });
-                    if let Some(d) = diff.filter(|d| !d.is_empty()) {
-                        compare(ui, &counts.path, d, &mut export.diff_section);
-                    }
-                }
-                for line in preview.plan.sample_warning_lines() {
-                    ui.label(RichText::new(line).small().color(p.warning));
-                }
-                for line in preview.plan.volume_clarity_lines() {
-                    ui.label(RichText::new(line).small());
-                }
-                for line in &preview.plan.details {
-                    ui.label(RichText::new(line).small().color(p.secondary));
-                }
-            });
-        }
-        for problem in status.problems {
-            ui.label(RichText::new(format!("{} · {}", name_of(&problem.target), problem.message)).small().color(p.warning));
-        }
-        // Tauri's Unused files dry-run: the dawsu! sample files Export would archive, checked off the
-        // UI thread.
-        let found = export.dry_run_files.as_ref().and_then(|f| f.as_ref().ok()).map(Vec::len);
-        let head = match found { Some(n) => format!("Unused files dry-run ({n} removable)"), None => "Unused files dry-run".into() };
-        let collapsing = egui::CollapsingHeader::new(head).id_salt("export-dry-run").show(ui, |ui| {
-            let busy = export.dry_run.is_some();
-            if ui.add_enabled(!busy, egui::Button::new(if busy { "Checking…" } else { "Refresh dry-run" })).clicked() {
-                start_dry_run = true;
-            }
-            match &export.dry_run_files {
-                Some(Ok(files)) if files.is_empty() => {
-                    ui.label(RichText::new("No unused dawsu! sample files found.").color(p.secondary));
-                }
-                Some(Ok(files)) => {
-                    for file in files {
+                        for target in &targets {
+                            let name = name_of(target);
+                            let mut on = !c.left_out.contains(&name);
+                            ui.horizontal(|ui| {
+                                if ui.checkbox(&mut on, &name).changed() {
+                                    if on { c.left_out.retain(|l| *l != name) } else { c.left_out.push(name.clone()) }
+                                }
+                                if ui.small_button("▶").on_hover_text("Listen to this difficulty as Export would write it").clicked() {
+                                    listen = Some(target.clone());
+                                }
+                            });
+                        }
+                        ui.checkbox(&mut c.base, "Also write the base [Hitsounds] difficulty");
+                        ui.add_enabled(c.base, egui::Checkbox::new(&mut c.slider_audio, "with slider slide, whistle and tick audio"));
+                        ui.separator();
+                        ui.label(RichText::new("Matching").size(13.0).family(crate::theme::semi_family()));
                         ui.horizontal(|ui| {
-                            ui.label(&file.name);
-                            ui.label(RichText::new(format!("{} KB · {}", (file.size_bytes / 1024).max(1), file.reason)).small().color(p.muted));
+                            ui.label("Match within");
+                            ui.add(egui::DragValue::new(&mut c.match_within).range(0.0..=1000.0).speed(0.5).suffix(" ms"));
                         });
-                    }
+                        ui.checkbox(&mut c.copy_volumes, "Copy volumes");
+                        ui.checkbox(&mut c.later_wins, "Later moment wins (instead of merging nearby hits)");
+                        ui.checkbox(&mut c.slider_end_mute.enabled, "Mute slider ends");
+                        if c.slider_end_mute.enabled {
+                            ui.horizontal(|ui| {
+                                ui.label("at least");
+                                ui.add(egui::DragValue::new(&mut c.slider_end_mute.min_beats).range(0.0..=64.0).speed(0.05).suffix(" beats"));
+                            });
+                            egui::ComboBox::from_label("Beat snap").selected_text(divisor_preset(&c.slider_end_mute.divisors)).show_ui(ui, |ui| {
+                                for (name, divisors) in DIVISOR_PRESETS {
+                                    if ui.selectable_label(divisor_preset(&c.slider_end_mute.divisors) == name, name).clicked() {
+                                        c.slider_end_mute.divisors = divisors.to_vec();
+                                    }
+                                }
+                            });
+                            ui.checkbox(&mut c.slider_end_mute.mute_spinner_ends, "and spinner ends");
+                            ui.checkbox(&mut c.slider_end_mute.only_unhit, "only ends with no hitsound");
+                            ui.label(RichText::new("5% volume · keeps hitsounded ends").small().color(p.muted));
+                        }
+                        // Tauri's Fallback sound: a hitnormal for target objects no source hit matched.
+                        ui.horizontal(|ui| {
+                            let sets = [(None, "Off"), (Some(SampleSet::Normal), "Normal"), (Some(SampleSet::Soft), "Soft"), (Some(SampleSet::Drum), "Drum")];
+                            let now = c.fallback_sound.as_ref().map(|f| f.set);
+                            let shown = sets.iter().find(|(s, _)| *s == now).map_or("Off", |(_, n)| *n);
+                            egui::ComboBox::from_label("Fallback sound").selected_text(shown).show_ui(ui, |ui| {
+                                for (set, name) in sets {
+                                    if ui.selectable_label(set == now, name).clicked() {
+                                        let volume = c.fallback_sound.as_ref().map_or(80, |f| f.volume);
+                                        c.fallback_sound = set.map(|set| FallbackSound { set, sound: Hitsound::Normal, volume });
+                                    }
+                                }
+                            }).response.on_hover_text("Optional hitsound for target objects that did not match any source hit");
+                            if let Some(fallback) = c.fallback_sound.as_mut() {
+                                ui.add(egui::DragValue::new(&mut fallback.volume).range(5..=100).suffix(" %"));
+                            }
+                        });
+                    });
+
+                    let ui = &mut cols[1];
+                    egui::Frame::new().fill(p.panel).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(8).inner_margin(12).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new("Output").size(13.0).family(crate::theme::semi_family()));
+                        egui::ComboBox::from_label("Mix format").selected_text(format!("{:?}", c.mix_format)).show_ui(ui, |ui| {
+                            for (format, label) in [(MixFormat::Wav16, "WAV 16-bit"), (MixFormat::Wav32f, "WAV 32-bit float"), (MixFormat::OggVorbis, "OGG Vorbis")] {
+                                ui.selectable_value(&mut c.mix_format, format, label);
+                            }
+                        });
+                        egui::ComboBox::from_label("Single samples").selected_text(format!("{:?}", c.single_format)).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut c.single_format, SingleSampleFormat::Source, "Keep as they are");
+                            ui.selectable_value(&mut c.single_format, SingleSampleFormat::MatchMixFormat, "Match the mix format");
+                        });
+                        egui::ComboBox::from_label("Addition-only hitnormal").selected_text(format!("{:?}", c.addition_only_normal)).show_ui(ui, |ui| {
+                            for (policy, label) in [(AdditionOnlyNormal::Difficulty, "The difficulty's"), (AdditionOnlyNormal::AdditionsSet, "The additions' set"), (AdditionOnlyNormal::SkinNormal, "Skin normal"), (AdditionOnlyNormal::SkinSoft, "Skin soft"), (AdditionOnlyNormal::SkinDrum, "Skin drum"), (AdditionOnlyNormal::Silent, "Silent")] {
+                                ui.selectable_value(&mut c.addition_only_normal, policy, label);
+                            }
+                        });
+                        egui::ComboBox::from_label("Slider ticks").selected_text(format!("{:?}", c.tick_policy)).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut c.tick_policy, TickPolicy::Ignore, "Ignore unmatched ticks");
+                            ui.selectable_value(&mut c.tick_policy, TickPolicy::Render, "Render them as slider ticks");
+                        });
+                        ui.horizontal(|ui| {
+                            ui.radio_value(&mut c.write_mode, ExportWriteMode::Direct, "Into the mapset");
+                            ui.radio_value(&mut c.write_mode, ExportWriteMode::HitsoundOnly, "Hitsound-only folder");
+                        });
+                        if c.write_mode == ExportWriteMode::HitsoundOnly {
+                            ui.horizontal(|ui| {
+                                ui.label(c.hitsound_only_dir.as_ref().map_or("A folder beside the mapset".into(), |d| d.display().to_string()));
+                                if ui.small_button("Choose…").clicked()
+                                    && let Some(folder) = rfd::FileDialog::new().set_title("Hitsound-only folder").pick_folder()
+                                {
+                                    c.hitsound_only_dir = Some(folder);
+                                }
+                            });
+                        }
+                        ui.checkbox(&mut c.allow_schema_growth, "New mixes may take new custom indexes");
+                        ui.checkbox(&mut c.auto_cleanup_stale, "Archive stale dawsu! mixes");
+                        ui.checkbox(&mut c.take_over_samples, "Also archive the mapper's unused samples (backed up)");
+                        ui.checkbox(&mut c.apply_volume_envelope, "Apply the volume envelope");
+                        ui.checkbox(&mut c.auto_fix_staged_mixes, "Fix new mixes for ranking (silence, length, size)");
+                    });
+                });
+                ui.add_space(10.0);
+                if let Some((done, total)) = status.progress.filter(|_| previewing) {
+                    ui.label(RichText::new(format!("Previewing {done}/{total}…")).color(p.accent));
                 }
-                Some(Err(error)) => {
+                if let Some(error) = status.error.or(status.write_error) {
                     ui.label(RichText::new(error).color(p.error));
                 }
-                None => {}
-            }
+                if status.writing {
+                    ui.label("Writing…");
+                } else if let Some(written) = status.written {
+                    ui.label(RichText::new(format!("Wrote {written} {}. Backups are in {}.", if written == 1 { "file" } else { "files" }, app.backups_folder().display())).color(p.accent));
+                }
+                if stale {
+                    ui.label(RichText::new("The map or the options changed since this preview. Preview again.").color(p.warning));
+                }
+                if let Some(preview) = preview {
+                    egui::Frame::new().fill(p.panel).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(8).inner_margin(12).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new(&preview.plan.label).family(crate::theme::semi_family()));
+                        for counts in &preview.plan.targets {
+                            let planned = preview.plan.files.iter().find(|f| f.path == counts.path);
+                            let diff = planned.map(|f| f.diff_summary());
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(name_of(&counts.path)).strong());
+                                ui.label(format!("{} matched · {} unmatched · {} changed · {} collisions · {} muted", counts.matched, counts.unmatched, counts.changed, counts.collisions, counts.muted));
+                                if diff.is_some_and(|d| d.byte_identical) {
+                                    ui.label(RichText::new("unchanged").color(p.muted));
+                                } else if let Some(d) = diff {
+                                    ui.label(RichText::new(format!("+{} −{} lines", d.added, d.removed)).color(p.secondary));
+                                }
+                            });
+                            if let Some(d) = diff.filter(|d| !d.is_empty()) {
+                                compare(ui, &counts.path, d, &mut export.diff_section);
+                            }
+                        }
+                        for line in preview.plan.sample_warning_lines() {
+                            ui.label(RichText::new(line).small().color(p.warning));
+                        }
+                        for line in preview.plan.volume_clarity_lines() {
+                            ui.label(RichText::new(line).small());
+                        }
+                        for line in &preview.plan.details {
+                            ui.label(RichText::new(line).small().color(p.secondary));
+                        }
+                    });
+                }
+                for problem in status.problems {
+                    ui.label(RichText::new(format!("{} · {}", name_of(&problem.target), problem.message)).small().color(p.warning));
+                }
+                // Tauri's Unused files dry-run: the dawsu! sample files Export would archive.
+                let found = export.dry_run_files.as_ref().and_then(|f| f.as_ref().ok()).map(Vec::len);
+                let head = match found { Some(n) => format!("Unused files dry-run ({n} removable)"), None => "Unused files dry-run".into() };
+                let collapsing = egui::CollapsingHeader::new(head).id_salt("export-dry-run").show(ui, |ui| {
+                    let busy = export.dry_run.is_some();
+                    if crate::chrome::secondary_button(ui, if busy { "Checking…" } else { "Refresh dry-run" }, !busy).clicked() {
+                        start_dry_run = true;
+                    }
+                    match &export.dry_run_files {
+                        Some(Ok(files)) if files.is_empty() => {
+                            ui.label(RichText::new("No unused dawsu! sample files found.").color(p.secondary));
+                        }
+                        Some(Ok(files)) => {
+                            for file in files {
+                                ui.horizontal(|ui| {
+                                    ui.label(&file.name);
+                                    ui.label(RichText::new(format!("{} KB · {}", (file.size_bytes / 1024).max(1), file.reason)).small().color(p.muted));
+                                });
+                            }
+                        }
+                        Some(Err(error)) => {
+                            ui.label(RichText::new(error).color(p.error));
+                        }
+                        None => {}
+                    }
+                });
+                if collapsing.header_response.clicked() && export.dry_run_files.is_none() && export.dry_run.is_none() {
+                    start_dry_run = true;
+                }
+            });
         });
-        // Opening it the first time runs it, as Tauri's summary click does.
-        if collapsing.header_response.clicked() && export.dry_run_files.is_none() && export.dry_run.is_none() {
-            start_dry_run = true;
+        let mut close_now = false;
+        m.footer(|ui| {
+            if export.listening && crate::chrome::secondary_button(ui, "Stop listening", true).clicked() {
+                listen = Some(PathBuf::new());
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if let Some((can_preview, can_export, count, preview_id, _)) = footer_info {
+                    let label = format!("Export {count} {}", if count == 1 { "difficulty" } else { "difficulties" });
+                    if crate::chrome::primary_button(ui, &label, can_export)
+                        .on_disabled_hover_text("Preview first; Export writes what the preview shows")
+                        .clicked()
+                    {
+                        ask_export = preview_id;
+                    }
+                    if crate::chrome::secondary_button(ui, "Preview", can_preview).clicked() {
+                        ask_preview = true;
+                    }
+                }
+                if crate::chrome::secondary_button(ui, "Close", true).clicked() {
+                    close_now = true;
+                }
+            });
+        });
+        if close_now {
+            m.close();
         }
     });
     export.open = open;

@@ -57,39 +57,80 @@ impl MidiImport {
         }
         let mut open = true;
         let mut import = false;
+        let p = crate::theme::palette();
         let title = self.info.as_ref().map_or("Import MIDI".to_string(), |i| format!("Import MIDI · {}", i.name));
-        egui::Window::new(title).id(egui::Id::unique("midi-import")).open(&mut open).collapsible(false).resizable(false).default_width(420.0).show(ctx, |ui| {
-            if !self.error.is_empty() {
-                ui.label(RichText::new(&self.error).color(crate::theme::palette().warning));
-            }
-            let Some(info) = &self.info else { return };
-            ui.label(format!("{} notes · {} BPM in file · {} matched to the drum map", info.note_count, info.bpm.round(), info.mapped_count));
-            ui.separator();
-            ui.label(RichText::new("Tracks").strong());
-            egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                for track in &info.tracks {
-                    let mut on = self.selected.contains(&track.index);
-                    ui.horizontal(|ui| {
-                        let name = if track.name.is_empty() { format!("Track {}", track.index + 1) } else { track.name.clone() };
-                        if ui.checkbox(&mut on, name).changed() {
-                            if on { self.selected.push(track.index) } else { self.selected.retain(|&i| i != track.index) }
-                        }
-                        ui.label(RichText::new(if track.is_drum { "Drums (Ch 10)".to_string() } else { format!("Ch {}", track.channel + 1) }).weak());
-                        ui.label(RichText::new(format!("{} notes", track.note_count)).weak());
-                    });
+        let mut spec = crate::chrome::ModalSpec::new("midi-import", &title, 560.0);
+        spec.header_h = 50.0;
+        spec.max_height = 540.0;
+        spec.body_margin = egui::Margin::symmetric(20, 18);
+        let can_import = self.info.is_some() && !self.selected.is_empty() && !app.is_busy();
+        crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+            m.body(|ui| {
+                ui.spacing_mut().item_spacing.y = 12.0;
+                if !self.error.is_empty() {
+                    ui.label(RichText::new(&self.error).color(p.warning));
                 }
+                let Some(info) = &self.info else { return };
+                egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(7).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(format!("{} notes · {} BPM in file · {} matched to the drum map", info.note_count, info.bpm.round(), info.mapped_count));
+                });
+                ui.label(RichText::new("Tracks").size(13.0).family(crate::theme::semi_family()));
+                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    for track in &info.tracks {
+                        let mut on = self.selected.contains(&track.index);
+                        egui::Frame::new()
+                            .fill(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 6))
+                            .corner_radius(6)
+                            .inner_margin(egui::Margin::symmetric(10, 7))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    let name = if track.name.is_empty() { format!("Track {}", track.index + 1) } else { track.name.clone() };
+                                    if ui.checkbox(&mut on, name).changed() {
+                                        if on { self.selected.push(track.index) } else { self.selected.retain(|&i| i != track.index) }
+                                    }
+                                    if track.is_drum {
+                                        egui::Frame::new()
+                                            .fill(egui::Color32::from_rgba_unmultiplied(79, 168, 255, 41))
+                                            .corner_radius(4)
+                                            .inner_margin(egui::Margin::symmetric(6, 2))
+                                            .show(ui, |ui| {
+                                                ui.label(RichText::new("Drums (Ch 10)").size(11.0).family(crate::theme::semi_family()).color(p.accent));
+                                            });
+                                    } else {
+                                        ui.label(RichText::new(format!("Ch {}", track.channel + 1)).size(11.5).color(p.muted));
+                                    }
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.label(RichText::new(format!("{} notes", track.note_count)).size(11.5).color(p.muted));
+                                    });
+                                });
+                            });
+                    }
+                });
+                ui.separator();
+                crate::chrome::switch_row(ui, &mut self.use_beatmap_tempo, "Use the beatmap's tempo", true);
+                ui.horizontal(|ui| {
+                    ui.label("Offset (ms)");
+                    ui.add(egui::TextEdit::singleline(&mut self.offset_ms).desired_width(64.0));
+                });
+                crate::chrome::switch_row(ui, &mut self.snap, "Snap to the grid", true);
+                crate::chrome::switch_row(ui, &mut self.follow_volume, "Follow note velocity as volume", true);
             });
-            ui.separator();
-            ui.checkbox(&mut self.use_beatmap_tempo, "Use the beatmap's tempo");
-            ui.horizontal(|ui| {
-                ui.label("Offset (ms)");
-                ui.add(egui::TextEdit::singleline(&mut self.offset_ms).desired_width(64.0));
+            let mut close_now = false;
+            m.footer(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::chrome::primary_button(ui, "Import", can_import).clicked() {
+                        import = true;
+                    }
+                    if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                        close_now = true;
+                    }
+                });
             });
-            ui.checkbox(&mut self.snap, "Snap to the grid");
-            ui.checkbox(&mut self.follow_volume, "Follow note velocity as volume");
-            ui.add_space(6.0);
-            if ui.add_enabled(!self.selected.is_empty() && !app.is_busy(), egui::Button::new("Import")).clicked() {
-                import = true;
+            if close_now {
+                m.close();
             }
         });
         if import && let Some(info) = &self.info {

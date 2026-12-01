@@ -65,49 +65,85 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
     if tour.step == 0 {
         return;
     }
-    let p = &crate::theme::palette();
+    let p = crate::theme::palette();
+    let gold = egui::Color32::from_rgb(0xef, 0xc1, 0x6a);
+    let card_bg = egui::Color32::from_rgb(0x29, 0x29, 0x29);
+    let pill_off = egui::Color32::from_rgb(0x45, 0x45, 0x45);
+    let back_bg = egui::Color32::from_rgb(0x3c, 0x3c, 0x3c);
     let step = clamp_step(tour.step as f64);
     let steps = steps_for(draw_key);
     let (title, body) = &steps[step - 1];
     let last = step == STEP_COUNT;
-    egui::Window::new("Quick start").id(egui::Id::unique("quick-start")).title_bar(false).resizable(false).fixed_size([380.0, 0.0]).anchor(egui::Align2::CENTER_TOP, [0.0, 112.0]).show(ctx, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("QUICK START · {step} OF {STEP_COUNT}")).small().strong().color(p.secondary));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                for i in (0..STEP_COUNT).rev() {
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 4.0), egui::Sense::hover());
-                    ui.painter().rect_filled(rect, 2.0, if i < step { p.accent } else { p.control });
+    egui::Window::new("Quick start")
+        .id(egui::Id::unique("quick-start"))
+        .title_bar(false)
+        .resizable(false)
+        .frame(
+            egui::Frame::new()
+                .fill(card_bg)
+                .stroke(egui::Stroke::new(1.0, gold))
+                .corner_radius(8)
+                .inner_margin(egui::Margin::same(16)),
+        )
+        .fixed_size([380.0, 0.0])
+        .anchor(egui::Align2::CENTER_TOP, [0.0, 112.0])
+        .show(ctx, |ui| {
+            ui.set_width(348.0);
+            ui.spacing_mut().item_spacing.y = 10.0;
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("QUICK START · {step} OF {STEP_COUNT}")).size(11.0).family(crate::theme::semi_family()).color(gold));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for i in (0..STEP_COUNT).rev() {
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 4.0), egui::Sense::hover());
+                        ui.painter().rect_filled(rect, 2.0, if i < step { gold } else { pill_off });
+                    }
+                });
+            });
+            ui.label(RichText::new(*title).size(15.0).family(crate::theme::semi_family()).color(p.text));
+            ui.label(RichText::new(body).size(13.0).color(p.secondary));
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                // A clicked button lets go of focus, so Space plays the song instead of pressing it again.
+                let back_enabled = step > 1;
+                let bg_ink = if back_enabled { p.text } else { p.disabled };
+                let bg_g = ui.painter().layout_no_wrap("Back".into(), crate::theme::medium(12.0), bg_ink);
+                let (br, back) = ui.allocate_exact_size(egui::vec2(bg_g.size().x + 24.0, 30.0), if back_enabled { egui::Sense::click() } else { egui::Sense::hover() });
+                let bfill = if !back_enabled { egui::Color32::from_rgb(0x32, 0x32, 0x32) } else if back.hovered() { egui::Color32::from_rgb(0x4a, 0x4a, 0x4a) } else { back_bg };
+                ui.painter().rect_filled(br, egui::CornerRadius::same(6), bfill);
+                ui.painter().galley(egui::pos2(br.center().x - bg_g.size().x * 0.5, br.center().y - bg_g.size().y * 0.5), bg_g, bg_ink);
+                if back_enabled && back.clicked() {
+                    back.surrender_focus();
+                    tour.step = clamp_step(step as f64 - 1.0);
                 }
+                let next_ink = egui::Color32::from_rgb(0x11, 0x11, 0x11);
+                let next_label = if last { "Done" } else { "Next" };
+                let ng = ui.painter().layout_no_wrap(next_label.into(), crate::theme::semibold(12.0), next_ink);
+                let (nr, next) = ui.allocate_exact_size(egui::vec2(ng.size().x + 28.0, 30.0), egui::Sense::click());
+                let nfill = if next.hovered() { egui::Color32::from_rgb(0xf6, 0xd0, 0x82) } else { gold };
+                ui.painter().rect_filled(nr, egui::CornerRadius::same(6), nfill);
+                ui.painter().galley(egui::pos2(nr.center().x - ng.size().x * 0.5, nr.center().y - ng.size().y * 0.5), ng, next_ink);
+                if next.clicked() {
+                    next.surrender_focus();
+                    if last {
+                        tour.finish();
+                    } else {
+                        tour.step = clamp_step(step as f64 + 1.0);
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let sg = ui.painter().layout_no_wrap("Skip tour".into(), egui::FontId::proportional(12.0), p.muted);
+                    let (sr, skip) = ui.allocate_exact_size(egui::vec2(sg.size().x + 12.0, 26.0), egui::Sense::click());
+                    let sink = if skip.hovered() { p.text } else { p.muted };
+                    ui.painter().galley(egui::pos2(sr.center().x - sg.size().x * 0.5, sr.center().y - sg.size().y * 0.5), sg, sink);
+                    if skip.clicked() {
+                        skip.surrender_focus();
+                        tour.finish();
+                    }
+                });
             });
         });
-        ui.label(RichText::new(*title).strong().size(15.0));
-        ui.label(body);
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            // A clicked button lets go of focus, so Space plays the song instead of pressing it again.
-            let back = ui.add_enabled(step > 1, egui::Button::new("Back"));
-            if back.clicked() {
-                back.surrender_focus();
-                tour.step = clamp_step(step as f64 - 1.0);
-            }
-            let next = ui.button(RichText::new(if last { "Done" } else { "Next" }).strong());
-            if next.clicked() {
-                next.surrender_focus();
-                if last {
-                    tour.finish();
-                } else {
-                    tour.step = clamp_step(step as f64 + 1.0);
-                }
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let skip = ui.button("Skip tour");
-                if skip.clicked() {
-                    skip.surrender_focus();
-                    tour.finish();
-                }
-            });
-        });
-    });
 }
 
 #[cfg(test)]

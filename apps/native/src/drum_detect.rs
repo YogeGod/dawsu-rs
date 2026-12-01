@@ -185,153 +185,230 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut DrumWindow
     let mut options = view.options.clone();
     let mut new_options = None;
     let mut ask = None::<&str>;
-    egui::Window::new(title).id(egui::Id::unique("drum-detect")).open(&mut open).default_width(640.0).default_height(560.0).show(ctx, |ui| {
-        ui.label(RichText::new("Source").strong());
-        ui.horizontal(|ui| {
-            if ui.add_enabled(view.has_song, egui::Button::selectable(!state.use_stem, "Song")).clicked() {
-                state.use_stem = false;
-            }
-            if ui.add(egui::Button::selectable(state.use_stem, "Drum stem")).clicked() {
-                state.use_stem = true;
-            }
-            if state.use_stem {
-                ui.label(state.stem.as_ref().and_then(|s| s.file_name()).map_or("No file yet".into(), |n| n.to_string_lossy().into_owned()));
-                if ui.small_button(if state.stem.is_some() { "Change" } else { "Pick a file…" }).clicked()
-                    && let Some(file) = rfd::FileDialog::new().set_title("Pick a drum stem").add_filter("Audio", &["wav", "ogg", "mp3", "flac"]).pick_file()
-                {
-                    state.stem = Some(file);
-                }
-            }
-        });
-        if state.use_stem {
-            ui.horizontal(|ui| {
-                ui.label("Stem offset");
-                if ui.add(egui::DragValue::new(&mut options.stem_offset).speed(1.0).suffix(" ms")).changed() {
-                    new_options = Some(options.clone());
-                }
-            });
-        }
-        ui.separator();
-        ui.label(RichText::new("Lanes").strong());
-        for (drum, label) in [(Drum::Kick, "Kicks go to"), (Drum::Snare, "Snares go to")] {
-            let current = if drum == Drum::Kick { options.kick.clone() } else { options.snare.clone() };
-            let shown = current.as_ref().and_then(|c| view.lanes.iter().find(|l| &l.0 == c)).map_or("No lane".to_string(), |(lane, name, hidden)| lane_label(name, numbers.get(lane).copied(), *hidden));
-            ui.horizontal(|ui| {
-                ui.label(label);
-                egui::ComboBox::from_id_salt(("drum-lane", label)).selected_text(shown).width(260.0).show_ui(ui, |ui| {
-                    let mut pick = |ui: &mut egui::Ui, lane: Option<&dawsu_foundation::SampleIdentity>, text: String| {
-                        if ui.selectable_label(current.as_ref() == lane, text).clicked() {
-                            let mut next = options.clone();
-                            if drum == Drum::Kick { next.kick = lane.cloned() } else { next.snare = lane.cloned() }
-                            new_options = Some(next);
+    let mut spec = crate::chrome::ModalSpec::new("drum-detect", &title, 960.0);
+    spec.max_height = 640.0;
+    spec.body_margin = egui::Margin::same(0);
+    let ready = matches!(view.state, DrumDetectState::Ready { .. });
+    let checked_count = ticked(&rows, &state.overrides).len();
+    crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+        m.body(|ui| {
+            let body_h = (ui.ctx().content_rect().height() - 180.0).clamp(380.0, 580.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                // Left 300 px #151517 sidebar (1 px right #2b2b30).
+                let side_resp = egui::Frame::new()
+                    .fill(p.panel)
+                    .inner_margin(egui::Margin::symmetric(14, 12))
+                    .show(ui, |ui| {
+                        ui.vertical(|ui| {
+                        ui.set_width(272.0);
+                        ui.set_min_height(body_h - 24.0);
+                        ui.spacing_mut().item_spacing.y = 8.0;
+                        let sec_head = |ui: &mut egui::Ui, label: &str| {
+                            let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::hover());
+                            ui.painter().text(egui::pos2(r.left(), r.center().y), egui::Align2::LEFT_CENTER, label, crate::theme::semibold(12.0), p.text);
+                            ui.painter().line_segment([egui::pos2(r.left(), r.bottom() - 0.5), egui::pos2(r.right(), r.bottom() - 0.5)], egui::Stroke::new(1.0, p.border));
+                        };
+                        sec_head(ui, "Source");
+                        crate::chrome::segmented_tabs(ui, &mut state.use_stem, &[(false, "Song", view.has_song), (true, "Drum stem", true)]);
+                        if state.use_stem {
+                            egui::Frame::new().fill(p.control).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(6).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    let file_label = state.stem.as_ref().and_then(|s| s.file_name()).map_or("No file yet".into(), |n| n.to_string_lossy().into_owned());
+                                    ui.add(egui::Label::new(RichText::new(file_label).size(12.0).color(p.secondary)).truncate());
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if ui.small_button(if state.stem.is_some() { "Change" } else { "Pick…" }).clicked()
+                                            && let Some(file) = rfd::FileDialog::new().set_title("Pick a drum stem").add_filter("Audio", &["wav", "ogg", "mp3", "flac"]).pick_file()
+                                        {
+                                            state.stem = Some(file);
+                                        }
+                                    });
+                                });
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Stem offset");
+                                if ui.add(egui::DragValue::new(&mut options.stem_offset).speed(1.0).suffix(" ms")).changed() {
+                                    new_options = Some(options.clone());
+                                }
+                            });
                         }
-                    };
-                    pick(ui, None, "No lane".into());
-                    for (lane, name, hidden) in &view.lanes {
-                        pick(ui, Some(lane), lane_label(name, numbers.get(lane).copied(), *hidden));
-                    }
-                });
-            });
-        }
-        ui.separator();
-        ui.label(RichText::new("Detection").strong());
-        ui.horizontal(|ui| {
-            ui.label("Sensitivity");
-            let mut s = state.sensitivity.unwrap_or(options.sensitivity);
-            let slider = ui.add(egui::Slider::new(&mut s, 0..=100));
-            if slider.changed() {
-                state.sensitivity = Some(s);
-            }
-            if (slider.drag_stopped() || (slider.changed() && !slider.dragged())) && s != view.options.sensitivity {
-                let mut next = options.clone();
-                next.sensitivity = s;
-                new_options = Some(next);
-                state.sensitivity = None;
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.label("Object within");
-            let mut ms = options.object_ms;
-            if ui.add(egui::DragValue::new(&mut ms).range(0.0..=MAX_OBJECT_MS).suffix(" ms")).changed() {
-                let mut next = options.clone();
-                next.object_ms = ms;
-                new_options = Some(next);
-            }
-            ui.label("Grid");
-            let shown = options.grid.map_or(format!("Editor's (1/{})", view.editor_grid), |g| format!("1/{g}"));
-            egui::ComboBox::from_id_salt("drum-grid").selected_text(shown).show_ui(ui, |ui| {
-                for grid in std::iter::once(None).chain(GRIDS.iter().copied().map(Some)) {
-                    let text = grid.map_or(format!("Editor's (1/{})", view.editor_grid), |g| format!("1/{g}"));
-                    if ui.selectable_label(options.grid == grid, text).clicked() {
-                        let mut next = options.clone();
-                        next.grid = grid;
-                        new_options = Some(next);
-                    }
-                }
-            });
-        });
-        ui.separator();
-        if let Some(error) = &view.error {
-            ui.label(RichText::new(error).color(p.error));
-        }
-        match &view.state {
-            DrumDetectState::Idle => {
-                if ui.button("Detect").clicked() {
-                    state.started.clear();
-                }
-            }
-            DrumDetectState::Running { done, total } => {
-                ui.label(progress_text(*done, *total));
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-            }
-            DrumDetectState::Ready { counts, unhides, .. } => {
-                ui.label(format!("{} hits: {} on objects, {} loose, {} flagged, {} already there", counts.added, counts.on_objects, counts.loose, counts.flagged, counts.duplicates));
-                if !unhides.is_empty() {
-                    ui.label(RichText::new(format!("Shows hidden lanes: {}", unhides.join(", "))).small().color(p.warning));
-                }
-                // The strip: every hit across the song, kicks above, snares below.
-                let (strip, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::hover());
-                ui.painter().rect_filled(strip, 3.0, p.control);
-                for (x, kick, on) in strip_marks(&rows, &state.overrides, app.duration_ms()) {
-                    let at = egui::pos2(strip.left() + x as f32 * strip.width(), if kick { strip.top() + 7.0 } else { strip.bottom() - 7.0 });
-                    let colour = if on { if kick { p.accent } else { p.warning } } else { p.muted };
-                    ui.painter().add(egui::Shape::convex_polygon(vec![at + egui::vec2(0.0, -4.0), at + egui::vec2(4.0, 0.0), at + egui::vec2(0.0, 4.0), at + egui::vec2(-4.0, 0.0)], colour, egui::Stroke::NONE));
-                }
-                ui.label(check_line(&rows, &state.overrides));
-                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                    egui::Grid::new("drum-rows").striped(true).num_columns(5).show(ui, |ui| {
-                        for row in &rows {
-                            let mut on = is_checked(row, &state.overrides);
-                            if ui.add_enabled(row.can_check(), egui::Checkbox::without_text(&mut on)).changed() {
-                                state.overrides.insert(row.id.clone(), on);
-                            }
-                            let picked = state.picked.as_deref() == Some(row.id.as_str());
-                            if ui.selectable_label(picked, if row.kick { "Kick" } else { "Snare" }).clicked() {
-                                state.picked = Some(row.id.clone());
-                            }
-                            ui.label(RichText::new(time_text(row.time)).monospace());
-                            ui.label(format!("{:.0}%", row.strength * 100.0));
-                            ui.label(RichText::new(lands_text(row.lands)).color(if row.lands == "flagged" { p.warning } else { p.secondary }));
-                            ui.end_row();
+                        sec_head(ui, "Lanes");
+                        for (drum, label) in [(Drum::Kick, "Kicks go to"), (Drum::Snare, "Snares go to")] {
+                            let current = if drum == Drum::Kick { options.kick.clone() } else { options.snare.clone() };
+                            let shown = current.as_ref().and_then(|c| view.lanes.iter().find(|l| &l.0 == c)).map_or("No lane".to_string(), |(lane, name, hidden)| lane_label(name, numbers.get(lane).copied(), *hidden));
+                            ui.label(RichText::new(label).size(11.5).color(p.muted));
+                            egui::ComboBox::from_id_salt(("drum-lane", label)).selected_text(shown).width(268.0).show_ui(ui, |ui| {
+                                let mut pick = |ui: &mut egui::Ui, lane: Option<&dawsu_foundation::SampleIdentity>, text: String| {
+                                    if ui.selectable_label(current.as_ref() == lane, text).clicked() {
+                                        let mut next = options.clone();
+                                        if drum == Drum::Kick { next.kick = lane.cloned() } else { next.snare = lane.cloned() }
+                                        new_options = Some(next);
+                                    }
+                                };
+                                pick(ui, None, "No lane".into());
+                                for (lane, name, hidden) in &view.lanes {
+                                    pick(ui, Some(lane), lane_label(name, numbers.get(lane).copied(), *hidden));
+                                }
+                            });
                         }
+                        sec_head(ui, "Detection");
+                        ui.horizontal(|ui| {
+                            ui.label("Sensitivity");
+                            let mut s = state.sensitivity.unwrap_or(options.sensitivity);
+                            let slider = ui.add(egui::Slider::new(&mut s, 0..=100));
+                            if slider.changed() {
+                                state.sensitivity = Some(s);
+                            }
+                            if (slider.drag_stopped() || (slider.changed() && !slider.dragged())) && s != view.options.sensitivity {
+                                let mut next = options.clone();
+                                next.sensitivity = s;
+                                new_options = Some(next);
+                                state.sensitivity = None;
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Object within");
+                            let mut ms = options.object_ms;
+                            if ui.add(egui::DragValue::new(&mut ms).range(0.0..=MAX_OBJECT_MS).suffix(" ms")).changed() {
+                                let mut next = options.clone();
+                                next.object_ms = ms;
+                                new_options = Some(next);
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Grid");
+                            let shown = options.grid.map_or(format!("Editor's (1/{})", view.editor_grid), |g| format!("1/{g}"));
+                            egui::ComboBox::from_id_salt("drum-grid").selected_text(shown).width(160.0).show_ui(ui, |ui| {
+                                for grid in std::iter::once(None).chain(GRIDS.iter().copied().map(Some)) {
+                                    let text = grid.map_or(format!("Editor's (1/{})", view.editor_grid), |g| format!("1/{g}"));
+                                    if ui.selectable_label(options.grid == grid, text).clicked() {
+                                        let mut next = options.clone();
+                                        next.grid = grid;
+                                        new_options = Some(next);
+                                    }
+                                }
+                            });
+                        });
+                        if let Some(error) = &view.error {
+                            ui.label(RichText::new(error).small().color(p.error));
+                        }
+                        });
+                    });
+                let sr = side_resp.response.rect;
+                ui.painter().line_segment([egui::pos2(sr.right() - 0.5, sr.top()), egui::pos2(sr.right() - 0.5, sr.bottom())], egui::Stroke::new(1.0, p.border));
+
+                // Right flex #0e0e10 review pane + 110 px #121718 top waveform strip + 32 px hit rows.
+                egui::Frame::new().fill(p.canvas).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+                    ui.vertical(|ui| {
+                    let pane_w = ui.available_width().max(320.0);
+                    ui.set_width(pane_w);
+                    ui.set_min_height(body_h - 24.0);
+                    ui.spacing_mut().item_spacing.y = 8.0;
+
+                    match &view.state {
+                        DrumDetectState::Idle => {
+                            ui.add_space(40.0);
+                            ui.vertical_centered(|ui| {
+                                ui.label(RichText::new("Ready to detect kick and snare hits.").color(p.secondary));
+                                ui.add_space(8.0);
+                                if crate::chrome::primary_button(ui, "Detect", true).clicked() {
+                                    state.started.clear();
+                                }
+                            });
+                        }
+                        DrumDetectState::Running { done, total } => {
+                            ui.add_space(40.0);
+                            ui.vertical_centered(|ui| {
+                                ui.label(RichText::new(progress_text(*done, *total)).color(p.accent));
+                            });
+                            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+                        }
+                        DrumDetectState::Ready { counts, unhides, .. } => {
+                            // 110 px #121718 strip: Snare at 32% (#e28dd1), Kick at 68% (#f1ad67).
+                            let (strip, _) = ui.allocate_exact_size(egui::vec2(pane_w, 110.0), egui::Sense::hover());
+                            let sp = ui.painter_at(strip);
+                            sp.rect(strip, 6.0, egui::Color32::from_rgb(0x12, 0x17, 0x18), egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                            let snare_y = strip.top() + strip.height() * 0.32;
+                            let kick_y = strip.top() + strip.height() * 0.68;
+                            sp.hline(strip.x_range(), snare_y, egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(0xe2, 0x8d, 0xd1, 45)));
+                            sp.hline(strip.x_range(), kick_y, egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(0xf1, 0xad, 0x67, 45)));
+                            sp.text(egui::pos2(strip.left() + 8.0, snare_y - 12.0), egui::Align2::LEFT_CENTER, "Snare", crate::theme::semibold(10.0), p.clap);
+                            sp.text(egui::pos2(strip.left() + 8.0, kick_y - 12.0), egui::Align2::LEFT_CENTER, "Kick", crate::theme::semibold(10.0), p.kick);
+                            for (x, kick, on) in strip_marks(&rows, &state.overrides, app.duration_ms()) {
+                                let at = egui::pos2(strip.left() + 6.0 + x as f32 * (strip.width() - 12.0), if kick { kick_y } else { snare_y });
+                                let colour = if on { if kick { p.kick } else { p.clap } } else { p.disabled };
+                                sp.add(egui::Shape::convex_polygon(vec![at + egui::vec2(0.0, -4.0), at + egui::vec2(4.0, 0.0), at + egui::vec2(0.0, 4.0), at + egui::vec2(-4.0, 0.0)], colour, egui::Stroke::NONE));
+                            }
+                            // 36 px list header.
+                            ui.horizontal(|ui| {
+                                ui.set_height(28.0);
+                                ui.label(RichText::new(check_line(&rows, &state.overrides)).size(12.0).family(crate::theme::semi_family()));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.label(RichText::new(format!("{} hits · {} on objects · {} loose · {} flagged", counts.added, counts.on_objects, counts.loose, counts.flagged)).size(11.0).color(p.muted));
+                                });
+                            });
+                            if !unhides.is_empty() {
+                                ui.label(RichText::new(format!("Shows hidden lanes: {}", unhides.join(", "))).small().color(p.warning));
+                            }
+                            egui::ScrollArea::vertical().id_salt("drum-detect-rows").max_height((body_h - 210.0).max(160.0)).auto_shrink([false, true]).show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 3.0;
+                                for row in &rows {
+                                    let mut on = is_checked(row, &state.overrides);
+                                    let picked = state.picked.as_deref() == Some(row.id.as_str());
+                                    let row_bg = if picked { p.control } else { p.panel };
+                                    egui::Frame::new().fill(row_bg).corner_radius(4).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.set_min_height(24.0);
+                                        ui.horizontal(|ui| {
+                                            if ui.add_enabled(row.can_check(), egui::Checkbox::without_text(&mut on)).changed() {
+                                                state.overrides.insert(row.id.clone(), on);
+                                            }
+                                            // 8x8 rotated diamond sound icon.
+                                            let (dr, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                                            let dc = dr.center();
+                                            let dcol = if row.kick { p.kick } else { p.clap };
+                                            ui.painter().add(egui::Shape::convex_polygon(vec![dc + egui::vec2(0.0, -4.0), dc + egui::vec2(4.0, 0.0), dc + egui::vec2(0.0, 4.0), dc + egui::vec2(-4.0, 0.0)], dcol, egui::Stroke::NONE));
+                                            if ui.add(egui::Label::new(RichText::new(if row.kick { "Kick" } else { "Snare" }).size(12.0).family(crate::theme::semi_family())).sense(egui::Sense::click())).clicked() {
+                                                state.picked = Some(row.id.clone());
+                                            }
+                                            ui.label(RichText::new(time_text(row.time)).size(11.5).monospace().color(p.secondary));
+                                            ui.label(RichText::new(format!("{:.0}%", row.strength * 100.0)).size(11.5).color(p.muted));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                ui.label(RichText::new(lands_text(row.lands)).size(11.5).color(if row.lands == "flagged" { p.warning } else { p.secondary }));
+                                            });
+                                        });
+                                    });
+                                }
+                            });
+                        }
+                    }
                     });
                 });
-            }
-        }
-        ui.horizontal(|ui| {
-            let ready = matches!(view.state, DrumDetectState::Ready { .. });
+            });
+        });
+        let mut close_now = false;
+        m.footer(|ui| {
             if view.listening {
-                if ui.button("Stop").clicked() {
+                if crate::chrome::secondary_button(ui, "Stop", true).clicked() {
                     ask = Some("stop");
                 }
-            } else if ui.add_enabled(ready && !app.is_busy(), egui::Button::new("▶ Listen")).on_hover_text("Plays from a second before the picked hit").clicked() {
+            } else if crate::chrome::secondary_button(ui, "▶ Listen", ready && !app.is_busy()).on_hover_text("Plays from a second before the picked hit").clicked() {
                 ask = Some("listen");
             }
-            let checked = ticked(&rows, &state.overrides).len();
-            if ui.add_enabled(ready && checked > 0 && !app.is_busy(), egui::Button::new(RichText::new("Apply").strong())).clicked() {
-                ask = Some("apply");
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let apply_label = if checked_count > 0 { format!("Apply {checked_count} hits") } else { "Apply".into() };
+                if crate::chrome::primary_button(ui, &apply_label, ready && checked_count > 0 && !app.is_busy()).clicked() {
+                    ask = Some("apply");
+                }
+                if crate::chrome::secondary_button(ui, "Close", true).clicked() {
+                    close_now = true;
+                }
+            });
         });
+        if close_now {
+            m.close();
+        }
     });
     state.open = open;
     // `reviewRequest`: one lane for both drums is refused and nothing is sent.

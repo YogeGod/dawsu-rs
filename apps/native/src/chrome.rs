@@ -10,6 +10,44 @@ use std::sync::Mutex;
 pub const WELL: Color32 = Color32::BLACK;
 
 static TEXTURES: Mutex<Option<HashMap<&'static str, egui::TextureHandle>>> = Mutex::new(None);
+static APP_ICON: Mutex<Option<egui::TextureHandle>> = Mutex::new(None);
+
+/// The bundled dawsu! `d!` app icon (`icons/icon.png`), loaded once.
+pub fn app_icon(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let mut guard = APP_ICON.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = guard.as_ref() {
+        return Some(t.clone());
+    }
+    let data = eframe::icon_data::from_png_bytes(include_bytes!("../icons/icon.png")).ok()?;
+    let image = egui::ColorImage::from_rgba_unmultiplied([data.width as usize, data.height as usize], &data.rgba);
+    let texture = ctx.load_texture("dawsu-app-icon", image, egui::TextureOptions::LINEAR);
+    *guard = Some(texture.clone());
+    Some(texture)
+}
+
+/// Paints a crisp dashed rounded-ish rectangle outline (used for dropzone and empty-state boxes).
+pub fn dashed_rect(painter: &egui::Painter, rect: egui::Rect, stroke: egui::Stroke, dash: f32, gap: f32) {
+    let step = (dash + gap).max(2.0);
+    let draw_edge = |a: egui::Pos2, b: egui::Pos2| {
+        let delta = b - a;
+        let len = delta.length();
+        if len <= 0.5 {
+            return;
+        }
+        let dir = delta / len;
+        let mut t = 0.0;
+        while t < len {
+            let end = (t + dash).min(len);
+            painter.line_segment([a + dir * t, a + dir * end], stroke);
+            t += step;
+        }
+    };
+    let r = rect.shrink(stroke.width * 0.5);
+    draw_edge(r.left_top(), r.right_top());
+    draw_edge(r.right_top(), r.right_bottom());
+    draw_edge(r.right_bottom(), r.left_bottom());
+    draw_edge(r.left_bottom(), r.left_top());
+}
 
 /// An icon by its Tauri name (`Play`, `MousePointer2`), loaded once.
 pub fn icon(ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
@@ -78,11 +116,12 @@ pub struct Pill<'a> {
     pub font: f32,
     pub icon_size: f32,
     pub semibold: bool,
+    pub accent_border: bool,
 }
 
 impl<'a> Pill<'a> {
     pub fn new(icon: Option<&'a str>, text: &'a str, on: bool) -> Self {
-        Pill { icon, text, on, height: 26.0, font: 13.0, icon_size: 14.0, semibold: false }
+        Pill { icon, text, on, height: 26.0, font: 13.0, icon_size: 14.0, semibold: false, accent_border: false }
     }
 }
 
@@ -97,11 +136,14 @@ pub fn pill(ui: &mut egui::Ui, p: Pill<'_>) -> egui::Response {
     let icon_w = if p.icon.is_some() { p.icon_size } else { 0.0 };
     let gap = if p.icon.is_some() && galley.is_some() { 6.0 } else { 0.0 };
     let text_w = galley.as_ref().map_or(0.0, |g| g.size().x);
-    let pad = if galley.is_some() { 12.0 } else { (p.height - icon_w) / 2.0 };
+    let pad = if galley.is_some() { if p.font <= 12.0 { 9.0 } else { 12.0 } } else { (p.height - icon_w) / 2.0 };
     let (rect, response) = ui.allocate_exact_size(vec2(pad * 2.0 + icon_w + gap + text_w, p.height), Sense::click());
     let fill = if p.on { pal.selected } else if response.hovered() && enabled { pal.hover } else { Color32::TRANSPARENT };
     let painter = ui.painter_at(rect.expand(1.0));
     painter.rect_filled(rect, CornerRadius::same(4), fill);
+    if p.on && p.accent_border {
+        painter.rect_stroke(rect, CornerRadius::same(4), egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(90, 200, 250, 115)), egui::StrokeKind::Inside);
+    }
     let mut x = rect.left() + pad;
     if let Some(name) = p.icon
         && let Some(tex) = icon(ui.ctx(), name)
@@ -129,4 +171,333 @@ pub fn icon_button(ui: &mut egui::Ui, name: &str, size: Vec2, icon_size: f32, fi
         ui.painter().image(tex.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), if enabled { ink } else { pal.disabled });
     }
     response
+}
+
+/// Configuration for `modal_frame`, matching Tauri's modal/dialog CSS tokens.
+pub struct ModalSpec<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    pub width: f32,
+    pub max_height: f32,
+    pub header_h: f32,
+    pub radius: u8,
+    pub backdrop_alpha: u8,
+    pub body_margin: egui::Margin,
+    pub fill: Option<Color32>,
+    pub close_on_escape: bool,
+    pub close_on_backdrop: bool,
+}
+
+impl<'a> ModalSpec<'a> {
+    pub fn new(id: &'a str, title: &'a str, width: f32) -> Self {
+        Self {
+            id,
+            title,
+            width,
+            max_height: 620.0,
+            header_h: 48.0,
+            radius: 10,
+            backdrop_alpha: 174,
+            body_margin: egui::Margin::symmetric(16, 14),
+            fill: None,
+            close_on_escape: true,
+            close_on_backdrop: true,
+        }
+    }
+}
+
+/// Paints a crisp 28×28 ghost close (`×`) button for modal headers.
+pub fn close_button(ui: &mut egui::Ui) -> egui::Response {
+    let p = crate::theme::palette();
+    let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(6), p.hover);
+    }
+    let ink = if resp.hovered() { Color32::WHITE } else { p.muted };
+    let c = rect.center();
+    let d = 4.5;
+    let s = egui::Stroke::new(1.6, ink);
+    ui.painter().line_segment([egui::pos2(c.x - d, c.y - d), egui::pos2(c.x + d, c.y + d)], s);
+    ui.painter().line_segment([egui::pos2(c.x + d, c.y - d), egui::pos2(c.x - d, c.y + d)], s);
+    resp.on_hover_text("Close")
+}
+
+/// Sequential builder passed into `modal_frame`'s single closure so header, body, and footer can
+/// mutably borrow caller state one after another with zero closure-borrow conflicts.
+pub struct ModalLayout<'a> {
+    ui: &'a mut egui::Ui,
+    title: &'a str,
+    width: f32,
+    avail: Vec2,
+    header_h: f32,
+    max_height: f32,
+    radius: u8,
+    body_margin: egui::Margin,
+    pub open: bool,
+    header_drawn: bool,
+}
+
+impl ModalLayout<'_> {
+    pub fn close(&mut self) {
+        self.open = false;
+    }
+
+    pub fn header(&mut self, extra: impl FnOnce(&mut egui::Ui)) {
+        if self.header_drawn {
+            return;
+        }
+        self.header_drawn = true;
+        let p = crate::theme::palette();
+        let r = self.radius;
+        let mut close_clicked = false;
+        let inner_w = (self.width - 36.0).max(120.0);
+        let head_resp = egui::Frame::new()
+            .fill(p.chrome)
+            .corner_radius(CornerRadius { nw: r, ne: r, sw: 0, se: 0 })
+            .inner_margin(egui::Margin::symmetric(18, 0))
+            .show(self.ui, |ui| {
+                ui.allocate_ui_with_layout(vec2(inner_w, self.header_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(self.title).size(14.0).family(crate::theme::semi_family()).color(p.text));
+                    ui.add_space(12.0);
+                    extra(ui);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if close_button(ui).clicked() {
+                            close_clicked = true;
+                        }
+                    });
+                });
+            });
+        let hr = head_resp.response.rect;
+        self.ui.painter().line_segment([egui::pos2(hr.left(), hr.bottom() - 0.5), egui::pos2(hr.right(), hr.bottom() - 0.5)], egui::Stroke::new(1.0, p.border));
+        if close_clicked {
+            self.open = false;
+        }
+    }
+
+    pub fn body(&mut self, add: impl FnOnce(&mut egui::Ui)) {
+        if !self.header_drawn {
+            self.header(|_| {});
+        }
+        let body_max_h = (self.avail.y - 48.0 - self.header_h - 52.0).clamp(120.0, self.max_height);
+        let width = self.width;
+        let margin = self.body_margin;
+        egui::Frame::NONE.inner_margin(margin).show(self.ui, |ui| {
+            let inner_w = (width - f32::from(margin.left) - f32::from(margin.right)).max(120.0);
+            ui.set_width(inner_w);
+            ui.set_max_height(body_max_h);
+            ui.spacing_mut().item_spacing.y = 8.0;
+            add(ui);
+        });
+    }
+
+    pub fn footer(&mut self, add: impl FnOnce(&mut egui::Ui)) {
+        let p = crate::theme::palette();
+        let r = self.radius;
+        let inner_w = (self.width - 36.0).max(120.0);
+        let foot_resp = egui::Frame::new()
+            .fill(p.chrome)
+            .corner_radius(CornerRadius { nw: 0, ne: 0, sw: r, se: r })
+            .inner_margin(egui::Margin::symmetric(18, 0))
+            .show(self.ui, |ui| {
+                ui.allocate_ui_with_layout(vec2(inner_w, 52.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    add(ui);
+                });
+            });
+        let fr = foot_resp.response.rect;
+        self.ui.painter().line_segment([egui::pos2(fr.left(), fr.top() + 0.5), egui::pos2(fr.right(), fr.top() + 0.5)], egui::Stroke::new(1.0, p.border));
+    }
+}
+
+/// Shared Tauri-style modal frame: dim scrim (`rgba(6,8,13,alpha)`), `#151517` surface, `1 px`
+/// `#2b2b30` border, `10 px` radius, `#1c1c1f` header with `×`, padded body, optional `52 px` footer.
+pub fn modal_frame(
+    ctx: &egui::Context,
+    spec: ModalSpec<'_>,
+    open: &mut bool,
+    build: impl FnOnce(&mut ModalLayout<'_>),
+) -> egui::Rect {
+    let p = crate::theme::palette();
+    let avail = ctx.content_rect().size();
+    let width = spec.width.min((avail.x - 40.0).max(280.0));
+    let fill = spec.fill.unwrap_or(p.panel);
+    let r = spec.radius;
+    let list_open = egui::Popup::is_any_open(ctx);
+    let mut keep_open = *open;
+    let modal = egui::Modal::new(egui::Id::unique(spec.id))
+        .backdrop_color(Color32::from_rgba_unmultiplied(6, 8, 13, spec.backdrop_alpha))
+        .frame(
+            egui::Frame::new()
+                .fill(fill)
+                .stroke(egui::Stroke::new(1.0, p.border))
+                .corner_radius(r)
+                .inner_margin(0),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            ui.set_max_width(width);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let mut layout = ModalLayout {
+                ui,
+                title: spec.title,
+                width,
+                avail,
+                header_h: spec.header_h,
+                max_height: spec.max_height,
+                radius: r,
+                body_margin: spec.body_margin,
+                open: true,
+                header_drawn: false,
+            };
+            build(&mut layout);
+            keep_open &= layout.open;
+        });
+    let esc = spec.close_on_escape && !list_open && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let backdrop = spec.close_on_backdrop && !list_open && modal.backdrop_response.clicked();
+    if !keep_open || esc || backdrop {
+        *open = false;
+    }
+    modal.response.rect
+}
+
+/// Primary accent button (`#5ac8fa`, hover `#8ee0ff`, `#08080a` 12 px semibold, 30 px tall).
+pub fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
+    let p = crate::theme::palette();
+    let ink = if enabled { p.accent_ink } else { p.disabled };
+    let g = ui.painter().layout_no_wrap(label.to_string(), crate::theme::semibold(12.0), ink);
+    let (rect, resp) = ui.allocate_exact_size(vec2((g.size().x + 24.0).max(64.0), 30.0), if enabled { Sense::click() } else { Sense::hover() });
+    let fill = if !enabled { p.control } else if resp.hovered() { p.focus } else { p.accent };
+    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+    ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+    resp
+}
+
+/// Secondary bordered button (`#242428`, hover `#303036`, `1 px #2b2b30`, 30 px tall).
+pub fn secondary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
+    let p = crate::theme::palette();
+    let ink = if enabled { p.text } else { p.disabled };
+    let g = ui.painter().layout_no_wrap(label.to_string(), crate::theme::medium(12.0), ink);
+    let (rect, resp) = ui.allocate_exact_size(vec2((g.size().x + 24.0).max(56.0), 30.0), if enabled { Sense::click() } else { Sense::hover() });
+    let fill = if !enabled { p.panel } else if resp.hovered() { p.hover } else { p.control };
+    let stroke = egui::Stroke::new(1.0, if enabled && resp.hovered() { p.muted } else { p.border });
+    ui.painter().rect(rect, CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
+    ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+    resp
+}
+
+/// Danger button: `solid = true` fills `#ff453a` + `#fff`; `solid = false` outlines `#ef4444` + `#f87171`.
+pub fn danger_button(ui: &mut egui::Ui, label: &str, solid: bool, enabled: bool) -> egui::Response {
+    let p = crate::theme::palette();
+    let (ink, fill, stroke) = if !enabled {
+        (p.disabled, p.control, egui::Stroke::new(1.0, p.border))
+    } else if solid {
+        (Color32::WHITE, p.error, egui::Stroke::NONE)
+    } else {
+        (Color32::from_rgb(0xf8, 0x71, 0x71), Color32::TRANSPARENT, egui::Stroke::new(1.0, Color32::from_rgb(0xef, 0x44, 0x44)))
+    };
+    let g = ui.painter().layout_no_wrap(label.to_string(), crate::theme::semibold(12.0), ink);
+    let (rect, resp) = ui.allocate_exact_size(vec2((g.size().x + 24.0).max(64.0), 30.0), if enabled { Sense::click() } else { Sense::hover() });
+    let bg = if enabled && resp.hovered() {
+        if solid { Color32::from_rgb(0xff, 0x5c, 0x52) } else { Color32::from_rgba_unmultiplied(0xef, 0x44, 0x44, 34) }
+    } else {
+        fill
+    };
+    ui.painter().rect(rect, CornerRadius::same(6), bg, stroke, egui::StrokeKind::Inside);
+    ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+    resp
+}
+
+/// Teal outlined pill/button (`.ng-btn-teal`: `#121718`, `1 px #4fd8d0`, `#4fd8d0` ink).
+pub fn teal_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
+    let p = crate::theme::palette();
+    let ink = if enabled { p.teal } else { p.disabled };
+    let g = ui.painter().layout_no_wrap(label.to_string(), crate::theme::semibold(11.5), ink);
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 20.0, 28.0), if enabled { Sense::click() } else { Sense::hover() });
+    let fill = if !enabled {
+        p.panel
+    } else if resp.hovered() {
+        Color32::from_rgb(0x18, 0x25, 0x27)
+    } else {
+        Color32::from_rgb(0x12, 0x17, 0x18)
+    };
+    let stroke = egui::Stroke::new(1.0, if enabled { p.teal } else { p.border });
+    ui.painter().rect(rect, CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
+    ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+    resp
+}
+
+/// Sidebar navigation item (`32 px`, `radius: 6`, active `#3a3a41` + `3 px` left `#5ac8fa` accent bar).
+pub fn nav_item(ui: &mut egui::Ui, width: f32, active: bool, label: &str) -> egui::Response {
+    let p = crate::theme::palette();
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
+    let fill = if active { p.selected } else if resp.hovered() { p.hover } else { Color32::TRANSPARENT };
+    let painter = ui.painter();
+    if fill != Color32::TRANSPARENT {
+        painter.rect_filled(rect, CornerRadius::same(6), fill);
+    }
+    if active {
+        let bar = egui::Rect::from_min_max(egui::pos2(rect.left() + 1.0, rect.top() + 6.0), egui::pos2(rect.left() + 4.0, rect.bottom() - 6.0));
+        painter.rect_filled(bar, CornerRadius::same(2), p.accent);
+    }
+    let ink = if active { Color32::WHITE } else if resp.hovered() { p.text } else { p.secondary };
+    let font = if active { crate::theme::semibold(12.0) } else { crate::theme::medium(12.0) };
+    let g = painter.layout_no_wrap(label.to_string(), font, ink);
+    painter.galley(egui::pos2(rect.left() + 12.0, rect.center().y - g.size().y * 0.5), g, ink);
+    resp
+}
+
+/// Segmented tabs inside a `30 px` `#0e0e10` well with `1 px #2b2b30` border (`radius: 7`).
+pub fn segmented_tabs<T: Copy + PartialEq>(ui: &mut egui::Ui, current: &mut T, items: &[(T, &str, bool)]) -> bool {
+    let p = crate::theme::palette();
+    let mut changed = false;
+    egui::Frame::new()
+        .fill(p.canvas)
+        .stroke(egui::Stroke::new(1.0, p.border))
+        .corner_radius(7)
+        .inner_margin(egui::Margin::same(3))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.horizontal(|ui| {
+                for &(value, label, enabled) in items {
+                    let active = *current == value;
+                    let ink = if !enabled { p.disabled } else if active { p.accent } else { p.secondary };
+                    let font = if active { crate::theme::semibold(12.0) } else { crate::theme::medium(12.0) };
+                    let g = ui.painter().layout_no_wrap(label.to_string(), font, ink);
+                    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 24.0, 24.0), if enabled { Sense::click() } else { Sense::hover() });
+                    let fill = if active { p.selected } else if enabled && resp.hovered() { p.hover } else { Color32::TRANSPARENT };
+                    if fill != Color32::TRANSPARENT {
+                        ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
+                    }
+                    ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+                    if enabled && resp.clicked() && !active {
+                        *current = value;
+                        changed = true;
+                    }
+                }
+            });
+        });
+    changed
+}
+
+/// Toggle switch + label row (for Preferences and Shared Base settings).
+pub fn switch_row(ui: &mut egui::Ui, on: &mut bool, label: &str, enabled: bool) -> egui::Response {
+    let p = crate::theme::palette();
+    let mut clicked = false;
+    let resp = ui.add_enabled_ui(enabled, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if switch(ui, *on).clicked() {
+                clicked = true;
+            }
+            let r = ui.add(egui::Label::new(egui::RichText::new(label).size(12.5).color(if enabled { p.text } else { p.disabled })).sense(Sense::click()));
+            if r.clicked() {
+                clicked = true;
+            }
+            r
+        }).inner
+    }).inner;
+    if enabled && clicked {
+        *on = !*on;
+    }
+    resp
 }

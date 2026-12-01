@@ -123,29 +123,91 @@ fn stage_tint(stage: &str) -> Color32 {
     }
 }
 
-/// A card's stage heading.
+/// Exact semantic stage header background tints from `node-graph.css`.
+fn stage_head_bg(accent: &str) -> Color32 {
+    match accent {
+        "source" => Color32::from_rgb(0x12, 0x17, 0x18),
+        "kick" => Color32::from_rgb(0x1b, 0x19, 0x18),
+        "clap" => Color32::from_rgb(0x1b, 0x17, 0x1b),
+        "hat" => Color32::from_rgb(0x17, 0x17, 0x1c),
+        "output" => Color32::from_rgb(0x17, 0x1b, 0x18),
+        _ => crate::theme::palette().control,
+    }
+}
+
+/// A card's stage heading (`.ng-stage-head`): semantic subtle tint, 6 px radius, 11 px bold, rounded badge.
 fn stage_head(ui: &mut egui::Ui, text: &str, accent: &str, badge: Option<String>) {
-    let fill = if accent == "detect" { crate::theme::palette().control } else { accent_colour(accent).gamma_multiply(0.22) };
-    egui::Frame::new().fill(fill).inner_margin(6.0).corner_radius(4.0).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(text).strong().color(accent_colour(accent)));
-            if let Some(badge) = badge {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(badge).small().strong().color(Color32::BLACK).background_color(accent_colour(accent)));
-                });
-            }
+    let fg = accent_colour(accent);
+    egui::Frame::new()
+        .fill(stage_head_bg(accent))
+        .inner_margin(egui::Margin::symmetric(10, 6))
+        .corner_radius(6.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(text).size(11.0).family(crate::theme::semi_family()).color(fg));
+                if let Some(badge) = badge {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        egui::Frame::new()
+                            .fill(fg)
+                            .corner_radius(10.0)
+                            .inner_margin(egui::Margin::symmetric(7, 1))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(badge).size(10.0).family(crate::theme::semi_family()).color(Color32::BLACK));
+                            });
+                    });
+                }
+            });
         });
-    });
 }
 
 fn card(ui: &mut egui::Ui, width: f32, body: impl FnOnce(&mut egui::Ui)) {
-    let p = &crate::theme::palette();
-    egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).inner_margin(8.0).corner_radius(6.0).show(ui, |ui| {
-        ui.set_width(width);
-        ui.spacing_mut().item_spacing.y = 6.0;
-        ui.vertical(body);
-    });
+    let p = crate::theme::palette();
+    egui::Frame::new()
+        .fill(p.panel)
+        .stroke(Stroke::new(1.0, p.border))
+        .inner_margin(12.0)
+        .corner_radius(12.0)
+        .show(ui, |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 10.0;
+            ui.vertical(body);
+        });
+}
+
+/// Teal-outlined toggle pill used for active band presets, Bleed guard, and Beat Snap switches.
+fn teal_pill(ui: &mut egui::Ui, active: bool, label: &str, full_width: bool) -> egui::Response {
+    let p = crate::theme::palette();
+    let ink = if active { p.teal } else { p.secondary };
+    let font = if active { crate::theme::semibold(11.5) } else { FontId::proportional(11.5) };
+    let g = ui.painter().layout_no_wrap(label.to_string(), font, ink);
+    let w = if full_width { ui.available_width().max(g.size().x + 18.0) } else { g.size().x + 18.0 };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 26.0), Sense::click());
+    let fill = if active {
+        Color32::from_rgb(0x12, 0x17, 0x18)
+    } else if resp.hovered() {
+        p.hover
+    } else {
+        p.canvas
+    };
+    let stroke = Stroke::new(1.0, if active { p.teal } else if resp.hovered() { p.muted } else { p.border });
+    ui.painter().rect(rect, egui::CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
+    ui.painter().galley(Pos2::new(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+    resp
+}
+
+/// Accent-filled divisor pill (`1/4` active `#5ac8fa` + `#08080a`).
+fn divisor_pill(ui: &mut egui::Ui, active: bool, label: &str) -> egui::Response {
+    let p = crate::theme::palette();
+    let ink = if active { p.accent_ink } else { p.secondary };
+    let font = if active { crate::theme::semibold(11.5) } else { FontId::proportional(11.5) };
+    let g = ui.painter().layout_no_wrap(label.to_string(), font, ink);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new((g.size().x + 16.0).max(34.0), 26.0), Sense::click());
+    let fill = if active { p.accent } else if resp.hovered() { p.hover } else { p.control };
+    let stroke = if active { Stroke::NONE } else { Stroke::new(1.0, p.border) };
+    ui.painter().rect(rect, egui::CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
+    ui.painter().galley(Pos2::new(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+    resp
 }
 
 fn pick_audio() -> Option<std::path::PathBuf> {
@@ -190,6 +252,7 @@ enum Do {
     Arrange,
     Fit,
     CopyJson,
+    ShowInEditor,
     Close,
 }
 
@@ -221,19 +284,27 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut GraphWindo
     ctx.request_repaint_after(std::time::Duration::from_millis(if running { 150 } else { 1000 }));
     let Some(view) = state.view.take() else { return refreshed };
     let mut todo: Vec<Do> = Vec::new();
-    let mut open = true;
-    let max = ctx.content_rect().size() - Vec2::splat(40.0);
-    let shown = egui::Window::new("Node graph")
+    let p = crate::theme::palette();
+    let max = ctx.content_rect().size() - Vec2::splat(32.0);
+    let shown = egui::Window::new("Node Graph")
         .id(egui::Id::unique("node-graph"))
-        .open(&mut open)
+        .title_bar(false)
+        .frame(
+            egui::Frame::new()
+                .fill(p.canvas)
+                .stroke(Stroke::new(1.0, p.border))
+                .corner_radius(10)
+                .inner_margin(0),
+        )
         .default_size(Vec2::new(1240.0, 780.0).min(max))
         .max_size(max)
         .pivot(Align2::CENTER_CENTER)
         .default_pos(ctx.content_rect().center())
         .show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             toolbar(ui, &view, state, &mut todo);
             footer(ui, &view, state, &mut todo);
-            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(p.canvas)).show(ui, |ui| {
                 if state.raw {
                     raw_blocks(ui, &view, state, &mut todo);
                 } else {
@@ -249,9 +320,6 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut GraphWindo
         keys(ctx, &view, &mut todo);
     }
     state.view = Some(view);
-    if !open {
-        todo.push(Do::Close);
-    }
     for action in todo {
         refreshed |= run(app, state, action);
     }
@@ -327,6 +395,10 @@ fn run(app: &mut Application, state: &mut GraphWindow, action: Do) -> bool {
             }
             Err(error) => state.error = error,
         },
+        Do::ShowInEditor => {
+            state.open = false;
+            return false;
+        }
         Do::Close => {
             app.cancel_node_graph_and_clear_viewer();
             *state = GraphWindow { recipe: state.recipe, raw: state.raw, ..GraphWindow::default() };
@@ -337,122 +409,178 @@ fn run(app: &mut Application, state: &mut GraphWindow, action: Do) -> bool {
 }
 
 fn toolbar(ui: &mut egui::Ui, view: &NodeGraphView, state: &mut GraphWindow, todo: &mut Vec<Do>) {
-    let p = &crate::theme::palette();
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("◆ Node Graph").strong());
-        let chip = if view.has_document {
-            format!("{}{}", if view.map_title.is_empty() { "Open map" } else { &view.map_title }, if view.map_version.is_empty() { String::new() } else { format!(" [{}]", view.map_version) })
-        } else {
-            "No difficulty open".into()
-        };
-        ui.label(RichText::new(chip).color(p.secondary));
-        ui.label("Recipe:");
-        let label = RECIPE_OPTIONS.iter().find(|r| r.0 == state.recipe).map_or("", |r| r.1);
-        egui::ComboBox::from_id_salt("ng-recipe").selected_text(label).show_ui(ui, |ui| {
-            for (id, label) in RECIPE_OPTIONS {
-                if ui.selectable_label(state.recipe == id, label).clicked() {
-                    todo.push(Do::Recipe(id));
+    let p = crate::theme::palette();
+    let head = egui::Frame::new()
+        .fill(p.chrome)
+        .corner_radius(egui::CornerRadius { nw: 10, ne: 10, sw: 0, se: 0 })
+        .inner_margin(egui::Margin::symmetric(14, 8))
+        .show(ui, |ui| {
+            let bar_w = ui.available_width().max(400.0);
+            ui.allocate_ui_with_layout(Vec2::new(bar_w, 36.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                // 10x10 rotated #5ac8fa diamond + 14 px semibold Node Graph.
+                let (dr, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+                let c = dr.center();
+                let r = 6.5;
+                ui.painter().add(egui::Shape::convex_polygon(
+                    vec![Pos2::new(c.x, c.y - r), Pos2::new(c.x + r, c.y), Pos2::new(c.x, c.y + r), Pos2::new(c.x - r, c.y)],
+                    p.accent,
+                    Stroke::NONE,
+                ));
+                ui.label(RichText::new("Node Graph").size(14.0).family(crate::theme::semi_family()).color(p.text));
+                let chip = if view.has_document {
+                    format!("{}{}", if view.map_title.is_empty() { "Open map" } else { &view.map_title }, if view.map_version.is_empty() { String::new() } else { format!(" [{}]", view.map_version) })
+                } else {
+                    "No difficulty open".into()
+                };
+                egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(4).inner_margin(egui::Margin::symmetric(9, 3)).show(ui, |ui| {
+                    ui.label(RichText::new(chip).size(11.0).color(p.secondary));
+                });
+                ui.label(RichText::new("Recipe:").size(11.5).color(p.muted));
+                let label = RECIPE_OPTIONS.iter().find(|r| r.0 == state.recipe).map_or("", |r| r.1);
+                egui::ComboBox::from_id_salt("ng-recipe")
+                    .selected_text(RichText::new(label).size(12.0).family(crate::theme::semi_family()).color(p.kick))
+                    .show_ui(ui, |ui| {
+                        for (id, label) in RECIPE_OPTIONS {
+                            if ui.selectable_label(state.recipe == id, label).clicked() {
+                                todo.push(Do::Recipe(id));
+                            }
+                        }
+                    });
+                if crate::chrome::secondary_button(ui, "Load…", true).clicked() {
+                    todo.push(Do::Open);
                 }
-            }
+                if crate::chrome::secondary_button(ui, "Save…", true).clicked() {
+                    todo.push(Do::Save);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if crate::chrome::secondary_button(ui, "Close", true).clicked() {
+                        todo.push(Do::Close);
+                    }
+                    if crate::chrome::teal_button(ui, "Show in Editor", true)
+                        .on_hover_text("Return to the main timeline while keeping the curve overlay visible")
+                        .clicked()
+                    {
+                        todo.push(Do::ShowInEditor);
+                    }
+                    // Segmented view switch (.ng-seg): #151517, 1 px #2b2b30, radius 6.
+                    egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(6).inner_margin(2).show(ui, |ui| {
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            let seg_btn = |ui: &mut egui::Ui, active: bool, text: &str| {
+                                let ink = if active { Color32::WHITE } else { p.secondary };
+                                let font = if active { crate::theme::semibold(11.0) } else { FontId::proportional(11.0) };
+                                let g = ui.painter().layout_no_wrap(text.to_string(), font, ink);
+                                let (r, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 18.0, 24.0), Sense::click());
+                                if active {
+                                    ui.painter().rect_filled(r, 4.0, p.selected);
+                                } else if resp.hovered() {
+                                    ui.painter().rect_filled(r, 4.0, p.hover);
+                                }
+                                ui.painter().galley(Pos2::new(r.center().x - g.size().x * 0.5, r.center().y - g.size().y * 0.5), g, ink);
+                                resp
+                            };
+                            if seg_btn(ui, !state.raw, "Simple Flow").clicked() {
+                                state.raw = false;
+                                state.add_open = false;
+                            }
+                            if seg_btn(ui, state.raw, &format!("Raw Blocks ({})", view.nodes.len())).clicked() && !state.raw {
+                                state.raw = true;
+                                todo.push(Do::Fit);
+                            }
+                        });
+                    });
+                });
+            });
         });
-        if ui.button("Load…").clicked() {
-            todo.push(Do::Open);
-        }
-        if ui.button("Save…").clicked() {
-            todo.push(Do::Save);
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Close").clicked() {
-                todo.push(Do::Close);
-            }
-            if ui.add(egui::Button::selectable(state.raw, format!("Raw Blocks ({})", view.nodes.len()))).clicked() && !state.raw {
-                state.raw = true;
-                todo.push(Do::Fit);
-            }
-            if ui.add(egui::Button::selectable(!state.raw, "Simple Flow")).clicked() {
-                state.raw = false;
-                state.add_open = false;
-            }
-        });
-    });
+    let hr = head.response.rect;
+    ui.painter().line_segment([Pos2::new(hr.left(), hr.bottom() - 0.5), Pos2::new(hr.right(), hr.bottom() - 0.5)], Stroke::new(1.0, p.border));
     let error = if state.error.is_empty() { view.error.clone().unwrap_or_default() } else { state.error.clone() };
     if !error.is_empty() {
-        ui.label(RichText::new(error).color(p.error));
+        egui::Frame::new().fill(Color32::from_rgba_unmultiplied(0xff, 0x45, 0x3a, 28)).inner_margin(egui::Margin::symmetric(14, 6)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(error).size(12.0).color(p.error));
+        });
     }
-    ui.separator();
 }
 
 fn footer(ui: &mut egui::Ui, view: &NodeGraphView, state: &mut GraphWindow, todo: &mut Vec<Do>) {
-    let p = &crate::theme::palette();
-    egui::Panel::bottom("ng-footer").show(ui, |ui| {
-        // The timeline preview: the viewer's curve or hits over the analysed range, with the
-        // checked hits as diamonds.
-        ui.horizontal(|ui| {
-            let socket = view.viewer_socket.as_ref().map(|s| format!(" · {}.{}", s.node, s.socket)).unwrap_or_default();
-            ui.label(RichText::new(format!("TIMELINE PREVIEW (also drawn on the editor's song row){socket}")).small().color(p.secondary));
-            if view.viewer_socket.is_some() && ui.small_button("Clear Preview").clicked() {
-                todo.push(Do::Act(A::SetViewerTarget { node: None, socket: None }, ""));
-            }
-        });
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 78.0), Sense::hover());
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 4.0, hex("#0c0c0c"));
-        let start = view.range_from_ms;
-        let end = view.range_to_ms.max(start + 1.0);
-        let x_of = |ms: f64| f64::from(rect.left()) + (ms - start) / (end - start) * f64::from(rect.width());
-        match visible_viewer_overlay(view.viewer.as_ref(), start, end, x_of, f64::from(rect.top()) + 8.0, f64::from(rect.height()) - 24.0) {
-            Some(Overlay::Curve(points)) if !points.is_empty() => {
-                let line: Vec<Pos2> = points.iter().map(|(x, y)| Pos2::new(*x as f32, *y as f32)).collect();
-                painter.add(egui::Shape::line(line, Stroke::new(1.6, hex("#f1ad67"))));
-            }
-            Some(Overlay::Events(marks)) => {
-                for (x, _) in marks {
-                    painter.vline(x as f32, rect.top() + 6.0..=rect.bottom() - 18.0, Stroke::new(1.0, hex("#62d6cf")));
-                }
-            }
-            _ => {}
-        }
-        for proposal in view.batch.iter().flat_map(|b| &b.proposals).filter(|p| p.checked) {
-            let x = x_of(proposal.time_ms) as f32;
-            let colour = hex(if contains(&proposal.slot, &["snare", "clap"]) { "#e28dd1" } else if contains(&proposal.slot, &["hat"]) { "#9c9cfc" } else { "#f1ad67" });
-            let y = rect.bottom() - 10.0;
-            painter.add(egui::Shape::convex_polygon(vec![Pos2::new(x, y - 4.0), Pos2::new(x + 4.0, y), Pos2::new(x, y + 4.0), Pos2::new(x - 4.0, y)], colour, Stroke::NONE));
-        }
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            if view.status == "running" {
-                ui.label(RichText::new(format!("Analysing audio… {}%", view.done)).color(p.play));
-                if ui.button("Cancel").clicked() {
-                    todo.push(Do::Act(A::Cancel, ""));
-                }
-            } else if view.batch.as_ref().is_some_and(|b| b.stale) {
-                ui.label(RichText::new("Map or graph changed since last run. Run again before applying.").color(p.warning));
-            } else if let Some(batch) = &view.batch {
-                ui.label(RichText::new(format!("Ready · {} checked hits (1 undo step)", batch.counts.checked)).color(p.play));
-            } else {
-                ui.label(RichText::new(if state.notice.is_empty() { "Pick lanes and click Run or Test L–R Loop." } else { &state.notice }).color(p.secondary));
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let checked = view.batch.as_ref().map_or(0, |b| b.counts.checked);
-                let can_apply = view.batch.as_ref().is_some_and(|b| !b.stale && b.counts.checked > 0);
-                if ui.add_enabled(can_apply, egui::Button::new(RichText::new(format!("Apply {checked} Hits")).strong())).clicked() {
-                    todo.push(Do::Act(A::Apply, "Applied hits to map (Ctrl+Z in editor to undo)."));
-                }
-                if ui.add_enabled(view.has_document, egui::Button::new("Run Whole Song")).clicked() {
-                    todo.push(Do::Run(false));
-                }
-                if ui.add_enabled(view.has_document && view.has_locator_range, egui::Button::new("Test L–R Loop")).clicked() {
-                    todo.push(Do::Run(true));
-                }
-                if view.can_select_last_hits && ui.button("Select Last Hits").clicked() {
-                    todo.push(Do::Act(A::SelectLastHits, "Selected last applied hits in editor."));
-                }
-                if view.batch.is_some() && ui.button(format!("Review Hits ({checked})")).clicked() {
-                    state.checklist_open = true;
+    let p = crate::theme::palette();
+    egui::Panel::bottom("ng-footer")
+        .frame(egui::Frame::new().fill(p.chrome).corner_radius(egui::CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 }).inner_margin(egui::Margin::symmetric(14, 10)))
+        .show(ui, |ui| {
+            let fr = ui.max_rect();
+            ui.painter().line_segment([Pos2::new(fr.left() - 14.0, fr.top() - 10.0), Pos2::new(fr.right() + 14.0, fr.top() - 10.0)], Stroke::new(1.0, p.border));
+            ui.spacing_mut().item_spacing.y = 6.0;
+            // The timeline preview: the viewer's curve or hits over the analysed range, with checked diamonds.
+            ui.horizontal(|ui| {
+                let socket = view.viewer_socket.as_ref().map(|s| format!(" · {}.{}", s.node, s.socket)).unwrap_or_default();
+                ui.label(RichText::new(format!("TIMELINE PREVIEW (synced with main editor){socket}")).size(10.5).family(crate::theme::semi_family()).color(p.muted));
+                if view.viewer_socket.is_some() && ui.small_button("Clear Preview").clicked() {
+                    todo.push(Do::Act(A::SetViewerTarget { node: None, socket: None }, ""));
                 }
             });
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 78.0), Sense::hover());
+            let painter = ui.painter_at(rect);
+            painter.rect(rect, 6.0, hex("#08080a"), Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+            let start = view.range_from_ms;
+            let end = view.range_to_ms.max(start + 1.0);
+            let x_of = |ms: f64| f64::from(rect.left()) + (ms - start) / (end - start) * f64::from(rect.width());
+            match visible_viewer_overlay(view.viewer.as_ref(), start, end, x_of, f64::from(rect.top()) + 8.0, f64::from(rect.height()) - 24.0) {
+                Some(Overlay::Curve(points)) if !points.is_empty() => {
+                    let line: Vec<Pos2> = points.iter().map(|(x, y)| Pos2::new(*x as f32, *y as f32)).collect();
+                    painter.add(egui::Shape::line(line, Stroke::new(1.6, hex("#f1ad67"))));
+                }
+                Some(Overlay::Events(marks)) => {
+                    for (x, _) in marks {
+                        painter.vline(x as f32, rect.top() + 6.0..=rect.bottom() - 18.0, Stroke::new(1.0, hex("#62d6cf")));
+                    }
+                }
+                _ => {}
+            }
+            for proposal in view.batch.iter().flat_map(|b| &b.proposals).filter(|p| p.checked) {
+                let x = x_of(proposal.time_ms) as f32;
+                let colour = hex(if contains(&proposal.slot, &["snare", "clap"]) { "#e28dd1" } else if contains(&proposal.slot, &["hat"]) { "#9c9cfc" } else { "#f1ad67" });
+                let y = rect.bottom() - 10.0;
+                painter.add(egui::Shape::convex_polygon(vec![Pos2::new(x, y - 4.0), Pos2::new(x + 4.0, y), Pos2::new(x, y + 4.0), Pos2::new(x - 4.0, y)], colour, Stroke::NONE));
+            }
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                if view.status == "running" {
+                    ui.label(RichText::new(format!("Analysing audio… {}%", view.done)).color(p.play));
+                    if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                        todo.push(Do::Act(A::Cancel, ""));
+                    }
+                } else if view.batch.as_ref().is_some_and(|b| b.stale) {
+                    ui.label(RichText::new("Map or graph changed since last run. Run again before applying.").size(12.0).color(p.warning));
+                } else if let Some(batch) = &view.batch {
+                    ui.label(RichText::new(format!("Ready · {} checked hits (1 undo step)", batch.counts.checked)).size(12.0).color(p.play));
+                } else {
+                    ui.label(RichText::new(if state.notice.is_empty() { "Pick lanes and click Run or Test L–R Loop." } else { &state.notice }).size(12.0).color(p.muted));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let checked = view.batch.as_ref().map_or(0, |b| b.counts.checked);
+                    let can_apply = view.batch.as_ref().is_some_and(|b| !b.stale && b.counts.checked > 0);
+                    if crate::chrome::primary_button(ui, &format!("Apply {checked} Hits"), can_apply).clicked() {
+                        todo.push(Do::Act(A::Apply, "Applied hits to map (Ctrl+Z in editor to undo)."));
+                    }
+                    if crate::chrome::secondary_button(ui, "Run Whole Song", view.has_document).clicked() {
+                        todo.push(Do::Run(false));
+                    }
+                    if crate::chrome::teal_button(ui, "Test L–R Loop", view.has_document && view.has_locator_range).clicked() {
+                        todo.push(Do::Run(true));
+                    }
+                    if view.can_select_last_hits && crate::chrome::secondary_button(ui, "Select Last Hits", true).clicked() {
+                        todo.push(Do::Act(A::SelectLastHits, "Selected last applied hits in editor."));
+                    }
+                    if view.batch.is_some() && crate::chrome::secondary_button(ui, &format!("Review Hits ({checked})"), true).clicked() {
+                        state.checklist_open = true;
+                    }
+                });
+            });
         });
-    });
 }
 
 fn contains(text: &str, words: &[&str]) -> bool {
@@ -465,40 +593,50 @@ fn checklist(ctx: &egui::Context, view: &NodeGraphView, state: &mut GraphWindow,
         state.checklist_open = false;
         return;
     };
-    let p = &crate::theme::palette();
-    egui::Modal::new(egui::Id::unique("ng-checklist")).show(ctx, |ui| {
-        ui.set_width(520.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("Review Proposed Hits ({} / {})", batch.counts.checked, batch.counts.total)).strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Close").clicked() {
-                    state.checklist_open = false;
-                }
-                if ui.button("None").clicked() {
-                    todo.push(Do::Act(A::SetAllProposals { checked: false }, ""));
-                }
-                if ui.button("All").clicked() {
-                    todo.push(Do::Act(A::SetAllProposals { checked: true }, ""));
+    let p = crate::theme::palette();
+    let title = format!("Review Proposed Hits ({} / {})", batch.counts.checked, batch.counts.total);
+    let mut open = true;
+    let spec = crate::chrome::ModalSpec::new("ng-checklist", &title, 540.0);
+    crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+        m.body(|ui| {
+            egui::ScrollArea::vertical().max_height(420.0).show_rows(ui, 24.0, batch.proposals.len(), |ui, rows| {
+                for item in &batch.proposals[rows] {
+                    ui.horizontal(|ui| {
+                        let mut checked = item.checked;
+                        if ui.checkbox(&mut checked, "").changed() {
+                            todo.push(Do::Act(A::ToggleProposal { id: item.id.clone(), checked }, ""));
+                        }
+                        ui.label(RichText::new(format!("{} ms", (item.time_ms + 0.5).floor())).monospace());
+                        ui.label(RichText::new(&item.slot).strong());
+                        ui.label(RichText::new(format!("→ {}", item.lane_name)).color(p.secondary));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(fixed(item.strength, 2)).color(p.secondary));
+                        });
+                    });
                 }
             });
         });
-        egui::ScrollArea::vertical().max_height(420.0).show_rows(ui, 22.0, batch.proposals.len(), |ui, rows| {
-            for item in &batch.proposals[rows] {
-                ui.horizontal(|ui| {
-                    let mut checked = item.checked;
-                    if ui.checkbox(&mut checked, "").changed() {
-                        todo.push(Do::Act(A::ToggleProposal { id: item.id.clone(), checked }, ""));
-                    }
-                    ui.label(RichText::new(format!("{} ms", (item.time_ms + 0.5).floor())).monospace());
-                    ui.label(RichText::new(&item.slot).strong());
-                    ui.label(RichText::new(format!("→ {}", item.lane_name)).color(p.secondary));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new(fixed(item.strength, 2)).color(p.secondary));
-                    });
-                });
+        let mut close_now = false;
+        m.footer(|ui| {
+            if crate::chrome::secondary_button(ui, "All", true).clicked() {
+                todo.push(Do::Act(A::SetAllProposals { checked: true }, ""));
             }
+            if crate::chrome::secondary_button(ui, "None", true).clicked() {
+                todo.push(Do::Act(A::SetAllProposals { checked: false }, ""));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if crate::chrome::primary_button(ui, "Done", true).clicked() {
+                    close_now = true;
+                }
+            });
         });
+        if close_now {
+            m.close();
+        }
     });
+    if !open {
+        state.checklist_open = false;
+    }
 }
 
 /// Raw Blocks' keys: Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) undo and redo in the graph, Ctrl+D
@@ -531,126 +669,158 @@ fn preview_toggle(view: &NodeGraphView, node: &str, socket: &str) -> Do {
 }
 
 fn simple_flow_ui(ui: &mut egui::Ui, view: &NodeGraphView, state: &mut GraphWindow, todo: &mut Vec<Do>) {
-    let p = &crate::theme::palette();
+    let p = crate::theme::palette();
     let flow = simple_flow(view);
     egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-        ui.horizontal_top(|ui| {
-            // 1. Source audio.
-            card(ui, 230.0, |ui| {
-                stage_head(ui, "1 · SOURCE AUDIO", "source", None);
-                ui.horizontal(|ui| {
-                    if ui.add(egui::Button::selectable(!flow.is_stem, "Song Audio")).clicked() && flow.is_stem {
-                        todo.push(Do::Recipe("classic"));
-                    }
-                    if ui.add(egui::Button::selectable(flow.is_stem, "Stem File…")).clicked() {
-                        todo.push(Do::Stem);
-                    }
-                });
-                if let Some(file) = flow.file {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(node_subtitle(file, &view.slots)).color(p.secondary));
-                        if ui.button("Browse…").clicked() {
-                            todo.push(Do::Browse(file.id.clone()));
+        egui::Frame::NONE.inner_margin(egui::Margin::same(16)).show(ui, |ui| {
+            // Proportional 1 : 1.5 : 1 : 1 flex widths (matching `node-graph.css`) so all 4 columns
+            // fit cleanly inside the window without clipping the right-hand Hitsound Lanes card.
+            let inner_budget = (ui.available_width() - 42.0 - 96.0 - 8.0).max(860.0);
+            let col_w = (inner_budget / 4.5).max(185.0);
+            let det_w = (col_w * 1.5).max(300.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                // 1. Source audio.
+                card(ui, col_w, |ui| {
+                    stage_head(ui, "1 · SOURCE AUDIO", "source", None);
+                    let mut is_stem = flow.is_stem;
+                    if crate::chrome::segmented_tabs(ui, &mut is_stem, &[(false, "Song Audio", true), (true, "Stem File…", true)]) {
+                        if is_stem {
+                            todo.push(Do::Stem);
+                        } else {
+                            todo.push(Do::Recipe("classic"));
                         }
-                    });
-                }
-                ui.label(RichText::new("Analyse Range").small().color(p.secondary));
-                ui.horizontal(|ui| {
-                    if ui.add(egui::Button::selectable(!view.use_locator_range, "Whole Song")).clicked() {
-                        todo.push(Do::Act(A::SetRangeMode { use_locator_range: false }, ""));
                     }
-                    if ui.add_enabled(view.has_locator_range, egui::Button::selectable(view.use_locator_range, "L–R Loop")).clicked() {
-                        todo.push(Do::Act(A::SetRangeMode { use_locator_range: true }, ""));
-                    }
-                });
-                if let Some(hpss) = flow.hpss {
-                    let text = format!("Isolate Drums  {}\nSuppresses vocals & guitars before picking hits.", if hpss.muted { "OFF" } else { "ON" });
-                    if ui.add(egui::Button::selectable(!hpss.muted, text)).clicked() {
-                        todo.push(Do::Act(A::SetMuted { node_id: hpss.id.clone(), muted: !hpss.muted }, ""));
-                    }
-                }
-                if ui.button(format!("▸ Expand Raw Blocks ({})", view.nodes.len())).clicked() {
-                    state.raw = true;
-                    todo.push(Do::Fit);
-                }
-            });
-            // 2. Detectors.
-            ui.vertical(|ui| {
-                if flow.detectors.is_empty() {
-                    card(ui, 420.0, |ui| {
-                        stage_head(ui, "2 · DETECTORS", "detect", None);
-                        ui.label(RichText::new("This custom graph has no standard peak detectors. Switch to Raw Blocks or pick a starter recipe above.").color(p.secondary));
-                        if ui.button("Open Raw Blocks Editor").clicked() {
-                            state.raw = true;
-                            todo.push(Do::Fit);
-                        }
-                    });
-                }
-                for det in &flow.detectors {
-                    card(ui, 420.0, |ui| detector(ui, view, det, state, todo));
-                    ui.add_space(6.0);
-                }
-            });
-            // 3. Beat snap.
-            card(ui, 230.0, |ui| {
-                stage_head(ui, "3 · BEAT SNAP", "detect", None);
-                let Some(snap) = flow.snap else {
-                    ui.label(RichText::new("No Beat Snap block in this graph.").color(p.secondary));
-                    return;
-                };
-                let divisors: Vec<i64> = match snap.params.get("divisors") {
-                    Some(serde_json::Value::Array(items)) => items.iter().filter_map(serde_json::Value::as_i64).collect(),
-                    _ => vec![4],
-                };
-                ui.label(RichText::new("Allowed Grid Divisions").small().color(p.secondary));
-                ui.horizontal_wrapped(|ui| {
-                    for d in BEAT_DIVISORS {
-                        if ui.add(egui::Button::selectable(divisors.contains(&d), format!("1/{d}"))).clicked() {
-                            let mut next: Vec<i64> = if divisors.contains(&d) { divisors.iter().copied().filter(|x| *x != d).collect() } else { divisors.iter().copied().chain([d]).collect() };
-                            next.sort_unstable();
-                            if next.is_empty() {
-                                next = vec![d];
+                    if let Some(file) = flow.file {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(node_subtitle(file, &view.slots)).size(11.5).color(p.secondary));
+                            if ui.small_button("Browse…").clicked() {
+                                todo.push(Do::Browse(file.id.clone()));
                             }
-                            todo.push(set(&snap.id, "divisors", next.into()));
+                        });
+                    }
+                    ui.label(RichText::new("Analyse Range").size(11.5).color(p.muted));
+                    let mut loc = view.use_locator_range;
+                    if crate::chrome::segmented_tabs(ui, &mut loc, &[(false, "Whole Song", true), (true, "L–R Loop", view.has_locator_range)]) {
+                        todo.push(Do::Act(A::SetRangeMode { use_locator_range: loc }, ""));
+                    }
+                    // Isolate Drums switch card (.ng-switch-card): #0e0e10, 1 px #2b2b30, #34c759 ON pill.
+                    if let Some(hpss) = flow.hpss {
+                        let on = !hpss.muted;
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.0), Sense::click());
+                        let stroke = Stroke::new(1.0, if resp.hovered() { p.teal } else { p.border });
+                        let painter = ui.painter();
+                        painter.rect(rect, 8.0, p.canvas, stroke, egui::StrokeKind::Inside);
+                        let title_g = painter.layout_no_wrap("Isolate Drums".into(), crate::theme::semibold(12.0), p.text);
+                        painter.galley(Pos2::new(rect.left() + 10.0, rect.top() + 9.0), title_g, p.text);
+                        let pill_text = if on { "ON" } else { "OFF" };
+                        let pill_bg = if on { p.play } else { p.control };
+                        let pill_ink = if on { Color32::BLACK } else { p.muted };
+                        let pg = painter.layout_no_wrap(pill_text.into(), crate::theme::semibold(10.0), pill_ink);
+                        let pr = Rect::from_min_size(Pos2::new(rect.right() - 10.0 - pg.size().x - 16.0, rect.top() + 8.0), Vec2::new(pg.size().x + 16.0, 18.0));
+                        painter.rect_filled(pr, 9.0, pill_bg);
+                        painter.galley(Pos2::new(pr.center().x - pg.size().x * 0.5, pr.center().y - pg.size().y * 0.5), pg, pill_ink);
+                        let sub_g = painter.layout("Suppresses vocals & guitars before picking hits.".into(), FontId::proportional(10.5), p.muted, (rect.width() - 20.0).max(80.0));
+                        painter.galley(Pos2::new(rect.left() + 10.0, rect.top() + 27.0), sub_g, p.muted);
+                        if resp.clicked() {
+                            todo.push(Do::Act(A::SetMuted { node_id: hpss.id.clone(), muted: !hpss.muted }, ""));
                         }
                     }
+                    if crate::chrome::secondary_button(ui, &format!("▸ Expand Raw Blocks ({})", view.nodes.len()), true).clicked() {
+                        state.raw = true;
+                        todo.push(Do::Fit);
+                    }
                 });
-                let current = snap.params.get("toleranceMs").and_then(serde_json::Value::as_f64).unwrap_or(20.0);
-                let mut value = state.held.as_ref().filter(|h| h.0 == snap.id && h.1 == "toleranceMs").map_or(current, |h| h.2);
-                ui.label(RichText::new(format!("Snap window: ±{} ms", (value + 0.5).floor())).small().color(p.secondary));
-                let slider = ui.add(egui::Slider::new(&mut value, 5.0..=50.0).step_by(1.0).show_value(false));
-                if slider.changed() {
-                    state.held = Some((snap.id.clone(), "toleranceMs".into(), value));
-                }
-                if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
-                    state.held = None;
-                    todo.push(set(&snap.id, "toleranceMs", js_value(value)));
-                }
-                let lag = snap.params.get("measureLag").and_then(serde_json::Value::as_bool) != Some(false);
-                if ui.add(egui::Button::selectable(lag, if lag { "✓ Auto lag align" } else { "○ Auto lag align off" })).clicked() {
-                    todo.push(set(&snap.id, "measureLag", (!lag).into()));
-                }
-                let drop = snap.params.get("dropOffGrid").and_then(serde_json::Value::as_bool) != Some(false);
-                if ui.add(egui::Button::selectable(drop, if drop { "✓ Drop off-grid noise" } else { "○ Keep off-grid hits" })).clicked() {
-                    todo.push(set(&snap.id, "dropOffGrid", (!drop).into()));
-                }
-            });
-            // 4. Hitsound lanes.
-            card(ui, 250.0, |ui| {
-                stage_head(ui, "4 · HITSOUND LANES", "output", None);
-                if flow.slots.is_empty() {
-                    ui.label(RichText::new("Add an Output Lane block in Raw Blocks to route hits onto your beatmap.").color(p.secondary));
-                }
-                for (slot, hits) in &flow.slots {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("{} slot", slot.slot)).strong());
-                        if let Some(hits) = hits {
-                            ui.label(RichText::new(format!("{hits} hits")).small().color(p.accent));
+                // 2. Detectors.
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 12.0;
+                    if flow.detectors.is_empty() {
+                        card(ui, det_w, |ui| {
+                            stage_head(ui, "2 · DETECTORS", "detect", None);
+                            ui.label(RichText::new("This custom graph has no standard peak detectors. Switch to Raw Blocks or pick a starter recipe above.").color(p.secondary));
+                            if crate::chrome::secondary_button(ui, "Open Raw Blocks Editor", true).clicked() {
+                                state.raw = true;
+                                todo.push(Do::Fit);
+                            }
+                        });
+                    }
+                    for det in &flow.detectors {
+                        card(ui, det_w, |ui| detector(ui, view, det, state, todo));
+                    }
+                });
+                // 3. Beat snap.
+                card(ui, col_w, |ui| {
+                    stage_head(ui, "3 · BEAT SNAP", "detect", None);
+                    let Some(snap) = flow.snap else {
+                        ui.label(RichText::new("No Beat Snap block in this graph.").color(p.secondary));
+                        return;
+                    };
+                    let divisors: Vec<i64> = match snap.params.get("divisors") {
+                        Some(serde_json::Value::Array(items)) => items.iter().filter_map(serde_json::Value::as_i64).collect(),
+                        _ => vec![4],
+                    };
+                    ui.label(RichText::new("Allowed Grid Divisions").size(11.5).color(p.muted));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
+                        for d in BEAT_DIVISORS {
+                            if divisor_pill(ui, divisors.contains(&d), &format!("1/{d}")).clicked() {
+                                let mut next: Vec<i64> = if divisors.contains(&d) { divisors.iter().copied().filter(|x| *x != d).collect() } else { divisors.iter().copied().chain([d]).collect() };
+                                next.sort_unstable();
+                                if next.is_empty() {
+                                    next = vec![d];
+                                }
+                                todo.push(set(&snap.id, "divisors", next.into()));
+                            }
                         }
                     });
-                    lane_combo(ui, view, &slot.slot, slot.bound_lane_key.as_deref(), "Choose hitsound lane…", todo);
-                }
-                ui.label(RichText::new("Changing lanes remaps hits immediately without re-analysing audio.").small().color(p.secondary));
+                    let current = snap.params.get("toleranceMs").and_then(serde_json::Value::as_f64).unwrap_or(20.0);
+                    let mut value = state.held.as_ref().filter(|h| h.0 == snap.id && h.1 == "toleranceMs").map_or(current, |h| h.2);
+                    ui.label(RichText::new(format!("Snap window: ±{} ms", (value + 0.5).floor())).size(11.5).color(p.muted));
+                    let slider = ui.add(egui::Slider::new(&mut value, 5.0..=50.0).step_by(1.0).show_value(false));
+                    if slider.changed() {
+                        state.held = Some((snap.id.clone(), "toleranceMs".into(), value));
+                    }
+                    if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
+                        state.held = None;
+                        todo.push(set(&snap.id, "toleranceMs", js_value(value)));
+                    }
+                    let lag = snap.params.get("measureLag").and_then(serde_json::Value::as_bool) != Some(false);
+                    if teal_pill(ui, lag, if lag { "✓ Auto lag align" } else { "○ Auto lag align off" }, true).clicked() {
+                        todo.push(set(&snap.id, "measureLag", (!lag).into()));
+                    }
+                    let drop = snap.params.get("dropOffGrid").and_then(serde_json::Value::as_bool) != Some(false);
+                    if teal_pill(ui, drop, if drop { "✓ Drop off-grid noise" } else { "○ Keep off-grid hits" }, true).clicked() {
+                        todo.push(set(&snap.id, "dropOffGrid", (!drop).into()));
+                    }
+                });
+                // 4. Hitsound lanes.
+                card(ui, col_w, |ui| {
+                    stage_head(ui, "4 · HITSOUND LANES", "output", None);
+                    if flow.slots.is_empty() {
+                        ui.label(RichText::new("Add an Output Lane block in Raw Blocks to route hits onto your beatmap.").color(p.secondary));
+                    }
+                    for (slot, hits) in &flow.slots {
+                        egui::Frame::new()
+                            .fill(p.canvas)
+                            .stroke(Stroke::new(1.0, p.border))
+                            .corner_radius(8)
+                            .inner_margin(egui::Margin::symmetric(10, 8))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.spacing_mut().item_spacing.y = 6.0;
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(format!("{} slot", slot.slot)).size(12.0).family(crate::theme::semi_family()));
+                                    if let Some(hits) = hits {
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            ui.label(RichText::new(format!("{hits} hits")).size(11.0).color(p.accent));
+                                        });
+                                    }
+                                });
+                                lane_combo(ui, view, &slot.slot, slot.bound_lane_key.as_deref(), "Choose hitsound lane…", todo);
+                            });
+                    }
+                    ui.label(RichText::new("Changing lanes remaps hits immediately without re-analysing audio.").size(11.5).color(p.muted));
+                });
             });
         });
     });
@@ -672,26 +842,27 @@ fn lane_combo(ui: &mut egui::Ui, view: &NodeGraphView, slot: &str, bound: Option
 }
 
 fn detector(ui: &mut egui::Ui, view: &NodeGraphView, det: &Detector<'_>, state: &mut GraphWindow, todo: &mut Vec<Do>) {
-    let p = &crate::theme::palette();
+    let p = crate::theme::palette();
     let held = state.curve.as_ref().filter(|c| c.0 == det.peaks.id);
     let pct = held.map_or(det.sensitivity, |c| c.1);
     let threshold = held.map_or_else(|| det.peaks.params.get("threshold").and_then(serde_json::Value::as_f64).unwrap_or(1.5), |c| c.2);
     stage_head(ui, &format!("2 · {}", det.title.to_uppercase()), det.accent, Some(det.found.map_or_else(|| "Not run".into(), |n| format!("{n} found"))));
     if let Some(flux) = det.flux {
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
             for (_, label, lo, hi) in BAND_PRESETS {
                 let active = flux.params.get("loHz").and_then(serde_json::Value::as_f64) == Some(lo) && flux.params.get("hiHz").and_then(serde_json::Value::as_f64) == Some(hi);
-                if ui.add(egui::Button::selectable(active, label)).clicked() {
+                if teal_pill(ui, active, label, false).clicked() {
                     todo.push(set(&flux.id, "loHz", js_value(lo)));
                     todo.push(set(&flux.id, "hiHz", js_value(hi)));
                 }
             }
         });
     }
-    // The curve with the sensitivity line: drag it up or down; the change is sent on release.
+    // The curve well (.ng-well / .ng-curve-svg): #08080a, 1 px #2b2b30, 6 px radius, 82 px height.
     let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 82.0), Sense::click_and_drag());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 4.0, hex("#0c0c0c"));
+    painter.rect(rect, 6.0, hex("#08080a"), Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     let sx = rect.width() / 300.0;
     let to = |x: f64, y: f64| Pos2::new(rect.left() + x as f32 * sx, rect.top() + y as f32);
     if let Some(NodeSummaryView::Curve { sparkline, .. }) = det.curve_source.and_then(|n| n.summary.as_ref()) {
@@ -705,7 +876,7 @@ fn detector(ui: &mut egui::Ui, view: &NodeGraphView, det: &Detector<'_>, state: 
     let tag = Rect::from_min_size(to(252.0, (y - 9.0).max(2.0)), Vec2::new(44.0 * sx, 17.0));
     painter.rect_filled(tag, 4.0, yellow);
     painter.text(tag.center(), Align2::CENTER_CENTER, format!("{pct}%"), FontId::proportional(10.0), Color32::from_rgb(0x11, 0x11, 0x11));
-    painter.text(to(6.0, 4.0), Align2::LEFT_TOP, format!("Drag line up/down, sensitivity {pct}%"), FontId::proportional(9.0), p.secondary);
+    painter.text(to(8.0, 5.0), Align2::LEFT_TOP, format!("Drag line up/down, sensitivity {pct}%"), FontId::proportional(9.5), p.muted);
     if let Some(pos) = response.interact_pointer_pos().filter(|_| response.is_pointer_button_down_on()) {
         let (pct, threshold) = sensitivity_at(f64::from((pos.y - rect.top()) / rect.height()));
         state.curve = Some((det.peaks.id.clone(), pct, threshold));
@@ -713,22 +884,23 @@ fn detector(ui: &mut egui::Ui, view: &NodeGraphView, det: &Detector<'_>, state: 
     if (response.drag_stopped() || response.clicked()) && let Some((id, _, threshold)) = state.curve.take() {
         todo.push(set(&id, "threshold", js_value(threshold)));
     }
-    ui.label(RichText::new(format!("Sensitivity: {pct}% · Gap: {} ms", (det.min_gap_ms + 0.5).floor())).small().color(p.secondary));
     ui.horizontal(|ui| {
+        ui.label(RichText::new(format!("Sensitivity: {pct}% · Gap: {} ms", (det.min_gap_ms + 0.5).floor())).size(11.0).color(p.muted));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Edit block ▸").clicked() {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if crate::chrome::secondary_button(ui, "Edit block ▸", true).clicked() {
                 state.raw = true;
                 todo.push(Do::Act(A::SelectNodes { ids: vec![det.peaks.id.clone()] }, ""));
                 todo.push(Do::Fit);
             }
             if let Some(source) = det.curve_source {
                 let on = viewer_is(view, &source.id, "curve");
-                if ui.add(egui::Button::selectable(on, if on { "● Previewing" } else { "Preview" })).clicked() {
+                if teal_pill(ui, on, if on { "● Previewing" } else { "Preview" }, false).clicked() {
                     todo.push(preview_toggle(view, &source.id, "curve"));
                 }
             }
             if let Some(bleed) = det.bleed
-                && ui.add(egui::Button::selectable(!bleed.muted, format!("Bleed guard: {}", if bleed.muted { "Off" } else { "Auto" }))).clicked()
+                && teal_pill(ui, !bleed.muted, &format!("Bleed guard: {}", if bleed.muted { "Off" } else { "Auto" }), false).clicked()
             {
                 todo.push(Do::Act(A::SetMuted { node_id: bleed.id.clone(), muted: !bleed.muted }, ""));
             }

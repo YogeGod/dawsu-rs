@@ -33,33 +33,46 @@ impl AddLane {
         if !self.open {
             return;
         }
-        // Escape closes an open list first, the window only after (as a select in Tauri's modal).
-        let list_open = egui::Popup::is_any_open(ctx);
         let mut open = true;
         let mut add = false;
-        egui::Window::new("Add lane").id(egui::Id::unique("add-lane")).open(&mut open).collapsible(false).resizable(false).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
-            if self.candidates.is_empty() {
-                ui.label("No new samples or hidden lanes. Put a WAV, OGG, or MP3 file in the map folder to add a lane.");
-                if ui.button("Done").clicked() {
-                    self.open = false;
+        let empty = self.candidates.is_empty();
+        let spec = crate::chrome::ModalSpec::new("add-lane", "Add lane", 440.0);
+        crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+            m.body(|ui| {
+                if self.candidates.is_empty() {
+                    ui.label("No new samples or hidden lanes. Put a WAV, OGG, or MP3 file in the map folder to add a lane.");
+                    return;
                 }
-                return;
-            }
-            ui.horizontal(|ui| {
-                ui.label("Sample");
-                let shown = self.candidates.get(self.picked).map_or("", |c| c.1.as_str()).to_string();
-                egui::ComboBox::from_id_salt("add-lane-sample").selected_text(shown).show_ui(ui, |ui| {
-                    for (i, (_, name)) in self.candidates.iter().enumerate() {
-                        ui.selectable_value(&mut self.picked, i, name);
+                ui.horizontal(|ui| {
+                    ui.label("Sample");
+                    let shown = self.candidates.get(self.picked).map_or("", |c| c.1.as_str()).to_string();
+                    egui::ComboBox::from_id_salt("add-lane-sample").selected_text(shown).width(300.0).show_ui(ui, |ui| {
+                        for (i, (_, name)) in self.candidates.iter().enumerate() {
+                            ui.selectable_value(&mut self.picked, i, name);
+                        }
+                    });
+                });
+            });
+            let mut close_now = false;
+            m.footer(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if empty {
+                        if crate::chrome::primary_button(ui, "Done", true).clicked() {
+                            close_now = true;
+                        }
+                    } else {
+                        if crate::chrome::primary_button(ui, "Add", !app.is_busy()).clicked() {
+                            add = true;
+                        }
+                        if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                            close_now = true;
+                        }
                     }
                 });
             });
-            ui.horizontal(|ui| {
-                if ui.button("Cancel").clicked() {
-                    self.open = false;
-                }
-                add = ui.add_enabled(!app.is_busy(), egui::Button::new(egui::RichText::new("Add").strong())).clicked();
-            });
+            if close_now {
+                m.close();
+            }
         });
         if add && let Some((lane, _)) = self.candidates.get(self.picked).cloned() {
             self.open = false;
@@ -67,7 +80,7 @@ impl AddLane {
                 app.set_error(Some(error));
             }
         }
-        if !open || (!list_open && ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
+        if !open {
             self.open = false;
         }
     }

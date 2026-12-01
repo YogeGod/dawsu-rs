@@ -415,22 +415,6 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
     }
 }
 
-/// A small keyboard drawn at the left of the slot button (the Tauri slot's piano icon).
-pub(crate) fn piano_icon(ui: &egui::Ui, button: egui::Rect) {
-    let p = &crate::theme::palette();
-    let keys = egui::Rect::from_min_size(egui::pos2(button.left() + 6.0, button.center().y - 6.0), egui::vec2(16.0, 12.0));
-    let painter = ui.painter();
-    painter.rect_filled(keys, 1.5, p.text);
-    for i in 1..4 {
-        let x = keys.left() + keys.width() * i as f32 / 4.0;
-        painter.line_segment([egui::pos2(x, keys.top()), egui::pos2(x, keys.bottom())], egui::Stroke::new(1.0, p.canvas));
-    }
-    for i in [1.0, 2.0, 3.0] {
-        let x = keys.left() + keys.width() * i / 4.0;
-        painter.rect_filled(egui::Rect::from_center_size(egui::pos2(x, keys.top() + 3.5), egui::vec2(3.0, 7.0)), 0.5, p.canvas);
-    }
-}
-
 /// Drum Map Setup and the Drum Map Editor, when open.
 pub fn windows(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, view: Option<&DrumViewSnapshot>, scene: Option<&SceneSnapshot>, state: &mut DrumUi) {
     let Some(view) = view else {
@@ -442,12 +426,50 @@ pub fn windows(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView,
         state.notes.clear();
         state.notes_rev = drums.revision();
     }
-    let mut setup = state.setup;
-    egui::Window::new("Drum Map Setup").open(&mut setup).resizable(true).default_width(760.0).show(ctx, |ui| map_setup(ui, app, drums, view, scene, state));
-    state.setup = setup;
-    let mut editor = state.editor;
-    egui::Window::new("Drum Map Editor").open(&mut editor).resizable(true).default_width(620.0).show(ctx, |ui| map_editor(ui, app, drums, view));
-    state.editor = editor;
+    if state.setup {
+        let mut setup = true;
+        let mut spec = crate::chrome::ModalSpec::new("drum-map-setup", "Drum Map Setup", 760.0);
+        spec.radius = 12;
+        spec.backdrop_alpha = 166;
+        spec.max_height = 640.0;
+        crate::chrome::modal_frame(ctx, spec, &mut setup, |m| {
+            m.body(|ui| map_setup(ui, app, drums, view, scene, state));
+            let mut close_now = false;
+            m.footer(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::chrome::primary_button(ui, "Done", true).clicked() {
+                        close_now = true;
+                    }
+                });
+            });
+            if close_now {
+                m.close();
+            }
+        });
+        state.setup = setup;
+    }
+    if state.editor {
+        let mut editor = true;
+        let mut spec = crate::chrome::ModalSpec::new("drum-map-editor", "Drum Map Editor", 720.0);
+        spec.radius = 12;
+        spec.backdrop_alpha = 166;
+        spec.max_height = 640.0;
+        crate::chrome::modal_frame(ctx, spec, &mut editor, |m| {
+            m.body(|ui| map_editor(ui, app, drums, view));
+            let mut close_now = false;
+            m.footer(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::chrome::primary_button(ui, "Done", true).clicked() {
+                        close_now = true;
+                    }
+                });
+            });
+            if close_now {
+                m.close();
+            }
+        });
+        state.editor = editor;
+    }
 }
 
 fn preset_picker(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: &DrumViewSnapshot, grouped: bool) {

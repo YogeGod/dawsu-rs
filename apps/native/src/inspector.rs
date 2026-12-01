@@ -139,6 +139,13 @@ pub fn collapsing(ui: &mut egui::Ui, title: &str, default_open: bool, add: impl 
     ui.add_space(2.0);
 }
 
+/// Draws the matching `⠿` grip icon at the left of a fixed Inspector section header (`Map preview`,
+/// `Keysounds`) so every section aligns with the docked sections' drag grips (`dock.rs`).
+pub fn static_grip(ui: &egui::Ui, top: f32) {
+    let grip = egui::Rect::from_min_size(egui::pos2(ui.max_rect().left(), top + 5.0), egui::vec2(14.0, 18.0));
+    ui.painter().text(grip.center(), egui::Align2::CENTER_CENTER, "⠿", egui::FontId::proportional(12.0), ui.visuals().weak_text_color());
+}
+
 /// A line of Inspector text (Tauri `.insp-summary`): inset 12 px from the rows' edge.
 pub fn summary(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
     egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 0, top: 0, bottom: 0 }).show(ui, |ui| ui.label(text));
@@ -146,7 +153,7 @@ pub fn summary(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
 
 /// One of Tauri's Inspector rows (`.insp-row`): the chrome colour, 4 px corners, a 12 px label at
 /// the left and the control at the right.
-fn field_row(ui: &mut egui::Ui, label: &str, height: f32, control: impl FnOnce(&mut egui::Ui)) {
+pub fn field_row(ui: &mut egui::Ui, label: &str, height: f32, control: impl FnOnce(&mut egui::Ui)) {
     let p = crate::theme::palette();
     egui::Frame::new().fill(p.chrome).corner_radius(4).inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| {
         ui.set_height(height);

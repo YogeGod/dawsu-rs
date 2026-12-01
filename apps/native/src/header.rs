@@ -24,29 +24,45 @@ fn brand_inner(ui: &mut egui::Ui) {
 }
 
 /// The map chip: the song title and the difficulty in a pill, on black; a click lists the mapset's
-/// difficulties and opens the one picked.
-pub fn map_chip(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>) {
+/// difficulties and opens the one picked. Clamps width to leave room for the transport and right controls.
+pub fn map_chip(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, max_width: f32) {
     let p = crate::theme::palette();
     let Some(scene) = scene else { return };
     let title = if scene.map_title.is_empty() { scene.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() } else { scene.map_title.clone() };
-    let font = crate::theme::medium(13.0);
-    let title_g = ui.painter().layout_no_wrap(title, font.clone(), p.text);
-    let version_g = ui.painter().layout_no_wrap(scene.version.clone(), egui::FontId::new(13.0, egui::FontFamily::Proportional), p.text);
-    let width = 12.0 + title_g.size().x + 8.0 + version_g.size().x + 16.0 + 8.0 + 14.0 + 10.0;
+    let show_version = !scene.version.is_empty() && scene.version != title;
+    // Reserve padding + chevron (plus version pill padding & gap when shown).
+    let chrome_w = if show_version { 68.0 } else { 44.0 };
+    let text_budget = (max_width - chrome_w).max(70.0);
+    let version_budget = if show_version { (text_budget * 0.42).clamp(36.0, 120.0) } else { 0.0 };
+    let title_budget = (text_budget - version_budget).max(34.0);
+    let mut title_job = egui::text::LayoutJob::simple_singleline(title.clone(), crate::theme::medium(13.0), p.text);
+    title_job.wrap = egui::text::TextWrapping::truncate_at_width(title_budget);
+    let title_g = ui.fonts_mut(|f| f.layout_job(title_job));
+    let version_g = show_version.then(|| {
+        let mut version_job = egui::text::LayoutJob::simple_singleline(scene.version.clone(), egui::FontId::new(13.0, egui::FontFamily::Proportional), p.text);
+        version_job.wrap = egui::text::TextWrapping::truncate_at_width(version_budget);
+        ui.fonts_mut(|f| f.layout_job(version_job))
+    });
+    let version_total = version_g.as_ref().map_or(0.0, |g| 8.0 + g.size().x + 16.0);
+    let width = (12.0 + title_g.size().x + version_total + 8.0 + 14.0 + 10.0).min(max_width.max(110.0));
     let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(6), if response.hovered() { p.control } else { chrome::WELL });
     let mut x = rect.left() + 12.0;
     painter.galley(egui::pos2(x, rect.center().y - title_g.size().y / 2.0), title_g.clone(), p.text);
-    x += title_g.size().x + 8.0;
-    let pill = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 11.0), vec2(version_g.size().x + 16.0, 22.0));
-    painter.rect_filled(pill, CornerRadius::same(11), p.selected);
-    painter.galley(egui::pos2(pill.left() + 8.0, pill.center().y - version_g.size().y / 2.0), version_g, p.text);
+    x += title_g.size().x;
+    if let Some(version_g) = version_g {
+        x += 8.0;
+        let pill = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 11.0), vec2(version_g.size().x + 16.0, 22.0));
+        painter.rect_filled(pill, CornerRadius::same(11), p.selected);
+        painter.galley(egui::pos2(pill.left() + 8.0, pill.center().y - version_g.size().y / 2.0), version_g, p.text);
+    }
     if let Some(chevron) = chrome::icon(ui.ctx(), "ChevronDown") {
         let r = egui::Rect::from_center_size(egui::pos2(rect.right() - 17.0, rect.center().y), vec2(14.0, 14.0));
         painter.image(chevron.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), p.secondary);
     }
-    let response = response.on_hover_text("Difficulty");
+    let tip = if scene.version.is_empty() { title } else { format!("{title} [{}]", scene.version) };
+    let response = response.on_hover_text(tip);
     egui::Popup::menu(&response).show(|ui| {
         for difficulty in &scene.difficulties {
             let name = difficulty.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -84,7 +100,13 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, mixer_open: &mut bool) ->
                     app.update_preferences(|pr| pr.show_inspector = !on);
                     app.save_preferences();
                 }
-                _ => *mixer_open = !on,
+                _ => {
+                    *mixer_open = !on;
+                    if *mixer_open && !prefs.show_controller {
+                        app.update_preferences(|pr| pr.show_controller = true);
+                        app.save_preferences();
+                    }
+                }
             }
         }
         ui.add_space(4.0 - ui.spacing().item_spacing.x);

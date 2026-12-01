@@ -17,7 +17,7 @@ const ERASING: Color32 = Color32::from_rgb(0xff, 0x45, 0x3a);
 const OBJECT_LINE: Color32 = Color32::from_rgba_premultiplied(0x43, 0x36, 0x1e, 0x47);
 const VELOCITY_LANE: Color32 = Color32::from_rgb(0x0e, 0x0e, 0x10);
 const KEYS_W: f32 = 44.0;
-const TRACK_H: f32 = 44.0;
+const TRACK_H: f32 = 46.0;
 const BAR_REACH_PX: f32 = 6.0;
 
 /// A gesture under way: a note dragged, a note drawn, or an erase.
@@ -233,7 +233,6 @@ pub struct Frame<'a> {
     pub ruler: Rect,
     pub side: Rect,
     pub area: Rect,
-    pub lower_side: Rect,
     pub lower: Rect,
     pub start_ms: f64,
     pub ms_per_px: f64,
@@ -278,7 +277,7 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
         }
     }
 
-    let painter = ui.painter_at(area.union(frame.side).union(frame.lower).union(frame.lower_side));
+    let painter = ui.painter_at(area.union(frame.side));
     let notes = roll.notes().to_vec();
     let track = roll.summary.as_ref().and_then(Summary::active).cloned();
     let x_of = |ms: f64| area.left() + ((ms - frame.start_ms) / frame.ms_per_px) as f32;
@@ -495,7 +494,7 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
     asks
 }
 
-/// The lane column: the track list, then the keys (a press auditions the key).
+/// The lane column: the track list (matching `KeysoundTrackList.svelte`), then the 44 px keys.
 fn side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis: &RollAxis, asks: &mut Vec<Ask>) {
     let p = &crate::theme::palette();
     let keys = Rect::from_min_max(Pos2::new(frame.side.right() - KEYS_W, frame.side.top()), frame.side.max);
@@ -515,55 +514,109 @@ fn side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis: &RollAxis, asks
             asks.push(Ask::Preview(pitch, 100));
         }
     }
+    painter.vline(keys.left() - 0.5, frame.side.top()..=frame.side.bottom(), Stroke::new(1.0, p.canvas));
     let Some(summary) = &roll.summary else { return };
-    // The track list's text stays in its column, clear of the keys.
     let painter = ui.painter_at(list);
-    let mut y = list.top() + 4.0;
+    let mut y = list.top();
     if summary.tracks.is_empty() {
         let hint = "No keysound tracks yet. Add a track below, then click in the roll to place notes.";
-        let galley = painter.layout(hint.into(), FontId::proportional(12.0), p.secondary, list.width() - 16.0);
-        let h = galley.size().y;
-        painter.galley(Pos2::new(list.left() + 8.0, y + 4.0), galley, p.secondary);
-        y += h + 14.0;
+        let inner_w = (list.width() - 40.0).max(40.0);
+        let galley = painter.layout(hint.into(), FontId::proportional(12.0), p.secondary, inner_w);
+        let box_h = galley.size().y + 24.0;
+        let box_rect = Rect::from_min_size(Pos2::new(list.left() + 8.0, y + 10.0), egui::vec2((list.width() - 16.0).max(40.0), box_h));
+        painter.rect_filled(box_rect, 8.0, Color32::from_rgba_unmultiplied(56, 189, 248, 13));
+        crate::chrome::dashed_rect(&painter, box_rect, Stroke::new(1.0, p.border), 5.0, 4.0);
+        painter.galley(Pos2::new(box_rect.left() + 12.0, box_rect.top() + 12.0), galley, p.secondary);
+        y = box_rect.bottom() + 10.0;
     }
-    for track in &summary.tracks {
+    for (index, track) in summary.tracks.iter().enumerate() {
         let row = Rect::from_min_size(Pos2::new(list.left(), y), egui::vec2(list.width(), TRACK_H));
+        if row.top() > list.bottom() {
+            break;
+        }
         let active = summary.active_track_id == Some(track.id);
-        if active {
-            painter.rect_filled(row, 0.0, p.selected);
-        }
-        painter.text(Pos2::new(row.left() + 58.0, row.top() + 14.0), Align2::LEFT_CENTER, &track.name, FontId::proportional(13.0), if track.muted { p.muted } else { p.text });
-        painter.text(Pos2::new(row.left() + 58.0, row.top() + 31.0), Align2::LEFT_CENTER, ks::track_caption(Some(track)), FontId::proportional(10.0), p.muted);
-        if ui.interact(Rect::from_min_max(Pos2::new(row.left() + 56.0, row.top()), row.max), ui.scope_id().with(("ks-track", track.id)), egui::Sense::click()).clicked() && !active {
-            asks.push(Ask::SelectTrack(track.id));
-        }
-        for (slot, (label, on, kind)) in [("M", track.muted, "toggle_mute"), ("S", track.solo, "toggle_solo")].into_iter().enumerate() {
-            let button = Rect::from_min_size(Pos2::new(row.left() + 8.0 + slot as f32 * 24.0, row.center().y - 10.0), egui::vec2(20.0, 20.0));
-            if ui.put(button, egui::Button::selectable(on, label).small()).on_hover_text(if slot == 0 { "Mute" } else { "Solo" }).clicked() {
+        let bg = if active { Color32::from_rgba_unmultiplied(90, 200, 250, 36) } else { p.panel };
+        painter.rect_filled(row, 0.0, bg);
+
+        // Left 24 px full-height number block (`#5ac8fa`/`#000` active, `#3a3a41`/`#c7c7cc` idle).
+        let num_rect = Rect::from_min_size(row.min, egui::vec2(24.0, TRACK_H - 1.0));
+        painter.rect_filled(num_rect, 0.0, if active { p.accent } else { p.selected });
+        painter.text(num_rect.center(), Align2::CENTER_CENTER, (index + 1).to_string(), crate::theme::semibold(11.0), if active { Color32::BLACK } else { p.secondary });
+
+        // Right 24×25 M / S buttons (`gap: 3 px`, right margin `6 px`).
+        let s_rect = Rect::from_min_size(Pos2::new(row.right() - 6.0 - 24.0, row.center().y - 12.5), egui::vec2(24.0, 25.0));
+        let m_rect = Rect::from_min_size(Pos2::new(s_rect.left() - 3.0 - 24.0, row.center().y - 12.5), egui::vec2(24.0, 25.0));
+        for (slot, (btn_rect, label, on, on_fill, kind, tip)) in [
+            (m_rect, "M", track.muted, p.accent, "toggle_mute", format!("Mute {}", track.name)),
+            (s_rect, "S", track.solo, p.warning, "toggle_solo", format!("Solo {}", track.name)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let resp = ui.interact(btn_rect, ui.scope_id().with(("ks-ms", track.id, slot)), egui::Sense::click()).on_hover_text(tip);
+            let fill = if on { on_fill } else if resp.hovered() { p.hover } else { p.control };
+            let stroke = if on { Stroke::NONE } else { Stroke::new(1.0, p.border) };
+            let ink = if on { Color32::BLACK } else if resp.hovered() { p.text } else { p.secondary };
+            painter.rect(btn_rect, 4.0, fill, stroke, egui::StrokeKind::Inside);
+            painter.text(btn_rect.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(12.0), ink);
+            if resp.clicked() {
                 asks.push(Ask::Send(json!({ "kind": kind, "trackId": track.id })));
             }
         }
+
+        // Track name (13 px medium) + caption (11 px muted), truncated clear of M/S.
+        let text_left = num_rect.right() + 8.0;
+        let text_w = (m_rect.left() - 4.0 - text_left).max(12.0);
+        let mut name_job = egui::text::LayoutJob::simple_singleline(track.name.clone(), crate::theme::medium(13.0), if track.muted { p.muted } else { p.text });
+        name_job.wrap = egui::text::TextWrapping::truncate_at_width(text_w);
+        let name_g = ui.fonts_mut(|f| f.layout_job(name_job));
+        painter.galley(Pos2::new(text_left, row.top() + 8.0), name_g, p.text);
+
+        let mut cap_job = egui::text::LayoutJob::simple_singleline(ks::track_caption(Some(track)), FontId::proportional(11.0), p.muted);
+        cap_job.wrap = egui::text::TextWrapping::truncate_at_width(text_w);
+        let cap_g = ui.fonts_mut(|f| f.layout_job(cap_job));
+        painter.galley(Pos2::new(text_left, row.top() + 26.0), cap_g, p.muted);
+
+        // Select row click area (left of M/S).
+        let main_rect = Rect::from_min_max(row.min, Pos2::new(m_rect.left() - 2.0, row.bottom()));
+        if ui.interact(main_rect, ui.scope_id().with(("ks-track", track.id)), egui::Sense::click()).on_hover_text(&track.name).clicked() && !active {
+            asks.push(Ask::SelectTrack(track.id));
+        }
+
+        // Bottom 1 px `#0e0e10` separator and 1 px inset `#5ac8fa` active border.
+        painter.hline(row.left()..=row.right(), row.bottom() - 0.5, Stroke::new(1.0, p.canvas));
+        if active {
+            painter.rect_stroke(Rect::from_min_max(row.min, Pos2::new(row.right(), row.bottom() - 1.0)), 0.0, Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
+        }
         y += TRACK_H;
     }
-    for (label, ask) in [("+ Add track", Ask::AddTrack), ("+ Import .mid…", Ask::ImportMidi)] {
-        let row = Rect::from_min_size(Pos2::new(list.left() + 6.0, y + 4.0), egui::vec2(list.width() - 12.0, 24.0));
-        if ui.put(row, egui::Button::new(label).frame(false)).clicked() {
+    // 34 px full-width Add track / Import .mid… action rows (`14×14` Plus icon + 13 px medium).
+    for (id_tag, label, ask) in [("add", "Add track", Ask::AddTrack), ("import", "Import .mid…", Ask::ImportMidi)] {
+        let row = Rect::from_min_size(Pos2::new(list.left(), y), egui::vec2(list.width(), 34.0));
+        if row.top() > list.bottom() {
+            break;
+        }
+        let resp = ui.interact(row, ui.scope_id().with(("ks-foot-row", id_tag)), egui::Sense::click()).on_hover_text(label);
+        painter.rect_filled(row, 0.0, if resp.hovered() { p.hover } else { p.panel });
+        let ink = if resp.hovered() { p.text } else { p.secondary };
+        if let Some(icon) = crate::chrome::icon(ui.ctx(), "Plus") {
+            let ir = Rect::from_center_size(Pos2::new(row.left() + 23.0, row.center().y), egui::vec2(14.0, 14.0));
+            painter.image(icon.id(), ir, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), ink);
+        }
+        painter.text(Pos2::new(row.left() + 38.0, row.center().y), Align2::LEFT_CENTER, label, crate::theme::medium(13.0), ink);
+        painter.hline(row.left()..=row.right(), row.bottom() - 0.5, Stroke::new(1.0, p.canvas));
+        if resp.clicked() {
             asks.push(ask);
         }
-        y += 30.0;
+        y += 34.0;
     }
 }
 
 /// The velocity lane: a bar per note at its start; a press on a bar drags its velocity.
+/// The left header column (`Velocity | Mixer` + ramp tips) is drawn by `timeline.rs`.
 fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Note], hovered: bool, asks: &mut Vec<Ask>) {
-    let p = &crate::theme::palette();
     let lane = frame.lower;
-    let painter = ui.painter_at(lane.union(frame.lower_side));
-    painter.rect_filled(frame.lower_side, 0.0, p.panel);
-    painter.text(Pos2::new(frame.lower_side.left() + 10.0, lane.top() + 12.0), Align2::LEFT_CENTER, "Velocity", FontId::proportional(13.0), p.text);
-    for (n, line) in ["Shift+drag: ramp", "+Alt ease in · +Ctrl ease out", "wheel while dragging bends"].iter().enumerate() {
-        painter.text(Pos2::new(frame.lower_side.left() + 10.0, lane.top() + 34.0 + n as f32 * 14.0), Align2::LEFT_CENTER, *line, FontId::proportional(10.0), p.muted);
-    }
+    let painter = ui.painter_at(lane);
     painter.rect_filled(lane, 0.0, VELOCITY_LANE);
     for fraction in [0.0, 0.5, 1.0] {
         let y = lane.top() + ((lane.height() - 1.0) * fraction).round();
@@ -661,8 +714,9 @@ fn instrument_choices(summary: &Summary) -> Vec<&ks::Plugin> {
 }
 
 /// The Inspector in Keysounds mode (Tauri `InspectorKeysounds`): the active track, its instrument
-/// slot (the piano button opens the list, the Edit icon the VST3's window), the note tools, the
-/// scale, and the project. Every button sends the action the Tauri section sends.
+/// slot (the piano button opens the list, the Edit icon the VST3's window), the note tools, and the
+/// scale. Uses `inspector::collapsing` + `field_row` + `static_grip` so it matches `Selection`/`Lane`.
+/// The chord alert banner and Generate CTA live in [`inspector_footer`], pinned at the Inspector's bottom.
 pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap_on: bool) {
     let p = &crate::theme::palette();
     if roll.scanning
@@ -677,19 +731,18 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
     let Some(summary) = roll.summary.clone() else { return };
     let track = summary.active().cloned();
     let mut asks = Vec::new();
-    let mut generate = false;
-    egui::CollapsingHeader::new("Keysounds").default_open(true).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label("Track");
+    let top = ui.cursor().top();
+    crate::inspector::collapsing(ui, "Keysounds", true, |ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        crate::inspector::field_row(ui, "Track", 30.0, |ui| {
             if summary.tracks.is_empty() {
-                ui.label(RichText::new("No tracks").weak());
-                if ui.small_button("New track").clicked() {
+                if crate::inspector::button(ui, true, "New track").clicked() {
                     asks.push(Ask::AddTrack);
                 }
+                ui.label(RichText::new("No tracks").size(12.0).color(p.muted));
             } else {
                 let shown = summary.tracks.iter().position(|t| Some(t.id) == summary.active_track_id).map_or_else(String::new, |i| format!("{} · {}", i + 1, summary.tracks[i].name));
-                // At most 170 px, and never wider than the Inspector has left beside the label.
-                egui::ComboBox::from_id_salt("ks-track").selected_text(shown).width((ui.available_width() - 24.0).clamp(80.0, 170.0)).truncate().show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("ks-track").selected_text(shown).width(128.0).truncate().show_ui(ui, |ui| {
                     for (i, t) in summary.tracks.iter().enumerate() {
                         if ui.selectable_label(Some(t.id) == summary.active_track_id, format!("{} · {}", i + 1, t.name)).clicked() {
                             asks.push(Ask::SelectTrack(t.id));
@@ -699,37 +752,69 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
             }
         });
         if let Some(t) = &track {
-            ui.label(RichText::new(ks::track_caption(Some(t))).weak());
+            crate::inspector::summary(ui, RichText::new(ks::track_caption(Some(t))).size(11.5).color(p.muted));
         }
+
+        ui.add_space(4.0);
+        crate::inspector::summary(ui, RichText::new("Track").size(11.0).color(p.muted));
         let choices = instrument_choices(&summary);
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Instrument");
-            // The slot names the track's instrument; a new track shows "No instrument" until a VST3 or
-            // SoundFont is on it ("Kontakt 7 (vst3-2)" drops its instance id).
+        crate::inspector::field_row(ui, "Instrument", 32.0, |ui| {
+            let loaded = track.as_ref().is_some_and(|t| t.has_vst3);
+            // Right-to-left layout inside `field_row`: Edit icon button sits at right edge, piano picker to its left.
+            let edit_resp = ui.add_enabled_ui(loaded, |ui| {
+                let (er, resp) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+                let fill = if !loaded { p.control.gamma_multiply(0.55) } else if resp.hovered() { p.hover } else { p.control };
+                ui.painter().rect(er, 4.0, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                if let Some(t) = crate::chrome::icon(ui.ctx(), "EditInstrument") {
+                    ui.painter().image(t.id(), Rect::from_center_size(er.center(), egui::vec2(15.0, 15.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), if loaded { p.text } else { p.disabled });
+                }
+                resp
+            }).inner.on_hover_text(if loaded { "Open the instrument's window" } else { "Load a VST3 instrument first" });
+            if edit_resp.clicked()
+                && let Some(t) = &track
+            {
+                asks.push(Ask::Send(json!({ "kind": "open_editor", "trackId": t.id })));
+            }
+
             let name = track.as_ref().filter(|t| t.has_vst3 || t.is_soundfont).map_or("No instrument".to_string(), |t| match t.instrument.rfind(" (vst3-") {
                 Some(at) if t.instrument.ends_with(')') => t.instrument[..at].to_string(),
                 _ => t.instrument.clone(),
             });
-            let menu = ui.add_enabled_ui(track.is_some(), |ui| ui.menu_button(format!("      {name} ▾"), |ui| {
+            let pick_w = (ui.available_width() - 4.0).clamp(84.0, 130.0);
+            let menu = ui.add_enabled_ui(track.is_some(), |ui| {
+                let (pr, resp) = ui.allocate_exact_size(egui::vec2(pick_w, 26.0), egui::Sense::click());
+                let fill = if track.is_none() { p.control.gamma_multiply(0.55) } else if resp.hovered() { p.hover } else { p.control };
+                ui.painter().rect(pr, 4.0, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                let ink = if track.is_some() { p.text } else { p.disabled };
+                if let Some(icon) = crate::chrome::icon(ui.ctx(), "Piano") {
+                    ui.painter().image(icon.id(), Rect::from_center_size(Pos2::new(pr.left() + 13.0, pr.center().y), egui::vec2(15.0, 15.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), ink);
+                }
+                let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), FontId::proportional(11.5), ink);
+                job.wrap = egui::text::TextWrapping::truncate_at_width((pr.width() - 36.0).max(20.0));
+                let g = ui.fonts_mut(|f| f.layout_job(job));
+                ui.painter().galley(Pos2::new(pr.left() + 24.0, pr.center().y - g.size().y / 2.0), g, ink);
+                ui.painter().text(Pos2::new(pr.right() - 8.0, pr.center().y), Align2::RIGHT_CENTER, "▾", FontId::proportional(10.0), p.muted);
+                resp
+            }).inner.on_hover_text(format!("Track instrument: {name}"));
+            egui::Popup::menu(&menu).show(|ui| {
                 ui.label(RichText::new("VST3 instruments").strong().small());
                 if choices.is_empty() {
                     ui.label(RichText::new(if roll.scanning { "Scanning…" } else { "None found: Scan VST3" }).weak());
                 }
-                // A long list scrolls, so Load SFZ / SF2 and Scan stay in reach.
                 egui::ScrollArea::vertical().id_salt("track-instruments").max_height(320.0).show(ui, |ui| {
-                for plugin in &choices {
-                    let active = ks::is_track_vst3_active(track.as_ref(), &plugin.id, &plugin.path, "");
-                    let label = if plugin.vendor.is_empty() { plugin.name.clone() } else { format!("{} · {}", plugin.name, plugin.vendor) };
-                    if ui.add_enabled(summary.sidecar_available, egui::Button::selectable(active, label)).clicked()
-                        && let Some(t) = &track
-                    {
-                        // Re-picking the track's already-loaded VST3 keeps its live instance and patch state (PR #172).
-                        if !active {
-                            asks.push(Ask::Send(json!({ "kind": "load_vst3", "trackId": t.id, "pluginPath": plugin.path, "pluginUid": plugin.id, "pluginName": plugin.name })));
+                    for plugin in &choices {
+                        let active = ks::is_track_vst3_active(track.as_ref(), &plugin.id, &plugin.path, "");
+                        let label = if plugin.vendor.is_empty() { plugin.name.clone() } else { format!("{} · {}", plugin.name, plugin.vendor) };
+                        if ui.add_enabled(summary.sidecar_available, egui::Button::selectable(active, label)).clicked()
+                            && let Some(t) = &track
+                        {
+                            // Re-picking the track's already-loaded VST3 keeps its live instance and patch state (PR #172).
+                            if !active {
+                                asks.push(Ask::Send(json!({ "kind": "load_vst3", "trackId": t.id, "pluginPath": plugin.path, "pluginUid": plugin.id, "pluginName": plugin.name })));
+                            }
+                            ui.close();
                         }
-                        ui.close();
                     }
-                }
                 });
                 ui.separator();
                 if ui.button("Load SFZ / SF2…").clicked() {
@@ -742,20 +827,12 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                     app.spawn_vst3_scan(false);
                     roll.scanning = true;
                 }
-            }).response).inner;
-            crate::drums::piano_icon(ui, menu.rect);
-            let loaded = track.as_ref().is_some_and(|t| t.has_vst3);
-            if ui.add_enabled(loaded, egui::Button::new("Edit")).on_hover_text(if loaded { "Open the instrument's window" } else { "Load a VST3 instrument first" }).clicked()
-                && let Some(t) = &track
-            {
-                asks.push(Ask::Send(json!({ "kind": "open_editor", "trackId": t.id })));
-            }
+            });
         });
         if let Some(t) = track.as_ref().filter(|t| t.is_soundfont && t.soundfont_presets.len() > 1) {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Preset");
+            crate::inspector::field_row(ui, "Preset", 30.0, |ui| {
                 let shown = t.soundfont_presets.get(t.soundfont_preset).cloned().unwrap_or_default();
-                egui::ComboBox::from_id_salt("ks-sf-preset").selected_text(shown).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("ks-sf-preset").selected_text(shown).width(128.0).truncate().show_ui(ui, |ui| {
                     for (i, preset) in t.soundfont_presets.iter().enumerate() {
                         if ui.selectable_label(i == t.soundfont_preset, preset).clicked() && i != t.soundfont_preset {
                             asks.push(Ask::Send(json!({ "kind": "set_soundfont_preset", "trackId": t.id, "presetIndex": i })));
@@ -765,25 +842,26 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
             });
         }
         if let Some(t) = &track
-            && ui.add(egui::Button::new(RichText::new("Delete track").color(p.error))).clicked()
+            && ui.add(egui::Button::new(RichText::new("Delete track").size(12.0).color(p.error)).fill(p.control).corner_radius(4).min_size(egui::vec2(0.0, 26.0))).clicked()
         {
             asks.push(Ask::Send(json!({ "kind": "delete_track", "trackId": t.id })));
         }
         let (status, tone) = ks::keysounds_status(&summary, track.as_ref(), choices.len());
         if !status.is_empty() {
-            ui.label(RichText::new(status).small().color(match tone {
+            crate::inspector::summary(ui, RichText::new(status).size(11.5).color(match tone {
                 "ready" => p.accent,
                 "warning" => p.warning,
                 _ => p.secondary,
             }));
         }
 
-        ui.label(RichText::new("Notes").weak().small());
+        ui.add_space(4.0);
+        crate::inspector::summary(ui, RichText::new("Notes").size(11.0).color(p.muted));
         let notes = track.as_ref().map_or(0, |t| t.notes.len());
         let id = track.as_ref().map(|t| t.id);
         ui.horizontal_wrapped(|ui| {
             let mut tool = |ui: &mut egui::Ui, enabled: bool, label: &str, hint: &str, payload: Value| {
-                if ui.add_enabled(enabled, egui::Button::new(label)).on_hover_text(hint).clicked() {
+                if crate::inspector::button(ui, enabled, label).on_hover_text(hint).clicked() {
                     asks.push(Ask::Send(payload));
                 }
             };
@@ -793,10 +871,10 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
             tool(ui, notes > 0, "Humanise", "Subtly humanise timing (±10 ms) and velocity (±12)", json!({ "kind": "humanise_notes", "trackId": id, "timingMs": 10, "velocityRange": 12 }));
             tool(ui, notes > 0, "Sync to objects", "Move each note onto the nearest hit object (50 ms at most)", json!({ "kind": "sync_to_objects", "trackId": id, "maxShiftMs": 50 }));
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Transpose");
-            for (label, semitones) in [("−12", -12), ("−1", -1), ("+1", 1), ("+12", 12)] {
-                if ui.add_enabled(notes > 0, egui::Button::new(label).small()).clicked() {
+        crate::inspector::field_row(ui, "Transpose", 30.0, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for (label, semitones) in [("+12", 12), ("+1", 1), ("−1", -1), ("−12", -12)] {
+                if ui.add_enabled(notes > 0, egui::Button::new(RichText::new(label).size(10.5)).fill(p.control).corner_radius(3).min_size(egui::vec2(22.0, 22.0))).clicked() {
                     asks.push(Ask::Send(json!({ "kind": "transpose_notes", "trackId": id, "semitones": semitones })));
                 }
             }
@@ -805,22 +883,21 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
             let synced = sync["syncedCount"].as_u64().unwrap_or(0);
             let unsynced = sync["unsyncedCount"].as_u64().unwrap_or(0);
             let tail = if unsynced > 0 { format!(" ({unsynced} not near an object).") } else { ".".into() };
-            ui.label(RichText::new(format!("Synced to beatmap objects: {synced} {}{tail}", if synced == 1 { "note" } else { "notes" })).small().color(p.accent));
+            crate::inspector::summary(ui, RichText::new(format!("Synced to beatmap objects: {synced} {}{tail}", if synced == 1 { "note" } else { "notes" })).size(11.5).color(p.accent));
         }
 
-        ui.label(RichText::new("Scale").weak().small());
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Root");
-            egui::ComboBox::from_id_salt("ks-root").selected_text(ks::NAMES[usize::from(roll.scale_root)]).width(60.0).show_ui(ui, |ui| {
+        ui.add_space(4.0);
+        crate::inspector::summary(ui, RichText::new("Scale").size(11.0).color(p.muted));
+        crate::inspector::field_row(ui, "Root", 30.0, |ui| {
+            egui::ComboBox::from_id_salt("ks-root").selected_text(ks::NAMES[usize::from(roll.scale_root)]).width(68.0).show_ui(ui, |ui| {
                 for (root, name) in ks::NAMES.iter().enumerate() {
                     ui.selectable_value(&mut roll.scale_root, root as u8, *name);
                 }
             });
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Scale");
+        crate::inspector::field_row(ui, "Scale", 30.0, |ui| {
             let label = ks::SCALES.iter().find(|s| s.0 == roll.scale).map_or("Chromatic", |s| s.1);
-            egui::ComboBox::from_id_salt("ks-scale").selected_text(label).width(130.0).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("ks-scale").selected_text(label).width(128.0).truncate().show_ui(ui, |ui| {
                 for (id, name, _) in ks::SCALES {
                     if ui.selectable_label(roll.scale == id, name).clicked() {
                         roll.scale = id;
@@ -832,47 +909,102 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
             });
         });
         let chromatic = roll.scale == "chromatic";
-        ui.add_enabled(!chromatic, egui::Checkbox::new(&mut roll.fold, "Fold rows to scale"));
+        crate::inspector::field_row(ui, "Fold rows to scale", 28.0, |ui| {
+            ui.add_enabled_ui(!chromatic, |ui| {
+                if crate::chrome::switch(ui, roll.fold && !chromatic).clicked() {
+                    roll.fold = !roll.fold;
+                }
+            });
+        });
 
-        // The keysound project (the Tauri File menu's Save and Open keysound project).
+        ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            if ui.button(if summary.dirty { "Save keysound project •" } else { "Save keysound project" }).clicked() {
+            if crate::inspector::button(ui, true, if summary.dirty { "Save keysound project •" } else { "Save keysound project" }).clicked() {
                 asks.push(Ask::Send(json!({ "kind": "save_dawsuks" })));
             }
-            if ui.button("Open…").clicked()
+            if crate::inspector::button(ui, true, "Open…").clicked()
                 && let Some(path) = rfd::FileDialog::new().set_title("Open Keysound project").add_filter("dawsu! Keysound project", &["dawsuks"]).pick_file()
             {
                 asks.push(Ask::Send(json!({ "kind": "load_dawsuks", "path": path.to_string_lossy() })));
             }
         });
-        let any_notes = summary.tracks.iter().any(|t| t.note_count > 0);
-        let (chords, _) = ks::generate_footer(summary.chord_conflicts.len(), any_notes, false);
-        if !chords.is_empty() && ui.button(RichText::new(format!("⚠ {chords}  ›")).color(p.warning)).clicked() {
-            roll.chords_open = !roll.chords_open;
-        }
-        // Generate [Keysounds], with Bounce & Deduplicate… beside it.
-        let (_, disabled) = ks::generate_footer(summary.chord_conflicts.len(), any_notes, false);
-        ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(!disabled, egui::Button::new(RichText::new("Generate [Keysounds]").strong())).clicked() {
-                generate = true;
-            }
-            ui.add_enabled_ui(!disabled, |ui| {
-                ui.menu_button("▾", |ui| {
-                    if ui.button("Generate [Keysounds]").clicked() {
-                        generate = true;
-                    }
-                    if ui.button("Bounce & Deduplicate…").clicked() {
-                        roll.bounce = true;
-                    }
-                })
-                .response
-                .on_hover_text("More Generate options");
-            });
-        });
     });
+    crate::inspector::static_grip(ui, top);
     for ask in asks {
         roll.run(app, ask);
     }
+}
+
+/// Sticky bottom footer pinned at the bottom of the Inspector in Keysounds mode (`.insp-ks-foot`):
+/// yellow-bordered chord alert banner + 32 px split `#efc16a` Generate [Keysounds] | `#d7ae5f` ▾ CTA.
+pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll) {
+    let p = &crate::theme::palette();
+    let Some(summary) = roll.summary.clone() else { return };
+    let any_notes = summary.tracks.iter().any(|t| t.note_count > 0);
+    let (chords, disabled) = ks::generate_footer(summary.chord_conflicts.len(), any_notes, false);
+    let mut generate = false;
+
+    let top_rect = ui.available_rect_before_wrap();
+    ui.painter().hline(top_rect.left()..=top_rect.right(), top_rect.top() + 0.5, Stroke::new(1.0, p.border));
+    egui::Frame::new()
+        .fill(p.panel)
+        .inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 10 })
+        .show(ui, |ui| {
+            let full_w = ui.available_width().max(120.0);
+            if !chords.is_empty() {
+                let (cr, cresp) = ui.allocate_exact_size(egui::vec2(full_w, 30.0), egui::Sense::click());
+                let fill = Color32::from_rgba_unmultiplied(255, 214, 10, if cresp.hovered() { 28 } else { 15 });
+                let border = Color32::from_rgba_unmultiplied(255, 214, 10, 115);
+                ui.painter().rect(cr, 4.0, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+                ui.painter().text(Pos2::new(cr.left() + 10.0, cr.center().y), Align2::LEFT_CENTER, format!("⚠ {chords}"), crate::theme::semibold(12.0), p.warning);
+                ui.painter().text(Pos2::new(cr.right() - 10.0, cr.center().y), Align2::RIGHT_CENTER, "›", crate::theme::semibold(14.0), p.warning);
+                if cresp.on_hover_text("Open Chord resolver").clicked() {
+                    roll.chords_open = !roll.chords_open;
+                }
+                ui.add_space(6.0);
+            }
+            // 32 px split CTA: left flex `#efc16a` (`radius: 5 0 0 5`), right 30 px `#d7ae5f` (`radius: 0 5 5 0`).
+            let (cta_r, _) = ui.allocate_exact_size(egui::vec2(full_w, 32.0), egui::Sense::hover());
+            let more_w = 30.0;
+            let go_r = Rect::from_min_max(cta_r.min, Pos2::new((cta_r.right() - more_w).max(cta_r.left() + 40.0), cta_r.bottom()));
+            let more_r = Rect::from_min_max(Pos2::new(go_r.right(), cta_r.top()), cta_r.max);
+            let go_sense = if disabled { egui::Sense::hover() } else { egui::Sense::click() };
+            let go_resp = ui.interact(go_r, ui.scope_id().with("ks-gen-go"), go_sense);
+            let more_resp = ui.interact(more_r, ui.scope_id().with("ks-gen-more"), go_sense).on_hover_text("More Generate options");
+
+            let gold = Color32::from_rgb(0xef, 0xc1, 0x6a);
+            let gold_hover = Color32::from_rgb(0xf5, 0xce, 0x82);
+            let gold_more = Color32::from_rgb(0xd7, 0xae, 0x5f);
+            let gold_more_hover = Color32::from_rgb(0xe3, 0xbc, 0x70);
+
+            let go_fill = if disabled { p.selected } else if go_resp.hovered() { gold_hover } else { gold };
+            let more_fill = if disabled { p.selected } else if more_resp.hovered() { gold_more_hover } else { gold_more };
+            let ink = if disabled { p.disabled } else { Color32::BLACK };
+
+            ui.painter().rect_filled(go_r, egui::CornerRadius { nw: 5, ne: 0, sw: 5, se: 0 }, go_fill);
+            ui.painter().text(go_r.center(), Align2::CENTER_CENTER, "Generate [Keysounds]", crate::theme::semibold(12.0), ink);
+            ui.painter().rect_filled(more_r, egui::CornerRadius { nw: 0, ne: 5, sw: 0, se: 5 }, more_fill);
+            ui.painter().vline(more_r.left() + 0.5, more_r.top()..=more_r.bottom(), Stroke::new(1.0, Color32::from_black_alpha(89)));
+            ui.painter().text(more_r.center(), Align2::CENTER_CENTER, "▾", crate::theme::semibold(12.0), ink);
+
+            if !disabled && go_resp.clicked() {
+                generate = true;
+            }
+            if !disabled {
+                egui::Popup::menu(&more_resp).show(|ui| {
+                    ui.set_min_width(180.0);
+                    if ui.button("Generate [Keysounds]").clicked() {
+                        generate = true;
+                        ui.close();
+                    }
+                    if ui.button("Bounce & Deduplicate…").clicked() {
+                        roll.bounce = true;
+                        ui.close();
+                    }
+                });
+            }
+        });
+
     if generate {
         match app.keysounds_action(&json!({ "kind": "generate_keysounds" })) {
             Ok(answer) => {
@@ -891,39 +1023,75 @@ pub fn sync_text(result: &Value) -> String {
     format!("{synced} {} synced{}", if synced == 1 { "note" } else { "notes" }, if unsynced > 0 { format!(" ({unsynced} not near an object).") } else { ".".into() })
 }
 
-/// The chord resolver (Tauri `ChordResolverPopover`): the first chord, the two ways to resolve it,
-/// Audition, Apply to This Chord, Apply to All.
+/// The chord resolver (Tauri `ChordResolverPopover`): 340 px popover, `#151517` + `1 px #2b2b30`,
+/// `10 px` radius, `#1c1c1f` `8 px`-radius option cards (`#5ac8fa` border when picked), and primary CTAs.
 pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
     let Some(summary) = roll.summary.clone().filter(|s| roll.chords_open && !s.chord_conflicts.is_empty()) else {
         roll.chords_open = false;
         return;
     };
+    let p = crate::theme::palette();
     let chord = summary.chord_conflicts[0].clone();
     let total = summary.chord_conflicts.len();
     let mut open = true;
     let mut asks = Vec::new();
-    egui::Window::new("Chord resolver").open(&mut open).collapsible(false).resizable(false).default_width(340.0).show(ctx, |ui| {
-        ui.label(RichText::new(format!("Chord: {}", ks::format_chord_pitches(&chord.pitches))).strong());
-        ui.label(RichText::new("osu!standard plays one sample per hit circle (storyboard samples are not used so notes never go silent when storyboards are off).").small().weak());
-        for (id, label, about) in ks::CHORD_STRATEGIES {
-            ui.radio_value(&mut roll.policy, id, RichText::new(label).strong());
-            ui.label(RichText::new(about).small().weak());
-        }
-        ui.horizontal(|ui| {
-            if ui.button("▶ Audition").clicked() {
-                for pitch in &chord.pitches {
-                    asks.push(Ask::Preview(*pitch, 100));
+    let frame = egui::Frame::new()
+        .fill(p.panel)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(10)
+        .inner_margin(14)
+        .shadow(egui::Shadow { offset: [0, 10], blur: 28, spread: 0, color: Color32::from_black_alpha(150) });
+    egui::Window::new("Chord resolver")
+        .id(egui::Id::unique("ks-chord-resolver"))
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .fixed_size(egui::vec2(340.0, 0.0))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("Chord: {}", ks::format_chord_pitches(&chord.pitches))).size(13.5).family(crate::theme::semi_family()).color(p.text));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::chrome::close_button(ui).clicked() {
+                        open = false;
+                    }
+                });
+            });
+            ui.label(RichText::new("osu!standard plays one sample per hit circle (storyboard samples are not used so notes never go silent when storyboards are off).").size(11.5).color(p.secondary));
+            for (id, label, about) in ks::CHORD_STRATEGIES {
+                let picked = roll.policy == id;
+                let card = egui::Frame::new()
+                    .fill(p.chrome)
+                    .stroke(Stroke::new(1.0, if picked { p.accent } else { p.border }))
+                    .corner_radius(8)
+                    .inner_margin(8)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            let _ = ui.radio(picked, RichText::new(label).size(12.0).family(crate::theme::semi_family()).color(p.text));
+                        });
+                        ui.label(RichText::new(about).size(11.0).color(p.muted));
+                    });
+                if card.response.interact(egui::Sense::click()).clicked() {
+                    roll.policy = id;
                 }
             }
-            if ui.button("Apply to This Chord").clicked() {
-                asks.push(Ask::Send(json!({ "kind": "resolve_chord", "trackId": chord.track_id, "timeMs": chord.time_ms, "policy": roll.policy })));
-            }
-            if ui.button(format!("Apply to All {total} {}", if total == 1 { "Chord" } else { "Chords" })).clicked() {
-                asks.push(Ask::Send(json!({ "kind": "resolve_all_chords", "policy": roll.policy })));
-                roll.chords_open = false;
-            }
+            ui.horizontal(|ui| {
+                if crate::chrome::secondary_button(ui, "▶ Audition", true).clicked() {
+                    for pitch in &chord.pitches {
+                        asks.push(Ask::Preview(*pitch, 100));
+                    }
+                }
+                if crate::chrome::secondary_button(ui, "Apply to This", true).clicked() {
+                    asks.push(Ask::Send(json!({ "kind": "resolve_chord", "trackId": chord.track_id, "timeMs": chord.time_ms, "policy": roll.policy })));
+                }
+                if crate::chrome::primary_button(ui, &format!("Apply All ({total})"), true).clicked() {
+                    asks.push(Ask::Send(json!({ "kind": "resolve_all_chords", "policy": roll.policy })));
+                    open = false;
+                }
+            });
         });
-    });
     if !open {
         roll.chords_open = false;
     }

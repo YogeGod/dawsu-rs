@@ -452,12 +452,15 @@ impl eframe::App for Native {
         }
 
         // The header row as Tauri's (`header.rs`): mark, menus, map chip, transport, Export…, Save, panels.
+        // On the Start screen (no open map or File › Start screen), show only brand + menus pill.
+        let showing_start = self.app.document().is_none() || self.start.home;
         let chrome_fill = theme::palette().chrome;
         let menu_checks = menus::Checks { used_only: self.lane_options.used.is_some(), show_waveform: self.view.show_waveform, sound_first: self.view.sound_first, playback_start: self.playback_start };
         let selection_time = self.scene.as_ref().and_then(|s| s.selection.as_ref()).filter(|s| s.count > 0).map(|s| transport::osu_timestamp(s.start));
         let mut header_right = header::Right::default();
         let asked = egui::Panel::top("menu").exact_size(52.0).frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0))).show(ui, |ui| {
-            ui.horizontal_centered(|ui| {
+            let bar_rect = ui.max_rect();
+            let asked = ui.horizontal_centered(|ui| {
                 header::brand(ui);
                 ui.add_space(12.0);
                 chrome::divider(ui);
@@ -469,19 +472,36 @@ impl eframe::App for Native {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     egui::MenuBar::new().ui(ui, |ui| menus::show(ui, &mut self.app, menu_checks)).inner
                 }).inner;
-                ui.add_space(12.0);
-                header::map_chip(ui, &mut self.app, self.scene.as_ref());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    header_right = header::right(ui, &mut self.app, &mut self.mixer.open);
-                    // The transport sits in the middle of the room left, as Tauri centres it.
-                    ui.add_space(((ui.available_width() - 562.0) / 2.0).max(8.0));
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add_space(((ui.available_width() - 562.0) / 2.0).max(0.0));
-                        transport::show(ui, &mut self.app, &mut self.transport, selection_time.as_deref(), self.playback_start);
+                if !showing_start {
+                    ui.add_space(12.0);
+                    // Reserve ~316 px for right-side controls (Export/Save/panels) + ~560 px for transport
+                    // + 24 px gaps so map_chip never crowds transport into Export….
+                    let chip_max = (ui.available_width() - 316.0 - 560.0 - 24.0).clamp(120.0, 290.0);
+                    header::map_chip(ui, &mut self.app, self.scene.as_ref(), chip_max);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        header_right = header::right(ui, &mut self.app, &mut self.mixer.open);
+                        ui.add_space(8.0);
+                        // Transport sits centered in the remaining space between map_chip and Export…,
+                        // strictly clipped to that rect so it can never overlap Export….
+                        let transport_slot = ui.available_rect_before_wrap();
+                        if transport_slot.width() > 40.0 {
+                            ui.scope_builder(egui::UiBuilder::new().max_rect(transport_slot), |ui| {
+                                ui.set_clip_rect(transport_slot);
+                                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    ui.add_space(((transport_slot.width() - 528.0) / 2.0).max(0.0));
+                                    transport::show(ui, &mut self.app, &mut self.transport, selection_time.as_deref(), self.playback_start);
+                                });
+                            });
+                        }
                     });
-                });
+                }
                 asked
-            }).inner
+            }).inner;
+            if showing_start {
+                let y = bar_rect.bottom() - 0.5;
+                ui.painter().line_segment([egui::pos2(bar_rect.left() - 16.0, y), egui::pos2(bar_rect.right() + 16.0, y)], egui::Stroke::new(1.0, theme::palette().border));
+            }
+            asked
         }).inner;
         if header_right.export {
             self.export.open = true;
@@ -609,6 +629,17 @@ impl eframe::App for Native {
                     None => {}
                 }
         }
+        let showing_start = self.app.document().is_none() || self.start.home;
+        self.mixer_rect = None;
+        if showing_start {
+            self.panel_rects = (None, None);
+            self.view.mixer = false;
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::palette().canvas)).show(ui, |ui| {
+                if let Some(start::Ask::Preferences(tab)) = start::show(ui, &mut self.app, &mut self.start) {
+                    self.prefs.show_tab(tab);
+                }
+            });
+        } else {
         // The ribbon as Tauri's (`#editor-ribbon`): 43 px on the chrome colour, groups in black wells.
         egui::Panel::top("transport").exact_size(43.0).frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0))).show(ui, |ui| {
             ui.horizontal_centered(|ui| {
@@ -623,14 +654,23 @@ impl eframe::App for Native {
                     self.token = None;
                 }
                 if self.keys_mode {
-                    ui.separator();
-                    ui.toggle_value(&mut self.roll.ghosts, "Ghosts").on_hover_text("The other tracks' notes, greyed");
-                    ui.toggle_value(&mut self.roll.object_lines, "Object lines").on_hover_text("A line at each hit object");
-                    let typing = if self.roll.typing.enabled { format!("Typing {}", keysounds::typing_readout(&self.roll.typing)) } else { "Typing".to_string() };
-                    if ui.selectable_label(self.roll.typing.enabled, typing).on_hover_text("Musical Typing (Alt+K): A to ' play white keys, W E T Y U O P black keys; Z X octave, C V velocity").clicked() {
-                        self.roll.typing.enabled = !self.roll.typing.enabled;
-                        self.roll.held.clear();
-                    }
+                    ui.add_space(8.0);
+                    chrome::well(ui, 32.0, |ui| {
+                        let ghosts = chrome::pill(ui, chrome::Pill { font: 12.0, icon_size: 13.0, accent_border: true, ..chrome::Pill::new(Some("Layers"), "Ghosts", self.roll.ghosts) });
+                        if ghosts.on_hover_text("The other tracks' notes, greyed").clicked() {
+                            self.roll.ghosts = !self.roll.ghosts;
+                        }
+                        let lines = chrome::pill(ui, chrome::Pill { font: 12.0, icon_size: 13.0, accent_border: true, ..chrome::Pill::new(Some("ObjectLines"), "Object lines", self.roll.object_lines) });
+                        if lines.on_hover_text("A line at each hit object").clicked() {
+                            self.roll.object_lines = !self.roll.object_lines;
+                        }
+                        let typing_label = if self.roll.typing.enabled { format!("Typing {}", keysounds::typing_readout(&self.roll.typing)) } else { "Typing".to_string() };
+                        let typing = chrome::pill(ui, chrome::Pill { font: 12.0, icon_size: 13.0, accent_border: true, ..chrome::Pill::new(Some("Keyboard"), &typing_label, self.roll.typing.enabled) });
+                        if typing.on_hover_text("Musical Typing (Alt+K): A to ' play white keys, W E T Y U O P black keys; Z X octave, C V velocity").clicked() {
+                            self.roll.typing.enabled = !self.roll.typing.enabled;
+                            self.roll.held.clear();
+                        }
+                    });
                 }
             });
         });
@@ -679,6 +719,11 @@ impl eframe::App for Native {
                     self.app.save_preferences();
                 }
             });
+            if self.keys_mode {
+                egui::Panel::bottom("inspector-ks-foot").frame(egui::Frame::NONE).show(ui, |ui| {
+                    roll::inspector_footer(ui, &mut self.app, &mut self.roll);
+                });
+            }
             let inner = ui.style().clone();
             let style = ui.style_mut();
             style.spacing.scroll = egui::style::ScrollStyle { bar_width: 9.0, bar_inner_margin: 12.0, bar_outer_margin: 1.0, dormant_background_opacity: 1.0, active_background_opacity: 1.0, interact_background_opacity: 1.0, dormant_handle_opacity: 1.0, active_handle_opacity: 1.0, interact_handle_opacity: 1.0, ..egui::style::ScrollStyle::solid() };
@@ -692,6 +737,7 @@ impl eframe::App for Native {
                 // The map preview sits at the top of the Inspector while View › Map preview is on.
                 if self.map_preview {
                     let (app, state, window) = (&self.app, &mut self.preview, &mut self.preview_window);
+                    let top = ui.cursor().top();
                     inspector::collapsing(ui, "Map preview", true, |ui| {
                         if *window {
                             ui.label(egui::RichText::new("The map preview is in its own window.").color(theme::palette().secondary));
@@ -705,6 +751,7 @@ impl eframe::App for Native {
                             }
                         }
                     });
+                    inspector::static_grip(ui, top);
                 }
                 inspector::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.inspector, self.keys_mode);
             });
@@ -718,28 +765,7 @@ impl eframe::App for Native {
             });
             self.app.save_preferences();
         }
-        self.mixer_rect = None;
-        if self.mixer.open && self.app.preferences().show_controller {
-            let panel = egui::Panel::bottom("mixer").resizable(true).default_size(250.0).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button(if self.keys_mode { "Velocity" } else { "Volume" }).on_hover_text("The lane in this panel").clicked() {
-                        self.mixer.open = false;
-                    }
-                    let _ = ui.add(egui::Button::selectable(true, "Mixer"));
-                });
-                mixer::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.mixer);
-            });
-            self.mixer_rect = Some(panel.response.rect);
-        }
         self.view.mixer = self.mixer.open;
-        // No difficulty open, or File › Start screen: the start screen in the timeline's place.
-        if self.app.document().is_none() || self.start.home {
-            egui::CentralPanel::default().show(ui, |ui| {
-                if let Some(start::Ask::Preferences(tab)) = start::show(ui, &mut self.app, &mut self.start) {
-                    self.prefs.show_tab(tab);
-                }
-            });
-        } else {
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             // The Base and difficulty strip above the timeline (Tauri `BaseDiffStrip`).
@@ -789,6 +815,13 @@ impl eframe::App for Native {
             let keys = self.keys_mode.then_some(timeline::Keys { roll: &mut self.roll, snap: &snap, draw_key: draw_key.as_deref() });
             let area = ui.available_rect_before_wrap();
             let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, self.graph.viewer(), &mut self.preview.skin);
+            self.mixer_rect = self.view.mixer_rect;
+            if let Some(mr) = self.mixer_rect {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(mr), |ui| {
+                    ui.set_clip_rect(mr);
+                    mixer::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.mixer);
+                });
+            }
             // The overview row's header cell (timeline.rs: the header's width, the bottom 45 px).
             let cell = egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - 45.0), egui::pos2(area.left() + timeline::header_width(ctx.content_rect().width()), area.bottom()));
             diagnostics::show(ui, &mut self.app, self.scene.as_ref(), &mut self.ribbon, cell, self.view.sound_first);
@@ -798,6 +831,7 @@ impl eframe::App for Native {
             for action in actions { match action {
                 timeline::Action::Keys(ask) => self.roll.run(&mut self.app, ask),
                 timeline::Action::OpenMixer => self.mixer.open(),
+                timeline::Action::CloseMixer => self.mixer.open = false,
                 timeline::Action::RampShape(shape) => self.app.set_ramp_shape(shape),
                 timeline::Action::Seek(ms) => self.app.seek(ms),
                 timeline::Action::Snap(divisor) => {

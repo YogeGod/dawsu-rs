@@ -49,54 +49,60 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
     let p = &crate::theme::palette();
     let mut load = None;
     let mut open = true;
-    egui::Window::new("Drum instrument (VST3)").id(egui::Id::unique("drum-vst")).open(&mut open).collapsible(false).default_width(560.0).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
-        let line = match &live {
-            None if state.status.is_empty() => "No VST3 drum instrument loaded.".to_string(),
-            None => state.status.clone(),
-            Some((name, _, true, lanes)) => format!("Live · {lanes} mapped lanes · {}", if name.is_empty() { "VST3" } else { name }),
-            Some((name, ..)) => format!("Sample playback (loaded: {})", if name.is_empty() { "VST3" } else { name }),
-        };
-        ui.label(RichText::new(line).small().color(p.secondary));
-        let mut enabled = live.as_ref().is_some_and(|l| l.2);
-        if ui.add_enabled(loaded, egui::Checkbox::new(&mut enabled, "Play the drum rows through the VST3 instrument")).changed() {
-            drums.sync_app(app);
-            app.set_drum_vst_enabled(enabled);
-        }
-        ui.separator();
-        let installed = state.installed.clone().unwrap_or_default();
-        ui.horizontal(|ui| {
-            let current = state.picked.clone().or_else(|| live.as_ref().map(|l| PathBuf::from(&l.1)));
-            let shown = current.as_ref().map_or_else(
-                || if installed.is_empty() { "No .vst3 plug-ins found in VST3 folder".to_string() } else { "Choose VST3 drum instrument…".to_string() },
-                |path| installed.iter().find(|i| &i.1 == path).map_or_else(|| path.display().to_string(), |i| i.0.clone()),
-            );
-            egui::ComboBox::from_id_salt("drum-vst-pick").selected_text(shown).width(260.0).show_ui(ui, |ui| {
-                for (label, path) in &installed {
-                    if ui.selectable_label(current.as_ref() == Some(path), label).clicked() {
-                        state.picked = Some(path.clone());
+    let mut spec = crate::chrome::ModalSpec::new("drum-vst", "Drum instrument (VST3)", 620.0);
+    spec.radius = 12;
+    spec.backdrop_alpha = 166;
+    let mut render_now = false;
+    crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+        m.body(|ui| {
+            let line = match &live {
+                None if state.status.is_empty() => "No VST3 drum instrument loaded.".to_string(),
+                None => state.status.clone(),
+                Some((name, _, true, lanes)) => format!("Live · {lanes} mapped lanes · {}", if name.is_empty() { "VST3" } else { name }),
+                Some((name, ..)) => format!("Sample playback (loaded: {})", if name.is_empty() { "VST3" } else { name }),
+            };
+            ui.label(RichText::new(line).small().color(p.secondary));
+            let mut enabled = live.as_ref().is_some_and(|l| l.2);
+            let was_enabled = enabled;
+            crate::chrome::switch_row(ui, &mut enabled, "Play the drum rows through the VST3 instrument", loaded);
+            if enabled != was_enabled {
+                drums.sync_app(app);
+                app.set_drum_vst_enabled(enabled);
+            }
+            ui.separator();
+            let installed = state.installed.clone().unwrap_or_default();
+            ui.horizontal(|ui| {
+                let current = state.picked.clone().or_else(|| live.as_ref().map(|l| PathBuf::from(&l.1)));
+                let shown = current.as_ref().map_or_else(
+                    || if installed.is_empty() { "No .vst3 plug-ins found in VST3 folder".to_string() } else { "Choose VST3 drum instrument…".to_string() },
+                    |path| installed.iter().find(|i| &i.1 == path).map_or_else(|| path.display().to_string(), |i| i.0.clone()),
+                );
+                egui::ComboBox::from_id_salt("drum-vst-pick").selected_text(shown).width(260.0).show_ui(ui, |ui| {
+                    for (label, path) in &installed {
+                        if ui.selectable_label(current.as_ref() == Some(path), label).clicked() {
+                            state.picked = Some(path.clone());
+                        }
                     }
+                });
+                if crate::chrome::primary_button(ui, "Load", state.picked.is_some()).clicked() {
+                    load = state.picked.clone();
+                }
+                if crate::chrome::secondary_button(ui, "Browse…", true).clicked()
+                    && let Some(path) = rfd::FileDialog::new().set_title("Choose a VST3 instrument").add_filter("VST3 plug-in", &["vst3"]).pick_file()
+                {
+                    load = Some(path);
+                }
+                if crate::chrome::secondary_button(ui, "Refresh", true).clicked() {
+                    state.installed = None;
                 }
             });
-            if ui.add_enabled(state.picked.is_some(), egui::Button::new("Load")).clicked() {
-                load = state.picked.clone();
-            }
-            if ui.button("Browse…").clicked()
-                && let Some(path) = rfd::FileDialog::new().set_title("Choose a VST3 instrument").add_filter("VST3 plug-in", &["vst3"]).pick_file()
-            {
-                load = Some(path);
-            }
-            if ui.button("Refresh").clicked() {
-                state.installed = None;
-            }
-        });
-        ui.add_enabled_ui(loaded, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Open instrument").clicked()
+                if crate::chrome::secondary_button(ui, "Open instrument", loaded).clicked()
                     && let Err(error) = app.open_drum_vst_editor()
                 {
                     state.status = error;
                 }
-                if ui.button("Save state…").clicked()
+                if crate::chrome::secondary_button(ui, "Save state…", loaded).clicked()
                     && let Some(path) = rfd::FileDialog::new().set_title("Save Drum VST3 state").set_file_name("drums-state.bin").add_filter("VST3 state", &["bin", "vststate"]).save_file()
                 {
                     state.status = match app.save_drum_vst_session_state().map_err(|e| e.to_string()).and_then(|b64| std::fs::write(&path, b64.as_bytes()).map_err(|e| e.to_string())) {
@@ -104,7 +110,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
                         Err(error) => error,
                     };
                 }
-                if ui.button("Load state…").clicked()
+                if crate::chrome::secondary_button(ui, "Load state…", loaded).clicked()
                     && let Some(path) = rfd::FileDialog::new().set_title("Load Drum VST3 state").add_filter("VST3 state", &["bin", "vststate"]).pick_file()
                 {
                     state.status = match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|raw| app.restore_drum_vst_state_b64(raw.trim()).map_err(|e| e.to_string())) {
@@ -112,52 +118,66 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
                         Err(error) => error,
                     };
                 }
-                if ui.button("Save to session").clicked() {
+                if crate::chrome::secondary_button(ui, "Save to session", loaded).clicked() {
                     state.status = match app.save_drum_vst_session_state() {
                         Ok(_) => "Instrument preset saved to this map's session.".into(),
                         Err(error) => error.to_string(),
                     };
                 }
-                if ui.button("Unload").clicked() {
+                if crate::chrome::danger_button(ui, "Unload", false, loaded).clicked() {
                     app.unload_drum_vst();
                     drums.sync_app(app);
                 }
             });
-        });
-        ui.separator();
-        ui.checkbox(&mut state.exact, "Exact per-volume WAVs (off = Tiered)");
-        let now = ui.input(|i| i.time);
-        let stale = state.plan.as_ref().is_none_or(|(at, exact, _)| now - at > 1.0 || *exact != state.exact);
-        let plan = if !stale {
-            state.plan.as_ref().map(|p| p.2.clone()).unwrap_or_default()
-        } else if loaded {
-            drums.sync_app(app);
-            match app.plan_drum_vst_render(mode(state.exact)) {
-                Ok(plan) => format!("{} → {} ({}).", plural(plan.assignments.len(), "mapped hit", "mapped hits"), plural(plan.jobs.len(), "WAV file", "WAV files"), if state.exact { "exact per-volume" } else { "tiered velocity" }),
-                Err(error) => error,
-            }
-        } else {
-            "Load a VST3 drum instrument to render WAVs.".into()
-        };
-        if stale {
-            state.plan = Some((now, state.exact, plan.clone()));
-            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
-        }
-        ui.label(RichText::new(plan).small().color(p.secondary));
-        if ui.add_enabled(loaded, egui::Button::new("Render drums to WAVs…")).clicked() {
-            drums.sync_app(app);
-            state.render = match app.render_drum_vst_with_options(mode(state.exact), BounceAudioFormat::Wav16, false, true) {
-                Ok((plan, outputs)) => {
-                    drums.sync_app(app);
-                    format!("Staged {} and switched {} onto lanes (written to the mapset when you Save).", plural(outputs.len(), "WAV file", "WAV files"), plural(plan.assignments.len(), "mapped hit", "mapped hits"))
+            ui.separator();
+            crate::chrome::switch_row(ui, &mut state.exact, "Exact per-volume WAVs (off = Tiered)", true);
+            let now = ui.input(|i| i.time);
+            let stale = state.plan.as_ref().is_none_or(|(at, exact, _)| now - at > 1.0 || *exact != state.exact);
+            let plan = if !stale {
+                state.plan.as_ref().map(|p| p.2.clone()).unwrap_or_default()
+            } else if loaded {
+                drums.sync_app(app);
+                match app.plan_drum_vst_render(mode(state.exact)) {
+                    Ok(plan) => format!("{} → {} ({}).", plural(plan.assignments.len(), "mapped hit", "mapped hits"), plural(plan.jobs.len(), "WAV file", "WAV files"), if state.exact { "exact per-volume" } else { "tiered velocity" }),
+                    Err(error) => error,
                 }
-                Err(error) => error,
+            } else {
+                "Load a VST3 drum instrument to render WAVs.".into()
             };
-        }
-        if !state.render.is_empty() {
-            ui.label(RichText::new(&state.render).small());
+            if stale {
+                state.plan = Some((now, state.exact, plan.clone()));
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+            }
+            ui.label(RichText::new(plan).small().color(p.secondary));
+            if !state.render.is_empty() {
+                ui.label(RichText::new(&state.render).small());
+            }
+        });
+        let mut close_now = false;
+        m.footer(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if crate::chrome::primary_button(ui, "Render drums to WAVs…", loaded).clicked() {
+                    render_now = true;
+                }
+                if crate::chrome::secondary_button(ui, "Close", true).clicked() {
+                    close_now = true;
+                }
+            });
+        });
+        if close_now {
+            m.close();
         }
     });
+    if render_now {
+        drums.sync_app(app);
+        state.render = match app.render_drum_vst_with_options(mode(state.exact), BounceAudioFormat::Wav16, false, true) {
+            Ok((plan, outputs)) => {
+                drums.sync_app(app);
+                format!("Staged {} and switched {} onto lanes (written to the mapset when you Save).", plural(outputs.len(), "WAV file", "WAV files"), plural(plan.assignments.len(), "mapped hit", "mapped hits"))
+            }
+            Err(error) => error,
+        };
+    }
     if let Some(path) = load {
         // The plug-in loads on the UI thread, as the instrument slot's pick does.
         match app.load_drum_vst(path, None) {

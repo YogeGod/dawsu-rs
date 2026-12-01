@@ -166,75 +166,96 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut StemWindow
     let ((primary, primary_again), secondary) = dialog_buttons(&status);
     let mut start = None;
     let mut open = true;
-    egui::Window::new("Separate drums (AI)").id(egui::Id::unique("stem-separation")).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).open(&mut open).collapsible(false).default_width(460.0).show(ctx, |ui| {
-        let first = first_use_copy(&status);
-        ui.label(format!(
-            "Optional: splits the song into a drums-only track locally on your CPU so you can flip between Song and Drums with T.{}",
-            if first.is_empty() { String::new() } else { format!(" {first}.") }
-        ));
-        ui.add_space(6.0);
-        egui::Grid::new("stem-summary").num_columns(2).show(ui, |ui| {
-            ui.label(RichText::new("Model").color(p.secondary));
-            ui.label(format_model_status(&status));
-            ui.end_row();
-            if let Some(song) = &status.song_name {
-                ui.label(RichText::new("Song").color(p.secondary));
-                ui.label(song);
-                ui.end_row();
+    let mut spec = crate::chrome::ModalSpec::new("stem-separation", "Separate drums (AI)", 500.0);
+    spec.header_h = 50.0;
+    spec.max_height = 540.0;
+    spec.body_margin = egui::Margin::symmetric(20, 18);
+    crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+        m.body(|ui| {
+            ui.spacing_mut().item_spacing.y = 12.0;
+            let first = first_use_copy(&status);
+            ui.label(RichText::new(format!(
+                "Optional: splits the song into a drums-only track locally on your CPU so you can flip between Song and Drums with T.{}",
+                if first.is_empty() { String::new() } else { format!(" {first}.") }
+            )).size(12.5).color(p.secondary));
+            egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(7).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                egui::Grid::new("stem-summary").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
+                    ui.label(RichText::new("Model").color(p.muted));
+                    ui.label(format_model_status(&status));
+                    ui.end_row();
+                    if let Some(song) = &status.song_name {
+                        ui.label(RichText::new("Song").color(p.muted));
+                        ui.label(song);
+                        ui.end_row();
+                    }
+                    if status.cached_stem_path.is_some() {
+                        ui.label(RichText::new("Cached drums").color(p.muted));
+                        ui.label("Saved in app cache (mapset folder untouched)");
+                        ui.end_row();
+                    }
+                });
+            });
+            let line = format_job_status(Some(&status.job), status.job_matches_open_song);
+            if is_running || !line.is_empty() {
+                egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(7).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(&line).size(12.0));
+                    if is_running {
+                        let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
+                        ui.painter().rect_filled(bar, 3.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 20));
+                        let frac = progress_percent(Some(&status.job)).map_or(0.35, |v| v as f32 / 100.0);
+                        let fill_r = egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * frac.clamp(0.0, 1.0), bar.height()));
+                        ui.painter().rect_filled(fill_r, 3.0, p.accent);
+                    }
+                });
             }
-            if status.cached_stem_path.is_some() {
-                ui.label(RichText::new("Cached drums").color(p.secondary));
-                ui.label("Saved in app cache (mapset folder untouched)");
-                ui.end_row();
+            ui.horizontal(|ui| {
+                let can = has_doc && status.song_loaded;
+                if crate::chrome::primary_button(ui, if is_running { "Separating…" } else { primary }, can && !is_running).clicked() {
+                    start = Some(primary_again);
+                }
+                if let Some((label, again)) = secondary.filter(|_| !is_running)
+                    && crate::chrome::secondary_button(ui, label, can).clicked()
+                {
+                    start = Some(again);
+                }
+                if is_running && crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                    state.error.clear();
+                    state.status = Some(app.stem_separation_cancel());
+                }
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                if crate::chrome::secondary_button(ui, "Load your own stem file…", !is_running).clicked()
+                    && let Some(file) = rfd::FileDialog::new().set_title("Pick a drum stem").add_filter("Audio", &["wav", "ogg", "mp3", "flac"]).pick_file()
+                {
+                    app.load_drum_stem(file);
+                    state.open = false;
+                }
+                if status.model_ready && crate::chrome::danger_button(ui, "Remove downloaded model", false, !is_running).clicked() {
+                    state.confirm_remove = true;
+                }
+            });
+            if !state.error.is_empty() {
+                ui.label(RichText::new(&state.error).color(p.error));
+            } else if !state.notice.is_empty() {
+                egui::Frame::new().fill(egui::Color32::from_rgba_unmultiplied(79, 168, 255, 31)).corner_radius(6).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(&state.notice).size(12.0).color(p.text));
+                });
             }
         });
-        let line = format_job_status(Some(&status.job), status.job_matches_open_song);
-        if is_running || !line.is_empty() {
-            ui.add_space(6.0);
-            ui.label(&line);
-            if is_running {
-                match progress_percent(Some(&status.job)) {
-                    Some(pct) => ui.add(egui::ProgressBar::new(pct as f32 / 100.0)),
-                    None => ui.add(egui::ProgressBar::new(0.0).animate(true)),
-                };
-            }
-        }
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            let can = has_doc && status.song_loaded;
-            if ui.add_enabled(can && !is_running, egui::Button::new(RichText::new(if is_running { "Separating…" } else { primary }).strong())).clicked() {
-                start = Some(primary_again);
-            }
-            if let Some((label, again)) = secondary.filter(|_| !is_running)
-                && ui.add_enabled(can, egui::Button::new(label)).clicked()
-            {
-                start = Some(again);
-            }
-            if is_running && ui.button("Cancel").clicked() {
-                state.error.clear();
-                state.status = Some(app.stem_separation_cancel());
-            }
+        let mut close_now = false;
+        m.footer(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if crate::chrome::secondary_button(ui, "Close", true).clicked() {
+                    close_now = true;
+                }
+            });
         });
-        ui.separator();
-        ui.horizontal(|ui| {
-            if ui.add_enabled(!is_running, egui::Button::new("Load your own stem file…")).clicked()
-                && let Some(file) = rfd::FileDialog::new().set_title("Pick a drum stem").add_filter("Audio", &["wav", "ogg", "mp3", "flac"]).pick_file()
-            {
-                app.load_drum_stem(file);
-                state.open = false;
-            }
-            if status.model_ready && ui.add_enabled(!is_running, egui::Button::new(RichText::new("Remove downloaded model").color(p.error))).clicked() {
-                state.confirm_remove = true;
-            }
-        });
-        if !state.error.is_empty() {
-            ui.label(RichText::new(&state.error).color(p.error));
-        } else if !state.notice.is_empty() {
-            ui.label(RichText::new(&state.notice).color(p.secondary));
-        }
-        ui.add_space(4.0);
-        if ui.button("Close").clicked() {
-            state.open = false;
+        if close_now {
+            m.close();
         }
     });
     if !open {
@@ -256,18 +277,26 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut StemWindow
     }
     if state.confirm_remove {
         let mut answer = None;
-        egui::Modal::new(egui::Id::unique("stem-remove")).show(ctx, |ui| {
-            ui.heading("Remove the downloaded model?");
-            ui.label(format!("The HT-Demucs model ({}) is deleted from this computer. Separating drums again downloads it again.", format_bytes(MODEL_SIZE_BYTES)));
-            ui.horizontal(|ui| {
-                if ui.button("Cancel").clicked() {
-                    answer = Some(false);
-                }
-                if ui.button(RichText::new("Remove").color(p.error)).clicked() {
-                    answer = Some(true);
-                }
+        let mut confirm_open = true;
+        let spec = crate::chrome::ModalSpec::new("stem-remove", "Remove the downloaded model?", 440.0);
+        crate::chrome::modal_frame(ctx, spec, &mut confirm_open, |m| {
+            m.body(|ui| {
+                ui.label(format!("The HT-Demucs model ({}) is deleted from this computer. Separating drums again downloads it again.", format_bytes(MODEL_SIZE_BYTES)));
+            });
+            m.footer(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::chrome::danger_button(ui, "Remove", true, true).clicked() {
+                        answer = Some(true);
+                    }
+                    if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                        answer = Some(false);
+                    }
+                });
             });
         });
+        if !confirm_open && answer.is_none() {
+            answer = Some(false);
+        }
         if let Some(yes) = answer {
             state.confirm_remove = false;
             if yes {

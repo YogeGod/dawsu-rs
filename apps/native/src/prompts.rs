@@ -14,24 +14,43 @@ fn name_of(path: &Path) -> String {
 /// A modal window with `title`, its body and its buttons (the last one is the default).
 fn modal(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut egui::Ui), buttons: &[&str]) -> Option<usize> {
     let mut picked = None;
-    egui::Modal::new(egui::Id::unique(("prompt", title))).show(ctx, |ui| {
-        ui.set_max_width(520.0);
-        ui.heading(title);
-        ui.add_space(6.0);
-        egui::ScrollArea::vertical().max_height(360.0).show(ui, body);
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            for (i, label) in buttons.iter().enumerate() {
-                let button = if i + 1 == buttons.len() { egui::Button::new(RichText::new(*label).strong()) } else { egui::Button::new(*label) };
-                if ui.add(button).clicked() {
-                    picked = Some(i);
-                }
-            }
+    let mut open = true;
+    let mut spec = crate::chrome::ModalSpec::new("prompt", title, 520.0);
+    spec.max_height = 420.0;
+    spec.close_on_backdrop = false;
+    spec.close_on_escape = buttons.len() == 1 || buttons.contains(&"Cancel");
+    crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+        m.body(|ui| {
+            egui::ScrollArea::vertical().max_height(360.0).show(ui, body);
         });
-        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            picked = Some(buttons.len() - 1);
-        }
+        m.footer(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for (i, label) in buttons.iter().enumerate().rev() {
+                    let is_primary = i + 1 == buttons.len();
+                    let is_danger = matches!(*label, "Discard" | "Revert");
+                    let resp = if is_danger && is_primary {
+                        crate::chrome::danger_button(ui, label, true, true)
+                    } else if is_danger {
+                        crate::chrome::danger_button(ui, label, false, true)
+                    } else if is_primary {
+                        crate::chrome::primary_button(ui, label, true)
+                    } else {
+                        crate::chrome::secondary_button(ui, label, true)
+                    };
+                    if resp.clicked() {
+                        picked = Some(i);
+                    }
+                }
+            });
+        });
     });
+    if !open && picked.is_none() {
+        picked = buttons.iter().position(|b| *b == "Cancel").or(Some(0));
+    }
+    if picked.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+        picked = Some(buttons.len() - 1);
+    }
     picked
 }
 

@@ -189,43 +189,62 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
     }
     let busy = state.job.is_some();
     let mut open = true;
-    egui::Window::new("Bounce VST3 Drum Kit").id(egui::Id::unique("bounce-kit")).open(&mut open).collapsible(false).default_width(520.0).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
-        ui.add_enabled_ui(!busy, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Velocity mode");
-                egui::ComboBox::from_id_salt("bounce-kit-mode").selected_text(if state.exact { "Exact per volume" } else { "Smart 3-Tier (Ghost / Mid / Hard)" }).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut state.exact, false, "Smart 3-Tier (Ghost / Mid / Hard)");
-                    ui.selectable_value(&mut state.exact, true, "Exact per volume");
+    let mut spec = crate::chrome::ModalSpec::new("bounce-kit", "Bounce VST3 Drum Kit", 620.0);
+    spec.radius = 12;
+    spec.backdrop_alpha = 166;
+    spec.close_on_escape = !busy;
+    spec.close_on_backdrop = !busy;
+    crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+        m.body(|ui| {
+            ui.columns(2, |cols| {
+                cols[0].add_enabled_ui(!busy, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Velocity mode");
+                        egui::ComboBox::from_id_salt("bounce-kit-mode").selected_text(if state.exact { "Exact per volume" } else { "Smart 3-Tier (Ghost / Mid / Hard)" }).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut state.exact, false, "Smart 3-Tier (Ghost / Mid / Hard)");
+                            ui.selectable_value(&mut state.exact, true, "Exact per volume");
+                        });
+                    });
                 });
+                format_choice(&mut cols[1], "bounce-kit-format", &mut state.format, !busy);
             });
+            crate::chrome::switch_row(ui, &mut state.auto_trim, "Auto-trim (-60 dBFS)", !busy);
+            let norm_label = format!("Uniform kit peak normalize ({})", target_dbfs(state.format));
+            crate::chrome::switch_row(ui, &mut state.normalize, &norm_label, !busy);
+            gauge(ui, state.base, state.bounced);
+            if let Some(sample) = sample_bank(ui, &state.samples)
+                && let Some(vst) = app.drum_vst()
+            {
+                let note = sample["pitch"].as_u64().unwrap_or(36).min(127) as u8;
+                vst.preview(note, sample["velocity"].as_u64().unwrap_or(100).clamp(1, 127) as u8);
+            }
         });
-        format_choice(ui, "bounce-kit-format", &mut state.format, !busy);
-        ui.add_enabled(!busy, egui::Checkbox::new(&mut state.auto_trim, "Auto-trim (-60 dBFS)"));
-        ui.add_enabled(!busy, egui::Checkbox::new(&mut state.normalize, format!("Uniform kit peak normalize ({})", target_dbfs(state.format))));
-        gauge(ui, state.base, state.bounced);
-        if let Some(sample) = sample_bank(ui, &state.samples)
-            && let Some(vst) = app.drum_vst()
-        {
-            let note = sample["pitch"].as_u64().unwrap_or(36).min(127) as u8;
-            vst.preview(note, sample["velocity"].as_u64().unwrap_or(100).clamp(1, 127) as u8);
-        }
-        ui.separator();
-        ui.horizontal(|ui| {
+        let mut close_now = false;
+        m.footer(|ui| {
             if busy {
                 ui.spinner();
                 ui.label("Rendering…");
             } else {
-                if ui.button("Render preview").clicked() {
+                if crate::chrome::secondary_button(ui, "Render preview", true).clicked() {
                     state.job = Some((Job::Render, false));
                 }
-                let n = state.samples.len();
-                if ui.add_enabled(n > 0, egui::Button::new(RichText::new(format!("Commit {n} {} to [Hitsounds] →", if n == 1 { "Sample" } else { "Samples" })).strong())).clicked() {
-                    state.job = Some((Job::Commit, false));
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let n = state.samples.len();
+                    let label = format!("Commit {n} {} to [Hitsounds] →", if n == 1 { "Sample" } else { "Samples" });
+                    if crate::chrome::primary_button(ui, &label, n > 0).clicked() {
+                        state.job = Some((Job::Commit, false));
+                    }
+                    if crate::chrome::secondary_button(ui, "Close", true).clicked() {
+                        close_now = true;
+                    }
+                });
             }
         });
+        if close_now {
+            m.close();
+        }
     });
-    if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !busy {
+    if !open && !busy {
         state.open = false;
     }
 }
@@ -315,42 +334,63 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
     let source = preview["sourceNotes"].as_f64().unwrap_or(0.0);
     let mut audition = Vec::new();
     let mut open = true;
-    egui::Window::new("Bounce & Deduplicate Keysounds").id(egui::Id::unique("bounce-keys")).open(&mut open).collapsible(false).default_width(520.0).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
-        ui.label(format!("{} MIDI notes → {} unique samples ({}% deduplicated)", source as i64, samples.len(), dedup_percent(source, samples.len() as f64)));
-        ui.add_enabled_ui(!busy, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Velocity buckets");
-                ui.add(egui::DragValue::new(&mut state.velocity_buckets).range(1..=16));
-                ui.label("Duration step (ms)");
-                ui.add(egui::DragValue::new(&mut state.duration_ms).range(25..=500).speed(25.0));
+    let mut spec = crate::chrome::ModalSpec::new("bounce-keys", "Bounce & Deduplicate Keysounds", 620.0);
+    spec.radius = 12;
+    spec.backdrop_alpha = 166;
+    spec.close_on_escape = !busy;
+    spec.close_on_backdrop = !busy;
+    crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+        m.body(|ui| {
+            ui.label(format!("{} MIDI notes → {} unique samples ({}% deduplicated)", source as i64, samples.len(), dedup_percent(source, samples.len() as f64)));
+            ui.columns(2, |cols| {
+                cols[0].add_enabled_ui(!busy, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Velocity buckets");
+                        ui.add(egui::DragValue::new(&mut state.velocity_buckets).range(1..=16));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Duration step (ms)");
+                        ui.add(egui::DragValue::new(&mut state.duration_ms).range(25..=500).speed(25.0));
+                    });
+                });
+                format_choice(&mut cols[1], "bounce-keys-format", &mut state.format, !busy);
             });
+            let flat_label = format!("Flatten chords (uniform gain {})", target_dbfs(state.format));
+            crate::chrome::switch_row(ui, &mut state.flatten, &flat_label, !busy);
+            gauge(ui, preview["baseBytes"].as_f64().unwrap_or(0.0), preview["bouncedBytes"].as_f64().unwrap_or(0.0));
+            if let Some(sample) = sample_bank(ui, samples) {
+                let pitches: Vec<u8> = sample["pitches"].as_array().map(|a| a.iter().filter_map(Value::as_u64).map(|p| p.min(127) as u8).collect()).unwrap_or_else(|| vec![60]);
+                audition = pitches;
+            }
         });
-        format_choice(ui, "bounce-keys-format", &mut state.format, !busy);
-        ui.add_enabled(!busy, egui::Checkbox::new(&mut state.flatten, format!("Flatten chords (uniform gain {})", target_dbfs(state.format))));
-        gauge(ui, preview["baseBytes"].as_f64().unwrap_or(0.0), preview["bouncedBytes"].as_f64().unwrap_or(0.0));
-        if let Some(sample) = sample_bank(ui, samples) {
-            let pitches: Vec<u8> = sample["pitches"].as_array().map(|a| a.iter().filter_map(Value::as_u64).map(|p| p.min(127) as u8).collect()).unwrap_or_else(|| vec![60]);
-            audition = pitches;
-        }
-        ui.separator();
-        ui.horizontal(|ui| {
+        let mut close_now = false;
+        m.footer(|ui| {
             if busy {
                 ui.spinner();
                 ui.label("Rendering…");
             } else {
-                if ui.button("Render preview").clicked() {
+                if crate::chrome::secondary_button(ui, "Render preview", true).clicked() {
                     state.job = Some((Job::Render, false));
                 }
-                if ui.add_enabled(!samples.is_empty(), egui::Button::new(RichText::new(format!("Commit {} Keysounds to [Hitsounds] →", samples.len())).strong())).clicked() {
-                    state.job = Some((Job::Commit, false));
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let label = format!("Commit {} Keysounds to [Hitsounds] →", samples.len());
+                    if crate::chrome::primary_button(ui, &label, !samples.is_empty()).clicked() {
+                        state.job = Some((Job::Commit, false));
+                    }
+                    if crate::chrome::secondary_button(ui, "Close", true).clicked() {
+                        close_now = true;
+                    }
+                });
             }
         });
+        if close_now {
+            m.close();
+        }
     });
     for pitch in audition {
         roll.run(app, crate::roll::Ask::Preview(pitch, 100));
     }
-    if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !busy {
+    if !open && !busy {
         state.open = false;
     }
 }

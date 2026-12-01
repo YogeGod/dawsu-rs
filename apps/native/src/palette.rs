@@ -209,29 +209,127 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
     if up {
         palette.selected = palette.selected.saturating_sub(1);
     }
+    let p = crate::theme::palette();
     let mut run = None;
-    egui::Window::new("Command palette")
-        .title_bar(false)
-        .anchor(egui::Align2::CENTER_TOP, [0.0, 80.0])
-        .fixed_size([560.0, 420.0])
+    let screen = ctx.content_rect();
+    let top_y = (screen.height() * 0.13).clamp(48.0, 140.0);
+    let list_max_h = (screen.height() * 0.54).clamp(180.0, 400.0);
+    let modal = egui::Modal::new(egui::Id::unique("command-palette"))
+        .backdrop_color(egui::Color32::from_rgba_unmultiplied(0, 0, 0, 143))
+        .area(egui::Area::new(egui::Id::unique("command-palette-area")).anchor(egui::Align2::CENTER_TOP, [0.0, top_y]))
+        .frame(
+            egui::Frame::new()
+                .fill(p.panel)
+                .stroke(egui::Stroke::new(1.0, p.border))
+                .corner_radius(8)
+                .inner_margin(0),
+        )
         .show(ctx, |ui| {
-            let edit = ui.add(egui::TextEdit::singleline(&mut palette.query).hint_text("Type a command…").desired_width(f32::INFINITY));
-            edit.request_focus();
-            if edit.changed() {
-                palette.selected = 0;
-            }
-            ui.separator();
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                for (i, entry) in ranked.iter().take(40).enumerate() {
-                    let recent = if palette.recent.contains(&entry.id) { "  · Recent" } else { "" };
-                    let text = format!("{}{recent}    {}", entry.label, entry.keys.first().map(String::as_str).unwrap_or(""));
-                    let row = ui.selectable_label(i == palette.selected, text).on_hover_text(&entry.group);
-                    if row.clicked() {
-                        run = Some(entry.id.clone());
+            let width = 560.0f32.min((screen.width() - 40.0).max(320.0));
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 0.0;
+
+            // Search bar (#1c1c1f, padding 12 14, 16x16 Search icon, 14 px input, Esc chip).
+            let search_resp = egui::Frame::new()
+                .fill(p.chrome)
+                .corner_radius(egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 })
+                .inner_margin(egui::Margin::symmetric(14, 12))
+                .show(ui, |ui| {
+                    ui.allocate_ui_with_layout(egui::vec2((width - 28.0).max(160.0), 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        if let Some(tex) = crate::chrome::icon(ui.ctx(), "Search") {
+                            let (ir, _) = ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
+                            ui.painter().image(tex.id(), ir, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), p.muted);
+                        }
+                        let esc_w = 34.0;
+                        let edit = ui.add(
+                            egui::TextEdit::singleline(&mut palette.query)
+                                .frame(egui::Frame::NONE)
+                                .font(egui::FontId::proportional(14.0))
+                                .hint_text("Type a command…")
+                                .desired_width((ui.available_width() - esc_w - 10.0).max(120.0)),
+                        );
+                        edit.request_focus();
+                        if edit.changed() {
+                            palette.selected = 0;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            egui::Frame::new()
+                                .fill(p.canvas)
+                                .stroke(egui::Stroke::new(1.0, p.border))
+                                .corner_radius(4)
+                                .inner_margin(egui::Margin::symmetric(6, 2))
+                                .show(ui, |ui| {
+                                    ui.label(egui::RichText::new("Esc").size(10.0).monospace().color(p.muted));
+                                });
+                        });
+                    });
+                });
+            let sr = search_resp.response.rect;
+            ui.painter().line_segment([egui::pos2(sr.left(), sr.bottom() - 0.5), egui::pos2(sr.right(), sr.bottom() - 0.5)], egui::Stroke::new(1.0, p.border));
+
+            // Command list (padding 6, gap 2, 34 px rows, active #084266 + 1 px #5ac8fa + 6x6 dot).
+            egui::Frame::NONE.inner_margin(egui::Margin::same(6)).show(ui, |ui| {
+                ui.set_width((width - 12.0).max(160.0));
+                egui::ScrollArea::vertical().max_height(list_max_h).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let row_w = ui.available_width();
+                    let active_bg = egui::Color32::from_rgb(0x08, 0x42, 0x66);
+                    for (i, entry) in ranked.iter().take(40).enumerate() {
+                        let active = i == palette.selected;
+                        let is_recent = palette.recent.contains(&entry.id);
+                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(row_w, 34.0), egui::Sense::click());
+                        let fill = if active { active_bg } else if resp.hovered() { p.hover } else { egui::Color32::TRANSPARENT };
+                        let stroke = if active { egui::Stroke::new(1.0, p.accent) } else { egui::Stroke::NONE };
+                        let painter = ui.painter();
+                        if fill != egui::Color32::TRANSPARENT || active {
+                            painter.rect(rect, egui::CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
+                        }
+                        let mut x = rect.left() + 10.0;
+                        if active {
+                            painter.circle_filled(egui::pos2(x + 3.0, rect.center().y), 3.0, p.accent);
+                            x += 12.0;
+                        }
+                        let label_g = painter.layout_no_wrap(entry.label.clone(), egui::FontId::proportional(13.0), p.text);
+                        painter.galley(egui::pos2(x, rect.center().y - label_g.size().y * 0.5), label_g.clone(), p.text);
+                        x += label_g.size().x + 8.0;
+                        if is_recent {
+                            let bg = painter.layout_no_wrap("Recent".into(), crate::theme::semibold(10.0), p.accent);
+                            let pr = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 9.0), egui::vec2(bg.size().x + 12.0, 18.0));
+                            painter.rect_filled(pr, egui::CornerRadius::same(9), p.control);
+                            painter.galley(egui::pos2(pr.center().x - bg.size().x * 0.5, pr.center().y - bg.size().y * 0.5), bg, p.accent);
+                        }
+                        let mut rx = rect.right() - 10.0;
+                        if let Some(key) = entry.keys.first().filter(|k| !k.is_empty()) {
+                            let kg = painter.layout_no_wrap(key.clone(), egui::FontId::monospace(11.0), p.secondary);
+                            let kr = egui::Rect::from_min_size(egui::pos2(rx - kg.size().x - 12.0, rect.center().y - 10.0), egui::vec2(kg.size().x + 12.0, 20.0));
+                            painter.rect(kr, egui::CornerRadius::same(4), p.canvas, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                            painter.galley(egui::pos2(kr.center().x - kg.size().x * 0.5, kr.center().y - kg.size().y * 0.5), kg, p.secondary);
+                            rx = kr.left() - 8.0;
+                        }
+                        let gg = painter.layout_no_wrap(entry.group.clone(), egui::FontId::proportional(11.0), p.muted);
+                        if rx - gg.size().x > x + 8.0 {
+                            painter.galley(egui::pos2(rx - gg.size().x, rect.center().y - gg.size().y * 0.5), gg, p.muted);
+                        }
+                        if resp.hovered() {
+                            palette.selected = i;
+                        }
+                        if resp.clicked() {
+                            run = Some(entry.id.clone());
+                        }
                     }
-                }
+                    if ranked.is_empty() {
+                        ui.add_space(12.0);
+                        ui.centered_and_justified(|ui| {
+                            ui.label(egui::RichText::new("No matching commands").size(12.5).color(p.muted));
+                        });
+                    }
+                });
             });
         });
+    if modal.backdrop_response.clicked() {
+        palette.open = false;
+    }
     if enter {
         run = run.or_else(|| ranked.get(palette.selected).map(|e| e.id.clone()));
     }

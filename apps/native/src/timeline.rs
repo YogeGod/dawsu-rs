@@ -22,6 +22,8 @@ pub struct View {
     pub last_row: Option<i32>,
     /// The Mixer tab is open in the bottom panel, in the volume (or velocity) lane's place.
     pub mixer: bool,
+    /// Where the docked Mixer occupies the bottom split's canvas (above Overview), set by `show`.
+    pub mixer_rect: Option<Rect>,
     /// The snap group the wheel steps through (Tauri keeps it beside the snap slider).
     pub snap_group: Option<crate::snap::Group>,
     /// How far the lanes are scrolled down, in px (Tauri's lane column scrolls).
@@ -36,7 +38,7 @@ pub struct View {
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, snap_group: None, row_scroll: 0.0, card: Default::default(), show_waveform: true, sound_first: false }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, card: Default::default(), show_waveform: true, sound_first: false }
     }
 }
 
@@ -493,6 +495,8 @@ pub enum Action {
     Activate(usize),
     /// The bottom panel's Mixer tab was picked.
     OpenMixer,
+    /// The bottom panel's Volume / Velocity tab was picked.
+    CloseMixer,
     /// Something for the keysound roll to do (Keysounds mode).
     Keys(crate::roll::Ask),
     /// The VST tag on a lane's header: route the lane through the drum VST3 instrument, or bypass it.
@@ -636,6 +640,7 @@ const VOLUME_H: f32 = 160.0;
 #[expect(clippy::too_many_arguments, reason = "the editor's state the timeline draws, each owned elsewhere")]
 pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Song, view: &mut View, playhead_ms: f64, mut keys: Option<Keys<'_>>, viewer: Option<&dawsu_application::ViewerOverlay>, skin: &mut crate::skin::Skin) -> Vec<Action> {
     let p = &crate::theme::palette();
+    view.mixer_rect = None;
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     #[expect(non_snake_case, reason = "was a constant; the column now follows the window as Tauri's does")]
     let HEADER_W = header_width(ui.ctx().content_rect().width());
@@ -644,7 +649,14 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let time_left = rect.left() + HEADER_W;
     let volume_scope = volume_rows(lanes_data, app.active_lane());
     let overview = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), rect.max);
-    let lower_h = if view.mixer || !app.preferences().show_controller { 0.0 } else { VOLUME_H };
+    let max_lower = (rect.height() - RULER_H - SONG_H - OVERVIEW_H - 40.0).max(0.0);
+    let lower_h = if !app.preferences().show_controller {
+        0.0
+    } else if view.mixer {
+        (rect.height() * 0.60).clamp(210.0, 300.0).min(max_lower)
+    } else {
+        VOLUME_H.min(max_lower)
+    };
     let volume_lane = Rect::from_min_max(Pos2::new(rect.left() + HEADER_W, overview.top() - lower_h), Pos2::new(rect.right(), overview.top()));
     let main = Rect::from_min_max(rect.min, Pos2::new(rect.right(), volume_lane.top()));
     let song_row = Rect::from_min_max(Pos2::new(time_left, main.top() + RULER_H), Pos2::new(main.right(), main.top() + RULER_H + SONG_H));
@@ -657,12 +669,15 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let mut actions = Vec::new();
     if response.hovered() {
         let hover = ui.input(|i| i.pointer.hover_pos());
+        let on_mixer = view.mixer && hover.is_some_and(|p| volume_lane.contains(p));
         // One wheel notch is one step: read the raw wheel events, not the (possibly smoothed) zoom.
         let notch = ui.input(|i| i.events.iter().find_map(|e| match e {
             egui::Event::MouseWheel { delta, modifiers, .. } if modifiers.command && delta.y != 0.0 => Some(delta.y),
             _ => None,
         }));
-        if hover.is_some_and(|p| p.x < time_left) {
+        if on_mixer {
+            // The docked Mixer owns wheel gestures over its canvas (horizontal scroll, fader fine step).
+        } else if hover.is_some_and(|p| p.x < time_left) {
             header_wheel = hover.zip(notch).map(|(p, dy)| (p.y, if dy < 0.0 { 1 } else { -1 }));
             // A plain wheel over the lane names scrolls the rows, as over the lanes (Tauri's column scrolls).
             if notch.is_none() && keys.is_none() {
@@ -820,7 +835,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         // Select and Range can start a box anywhere on the lanes; the other tools need a lane.
         let boxes = !pressed_right && matches!(app.tool(), dawsu_editor::tools::ToolKind::Select | dawsu_editor::tools::ToolKind::Range);
         let on_lanes = lanes.contains(pos) && !(max_scroll > 0.0 && scrollbar.contains(pos)) && response.hovered() && (boxes || lane_at(pos.y, false).is_some());
-        let on_volume = volume_lane.contains(pos) && response.hovered();
+        let on_volume = !view.mixer && volume_lane.contains(pos) && response.hovered();
         let ramp = app.tool() == dawsu_editor::tools::ToolKind::Ramp || ui.input(|i| i.modifiers.shift);
         let value = volume_at(pos.y, volume_lane.top(), volume_lane.height());
         // A press in the volume lane takes the nearest shown hit within 10 px (Tauri's pointer
@@ -898,7 +913,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             }
             let fill = match header_row {
                 HeaderRow::Folder { .. } => egui::Color32::from_rgb(0x1c, 0x1c, 0x1f),
-                HeaderRow::Lane(lane) if lanes_data.rows[*lane].members.contains(&active) => egui::Color32::from_rgb(0x26, 0x26, 0x2a),
+                HeaderRow::Lane(lane) if lanes_data.rows[*lane].members.contains(&active) || lanes_data.rows[*lane].selected.iter().any(|&s| s) => egui::Color32::from_rgb(0x26, 0x26, 0x2a),
                 _ if i % 2 == 1 => egui::Color32::from_rgb(0x15, 0x15, 0x17),
                 _ => egui::Color32::from_rgb(0x0e, 0x0e, 0x10),
             };
@@ -1167,8 +1182,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             ruler: Rect::from_min_max(Pos2::new(time_left, main.top()), Pos2::new(main.right(), main.top() + RULER_H)),
             side: Rect::from_min_max(Pos2::new(rect.left(), lanes.top()), Pos2::new(time_left, lanes.bottom())),
             area: lanes,
-            lower_side: Rect::from_min_max(Pos2::new(rect.left(), volume_lane.top()), Pos2::new(time_left, volume_lane.bottom())),
-            lower: volume_lane,
+            lower: if view.mixer { Rect::NOTHING } else { volume_lane },
             start_ms: view.start_ms,
             ms_per_px: view.ms_per_px,
             ticks: &tick_list,
@@ -1196,6 +1210,28 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             painter.line_segment([Pos2::new(x + 0.5, from), Pos2::new(x + 0.5, to)], Stroke::new(1.0, line));
         }
     };
+    // Save problems on this difficulty: subtle 9 px amber column highlight across lanes and red
+    // `#e86b72` rings around hits at those times (Tauri `canvas.js`; hidden in Sound-first mode).
+    let problem_times: std::collections::HashSet<i64> = if keys.is_none() && !view.sound_first {
+        let current = app.document().map(|d| d.path.as_path());
+        app.output_problems()
+            .iter()
+            .filter(|pr| pr.time.is_finite() && current.is_some_and(|path| pr.timeline.as_path() == path))
+            .map(|pr| pr.time.round() as i64)
+            .collect()
+    } else {
+        std::collections::HashSet::new()
+    };
+    if !problem_times.is_empty() {
+        let band_fill = egui::Color32::from_rgba_unmultiplied(245, 158, 11, 31);
+        let lane_painter = painter.with_clip_rect(lanes);
+        for &t in &problem_times {
+            let px = time_left + view.x_of(t as f64);
+            if px >= time_left - 8.0 && px <= main.right() + 8.0 {
+                lane_painter.rect_filled(Rect::from_min_max(Pos2::new(px - 4.5, lanes.top()), Pos2::new(px + 4.5, lanes.bottom())), 0.0, band_fill);
+            }
+        }
+    }
     object_lines(lanes.top(), lanes.bottom());
     for (i, header_row) in lanes_data.header.iter().enumerate().filter(|_| keys.is_none()) {
         let top = rows_top + i as f32 * ROW_H;
@@ -1251,9 +1287,9 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             HeaderRow::Lane(index) => &lanes_data.rows[*index],
         };
         // The header in the lane's shades (grey until the mapper picks a colour, ADR 0068), lit when
-        // active, with its colour strip; drawn first, so the buttons stay on top of it.
+        // active or holding selected hits, with its colour strip; drawn first, so buttons stay on top.
         let shades = crate::colour::lane_shades(row.colour.as_deref());
-        let active = row.members.contains(&app.active_lane());
+        let active = row.members.contains(&app.active_lane()) || row.selected.iter().any(|&s| s);
         let header_rect = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H - 1.0));
         let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|h| header_rect.contains(h));
         painter.rect_filled(header_rect, 0.0, crate::colour::colour32(if active { &shades.selected } else if hovered { &shades.hover } else { &shades.header }, 255));
@@ -1378,14 +1414,22 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             }
             // Hit diamonds take their volume's colour; muted hits are grey (as the Tauri timeline draws them).
             let colour = volume.filter(|_| !row.muted).map_or(crate::theme::MUTED_HIT, crate::theme::volume_colour);
-            // Tauri's `fillHitDiamond`: 8 px to each point; a selected hit keeps its size and takes a
-            // 2 px white ring (dawsu!'s selection colour).
+            // Tauri's `fillHitDiamond`: 8 px to each point; selected hits take a 2 px white ring,
+            // and unselected hits at a Save-problem time take a 2 px `#e86b72` ring.
             let selected = row.selected.get(hit_index).copied().unwrap_or(false);
+            let has_problem = problem_times.contains(&(ms.round() as i64));
+            let stroke = if selected {
+                Stroke::new(2.0, egui::Color32::WHITE)
+            } else if has_problem {
+                Stroke::new(2.0, egui::Color32::from_rgb(0xe8, 0x6b, 0x72))
+            } else {
+                Stroke::NONE
+            };
             let r = 8.0;
             painter.add(Shape::convex_polygon(
                 vec![Pos2::new(x, mid - r), Pos2::new(x + r, mid), Pos2::new(x, mid + r), Pos2::new(x - r, mid)],
                 colour,
-                if selected { Stroke::new(2.0, egui::Color32::WHITE) } else { Stroke::NONE },
+                stroke,
             ));
         }
     }
@@ -1445,28 +1489,54 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let (hit, card) = hovered_hit.unzip();
     crate::hit_card::show(ui.ctx(), &mut view.card, hit, card);
 
-    // The volume lane: each moment's loudest hit as a bar in its volume colour, over 0-100 guides.
-    if keys.is_none() && !view.mixer && app.preferences().show_controller {
+    // The bottom split above Overview: shared left column with Volume/Velocity | Mixer segmented
+    // control, plus either the Volume lane (Hitsounds), Velocity lane (Keysounds, drawn in roll.rs),
+    // or the docked Mixer (drawn by main.rs inside view.mixer_rect).
+    if app.preferences().show_controller && lower_h > 0.0 {
     let volume_header = Rect::from_min_max(Pos2::new(rect.left(), volume_lane.top()), Pos2::new(time_left, volume_lane.bottom()));
     painter.rect_filled(volume_header, 0.0, p.panel);
-    painter.rect_filled(volume_lane, 0.0, p.canvas);
-    // Tauri's volume panel head: Volume and Mixer as a segmented control, then the curve shape the
-    // Ramp tool and Shift+drag draw with.
+    if view.mixer {
+        painter.rect_filled(volume_lane, 0.0, p.canvas);
+        view.mixer_rect = Some(volume_lane);
+    } else if keys.is_none() {
+        painter.rect_filled(volume_lane, 0.0, p.canvas);
+    }
+    painter.hline(rect.left()..=rect.right(), volume_lane.top() + 0.5, Stroke::new(1.0, p.border));
+    painter.vline(time_left - 0.5, volume_lane.top()..=volume_lane.bottom(), Stroke::new(1.0, p.border));
+    // Tauri's bottom-panel head: Volume/Velocity and Mixer as a segmented control.
     let seg = Rect::from_min_size(Pos2::new(rect.left() + 12.0, volume_lane.top() + 12.0), egui::vec2(HEADER_W - 25.0, 30.0));
-    painter.rect_filled(seg, 6.0, p.chrome);
+    painter.rect(seg, 6.0, p.chrome, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     let half = (seg.width() - 6.0) / 2.0;
-    let volume_tab = Rect::from_min_size(Pos2::new(seg.left() + 2.0, seg.top() + 2.0), egui::vec2(half, 26.0));
-    let mixer_tab = Rect::from_min_size(Pos2::new(volume_tab.right() + 2.0, seg.top() + 2.0), egui::vec2(half, 26.0));
-    painter.rect_filled(volume_tab, 4.0, p.selected);
-    painter.text(volume_tab.center(), Align2::CENTER_CENTER, "Volume", FontId::proportional(13.0), p.accent);
-    let mixer = ui.interact(mixer_tab, ui.scope_id().with("mixer-tab"), Sense::click());
-    if mixer.hovered() {
-        painter.rect_filled(mixer_tab, 4.0, p.hover);
+    let lane_tab = Rect::from_min_size(Pos2::new(seg.left() + 2.0, seg.top() + 2.0), egui::vec2(half, 26.0));
+    let mixer_tab = Rect::from_min_size(Pos2::new(lane_tab.right() + 2.0, seg.top() + 2.0), egui::vec2(half, 26.0));
+    let lane_label = if keys.is_some() { "Velocity" } else { "Volume" };
+    let lane_resp = ui.interact(lane_tab, ui.scope_id().with("volume-tab"), Sense::click());
+    if !view.mixer {
+        painter.rect_filled(lane_tab, 4.0, p.selected);
+        painter.text(lane_tab.center(), Align2::CENTER_CENTER, lane_label, crate::theme::semibold(12.5), p.accent);
+    } else {
+        if lane_resp.hovered() {
+            painter.rect_filled(lane_tab, 4.0, p.hover);
+        }
+        painter.text(lane_tab.center(), Align2::CENTER_CENTER, lane_label, FontId::proportional(12.5), p.secondary);
+        if lane_resp.on_hover_text("The lane in this panel").clicked() {
+            actions.push(Action::CloseMixer);
+        }
     }
-    painter.text(mixer_tab.center(), Align2::CENTER_CENTER, "Mixer", FontId::proportional(13.0), p.secondary);
-    if mixer.on_hover_text("The mixer in this panel").clicked() {
-        actions.push(Action::OpenMixer);
+    let mixer_resp = ui.interact(mixer_tab, ui.scope_id().with("mixer-tab"), Sense::click());
+    if view.mixer {
+        painter.rect_filled(mixer_tab, 4.0, p.selected);
+        painter.text(mixer_tab.center(), Align2::CENTER_CENTER, "Mixer", crate::theme::semibold(12.5), p.accent);
+    } else {
+        if mixer_resp.hovered() {
+            painter.rect_filled(mixer_tab, 4.0, p.hover);
+        }
+        painter.text(mixer_tab.center(), Align2::CENTER_CENTER, "Mixer", FontId::proportional(12.5), p.secondary);
+        if mixer_resp.on_hover_text("The mixer in this panel").clicked() {
+            actions.push(Action::OpenMixer);
+        }
     }
+    if !view.mixer && keys.is_none() {
     let shape_rect = Rect::from_min_size(Pos2::new(seg.left(), seg.bottom() + 12.0), egui::vec2(seg.width(), 28.0));
     {
         use dawsu_editor::volume_ramp::RampShape;
@@ -1528,6 +1598,11 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let double = ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary));
     if let Some((ms, value)) = crate::volume_bubble::show(ui, &bars, volume_lane, view.ms_per_px, |ms| time_left + view.x_of(ms), |x| view.ms_of(x - time_left), hover, double) {
         actions.push(Action::MomentVolume { ms, value, lanes: volume_scope.clone() });
+    }
+    } else if !view.mixer && keys.is_some() {
+        for (n, line) in ["Shift+drag: ramp", "+Alt ease in · +Ctrl ease out", "wheel while dragging bends"].iter().enumerate() {
+            painter.text(Pos2::new(seg.left() + 2.0, seg.bottom() + 18.0 + n as f32 * 15.0), Align2::LEFT_CENTER, *line, FontId::proportional(10.5), p.muted);
+        }
     }
     }
 

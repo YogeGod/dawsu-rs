@@ -62,18 +62,29 @@ impl TimeSignatures {
         }
         let mut open = true;
         let mut apply = false;
-        egui::Window::new("Time signatures").id(egui::Id::unique("time-signatures")).open(&mut open).collapsible(false).resizable(false).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
-            ui.label("Enter one change per line, such as 33 7/8 for 7/8 from bar 33. These changes affect the editor ruler.");
-            ui.add(egui::TextEdit::multiline(&mut self.text).desired_rows(6).desired_width(220.0).hint_text("33 7/8"));
-            if !self.error.is_empty() {
-                ui.label(RichText::new(&self.error).color(crate::theme::palette().error));
-            }
-            ui.horizontal(|ui| {
-                if ui.button("Cancel").clicked() {
-                    self.open = false;
+        let spec = crate::chrome::ModalSpec::new("time-signatures", "Time signatures", 420.0);
+        crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+            m.body(|ui| {
+                ui.label("Enter one change per line, such as 33 7/8 for 7/8 from bar 33. These changes affect the editor ruler.");
+                ui.add(egui::TextEdit::multiline(&mut self.text).desired_rows(6).desired_width(f32::INFINITY).hint_text("33 7/8"));
+                if !self.error.is_empty() {
+                    ui.label(RichText::new(&self.error).color(crate::theme::palette().error));
                 }
-                apply = ui.button(RichText::new("Apply").strong()).clicked();
             });
+            let mut close_now = false;
+            m.footer(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::chrome::primary_button(ui, "Apply", true).clicked() {
+                        apply = true;
+                    }
+                    if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                        close_now = true;
+                    }
+                });
+            });
+            if close_now {
+                m.close();
+            }
         });
         if apply {
             match parse(&self.text) {

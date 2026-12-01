@@ -29,28 +29,34 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Revert) {
     let Some((date, deleted)) = state.asking.as_mut() else { return };
     let p = &crate::theme::palette();
     let mut answer = None;
-    egui::Modal::new(egui::Id::unique("revert-original")).show(ctx, |ui| {
-        ui.set_max_width(520.0);
-        ui.heading("Revert mapset to original");
-        ui.label(format!("Snapshot saved on {date}. Every existing .osu file in this mapset folder goes back to how it was when dawsu! first opened it."));
-        ui.label("This undoes all changes since then, saved and unsaved, in every difficulty of this mapset. Undo can't bring them back.");
-        ui.label(RichText::new("dawsu! saves a backup of the current files first, so nothing is lost for good.").color(p.secondary));
-        if !deleted.is_empty() {
-            ui.label("Deleted difficulties stay deleted unless you choose to bring them back:");
-            for (name, on) in deleted.iter_mut() {
-                ui.checkbox(on, format!("{name} was deleted since then"));
-            }
-        }
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if ui.button("Cancel").clicked() {
-                answer = Some(false);
-            }
-            if ui.button(RichText::new("Revert mapset").strong()).clicked() {
-                answer = Some(true);
+    let mut open = true;
+    let spec = crate::chrome::ModalSpec::new("revert-original", "Revert mapset to original", 520.0);
+    crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+        m.body(|ui| {
+            ui.label(format!("Snapshot saved on {date}. Every existing .osu file in this mapset folder goes back to how it was when dawsu! first opened it."));
+            ui.label("This undoes all changes since then, saved and unsaved, in every difficulty of this mapset. Undo can't bring them back.");
+            ui.label(RichText::new("dawsu! saves a backup of the current files first, so nothing is lost for good.").color(p.secondary));
+            if !deleted.is_empty() {
+                ui.label("Deleted difficulties stay deleted unless you choose to bring them back:");
+                for (name, on) in deleted.iter_mut() {
+                    ui.checkbox(on, format!("{name} was deleted since then"));
+                }
             }
         });
+        m.footer(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if crate::chrome::danger_button(ui, "Revert mapset", true, true).clicked() {
+                    answer = Some(true);
+                }
+                if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
     });
+    if !open && answer.is_none() {
+        answer = Some(false);
+    }
     match answer {
         Some(true) => {
             let include: Vec<String> = deleted.iter().filter(|d| d.1).map(|d| d.0.clone()).collect();

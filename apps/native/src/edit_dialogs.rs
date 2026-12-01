@@ -103,83 +103,88 @@ impl EditDialog {
         };
         let mut open = true;
         let (mut apply, mut cancel) = (false, false);
-        egui::Window::new(title).id(egui::Id::unique("timeline-edit")).open(&mut open).collapsible(false).resizable(false).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
-            let row = |ui: &mut egui::Ui, label: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
-                ui.horizontal(|ui| {
-                    ui.add_sized([150.0, 18.0], egui::Label::new(label));
-                    add(ui);
+        let spec = crate::chrome::ModalSpec::new("timeline-edit", title, 440.0);
+        crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+            m.body(|ui| {
+                let row = |ui: &mut egui::Ui, label: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
+                    ui.horizontal(|ui| {
+                        ui.add_sized([150.0, 18.0], egui::Label::new(label));
+                        add(ui);
+                    });
+                };
+                match kind {
+                    "quantize" => row(ui, "Strength (%)", &mut |ui| {
+                        ui.add(egui::DragValue::new(&mut self.strength).range(1.0..=100.0));
+                    }),
+                    "repeat" => {
+                        row(ui, "Copies", &mut |ui| {
+                            ui.add(egui::DragValue::new(&mut self.copies).range(1..=64));
+                        });
+                        row(ui, "Gap in snap steps", &mut |ui| {
+                            ui.add(egui::DragValue::new(&mut self.gap).range(1..=1024));
+                        });
+                    }
+                    "pattern_stamp" => {
+                        ui.horizontal_wrapped(|ui| {
+                            for preset in rhythm_presets(active_bar_ms(scene.and_then(|s| s.pattern_stamp_step), None, None), 4.0) {
+                                if ui.add(egui::Button::selectable(self.preset == preset.id, preset.label)).on_hover_text(preset.title).clicked() {
+                                    self.preset = preset.id;
+                                    self.count = preset.count as u32;
+                                    self.step_ms = preset.step_ms;
+                                }
+                            }
+                        });
+                        row(ui, "Repeats", &mut |ui| {
+                            ui.add(egui::DragValue::new(&mut self.count).range(1..=64));
+                        });
+                        row(ui, "Step (ms)", &mut |ui| {
+                            ui.add(egui::DragValue::new(&mut self.step_ms).range(0.001..=f64::MAX).speed(1.0));
+                        });
+                        crate::chrome::switch_row(ui, &mut self.snap_to_objects, "Snap to gameplay objects", true);
+                        crate::chrome::switch_row(ui, &mut self.quantize_volumes, "Quantize volumes (35 / 70 / 100%)", true);
+                    }
+                    "range" => {
+                        row(ui, "Operation", &mut |ui| {
+                            egui::ComboBox::from_id_salt("range-operation").selected_text(OPERATIONS[self.operation].0).show_ui(ui, |ui| {
+                                for (i, (label, _)) in OPERATIONS.iter().enumerate() {
+                                    ui.selectable_value(&mut self.operation, i, *label);
+                                }
+                            });
+                        });
+                        let delete = self.operation == 2;
+                        row(ui, "Offset (ms)", &mut |ui| {
+                            ui.add_enabled(!delete, egui::DragValue::new(&mut self.offset).speed(1.0));
+                        });
+                    }
+                    _ => {
+                        row(ui, "Applies to", &mut |ui| {
+                            egui::ComboBox::from_id_salt("scale-scope").selected_text(SCOPES[self.scope].0).show_ui(ui, |ui| {
+                                for (i, (label, _)) in SCOPES.iter().enumerate() {
+                                    ui.selectable_value(&mut self.scope, i, *label);
+                                }
+                            });
+                        });
+                        row(ui, "From volume (%)", &mut |ui| {
+                            ui.add(egui::DragValue::new(&mut self.low).range(0..=100));
+                        });
+                        row(ui, "To volume (%)", &mut |ui| {
+                            ui.add(egui::DragValue::new(&mut self.high).range(0..=100));
+                        });
+                        row(ui, "Scale by (%)", &mut |ui| {
+                            ui.add(egui::DragValue::new(&mut self.percent).range(0.0..=f64::MAX));
+                        });
+                        ui.label(RichText::new("Every sound it applies to is scaled by the same factor, so their balance stays. A sound that reaches 1% or 100% stops there; a silent sound stays silent.").small().color(crate::theme::palette().muted));
+                    }
+                }
+                if !self.fail.is_empty() {
+                    ui.label(RichText::new(&self.fail).color(crate::theme::palette().error));
+                }
+            });
+            m.footer(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    apply = crate::chrome::primary_button(ui, button, !app.is_busy()).clicked();
+                    cancel = crate::chrome::secondary_button(ui, "Cancel", true).clicked();
                 });
-            };
-            match kind {
-                "quantize" => row(ui, "Strength (%)", &mut |ui| {
-                    ui.add(egui::DragValue::new(&mut self.strength).range(1.0..=100.0));
-                }),
-                "repeat" => {
-                    row(ui, "Copies", &mut |ui| {
-                        ui.add(egui::DragValue::new(&mut self.copies).range(1..=64));
-                    });
-                    row(ui, "Gap in snap steps", &mut |ui| {
-                        ui.add(egui::DragValue::new(&mut self.gap).range(1..=1024));
-                    });
-                }
-                "pattern_stamp" => {
-                    ui.horizontal_wrapped(|ui| {
-                        for preset in rhythm_presets(active_bar_ms(scene.and_then(|s| s.pattern_stamp_step), None, None), 4.0) {
-                            if ui.add(egui::Button::selectable(self.preset == preset.id, preset.label)).on_hover_text(preset.title).clicked() {
-                                self.preset = preset.id;
-                                self.count = preset.count as u32;
-                                self.step_ms = preset.step_ms;
-                            }
-                        }
-                    });
-                    row(ui, "Repeats", &mut |ui| {
-                        ui.add(egui::DragValue::new(&mut self.count).range(1..=64));
-                    });
-                    row(ui, "Step (ms)", &mut |ui| {
-                        ui.add(egui::DragValue::new(&mut self.step_ms).range(0.001..=f64::MAX).speed(1.0));
-                    });
-                    ui.checkbox(&mut self.snap_to_objects, "Snap to gameplay objects");
-                    ui.checkbox(&mut self.quantize_volumes, "Quantize volumes (35 / 70 / 100%)");
-                }
-                "range" => {
-                    row(ui, "Operation", &mut |ui| {
-                        egui::ComboBox::from_id_salt("range-operation").selected_text(OPERATIONS[self.operation].0).show_ui(ui, |ui| {
-                            for (i, (label, _)) in OPERATIONS.iter().enumerate() {
-                                ui.selectable_value(&mut self.operation, i, *label);
-                            }
-                        });
-                    });
-                    let delete = self.operation == 2;
-                    row(ui, "Offset (ms)", &mut |ui| {
-                        ui.add_enabled(!delete, egui::DragValue::new(&mut self.offset).speed(1.0));
-                    });
-                }
-                _ => {
-                    row(ui, "Applies to", &mut |ui| {
-                        egui::ComboBox::from_id_salt("scale-scope").selected_text(SCOPES[self.scope].0).show_ui(ui, |ui| {
-                            for (i, (label, _)) in SCOPES.iter().enumerate() {
-                                ui.selectable_value(&mut self.scope, i, *label);
-                            }
-                        });
-                    });
-                    row(ui, "From volume (%)", &mut |ui| {
-                        ui.add(egui::DragValue::new(&mut self.low).range(0..=100));
-                    });
-                    row(ui, "To volume (%)", &mut |ui| {
-                        ui.add(egui::DragValue::new(&mut self.high).range(0..=100));
-                    });
-                    row(ui, "Scale by (%)", &mut |ui| {
-                        ui.add(egui::DragValue::new(&mut self.percent).range(0.0..=f64::MAX));
-                    });
-                    ui.label(RichText::new("Every sound it applies to is scaled by the same factor, so their balance stays. A sound that reaches 1% or 100% stops there; a silent sound stays silent.").small());
-                }
-            }
-            if !self.fail.is_empty() {
-                ui.label(RichText::new(&self.fail).color(crate::theme::palette().error));
-            }
-            ui.horizontal(|ui| {
-                cancel = ui.button("Cancel").clicked();
-                apply = ui.add_enabled(!app.is_busy(), egui::Button::new(RichText::new(button).strong())).clicked();
             });
         });
         if apply {
@@ -195,7 +200,7 @@ impl EditDialog {
                     app.pattern_stamp(options);
                 }
             }
-        } else if cancel || !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        } else if cancel || !open {
             *self = EditDialog::default();
             app.cancel_timeline_edit();
         }
