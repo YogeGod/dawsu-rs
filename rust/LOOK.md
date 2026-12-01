@@ -89,3 +89,16 @@ Each region is checked with a crop like the ones below.
     - Semibold text: egui draws the variable Inter at one weight. A static Inter SemiBold file would fix the dawsu! mark, Export… and the chips, but cutting one needs fontTools, which is not installed; installing it is a download.
     - Small differences: Tauri's ◂ tab before the transport is missing.
     - Small differences: Lanes ▾ is still in the ribbon; in Tauri it is in the lane column's toolbar.
+- **Look 2, lane column:** done. [screens/look-2-lane-column.png](screens/look-2-lane-column.png) has Tauri on the left and native on the right; the rows line up to the pixel.
+  - The lanes that show are now the scene's `lane_order`, as Tauri's are: 8 lanes on [Dignity], not 18. This is a behaviour fix: native showed the unused default skin lanes the map hides.
+  - New rows: 'Show 12 default lanes' when some are hidden (`show_default_skin_lanes`), then Add lane.
+  - Tauri's lane rows: the folder spine, the number cell on the lane's colour, the tile (a target for a skin sound, a file for a file lane), M and S lit in the accent and the warning yellow, names with an ellipsis, the outlined VST tag, the quiet + and −.
+  - Folder rows: the grey fold button with the folder icon (folding works; the backend's scene layout gained `folder_collapsed`), M and S for the whole folder, and the count chip.
+  - Above the lanes:
+    - the Base and difficulty strip (`strip.rs`: Base and Base Studio… open Shared Base, a tab opens that difficulty);
+    - the 40 px ruler with zoom out and in, Fit all, shorter and taller lanes;
+    - the 83 px Song row with its teal strip and M.
+  - Left:
+    - The strip's Capture, Apply and Apply all, and its matched counts.
+    - The Song row's S, sound-first and Song stem buttons are drawn but greyed (no native feature behind them yet).
+    - Tauri's disabled ↕ glyph in the ruler tools.

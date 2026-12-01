@@ -240,6 +240,10 @@ impl SceneLaneLayout {
     pub fn family_collapsed(&self, family: &str) -> bool {
         self.collapsed_families.contains(family)
     }
+    /// Whether the mapper folded a sample-set folder (`normal`, `soft`, `drum`) shut.
+    pub fn folder_collapsed(&self, group: &str) -> bool {
+        self.collapsed_folders.contains(group)
+    }
 }
 
 impl From<&LaneLayout> for SceneLaneLayout {

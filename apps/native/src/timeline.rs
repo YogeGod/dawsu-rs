@@ -97,6 +97,8 @@ pub struct Row {
 pub struct Lanes {
     pub rows: Vec<Row>,
     pub header: Vec<HeaderRow>,
+    /// The default skin lanes the map hides (Tauri `hiddenSkinCount`): 'Show N default lanes'.
+    pub hidden_skin: usize,
 }
 
 /// The lanes that have at least one hit, in the scene's order (the same view snapshot the Tauri app
@@ -109,7 +111,7 @@ pub fn lanes(app: &Application) -> Lanes {
 /// [`lanes`] from a scene already built (the app keeps one per view state, `main.rs`).
 #[cfg(test)]
 pub fn lanes_of(scene: &SceneSnapshot) -> Lanes {
-    let mut rows = lane_rows(scene);
+    let mut rows = lane_rows(scene, true);
     rows.retain(|row| !row.hits_ms.is_empty());
     finish(scene, rows)
 }
@@ -117,7 +119,7 @@ pub fn lanes_of(scene: &SceneSnapshot) -> Lanes {
 /// The timeline's lanes: every lane, or the Used only snapshot, that matches the lane filter
 /// (Tauri `renderLanes`' `eligible`), in folders unless the layout is a plain list.
 pub fn lanes_with(scene: &SceneSnapshot, options: &crate::popovers::LaneOptions) -> Lanes {
-    let mut rows = lane_rows(scene);
+    let mut rows = lane_rows(scene, true);
     rows.retain(|row| {
         let lane = &scene.lanes[row.scene_row];
         options.used.as_ref().is_none_or(|keys| keys.contains(&lane.key))
@@ -129,15 +131,19 @@ pub fn lanes_with(scene: &SceneSnapshot, options: &crate::popovers::LaneOptions)
 fn finish(scene: &SceneSnapshot, mut rows: Vec<Row>) -> Lanes {
     let layout = scene.lane_layout.as_ref();
     fold_families(scene, &mut rows);
+    // The default skin lanes left out of the scene's lane order (Tauri `hiddenSkinCount`).
+    let hidden_skin = if scene.lane_order.is_empty() { 0 } else { scene.lanes.iter().enumerate().filter(|(i, l)| !scene.lane_order.contains(i) && l.index == Some(0) && l.group.is_some()).count() };
     if layout.is_some_and(|l| l.plain_list()) {
         let header = (0..rows.len()).map(HeaderRow::Lane).collect();
-        return Lanes { rows, header };
+        return Lanes { rows, header, hidden_skin };
     }
     let default_order = ["normal", "soft", "drum"].map(String::from);
     let order: Vec<&str> = layout.map_or(&default_order[..], |l| l.folder_order()).iter().map(String::as_str).collect();
     let groups: Vec<Option<&str>> = rows.iter().map(|r| r.group).collect();
-    let header = header_rows(&groups, &order);
-    Lanes { rows, header }
+    let mut header = header_rows(&groups, &order);
+    // A folded folder keeps its row and hides its lanes (Tauri `collapsedFolders`).
+    header.retain(|h| !matches!(h, HeaderRow::Lane(i) if rows[*i].group.is_some_and(|g| layout.is_some_and(|l| l.folder_collapsed(g)))));
+    Lanes { rows, header, hidden_skin }
 }
 
 /// The Drums view's rows, as the backend's drum view decided them (`SceneSnapshot::drum_rows`):
@@ -151,7 +157,7 @@ pub fn drum_lanes_of(scene: &SceneSnapshot, drums: &[DrumRowSnapshot]) -> Lanes 
 /// [`drum_lanes_of`] through the lane options: a drum shows when one of its lanes is used and its
 /// name or one of its lanes' names matches the filter (Tauri `eligible(entry.row, entry.name, …)`).
 pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options: &crate::popovers::LaneOptions) -> Lanes {
-    let all = lane_rows(scene);
+    let all = lane_rows(scene, false);
     let (mut rows, mut header) = (Vec::new(), Vec::new());
     for drum in drums {
         let members: Vec<usize> = if drum.rows.is_empty() { drum.row.into_iter().collect() } else { drum.rows.clone() };
@@ -197,7 +203,7 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
         header.push(HeaderRow::Lane(rows.len()));
         rows.push(row);
     }
-    Lanes { rows, header }
+    Lanes { rows, header, hidden_skin: 0 }
 }
 
 /// `familyMains`: each family's main lane among `lanes` (family, index): its lane 1, else its first
@@ -267,12 +273,15 @@ pub fn vst_tag(routed: Option<bool>, bypassed: Option<bool>) -> Option<bool> {
 }
 
 /// One row per scene lane, in scene order, with its hits.
-fn lane_rows(scene: &SceneSnapshot) -> Vec<Row> {
+/// The lanes' rows with their hits: those that show (`visible`, Tauri `laneOrder`) or every lane in
+/// scene order (the Drums view looks lanes up by scene row).
+fn lane_rows(scene: &SceneSnapshot, visible: bool) -> Vec<Row> {
     let layout = scene.lane_layout.as_ref();
-    let mut rows: Vec<Row> = scene
-        .lanes
-        .iter()
-        .enumerate()
+    // The lanes that show, in the scene's order (Tauri `laneOrder`); all of them without one.
+    let order: Vec<usize> = if !visible || scene.lane_order.is_empty() { (0..scene.lanes.len()).collect() } else { scene.lane_order.clone() };
+    let mut rows: Vec<Row> = order
+        .into_iter()
+        .filter_map(|scene_row| scene.lanes.get(scene_row).map(|lane| (scene_row, lane)))
         .map(|(scene_row, lane)| {
             let sound = lane_sound(&lane.name, lane.group, lane.index, lane.family.as_deref());
             let name = layout.and_then(|l| l.lane_name(&lane.colour_key)).map_or(sound.name, str::to_string);
@@ -282,7 +291,8 @@ fn lane_rows(scene: &SceneSnapshot) -> Vec<Row> {
         .collect();
     for ((time, volume, hits), (_, on_object)) in scene.moments.hits_by_time().zip(scene.moments.times()) {
         for hit in hits {
-            let row = &mut rows[hit.row];
+            // A hit on a hidden lane has no row.
+            let Some(row) = rows.iter_mut().find(|r| r.scene_row == hit.row) else { continue };
             row.hits_ms.push(time);
             row.volumes.push((!hit.muted).then_some(hit.gain.unwrap_or(volume)));
             row.gains.push(hit.gain.unwrap_or(volume));
@@ -323,6 +333,14 @@ pub enum Action {
     DrumSetup(Option<usize>),
     /// The lane column's last row: Add lane.
     AddLane,
+    /// 'Show N default lanes' above it.
+    ShowDefaultLanes,
+    /// The ruler's Fit all: the whole difficulty across the timeline.
+    Fit,
+    /// A menu toggle flipped from the timeline (the song row's M: `muteSong`).
+    Toggle(&'static str),
+    /// A sample-set folder's fold button.
+    ToggleFolder(String),
     /// A beat step pad clicked: toggle the lane's hit at that time.
     StepHit { row: usize, ms: f64 },
     /// A Browser sample let go on a lane row (its scene row).
@@ -374,6 +392,17 @@ pub fn step_pads(sections: &[(f64, f64)], position: f64, divisor: u32, hits: &[f
             (t, hits.iter().any(|h| (h - t).abs() <= 4.0), i % divisor == 0)
         })
         .collect()
+}
+
+/// Tauri's lane M and S (`.ms`): 24 px, half-black with a faint edge, lit in `on_fill` with black ink.
+fn mute_solo(ui: &mut egui::Ui, centre_left: Pos2, label: &str, on: bool, on_fill: egui::Color32, tip: &str, id: impl std::hash::Hash + std::fmt::Debug) -> bool {
+    let p = crate::theme::palette();
+    let r = Rect::from_min_size(Pos2::new(centre_left.x, centre_left.y - 12.0), egui::vec2(24.0, 24.0));
+    let response = ui.interact(r, ui.scope_id().with(("ms", label, id)), Sense::click());
+    ui.painter().rect(r, 4.0, if on { on_fill } else { egui::Color32::from_black_alpha(128) }, if on { Stroke::NONE } else { Stroke::new(1.0, egui::Color32::from_white_alpha(36)) }, egui::StrokeKind::Inside);
+    let ink = if on { egui::Color32::BLACK } else if response.hovered() { p.text } else { p.secondary };
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(12.0), ink);
+    response.on_hover_text(tip).clicked()
 }
 
 pub fn volume_at(y: f32, top: f32, height: f32) -> i32 {
@@ -448,8 +477,8 @@ pub fn overview_colour(volume: i32) -> egui::Color32 {
 pub fn header_width(window_width: f32) -> f32 {
     (window_width * 0.18).clamp(170.0, 250.0)
 }
-const RULER_H: f32 = 24.0;
-const SONG_H: f32 = 64.0;
+const RULER_H: f32 = 40.0;
+const SONG_H: f32 = 84.0;
 const OVERVIEW_H: f32 = 28.0;
 const VOLUME_H: f32 = 110.0;
 
@@ -570,7 +599,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
 
     // The lanes scroll when they are taller than their space; rows are laid out from `rows_top`.
     // The rows, then the Add lane row.
-    let max_scroll = ((lanes_data.header.len() + 1) as f32 * ROW_H - lanes.height()).max(0.0);
+    let max_scroll = ((lanes_data.header.len() + 1 + usize::from(lanes_data.hidden_skin > 0)) as f32 * ROW_H - lanes.height()).max(0.0);
     view.row_scroll = view.row_scroll.clamp(0.0, max_scroll);
     let rows_top = lanes.top() - view.row_scroll;
     // The rows drawn whole: the first and last slot. A row partly scrolled off is not drawn, so it
@@ -722,7 +751,66 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     }
 
     // The song row: the waveform, slider bodies and spinners as bands, circles and slider heads.
-    painter.text(Pos2::new(rect.left() + 10.0, song_row.center().y), Align2::LEFT_CENTER, "Song · objects", FontId::proportional(13.0), p.text);
+    // The ruler's tool row in the lane column (Tauri `.lane-title-controls`): zoom out and in, Fit
+    // all, then shorter and taller lanes, on near-black.
+    let tools = Rect::from_min_max(Pos2::new(rect.left(), main.top()), Pos2::new(time_left, main.top() + RULER_H));
+    painter.rect_filled(tools, 0.0, egui::Color32::from_rgb(8, 8, 10));
+    let tool = |ui: &mut egui::Ui, x: f32, w: f32, icon: &str, label: &str, tip: &str| {
+        let r = Rect::from_min_size(Pos2::new(rect.left() + x, tools.top() + 7.0), egui::vec2(w, 26.0));
+        let response = ui.interact(r, ui.scope_id().with(("ruler-tool", icon)), Sense::click());
+        if response.hovered() {
+            ui.painter().rect_filled(r, 4.0, p.hover);
+        }
+        if let Some(t) = crate::chrome::icon(ui.ctx(), icon) {
+            let at = if label.is_empty() { r.center() } else { Pos2::new(r.left() + 13.0, r.center().y) };
+            ui.painter().image(t.id(), Rect::from_center_size(at, egui::vec2(15.0, 15.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), p.text);
+        }
+        if !label.is_empty() {
+            ui.painter().text(Pos2::new(r.left() + 26.0, r.center().y), Align2::LEFT_CENTER, label, FontId::proportional(13.0), p.text);
+        }
+        response.on_hover_text(tip).clicked()
+    };
+    if tool(ui, 6.0, 28.0, "ZoomOut", "", "Zoom out (G)") {
+        view.zoom_at(width / 2.0, 1.25);
+    }
+    if tool(ui, 36.0, 28.0, "ZoomIn", "", "Zoom in (H)") {
+        view.zoom_at(width / 2.0, 0.8);
+    }
+    if tool(ui, 66.0, 65.0, "MoveHorizontal", "Fit all", "Fit the difficulty in the timeline") {
+        actions.push(Action::Fit);
+    }
+    painter.vline(rect.left() + 137.0, (tools.top() + 12.0)..=(tools.top() + 28.0), Stroke::new(1.0, p.border));
+    if tool(ui, 166.0, 28.0, "ChevronsDownUp", "", "Shorter lanes") {
+        actions.push(Action::Command("rowsOut"));
+    }
+    if tool(ui, 196.0, 28.0, "ChevronsUpDown", "", "Taller lanes") {
+        actions.push(Action::Command("rowsIn"));
+    }
+    // The song row's header (Tauri `.song-row`): a teal strip, the title, then M and the view
+    // toggles on dark teal-grey.
+    let song_head = Rect::from_min_max(Pos2::new(rect.left(), song_row.top()), Pos2::new(time_left, song_row.bottom() - 1.0));
+    painter.rect_filled(song_head, 0.0, egui::Color32::from_rgb(18, 23, 24));
+    painter.rect_filled(Rect::from_min_size(song_head.min, egui::vec2(24.0, song_head.height())), 0.0, p.teal);
+    painter.text(Pos2::new(rect.left() + 34.0, song_head.top() + 26.0), Align2::LEFT_CENTER, "Song · objects", FontId::proportional(13.0), p.text);
+    let song_muted = app.preferences().song_muted;
+    let small = |ui: &mut egui::Ui, x: f32, w: f32, text: &str, on: bool, enabled: bool, tip: &str| {
+        let r = Rect::from_min_size(Pos2::new(rect.left() + x, song_head.top() + 40.0), egui::vec2(w, 25.0));
+        let response = ui.interact(r, ui.scope_id().with(("song-tool", text)), if enabled { Sense::click() } else { Sense::hover() });
+        let fill = if on { p.teal } else { egui::Color32::from_black_alpha(89) };
+        ui.painter().rect_filled(r, 4.0, fill);
+        let ink = if on { egui::Color32::BLACK } else if enabled { p.secondary } else { p.disabled };
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, text, FontId::proportional(12.0), ink);
+        response.on_hover_text(tip).clicked()
+    };
+    if small(ui, 34.0, 24.0, "M", song_muted, true, "Mute the song") {
+        actions.push(Action::Toggle("muteSong"));
+    }
+    small(ui, 62.0, 24.0, "S", false, false, "Solo the song: not in the native app yet");
+    small(ui, 90.0, 24.0, "∿", true, false, "The song's waveform (always shown in the native app)");
+    small(ui, 118.0, 24.0, "♪", false, false, "Sound-first view: not in the native app yet");
+    let stem = Rect::from_min_size(Pos2::new(rect.left() + 146.0, song_head.top() + 40.0), egui::vec2(39.0, 25.0));
+    painter.rect_filled(stem, 4.0, egui::Color32::from_black_alpha(89));
+    painter.text(stem.center(), Align2::CENTER_CENTER, "Song", FontId::proportional(11.0), p.teal);
     if song.duration_ms > 0.0 && !song.peaks.is_empty() {
         let ms_per_bin = song.duration_ms / song.peaks.len() as f64;
         let mid = song_row.center().y;
@@ -823,11 +911,33 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         painter.line_segment([Pos2::new(rect.left(), top + ROW_H), Pos2::new(main.right(), top + ROW_H)], Stroke::new(1.0, p.grid));
         let row = match header_row {
             HeaderRow::Folder { group, count } => {
-                // A sample-set folder: its name and how many lanes it holds, on a band across the row.
-                painter.rect_filled(Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(main.right(), top + ROW_H)), 0.0, p.chrome);
-                object_lines(top, top + ROW_H);
-                painter.text(Pos2::new(rect.left() + 10.0, mid), Align2::LEFT_CENTER, crate::lanes::folder_name(group), FontId::proportional(13.0), p.text);
-                painter.text(Pos2::new(time_left - 10.0, mid), Align2::RIGHT_CENTER, count.to_string(), FontId::proportional(11.0), p.muted);
+                // A sample-set folder as Tauri's: the grey fold button with the folder icon, M and S for
+                // all its lanes, the name, and how many lanes it holds in a chip.
+                let head = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H - 1.0));
+                painter.rect_filled(head, 0.0, egui::Color32::from_rgb(50, 50, 50));
+                let folded = !lanes_data.header.iter().any(|h| matches!(h, HeaderRow::Lane(j) if lanes_data.rows[*j].group == Some(group.as_str())));
+                let fold = Rect::from_min_size(head.min, egui::vec2(30.0, ROW_H - 1.0));
+                let response = ui.interact(fold, ui.scope_id().with(("fold", group.as_str())), Sense::click());
+                painter.rect_filled(fold, 0.0, if response.hovered() { egui::Color32::from_rgb(140, 140, 140) } else { egui::Color32::from_rgb(113, 113, 113) });
+                if let Some(t) = crate::chrome::icon(ui.ctx(), if folded { "Folder" } else { "FolderOpen" }) {
+                    painter.image(t.id(), Rect::from_center_size(fold.center(), egui::vec2(15.0, 15.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), egui::Color32::BLACK);
+                }
+                if response.on_hover_text(format!("{} {}", if folded { "Show" } else { "Hide" }, crate::lanes::folder_name(group))).clicked() {
+                    actions.push(Action::ToggleFolder(group.clone()));
+                }
+                let keys: Vec<String> = lanes_data.rows.iter().filter(|r| r.group == Some(group.as_str())).flat_map(|r| r.keys.clone()).collect();
+                let all_muted = lanes_data.rows.iter().filter(|r| r.group == Some(group.as_str())).all(|r| r.muted);
+                let all_solo = lanes_data.rows.iter().filter(|r| r.group == Some(group.as_str())).all(|r| r.solo);
+                if mute_solo(ui, Pos2::new(rect.left() + 34.0, mid), "M", all_muted, p.accent, &format!("Mute {}", crate::lanes::folder_name(group)), ("folder", group.as_str())) {
+                    actions.push(Action::Mute(keys.clone()));
+                }
+                if mute_solo(ui, Pos2::new(rect.left() + 62.0, mid), "S", all_solo, p.warning, &format!("Solo {}", crate::lanes::folder_name(group)), ("folder", group.as_str())) {
+                    actions.push(Action::Solo(keys));
+                }
+                painter.text(Pos2::new(rect.left() + 92.0, mid), Align2::LEFT_CENTER, crate::lanes::folder_name(group), FontId::proportional(13.0), p.text);
+                let chip = Rect::from_min_size(Pos2::new(time_left - 28.0, mid - 9.0), egui::vec2(19.0, 18.0));
+                painter.rect_filled(chip, 9.0, egui::Color32::from_black_alpha(77));
+                painter.text(chip.center(), Align2::CENTER_CENTER, count.to_string(), FontId::proportional(11.0), p.secondary);
                 continue;
             }
             HeaderRow::Drum { name, index } => {
@@ -845,9 +955,39 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         // active, with its colour strip; drawn first, so the buttons stay on top of it.
         let shades = crate::colour::lane_shades(row.colour.as_deref());
         let active = row.members.contains(&app.active_lane());
-        let header_rect = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H));
-        painter.rect_filled(header_rect, 0.0, crate::colour::colour32(if active { &shades.selected } else { &shades.header }, 255));
-        painter.rect_filled(Rect::from_min_max(header_rect.min, Pos2::new(rect.left() + 4.0, top + ROW_H)), 0.0, crate::colour::colour32(&shades.strip, 255));
+        let header_rect = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H - 1.0));
+        let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|h| header_rect.contains(h));
+        painter.rect_filled(header_rect, 0.0, crate::colour::colour32(if active { &shades.selected } else if hovered { &shades.hover } else { &shades.header }, 255));
+        // Tauri's row start: the folder's grey spine, the lane number on the lane's strip colour, then
+        // (a numbered layer aside) the tile with the lane's kind: a target for a skin sound, a file.
+        let strip = crate::colour::colour32(&shades.strip, 255);
+        if row.group.is_some() {
+            painter.rect_filled(Rect::from_min_size(header_rect.min, egui::vec2(6.0, header_rect.height())), 0.0, egui::Color32::from_rgb(113, 113, 113));
+        }
+        let number = lanes_data.header[..i].iter().filter(|h| matches!(h, HeaderRow::Lane(_))).count() + 1;
+        let num = Rect::from_min_size(Pos2::new(rect.left() + 6.0, top), egui::vec2(24.0, header_rect.height()));
+        painter.rect_filled(num, 0.0, strip);
+        painter.text(num.center(), Align2::CENTER_CENTER, number.to_string(), FontId::proportional(11.0), egui::Color32::BLACK);
+        let indent = if row.layer { -8.0 } else { 0.0 };
+        if !row.layer {
+            let tile = Rect::from_min_size(Pos2::new(rect.left() + 34.0, mid - 12.0), egui::vec2(24.0, 24.0));
+            painter.rect_filled(tile, 6.0, crate::colour::colour32(&shades.tile, 255));
+            let c = tile.center();
+            let ink = Stroke::new(1.4, strip);
+            if row.source_key.starts_with("File") {
+                // A file with a waveform's bars (Tauri's file tile).
+                let pts = [(-4.0, -5.5), (1.0, -5.5), (4.0, -2.5), (4.0, 5.5), (-4.0, 5.5), (-4.0, -5.5)].map(|(x, y)| Pos2::new(c.x + x, c.y + y));
+                painter.add(Shape::line(pts.to_vec(), ink));
+                for (x, y0, y1) in [(-1.5, 3.0, 1.0), (0.5, 3.5, 0.0), (2.5, 3.0, 1.5)] {
+                    painter.line_segment([Pos2::new(c.x + x, c.y + y0), Pos2::new(c.x + x, c.y + y1)], ink);
+                }
+            } else {
+                painter.circle_stroke(c, 5.0, ink);
+                painter.circle_filled(c, 1.3, strip);
+            }
+        } else {
+            painter.vline(rect.left() + 42.0, (top + 4.0)..=(top + ROW_H - 4.0), Stroke::new(1.0, p.disabled));
+        }
         // The row across the timeline takes the picked colour at 8 %, 16 % when active (v3).
         if let Some(colour) = &row.colour {
             painter.rect_filled(Rect::from_min_max(Pos2::new(time_left, top), Pos2::new(main.right(), top + ROW_H)), 0.0, crate::colour::colour32(colour, if active { 0x29 } else { 0x14 }));
@@ -856,28 +996,28 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         if let Some((_, step)) = header_wheel.filter(|(y, _)| (top..top + ROW_H).contains(y)) {
             actions.push(Action::Colour { colour_key: row.colour_key.clone(), colour: crate::colour::cycle_lane_colour(row.colour.as_deref(), step) });
         }
-        // Mute and solo, then the lane's name with its tag ("Soft", "File") under it.
-        for (slot, (label, on, ask)) in [("M", row.muted, Action::Mute(row.keys.clone())), ("S", row.solo, Action::Solo(row.keys.clone()))].into_iter().enumerate() {
-            let button = Rect::from_min_size(Pos2::new(rect.left() + 8.0 + slot as f32 * 24.0, mid - 10.0), egui::vec2(20.0, 20.0));
-            if ui.put(button, egui::Button::selectable(on, label).small()).on_hover_text(if slot == 0 { "Mute" } else { "Solo" }).clicked() {
-                actions.push(ask);
-            }
+        // Mute (lit in the accent) and Solo (in the warning yellow), as Tauri's.
+        if mute_solo(ui, Pos2::new(rect.left() + 62.0 + indent, mid), "M", row.muted, p.accent, &format!("Mute {}", row.name), row.scene_row) {
+            actions.push(Action::Mute(row.keys.clone()));
+        }
+        if mute_solo(ui, Pos2::new(rect.left() + 90.0 + indent, mid), "S", row.solo, p.warning, &format!("Solo {}", row.name), row.scene_row) {
+            actions.push(Action::Solo(row.keys.clone()));
         }
         // The header's end: VST, + and − (Tauri `LaneHeaders`), right to left.
         let mut right = time_left - 4.0;
         let busy = app.is_busy();
         if let Some(can_delete) = row.remove {
-            right -= 20.0;
-            let minus = Rect::from_min_size(Pos2::new(right, mid - 9.0), egui::vec2(18.0, 18.0));
+            right -= 22.0;
+            let minus = Rect::from_min_size(Pos2::new(right, mid - 9.0), egui::vec2(14.0, 18.0));
             let tip = format!("Remove {}", row.name);
-            if ui.add_enabled_ui(can_delete && !busy, |ui| ui.put(minus, egui::Button::new("−").small())).inner.on_hover_text(&tip).on_disabled_hover_text(format!("{tip}: not while busy or for a protected lane")).clicked() {
+            if ui.add_enabled_ui(can_delete && !busy, |ui| ui.put(minus, egui::Button::new(egui::RichText::new("−").color(p.muted)).frame(false))).inner.on_hover_text(&tip).on_disabled_hover_text(format!("{tip}: not while busy or for a protected lane")).clicked() {
                 actions.push(Action::RemoveLane(row.source_key.clone()));
             }
         }
         if row.can_add_layer {
-            right -= 20.0;
-            let plus = Rect::from_min_size(Pos2::new(right, mid - 9.0), egui::vec2(18.0, 18.0));
-            if ui.add_enabled_ui(!busy, |ui| ui.put(plus, egui::Button::new("+").small())).inner.on_hover_text(format!("Add numbered {} layer", row.name)).clicked() {
+            right -= 18.0;
+            let plus = Rect::from_min_size(Pos2::new(right, mid - 9.0), egui::vec2(14.0, 18.0));
+            if ui.add_enabled_ui(!busy, |ui| ui.put(plus, egui::Button::new(egui::RichText::new("+").color(p.muted)).frame(false))).inner.on_hover_text(format!("Add numbered {} layer", row.name)).clicked() {
                 actions.push(Action::AddLayer(row.scene_row));
             }
         }
@@ -901,33 +1041,35 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         // A family's main lane folds its layers; a layer is indented under it by a guide.
         if row.family_head && let Some(family) = &row.family {
             let collapsed = !lanes_data.rows.iter().any(|r| r.layer && r.family.as_ref() == Some(family));
-            let arrow = Rect::from_min_size(Pos2::new(rect.left() + 54.0, mid - 9.0), egui::vec2(16.0, 18.0));
+            let arrow = Rect::from_min_size(Pos2::new(rect.left() + 120.0, mid - 9.0), egui::vec2(14.0, 18.0));
             let label = format!("{} {} layers", if collapsed { "Expand" } else { "Collapse" }, row.name);
             if ui.put(arrow, egui::Button::new(if collapsed { "▸" } else { "▾" }).small().frame(false)).on_hover_text(label).clicked() {
                 actions.push(Action::ToggleFamily(family.clone()));
             }
-        } else if row.layer {
-            painter.vline(rect.left() + 62.0, (top + 4.0)..=(top + ROW_H - 4.0), Stroke::new(1.0, p.muted));
         }
         // The drum VST3 tag before them: lit while the lane plays through the instrument.
         if let Some(routed) = row.vst {
-            right -= 44.0;
-            let tag = Rect::from_min_size(Pos2::new(right, mid - 9.0), egui::vec2(40.0, 18.0));
+            right -= 42.0;
+            let tag = Rect::from_min_size(Pos2::new(right, mid - 9.0), egui::vec2(34.0, 18.0));
             let tip = if routed { "Plays through the drum VST3. Click to bypass it" } else { "Bypassed. Click to play it through the drum VST3" };
-            let text = egui::RichText::new("VST").small().color(if routed { p.text } else { p.muted });
-            if ui.put(tag, egui::Button::selectable(routed, text).wrap_mode(egui::TextWrapMode::Extend)).on_hover_text(tip).clicked() {
+            let response = ui.interact(tag, ui.scope_id().with(("vst", row.scene_row)), Sense::click());
+            painter.rect(tag, 4.0, if routed { p.selected } else { egui::Color32::TRANSPARENT }, Stroke::new(1.0, if routed { p.accent } else { p.border }), egui::StrokeKind::Inside);
+            painter.text(tag.center(), Align2::CENTER_CENTER, "VST", FontId::proportional(10.0), if routed { p.accent } else { p.muted });
+            if response.on_hover_text(tip).clicked() {
                 actions.push(Action::ToggleVst(row.scene_row));
             }
         }
-        let name_left = rect.left() + if row.family_head || row.layer { 72.0 } else { 56.0 };
+        let name_left = rect.left() + indent + if row.family_head { 134.0 } else { 116.0 };
         let name_rect = Rect::from_min_max(Pos2::new(name_left, top), Pos2::new(right - 2.0, top + ROW_H));
         if ui.interact(name_rect, ui.scope_id().with(("lane-name", row.scene_row)), Sense::click()).clicked() {
             actions.push(Action::Activate(row.scene_row));
         }
         // The name gives way to the buttons at the header's end.
         let name_painter = ui.painter_at(name_rect);
-        name_painter.text(Pos2::new(name_left + 4.0, mid - 6.0), Align2::LEFT_CENTER, &row.name, FontId::proportional(13.0), if row.muted { p.muted } else { p.text });
-        name_painter.text(Pos2::new(name_left + 4.0, mid + 8.0), Align2::LEFT_CENTER, &row.set, FontId::proportional(10.0), p.muted);
+        let mut job = egui::text::LayoutJob::simple_singleline(row.name.clone(), FontId::proportional(13.0), if row.muted { p.muted } else { p.text });
+        job.wrap = egui::text::TextWrapping::truncate_at_width((name_rect.width() - 6.0).max(8.0));
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
+        name_painter.galley(Pos2::new(name_left + 4.0, mid - galley.size().y / 2.0), galley, p.text);
         for (hit_index, (&ms, &volume)) in row.hits_ms.iter().zip(&row.volumes).enumerate() {
             let x = time_left + view.x_of(ms);
             if x < time_left - 6.0 || x > main.right() + 6.0 {
@@ -946,8 +1088,18 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
     }
 
-    // The lane column's last row: Add lane (Tauri `LaneHeaders`' add-lane row).
-    let add_top = rows_top + lanes_data.header.len() as f32 * ROW_H;
+    // 'Show N default lanes' (Tauri `show-default-skin-lanes`) when the map hides some of osu!'s
+    // default lanes, then the lane column's last row: Add lane (Tauri `LaneHeaders`' add-lane row).
+    let show_top = rows_top + lanes_data.header.len() as f32 * ROW_H;
+    if keys.is_none() && lanes_data.hidden_skin > 0 && show_top >= lanes.top() - 0.5 && show_top + ROW_H <= lanes.bottom() + 0.5 {
+        let show = Rect::from_min_size(Pos2::new(rect.left() + 8.0, show_top + 4.0), egui::vec2(HEADER_W - 16.0, ROW_H - 8.0));
+        // Tauri's label names osu!'s twelve default hit sounds, whatever the count.
+        let label = "+ Show 12 default lanes";
+        if ui.add_enabled_ui(!app.is_busy(), |ui| ui.put(show, egui::Button::new(label).frame(false))).inner.on_hover_text("Reveal osu!'s default skin lanes in one undoable step").clicked() {
+            actions.push(Action::ShowDefaultLanes);
+        }
+    }
+    let add_top = show_top + if lanes_data.hidden_skin > 0 { ROW_H } else { 0.0 };
     if keys.is_none() && add_top >= lanes.top() - 0.5 && add_top + ROW_H <= lanes.bottom() + 0.5 {
         let add = Rect::from_min_size(Pos2::new(rect.left() + 8.0, add_top + 4.0), egui::vec2(HEADER_W - 16.0, ROW_H - 8.0));
         if ui.add_enabled_ui(!app.is_busy(), |ui| ui.put(add, egui::Button::new("+ Add lane").frame(false))).inner.on_hover_text("Add a lane for a sample in the map folder, or show a hidden lane").clicked() {
@@ -1115,7 +1267,7 @@ mod tests {
             app.poll();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        let Lanes { rows, header } = lanes(&app);
+        let Lanes { rows, header, .. } = lanes(&app);
         let names: Vec<(&str, &str)> = rows.iter().map(|r| (r.name.as_str(), r.set.as_str())).collect();
         assert_eq!(names, [("Normal", "Normal · skin"), ("Whistle", "Normal · skin")], "{rows:?}");
         assert_eq!(rows[0].hits_ms, [1000.0, 1500.0]);

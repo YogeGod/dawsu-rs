@@ -45,6 +45,7 @@ mod schemes;
 mod shared_base;
 mod skin;
 mod snap;
+mod strip;
 mod spectrum;
 mod status;
 mod start;
@@ -567,6 +568,17 @@ impl eframe::App for Native {
             });
         } else {
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            // The Base and difficulty strip above the timeline (Tauri `BaseDiffStrip`).
+            if !self.keys_mode
+                && let Some(scene) = self.scene.as_ref()
+            {
+                match strip::show(ui, scene, self.app.is_busy()) {
+                    Some(strip::Ask::Open(path)) => self.app.request_open(path),
+                    Some(strip::Ask::Studio) => self.shared_base.show_window(),
+                    None => {}
+                }
+            }
             let playhead = self.app.position_ms();
             // Follow the playhead while playing, and after a jump (go to time, first, last): page when
             // it leaves the visible part.
@@ -627,6 +639,16 @@ impl eframe::App for Native {
                         self.app.set_error(Some(error));
                     }
                 }
+                timeline::Action::ToggleFolder(group) => {
+                    let mut layout = self.app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
+                    if !layout.collapsed_folders.remove(&group) {
+                        layout.collapsed_folders.insert(group);
+                    }
+                    let saved = self.app.set_lane_layout(layout).and_then(|()| self.app.save_session());
+                    if let Err(error) = saved {
+                        self.app.set_error(Some(error));
+                    }
+                }
                 timeline::Action::ToggleFamily(family) => {
                     // The fold is kept with the lane layout, as Tauri's `saveLaneLayout` keeps it.
                     let mut layout = self.app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
@@ -669,6 +691,21 @@ impl eframe::App for Native {
                 timeline::Action::Solo(keys) => mix(&mut self.app, &keys, "solo"),
                 timeline::Action::DrumSetup(_) => self.drum_ui.setup = true,
                 timeline::Action::AddLane => self.add_lane.open(&mut self.app),
+                timeline::Action::ShowDefaultLanes => {
+                    let shown = self.app.document().map(|d| d.path.clone()).ok_or_else(|| "Open a difficulty first.".to_string()).and_then(|map| self.app.show_default_skin_lanes(&map));
+                    if let Err(error) = shown {
+                        self.app.set_error(Some(error));
+                    }
+                }
+                timeline::Action::Fit => {
+                    let width = f64::from(ctx.content_rect().width() - timeline::header_width(ctx.content_rect().width()) - if self.app.preferences().show_browser { 240.0 } else { 0.0 } - if self.app.preferences().show_inspector { 290.0 } else { 0.0 }).max(200.0);
+                    self.view.start_ms = 0.0;
+                    self.view.ms_per_px = self.app.duration_ms().max(1000.0) / width;
+                }
+                timeline::Action::Toggle(id) => {
+                    let on = menus::toggle(&self.app, id).unwrap_or(false);
+                    menus::set_toggle(&mut self.app, id, !on);
+                }
                 timeline::Action::StepHit { row, ms } => {
                     self.app.toggle_step_hit(row, ms);
                 }
