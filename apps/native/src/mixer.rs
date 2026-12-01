@@ -507,7 +507,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             ("", ""),
                             StripIcon::Song,
                             Some(SONG_COLOUR),
-                            (prefs.song_muted, app.song_solo(), false, prefs.song_muted),
+                            (prefs.song_muted, app.song_solo(), false, prefs.song_muted || (app.hitsounds_solo() && !app.song_solo())),
                             f64::from(prefs.song_gain),
                             (0.0, 1.0),
                             f64::from(song_peak),
@@ -536,7 +536,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             ("", ""),
                             StripIcon::Hitsounds,
                             Some(HITSOUND_COLOUR),
-                            (prefs.hitsounds_muted, app.hitsounds_solo(), false, prefs.hitsounds_muted),
+                            (prefs.hitsounds_muted, app.hitsounds_solo(), false, prefs.hitsounds_muted || (app.song_solo() && !app.hitsounds_solo())),
                             f64::from(prefs.hitsound_gain),
                             (0.0, 2.0),
                             f64::from(hitsound_peak),
@@ -691,24 +691,25 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         let dot_col = if phase_corr.is_some_and(|c| c < 0.0) { METER_CLIP } else if phase_corr.is_some() { METER_GREEN } else { METER_GREEN.gamma_multiply(0.45) };
                         ui.painter().rect_filled(Rect::from_center_size(Pos2::new(dot_x, bar.center().y), egui::vec2(4.0, 6.0)), 1.0, dot_col);
 
-                        // Bottom equal-width 20 px FX / Spectrum tool buttons.
+                        // Bottom 20 px FX / Spectrum tool buttons (sized so "Spectrum" never clips).
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
-                            let btn_w = (81.0 - 4.0) / 2.0;
+                            let fx_w = if master_fx_count > 0 { 32.0 } else { 26.0 };
+                            let spec_w = 81.0 - 4.0 - fx_w;
                             let fx_label = if master_fx_count > 0 { format!("FX {master_fx_count}") } else { "FX".into() };
-                            let tool_btn = |ui: &mut egui::Ui, label: &str, active: bool, accent_text: bool, tip: &str| {
-                                let (r, resp) = ui.allocate_exact_size(egui::vec2(btn_w, 20.0), egui::Sense::click());
+                            let tool_btn = |ui: &mut egui::Ui, w: f32, label: &str, active: bool, accent_text: bool, tip: &str| {
+                                let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 20.0), egui::Sense::click());
                                 let fill = if active { p.accent } else if resp.hovered() { p.hover } else { p.control };
                                 let ink = if active { Color32::BLACK } else if accent_text { p.accent } else { p.secondary };
                                 ui.painter().rect_filled(r, 3.0, fill);
-                                ui.painter().text(r.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(10.0), ink);
+                                ui.painter().text(r.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(9.5), ink);
                                 resp.on_hover_text(tip).clicked()
                             };
-                            if tool_btn(ui, &fx_label, master_fx_open, master_fx_count > 0, "FX inserts for Master") {
+                            if tool_btn(ui, fx_w, &fx_label, master_fx_open, master_fx_count > 0, "FX inserts for Master") {
                                 want_master_fx = true;
                             }
-                            if tool_btn(ui, "Spectrum", mixer.spectrum.open, false, "The master output's spectrum and pitch") {
+                            if tool_btn(ui, spec_w, "Spectrum", mixer.spectrum.open, false, "The master output's spectrum and pitch") {
                                 want_spectrum = true;
                             }
                         });

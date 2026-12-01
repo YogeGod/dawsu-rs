@@ -158,14 +158,20 @@ pub fn pill(ui: &mut egui::Ui, p: Pill<'_>) -> egui::Response {
     response
 }
 
-/// A square icon button of `size` px (the header's panel toggles, the transport buttons).
+/// A square icon button of `size` px (the header's panel toggles, the playhead buttons).
 #[expect(clippy::too_many_arguments, reason = "each look the header, transport and playhead buttons differ by")]
 pub fn icon_button(ui: &mut egui::Ui, name: &str, size: Vec2, icon_size: f32, fill: Color32, on_fill: Color32, on: bool, ink: Color32) -> egui::Response {
+    icon_button_radius(ui, name, size, icon_size, fill, on_fill, on, ink, CornerRadius::same(5))
+}
+
+/// An icon button with explicit per-corner rounding (used by the flush-segmented transport bar).
+#[expect(clippy::too_many_arguments, reason = "each look the header, transport and playhead buttons differ by")]
+pub fn icon_button_radius(ui: &mut egui::Ui, name: &str, size: Vec2, icon_size: f32, fill: Color32, on_fill: Color32, on: bool, ink: Color32, radius: CornerRadius) -> egui::Response {
     let pal = crate::theme::palette();
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();
     let bg = if on { on_fill } else if response.hovered() && enabled { pal.hover } else { fill };
-    ui.painter().rect_filled(rect, CornerRadius::same(5), bg);
+    ui.painter().rect_filled(rect, radius, bg);
     if let Some(tex) = icon(ui.ctx(), name) {
         let r = egui::Rect::from_center_size(rect.center(), Vec2::splat(icon_size));
         ui.painter().image(tex.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), if enabled { ink } else { pal.disabled });
@@ -186,6 +192,7 @@ pub struct ModalSpec<'a> {
     pub fill: Option<Color32>,
     pub close_on_escape: bool,
     pub close_on_backdrop: bool,
+    pub show_close: bool,
 }
 
 impl<'a> ModalSpec<'a> {
@@ -202,6 +209,7 @@ impl<'a> ModalSpec<'a> {
             fill: None,
             close_on_escape: true,
             close_on_backdrop: true,
+            show_close: true,
         }
     }
 }
@@ -233,6 +241,7 @@ pub struct ModalLayout<'a> {
     max_height: f32,
     radius: u8,
     body_margin: egui::Margin,
+    show_close: bool,
     pub open: bool,
     header_drawn: bool,
 }
@@ -257,14 +266,20 @@ impl ModalLayout<'_> {
             .inner_margin(egui::Margin::symmetric(18, 0))
             .show(self.ui, |ui| {
                 ui.allocate_ui_with_layout(vec2(inner_w, self.header_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(self.title).size(14.0).family(crate::theme::semi_family()).color(p.text));
+                    let title_budget = (inner_w - if self.show_close { 44.0 } else { 8.0 }).max(80.0);
+                    let mut job = egui::text::LayoutJob::simple_singleline(self.title.to_string(), crate::theme::semibold(14.0), p.text);
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(title_budget);
+                    let galley = ui.fonts_mut(|f| f.layout_job(job));
+                    ui.label(galley);
                     ui.add_space(12.0);
                     extra(ui);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if close_button(ui).clicked() {
-                            close_clicked = true;
-                        }
-                    });
+                    if self.show_close {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if close_button(ui).clicked() {
+                                close_clicked = true;
+                            }
+                        });
+                    }
                 });
             });
         let hr = head_resp.response.rect;
@@ -346,6 +361,7 @@ pub fn modal_frame(
                 max_height: spec.max_height,
                 radius: r,
                 body_margin: spec.body_margin,
+                show_close: spec.show_close,
                 open: true,
                 header_drawn: false,
             };

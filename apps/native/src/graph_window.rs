@@ -170,7 +170,7 @@ fn card(ui: &mut egui::Ui, width: f32, body: impl FnOnce(&mut egui::Ui)) {
         .corner_radius(12.0)
         .show(ui, |ui| {
             ui.set_width(width);
-            ui.spacing_mut().item_spacing.y = 10.0;
+            ui.spacing_mut().item_spacing.y = 8.0;
             ui.vertical(body);
         });
 }
@@ -296,7 +296,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut GraphWindo
                 .corner_radius(10)
                 .inner_margin(0),
         )
-        .default_size(Vec2::new(1240.0, 780.0).min(max))
+        .default_size(Vec2::new(1240.0, 824.0).min(max))
         .max_size(max)
         .pivot(Align2::CENTER_CENTER)
         .default_pos(ctx.content_rect().center())
@@ -884,8 +884,8 @@ fn detector(ui: &mut egui::Ui, view: &NodeGraphView, det: &Detector<'_>, state: 
     if (response.drag_stopped() || response.clicked()) && let Some((id, _, threshold)) = state.curve.take() {
         todo.push(set(&id, "threshold", js_value(threshold)));
     }
+    ui.label(RichText::new(format!("Sensitivity: {pct}% · Gap: {} ms", (det.min_gap_ms + 0.5).floor())).size(11.0).color(p.muted));
     ui.horizontal(|ui| {
-        ui.label(RichText::new(format!("Sensitivity: {pct}% · Gap: {} ms", (det.min_gap_ms + 0.5).floor())).size(11.0).color(p.muted));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if crate::chrome::secondary_button(ui, "Edit block ▸", true).clicked() {

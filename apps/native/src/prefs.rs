@@ -184,6 +184,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
     if state.update_check_rx.is_some() || state.update_dl_rx.is_some() {
         ctx.request_repaint_after(std::time::Duration::from_millis(150));
     }
+    let was_capturing = state.capturing.is_some();
     if let Some(id) = state.capturing.clone() {
         capture(ctx, app, state, &id);
     }
@@ -193,7 +194,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
     spec.header_h = 56.0;
     spec.max_height = 540.0;
     spec.body_margin = egui::Margin::same(0);
-    spec.close_on_escape = state.capturing.is_none();
+    spec.close_on_escape = !was_capturing && state.capturing.is_none();
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.header(|ui| {
             crate::chrome::segmented_tabs(ui, &mut state.map_scope, &[(false, "App", true), (true, "This map", has_doc)]);

@@ -80,16 +80,17 @@ pub fn map_chip(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSn
 #[derive(Default)]
 pub struct Right {
     pub export: bool,
+    pub toggle_mixer: bool,
 }
 
 /// Export… (filled with the accent), Save, and the Browser, Inspector and Volume-and-Mixer
 /// switches, laid out right to left.
-pub fn right(ui: &mut egui::Ui, app: &mut Application, mixer_open: &mut bool) -> Right {
+pub fn right(ui: &mut egui::Ui, app: &mut Application, mixer_active: bool) -> Right {
     let p = crate::theme::palette();
     let mut asked = Right::default();
     let open = app.document().is_some();
     let prefs = app.preferences().clone();
-    for (name, on, tip, which) in [("Sliders", *mixer_open, "Volume and Mixer", 2), ("PanelRight", prefs.show_inspector, "Inspector", 1), ("PanelLeft", prefs.show_browser, "Browser", 0)] {
+    for (name, on, tip, which) in [("Sliders", mixer_active, "Volume and Mixer", 2), ("PanelRight", prefs.show_inspector, "Inspector", 1), ("PanelLeft", prefs.show_browser, "Browser", 0)] {
         if chrome::icon_button(ui, name, vec2(32.0, 32.0), 16.0, Color32::TRANSPARENT, p.selected, on, p.text).on_hover_text(tip).clicked() {
             match which {
                 0 => {
@@ -101,11 +102,7 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, mixer_open: &mut bool) ->
                     app.save_preferences();
                 }
                 _ => {
-                    *mixer_open = !on;
-                    if *mixer_open && !prefs.show_controller {
-                        app.update_preferences(|pr| pr.show_controller = true);
-                        app.save_preferences();
-                    }
+                    asked.toggle_mixer = true;
                 }
             }
         }

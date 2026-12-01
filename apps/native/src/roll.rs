@@ -1061,6 +1061,7 @@ pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll)
             ui.label(RichText::new("osu!standard plays one sample per hit circle (storyboard samples are not used so notes never go silent when storyboards are off).").size(11.5).color(p.secondary));
             for (id, label, about) in ks::CHORD_STRATEGIES {
                 let picked = roll.policy == id;
+                let mut radio_clicked = false;
                 let card = egui::Frame::new()
                     .fill(p.chrome)
                     .stroke(Stroke::new(1.0, if picked { p.accent } else { p.border }))
@@ -1069,11 +1070,11 @@ pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            let _ = ui.radio(picked, RichText::new(label).size(12.0).family(crate::theme::semi_family()).color(p.text));
+                            radio_clicked |= ui.radio(picked, RichText::new(label).size(12.0).family(crate::theme::semi_family()).color(p.text)).clicked();
                         });
                         ui.label(RichText::new(about).size(11.0).color(p.muted));
                     });
-                if card.response.interact(egui::Sense::click()).clicked() {
+                if radio_clicked || card.response.interact(egui::Sense::click()).clicked() {
                     roll.policy = id;
                 }
             }

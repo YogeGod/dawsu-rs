@@ -170,6 +170,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut StemWindow
     spec.header_h = 50.0;
     spec.max_height = 540.0;
     spec.body_margin = egui::Margin::symmetric(20, 18);
+    spec.close_on_escape = !state.confirm_remove;
+    spec.close_on_backdrop = !state.confirm_remove;
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
             ui.spacing_mut().item_spacing.y = 12.0;
@@ -312,9 +314,9 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut StemWindow
     }
 }
 
-/// True while the window takes the keyboard (the remove question is open).
+/// True while the modal dialog takes the keyboard.
 pub fn modal(state: &StemWindow) -> bool {
-    state.confirm_remove
+    state.open || state.confirm_remove
 }
 
 #[cfg(test)]

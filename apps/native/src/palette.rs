@@ -200,11 +200,19 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
     }
     let all = entries(app);
     let ranked = rank(&all, &palette.query, &palette.recent);
-    let (enter, escape, down, up) = ctx.input(|i| {
-        (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::ArrowDown), i.key_pressed(egui::Key::ArrowUp))
+    let visible_len = ranked.len().min(40);
+    palette.selected = palette.selected.min(visible_len.saturating_sub(1));
+    let (enter, escape, down, up, pointer_moved) = ctx.input(|i| {
+        (
+            i.key_pressed(egui::Key::Enter),
+            i.key_pressed(egui::Key::Escape),
+            i.key_pressed(egui::Key::ArrowDown),
+            i.key_pressed(egui::Key::ArrowUp),
+            i.pointer.delta() != egui::Vec2::ZERO,
+        )
     });
     if down {
-        palette.selected = (palette.selected + 1).min(ranked.len().saturating_sub(1));
+        palette.selected = (palette.selected + 1).min(visible_len.saturating_sub(1));
     }
     if up {
         palette.selected = palette.selected.saturating_sub(1);
@@ -311,7 +319,10 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
                         if rx - gg.size().x > x + 8.0 {
                             painter.galley(egui::pos2(rx - gg.size().x, rect.center().y - gg.size().y * 0.5), gg, p.muted);
                         }
-                        if resp.hovered() {
+                        if active && (up || down) {
+                            resp.scroll_to_me(None);
+                        }
+                        if resp.hovered() && pointer_moved {
                             palette.selected = i;
                         }
                         if resp.clicked() {

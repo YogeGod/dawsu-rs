@@ -151,24 +151,37 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     let mut ask = None;
     let has_map = scene.is_some() && app.document().is_some();
     let busy = app.is_busy();
-    ui.horizontal(|ui| {
+    ui.horizontal_centered(|ui| {
         // The right part first: the left part then has only the room left, and is cut where it
         // meets it, so a long status or problem line no longer draws over the file name.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
             let (text, tip) = audio_label(app.device_name());
             if ui.add(egui::Button::new(RichText::new(text).size(12.0).color(p.secondary)).frame(false)).on_hover_text(tip).clicked() {
                 ask = Some(Ask::Audio);
             }
             if let Some(scene) = scene.filter(|_| has_map) {
-                let mut value = zoom_slider_value(zoom);
-                // Tauri's range input: the accent up to the knob.
-                ui.scope(|ui| {
-                    ui.visuals_mut().selection.bg_fill = p.accent;
-                    if ui.add(egui::Slider::new(&mut value, ZOOM_MIN..=ZOOM_MAX).show_value(false).trailing_fill(true)).on_hover_text("Timeline zoom").changed() {
-                        ask = Some(Ask::Zoom(value));
+                // Sleek Tauri `#zoom` range slider: 90 px wide, 4 px track, `#5ac8fa` fill + round `#5ac8fa` thumb.
+                let value = zoom_slider_value(zoom).clamp(ZOOM_MIN, ZOOM_MAX);
+                let (zr, zresp) = ui.allocate_exact_size(egui::vec2(96.0, 20.0), egui::Sense::click_and_drag());
+                let pad = 6.0;
+                let track_w = (zr.width() - pad * 2.0).max(1.0);
+                let frac = ((value - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN)).clamp(0.0, 1.0) as f32;
+                let track = egui::Rect::from_min_max(egui::pos2(zr.left() + pad, zr.center().y - 2.0), egui::pos2(zr.right() - pad, zr.center().y + 2.0));
+                let knob_x = track.left() + frac * track_w;
+                let zp = ui.painter_at(zr.expand(2.0));
+                zp.rect_filled(track, 2.0, egui::Color32::from_rgb(28, 28, 31));
+                zp.rect_filled(egui::Rect::from_min_max(track.min, egui::pos2(knob_x, track.bottom())), 2.0, p.accent);
+                let knob_r = if zresp.hovered() || zresp.dragged() { 6.5 } else { 5.5 };
+                zp.circle_filled(egui::pos2(knob_x, zr.center().y), knob_r, if zresp.hovered() || zresp.dragged() { p.focus } else { p.accent });
+                let zresp = zresp.on_hover_text("Timeline zoom");
+                if let Some(pos) = zresp.interact_pointer_pos().filter(|_| zresp.clicked() || zresp.dragged()) {
+                    let next = ZOOM_MIN + f64::from(((pos.x - track.left()) / track_w).clamp(0.0, 1.0)) * (ZOOM_MAX - ZOOM_MIN);
+                    if (next - value).abs() > 1e-4 {
+                        ask = Some(Ask::Zoom(next));
                     }
-                });
-                let bar_button = |text: &str, on: bool| egui::Button::new(RichText::new(text).size(13.0).color(if on { p.accent } else { p.secondary })).fill(if on { p.selected } else { p.control }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 24.0));
+                }
+                let bar_button = |text: &str, on: bool| egui::Button::new(RichText::new(text).size(12.0).color(if on { p.accent } else { p.secondary })).fill(if on { p.selected } else { p.control }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0));
                 if ui.add_enabled(!busy, bar_button("Fit", false)).on_hover_text("Fit the difficulty in the timeline").clicked() {
                     ask = Some(Ask::Fit);
                 }
@@ -178,20 +191,18 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     app.set_step_pads_mode(!pads);
                 }
                 let hits = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
-                ui.add_space(6.0);
-                ui.label(RichText::new(hit_lane_counts(hits, scene.lane_order.len())).size(13.0).color(p.secondary));
+                ui.label(RichText::new(hit_lane_counts(hits, scene.lane_order.len())).size(12.5).color(p.secondary));
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
         if has_map {
             let speed = app.playback_speed();
             let keep_pitch = app.preferences().keep_pitch;
-            // Tauri's speed and Pitch buttons: 11 px, active speed filled with accent (or subtle well for Pitch).
-            let speed_btn = |text: String, on: bool| egui::Button::new(RichText::new(text).size(11.0).family(if on { crate::theme::semi_family() } else { egui::FontFamily::Proportional }).color(if on { egui::Color32::from_rgb(13, 13, 15) } else { p.secondary })).fill(if on { p.accent } else { egui::Color32::TRANSPARENT }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 20.0));
-            let small = |text: String, on: bool| egui::Button::new(RichText::new(text).size(11.0).color(if on { p.accent } else { p.secondary })).fill(if on { egui::Color32::from_rgb(69, 69, 69) } else { egui::Color32::TRANSPARENT }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 20.0));
+            // Tauri's speed and Pitch buttons (`legacy-chrome.css`): 11 px, active `#454545` + `#5ac8fa`.
+            let small = |text: String, on: bool| egui::Button::new(RichText::new(text).size(11.0).color(if on { p.accent } else { p.secondary })).fill(if on { egui::Color32::from_rgb(69, 69, 69) } else { egui::Color32::TRANSPARENT }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0));
             ui.spacing_mut().item_spacing.x = 2.0;
             for s in PLAYBACK_SPEEDS {
-                if ui.add_enabled(!busy, speed_btn(format!("{}%", (s * 100.0).round()), speed == s)).on_hover_text(if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" }).clicked() {
+                if ui.add_enabled(!busy, small(format!("{}%", (s * 100.0).round()), speed == s)).on_hover_text(if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" }).clicked() {
                     app.set_speed(s);
                 }
             }
@@ -202,7 +213,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             }
             ui.spacing_mut().item_spacing.x = 8.0;
             ui.add_space(4.0);
-            ui.label(RichText::new(if app.is_playing() { "Playing" } else { "Stopped" }).size(13.0).family(crate::theme::semi_family()).color(if app.is_playing() { p.play } else { p.secondary }));
+            ui.label(RichText::new(if app.is_playing() { "Playing" } else { "Stopped" }).size(12.5).family(crate::theme::semi_family()).color(if app.is_playing() { p.play } else { p.secondary }));
             ui.label(RichText::new("•").size(8.0).color(p.muted));
         }
         let selected = scene.and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
@@ -247,8 +258,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         }
         let warnings: Vec<String> = app.warnings().to_vec();
         if !warnings.is_empty() {
-            let text = RichText::new("Audio warnings").size(13.0).color(p.secondary);
-            egui::containers::menu::MenuButton::from_button(egui::Button::new(text).fill(p.control).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 24.0))).ui(ui, |ui| {
+            let text = RichText::new("Audio warnings").size(12.0).color(p.secondary);
+            egui::containers::menu::MenuButton::from_button(egui::Button::new(text).fill(p.control).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0))).ui(ui, |ui| {
                 for w in &warnings {
                     ui.label(w);
                 }

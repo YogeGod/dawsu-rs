@@ -121,9 +121,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
     let mut ask = None;
     let keys: std::collections::HashMap<String, String> =
         app.shortcuts().into_iter().filter_map(|(id, _, keys)| keys.into_iter().next().map(|k| (id.to_string(), k))).collect();
+    let p = crate::theme::palette();
     let has_map = app.document().is_some();
     for (title, rows) in MENUS {
-        ui.menu_button(title, |ui| {
+        ui.menu_button(egui::RichText::new(title).size(13.0).color(p.text), |ui| {
+            ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
+            ui.visuals_mut().widgets.hovered.bg_fill = p.control;
+            ui.visuals_mut().widgets.hovered.weak_bg_fill = p.control;
+            ui.visuals_mut().widgets.hovered.fg_stroke.color = p.text;
             for row in rows {
                 match *row {
                     Row::Separator => {

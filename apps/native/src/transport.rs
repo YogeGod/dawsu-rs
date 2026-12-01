@@ -102,30 +102,34 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Transport, sel
                         let playing = app.is_playing();
                         let cycle = app.cycle_enabled();
                         let armed = app.tap_recording_armed();
-                        let seg = |ui: &mut egui::Ui, name: &str, on: bool, ink: egui::Color32| chrome::icon_button(ui, name, egui::vec2(34.0, 30.0), 15.0, p.chrome, p.selected, on, ink);
-                        // Tauri's tab: 18 px on #1e1e1e, a 12 px chevron in #98989f.
-                        let tab = chrome::icon_button(ui, if state.collapsed { "ChevronRight" } else { "ChevronLeft" }, egui::vec2(18.0, 30.0), 12.0, egui::Color32::from_rgb(30, 30, 30), p.selected, false, egui::Color32::from_rgb(152, 152, 159));
+                        let left_r = egui::CornerRadius { nw: 5, ne: 0, sw: 5, se: 0 };
+                        let right_r = egui::CornerRadius { nw: 0, ne: 5, sw: 0, se: 5 };
+                        let seg = |ui: &mut egui::Ui, name: &str, on: bool, ink: egui::Color32, radius: egui::CornerRadius| {
+                            chrome::icon_button_radius(ui, name, egui::vec2(34.0, 30.0), 15.0, p.chrome, p.selected, on, ink, radius)
+                        };
+                        // Tauri's tab: 18 px on #1e1e1e, a 12 px chevron in #98989f, outer-left corners only.
+                        let tab = chrome::icon_button_radius(ui, if state.collapsed { "ChevronRight" } else { "ChevronLeft" }, egui::vec2(18.0, 30.0), 12.0, egui::Color32::from_rgb(30, 30, 30), p.selected, false, egui::Color32::from_rgb(152, 152, 159), left_r);
                         if tab.on_hover_text("Go to start and Go to end").clicked() {
                             state.collapsed = !state.collapsed;
                         }
                         if !state.collapsed {
-                            if seg(ui, "SkipBack", false, p.text).on_hover_text("Go to start (Z; twice: the song's start)").clicked() {
+                            if seg(ui, "SkipBack", false, p.text, egui::CornerRadius::ZERO).on_hover_text("Go to start (Z; twice: the song's start)").clicked() {
                                 app.command("first");
                             }
-                            if seg(ui, "SkipForward", false, p.text).on_hover_text("Go to end (V; twice: the song's end)").clicked() {
+                            if seg(ui, "SkipForward", false, p.text, egui::CornerRadius::ZERO).on_hover_text("Go to end (V; twice: the song's end)").clicked() {
                                 app.command("last");
                             }
                         }
-                        if seg(ui, "Repeat2", cycle, if cycle { p.accent } else { p.text }).on_hover_text("Cycle between L and R").clicked() {
+                        if seg(ui, "Repeat2", cycle, if cycle { p.accent } else { p.text }, egui::CornerRadius::ZERO).on_hover_text("Cycle between L and R").clicked() {
                             app.set_cycle(!cycle);
                         }
-                        if seg(ui, "Square", !playing, p.text).on_hover_text("Stop").clicked() {
+                        if seg(ui, "Square", !playing, p.text, egui::CornerRadius::ZERO).on_hover_text("Stop").clicked() {
                             app.command("stop");
                         }
-                        if seg(ui, "Play", playing, if playing { p.play } else { p.text }).on_hover_text("Play or pause (Space)").clicked() {
+                        if seg(ui, "Play", playing, if playing { p.play } else { p.text }, egui::CornerRadius::ZERO).on_hover_text("Play or pause (Space)").clicked() {
                             app.play_pause_from(playback_start.position(app));
                         }
-                        if seg(ui, "Circle", false, if armed { p.error } else { p.text }).on_hover_text(if armed { "Stop MIDI recording and add the notes" } else { "Arm MIDI recording" }).clicked() {
+                        if chrome::icon_button_radius(ui, "Circle", egui::vec2(34.0, 30.0), 15.0, p.chrome, egui::Color32::from_rgb(0x4a, 0x1c, 0x1a), armed, if armed { p.error } else { p.text }, right_r).on_hover_text(if armed { "Stop MIDI recording and add the notes" } else { "Arm MIDI recording" }).clicked() {
                             let divisor = app.document().map(|d| d.composer.spacing.divisions());
                             let (tone, title, body) = match app.toggle_midi_recording(None, None, divisor) {
                                 Ok(status) => record_toast(&status),
@@ -171,8 +175,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Transport, sel
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
                             ui.add_space(2.0);
-                            ui.label(RichText::new(value).size(size).color(ink));
-                            ui.label(RichText::new(caption).size(11.0).color(p.muted));
+                            ui.add(egui::Label::new(RichText::new(value).size(size).color(ink)).extend());
+                            ui.add(egui::Label::new(RichText::new(caption).size(11.0).color(p.muted)).extend());
                         });
                     };
                     cell(ui, &tempo, "BPM", 12.0, p.text);

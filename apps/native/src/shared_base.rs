@@ -105,6 +105,10 @@ pub struct SharedBase {
 }
 
 impl SharedBase {
+    pub fn modal(&self) -> bool {
+        self.open || self.asking.is_some()
+    }
+
     pub fn show_window(&mut self) {
         *self = SharedBase { open: true, leniency: "5".into(), rule_volume: "80".into(), point_volume: "100".into(), ..SharedBase::default() };
     }

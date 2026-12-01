@@ -341,9 +341,27 @@ impl eframe::App for Native {
         if self.song.peaks.len() != self.app.active_waveform().len() {
             self.song = timeline::song(&self.app);
         }
+        let other_modal = self.drum_ui.modal()
+            || stems::modal(&self.stem_window)
+            || self.graph.modal()
+            || bounce::modal(&self.kit_bounce, &self.key_bounce)
+            || self.prefs.open
+            || self.revert.modal()
+            || self.midi_import.is_open()
+            || self.add_lane.open
+            || self.time_sig.open
+            || self.edit_dialog.is_open()
+            || self.sound_sets.modal()
+            || self.export.open
+            || self.drum_window.open
+            || self.drum_vst.open
+            || self.shared_base.modal()
+            || !self.app.sound_set_prompts().is_empty()
+            || closing
+            || self.prompt_open;
         // Keys run the editor's keymap (the Tauri app's shortcuts: tools 1-4, Delete, Ctrl+Z, Space...),
-        // except while the time readout holds typed text.
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {
+        // except while the time readout holds typed text or a modal dialog is open.
+        if !other_modal && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {
             self.palette.open();
         }
         // Keysounds mode reads its summary on entry and again for another map.
@@ -353,7 +371,7 @@ impl eframe::App for Native {
                 self.roll.refresh(&mut self.app);
             }
         }
-        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !self.drum_ui.modal() && !stems::modal(&self.stem_window) && !self.graph.modal() && !bounce::modal(&self.kit_bounce, &self.key_bounce) && !self.prefs.open && !self.revert.modal() && !self.midi_import.is_open() && !self.add_lane.open && !self.time_sig.open && !self.edit_dialog.is_open() && !self.sound_sets.modal() && !self.start.home && !closing && !self.prompt_open && !ctx.egui_wants_keyboard_input();
+        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !other_modal && !self.start.home && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
         // Keys over a floating window (the node graph, Export, Drum detection, a menu) belong to it,
         // not the timeline behind it; Space still plays.
@@ -465,12 +483,20 @@ impl eframe::App for Native {
                 ui.add_space(12.0);
                 chrome::divider(ui);
                 ui.add_space(12.0);
-                let asked = egui::Frame::new().fill(theme::palette().panel).corner_radius(6).inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| {
+                let asked = egui::Frame::new().fill(theme::palette().panel).corner_radius(6).inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| {
                     ui.set_height(32.0);
-                    // As wide as its six menus, as Tauri's 280 px menu pill.
-                    ui.set_max_width(268.0);
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    egui::MenuBar::new().ui(ui, |ui| menus::show(ui, &mut self.app, menu_checks)).inner
+                    ui.horizontal_centered(|ui| {
+                        let p = theme::palette();
+                        ui.spacing_mut().item_spacing.x = 14.0;
+                        ui.spacing_mut().button_padding = egui::vec2(0.0, 4.0);
+                        ui.visuals_mut().button_frame = false;
+                        ui.visuals_mut().widgets.hovered.bg_fill = egui::Color32::TRANSPARENT;
+                        ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
+                        ui.visuals_mut().widgets.open.weak_bg_fill = egui::Color32::TRANSPARENT;
+                        ui.visuals_mut().widgets.hovered.fg_stroke.color = p.focus;
+                        ui.visuals_mut().widgets.open.fg_stroke.color = p.focus;
+                        menus::show(ui, &mut self.app, menu_checks)
+                    }).inner
                 }).inner;
                 if !showing_start {
                     ui.add_space(12.0);
@@ -478,8 +504,9 @@ impl eframe::App for Native {
                     // + 24 px gaps so map_chip never crowds transport into Export….
                     let chip_max = (ui.available_width() - 316.0 - 560.0 - 24.0).clamp(120.0, 290.0);
                     header::map_chip(ui, &mut self.app, self.scene.as_ref(), chip_max);
+                    let mixer_active = self.mixer.open && self.app.preferences().show_controller;
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        header_right = header::right(ui, &mut self.app, &mut self.mixer.open);
+                        header_right = header::right(ui, &mut self.app, mixer_active);
                         ui.add_space(8.0);
                         // Transport sits centered in the remaining space between map_chip and Export…,
                         // strictly clipped to that rect so it can never overlap Export….
@@ -505,6 +532,18 @@ impl eframe::App for Native {
         }).inner;
         if header_right.export {
             self.export.open = true;
+        }
+        if header_right.toggle_mixer {
+            let active = self.mixer.open && self.app.preferences().show_controller;
+            if active {
+                self.mixer.open = false;
+            } else {
+                if !self.app.preferences().show_controller {
+                    self.app.update_preferences(|pr| pr.show_controller = true);
+                    self.app.save_preferences();
+                }
+                self.mixer.open();
+            }
         }
         {
                 match asked {
@@ -630,8 +669,8 @@ impl eframe::App for Native {
                 }
         }
         let showing_start = self.app.document().is_none() || self.start.home;
-        self.mixer_rect = None;
         if showing_start {
+            self.mixer_rect = None;
             self.panel_rects = (None, None);
             self.view.mixer = false;
             egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::palette().canvas)).show(ui, |ui| {

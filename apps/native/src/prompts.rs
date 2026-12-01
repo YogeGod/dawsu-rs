@@ -15,10 +15,12 @@ fn name_of(path: &Path) -> String {
 fn modal(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut egui::Ui), buttons: &[&str]) -> Option<usize> {
     let mut picked = None;
     let mut open = true;
-    let mut spec = crate::chrome::ModalSpec::new("prompt", title, 520.0);
+    let modal_id = format!("prompt:{title}");
+    let mut spec = crate::chrome::ModalSpec::new(&modal_id, title, 520.0);
     spec.max_height = 420.0;
     spec.close_on_backdrop = false;
     spec.close_on_escape = buttons.len() == 1 || buttons.contains(&"Cancel");
+    spec.show_close = spec.close_on_escape;
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
             egui::ScrollArea::vertical().max_height(360.0).show(ui, body);

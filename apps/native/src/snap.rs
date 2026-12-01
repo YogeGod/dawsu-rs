@@ -139,11 +139,13 @@ pub fn chip(ui: &mut egui::Ui, beats: u32, divisor: u32) {
 }
 
 pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Group) -> Option<u32> {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(168.0, 20.0), egui::Sense::click_and_drag());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(174.0, 20.0), egui::Sense::click_and_drag());
     let response = response.on_hover_text(format!("Snap {beats}/{divisor}{}", if on { "" } else { ", snap off" }));
+    let pad = 7.0;
+    let track_w = (rect.width() - pad * 2.0).max(1.0);
     let mut picked = None;
     if let Some(pos) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged()) {
-        picked = Some(stop_at(f64::from((pos.x - rect.left()) / rect.width())));
+        picked = Some(stop_at(f64::from(((pos.x - (rect.left() + pad)) / track_w).clamp(0.0, 1.0))));
         // Like the Tauri slider after a mouse pick: the arrows seek again.
         response.surrender_focus();
     } else if response.has_focus() {
@@ -151,9 +153,9 @@ pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Grou
         picked = ui.input_mut(|i| keys.iter().find(|(key, _)| i.consume_key(egui::Modifiers::NONE, *key)).map(|&(_, step)| step_stop(beats, divisor, step)));
     }
     let index = nearest_stop(beats, divisor);
-    let painter = ui.painter_at(rect.expand(8.0));
+    let painter = ui.painter_at(rect.expand(4.0));
     let fade = |c: egui::Color32| if on && ui.is_enabled() { c } else { c.gamma_multiply(0.5) };
-    let x = |k: usize| rect.left() + 1.0 + (rect.width() - 2.0) * k as f32 / (STOPS.len() - 1) as f32;
+    let x = |k: usize| rect.left() + pad + track_w * k as f32 / (STOPS.len() - 1) as f32;
     let y = rect.center().y;
     let accent = ui.visuals().selection.bg_fill;
     painter.line_segment([egui::pos2(x(0), y), egui::pos2(x(STOPS.len() - 1), y)], egui::Stroke::new(2.0, fade(ui.visuals().widgets.noninteractive.bg_stroke.color)));

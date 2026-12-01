@@ -78,9 +78,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             }
         });
         ui.add_space(8.0);
-        // Audition and Object lines as Tauri's toggle well.
+        // Audition and Object lines as Tauri's toggle well (Keysounds mode has its own Object lines pill).
         crate::chrome::well(ui, 32.0, |ui| {
-            for (id, label, icon, tip) in [("audition", "Audition", "Audition", "Audition when placing hits"), ("objectLines", "Object lines", "ObjectLines", "Show vertical lines at gameplay objects")] {
+            let items: &[(&str, &str, &str, &str)] = if keys {
+                &[("audition", "Audition", "Audition", "Audition when placing hits")]
+            } else {
+                &[("audition", "Audition", "Audition", "Audition when placing hits"), ("objectLines", "Object lines", "ObjectLines", "Show vertical lines at gameplay objects")]
+            };
+            for &(id, label, icon, tip) in items {
                 let on = crate::menus::toggle(app, id).unwrap_or(false);
                 if crate::chrome::pill(ui, crate::chrome::Pill::new(Some(icon), label, on)).on_hover_text(tip).clicked() {
                     crate::menus::set_toggle(app, id, !on);
@@ -108,6 +113,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             }
             ui.add_space(6.0);
             let picked = crate::snap::slider(ui, beats, scene.divisor, scene.snap, group);
+            ui.add_space(8.0);
             let title = if objects { "Snapping to beatmap objects — click to switch to beat grid" } else { "Snapping to beat grid — click to snap to beatmap objects" };
             let pill = if objects { "Objects" } else { "Grid" };
             // Tauri's mode pill: fully rounded, the accent outline and a faint accent fill when on.

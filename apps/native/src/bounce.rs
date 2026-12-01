@@ -194,6 +194,7 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
     spec.backdrop_alpha = 166;
     spec.close_on_escape = !busy;
     spec.close_on_backdrop = !busy;
+    spec.show_close = !busy;
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
             ui.columns(2, |cols| {
@@ -339,6 +340,7 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
     spec.backdrop_alpha = 166;
     spec.close_on_escape = !busy;
     spec.close_on_backdrop = !busy;
+    spec.show_close = !busy;
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
             ui.label(format!("{} MIDI notes → {} unique samples ({}% deduplicated)", source as i64, samples.len(), dedup_percent(source, samples.len() as f64)));
