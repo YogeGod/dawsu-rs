@@ -342,7 +342,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             });
         });
         for (icon, folder, tip) in [("FolderOpen", dawsu_application::folders::Folder::Map, "Open mapset folder"), ("Folder", dawsu_application::folders::Folder::Library, "Open sample library folder")] {
-            if crate::chrome::icon_button(ui, icon, egui::vec2(28.0, 28.0), 15.0, egui::Color32::TRANSPARENT, p.selected, false, p.secondary).on_hover_text(tip).clicked() {
+            let btn = crate::chrome::icon_button(ui, icon, egui::vec2(28.0, 28.0), 15.0, egui::Color32::TRANSPARENT, p.selected, false, p.secondary);
+            btn.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+            if btn.on_hover_text(tip).clicked() {
                 let resolved = folder.resolve(app.document().map(|d| d.path.as_path()), app.preferences().hitsound_library.as_deref(), &dawsu_application::data_folder(), app.last_hitsound_only_export());
                 if let Err(error) = resolved.and_then(|path| folder.open(&path)) {
                     app.set_error(Some(error));

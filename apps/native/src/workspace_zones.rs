@@ -313,15 +313,19 @@ fn right_zone_tab_bar(ui: &mut egui::Ui, active: RightZoneTab) -> (Option<RightZ
     let mut text_sum = 0.0f32;
     for tab in RightZoneTab::ALL {
         let is_active = tab == active;
-        let color = if is_active { p.text } else { p.secondary };
-        let g = ui.painter().layout_no_wrap(tab.label().to_string(), font.clone(), color);
+        let g = ui.painter().layout_no_wrap(tab.label().to_string(), font.clone(), Color32::PLACEHOLDER);
         text_sum += g.size().x;
         galleys.push((tab, is_active, g));
     }
-    let extra_each = ((tabs_w - text_sum) / RightZoneTab::ALL.len() as f32).max(2.0);
+    let extra_each = (tabs_w - text_sum) / RightZoneTab::ALL.len() as f32;
     let mut x = bar_rect.left();
     for (tab, is_active, g) in galleys {
-        let w = (g.size().x + extra_each).min((tabs_right - x).max(16.0));
+        let ideal_w = if extra_each >= 0.0 {
+            g.size().x + extra_each
+        } else {
+            tabs_w * (g.size().x / text_sum.max(1.0))
+        };
+        let w = ideal_w.min((tabs_right - x).max(0.0));
         let tab_rect = Rect::from_min_max(Pos2::new(x, bar_rect.top()), Pos2::new(x + w, bar_rect.bottom()));
         let resp = ui.interact(tab_rect, ui.scope_id().with(("right-zone-tab", tab.id())), Sense::click());
         if resp.hovered() && !is_active {

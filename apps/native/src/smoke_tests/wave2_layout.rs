@@ -260,6 +260,21 @@ fn wave2_q1_media_right_to_center_sample_drag_and_cramped_1024x640() {
         "Last tab must sit left of Hide Right Zone button"
     );
 
+    // Media search bar + folder action buttons must fit cleanly inside Right Zone without clipping.
+    let map_btn = harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Open mapset folder")
+        .rect();
+    let lib_btn = harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Open sample library folder")
+        .rect();
+    assert!(
+        (right_zone.width() - crate::workspace_zones::RIGHT_ZONE_W).abs() <= 2.0
+            && lib_btn.right() <= right_zone.right() - 4.0,
+        "Right Zone width/buttons overflow: right_zone={right_zone:?}, map_btn={map_btn:?}, lib_btn={lib_btn:?}"
+    );
+    assert_rect_in_viewport(map_btn, right_zone, "1024x640 Media button Open mapset folder");
+    assert_rect_in_viewport(lib_btn, right_zone, "1024x640 Media button Open sample library folder");
+
     // Drag a library sample right-to-center from Right Zone Media tab onto a timeline lane header.
     harness.get_by_label("Library").click();
     harness.run_steps(3);
