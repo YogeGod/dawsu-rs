@@ -39,6 +39,13 @@ pub struct View {
     pub header_rects: Vec<(usize, Rect)>,
     /// The held press on the lanes is the right button (Tauri `gesture.button`), for its moves.
     pub press_right: bool,
+    /// The held press started in the Volume lane (Paint, Drag, or Ramp): keep clamping `value` even
+    /// if the pointer leaves `volume_lane` vertically.
+    pub volume_stroke: bool,
+    /// Shared Cubase-style Volume-lane smart handles & marquee state.
+    pub vol_handles: crate::volume_handles::State,
+    /// Last primary press `(time_sec, pos)` on the lanes for `Down`-time double-click-and-drag.
+    pub last_lane_click: Option<(f64, Pos2)>,
     /// Per-revision derived render caches (volume bars, overview bins/dots, object radii).
     pub(crate) cache: RenderCache,
 }
@@ -57,7 +64,7 @@ pub(crate) struct RenderCache {
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false, cache: RenderCache::default() }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false, volume_stroke: false, vol_handles: Default::default(), last_lane_click: None, cache: RenderCache::default() }
     }
 }
 
@@ -608,6 +615,10 @@ pub enum Action {
     Colour { colour_key: String, colour: Option<String> },
     /// Right-click on a lane's header (index into `Lanes::rows`): its menu opens at `at`.
     LaneMenu { row: usize, at: Pos2 },
+    /// Volume-lane smart-handle transform lifecycle (Cubase 8 vertical modes).
+    VolumeTransform(crate::volume_handles::TransformAction),
+    /// Volume-lane marquee box selection.
+    VolumeMarquee { from_ms: f64, to_ms: f64, rows: Vec<usize>, additive: bool },
 }
 
 /// The volume (5 to 100) at `y` in a volume lane from `top` to `top + height`: 100 at the top.
@@ -875,8 +886,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 }).sum());
                 view.row_scroll -= dy;
             }
-        } else if keys.as_ref().is_some_and(|k| k.roll.wants_wheel()) {
-            // A velocity ramp is being drawn: the wheel bends it.
+        } else if keys.as_ref().is_some_and(|k| k.roll.wants_wheel()) || view.vol_handles.is_active() {
+            // A velocity ramp or volume smart-handle drag is active: leave the wheel alone (M5).
         } else {
             // The preset's wheel gestures (Tauri `wheelIntent`): DAW zooms with Ctrl, steps the
             // snap with Alt and pans with Shift; osu! seeks with the plain wheel, zooms with Alt and
@@ -972,6 +983,12 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         thumb = Some((Rect::from_min_max(Pos2::new(scrollbar.left() + 2.0, thumb_top), Pos2::new(scrollbar.right() - 1.0, thumb_top + thumb_h)), if bar.hovered() || bar.dragged() { p.text } else { p.muted }));
     }
 
+    // Populate volume bar cache before pointer handling so smart handles can hit-test (C4).
+    let (vtok, vlane) = (app.view_state_token(), app.active_lane());
+    if keys.is_none() && !view.cache.volume_bars.as_ref().is_some_and(|(t, a, _)| *t == vtok && *a == vlane) {
+        view.cache.volume_bars = Some((vtok, vlane, volume_bars(lanes_data, vlane)));
+    }
+    let vol_handle_bars = if keys.is_none() { crate::volume_handles::from_timeline_bars(&view.cache.volume_bars.as_ref().expect("populated above").2) } else { Vec::new() };
     let was_pressing = view.pressing;
     // The lanes: presses, moves and releases go to the editor's tools as the Tauri canvas sends them.
     if keys.is_none() {
@@ -993,9 +1010,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             _ => None,
         }
     };
-    let (pos, pressed_left, pressed_right, released_left, released_right, double, any_down) = ui.input(|i| {
-        (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.secondary_pressed(), i.pointer.primary_released(), i.pointer.secondary_released(),
-         i.pointer.button_double_clicked(egui::PointerButton::Primary), i.pointer.any_down())
+    let (pos, pressed_left, pressed_right, released_left, released_right, any_down) = ui.input(|i| {
+        (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.secondary_pressed(), i.pointer.primary_released(), i.pointer.secondary_released(), i.pointer.any_down())
     });
     let prev_pointer = view.last_pointer;
     let moved = pos.is_some() && pos != view.last_pointer;
@@ -1006,9 +1022,11 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         // Mouse released outside the OS window: close the active stroke using the last pointer position.
         let fallback = prev_pointer.unwrap_or_else(|| lanes.center());
         let ms = view.ms_of(fallback.x - time_left).max(0.0);
-        let row = view.last_row.unwrap_or(-1);
+        let in_vol = view.volume_stroke;
+        let row = if in_vol { -1 } else { view.last_row.unwrap_or(-1) };
         let right = view.press_right;
         view.pressing = false;
+        view.volume_stroke = false;
         view.press_right = false;
         view.press_at = None;
         actions.push(Action::Pointer {
@@ -1020,7 +1038,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             right,
             clicks: 1,
             visible_rows: visible_rows.clone(),
-            value: volume_lane.contains(fallback).then(|| f64::from(volume_at(fallback.y, volume_lane.top(), volume_lane.height()))),
+            value: (in_vol || volume_lane.contains(fallback)).then(|| f64::from(volume_at(fallback.y, volume_lane.top(), volume_lane.height()))),
             volume_lanes: volume_scope.clone(),
         });
     }
@@ -1041,78 +1059,76 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let scope: Vec<usize> = lane_at(pos.y, false).and_then(|r| lanes_data.rows.iter().find(|row| row.scene_row as i32 == r)).map(|row| row.members.clone()).unwrap_or_default();
         // Alt draws (Tauri: `event.altKey ? "Draw"`).
         let tool = if ui.input(|i| i.modifiers.alt) { dawsu_editor::tools::ToolKind::Draw } else { app.tool() };
-        let (ms_per_px, at) = (view.ms_per_px, ms);
+        let (ms_per_px, at, in_vol_stroke) = (view.ms_per_px, ms, view.volume_stroke);
         let pointer = |phase, clicks, right| Action::Pointer {
             phase,
-            ms: grid_hit_ms(lanes_data, at, &scope, ms_per_px, phase, tool, right),
-            row,
+            ms: if in_vol_stroke { at } else { grid_hit_ms(lanes_data, at, &scope, ms_per_px, phase, tool, right) },
+            row: if in_vol_stroke { -1 } else { row },
             x: f64::from(pos.x - time_left),
             y: f64::from(pos.y - rows_top),
             right,
             clicks,
             visible_rows: visible_rows.clone(),
-            value: volume_lane.contains(pos).then(|| f64::from(volume_at(pos.y, volume_lane.top(), volume_lane.height()))),
+            value: (in_vol_stroke || volume_lane.contains(pos)).then(|| f64::from(volume_at(pos.y, volume_lane.top(), volume_lane.height()))),
             volume_lanes: volume_scope.clone(),
         };
         // Select and Range can start a box anywhere on the lanes; the other tools need a lane.
         let boxes = !pressed_right && matches!(app.tool(), dawsu_editor::tools::ToolKind::Select | dawsu_editor::tools::ToolKind::Range);
-        let on_lanes = lanes.contains(pos) && !(max_scroll > 0.0 && scrollbar.contains(pos)) && response.hovered() && (boxes || lane_at(pos.y, false).is_some());
-        let on_volume = !view.mixer && volume_lane.contains(pos) && response.hovered();
+        let draw_tool = app.tool() == dawsu_editor::tools::ToolKind::Draw;
         let ramp = app.tool() == dawsu_editor::tools::ToolKind::Ramp || ui.input(|i| i.modifiers.shift);
+        let vh_suppressed = ramp || draw_tool;
+        let vol_owned = !view.mixer && !view.pressing && view.vol_handles.owns_pointer(volume_lane, &vol_handle_bars, |t| time_left + view.x_of(t), pos, ui.input(|i| i.modifiers), vh_suppressed, pressed_left, 10.0);
+        let on_lanes = !vol_owned && lanes.contains(pos) && !(max_scroll > 0.0 && scrollbar.contains(pos)) && response.hovered() && (boxes || lane_at(pos.y, false).is_some());
+        let vol_hover = response.hovered() || ((vh_suppressed || ui.input(|i| i.modifiers.ctrl || i.modifiers.command)) && !egui::Popup::is_any_open(ui.ctx()) && ui.ctx().layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background) && view.vol_handles.contains_handle(pos));
+        let on_volume = !view.mixer && !vol_owned && volume_lane.contains(pos) && vol_hover;
         let value = volume_at(pos.y, volume_lane.top(), volume_lane.height());
-        // A press in the volume lane takes the nearest shown hit within 10 px (Tauri's pointer
-        // `nearestHitTime(ms, hitScope, zoom)` on `down`, not with Alt); the backend finds a moment
-        // only within 5 ms of the time it gets.
         let pressed_at = if on_volume_press(pressed_left || pressed_right, ui.input(|i| i.modifiers.alt)) { nearest_hit_ms(lanes_data, ms, &volume_scope, 10.0 * view.ms_per_px).unwrap_or(ms) } else { ms };
-        if on_volume && !ramp && ((!view.pressing && pressed_left) || (view.pressing && !right && moved)) {
-            // Plain clicks and drags set the moment under the pointer, as the Tauri volume lane does.
-            view.pressing = !released_left;
-            actions.push(Action::MomentVolume { ms: if pressed_left { pressed_at } else { ms }, value, lanes: volume_scope.clone() });
-        } else if !view.pressing && on_volume && ramp && (pressed_left || pressed_right) {
-            // Ramp (or Shift): the editor's own tool draws the ramp across the value lane.
-            view.pressing = true;
-            let mut down = pointer(dawsu_application::PointerPhase::Down, 1, right);
-            if let Action::Pointer { value: v, row, ms: at, .. } = &mut down {
-                *v = Some(f64::from(value));
-                *row = -1;
-                *at = pressed_at;
-            }
-            actions.push(down);
-            if released {
-                view.pressing = false;
-                view.press_right = false;
-                let mut up = pointer(dawsu_application::PointerPhase::Up, 1, right);
-                if let Action::Pointer { value: v, row, ms: at, .. } = &mut up {
-                    *v = Some(f64::from(value));
-                    *row = -1;
-                    *at = pressed_at;
+        if !view.pressing && on_volume && (pressed_left || (ramp && pressed_right)) {
+            let vol_action = |phase| {
+                let mut act = pointer(phase, 1, right);
+                if let Action::Pointer { value: v, row, ms: at, .. } = &mut act {
+                    (*v, *row) = (Some(f64::from(value)), -1);
+                    if ramp { *at = pressed_at; }
                 }
-                actions.push(up);
-            }
+                act
+            };
+            (view.pressing, view.volume_stroke) = (!released, !released);
+            if released { view.press_right = false; }
+            actions.push(vol_action(dawsu_application::PointerPhase::Down));
+            if released { actions.push(vol_action(dawsu_application::PointerPhase::Up)); }
+        } else if view.pressing && view.volume_stroke && !right && pressed_right {
+            (view.pressing, view.volume_stroke, view.press_right) = (false, false, false);
+            actions.push(pointer(dawsu_application::PointerPhase::Cancel, 1, false));
         } else if !view.pressing && (pressed_left || pressed_right) && on_lanes {
+            let now_s = ui.input(|i| i.time);
+            let on_lane_row = lane_at(pos.y, false).is_some();
+            let clicks = if !right && on_lane_row && view.last_lane_click.is_some_and(|(t, p)| now_s - t <= 0.45 && p.distance(pos) <= 6.0) {
+                view.last_lane_click = None;
+                2
+            } else {
+                view.last_lane_click = (!right && on_lane_row).then_some((now_s, pos));
+                1
+            };
             view.pressing = true;
             view.press_at = Some((ms, pos.y));
-            actions.push(pointer(dawsu_application::PointerPhase::Down, 1, right));
+            actions.push(pointer(dawsu_application::PointerPhase::Down, clicks, right));
             // A click whose press and release land in one frame (a quick tap) still ends its stroke;
             // otherwise the editor waits for an Up that never comes and ignores the next press.
             if released {
                 view.pressing = false;
                 view.press_right = false;
                 view.press_at = None;
-                actions.push(pointer(dawsu_application::PointerPhase::Up, 1, right));
+                actions.push(pointer(dawsu_application::PointerPhase::Up, clicks, right));
             }
         } else if view.pressing && (released || !any_down) {
+            let up = pointer(dawsu_application::PointerPhase::Up, 1, right);
             view.pressing = false;
+            view.volume_stroke = false;
             view.press_right = false;
             view.press_at = None;
-            actions.push(pointer(dawsu_application::PointerPhase::Up, 1, right));
+            actions.push(up);
         } else if view.pressing && moved {
             actions.push(pointer(dawsu_application::PointerPhase::Move, 1, right));
-        }
-        // Double-click fires on the second release after its 1-click stroke has closed.
-        if double && on_lanes && !view.pressing {
-            actions.push(pointer(dawsu_application::PointerPhase::Down, 2, false));
-            actions.push(pointer(dawsu_application::PointerPhase::Up, 2, false));
         }
     }
     }
@@ -1855,18 +1871,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             volume_painter.text(Pos2::new(time_left + 5.0, at), align, format!("{percent}"), FontId::proportional(10.0), egui::Color32::from_rgb(0xa3, 0xa3, 0xa3));
         }
     }
-    // The bars: 5 px in the volume's colour with a 5 px cap (white when selected), a faint line
-    // joining their tops, and a white tick for another shown hit's different volume.
-    let token = app.view_state_token();
-    let active_lane = app.active_lane();
-    let bars_cached = view
-        .cache
-        .volume_bars
-        .as_ref()
-        .is_some_and(|(t, a, _)| *t == token && *a == active_lane);
-    if !bars_cached {
-        view.cache.volume_bars = Some((token, active_lane, volume_bars(lanes_data, active_lane)));
-    }
+    // Pass 1 (M5): ghost pre-drag bars behind live bars; then bars + Pass 2 smart handles overlay.
+    crate::volume_handles::paint_ghosts(&volume_painter, &view.vol_handles, volume_lane, true, |ms| time_left + view.x_of(ms), y_of);
     let shown = &view.cache.volume_bars.as_ref().expect("populated above").2;
     let mut previous: Option<Pos2> = None;
     for bar in shown {
@@ -1891,9 +1897,18 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
     }
     let bars: Vec<(f64, i32)> = shown.iter().map(|b| (b.ms, b.volume)).collect();
-    // The volume bubble: the bar under the pointer, and a double-click to type its volume.
-    let hover = ui.input(|i| i.pointer.hover_pos()).filter(|p| volume_lane.contains(*p) && response.hovered());
-    let double = ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary));
+    let vh_cfg = crate::volume_handles::Config {
+        id_salt: "hitsounds-vol", lane: volume_lane, bounds: dawsu_editor::volume_transform::ValueBounds::HITSOUNDS,
+        suffix: "%", bar_reach_px: 10.0, ramp_active: matches!(app.tool(), dawsu_editor::tools::ToolKind::Ramp | dawsu_editor::tools::ToolKind::Draw) || ui.input(|i| i.modifiers.shift),
+        backend_stroke_open: Some(app.is_stroke_open()), mean_override: app.active_volume_transform_mean(),
+        scope_rows: &volume_scope, allow_marquee: !app.is_busy() && !view.pressing && app.tool() != dawsu_editor::tools::ToolKind::Draw,
+    };
+    let (vstart, vscale) = (view.start_ms, view.ms_per_px);
+    let vh_events = crate::volume_handles::show_overlay(ui, &volume_painter, &mut view.vol_handles, &vol_handle_bars, &vh_cfg, |ms| time_left + ((ms - vstart) / vscale) as f32, y_of);
+    crate::volume_handles::push_timeline_actions(vh_events, &volume_scope, |x| view.ms_of(x - time_left), &mut actions);
+    // The volume bubble: suppressed while smart handles or a volume stroke are active (C4).
+    let hover = ui.input(|i| i.pointer.hover_pos()).filter(|p| volume_lane.contains(*p) && response.hovered() && !view.pressing && !view.vol_handles.is_active() && !view.vol_handles.contains_handle(*p));
+    let double = hover.is_some() && ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary));
     if let Some((ms, value)) = crate::volume_bubble::show(ui, &bars, volume_lane, view.ms_per_px, |ms| time_left + view.x_of(ms), |x| view.ms_of(x - time_left), hover, double) {
         actions.push(Action::MomentVolume { ms, value, lanes: volume_scope.clone() });
     }

@@ -387,6 +387,7 @@ impl ToolTarget for DrumRowTarget<'_> {
     }
 
     fn insert(&mut self, at: SongTime, row: i32) -> Option<HitKey> {
+        *self.move_stroke = None;
         let coord = usize::try_from(row).ok()?;
         let lanes = self.ctx.coord_lanes.get(coord)?;
         if lanes.is_empty() {
@@ -557,11 +558,24 @@ impl ToolTarget for DrumRowTarget<'_> {
         self.composer.selected.replace(new);
     }
 
+    fn move_items(&mut self, items: &[HitKey], delta: f64, rows: i32) -> Vec<HitKey> {
+        let saved = self.composer.selected.snapshot();
+        self.move_by(items, delta, rows);
+        let moved = self.composer.selected.snapshot().0;
+        self.composer.selected.restore(saved);
+        moved
+    }
+
+    fn reset_move_anchor(&mut self) {
+        *self.move_stroke = None;
+    }
+
     fn set_values(&mut self, values: &[(HitKey, i32)]) {
         ToolTarget::set_values(self.composer, values);
     }
 
     fn set_hit_values(&mut self, values: &[(HitKey, i32)]) {
+        *self.move_stroke = None;
         ToolTarget::set_hit_values(self.composer, values);
     }
 

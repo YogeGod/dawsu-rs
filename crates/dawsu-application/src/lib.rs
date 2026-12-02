@@ -22,6 +22,7 @@ mod slider_export;
 mod commands;
 mod edit_workflows;
 mod controller;
+mod controller_transform;
 mod editor_meter;
 pub mod drum_classify;
 mod drum_detect;

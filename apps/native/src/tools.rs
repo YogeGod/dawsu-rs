@@ -77,6 +77,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 });
             }
         });
+        if !keys && let Some(s) = scene {
+            ui.add_space(6.0);
+            insert_volume_well(ui, app, s.insert_volume);
+        }
         ui.add_space(8.0);
         // Audition and Object lines as Tauri's toggle well (Keysounds mode has its own Object lines pill).
         crate::chrome::well(ui, 32.0, |ui| {
@@ -157,6 +161,56 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         }
     });
     lanes_changed
+}
+
+/// Cubase Drum Editor Note Insert Velocity (`Insert Vol`) toolbar control: compact `5..=100%`
+/// numeric DragValue plus a preset dropdown synced with `scene.insert_volume` / `app.set_insert_volume`.
+fn insert_volume_well(ui: &mut egui::Ui, app: &mut Application, current: i32) {
+    const PRESETS: [(i32, &str); 4] = [
+        (35, "35% Ghost"),
+        (70, "70% Mid"),
+        (85, "85% Loud"),
+        (100, "100% Hard"),
+    ];
+    let p = crate::theme::palette();
+    let label = if ui.ctx().content_rect().width() >= 1520.0 { "Insert Vol" } else { "Vol" };
+    let mut vol = current.clamp(5, 100);
+    crate::chrome::well(ui, 32.0, |ui| {
+        ui.add_space(5.0);
+        ui.label(egui::RichText::new(label).size(11.5).color(p.secondary))
+            .on_hover_text("Insert volume for new hits (5–100%)");
+        ui.add_space(3.0);
+        let drag = ui
+            .add(
+                egui::DragValue::new(&mut vol)
+                    .range(5..=100)
+                    .suffix("%")
+                    .speed(0.5),
+            )
+            .on_hover_text("Insert volume for new hits (5–100%)");
+        if vol != current {
+            app.set_insert_volume(vol);
+        }
+        let _ = drag;
+        let more = crate::chrome::pill(
+            ui,
+            crate::chrome::Pill {
+                font: 11.0,
+                height: 24.0,
+                ..crate::chrome::Pill::new(None, "▾", false)
+            },
+        );
+        more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Insert volume presets"));
+        let more = more.on_hover_text("Insert volume presets");
+        egui::Popup::menu(&more).show(|ui| {
+            for (preset, label) in PRESETS {
+                if ui.add(egui::Button::selectable(current == preset, label)).clicked() {
+                    app.set_insert_volume(preset);
+                    ui.close();
+                }
+            }
+        });
+    });
 }
 
 /// Sends one press, move or release on the lanes to the editor's tools, as the Tauri canvas does.

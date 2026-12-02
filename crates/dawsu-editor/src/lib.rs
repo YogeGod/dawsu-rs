@@ -12,12 +12,14 @@ pub mod editing_commands;
 pub mod editor_state;
 pub mod history;
 pub mod keys;
+pub(crate) mod paint;
 pub mod selection;
 pub mod tempo;
 pub mod time_axis;
 pub mod tools;
 pub mod transport;
 pub mod volume_ramp;
+pub mod volume_transform;
 
 pub use clipboard::Clipboard;
 pub use editor_state::{EditorState, ItemDocument};
