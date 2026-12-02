@@ -6,6 +6,7 @@
 
 pub(crate) mod corpus_sampler;
 mod corpus_sweep;
+mod drum_map_setup;
 mod export_copy;
 mod palette_menus_prefs_modes;
 mod timeline_inspector_edit;

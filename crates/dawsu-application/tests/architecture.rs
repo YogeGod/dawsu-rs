@@ -40,7 +40,7 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("crates/dawsu-application/src/desktop_services.rs", 927),
     ("crates/dawsu-application/src/document.rs", 966),
     ("crates/dawsu-application/src/drum_editing.rs", 843),
-    ("crates/dawsu-application/src/drum_view.rs", 1324),
+    ("crates/dawsu-application/src/drum_view.rs", 1260),
     ("crates/dawsu-application/src/export.rs", 1089),
     ("crates/dawsu-application/src/keysound_session.rs", 2488),
     ("crates/dawsu-application/src/lib.rs", 1199),
@@ -60,7 +60,6 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("crates/dawsu-editor/src/tools.rs", 899),
     ("crates/dawsu-foundation/src/midi.rs", 925),
     ("crates/dawsu-hitsounding/src/copy.rs", 1092),
-    ("crates/dawsu-hitsounding/src/drums.rs", 1083),
     ("crates/dawsu-hitsounding/src/model.rs", 845),
     ("crates/dawsu-osu-format/src/file.rs", 978),
 ];

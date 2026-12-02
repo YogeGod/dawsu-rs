@@ -194,6 +194,10 @@ pub(crate) fn auto_detect_drum_map_with_counts(
                     slot: None,
                     midi_note: Some(role.midi_note()),
                     choke_group: None,
+                    input_note: None,
+                    midi_channel: None,
+                    snap_divisor: None,
+                    muted: false,
                 });
                 row_num += 1;
             }
@@ -213,6 +217,10 @@ pub(crate) fn auto_detect_drum_map_with_counts(
                 slot: None,
                 midi_note: Some(role.midi_note()),
                 choke_group: None,
+                input_note: None,
+                midi_channel: None,
+                snap_divisor: None,
+                muted: false,
             });
             row_num += 1;
         }
