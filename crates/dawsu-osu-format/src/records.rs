@@ -249,7 +249,7 @@ pub(crate) fn parse_hit_object(line: LineId, text: &str) -> Result<HitObject, St
         if split.len() > 10 {
             hit_sample = read_banks(split[10], true)?;
         }
-        let nodes = (slides - 1).max(0) as usize + 2;
+        let nodes = slider_nodes(slides);
         let edge_sets = if split.len() > 9 && !split[9].is_empty() {
             let mut sets = Vec::new();
             for (i, set) in split[9].split('|').enumerate() {

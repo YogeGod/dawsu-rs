@@ -2161,13 +2161,18 @@ impl AudioEngine {
         send_command_with_retry(&self.cmd_tx, &self.retired_live_sources, &self.retired_fx_graphs, cmd, critical);
     }
 
-    fn send_sequenced_command(&self, build: impl Fn(u64) -> Command) -> bool {
+    fn send_sequenced_command(
+        &self,
+        build: impl Fn(u64) -> Command,
+        on_commit: impl FnOnce(),
+    ) -> bool {
         send_sequenced_command_with_retry(
             &self.cmd_tx,
             &self.retired_live_sources,
             &self.retired_fx_graphs,
             &self.telemetry.command_seq,
             build,
+            on_commit,
         )
     }
 
@@ -2253,15 +2258,17 @@ impl AudioEngine {
     }
 
     pub fn play(&self, on: bool) {
-        if self.send_sequenced_command(|seq| Command::Play(on, seq)) {
-            self.telemetry.playing.store(on, Ordering::Release);
-        }
+        self.send_sequenced_command(
+            |seq| Command::Play(on, seq),
+            || self.telemetry.playing.store(on, Ordering::Release),
+        );
     }
     pub fn seek(&self, ms: f64) {
         let clamped = if ms.is_finite() { ms.max(0.0) } else { 0.0 };
-        if self.send_sequenced_command(|seq| Command::Seek(clamped, seq)) {
-            self.telemetry.position.store(clamped.to_bits(), Ordering::Release);
-        }
+        self.send_sequenced_command(
+            |seq| Command::Seek(clamped, seq),
+            || self.telemetry.position.store(clamped.to_bits(), Ordering::Release),
+        );
     }
     pub fn audition(&self, clip: Arc<AudioClip>, gain: f32) {
         let mut auditions = self.auditions.lock().unwrap_or_else(|e| e.into_inner());
@@ -2435,6 +2442,7 @@ fn send_sequenced_command_with_retry(
     retire_fx_rx: &Mutex<SpscConsumer<Box<MixerFxGraph>, RETIRE_FX_CAPACITY>>,
     command_seq: &AtomicU64,
     build: impl Fn(u64) -> Command,
+    on_commit: impl FnOnce(),
 ) -> bool {
     if let Ok(mut live_rx) = retire_live_rx.lock() {
         while live_rx.try_pop().is_some() {}
@@ -2442,16 +2450,26 @@ fn send_sequenced_command_with_retry(
     if let Ok(mut fx_rx) = retire_fx_rx.lock() {
         while fx_rx.try_pop().is_some() {}
     }
+    let mut on_commit = Some(on_commit);
     for attempt in 0..32 {
         let pushed = {
             let mut tx = cmd_tx.lock().unwrap_or_else(|e| e.into_inner());
-            let next_seq = command_seq.load(Ordering::Acquire) + 1;
-            match tx.try_push(build(next_seq)) {
-                Ok(()) => {
-                    command_seq.store(next_seq, Ordering::Release);
-                    true
+            if tx.len() < tx.capacity() {
+                let prev_seq = command_seq.load(Ordering::Acquire);
+                let next_seq = prev_seq + 1;
+                command_seq.store(next_seq, Ordering::Release);
+                if let Some(commit) = on_commit.take() {
+                    commit();
                 }
-                Err(_) => false,
+                match tx.try_push(build(next_seq)) {
+                    Ok(()) => true,
+                    Err(_) => {
+                        command_seq.store(prev_seq, Ordering::Release);
+                        false
+                    }
+                }
+            } else {
+                false
             }
         };
         if pushed {
@@ -4088,14 +4106,17 @@ mod decode_tests {
         let retire_fx_rx = Mutex::new(retire_fx_rx);
         let seq = AtomicU64::new(7);
 
+        let committed = AtomicBool::new(false);
         let pushed = send_sequenced_command_with_retry(
             &cmd_tx,
             &retire_live_rx,
             &retire_fx_rx,
             &seq,
             |s| Command::Play(true, s),
+            || committed.store(true, Ordering::Release),
         );
         assert!(!pushed, "full ring must fail to push");
+        assert!(!committed.load(Ordering::Acquire), "full ring must not publish optimistic telemetry");
         assert_eq!(
             seq.load(Ordering::Acquire),
             7,

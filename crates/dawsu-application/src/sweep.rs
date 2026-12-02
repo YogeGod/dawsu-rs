@@ -668,7 +668,7 @@ impl Application {
 }
 
 /// Whether a recovery copy plays or lists the file `name`.
-fn in_a_copy(copies: &[SampleIdentity], name: &str) -> bool {
+pub(crate) fn in_a_copy(copies: &[SampleIdentity], name: &str) -> bool {
     let identity = read_sample_file_name(name);
     copies.iter().any(|sample| match sample {
         SampleIdentity::File(file) => file.eq_ignore_ascii_case(name),

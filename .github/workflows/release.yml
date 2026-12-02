@@ -83,7 +83,7 @@ jobs:
             $ver = $env:REF_NAME.TrimStart('v', 'V')
           }
           if ($ver) {
-            if ($ver -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
+            if ($ver -notmatch '\A\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\z') {
               throw "Refusing invalid release version string: '$ver'"
             }
             powershell -ExecutionPolicy Bypass -File tools/package-release.ps1 -Version $ver -SkipBuild -RequireVst3Host

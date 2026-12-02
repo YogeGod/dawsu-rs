@@ -345,6 +345,7 @@ std::atomic<double> configuredSampleRate{44100.0};
 std::atomic<bool> componentActive{false};
 std::atomic<bool> reconfigPending{false};
 std::atomic<double> pendingSampleRate{0.0};
+std::atomic<double> rejectedSampleRate{0.0};
 float offlineIdleFloor = -1.0f;
 
 bool ConfigureProcessing(double sampleRate, std::string& error)
@@ -462,14 +463,18 @@ std::string SetState(const std::string& line, size_t from)
 
     bool singleComp = IsSingleComponent();
     std::lock_guard<std::mutex> g(processLock);
+    componentActive.store(false, std::memory_order_release);
     processor->setProcessing(false);
     component->setActive(false);
 
     MemoryStream comp((void*)parts[0].data(), (TSize)parts[0].size()), ctrl((void*)parts[1].data(), (TSize)parts[1].size());
     if (component->setState(&comp) != kResultOk)
     {
-        component->setActive(true);
-        processor->setProcessing(true);
+        if (component->setActive(true) == kResultOk)
+        {
+            processor->setProcessing(true);
+            componentActive.store(true, std::memory_order_release);
+        }
         return "ERROR\tThe plug-in rejected its saved state.";
     }
     if (controller && !singleComp)
@@ -479,9 +484,13 @@ std::string SetState(const std::string& line, size_t from)
         if (!parts[1].empty()) controller->setState(&ctrl);
     }
 
-    component->setActive(true);
+    if (component->setActive(true) != kResultOk)
+    {
+        return "ERROR\tThe plug-in couldn't be reactivated after loading state.";
+    }
     processor->setProcessing(true);
     componentActive.store(true, std::memory_order_release);
+    rejectedSampleRate.store(0.0, std::memory_order_release);
     offlineIdleFloor = -1.0f;
     RefreshLatencyAndTail();
     return "OK";
@@ -652,8 +661,13 @@ LRESULT CALLBACK CommandProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 processor->setProcessing(false);
                 component->setActive(false);
                 std::string reconfigErr;
-                if (!ConfigureProcessing(requestedRate, reconfigErr))
+                if (ConfigureProcessing(requestedRate, reconfigErr))
                 {
+                    rejectedSampleRate.store(0.0, std::memory_order_release);
+                }
+                else
+                {
+                    rejectedSampleRate.store(requestedRate, std::memory_order_release);
                     ConfigureProcessing(currentRate, reconfigErr);
                 }
             }
@@ -793,6 +807,13 @@ struct Block
         }
 
         std::lock_guard<std::mutex> g(processLock);
+        if (!componentActive.load(std::memory_order_acquire))
+        {
+            memset(left, 0, frames * sizeof(float));
+            memset(right, 0, frames * sizeof(float));
+            context.projectTimeSamples += frames;
+            return false;
+        }
         data.numSamples = frames;
         for (int32 b = 0; b < data.numInputs; b++)
         {
@@ -1013,14 +1034,17 @@ void AudioThread(Shm* shm, HANDLE req, HANDLE done, HANDLE parent)
             ? shm->context.sampleRate
             : currentRate;
 
-        bool needRateChange = std::fabs(requestedRate - currentRate) > 0.5;
+        double rejectedRate = rejectedSampleRate.load(std::memory_order_acquire);
+        bool needRateChange = std::fabs(requestedRate - currentRate) > 0.5
+            && !(rejectedRate > 0.0 && std::fabs(requestedRate - rejectedRate) <= 0.5);
         bool needLatencyReactivate = pendingLatencyReactivate.load(std::memory_order_acquire);
         if (needRateChange || needLatencyReactivate)
         {
             if (needRateChange) pendingSampleRate.store(requestedRate, std::memory_order_release);
-            if (!reconfigPending.exchange(true, std::memory_order_acq_rel) && commandWindow)
+            if (commandWindow && !reconfigPending.exchange(true, std::memory_order_acq_rel))
             {
-                PostMessageW(commandWindow, WM_RECONFIG_AUDIO, 0, 0);
+                if (!PostMessageW(commandWindow, WM_RECONFIG_AUDIO, 0, 0))
+                    reconfigPending.store(false, std::memory_order_release);
             }
         }
 

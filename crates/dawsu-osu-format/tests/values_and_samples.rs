@@ -149,3 +149,21 @@ fn slider_fill_value_rejects_overflowing_and_excessive_slides() {
         );
     }
 }
+
+#[test]
+fn slider_parse_handles_extreme_negative_slides_without_overflow() {
+    // i32::MIN (-2147483648) is rejected by lazer-compatible `parse_int` (< -i32::MAX).
+    let too_low = b"osu file format v14\n\n[HitObjects]\n100,100,0,2,0,L|200:100,-2147483648,100,0|0,0:0|0:0\n".to_vec();
+    let read_low = OsuFile::read(too_low);
+    assert!(read_low.file.hit_objects().is_empty());
+    assert!(!read_low.warnings.is_empty());
+
+    // -i32::MAX (-2147483647) is accepted by `parse_int` and must clamp node count to 2 without overflow.
+    let min_allowed = b"osu file format v14\n\n[HitObjects]\n100,100,0,2,0,L|200:100,-2147483647,100,0|0,0:0|0:0\n".to_vec();
+    let read_ok = OsuFile::read(min_allowed);
+    let objects = read_ok.file.hit_objects();
+    assert_eq!(objects.len(), 1);
+    let slider = objects[0].slider().expect("parsed slider");
+    assert_eq!(slider.slides, -i32::MAX);
+    assert_eq!(slider.edge_sets.as_ref().map(Vec::len), Some(2));
+}

@@ -272,17 +272,25 @@ impl Slot {
         let reservations_ok = match dawsu_osu_format::list_folder(&commit.mapset_root)
             .ok()
             .and_then(|files| {
-                crate::layers::reservations(&commit.mapset_root, &files)
-                    .ok()
-                    .map(|res| (files, res))
+                let res = crate::layers::reservations(&commit.mapset_root, &files).ok()?;
+                let copies = crate::recovery::copies_play(data_root, &commit.mapset_root).ok()?;
+                Some((files, res, copies))
             }) {
-            Some((files, (used_indexes, used_names))) => {
+            Some((files, (used_indexes, used_names), copies)) => {
                 retained.extend(used_names);
+                for sample in &copies {
+                    if let dawsu_foundation::SampleIdentity::File(name) = sample {
+                        retained.insert(name.to_ascii_lowercase());
+                    }
+                }
                 for file in &files {
                     let base = file.rsplit(['/', '\\']).next().unwrap_or(file);
-                    if let Some(dawsu_foundation::SampleIdentity::Standard { index, .. }) =
-                        dawsu_hitsounding::rules::read_sample_file_name(base)
-                        && used_indexes.contains(&index.get())
+                    if crate::sweep::in_a_copy(&copies, base)
+                        || matches!(
+                            dawsu_hitsounding::rules::read_sample_file_name(base),
+                            Some(dawsu_foundation::SampleIdentity::Standard { index, .. })
+                                if used_indexes.contains(&index.get())
+                        )
                     {
                         retained.insert(base.to_ascii_lowercase());
                     }
@@ -668,11 +676,20 @@ impl Application {
                 active_sample_names.insert(name.to_ascii_lowercase());
             }
         }
-        let retained_names: BTreeSet<String> = self
+        let mut retained_names: BTreeSet<String> = self
             .document
             .as_ref()
             .map(|d| d.pending.taken_names())
             .unwrap_or_default();
+        if let Some(d) = self.document.as_ref() {
+            retained_names.extend(crate::pending::hit_files(d.composer.hitsounds()));
+            retained_names.extend(
+                d.composer
+                    .history
+                    .states()
+                    .flat_map(crate::pending::hit_files),
+            );
+        }
         let tick_writes = std::mem::take(&mut preview.plan.tick_writes);
         self.export.pending_manifest = mapset_root.map(|root| PendingManifestCommit {
             mapset_root: root,
@@ -2657,6 +2674,47 @@ mod tests {
         assert_eq!(
             manifest.owned_samples.get("soft-hitclap2.wav").map(String::as_str),
             Some("abc123")
+        );
+    }
+
+    #[test]
+    fn corrupt_recovery_copy_aborts_stale_sample_cleanup_during_commit() {
+        let scratch = Scratch::new("export-corrupt-recovery-guard");
+        let mapset_root = scratch.path("mapset");
+        let data_root = scratch.path("data");
+        std::fs::create_dir_all(&mapset_root).unwrap();
+        std::fs::create_dir_all(data_root.join("recovery")).unwrap();
+
+        // A valid mapset with one previously owned sample on disk.
+        let sample_bytes = b"RIFFstale-sample".to_vec();
+        let sample_path = mapset_root.join("dawsu-mix-old.wav");
+        std::fs::write(&sample_path, &sample_bytes).unwrap();
+        let digest = dawsu_foundation::digest::sha256_hex(&sample_bytes);
+        let mut prior = export_manifest::load_manifest(&data_root, &mapset_root);
+        prior.owned_samples.insert("dawsu-mix-old.wav".into(), digest);
+        export_manifest::save_manifest(&data_root, &mapset_root, &prior).unwrap();
+
+        // Unreadable/corrupt recovery file forces `recovery::copies_play` to return Err.
+        std::fs::write(data_root.join("recovery").join("corrupt-copy.json"), b"{not json").unwrap();
+
+        let mut state = Slot {
+            pending_manifest: Some(PendingManifestCommit {
+                mapset_root: mapset_root.clone(),
+                backups: scratch.path("backups"),
+                staged_manifest_entries: Vec::new(),
+                active_sample_names: BTreeSet::new(),
+                retained_names: BTreeSet::new(),
+                auto_cleanup_stale: true,
+                take_over_samples: false,
+                tick_writes: BTreeMap::new(),
+            }),
+            ..Default::default()
+        };
+
+        state.commit_pending_manifest(&data_root);
+        assert!(
+            sample_path.exists(),
+            "corrupt recovery copy must abort stale cleanup rather than quarantining samples"
         );
     }
 }
