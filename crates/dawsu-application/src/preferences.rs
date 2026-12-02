@@ -1,10 +1,226 @@
-use crate::{Preferences, shortcuts};
-use serde::Deserialize;
+use crate::{DEFAULT_AUTOSAVE_INTERVAL_SECS, OutputBackend, normalize_autosave_interval_secs, shortcuts};
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+/// Valid persisted Right Zone tab IDs (`Media | History | Bookmarks | Difficulty`).
+pub const DEFAULT_RIGHT_ZONE_TAB: &str = "media";
+
+/// Normalizes a stored Right Zone tab identifier into one of the four valid tab IDs.
+pub fn normalize_right_zone_tab(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "history" => "history",
+        "bookmarks" => "bookmarks",
+        "difficulty" => "difficulty",
+        _ => DEFAULT_RIGHT_ZONE_TAB,
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    pub recent: Vec<PathBuf>,
+    pub songs_folder: PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hitsound_library: Option<PathBuf>,
+    pub default_samples: PathBuf,
+    pub device: Option<String>,
+    #[serde(skip_serializing_if = "system_audio_backend")]
+    pub audio_backend: OutputBackend,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_device_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_buffer_ms: Option<u32>,
+    pub song_gain: f32,
+    pub song_muted: bool,
+    #[serde(default = "default_hitsound_gain")]
+    pub hitsound_gain: f32,
+    #[serde(default)]
+    pub hitsounds_muted: bool,
+    pub master_gain: f32,
+    pub audition: bool,
+    pub follow: bool,
+    pub return_on_stop: bool,
+    pub show_browser: bool,
+    pub show_inspector: bool,
+    pub show_controller: bool,
+    pub used_only: bool,
+    pub lane_names: bool,
+    pub object_lines: bool,
+    pub classic_browser: bool,
+    pub theme: usize,
+    pub key_preset: String,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub key_overrides: std::collections::BTreeMap<String, std::collections::BTreeMap<String, Vec<String>>>,
+    pub protect_hitnormals: bool,
+    pub clean_redundant_greenlines: bool,
+    /// Keep original song pitch when slowed down or sped up (default true).
+    #[serde(default = "default_true")]
+    pub keep_pitch: bool,
+    /// Automatically check GitHub Releases for newer builds when the app launches (default true).
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    /// Compact beat-step pad toggle mode on lane rows (default false).
+    #[serde(default)]
+    pub step_pads_mode: bool,
+    /// Opt-in: after Save, send Ctrl+L to a matching osu!stable editor window on Windows (default false).
+    #[serde(default)]
+    pub reload_osu_after_save: bool,
+    /// The map preview's own window: where it was, and whether it was open when the editor closed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_window: Option<WindowPlace>,
+    /// UI scale percentage (`90..=200`, default `100`).
+    #[serde(default = "default_ui_scale_pct")]
+    pub ui_scale_pct: u16,
+    /// Active UI colour scheme preset name and optional 9-token HSB overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_scheme: Option<ColorSchemePreference>,
+    /// Last chosen MIDI input port name for hardware keyboard/controller input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub midi_input_port: Option<String>,
+    /// Whether the start-screen onboarding checklist card has been dismissed.
+    #[serde(default)]
+    pub setup_checklist_dismissed: bool,
+    /// Whether the user has opened the bundled practice mapset at least once.
+    #[serde(default)]
+    pub practice_tried: bool,
+    /// Optional osu! skin override id/path used by the native Map Preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_skin: Option<String>,
+    /// Seconds between timed recovery copies of a dirty difficulty; `0` is Off (default `30`).
+    #[serde(default = "default_autosave_interval_secs")]
+    pub autosave_interval_secs: u32,
+    /// Height in logical pixels of the timeline Song audio bar (`44..=220`, default `84`).
+    #[serde(default = "default_song_bar_height")]
+    pub song_bar_height: f32,
+    /// Disable blinking playhead animations for accessibility (default `false`).
+    #[serde(default)]
+    pub reduced_motion: bool,
+    /// Active tab in the Right Zone (`"media"`, `"history"`, `"bookmarks"`, `"difficulty"`).
+    #[serde(default = "default_right_zone_tab")]
+    pub right_zone_tab: String,
+    /// User-added custom sample folders shown in the Media tab Location selector (max 16).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_media_folders: Vec<PathBuf>,
+    /// Auto-play samples when clicking or arrow-navigating rows in the Media tab (default true).
+    #[serde(default = "default_true")]
+    pub media_auto_play: bool,
+}
+
+/// Colour scheme preset and optional per-token HSB overrides stored in preferences.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColorSchemePreference {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub custom_hsb: std::collections::BTreeMap<String, [f32; 3]>,
+}
+
+/// A window's place and size in logical pixels, and whether it was open.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowPlace {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub open: bool,
+}
+
+fn default_hitsound_gain() -> f32 {
+    1.0
+}
+fn default_true() -> bool {
+    true
+}
+fn default_ui_scale_pct() -> u16 {
+    100
+}
+fn default_autosave_interval_secs() -> u32 {
+    DEFAULT_AUTOSAVE_INTERVAL_SECS
+}
+fn default_song_bar_height() -> f32 {
+    84.0
+}
+fn default_right_zone_tab() -> String {
+    DEFAULT_RIGHT_ZONE_TAB.into()
+}
+fn system_audio_backend(backend: &OutputBackend) -> bool {
+    *backend == OutputBackend::System
+}
+
+impl Preferences {
+    pub(crate) fn effective_song_gain(&self) -> f32 {
+        if self.song_muted { 0.0 } else { self.song_gain }
+    }
+    pub(crate) fn effective_hitsound_gain(&self) -> f32 {
+        if self.hitsounds_muted { 0.0 } else { self.hitsound_gain }
+    }
+    /// Clamps and normalizes loaded preferences so every entry point (`with_data_root`,
+    /// `headless_persistent`, legacy import) observes identical invariants.
+    pub(crate) fn normalize(&mut self) {
+        self.master_gain = self.master_gain.clamp(0.2, 1.0);
+        self.autosave_interval_secs = normalize_autosave_interval_secs(self.autosave_interval_secs);
+        self.right_zone_tab = normalize_right_zone_tab(&self.right_zone_tab).into();
+        self.custom_media_folders =
+            crate::media_pool::normalize_custom_folders(std::mem::take(&mut self.custom_media_folders));
+    }
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            recent: Vec::new(),
+            songs_folder: PathBuf::new(),
+            hitsound_library: None,
+            default_samples: PathBuf::new(),
+            device: None,
+            audio_backend: OutputBackend::System,
+            audio_device_id: None,
+            audio_buffer_ms: None,
+            song_gain: 0.7,
+            song_muted: false,
+            hitsound_gain: 1.0,
+            hitsounds_muted: false,
+            master_gain: 0.2,
+            audition: true,
+            follow: false,
+            return_on_stop: true,
+            show_browser: true,
+            show_inspector: true,
+            show_controller: true,
+            used_only: false,
+            lane_names: true,
+            object_lines: false,
+            classic_browser: false,
+            theme: 0,
+            key_preset: "DAW".into(),
+            key_overrides: Default::default(),
+            protect_hitnormals: false,
+            clean_redundant_greenlines: false,
+            keep_pitch: true,
+            auto_check_updates: true,
+            step_pads_mode: false,
+            reload_osu_after_save: false,
+            preview_window: None,
+            ui_scale_pct: 100,
+            color_scheme: None,
+            midi_input_port: None,
+            setup_checklist_dismissed: false,
+            practice_tried: false,
+            preview_skin: None,
+            autosave_interval_secs: DEFAULT_AUTOSAVE_INTERVAL_SECS,
+            song_bar_height: default_song_bar_height(),
+            reduced_motion: false,
+            right_zone_tab: default_right_zone_tab(),
+            custom_media_folders: Vec::new(),
+            media_auto_play: true,
+        }
+    }
+}
+
 pub(super) fn load(native: &Path, legacy: Option<&Path>) -> (Preferences, bool) {
-    match std::fs::read(native) {
+    let (mut preferences, first_launch) = match std::fs::read(native) {
         Ok(bytes) => (
             serde_json::from_slice(without_bom(&bytes)).unwrap_or_default(),
             false,
@@ -17,11 +233,29 @@ pub(super) fn load(native: &Path, legacy: Option<&Path>) -> (Preferences, bool) 
                 LegacyPreferences::convert,
             ),
         Err(_) => (Preferences::default(), false),
-    }
+    };
+    preferences.normalize();
+    (preferences, first_launch)
 }
 
 pub(super) fn without_bom(bytes: &[u8]) -> &[u8] {
     bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)
+}
+
+impl crate::Application {
+    /// Active data root folder (`data_folder()` in production, isolated scratch dir in tests).
+    pub fn data_root(&self) -> &Path {
+        &self.data_root
+    }
+
+    /// Headless application with isolated on-disk `preferences.json` persistence (no audio device,
+    /// no `%LOCALAPPDATA%` reads) for UI persistence tests.
+    pub fn headless_persistent(data_root: PathBuf) -> Self {
+        let (preferences, _) = load(&data_root.join("preferences.json"), None);
+        let mut app = Self::create(preferences, false, None, None, true, data_root.clone());
+        app.project_root = Some(data_root.join("projects"));
+        app
+    }
 }
 
 /// Probes standard cross-platform osu! Songs locations when `songs_folder` is not yet configured.
@@ -234,5 +468,44 @@ mod tests {
             app.preferences().custom_media_folders.len(),
             crate::media_pool::MAX_CUSTOM_MEDIA_FOLDERS
         );
+    }
+
+    #[test]
+    fn right_zone_tab_normalizes_in_load_and_headless_persistent_and_persists() {
+        let fixture = Scratch::new("right-zone-tab-preferences");
+        for (idx, (raw, expected)) in [
+            (None, "media"),
+            (Some("media"), "media"),
+            (Some("History"), "history"),
+            (Some("bookmarks"), "bookmarks"),
+            (Some("DIFFICULTY"), "difficulty"),
+            (Some("bogus-tab"), "media"),
+            (Some(""), "media"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let root = fixture.path(&format!("case-{idx}"));
+            std::fs::create_dir_all(&root).unwrap();
+            let json = match raw {
+                Some(tab) => format!("{{\"right_zone_tab\": {tab:?}}}"),
+                None => "{}".into(),
+            };
+            std::fs::write(root.join("preferences.json"), json).unwrap();
+            let app = crate::Application::headless_persistent(root.clone());
+            assert_eq!(app.preferences().right_zone_tab, expected, "headless_persistent {raw:?}");
+            let (loaded, _) = load(&root.join("preferences.json"), None);
+            assert_eq!(loaded.right_zone_tab, expected, "load {raw:?}");
+        }
+
+        // Round-trip save via Application::save_preferences -> reload via headless_persistent.
+        let save_root = fixture.path("save-roundtrip");
+        std::fs::create_dir_all(&save_root).unwrap();
+        let mut app = crate::Application::headless_persistent(save_root.clone());
+        assert_eq!(app.preferences().right_zone_tab, "media");
+        app.update_preferences(|p| p.right_zone_tab = "bookmarks".into());
+        app.save_preferences();
+        let reloaded = crate::Application::headless_persistent(save_root);
+        assert_eq!(reloaded.preferences().right_zone_tab, "bookmarks");
     }
 }

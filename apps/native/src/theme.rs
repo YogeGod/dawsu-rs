@@ -20,7 +20,22 @@ pub struct Palette {
     pub selected: Color32,
     pub border: Color32,
     pub grid: Color32,
+    pub grid_bg: Color32,
     pub major: Color32,
+    pub ruler: Color32,
+    pub ruler_bar: Color32,
+    pub alternate_row: Color32,
+    pub active_row: Color32,
+    pub group: Color32,
+    pub volume: Color32,
+    pub overview: Color32,
+    pub grid_sub: Color32,
+    pub grid_beat: Color32,
+    pub grid_bar: Color32,
+    pub song_grid_sub: Color32,
+    pub song_grid_beat: Color32,
+    pub song_grid_bar: Color32,
+    pub playhead: Color32,
     pub text: Color32,
     pub secondary: Color32,
     pub muted: Color32,
@@ -51,7 +66,22 @@ pub const DARK: Palette = Palette {
     selected: hex(0x3a3a41),
     border: hex(0x2b2b30),
     grid: hex(0x1a1a1d),
+    grid_bg: hex(0x0e0e10),
     major: hex(0x34343a),
+    ruler: hex(0x08080a),
+    ruler_bar: hex(0xf5f5f7),
+    alternate_row: hex(0x151517),
+    active_row: hex(0x26262a),
+    group: hex(0x1c1c1f),
+    volume: hex(0x0e0e10),
+    overview: hex(0x151517),
+    grid_sub: Color32::from_rgba_unmultiplied_const(255, 255, 255, 10),
+    grid_beat: Color32::from_rgba_unmultiplied_const(255, 255, 255, 18),
+    grid_bar: Color32::from_rgba_unmultiplied_const(255, 255, 255, 66),
+    song_grid_sub: Color32::from_rgba_unmultiplied_const(255, 255, 255, 10),
+    song_grid_beat: Color32::from_rgba_unmultiplied_const(255, 255, 255, 18),
+    song_grid_bar: Color32::from_rgba_unmultiplied_const(255, 255, 255, 66),
+    playhead: hex(0xf5f5f7),
     text: hex(0xf5f5f7),
     secondary: hex(0xc7c7cc),
     muted: hex(0x98989f),
@@ -139,9 +169,8 @@ pub fn apply(ctx: &egui::Context) {
     apply_visuals(ctx);
 }
 
-/// The widgets' colours, sizes and spacing from the palette in use.
-fn apply_visuals(ctx: &egui::Context) {
-    let p = &palette();
+/// Builds egui widget visuals from `p` (pure, used by `apply_visuals` and unit tests).
+pub(crate) fn visuals_for(p: &Palette) -> Visuals {
     let mut visuals = Visuals::dark();
     visuals.override_text_color = Some(p.text);
     visuals.panel_fill = p.panel;
@@ -171,6 +200,12 @@ fn apply_visuals(ctx: &egui::Context) {
     }
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.secondary);
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, p.focus);
+    visuals
+}
+
+/// The widgets' colours, sizes and spacing from the palette in use.
+fn apply_visuals(ctx: &egui::Context) {
+    let visuals = visuals_for(&palette());
 
     ctx.all_styles_mut(|style| {
         style.visuals = visuals.clone();

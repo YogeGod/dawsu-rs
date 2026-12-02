@@ -82,6 +82,8 @@ struct MixerFxRestoreWorkerOutput {
     outcomes: Vec<RestoreSlotOutcome>,
 }
 
+pub(crate) type KeysoundPreviewMsg = (Option<u64>, Arc<dawsu_audio::AudioClip>, f32);
+
 #[derive(Default)]
 pub(crate) struct AsyncJobsState {
     pub(crate) drum_vst_write_session_on_attach: bool,
@@ -100,7 +102,7 @@ pub(crate) struct AsyncJobsState {
     mixer_fx_result: Option<Result<MixerFxSnapshot, String>>,
     sound_set_save: Option<mpsc::Receiver<Result<(String, usize), SaveSetError>>>,
     sound_set_save_result: Option<Result<(), SaveSetError>>,
-    pub(crate) keysounds_preview_rx: Option<mpsc::Receiver<(Arc<dawsu_audio::AudioClip>, f32)>>,
+    pub(crate) keysounds_preview_rx: Option<mpsc::Receiver<KeysoundPreviewMsg>>,
 }
 
 impl AsyncJobsState {
@@ -652,7 +654,11 @@ impl Application {
     }
 
     pub(crate) fn poll_async_jobs(&mut self) {
-        if let Some(Ok((clip, gain))) = try_take_channel(&mut self.async_jobs.keysounds_preview_rx)
+        if let Some(Ok((track_id, clip, gain))) =
+            try_take_channel(&mut self.async_jobs.keysounds_preview_rx)
+            && track_id.is_none_or(|tid| {
+                crate::keysound_ops::is_track_audible(&self.keysounds.document, tid)
+            })
             && let Some(audio) = self.audio.as_ref()
         {
             audio.audition(clip, gain);

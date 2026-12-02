@@ -76,30 +76,14 @@ pub fn well<R>(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui) -
 /// Tauri's toggle switch (an `input[type=checkbox]` styled as a switch): 28 × 16, grey off, the
 /// light accent on, with a white knob.
 pub fn switch(ui: &mut egui::Ui, on: bool) -> egui::Response {
+    let p = crate::theme::palette();
     let (rect, response) = ui.allocate_exact_size(vec2(28.0, 16.0), Sense::click());
-    let fill = if on { Color32::from_rgb(119, 189, 250) } else { Color32::from_rgb(69, 69, 69) };
+    let fill = if on { p.accent } else { p.selected };
     ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
     let x = if on { rect.right() - 8.0 } else { rect.left() + 8.0 };
     ui.painter().circle_filled(egui::pos2(x, rect.center().y), 6.0, Color32::WHITE);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), on, ""));
     response
-}
-
-/// A side panel's title row (Tauri `Browser` / `Inspector`): 13 px text and a 28 px fold button
-/// with `icon` at the right end. Returns whether the fold button was clicked.
-pub fn panel_title(ui: &mut egui::Ui, title: &str, icon_name: &str) -> bool {
-    let p = crate::theme::palette();
-    let mut fold = false;
-    ui.horizontal(|ui| {
-        ui.set_height(36.0);
-        // Tauri's titles start 16 px in, whatever the panel's own margin.
-        ui.add_space((16.0 - (ui.max_rect().left() - ui.ctx().content_rect().left()).min(16.0)).max(0.0));
-        ui.label(egui::RichText::new(title).size(13.0).family(crate::theme::semi_family()).color(p.text));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            fold = icon_button(ui, icon_name, vec2(28.0, 28.0), 16.0, Color32::TRANSPARENT, p.selected, false, p.secondary).on_hover_text(format!("Hide the {title}")).clicked();
-        });
-    });
-    fold
 }
 
 /// A 1 × 24 px divider (Tauri `.header-divider`).
@@ -143,7 +127,7 @@ pub fn pill(ui: &mut egui::Ui, p: Pill<'_>) -> egui::Response {
     let painter = ui.painter_at(rect.expand(1.0));
     painter.rect_filled(rect, CornerRadius::same(4), fill);
     if p.on && p.accent_border {
-        painter.rect_stroke(rect, CornerRadius::same(4), egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(90, 200, 250, 115)), egui::StrokeKind::Inside);
+        painter.rect_stroke(rect, CornerRadius::same(4), egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 115)), egui::StrokeKind::Inside);
     }
     let mut x = rect.left() + pad;
     if let Some(name) = p.icon
@@ -452,9 +436,9 @@ pub fn teal_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Respo
     let fill = if !enabled {
         p.panel
     } else if resp.hovered() {
-        Color32::from_rgb(0x18, 0x25, 0x27)
+        crate::timeline_ux::blend(p.canvas, p.teal, 0.16)
     } else {
-        Color32::from_rgb(0x12, 0x17, 0x18)
+        crate::timeline_ux::blend(p.canvas, p.teal, 0.08)
     };
     let stroke = egui::Stroke::new(1.0, if enabled { p.teal } else { p.border });
     ui.painter().rect(rect, CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);

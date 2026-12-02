@@ -9,6 +9,15 @@ use dawsu_application::Application;
 use eframe::egui::{self, Key};
 use std::collections::BTreeMap;
 
+/// A copied/cut keysound note stored relative to the earliest note in the copied selection.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClipboardNote {
+    pub offset_ms: f64,
+    pub duration_ms: f64,
+    pub pitch: u8,
+    pub velocity: u8,
+}
+
 /// Smooth freehand Keysounds velocity paint stroke (Draw tool or Alt+drag), committing one
 /// batched `set_velocities` undo step on release.
 #[derive(Clone, Debug)]
@@ -195,9 +204,150 @@ impl roll::Roll {
     }
 }
 
+fn copy_selected_notes(roll: &mut roll::Roll) -> Vec<usize> {
+    let indices = roll.selected_indices();
+    if indices.is_empty() {
+        return indices;
+    }
+    let Some(track) = roll.summary.as_ref().and_then(keysounds::Summary::active) else {
+        return Vec::new();
+    };
+    let mut picked: Vec<&keysounds::Note> = track
+        .notes
+        .iter()
+        .filter(|n| indices.contains(&n.index))
+        .collect();
+    if picked.is_empty() {
+        return Vec::new();
+    }
+    picked.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms).then_with(|| a.pitch.cmp(&b.pitch)));
+    let origin = picked[0].start_ms;
+    roll.clipboard = picked
+        .iter()
+        .map(|n| ClipboardNote {
+            offset_ms: (n.start_ms - origin).max(0.0),
+            duration_ms: (n.end_ms - n.start_ms).max(20.0),
+            pitch: n.pitch,
+            velocity: n.velocity,
+        })
+        .collect();
+    indices
+}
+
+fn select_matching_notes(roll: &mut roll::Roll, placed: &[(f64, u8)]) {
+    roll.clear_selection();
+    let Some(track) = roll.summary.as_ref().and_then(keysounds::Summary::active) else {
+        return;
+    };
+    let mut used = std::collections::BTreeSet::new();
+    for &(start_ms, pitch) in placed {
+        if let Some(note) = track
+            .notes
+            .iter()
+            .find(|n| !used.contains(&n.index) && n.pitch == pitch && (n.start_ms - start_ms).abs() < 1.0)
+        {
+            used.insert(note.index);
+            roll.selected_notes.insert(note.index);
+        }
+    }
+    roll.selected = roll.selected_notes.iter().next().copied();
+}
+
+fn paste_clipboard_notes(app: &mut Application, roll: &mut roll::Roll) {
+    let Some(track) = roll.track_id().filter(|_| !roll.clipboard.is_empty()) else {
+        return;
+    };
+    let anchor = app.position_ms().round().max(0.0);
+    let placed: Vec<(f64, u8)> = roll
+        .clipboard
+        .iter()
+        .map(|n| ((anchor + n.offset_ms).round().max(0.0), n.pitch))
+        .collect();
+    let notes_json: Vec<serde_json::Value> = roll
+        .clipboard
+        .iter()
+        .map(|n| {
+            let start = (anchor + n.offset_ms).round().max(0.0);
+            serde_json::json!({
+                "startMs": start,
+                "endMs": (start + n.duration_ms).round(),
+                "pitch": n.pitch,
+                "velocity": n.velocity
+            })
+        })
+        .collect();
+    if roll.send(app, serde_json::json!({ "kind": "add_notes", "trackId": track, "notes": notes_json })) {
+        select_matching_notes(roll, &placed);
+    }
+}
+
+fn duplicate_selected_notes(app: &mut Application, roll: &mut roll::Roll) {
+    let indices = roll.selected_indices();
+    let Some(track_id) = roll.track_id().filter(|_| !indices.is_empty()) else {
+        return;
+    };
+    let Some(track) = roll.summary.as_ref().and_then(keysounds::Summary::active) else {
+        return;
+    };
+    let picked: Vec<keysounds::Note> = track
+        .notes
+        .iter()
+        .filter(|n| indices.contains(&n.index))
+        .cloned()
+        .collect();
+    if picked.is_empty() {
+        return;
+    }
+    let min_start = picked.iter().map(|n| n.start_ms).fold(f64::INFINITY, f64::min);
+    let max_end = picked.iter().map(|n| n.end_ms).fold(f64::NEG_INFINITY, f64::max);
+    let delta = (max_end - min_start).max(20.0);
+    let placed: Vec<(f64, u8)> = picked
+        .iter()
+        .map(|n| ((n.start_ms + delta).round().max(0.0), n.pitch))
+        .collect();
+    let notes_json: Vec<serde_json::Value> = picked
+        .iter()
+        .map(|n| {
+            let start = (n.start_ms + delta).round().max(0.0);
+            let dur = (n.end_ms - n.start_ms).max(20.0);
+            serde_json::json!({
+                "startMs": start,
+                "endMs": (start + dur).round(),
+                "pitch": n.pitch,
+                "velocity": n.velocity
+            })
+        })
+        .collect();
+    if roll.send(app, serde_json::json!({ "kind": "add_notes", "trackId": track_id, "notes": notes_json })) {
+        select_matching_notes(roll, &placed);
+    }
+}
+
+fn cut_selected_notes(app: &mut Application, roll: &mut roll::Roll) {
+    let indices = copy_selected_notes(roll);
+    if let Some(track) = roll.track_id().filter(|_| !indices.is_empty()) {
+        roll.clear_selection();
+        roll.send(
+            app,
+            serde_json::json!({
+                "kind": "delete_notes",
+                "trackId": track,
+                "noteIndices": indices
+            }),
+        );
+    }
+}
+
+enum KeysEvent {
+    Key { key: Key, physical: Key, pressed: bool, repeat: bool, modifiers: egui::Modifiers },
+    Cut,
+    Copy,
+    Paste,
+}
+
 /// Processes Keysounds keyboard shortcuts for the current frame.
 pub fn handle(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll, browser_keys: bool) {
-    let events: Vec<(Key, Key, bool, bool, egui::Modifiers)> = ctx.input(|i| {
+    let events: Vec<KeysEvent> = ctx.input(|i| {
         i.events
             .iter()
             .filter_map(|e| match e {
@@ -207,108 +357,157 @@ pub fn handle(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll,
                     pressed,
                     repeat,
                     modifiers,
-                } => Some((*key, physical_key.unwrap_or(*key), *pressed, *repeat, *modifiers)),
+                } => Some(KeysEvent::Key {
+                    key: *key,
+                    physical: physical_key.unwrap_or(*key),
+                    pressed: *pressed,
+                    repeat: *repeat,
+                    modifiers: *modifiers,
+                }),
+                egui::Event::Cut => Some(KeysEvent::Cut),
+                egui::Event::Copy => Some(KeysEvent::Copy),
+                egui::Event::Paste(_) => Some(KeysEvent::Paste),
                 _ => None,
             })
             .collect()
     });
 
-    for (key, physical, pressed, repeat, m) in events {
-        let code = keysounds::key_code(physical);
-        if !pressed {
-            if let Some(code) = code {
-                keysounds::typing_key_up(&mut roll.held, code);
-            }
-            continue;
-        }
-        if m.alt && !m.ctrl && !m.mac_cmd && physical == Key::K {
-            roll.typing.enabled = !roll.typing.enabled;
-            roll.held.clear();
-            continue;
-        }
-        if let Some(code) = code.filter(|_| roll.typing.enabled)
-            && let Some(action) = keysounds::typing_key_down(
-                &mut roll.typing,
-                &mut roll.held,
-                code,
-                m.ctrl,
-                m.mac_cmd,
-                m.alt,
-                repeat,
-            )
-        {
-            if let keysounds::TypingAction::Note(pitch, velocity) = action {
-                roll.preview(app, pitch, velocity);
-                if keysounds::typed_note_records(
-                    app.tap_recording_armed(),
-                    app.is_playing(),
-                    roll.track_id(),
-                ) {
-                    let start = app.position_ms().round().max(0.0);
-                    roll.send(
-                        app,
-                        serde_json::json!({
-                            "kind": "add_note",
-                            "trackId": roll.track_id(),
-                            "startMs": start,
-                            "endMs": start + 250.0,
-                            "pitch": pitch,
-                            "velocity": velocity
-                        }),
-                    );
+    let mut seen_clip = [false; 3]; // Cut, Copy, Paste
+    for ev in events {
+        match ev {
+            KeysEvent::Cut => {
+                if !roll.has_active_stroke() && !seen_clip[0] {
+                    seen_clip[0] = true;
+                    cut_selected_notes(app, roll);
                 }
-            }
-            continue;
-        }
-        // Escape priority (C2): cancel active stroke (preserving selection) -> close chords -> deselect.
-        if key == Key::Escape {
-            if roll.cancel_active_stroke() {
                 continue;
             }
-            if roll.chords_open {
-                roll.chords_open = false;
+            KeysEvent::Copy => {
+                if !roll.has_active_stroke() && !seen_clip[1] {
+                    seen_clip[1] = true;
+                    copy_selected_notes(roll);
+                }
                 continue;
             }
-            if roll.selected.is_some() || !roll.selected_notes.is_empty() {
-                roll.clear_selection();
+            KeysEvent::Paste => {
+                if !roll.has_active_stroke() && !seen_clip[2] {
+                    seen_clip[2] = true;
+                    paste_clipboard_notes(app, roll);
+                }
                 continue;
             }
-        }
-        // Suppress mutating shortcuts while a velocity handle, marquee, ramp, or roll drag is open (C2).
-        if roll.has_active_stroke() {
-            continue;
-        }
-        if m.command && !m.alt {
-            match key {
-                Key::A if !m.shift => roll.select_all_notes(),
-                Key::Z if !m.shift => {
-                    roll.send(app, serde_json::json!({ "kind": "undo" }));
+            KeysEvent::Key { key, physical, pressed, repeat, modifiers: m } => {
+                let code = keysounds::key_code(physical);
+                if !pressed {
+                    if let Some(code) = code {
+                        keysounds::typing_key_up(&mut roll.held, code);
+                    }
+                    continue;
                 }
-                Key::Y | Key::Z => {
-                    roll.send(app, serde_json::json!({ "kind": "redo" }));
+                if m.alt && !m.ctrl && !m.mac_cmd && physical == Key::K {
+                    roll.typing.enabled = !roll.typing.enabled;
+                    roll.held.clear();
+                    continue;
                 }
-                _ => {}
-            }
-        } else if !m.command && !m.alt && !m.shift {
-            match key {
-                Key::Space if !browser_keys => app.command("play"),
-                Key::Home => app.command("start"),
-                Key::L if !roll.typing.enabled => app.command("cycle"),
-                Key::Delete | Key::Backspace => {
-                    let indices = roll.selected_indices();
-                    if let Some(track) = roll.track_id().filter(|_| !indices.is_empty()) {
+                if let Some(code) = code.filter(|_| roll.typing.enabled)
+                    && let Some(action) = keysounds::typing_key_down(
+                        &mut roll.typing,
+                        &mut roll.held,
+                        code,
+                        m.ctrl,
+                        m.mac_cmd,
+                        m.alt,
+                        repeat,
+                    )
+                {
+                    if let keysounds::TypingAction::Note(pitch, velocity) = action {
+                        roll.preview(app, pitch, velocity);
+                        if keysounds::typed_note_records(
+                            app.tap_recording_armed(),
+                            app.is_playing(),
+                            roll.track_id(),
+                        ) {
+                            let start = app.position_ms().round().max(0.0);
+                            roll.send(
+                                app,
+                                serde_json::json!({
+                                    "kind": "add_note",
+                                    "trackId": roll.track_id(),
+                                    "startMs": start,
+                                    "endMs": start + 250.0,
+                                    "pitch": pitch,
+                                    "velocity": velocity
+                                }),
+                            );
+                        }
+                    }
+                    continue;
+                }
+                // Escape priority (C2): cancel active stroke (preserving selection) -> close chords -> deselect.
+                if key == Key::Escape {
+                    if roll.cancel_active_stroke() {
+                        continue;
+                    }
+                    if roll.chords_open {
+                        roll.chords_open = false;
+                        continue;
+                    }
+                    if roll.selected.is_some() || !roll.selected_notes.is_empty() {
                         roll.clear_selection();
-                        roll.send(
-                            app,
-                            serde_json::json!({
-                                "kind": "delete_notes",
-                                "trackId": track,
-                                "noteIndices": indices
-                            }),
-                        );
+                        continue;
                     }
                 }
-                _ => {}
+                // Suppress mutating shortcuts while a velocity handle, marquee, ramp, or roll drag is open (C2).
+                if roll.has_active_stroke() {
+                    continue;
+                }
+                let cmd = m.command || m.ctrl;
+                if cmd && !m.alt {
+                    match key {
+                        Key::A if !m.shift => roll.select_all_notes(),
+                        Key::X if !m.shift && !seen_clip[0] => {
+                            seen_clip[0] = true;
+                            cut_selected_notes(app, roll);
+                        }
+                        Key::C if !m.shift && !seen_clip[1] => {
+                            seen_clip[1] = true;
+                            copy_selected_notes(roll);
+                        }
+                        Key::V if !m.shift && !seen_clip[2] => {
+                            seen_clip[2] = true;
+                            paste_clipboard_notes(app, roll);
+                        }
+                        Key::D if !m.shift => duplicate_selected_notes(app, roll),
+                        Key::Z if !m.shift => {
+                            roll.send(app, serde_json::json!({ "kind": "undo" }));
+                        }
+                        Key::Y | Key::Z => {
+                            roll.send(app, serde_json::json!({ "kind": "redo" }));
+                        }
+                        _ => {}
+                    }
+                } else if !cmd && !m.alt && !m.shift {
+                    match key {
+                        Key::Space if !browser_keys => app.command("play"),
+                        Key::Home => app.command("start"),
+                        Key::L if !roll.typing.enabled => app.command("cycle"),
+                        Key::Delete | Key::Backspace => {
+                            let indices = roll.selected_indices();
+                            if let Some(track) = roll.track_id().filter(|_| !indices.is_empty()) {
+                                roll.clear_selection();
+                                roll.send(
+                                    app,
+                                    serde_json::json!({
+                                        "kind": "delete_notes",
+                                        "trackId": track,
+                                        "noteIndices": indices
+                                    }),
+                                );
+                            }
+                        }
+                        _ => {}
+                    }
+                }
             }
         }
     }

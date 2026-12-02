@@ -729,29 +729,39 @@ fn commit_volume_slider(app: &mut Application, lanes: &Lanes, scope: VolumeScope
     }
 }
 
-/// The Inspector's sections; in Keysounds mode the Keysounds section takes Selection's place.
-pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, lanes: &Lanes, state: &mut Inspector, keys: bool) -> Option<Ask> {
-    if state.colour_unsaved && !ui.input(|i| i.pointer.any_down()) {
-        state.colour_unsaved = false;
-        if let Err(error) = app.save_session() {
-            app.set_error(Some(error));
+impl Inspector {
+    /// Consumes any pending Previous/Next bookmark jump step so the highlighted row stays synced
+    /// even when the Right Zone is currently showing another tab.
+    pub fn sync_bookmark_step(&mut self, app: &mut Application, path: Option<&Path>) {
+        if let (Some(step_time), Some(doc_path)) = (app.take_bookmark_step(), path) {
+            self.bookmark_pick = Some((doc_path.to_path_buf(), step_time));
         }
     }
+
+    /// Saves a live lane-colour drag once the pointer is released, even if Left Inspector folded.
+    pub fn flush_unsaved_colour(&mut self, app: &mut Application, ctx: &egui::Context) {
+        if self.colour_unsaved && !ctx.input(|i| i.pointer.any_down()) {
+            self.colour_unsaved = false;
+            if let Err(error) = app.save_session() {
+                app.set_error(Some(error));
+            }
+        }
+    }
+}
+
+/// The Left Inspector's sections (`Selection` and `Lane`); in Keysounds mode `Keysounds` takes Selection's place.
+pub fn show_left(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, lanes: &Lanes, state: &mut Inspector, keys: bool) -> Option<Ask> {
     let Some(scene) = scene else {
         ui.label(RichText::new("Open a difficulty to start").weak());
         return None;
     };
     let path = app.document().map(|d| d.path.clone());
-    // Previous / Next bookmark steps name the landed bookmark once; keep the row highlight in sync.
-    if let (Some(step_time), Some(doc_path)) = (app.take_bookmark_step(), path.clone()) {
-        state.bookmark_pick = Some((doc_path, step_time));
-    }
 
     // The sections in the mapper's order, each with its grip; floating ones in their own windows
-    // (Tauri `inspectorDock.js`).
+    // (Tauri `inspectorDock.js`). Only Left Inspector sections dock/float here.
     let mut asked = None;
     state.dock.begin_frame();
-    for which in state.dock.docked() {
+    for which in state.dock.docked_left() {
         let top = ui.cursor().top();
         asked = asked.or(section(ui, app, scene, lanes, state, keys, &path, which));
         let bottom = ui.cursor().top();
@@ -760,7 +770,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         }
     }
     state.dock.follow(ui);
-    for (which, at) in state.dock.floating() {
+    for (which, at) in state.dock.floating_left() {
         egui::Window::new(which.title())
             .id(ui.scope_id().with(("floating-section", which.id())))
             .default_pos(at)
@@ -781,28 +791,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
 /// A section as Tauri's Inspector draws it (`.insp-head`): a 28 px head with the chevron and the
 /// title in 12 px (the dock grip sits before it), then the body while open.
 pub fn collapsing(ui: &mut egui::Ui, title: &str, default_open: bool, add: impl FnOnce(&mut egui::Ui)) {
-    collapsing_with_plus(ui, title, default_open, None, add);
-}
-
-/// Same as `collapsing`, with an optional trailing `+` icon button on the right of the header
-/// (used by Bookmarks for "Add bookmark at the playhead"). Returns true when `+` is clicked.
-fn collapsing_with_plus(
-    ui: &mut egui::Ui,
-    title: &str,
-    default_open: bool,
-    plus: Option<(bool, &str)>,
-    add: impl FnOnce(&mut egui::Ui),
-) -> bool {
     let p = crate::theme::palette();
     let id = ui.make_persistent_id(("inspector-section", title));
     let mut open = ui.data_mut(|d| *d.get_persisted_mut_or(id, default_open));
     let (full_rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::hover());
-    let toggle_rect = if plus.is_some() {
-        egui::Rect::from_min_max(full_rect.min, egui::pos2((full_rect.right() - 26.0).max(full_rect.left()), full_rect.bottom()))
-    } else {
-        full_rect
-    };
-    let response = ui.interact(toggle_rect, id.with("toggle"), egui::Sense::click());
+    let response = ui.interact(full_rect, id.with("toggle"), egui::Sense::click());
     if let Some(t) = crate::chrome::icon(ui.ctx(), if open { "ChevronDown" } else { "ChevronRight" }) {
         let r = egui::Rect::from_center_size(egui::pos2(full_rect.left() + 22.0, full_rect.center().y), egui::vec2(12.0, 12.0));
         ui.painter().image(t.id(), r, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), p.secondary);
@@ -812,34 +805,13 @@ fn collapsing_with_plus(
         open = !open;
         ui.data_mut(|d| d.insert_persisted(id, open));
     }
-    let mut plus_clicked = false;
-    if let Some((enabled, tooltip)) = plus {
-        let btn_rect = egui::Rect::from_center_size(egui::pos2(full_rect.right() - 13.0, full_rect.center().y), egui::vec2(22.0, 22.0));
-        let btn_resp = ui.interact(btn_rect, id.with("plus"), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
-        if enabled && btn_resp.hovered() {
-            ui.painter().rect_filled(btn_rect, 4.0, p.hover);
-        }
-        let tint = if enabled { p.text } else { p.disabled };
-        if let Some(t) = crate::chrome::icon(ui.ctx(), "Plus") {
-            let icon_rect = egui::Rect::from_center_size(btn_rect.center(), egui::vec2(12.0, 12.0));
-            ui.painter().image(t.id(), icon_rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), tint);
-        } else {
-            ui.painter().text(btn_rect.center(), egui::Align2::CENTER_CENTER, "+", crate::theme::semibold(13.0), tint);
-        }
-        if btn_resp.on_hover_text(tooltip).clicked() && enabled {
-            plus_clicked = true;
-        }
-    }
-    // The body flush with the head, as Tauri's rows and buttons are; text lines take `summary`'s inset.
     if open {
         add(ui);
     }
-    // Tauri's rule between sections.
     ui.add_space(5.0);
     let (line, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
     ui.painter().rect_filled(line, 0.0, p.border);
     ui.add_space(2.0);
-    plus_clicked
 }
 
 /// Draws the matching `⠿` grip icon at the left of a fixed Inspector section header (`Map preview`,
@@ -875,7 +847,7 @@ pub fn button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
 /// One Inspector section.
 #[expect(clippy::too_many_arguments, reason = "the Inspector's state, each owned elsewhere")]
 fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lanes: &Lanes, state: &mut Inspector, keys: bool, path: &Option<std::path::PathBuf>, which: Section) -> Option<Ask> {
-    let mut asked = None;
+    let asked = None;
     let busy = app.is_busy() || app.is_stroke_open();
     match which {
     Section::Selection => if !keys {
@@ -1211,15 +1183,26 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
         }
     });
     }
-    Section::Difficulty => {
-    collapsing(ui, "Difficulty", true, |ui| {
-        // The problem strip (Tauri `ProblemMap`): a click on a mark goes to its time.
+    Section::Difficulty | Section::Bookmarks | Section::History => {}
+    }
+    asked
+}
+
+/// Right Zone `Difficulty` tab body: problem strip, coverage review, diff actions, and difficulty list.
+pub fn show_difficulty_body(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Inspector, keys: bool) -> Option<Ask> {
+    let Some(scene) = scene else {
+        ui.label(RichText::new("Open a difficulty to start").weak());
+        return None;
+    };
+    let busy = app.is_busy() || app.is_stroke_open();
+    let path = app.document().map(|d| d.path.clone());
+    let mut asked = None;
+    egui::ScrollArea::vertical().id_salt("right-zone-difficulty").auto_shrink([false, false]).show(ui, |ui| {
         if let Some(time) = crate::problems::show_strip(ui, &crate::problems::strip_data(app, scene, &state.objects, state.view.0, state.view.1)) {
             app.seek(time);
         }
         crate::coverage::show(ui, app, scene, &mut state.coverage_filter);
-        // Tauri `InspectorDifficulty.svelte`: Generate…, New…, Copy…, Merge settings….
-        ui.add_space(4.0);
+        ui.add_space(6.0);
         let ready = !busy && !keys;
         ui.horizontal_wrapped(|ui| {
             if button(ui, ready, "Generate…").clicked() {
@@ -1235,7 +1218,7 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
                 asked = Some(Ask::MergeSettings);
             }
         });
-        ui.add_space(4.0);
+        ui.add_space(6.0);
         for difficulty in &scene.difficulties {
             let name = difficulty.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let current = path.as_deref() == Some(difficulty.as_path());
@@ -1244,119 +1227,143 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
             }
         }
     });
-    }
-    Section::Bookmarks => {
+    asked
+}
+
+/// Right Zone `Bookmarks` tab body: add-at-playhead header, full-height scrollable bookmark list, and actions.
+pub fn show_bookmarks_body(ui: &mut egui::Ui, app: &mut Application, state: &mut Inspector, keys: bool) {
+    let p = crate::theme::palette();
+    let busy = app.is_busy() || app.is_stroke_open();
+    let path = app.document().map(|d| d.path.clone());
     let locked = busy || keys;
     let ready = !locked && path.is_some();
-    let add_clicked = collapsing_with_plus(ui, "Bookmarks", true, Some((ready, "Add bookmark at the playhead (Ctrl+B)")), |ui| {
-        let p = crate::theme::palette();
-        let bookmarks: Vec<(f64, Option<String>)> =
-            app.document().map(|d| d.bookmarks().iter().map(|b| (b.time.ms(), b.label.clone())).collect()).unwrap_or_default();
-        let picked_time = resolve_bookmark_pick(path.as_deref(), state.bookmark_pick.as_ref(), &bookmarks);
-        if picked_time.is_none() {
-            state.bookmark_pick = None;
-        }
-        let rows = bookmark_rows(&bookmarks, picked_time);
-        if rows.is_empty() {
-            summary(ui, RichText::new("No bookmarks. Add one at the playhead with +.").size(12.0).color(p.secondary));
-        } else {
-            egui::ScrollArea::vertical().id_salt("bookmarks").max_height(160.0).show(ui, |ui| {
-                for row in &rows {
-                    let (rect, mut resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), if locked { egui::Sense::hover() } else { egui::Sense::click() });
-                    if row.current {
-                        ui.painter().rect_filled(rect, 4.0, p.selected);
-                    } else if !locked && resp.hovered() {
-                        ui.painter().rect_filled(rect, 4.0, p.hover);
-                    }
-                    let dot_colour = if row.current { p.accent } else { p.secondary };
-                    ui.painter().circle_filled(egui::pos2(rect.left() + 10.0, rect.center().y), 3.0, dot_colour);
-                    let time_galley = ui.painter().layout_no_wrap(row.clock.clone(), egui::FontId::monospace(11.5), if row.current { p.text } else { p.secondary });
-                    let time_x = rect.right() - 8.0 - time_galley.size().x;
-                    ui.painter().galley(egui::pos2(time_x, rect.center().y - time_galley.size().y * 0.5), time_galley, if row.current { p.text } else { p.secondary });
-                    if !row.label.is_empty() {
-                        let label_budget = (time_x - (rect.left() + 20.0) - 8.0).max(16.0);
-                        let mut job = egui::text::LayoutJob::simple_singleline(row.label.clone(), egui::FontId::proportional(12.0), p.text);
-                        job.wrap = egui::text::TextWrapping::truncate_at_width(label_budget);
-                        let label_galley = ui.fonts_mut(|f| f.layout_job(job));
-                        let truncated = label_galley.rows.first().is_some_and(|r| r.glyphs.len() < row.label.chars().count());
-                        ui.painter().galley(egui::pos2(rect.left() + 20.0, rect.center().y - label_galley.size().y * 0.5), label_galley, p.text);
-                        if truncated {
-                            resp = resp.on_hover_text(&row.label);
-                        }
-                    }
-                    if !locked && let Some(doc_path) = path.clone() {
-                        if resp.double_clicked() {
-                            state.bookmark_pick = Some((doc_path.clone(), row.time));
-                            state.open_bookmark_modal(doc_path, row.time, true, row.label.clone());
-                        } else if resp.clicked() {
-                            state.bookmark_pick = Some((doc_path, row.time));
-                            app.jump_to_bookmark(row.time);
-                        }
-                    }
-                }
-            });
-        }
-        let picked_row = rows.iter().find(|r| r.current);
-        let picked_enabled = !locked && picked_row.is_some();
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            if button(ui, picked_enabled, "Go to").clicked()
-                && let Some(row) = picked_row
-            {
-                app.jump_to_bookmark(row.time);
-            }
-            if button(ui, picked_enabled, "Rename…").clicked()
-                && let (Some(row), Some(doc_path)) = (picked_row, path.clone())
-            {
-                state.open_bookmark_modal(doc_path, row.time, true, row.label.clone());
-            }
-            if button(ui, picked_enabled, "Remove").clicked()
-                && let Some(row) = picked_row
-            {
-                if let Err(error) = app.remove_bookmark(row.time) {
-                    app.set_error(Some(error));
-                } else {
-                    state.bookmark_pick = None;
-                }
-            }
-        });
-        ui.horizontal(|ui| {
-            if button(ui, ready, "Previous").on_hover_text("Previous bookmark (Ctrl+←)").clicked() {
-                app.command("previousBookmark");
-            }
-            if button(ui, ready, "Next").on_hover_text("Next bookmark (Ctrl+→)").clicked() {
-                app.command("nextBookmark");
+    let bookmarks: Vec<(f64, Option<String>)> =
+        app.document().map(|d| d.bookmarks().iter().map(|b| (b.time.ms(), b.label.clone())).collect()).unwrap_or_default();
+    let picked_time = resolve_bookmark_pick(path.as_deref(), state.bookmark_pick.as_ref(), &bookmarks);
+    if picked_time.is_none() {
+        state.bookmark_pick = None;
+    }
+    let rows = bookmark_rows(&bookmarks, picked_time);
+
+    let mut add_clicked = false;
+    ui.horizontal(|ui| {
+        let count_text = match rows.len() {
+            0 => "No bookmarks".to_string(),
+            1 => "1 bookmark".to_string(),
+            n => format!("{n} bookmarks"),
+        };
+        ui.label(RichText::new(count_text).size(12.0).color(p.secondary));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let add_btn = button(ui, ready, "+ Add");
+            add_btn.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ready, "Add bookmark"));
+            if add_btn.on_hover_text("Add bookmark at the playhead (Ctrl+B)").clicked() && ready {
+                add_clicked = true;
             }
         });
     });
-    if add_clicked && let Some(doc_path) = path.clone() {
+    ui.add_space(4.0);
+
+    let footer_h = 74.0;
+    let list_h = (ui.available_height() - footer_h).max(80.0);
+    if rows.is_empty() {
+        ui.allocate_ui(egui::vec2(ui.available_width(), list_h), |ui| {
+            ui.label(RichText::new("No bookmarks. Add one at the playhead with + Add.").size(12.0).color(p.muted));
+        });
+    } else {
+        egui::ScrollArea::vertical().id_salt("right-zone-bookmarks").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
+            for row in &rows {
+                let (rect, mut resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), if locked { egui::Sense::hover() } else { egui::Sense::click() });
+                if row.current {
+                    ui.painter().rect_filled(rect, 4.0, p.selected);
+                } else if !locked && resp.hovered() {
+                    ui.painter().rect_filled(rect, 4.0, p.hover);
+                }
+                let dot_colour = if row.current { p.accent } else { p.secondary };
+                ui.painter().circle_filled(egui::pos2(rect.left() + 10.0, rect.center().y), 3.0, dot_colour);
+                let time_galley = ui.painter().layout_no_wrap(row.clock.clone(), egui::FontId::monospace(11.5), if row.current { p.text } else { p.secondary });
+                let time_x = rect.right() - 8.0 - time_galley.size().x;
+                ui.painter().galley(egui::pos2(time_x, rect.center().y - time_galley.size().y * 0.5), time_galley, if row.current { p.text } else { p.secondary });
+                if !row.label.is_empty() {
+                    let label_budget = (time_x - (rect.left() + 20.0) - 8.0).max(16.0);
+                    let mut job = egui::text::LayoutJob::simple_singleline(row.label.clone(), egui::FontId::proportional(12.0), p.text);
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(label_budget);
+                    let label_galley = ui.fonts_mut(|f| f.layout_job(job));
+                    let truncated = label_galley.rows.first().is_some_and(|r| r.glyphs.len() < row.label.chars().count());
+                    ui.painter().galley(egui::pos2(rect.left() + 20.0, rect.center().y - label_galley.size().y * 0.5), label_galley, p.text);
+                    if truncated {
+                        resp = resp.on_hover_text(&row.label);
+                    }
+                }
+                if !locked && let Some(doc_path) = path.clone() {
+                    if resp.double_clicked() {
+                        state.bookmark_pick = Some((doc_path.clone(), row.time));
+                        state.open_bookmark_modal(doc_path, row.time, true, row.label.clone());
+                    } else if resp.clicked() {
+                        state.bookmark_pick = Some((doc_path, row.time));
+                        app.jump_to_bookmark(row.time);
+                    }
+                }
+            }
+        });
+    }
+    let picked_row = rows.iter().find(|r| r.current);
+    let picked_enabled = !locked && picked_row.is_some();
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        if button(ui, picked_enabled, "Go to").clicked()
+            && let Some(row) = picked_row
+        {
+            app.jump_to_bookmark(row.time);
+        }
+        if button(ui, picked_enabled, "Rename…").clicked()
+            && let (Some(row), Some(doc_path)) = (picked_row, path.clone())
+        {
+            state.open_bookmark_modal(doc_path, row.time, true, row.label.clone());
+        }
+        if button(ui, picked_enabled, "Remove").clicked()
+            && let Some(row) = picked_row
+        {
+            if let Err(error) = app.remove_bookmark(row.time) {
+                app.set_error(Some(error));
+            } else {
+                state.bookmark_pick = None;
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        if button(ui, ready, "Previous").on_hover_text("Previous bookmark (Ctrl+←)").clicked() {
+            app.command("previousBookmark");
+        }
+        if button(ui, ready, "Next").on_hover_text("Next bookmark (Ctrl+→)").clicked() {
+            app.command("nextBookmark");
+        }
+    });
+    if add_clicked && let Some(doc_path) = path {
         state.open_bookmark_modal(doc_path, app.position_ms(), false, String::new());
     }
-    }
-    Section::History => {
-    // History (Tauri `InspectorHistory`): every step, newest first; a click goes back or forward to
-    // it. These are hitsound edits, so Keysounds mode cannot pick one (Undo follows the roll there).
-    collapsing(ui, "History", false, |ui| {
-        let steps: Vec<String> = std::iter::once("Opened difficulty".to_string()).chain(scene.history.iter().cloned()).collect();
-        let rows = history_rows(&steps, scene.history_position);
-        egui::ScrollArea::vertical().id_salt("history").max_height(180.0).show(ui, |ui| {
-            for row in rows {
-                let text = if row.undone { RichText::new(&row.label).weak().italics() } else { RichText::new(&row.label) };
-                let response = ui.add_enabled(!keys, egui::Button::selectable(row.current, text)).on_hover_text(&row.label);
-                // The current step stays in view after an undo, a redo or a new step.
-                if row.current && state.history_seen != Some(scene.history_position) {
-                    response.scroll_to_me(None);
-                    state.history_seen = Some(scene.history_position);
-                }
-                if response.clicked() {
-                    app.go_to_history(row.position);
-                }
+}
+
+/// Right Zone `History` tab body: full-height edit history newest-first with click-to-jump.
+pub fn show_history_body(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Inspector, keys: bool) {
+    let Some(scene) = scene else {
+        ui.label(RichText::new("Open a difficulty to start").weak());
+        return;
+    };
+    let steps: Vec<String> = std::iter::once("Opened difficulty".to_string()).chain(scene.history.iter().cloned()).collect();
+    let rows = history_rows(&steps, scene.history_position);
+    egui::ScrollArea::vertical().id_salt("right-zone-history").auto_shrink([false, false]).show(ui, |ui| {
+        for row in rows {
+            let text = if row.undone { RichText::new(&row.label).weak().italics() } else { RichText::new(&row.label) };
+            let response = ui.add_enabled(!keys, egui::Button::selectable(row.current, text)).on_hover_text(&row.label);
+            if row.current && state.history_seen != Some(scene.history_position) {
+                response.scroll_to_me(None);
+                state.history_seen = Some(scene.history_position);
             }
-        });
+            if response.clicked() {
+                app.go_to_history(row.position);
+            }
+        }
     });
-    }
-    }
-    asked
 }
 
 /// `osuVolumeToMidiVelocity`: a hit volume (5–100 %) as the drum VST3's MIDI velocity (1–127),

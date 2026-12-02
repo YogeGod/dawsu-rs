@@ -230,9 +230,9 @@ fn inspector_editing_volume_additions_undo_and_text_focus_isolation() {
 
     let insp_rect = harness
         .state()
-        .panel_rects
-        .1
-        .expect("Inspector panel must be visible");
+        .zones
+        .left_inspector
+        .expect("Left Inspector panel must be visible");
     let minus_btn = harness.get_by_label("−5");
     let minus_rect_before = minus_btn.rect();
     if minus_rect_before.bottom() > insp_rect.bottom() - 8.0 {
@@ -604,9 +604,9 @@ fn timeline_inspector_and_edit_dialog_fit_cramped_viewport() {
     // 3. Inspector primary controls must fit inside 1024x640 viewport.
     let insp_rect = harness
         .state()
-        .panel_rects
-        .1
-        .expect("Inspector panel must render at 1024x640");
+        .zones
+        .left_inspector
+        .expect("Left Inspector panel must render at 1024x640");
     assert_rect_in_viewport(insp_rect, viewport, "1024x640 Inspector panel");
     assert_label_in_viewport(&harness, "Scale by volume…", "1024x640 Inspector primary control");
 

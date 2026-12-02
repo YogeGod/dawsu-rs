@@ -165,6 +165,32 @@ pub fn show(
                     let want_focus = state.focus_next.as_deref() == Some(item.key);
                     let resp = sample_table_row(ui, table_id, item, name_w, selected);
                     resp.dnd_set_drag_payload(item.drag.clone());
+                    if resp.dragged()
+                        && let Some(pos) = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()))
+                    {
+                        let p = crate::theme::palette();
+                        let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                            egui::Order::Tooltip,
+                            table_id.with("sample-drag-chip"),
+                        ));
+                        let galley = painter.layout_no_wrap(
+                            item.name.to_string(),
+                            egui::FontId::proportional(11.5),
+                            p.text,
+                        );
+                        let box_rect = egui::Rect::from_min_size(
+                            pos + egui::vec2(14.0, 10.0),
+                            galley.size() + egui::vec2(14.0, 8.0),
+                        );
+                        painter.rect(
+                            box_rect,
+                            4.0,
+                            p.chrome,
+                            egui::Stroke::new(1.0, p.accent),
+                            egui::StrokeKind::Inside,
+                        );
+                        painter.galley(box_rect.min + egui::vec2(7.0, 4.0), galley, p.text);
+                    }
 
                     let primary_click = resp.clicked_by(egui::PointerButton::Primary)
                         && !space_pressed

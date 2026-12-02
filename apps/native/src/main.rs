@@ -68,11 +68,14 @@ mod tools;
 mod theme;
 mod time_sig;
 mod timeline;
+mod timeline_dnd;
+mod timeline_ux;
 mod toasts;
 mod transport;
 mod volume_bubble;
 mod volume_handles;
 mod volume_handles_paint;
+mod workspace_zones;
 #[cfg(test)]
 mod smoke_tests;
 
@@ -206,8 +209,8 @@ struct Native {
     strip_matched: std::collections::HashMap<PathBuf, usize>,
     /// Last persisted UI zoom factor.
     last_zoom: f32,
-    /// Where the Browser and Inspector were drawn last frame (the status bar's hover hints).
-    panel_rects: (Option<egui::Rect>, Option<egui::Rect>),
+    /// Where the Left Inspector and Right Zone were drawn last frame (status bar hover hints + tests).
+    zones: workspace_zones::ZoneRects,
     /// Background osu! link worker (`find_open_osu_map` / `reload_osu_editor`).
     osu_link_rx: Option<std::sync::mpsc::Receiver<OsuLinkDone>>,
     #[cfg(test)]
@@ -257,9 +260,10 @@ impl Native {
         if app.preferences().auto_check_updates {
             prefs.start_update_check(&update_state, true);
         }
+        let song_height = timeline_ux::clamp_song_height(app.preferences().song_bar_height);
         Self {
             app,
-            view: timeline::View::default(),
+            view: timeline::View { song_height, ..timeline::View::default() },
             lanes: timeline::Lanes::default(),
             song: timeline::Song::default(),
             rows_for: None,
@@ -296,7 +300,7 @@ impl Native {
             drum_vst: drum_vst::DrumVstWindow::default(),
             revert: revert::Revert::default(),
             next_problem: 0,
-            panel_rects: Default::default(),
+            zones: workspace_zones::ZoneRects::default(),
             ribbon: diagnostics::Ribbon::default(),
             map_preview: true,
             preview_window: false,
@@ -431,15 +435,15 @@ impl Native {
         }
     }
 
-    /// Fits the whole difficulty across the visible timeline width (Browser and Inspector are 252 px).
+    /// Fits the whole difficulty across the visible timeline width (Left Inspector and Right Zone).
     fn fit_timeline(&mut self, ctx: &egui::Context) {
         let total = ctx.content_rect().width();
         let prefs = self.app.preferences();
         let width = f64::from(
             total
                 - timeline::header_width(total)
-                - if prefs.show_browser { 252.0 } else { 0.0 }
-                - if prefs.show_inspector { 252.0 } else { 0.0 },
+                - if prefs.show_inspector { workspace_zones::LEFT_INSPECTOR_W } else { 0.0 }
+                - if prefs.show_browser { workspace_zones::RIGHT_ZONE_W } else { 0.0 },
         )
         .max(200.0);
         self.view.start_ms = 0.0;
@@ -500,15 +504,8 @@ impl Native {
             }
             Item::MoveUp | Item::MoveDown => {
                 let dir = if item == Item::MoveUp { -1 } else { 1 };
-                let adjacent = lane_menu::adjacent_for_move(&self.lanes, row, dir, self.inspector.drums).map(|a| self.lanes.rows[a].colour_key.clone());
-                if let (Some(adjacent), Some(scene)) = (adjacent, self.scene.as_ref()) {
-                    // Every shown lane in its saved order, not only the filtered rows (Tauri `savedLaneRows`).
-                    let base: Vec<usize> = if scene.lane_order.is_empty() { (0..scene.lanes.len()).collect() } else { scene.lane_order.clone() };
-                    let saved: Vec<String> = timeline::saved_order(scene, base).into_iter().filter_map(|r| scene.lanes.get(r).map(|l| l.colour_key.clone())).collect();
-                    let old = self.app.document().and_then(|d| d.lane_layout()).map(|l| l.lane_order.clone()).unwrap_or_default();
-                    if let Some(order) = lane_menu::move_order(&saved, &old, &lane.colour_key, &adjacent, dir) {
-                        self.edit_layout(|layout| layout.lane_order = order);
-                    }
+                if let Some(adjacent) = lane_menu::adjacent_for_move(&self.lanes, row, dir, self.inspector.drums).map(|a| self.lanes.rows[a].colour_key.clone()) {
+                    timeline_dnd::commit_lane_reorder(&mut self.app, self.scene.as_ref(), &lane.colour_key, &adjacent, dir > 0);
                 }
                 Ok(())
             }
@@ -606,11 +603,14 @@ impl Native {
             self.last_zoom = zoom_now;
             prefs::write_scale(zoom_now);
         }
-        // Handle .osu, .osz, or mapset folders dropped onto the native window.
+        // Handle .osu, .osz, or mapset folders dropped onto the native window (OS audio drops run below once modal state is known).
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        let mut pending_audio_drop = Vec::new();
         if let Some(file) = resolve_dropped_path(&dropped) {
             self.app.request_open(file);
             self.start.home = false;
+        } else if !dropped.is_empty() && !self.start.home && !self.keys_mode && !self.app.is_busy() {
+            pending_audio_drop = timeline_dnd::audio_files_in(&dropped);
         }
         self.token = Some(token);
         let lazer = self.app.document().is_some_and(|d| dawsu_application::osu_link::is_lazer_external_edit_path(&d.path));
@@ -623,7 +623,11 @@ impl Native {
             self.rows_for = path.clone();
             // Open where the hits start, not at 0:00 (Pan's first object is at 0:29.582).
             let first = self.lanes.rows.iter().filter_map(|r| r.hits_ms.first().copied()).fold(f64::INFINITY, f64::min);
-            self.view = timeline::View { start_ms: if first.is_finite() { first - 1000.0 } else { 0.0 }, ..timeline::View::default() };
+            self.view = timeline::View {
+                start_ms: if first.is_finite() { first - 1000.0 } else { 0.0 },
+                song_height: timeline_ux::clamp_song_height(self.app.preferences().song_bar_height),
+                ..timeline::View::default()
+            };
             self.roll.clear_selection();
             self.roll.cancel_active_stroke();
             // A new difficulty starts with every lane and no filter, as Tauri's does (Used only is a
@@ -670,6 +674,12 @@ impl Native {
             || !self.app.sound_set_prompts().is_empty()
             || closing
             || self.prompt_open;
+        if !pending_audio_drop.is_empty() && !other_modal && !self.palette.is_open() && !self.app.is_stroke_open() {
+            let drop_pos = ctx.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()));
+            if drop_pos.is_none_or(|p| ctx.layer_id_at(p).is_none_or(|l| l.order == egui::Order::Background)) {
+                timeline_dnd::apply_os_audio_drop(&mut self.app, &self.view.drop_geom, &self.lanes, &pending_audio_drop, drop_pos);
+            }
+        }
         // Keys run the editor's keymap (the Tauri app's shortcuts: tools 1-4, Delete, Ctrl+Z, Space...),
         // except while the time readout holds typed text or a modal dialog is open.
         if !other_modal && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {
@@ -765,17 +775,7 @@ impl Native {
             }
             // Set again by their parts this frame when they still have the keyboard.
             let mark_keys = problems::MARK_FOCUSED.swap(false, std::sync::atomic::Ordering::Relaxed);
-            let presses: Vec<_> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
-                egui::Event::Key { key, pressed: true, .. } if over_graph && *key != egui::Key::Space => None,
-                // A focused Browser sample row takes plain Up, Down, Enter and Space.
-                egui::Event::Key { key: egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::Enter | egui::Key::Space, pressed: true, modifiers, .. } if browser_keys && !(modifiers.ctrl || modifiers.alt || modifiers.shift || modifiers.command) => None,
-                // A focused problem-strip mark takes Left, Right, Home and End (Tauri `problemMarkHandlers`).
-                egui::Event::Key { key: egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::Home | egui::Key::End, pressed: true, .. } if mark_keys => None,
-                egui::Event::Key { key, pressed: true, modifiers, .. } if taken.contains(key) && !(modifiers.ctrl || modifiers.shift || modifiers.alt || modifiers.command) => None,
-                egui::Event::Key { key, pressed: true, modifiers, .. } if over_mixer && !(modifiers.ctrl || modifiers.alt || modifiers.command) && matches!(key, egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::PageUp | egui::Key::PageDown | egui::Key::Home | egui::Key::End) => None,
-                egui::Event::Key { key, pressed: true, modifiers, .. } => input::chord(*key, *modifiers),
-                _ => None,
-            }).collect());
+            let presses = ctx.input(|i| input::collect_editor_chords(&i.events, over_graph, browser_keys, mark_keys, over_mixer, &taken));
             // Tap record: while armed, A to L tap (and record) the visible lanes 1 to 9 instead of their
             // commands (Tauri `tapLaneSlotForKey`, `resolveVisibleTapRow`).
             let armed = self.app.tap_recording_armed();
@@ -1046,7 +1046,7 @@ impl Native {
         }
         if showing_start {
             self.mixer_rect = None;
-            self.panel_rects = (None, None);
+            self.zones = workspace_zones::ZoneRects::default();
             self.view.mixer = false;
             egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::palette().canvas)).show(ui, |ui| {
                 if let Some(start::Ask::Preferences(tab)) = start::show(ui, &mut self.app, &mut self.start) {
@@ -1077,10 +1077,6 @@ impl Native {
                         if ghosts.on_hover_text("The other tracks' notes, greyed").clicked() {
                             self.roll.ghosts = !self.roll.ghosts;
                         }
-                        let lines = chrome::pill(ui, chrome::Pill { font: 12.0, icon_size: 13.0, accent_border: true, ..chrome::Pill::new(Some("ObjectLines"), "Object lines", self.roll.object_lines) });
-                        if lines.on_hover_text("A line at each hit object").clicked() {
-                            self.roll.object_lines = !self.roll.object_lines;
-                        }
                         let typing_label = if self.roll.typing.enabled { format!("Typing {}", keysounds::typing_readout(&self.roll.typing)) } else { "Typing".to_string() };
                         let typing = chrome::pill(ui, chrome::Pill { font: 12.0, icon_size: 13.0, accent_border: true, ..chrome::Pill::new(Some("Keyboard"), &typing_label, self.roll.typing.enabled) });
                         if typing.on_hover_text("Musical Typing (Alt+K): A to ' play white keys, W E T Y U O P black keys; Z X octave, C V velocity").clicked() {
@@ -1094,11 +1090,11 @@ impl Native {
         });
         // The status bar, with the hover hints for where the pointer is (Tauri `hintZoneFromTarget`).
         let pointer = ctx.input(|i| i.pointer.hover_pos());
-        let inside = |r: Option<egui::Rect>| pointer.zip(r).is_some_and(|(p, r)| r.contains(p));
-        let zone = if inside(self.mixer_rect) { "mixer" } else if inside(self.panel_rects.0) { "browser" } else if inside(self.panel_rects.1) { "inspector" } else if pointer.is_some() { "timeline" } else { "" };
+        let right_tab = workspace_zones::RightZoneTab::from_pref(&self.app.preferences().right_zone_tab);
+        let zone = workspace_zones::hover_zone(pointer, self.mixer_rect, self.zones, right_tab);
         let zoom = 1.0 / self.view.ms_per_px;
-        // The status bar as Tauri's: 32 px on #303036.
-        let asked = egui::Panel::bottom("status").exact_size(32.0).frame(egui::Frame::new().fill(egui::Color32::from_rgb(48, 48, 54)).inner_margin(egui::Margin::symmetric(12, 0))).show(ui, |ui| status::show(ui, &mut self.app, self.scene.as_ref(), zone, zoom, &mut self.next_problem)).inner;
+        // The status bar follows the active colour scheme (`#303036` in Obsidian).
+        let asked = egui::Panel::bottom("status").exact_size(32.0).frame(egui::Frame::new().fill(theme::palette().hover).inner_margin(egui::Margin::symmetric(12, 0))).show(ui, |ui| status::show(ui, &mut self.app, self.scene.as_ref(), zone, zoom, &mut self.next_problem)).inner;
         match asked {
             Some(status::Ask::Zoom(value)) => self.view.ms_per_px = 1.0 / 10f64.powf(value),
             // Fit: the whole difficulty across the timeline's width.
@@ -1106,98 +1102,39 @@ impl Native {
             Some(status::Ask::Audio) => self.prefs.show_tab("audio"),
             None => {}
         }
-        // View › Browser and View › Inspector fold their panels.
-        let (mut show_browser, mut show_inspector) = (self.app.preferences().show_browser, self.app.preferences().show_inspector);
-        // The side panels as Tauri's: 246 px on the panel colour with a 6 px dock grip on the canvas
-        // colour towards the timeline, and a title row with its fold button.
-        let grip_colour = theme::palette().canvas;
-        let side = |left: i8, right: i8| egui::Frame::new().fill(theme::palette().panel).inner_margin(egui::Margin { left, right, top: 0, bottom: 0 });
-        let browser_panel = egui::Panel::left("browser").exact_size(252.0).frame(side(8, 14)).show_collapsible(ui, &mut show_browser, |ui| {
-            let r = ui.max_rect();
-            ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(r.right() + 8.0, r.top()), egui::pos2(r.right() + 14.0, r.bottom())), 0.0, grip_colour);
-            ui.add_space(0.0);
-            if chrome::panel_title(ui, "Browser", "PanelLeft") {
-                self.app.cancel_media_preview();
-                self.app.update_preferences(|p| p.show_browser = false);
-                self.app.save_preferences();
-            }
-            browser::show(ui, &mut self.app, self.scene.as_ref(), &mut self.browser);
-        });
-        let inspector_panel = egui::Panel::right("inspector").exact_size(252.0).frame(side(18, 2)).show_collapsible(ui, &mut show_inspector, |ui| {
-            let r = ui.max_rect();
-            ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(r.left() - 18.0, r.top()), egui::pos2(r.left() - 12.0, r.bottom())), 0.0, grip_colour);
-            // The title keeps Tauri's 12 px right margin; the list below runs to the panel's edge with
-            // an always-shown scroll bar in the 15 px gutter, as Tauri's Inspector scrolls.
-            egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 10, top: 0, bottom: 0 }).show(ui, |ui| {
-                if chrome::panel_title(ui, "Inspector", "PanelRight") {
-                    self.app.update_preferences(|p| p.show_inspector = false);
-                    self.app.save_preferences();
-                }
-            });
-            if self.keys_mode {
-                egui::Panel::bottom("inspector-ks-foot").frame(egui::Frame::NONE).show(ui, |ui| {
-                    roll::inspector_footer(ui, &mut self.app, &mut self.roll);
-                });
-            }
-            let inner = ui.style().clone();
-            let style = ui.style_mut();
-            style.spacing.scroll = egui::style::ScrollStyle { bar_width: 9.0, bar_inner_margin: 12.0, bar_outer_margin: 1.0, dormant_background_opacity: 1.0, active_background_opacity: 1.0, interact_background_opacity: 1.0, dormant_handle_opacity: 1.0, active_handle_opacity: 1.0, interact_handle_opacity: 1.0, ..egui::style::ScrollStyle::solid() };
-            style.visuals.extreme_bg_color = egui::Color32::from_gray(44);
-            style.visuals.widgets.inactive.bg_fill = egui::Color32::from_gray(159);
-            egui::ScrollArea::vertical().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).show(ui, |ui| {
-                ui.set_style(inner);
-                if self.keys_mode {
-                    roll::inspector(ui, &mut self.app, &mut self.roll, self.scene.as_ref().is_some_and(|s| s.snap));
-                }
-                // The map preview sits at the top of the Inspector while View › Map preview is on.
-                if self.map_preview {
-                    let (app, state, window) = (&self.app, &mut self.preview, &mut self.preview_window);
-                    let top = ui.cursor().top();
-                    inspector::collapsing(ui, "Map preview", true, |ui| {
-                        if *window {
-                            ui.label(egui::RichText::new("The map preview is in its own window.").color(theme::palette().secondary));
-                            if inspector::button(ui, true, "Show it here").clicked() {
-                                *window = false;
-                            }
-                        } else {
-                            preview::show(ui, app, state, 176.0);
-                            if ui.add_sized([ui.available_width(), 26.0], egui::Button::new("Open in its own window")).clicked() {
-                                *window = true;
-                            }
-                        }
-                    });
-                    inspector::static_grip(ui, top);
-                }
-                match inspector::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.inspector, self.keys_mode) {
-                    Some(inspector::Ask::Generate) => self.generate.open(&self.app),
-                    Some(inspector::Ask::NewDifficulty) => self.app.command("newDiff"),
-                    Some(inspector::Ask::Copy) => {
-                        if !self.app.is_busy()
-                            && let Some(scene) = self.scene.as_ref()
-                        {
-                            self.copy = copy_dialog::CopyDialog::start(scene);
-                        }
-                    }
-                    Some(inspector::Ask::MergeSettings) => self.inspector.open_merge_settings(&self.app),
-                    None => {}
-                }
-            });
-        });
-        if self.panel_rects.0.is_some() && browser_panel.is_none() {
+        // Cubase 3-Zone side panels: Left Inspector + tabbed Right Zone (Media | History | Bookmarks | Difficulty).
+        let zone_outcome = workspace_zones::show(
+            ui,
+            workspace_zones::ZoneContext {
+                app: &mut self.app,
+                scene: self.scene.as_ref(),
+                lanes: &self.lanes,
+                inspector: &mut self.inspector,
+                browser: &mut self.browser,
+                roll: &mut self.roll,
+                preview: &mut self.preview,
+                map_preview: self.map_preview,
+                preview_window: &mut self.preview_window,
+                keys_mode: self.keys_mode,
+            },
+        );
+        if self.zones.right_zone.is_some() && zone_outcome.rects.right_zone.is_none() {
             self.app.cancel_media_preview();
             self.browser.row_focused = false;
         }
-        self.panel_rects = (browser_panel.map(|r| r.response.rect), inspector_panel.map(|r| r.response.rect));
-        // A panel folded or opened from its own edge is kept, as the menu toggle keeps it.
-        if (show_browser, show_inspector) != (self.app.preferences().show_browser, self.app.preferences().show_inspector) {
-            if !show_browser {
-                self.app.cancel_media_preview();
+        self.zones = zone_outcome.rects;
+        match zone_outcome.inspector_ask {
+            Some(inspector::Ask::Generate) => self.generate.open(&self.app),
+            Some(inspector::Ask::NewDifficulty) => self.app.command("newDiff"),
+            Some(inspector::Ask::Copy) => {
+                if !self.app.is_busy()
+                    && let Some(scene) = self.scene.as_ref()
+                {
+                    self.copy = copy_dialog::CopyDialog::start(scene);
+                }
             }
-            self.app.update_preferences(|p| {
-                p.show_browser = show_browser;
-                p.show_inspector = show_inspector;
-            });
-            self.app.save_preferences();
+            Some(inspector::Ask::MergeSettings) => self.inspector.open_merge_settings(&self.app),
+            None => {}
         }
         self.view.mixer = self.mixer.open && self.app.preferences().show_controller;
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
@@ -1246,6 +1183,8 @@ impl Native {
             } else {
                 None
             };
+            self.app.set_keysounds_playback(self.keys_mode);
+            self.roll.object_lines = self.app.preferences().object_lines;
             let keys = self.keys_mode.then_some(timeline::Keys { roll: &mut self.roll, snap: &snap, draw_key: draw_key.as_deref() });
             let area = ui.available_rect_before_wrap();
             let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, self.graph.viewer(), &mut self.preview.skin);
@@ -1282,6 +1221,12 @@ impl Native {
                 }
                 timeline::Action::Command(id) => self.app.command(id),
                 timeline::Action::RowHeight(height) => self.app.set_row_height(height),
+                timeline::Action::SongHeight(height) => {
+                    let clamped = timeline_ux::clamp_song_height(height);
+                    self.view.song_height = clamped;
+                    self.app.update_preferences(|pr| pr.song_bar_height = clamped);
+                    self.app.save_preferences();
+                }
                 timeline::Action::AddLayer(row) => {
                     // As Tauri's lane `add_layer`: the lane becomes active, then Add numbered layer runs.
                     if !self.app.is_busy() {
@@ -1402,6 +1347,18 @@ impl Native {
                     if let Err(error) = set {
                         self.app.set_error(Some(error));
                     }
+                }
+                timeline::Action::DropNewLaneSample { drag } => {
+                    if let (Some(map), Some(root)) = (self.app.document().map(|d| d.path.clone()), drag.root.filter(|_| drag.library))
+                        && let Err(error) = dawsu_application::library::Location::new(root.clone(), PathBuf::from(drag.path))
+                            .sample(Some(&root))
+                            .and_then(|s| self.app.add_lane_from_file(&map, &s))
+                    {
+                        self.app.set_error(Some(error));
+                    }
+                }
+                timeline::Action::ReorderLanes { moving_key, target_key, after } => {
+                    timeline_dnd::commit_lane_reorder(&mut self.app, self.scene.as_ref(), &moving_key, &target_key, after);
                 }
             } }
         });

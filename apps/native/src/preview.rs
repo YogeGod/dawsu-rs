@@ -312,6 +312,63 @@ fn white(alpha: f64) -> Color32 {
     Color32::from_white_alpha((alpha.clamp(0.0, 1.0) * 255.0) as u8)
 }
 
+/// Paints a slider body with rounded start/end caps, rounded sharp-angle joints, clamped inner
+/// track thickness (safe at tiny Inspector preview widths), and an explicit slider-end marker ring.
+pub fn paint_slider_body(painter: &egui::Painter, drawn: &[Pos2], r: f32, alpha: f64) {
+    if drawn.is_empty() || !r.is_finite() || r <= 0.0 || alpha <= 0.0 {
+        return;
+    }
+    let border = (r * 0.14).clamp(1.2, 3.0).min(r * 0.45);
+    let inner_r = (r - border).max(0.5);
+    let border_col = white(alpha * 0.9);
+    let body_col = Color32::from_black_alpha((alpha * 220.0) as u8);
+
+    // Identify sharp bends (> ~20 deg) so red-anchor corners receive rounded join circles.
+    let mut sharp_joints: Vec<Pos2> = Vec::new();
+    for win in drawn.windows(3) {
+        let a = win[1] - win[0];
+        let b = win[2] - win[1];
+        let la = a.length();
+        let lb = b.length();
+        if la > 1e-3 && lb > 1e-3 && (a.x * b.x + a.y * b.y) / (la * lb) < 0.94 {
+            sharp_joints.push(win[1]);
+        }
+    }
+
+    let first = drawn[0];
+    let last = *drawn.last().unwrap();
+
+    // Outer white border silhouette: polyline + rounded caps + rounded sharp joints.
+    if drawn.len() >= 2 {
+        painter.add(egui::Shape::line(drawn.to_vec(), Stroke::new(2.0 * r, border_col)));
+    }
+    painter.circle_filled(first, r, border_col);
+    if drawn.len() >= 2 {
+        painter.circle_filled(last, r, border_col);
+    }
+    for &pt in &sharp_joints {
+        painter.circle_filled(pt, r, border_col);
+    }
+
+    // Inner dark slider track body: inset polyline + inner rounded caps + inner sharp joints.
+    if drawn.len() >= 2 {
+        painter.add(egui::Shape::line(drawn.to_vec(), Stroke::new(2.0 * inner_r, body_col)));
+    }
+    painter.circle_filled(first, inner_r, body_col);
+    if drawn.len() >= 2 {
+        painter.circle_filled(last, inner_r, body_col);
+    }
+    for &pt in &sharp_joints {
+        painter.circle_filled(pt, inner_r, body_col);
+    }
+
+    // Explicit slider-end marker at the tail so slider ends stay crisp even over overlapping paths.
+    if drawn.len() >= 2 {
+        painter.circle_stroke(last, (r - border * 0.5).max(1.0), Stroke::new(border, white(alpha * 0.95)));
+        painter.circle_stroke(last, (inner_r * 0.62).max(1.0), Stroke::new(1.0, white(alpha * 0.35)));
+    }
+}
+
 /// Draws the preview into a 4:3 box the width of `ui`, at the playhead.
 /// `max_width` caps the playfield (Tauri's Inspector frame is at most 176 px wide; its own window
 /// is not capped). The skin row follows it.
@@ -382,8 +439,7 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
                 if kind == "slider" {
                     let alpha = body_opacity(model, o, time);
                     let drawn: Vec<Pos2> = path_to(o, snake(model, o, time) * path_length(o)).into_iter().map(at).collect();
-                    painter.add(egui::Shape::line(drawn.clone(), Stroke::new(2.0 * r, white(alpha * 0.9))));
-                    painter.add(egui::Shape::line(drawn, Stroke::new(2.0 * r - 6.0, Color32::from_black_alpha((alpha * 220.0) as u8))));
+                    paint_slider_body(&painter, &drawn, r, alpha);
                     for (x, y, since) in ticks_shown(model, o, time) {
                         painter.circle_filled(at((x, y)), r * 0.2 * (0.5 + 0.5 * clamp01(since / 600.0)) as f32, white(alpha * clamp01(since / 150.0)));
                     }
