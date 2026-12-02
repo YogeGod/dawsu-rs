@@ -21,6 +21,7 @@ mod browser_filters;
 mod browser_preview;
 mod browser_table;
 mod closing;
+mod color_popover;
 mod colour;
 mod copy_dialog;
 mod coverage;
@@ -32,6 +33,7 @@ mod drum_setup_table;
 mod drum_vst;
 mod drums;
 mod edit_dialogs;
+mod event_color;
 mod hit_card;
 mod graph_window;
 mod export;
@@ -59,6 +61,7 @@ mod quasimode;
 mod revert;
 mod quick_start;
 mod roll;
+mod roll_tracks;
 mod schemes;
 mod shared_base;
 mod skin;
@@ -147,6 +150,8 @@ struct Native {
     prompt_cache: prompts::PromptCache,
     /// Right-click quick tool picker position when open (`picker_requested`).
     tool_picker: Option<egui::Pos2>,
+    /// Floating Cubase 8x2 Track/Event color swatch popover.
+    color_popover: color_popover::ColorPopoverState,
     /// The Export window, and the drum hit detection window.
     export: export::Export,
     drum_window: drum_detect::DrumWindow,
@@ -292,6 +297,7 @@ impl Native {
             prompt_open: false,
             prompt_cache: prompts::PromptCache::default(),
             tool_picker: None,
+            color_popover: color_popover::ColorPopoverState::default(),
             export: export::Export::default(),
             drum_window: drum_detect::DrumWindow::default(),
             stem_window: stems::StemWindow::default(),
@@ -527,7 +533,7 @@ impl Native {
                 }
             }
             Item::Colour => {
-                self.lane_menu.colour = Some((map, lane.colour_key.clone(), lane.name.clone()));
+                self.lane_menu.colour = Some((map, lane.member_colour_keys.clone(), lane.name.clone()));
                 Ok(())
             }
             Item::AddLayer => {
@@ -635,6 +641,7 @@ impl Native {
             };
             self.roll.clear_selection();
             self.roll.cancel_active_stroke();
+            self.color_popover.close();
             // A new difficulty starts with every lane and no filter, as Tauri's does (Used only is a
             // snapshot of the last one's lanes); the rows are built again on the next frame.
             if self.lane_options != popovers::LaneOptions::default() {
@@ -699,7 +706,7 @@ impl Native {
                 self.roll.refresh(&mut self.app);
             }
         }
-        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !other_modal && !self.start.home && self.lane_menu.open.is_none() && self.tool_picker.is_none() && !ctx.egui_wants_keyboard_input();
+        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !other_modal && !self.start.home && self.lane_menu.open.is_none() && self.tool_picker.is_none() && !self.color_popover.is_open() && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
         // Keys over a floating window (the node graph, Export, Drum detection, a menu) belong to it,
         // not the timeline behind it; Space still plays.
@@ -1071,6 +1078,8 @@ impl Native {
                     self.roll_for = None;
                 }
                 ui.add_space(8.0);
+                color_popover::toolbar_event_color_well(ui, &self.app, self.scene.as_ref(), &self.roll, self.keys_mode, &mut self.color_popover);
+                ui.add_space(8.0);
                 if tools::show(ui, &mut self.app, self.scene.as_ref(), self.keys_mode, self.view.snap_group, &self.lanes, &mut self.lane_options, &mut self.centre) {
                     // Build the rows again on the next frame.
                     self.token = None;
@@ -1139,6 +1148,7 @@ impl Native {
                 }
             }
             Some(inspector::Ask::MergeSettings) => self.inspector.open_merge_settings(&self.app),
+            Some(inspector::Ask::TrackColor { keys, label, current, at }) => self.color_popover.open_at(&ctx, at, color_popover::ColorTarget::HitsoundTracks { keys, label, current }),
             None => {}
         }
         match zone_outcome.track_ask {
@@ -1213,6 +1223,7 @@ impl Native {
             self.inspector.view = (self.view.start_ms, f64::from(area.width() - timeline::header_width(ctx.content_rect().width())) * self.view.ms_per_px);
 
             for action in actions { match action {
+                timeline::Action::Keys(roll::Ask::TrackColor { track_id, label, current, at }) => self.color_popover.open_at(&ctx, at, color_popover::ColorTarget::KeysoundTrack { track_id, label, current }),
                 timeline::Action::Keys(ask) => self.roll.run(&mut self.app, ask),
                 timeline::Action::OpenMixer => {
                     if !self.app.preferences().show_controller {
@@ -1314,7 +1325,8 @@ impl Native {
                     self.app.select_box(from_ms, to_ms, &rows, additive, None);
                 }
                 timeline::Action::Activate(row) => self.app.set_active_lane(row),
-                timeline::Action::Colour { colour_key, colour } => inspector::set_lane_colour(&mut self.app, &colour_key, colour, true),
+                timeline::Action::Colour { keys, colour } => if let Err(e) = self.app.set_lanes_color(&keys, colour.as_deref()) { self.app.set_error(Some(e)); },
+                timeline::Action::OpenTrackColor { keys, label, current, at } => self.color_popover.open_at(&ctx, at, color_popover::ColorTarget::HitsoundTracks { keys, label, current }),
                 // Mute and solo toggle the lane as the Tauri lane headers do, then the rows show it.
                 // Mute and solo the row's lanes together, as the Tauri lane headers do (`mix_lanes`).
                 timeline::Action::Mute(keys) => mix(&mut self.app, &keys, "mute"),
@@ -1514,6 +1526,7 @@ impl Native {
         if self.keys_mode {
             roll::chord_window(&ctx, &mut self.app, &mut self.roll);
         }
+        color_popover::show_popover(&ctx, &mut self.color_popover, &mut self.app, &mut self.roll, showing_start || other_modal || self.palette.is_open(), self.keys_mode);
         palette::show(&ctx, &mut self.app, &mut self.palette);
         if self.app.is_playing() || self.app.has_active_background_jobs() {
             ctx.request_repaint_after(Duration::from_millis(16));

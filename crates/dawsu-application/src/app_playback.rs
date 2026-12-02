@@ -667,23 +667,13 @@ impl Application {
         self.bump_view_revision();
     }
     pub fn set_lane_muted(&mut self, lane: &SampleIdentity, muted: bool) {
-        let changed = if muted {
-            if self.muted.contains(lane) {
-                false
-            } else {
-                self.muted.push(lane.clone());
-                true
-            }
-        } else if let Some(pos) = self.muted.iter().position(|id| id == lane) {
-            self.muted.remove(pos);
-            true
-        } else {
-            false
-        };
-        if changed {
-            self.sync_audio();
-            self.bump_view_revision();
+        match (muted, self.muted.iter().position(|id| id == lane)) {
+            (true, None) => self.muted.push(lane.clone()),
+            (false, Some(pos)) => { self.muted.remove(pos); }
+            _ => return,
         }
+        self.sync_audio();
+        self.bump_view_revision();
     }
     pub fn solo(&mut self, lane: SampleIdentity) {
         toggle(&mut self.solo, lane);

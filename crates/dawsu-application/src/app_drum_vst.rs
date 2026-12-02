@@ -1043,8 +1043,9 @@ impl Application {
                     let moment_id = dawsu_hitsounding::MomentId(*moment_idx);
                     let target_lane = SampleIdentity::File(assignment.filename.clone());
                     if source_lane != &target_lane {
+                        let orig_color = hits.hit_color(moment_id, source_lane).map(str::to_owned);
                         hits.remove_hit(moment_id, source_lane);
-                        hits.add_hit_with_volume(moment_id, target_lane.clone(), *orig_vol);
+                        hits.add_hit_with_volume_and_color(moment_id, target_lane.clone(), *orig_vol, orig_color.as_deref());
                         if matches!(source_lane, SampleIdentity::File(name) if name.starts_with(VST_DRUM_LANE_PREFIX)) {
                             touched_virtual.insert(source_lane.clone());
                         }

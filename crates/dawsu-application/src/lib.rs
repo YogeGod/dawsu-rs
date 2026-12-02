@@ -21,6 +21,7 @@ pub mod selection;
 pub mod skin_textures;
 pub mod stem_separation;
 mod bookmarks;
+mod colors;
 mod default_sounds;
 mod slider_body;
 mod slider_export;
@@ -47,6 +48,7 @@ pub mod node_graph;
 pub mod midi_import;
 pub mod midi_record;
 pub mod vst3;
+mod keysound_color;
 mod keysound_ops;
 mod keysound_session;
 pub mod bounce_plan;
@@ -504,10 +506,6 @@ pub struct Application {
 impl Application {
     pub fn new() -> Self {
         Self::with_data_root(data_folder())
-    }
-    /// Root directory where per-app user state (preferences, drum map library, backups) is stored.
-    pub fn data_root(&self) -> &Path {
-        &self.data_root
     }
     /// The desktop app's start: [`Self::with_data_root`], then the local default sounds when
     /// the preferences name no default sounds folder. Tests that build the app in the same

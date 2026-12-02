@@ -106,6 +106,7 @@ pub struct Row {
     pub keys: Vec<String>,
     /// The lane layout's key for this lane's colour and name, and the colour the mapper picked.
     pub colour_key: String,
+    pub member_colour_keys: Vec<String>,
     pub colour: Option<String>,
     /// The header's name ("Clap 2", or the mapper's own name), optional resolved sample filename
     /// subtitle ("soft-hitclap.wav"), tag ("Soft", "File"), and per-lane sound icon.
@@ -142,6 +143,7 @@ pub struct Row {
     pub gains: Vec<i32>,
     pub on_object: Vec<bool>,
     pub selected: Vec<bool>,
+    pub hit_colors: Vec<Option<[u8; 3]>>,
 }
 
 /// The lanes that have hits and the header rows that lay them out in sample-set folders.
@@ -283,9 +285,9 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
             continue;
         };
         let members: Vec<usize> = if drum.rows.is_empty() { vec![primary] } else { drum.rows.iter().copied().filter(|&r| r < all.len()).collect() };
-        let mut hits: Vec<(f64, Option<i32>, bool, i32, bool)> = members.iter().flat_map(|&m| {
+        let mut hits: Vec<_> = members.iter().flat_map(|&m| {
             let lane = &all[m];
-            lane.hits_ms.iter().zip(&lane.volumes).zip(&lane.selected).zip(&lane.gains).zip(&lane.on_object).map(|((((&t, &v), &s), &g), &o)| (t, v, s, g, o))
+            (0..lane.hits_ms.len()).map(|i| (lane.hits_ms[i], lane.volumes[i], lane.selected[i], lane.gains[i], lane.on_object[i], lane.hit_colors.get(i).copied().flatten()))
         }).collect();
         hits.sort_by(|a, b| a.0.total_cmp(&b.0));
         let lane = &all[primary];
@@ -293,6 +295,7 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
             name: drum.name.clone().unwrap_or_else(|| lane.name.clone()),
             caption: None,
             set: String::new(),
+            member_colour_keys: members.iter().map(|&m| all[m].colour_key.clone()).collect(),
             colour: members.iter().find_map(|&m| all[m].colour.clone()),
             muted: members.iter().all(|&m| all[m].muted),
             solo: members.iter().any(|&m| all[m].solo),
@@ -309,6 +312,7 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
             can_replace: false,
             gains: hits.iter().map(|h| h.3).collect(),
             on_object: hits.iter().map(|h| h.4).collect(),
+            hit_colors: hits.iter().map(|h| h.5).collect(),
             members,
             ..lane.clone()
         };
@@ -357,15 +361,18 @@ fn fold_families(scene: &SceneSnapshot, rows: &mut Vec<Row>) {
     }
     for &(layer, main) in &folded {
         let from = &rows[layer];
-        let moved: Vec<_> = (0..from.hits_ms.len()).map(|h| (from.hits_ms[h], from.volumes[h], from.selected[h], from.gains[h], from.on_object[h])).collect();
+        let from_key = from.colour_key.clone();
+        let moved: Vec<_> = (0..from.hits_ms.len()).map(|h| (from.hits_ms[h], from.volumes[h], from.selected[h], from.gains[h], from.on_object[h], from.hit_colors.get(h).copied().flatten())).collect();
         let head = &mut rows[main];
-        let mut all: Vec<_> = (0..head.hits_ms.len()).map(|h| (head.hits_ms[h], head.volumes[h], head.selected[h], head.gains[h], head.on_object[h])).chain(moved).collect();
+        if !head.member_colour_keys.contains(&from_key) { head.member_colour_keys.push(from_key); }
+        let mut all: Vec<_> = (0..head.hits_ms.len()).map(|h| (head.hits_ms[h], head.volumes[h], head.selected[h], head.gains[h], head.on_object[h], head.hit_colors.get(h).copied().flatten())).chain(moved).collect();
         all.sort_by(|a, b| a.0.total_cmp(&b.0));
         head.hits_ms = all.iter().map(|h| h.0).collect();
         head.volumes = all.iter().map(|h| h.1).collect();
         head.selected = all.iter().map(|h| h.2).collect();
         head.gains = all.iter().map(|h| h.3).collect();
         head.on_object = all.iter().map(|h| h.4).collect();
+        head.hit_colors = all.iter().map(|h| h.5).collect();
     }
     let hidden: Vec<usize> = folded.iter().map(|f| f.0).collect();
     let mut index = 0;
@@ -440,7 +447,7 @@ fn lane_rows(scene: &SceneSnapshot, visible: bool) -> Vec<Row> {
             let name = layout.and_then(|l| l.lane_name(&lane.colour_key)).map_or(sound.name, str::to_string);
             let caption = lane_caption(lane.sample.as_deref(), &name, false);
             let colour = layout.and_then(|l| l.lane_colour(&lane.colour_key)).map(str::to_string);
-            Row { scene_row, key: lane.key.clone(), members: vec![scene_row], keys: vec![lane.key.clone()], colour_key: lane.colour_key.clone(), colour, name, caption, set: sound.set, icon: sound.icon, group: lane.group, muted: lane.muted, solo: lane.solo, family: lane.family.clone(), family_head: false, layer: false, can_add_layer: lane.can_add_layer, remove: Some(lane.can_delete), can_replace: lane.can_replace, default_name: lane.name.clone(), hit_count: lane.hit_count, source_key: lane.source_key.clone(), vst: vst_tag(lane.vst_routed, lane.vst_bypassed), hits_ms: Vec::new(), volumes: Vec::new(), gains: Vec::new(), on_object: Vec::new(), selected: Vec::new() }
+            Row { scene_row, key: lane.key.clone(), members: vec![scene_row], keys: vec![lane.key.clone()], colour_key: lane.colour_key.clone(), member_colour_keys: vec![lane.colour_key.clone()], colour, name, caption, set: sound.set, icon: sound.icon, group: lane.group, muted: lane.muted, solo: lane.solo, family: lane.family.clone(), family_head: false, layer: false, can_add_layer: lane.can_add_layer, remove: Some(lane.can_delete), can_replace: lane.can_replace, default_name: lane.name.clone(), hit_count: lane.hit_count, source_key: lane.source_key.clone(), vst: vst_tag(lane.vst_routed, lane.vst_bypassed), hits_ms: Vec::new(), volumes: Vec::new(), gains: Vec::new(), on_object: Vec::new(), selected: Vec::new(), hit_colors: Vec::new() }
         })
         .collect();
     for ((time, volume, hits), (_, on_object)) in scene.moments.hits_by_time().zip(scene.moments.times()) {
@@ -452,6 +459,7 @@ fn lane_rows(scene: &SceneSnapshot, visible: bool) -> Vec<Row> {
             row.gains.push(hit.gain.unwrap_or(volume));
             row.on_object.push(on_object);
             row.selected.push(hit.selected);
+            row.hit_colors.push(hit.color);
         }
     }
     rows
@@ -523,6 +531,7 @@ pub struct VolumeBar {
     pub volume: i32,
     pub selected: bool,
     pub others: Vec<i32>,
+    pub color: Option<[u8; 3]>,
 }
 
 /// The volume panel's bars as Tauri shows them (`visibleVolumeLanes` and `paint`): the lanes with a
@@ -530,17 +539,19 @@ pub struct VolumeBar {
 /// gives the bar.
 pub fn volume_bars(lanes: &Lanes, active: usize) -> Vec<VolumeBar> {
     let any_selected = lanes.rows.iter().any(|r| r.selected.contains(&true));
-    let mut hits: Vec<(f64, bool, i32, bool)> = Vec::new();
+    let mut hits = Vec::new();
     for row in lanes.rows.iter().filter(|r| shows_volume(r, any_selected, active)) {
         let primary = row.members.contains(&active);
+        let row_rgb = row.colour.as_deref().and_then(crate::event_color::parse_hex_rgb);
         for (i, &ms) in row.hits_ms.iter().enumerate() {
-            hits.push((ms, primary, row.gains.get(i).copied().unwrap_or(100), row.selected.get(i).copied().unwrap_or(false)));
+            let color = row.hit_colors.get(i).copied().flatten().or(row_rgb);
+            hits.push((ms, primary, row.gains.get(i).copied().unwrap_or(100), row.selected.get(i).copied().unwrap_or(false), color));
         }
     }
     // The active lane's hit first at each time; a stable sort keeps the rows' order otherwise.
     hits.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
     let mut bars: Vec<VolumeBar> = Vec::new();
-    for (ms, _, volume, selected) in hits {
+    for (ms, _, volume, selected, color) in hits {
         match bars.last_mut() {
             Some(bar) if bar.ms == ms => {
                 bar.selected |= selected;
@@ -548,7 +559,7 @@ pub fn volume_bars(lanes: &Lanes, active: usize) -> Vec<VolumeBar> {
                     bar.others.push(volume);
                 }
             }
-            _ => bars.push(VolumeBar { ms, volume, selected, others: Vec::new() }),
+            _ => bars.push(VolumeBar { ms, volume, selected, others: Vec::new(), color }),
         }
     }
     bars
@@ -626,7 +637,9 @@ pub enum Action {
     /// The fold arrow on a family's main lane.
     ToggleFamily(String),
     /// Ctrl+wheel on a lane's header: the lane (by its layout key) takes this colour, or none.
-    Colour { colour_key: String, colour: Option<String> },
+    Colour { keys: Vec<String>, colour: Option<String> },
+    /// Alt/Opt-click on a lane's color bar or header: opens the Cubase 8x2 Track Color popover.
+    OpenTrackColor { keys: Vec<String>, label: String, current: Option<String>, at: Pos2 },
     /// Right-click on a lane's header (index into `Lanes::rows`): its menu opens at `at`.
     LaneMenu { row: usize, at: Pos2 },
     /// Volume-lane smart-handle transform lifecycle (Cubase 8 vertical modes).
@@ -1482,6 +1495,15 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let num = Rect::from_min_size(Pos2::new(rect.left() + 6.0, top), egui::vec2(24.0, header_rect.height()));
         painter.rect_filled(num, 0.0, strip);
         painter.text(num.center(), Align2::CENTER_CENTER, number.to_string(), crate::theme::semibold(11.0), egui::Color32::BLACK);
+        let num_resp = ui.interact(num, ui.scope_id().with(("lane-strip", row.scene_row)), Sense::click());
+        num_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Track color strip {number} {}", row.name)));
+        if num_resp.on_hover_text("Alt-click to choose track color").clicked() {
+            if ui.input(|i| i.modifiers.alt) {
+                actions.push(Action::OpenTrackColor { keys: row.member_colour_keys.clone(), label: row.name.clone(), current: row.colour.clone(), at: num.right_bottom() });
+            } else {
+                actions.push(Action::Activate(row.scene_row));
+            }
+        }
         let indent = if row.layer { -8.0 } else { 0.0 };
         if !row.layer {
             let tile_h = (ROW_H - 6.0).clamp(14.0, 24.0);
@@ -1498,7 +1520,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             object_lines(top, top + ROW_H);
         }
         if let Some((_, step)) = header_wheel.filter(|(y, _)| (top..top + ROW_H).contains(y)) {
-            actions.push(Action::Colour { colour_key: row.colour_key.clone(), colour: crate::colour::cycle_lane_colour(row.colour.as_deref(), step) });
+            actions.push(Action::Colour { keys: row.member_colour_keys.clone(), colour: crate::colour::cycle_lane_colour(row.colour.as_deref(), step) });
         }
         // Mute (lit in the accent) and Solo (in the warning yellow), as Tauri's.
         if mute_solo(ui, Pos2::new(rect.left() + 62.0 + indent, mid), "M", row.muted, p.accent, &format!("Mute {}", row.name), row.scene_row) {
@@ -1570,7 +1592,11 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             None => row.name.clone(),
         };
         if ui.interact(name_rect, ui.scope_id().with(("lane-name", row.scene_row)), Sense::click()).on_hover_text(name_tip).clicked() {
-            actions.push(Action::Activate(row.scene_row));
+            if ui.input(|i| i.modifiers.alt) {
+                actions.push(Action::OpenTrackColor { keys: row.member_colour_keys.clone(), label: row.name.clone(), current: row.colour.clone(), at: name_rect.left_bottom() });
+            } else {
+                actions.push(Action::Activate(row.scene_row));
+            }
         }
         // The name gives way to the buttons at the header's end (hidden when View › Lane names is off).
         // When row height has room (>= 40 px, matching Tauri) and a distinct sample filename exists,
@@ -1605,10 +1631,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             let ms = row.hits_ms[hit_index];
             let volume = row.volumes.get(hit_index).copied().flatten();
             let x = time_left + view.x_of(ms);
-            // Hit diamonds take their volume's colour; muted hits are grey (as the Tauri timeline draws them).
-            let colour = volume.filter(|_| !row.muted).map_or(crate::theme::MUTED_HIT, crate::theme::volume_colour);
-            // Tauri's `fillHitDiamond`: 8 px to each point; selected hits take a 2 px white ring,
-            // and unselected hits at a Save-problem time take a 2 px `#e86b72` ring.
+            let event_rgb = row.hit_colors.get(hit_index).copied().flatten();
+            let (colour, custom_fill) = crate::event_color::resolve_hitsound_fill(row.muted, volume, row.colour.as_deref(), event_rgb);
             let selected = row.selected.get(hit_index).copied().unwrap_or(false);
             let has_problem = problem_times.contains(&(ms.round() as i64));
             let stroke = if selected {
@@ -1624,6 +1648,9 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 colour,
                 stroke,
             ));
+            if custom_fill && let Some(vol) = volume {
+                crate::event_color::paint_hit_volume_bar(&painter, x, mid, top, ROW_H, vol);
+            }
         }
     }
 
@@ -1783,7 +1810,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         if x < time_left - 8.0 || x > volume_lane.right() + 8.0 {
             continue;
         }
-        let colour = crate::theme::volume_colour(bar.volume);
+        let colour = crate::event_color::resolve_volume_stem_color(bar.volume, bar.color);
         volume_painter.rect_filled(Rect::from_min_max(Pos2::new(x - 2.5, top), Pos2::new(x + 2.5, volume_lane.bottom())), 0.0, colour);
         volume_painter.rect_filled(Rect::from_min_size(Pos2::new(x - 2.5, (top - 2.0).max(volume_lane.top())), egui::vec2(5.0, 5.0)), 0.0, if bar.selected { egui::Color32::WHITE } else { colour });
         for &other in &bar.others {
@@ -2314,6 +2341,7 @@ Version:Hard
             members: vec![scene_row],
             keys: Vec::new(),
             colour_key: String::new(),
+            member_colour_keys: Vec::new(),
             colour: None,
             name: String::new(),
             caption: None,
@@ -2337,8 +2365,9 @@ Version:Hard
             hits_ms: hits.iter().map(|h| h.0).collect(),
             volumes: hits.iter().map(|h| Some(h.1)).collect(),
             selected: hits.iter().map(|h| h.2).collect(),
+            hit_colors: vec![None; hits.len()],
         };
-        let bar = |ms: f64, volume: i32, selected: bool, others: Vec<i32>| VolumeBar { ms, volume, selected, others };
+        let bar = |ms: f64, volume: i32, selected: bool, others: Vec<i32>| VolumeBar { ms, volume, selected, others, color: None };
         let mut lanes = Lanes { rows: vec![lane(0, &[(0.0, 80, false), (100.0, 60, false)]), lane(1, &[(0.0, 50, false)])], ..Lanes::default() };
         assert_eq!(volume_bars(&lanes, 0), vec![bar(0.0, 80, false, vec![]), bar(100.0, 60, false, vec![])]);
         assert_eq!(volume_bars(&lanes, 5), Vec::new());

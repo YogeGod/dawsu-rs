@@ -66,7 +66,7 @@ pub enum Place {
 /// Backed by copy-on-write `Arc<MomentData>` so cloning a full `Hitsounds` document
 /// for undo/redo history shares untouched moments instead of deep-copying every `BTreeSet`/`BTreeMap`.
 #[derive(Clone, PartialEq)]
-pub struct Moment(std::sync::Arc<MomentData>);
+pub struct Moment(pub(crate) std::sync::Arc<MomentData>);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MomentData {
@@ -75,6 +75,7 @@ pub struct MomentData {
     pub(crate) volume: i32,
     pub(crate) hits: BTreeSet<SampleIdentity>,
     hit_volumes: BTreeMap<SampleIdentity, i32>,
+    pub(crate) hit_colors: BTreeMap<SampleIdentity, String>,
     baseline: Option<MomentBaseline>,
 }
 
@@ -119,6 +120,7 @@ impl Moment {
             volume,
             hits,
             hit_volumes: BTreeMap::new(),
+            hit_colors: BTreeMap::new(),
             baseline: None,
         }))
     }
@@ -357,6 +359,8 @@ pub struct Hitsounds {
     pub(crate) hidden_lanes: BTreeSet<SampleIdentity>,
     /// Sound set placements: the link from a set to the hits it placed, kept here so undo carries it.
     pub(crate) placements: Vec<crate::sound_sets::SoundSetPlacement>,
+    /// Custom track/lane colors (`visibility_key -> #rrggbb`), kept here so undo carries them.
+    pub(crate) lane_colors: BTreeMap<SampleIdentity, String>,
 }
 
 impl Hitsounds {
@@ -372,7 +376,7 @@ impl Hitsounds {
         self.lane_slots.get(lane)
     }
 
-    fn visibility_key(&self, lane: &SampleIdentity) -> SampleIdentity {
+    pub(crate) fn visibility_key(&self, lane: &SampleIdentity) -> SampleIdentity {
         let slot = self.lane_slot(lane).unwrap_or(lane);
         match slot {
             SampleIdentity::File(name) => SampleIdentity::File(name.replace('\\', "/").to_ascii_lowercase()),
@@ -431,8 +435,12 @@ impl Hitsounds {
             }
             if moment.hits.remove(source) {
                 let gain = moment.hit_volumes.remove(source).unwrap_or(moment.volume);
+                let color = moment.hit_colors.remove(source);
                 if moment.hits.insert(replacement.clone()) {
                     moment.set_hit_volume(&replacement, gain);
+                    if let Some(hex) = color {
+                        moment.hit_colors.insert(replacement.clone(), hex);
+                    }
                 }
             }
         }
@@ -665,6 +673,7 @@ impl Hitsounds {
     pub fn remove_hit(&mut self, moment: MomentId, lane: &SampleIdentity) {
         self.moments[moment.0].hits.remove(lane);
         self.moments[moment.0].hit_volumes.remove(lane);
+        self.moments[moment.0].hit_colors.remove(lane);
     }
 
     /// Changes one existing hit's stored volume.
@@ -708,6 +717,7 @@ impl Hitsounds {
         for (lane, volume) in hits {
             self.add_hit_with_volume(id, lane, volume);
         }
+        self.moments[id.0].retain_hit_colors();
         self.moments[id.0].remember_baseline();
     }
 
@@ -725,6 +735,7 @@ impl Hitsounds {
             moment.hits.insert(lane.clone());
             moment.set_hit_volume(&lane, volume);
         }
+        moment.retain_hit_colors();
     }
 
     /// Puts a moment back to what decompile found. A moment with no object loses its hits.
@@ -741,6 +752,7 @@ impl Hitsounds {
                 moment.hit_volumes.clear();
             }
         }
+        moment.retain_hit_colors();
     }
 
     /// Sets a slider body's sound. Unlike [`Hitsounds::set_body_volume`], the head's volume stays.
@@ -870,6 +882,7 @@ mod cow_tests {
             lane_slots: BTreeMap::new(),
             hidden_lanes: BTreeSet::new(),
             placements: Vec::new(),
+            lane_colors: BTreeMap::new(),
         };
         for i in 0..count {
             let id = hs.add_moment(SongTime::from_ms(i as f64 * 100.0), 80);

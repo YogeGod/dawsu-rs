@@ -11,6 +11,7 @@ mod live_reload_and_paint;
 mod project_workflow_a;
 mod project_workflow_b;
 mod samples_and_stems;
+mod track_event_colors;
 
 fn open(app: &mut Application, path: PathBuf) {
     app.request_open(path);

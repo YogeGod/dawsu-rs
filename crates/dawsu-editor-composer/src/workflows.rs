@@ -53,7 +53,7 @@ impl Composer {
                 let target = self.tempo.snap(time, self.spacing);
                 let time_shift = (target.ms() - time.ms()) * strength;
                 let moved = (moment.place() == Place::NoObject && time_shift.abs() > 1e-6)
-                    .then(|| (time.ms() + time_shift, moment.hit_volume(&key.lane)));
+                    .then(|| (time.ms() + time_shift, moment.hit_volume(&key.lane), moment.hit_color(&key.lane).map(str::to_owned)));
                 Some((key, moved))
             })
             .collect();
@@ -68,9 +68,9 @@ impl Composer {
             }
             let mut destinations = Destinations::new(hits);
             for (key, moved) in &mut values {
-                if let Some((time, volume)) = moved {
+                if let Some((time, volume, color)) = moved {
                     key.moment = destinations
-                        .place(hits, *time, key.lane.clone(), *volume, 0.0)
+                        .place(hits, *time, key.lane.clone(), *volume, color.as_deref(), 0.0)
                         .0;
                 }
             }
@@ -277,7 +277,7 @@ impl Composer {
                 let moment = self.hitsounds().moments().get(key.moment)?;
                 moment
                     .has_hit(&key.lane)
-                    .then(|| (key, moment.time().ms(), moment.hit_volume(&key.lane)))
+                    .then(|| (key, moment.time().ms(), moment.hit_volume(&key.lane), moment.hit_color(&key.lane).map(str::to_owned)))
             })
             .collect();
         if originals.is_empty() || shifts.iter().all(|shift| shift.abs() < 1e-6) {
@@ -286,16 +286,16 @@ impl Composer {
         let mut selected = Vec::new();
         self.apply(label, |hits| {
             if remove {
-                for (key, _, _) in &originals {
+                for (key, _, _, _) in &originals {
                     hits.remove_hit(MomentId(key.moment), &key.lane);
                 }
             }
             let mut destinations = Destinations::new(hits);
             for shift in shifts {
-                for &(key, time, volume) in &originals {
+                for (key, time, volume, color) in &originals {
                     let lane = key.lane.clone();
                     let moment = destinations
-                        .place(hits, (time + shift).max(0.0), lane.clone(), volume, 5.0)
+                        .place(hits, (time + shift).max(0.0), lane.clone(), *volume, color.as_deref(), 5.0)
                         .0;
                     selected.push(HitKey { moment, lane });
                 }
@@ -527,6 +527,7 @@ impl Destinations {
         time: f64,
         lane: SampleIdentity,
         volume: i32,
+        color: Option<&str>,
         tolerance: f64,
     ) -> MomentId {
         let key = EditTime(time);
@@ -550,7 +551,7 @@ impl Destinations {
                 self.exact.insert(key, id);
                 id
             });
-        hits.add_hit_with_volume(id, lane, volume);
+        hits.add_hit_with_volume_and_color(id, lane, volume, color);
         id
     }
 }

@@ -34,6 +34,7 @@ pub struct Track {
     pub is_drum: bool,
     pub muted: bool,
     pub solo: bool,
+    pub color: Option<String>,
     pub note_count: usize,
     pub instrument: String,
     pub has_vst3: bool,
@@ -54,6 +55,7 @@ pub struct Note {
     pub pitch: u8,
     pub velocity: u8,
     pub muted: bool,
+    pub color: Option<String>,
     /// Whether Generate places the note on an object; `None` when it never considers it.
     pub synced: Option<bool>,
 }

@@ -210,6 +210,13 @@ impl Application {
         }
         let document = self.document.as_mut().ok_or("No difficulty is open")?;
         layout.normalise();
+        let colours_changed = document
+            .lane_layout
+            .as_ref()
+            .is_none_or(|prev| prev.lane_colours != layout.lane_colours);
+        if colours_changed {
+            Self::sync_hitsounds_from_lane_layout(document, &layout);
+        }
         document.lane_layout = Some(layout);
         self.bump_view_revision();
         Ok(())
@@ -440,6 +447,7 @@ impl Application {
             return;
         }
         let slot = self.active_lane_slot();
+        let colors_before = self.snapshot_colors_for_history();
         let mut jump = None;
         if let Some(document) = self.document.as_mut() {
             let from = document.composer.history.position();
@@ -451,6 +459,7 @@ impl Application {
         if let Some((from, to)) = jump {
             self.apply_lane_order_for_history_jump(from, to);
         }
+        self.sync_colors_after_history_step(colors_before);
         self.restore_active_lane(slot);
         self.refresh_recovery_edit();
         self.bump_view_revision();
@@ -953,17 +962,17 @@ impl Application {
         composer.apply(tx_label, |hits| {
             hits.replace_lane(&primary_lane, replacement.clone());
             for sec in &secondaries {
-                let moves: Vec<(dawsu_hitsounding::MomentId, i32)> = hits
+                let moves: Vec<(dawsu_hitsounding::MomentId, i32, Option<String>)> = hits
                     .moments()
                     .iter()
                     .enumerate()
                     .filter(|(_, moment)| moment.has_hit(sec))
-                    .map(|(i, moment)| (dawsu_hitsounding::MomentId(i), moment.hit_volume(sec)))
+                    .map(|(i, moment)| (dawsu_hitsounding::MomentId(i), moment.hit_volume(sec), moment.hit_color(sec).map(str::to_owned)))
                     .collect();
-                for (moment_id, vol) in moves {
+                for (moment_id, vol, color) in moves {
                     hits.remove_hit(moment_id, sec);
                     if !hits.moments()[moment_id.0].has_hit(&replacement) {
-                        hits.add_hit_with_volume(moment_id, replacement.clone(), vol);
+                        hits.add_hit_with_volume_and_color(moment_id, replacement.clone(), vol, color.as_deref());
                     }
                 }
                 hits.set_lane_hidden(sec, true);

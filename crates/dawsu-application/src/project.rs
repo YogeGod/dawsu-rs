@@ -136,6 +136,18 @@ pub(crate) struct SessionSettings {
     /// indices stable across sessions. Older builds ignore the field.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub export_index_schema: BTreeMap<String, u32>,
+    /// Explicit per-hit event color overrides (`#rrggbb`). Older builds ignore the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_colors: Option<Vec<ProjectHitColor>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ProjectHitColor {
+    pub time: f64,
+    pub lane: String,
+    pub color: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moment_ordinal: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,6 +194,7 @@ impl Default for SessionSettings {
             mixer_fx: None,
             drum_stem_path: None,
             export_index_schema: BTreeMap::new(),
+            hit_colors: None,
         }
     }
 }

@@ -415,6 +415,7 @@ impl Application {
                 .drum_stem_path
                 .as_ref()
                 .map(|p| p.to_string_lossy().into_owned()),
+            hit_colors: crate::colors::collect_project_hit_colors(document.composer.hitsounds()),
         })
     }
 
@@ -2900,6 +2901,7 @@ pub(crate) fn load(
         });
     }
     document.lane_layout = project.as_ref().and_then(|p| p.settings.lane_layout.clone());
+    crate::colors::restore_colors_on_open(&mut document, project.as_ref().map(|p| &p.settings));
     // With no saved choice, a diff named as Generate names it ("Hitsounds", "Hitsounds 2") is a
     // Hitsounds diff, so a fresh install opens it as one.
     let saved_hs = project.as_ref().and_then(|p| p.settings.hs_mode);

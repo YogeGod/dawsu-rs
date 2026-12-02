@@ -11,6 +11,7 @@ use std::{
 };
 
 mod batch;
+mod colors;
 mod lane_edit;
 mod sound_sets;
 mod workflows;
@@ -46,11 +47,11 @@ pub struct Composer {
     pub listen_muted: Vec<HitKey>,
     pub listen_version: u64,
     pub preview: ToolPreview,
-    clipboard: Clipboard<(SampleIdentity, i32)>,
+    clipboard: Clipboard<(SampleIdentity, i32, Option<String>)>,
     move_stroke: Option<MoveStroke>,
 }
 
-type MoveStroke = (Hitsounds, Vec<(HitKey, f64, i32)>, f64, i32);
+type MoveStroke = (Hitsounds, Vec<(HitKey, f64, i32, Option<String>)>, f64, i32);
 
 /// Collapses per-hit volume overrides back into the moment's shared volume once every hit on
 /// that moment plays at the same level, keeping standalone `.osu` saves override-free.
@@ -232,17 +233,17 @@ impl Composer {
         }
         let mut moved = Vec::new();
         self.apply("Move hits", |h| {
-            let values: Vec<_> = keys
-                .iter()
-                .map(|(k, _, time)| (k.clone(), *time, h.moments()[k.moment].hit_volume(&k.lane)))
-                .collect();
-            for (key, _, _) in &values {
+            let values: Vec<_> = keys.iter().map(|(k, _, time)| {
+                let m = &h.moments()[k.moment];
+                (k.clone(), *time, m.hit_volume(&k.lane), m.hit_color(&k.lane).map(str::to_owned))
+            }).collect();
+            for (key, _, _, _) in &values {
                 h.remove_hit(MomentId(key.moment), &key.lane);
             }
-            for (key, time, volume) in values {
+            for (key, time, volume, color) in values {
                 let lane = destination.clone().unwrap_or(key.lane);
                 let moment = destination_at(h, time, volume, tolerance);
-                h.add_hit_with_volume(moment, lane.clone(), volume);
+                h.add_hit_with_volume_and_color(moment, lane.clone(), volume, color.as_deref());
                 moved.push(HitKey { moment: moment.0, lane });
             }
         });
@@ -304,13 +305,13 @@ impl Composer {
                     if !moment.has_hit(&k.lane) {
                         return None;
                     }
-                    Some((k.clone(), moment.time().ms(), moment.hit_volume(&k.lane)))
+                    Some((k.clone(), moment.time().ms(), moment.hit_volume(&k.lane), moment.hit_color(&k.lane).map(str::to_owned)))
                 })
                 .collect();
             if values.is_empty() {
                 return;
             }
-            values.sort_unstable_by(|(a, _, _), (b, _, _)| {
+            values.sort_unstable_by(|(a, _, _, _), (b, _, _, _)| {
                 (Some(a) != primary.as_ref(), a.moment, &a.lane)
                     .cmp(&(Some(b) != primary.as_ref(), b.moment, &b.lane))
             });
@@ -328,10 +329,10 @@ impl Composer {
         let mut new = Vec::new();
         let _ = self.history.edit(true, |h| {
             *h = base_snapshot;
-            for (k, _, _) in &snapshot_values {
+            for (k, _, _, _) in &snapshot_values {
                 h.remove_hit(MomentId(k.moment), &k.lane);
             }
-            for (k, t, v) in snapshot_values {
+            for (k, t, v, color) in snapshot_values {
                 let lane = if let Some(vis) = valid_vis.as_deref()
                     && let Some(old_vis) = vis.iter().position(|&r| lanes[r] == k.lane)
                 {
@@ -351,7 +352,7 @@ impl Composer {
                     lanes[row as usize].clone()
                 };
                 let moment = destination_at(h, (t + applied_delta).max(0.0), v, 5.0);
-                h.add_hit_with_volume(moment, lane.clone(), v);
+                h.add_hit_with_volume_and_color(moment, lane.clone(), v, color.as_deref());
                 new.push(HitKey { moment: moment.0, lane });
             }
             Ok::<_, Infallible>(())
@@ -623,7 +624,8 @@ impl Composer {
                 };
                 let existing_target = moment.has_hit(&next_lane);
                 let vol = moment.hit_volume(&key.lane);
-                moves.push((key.moment, key.lane.clone(), next_lane, vol, existing_target));
+                let color = moment.hit_color(&key.lane).map(str::to_owned);
+                moves.push((key.moment, key.lane.clone(), next_lane, vol, color, existing_target));
             }
         }
         if moves.is_empty() {
@@ -631,18 +633,18 @@ impl Composer {
         }
         let mut next_selected: Vec<HitKey> = self.selected.items().iter().cloned().collect();
         self.apply("Change sample set", |hits| {
-            for (moment_idx, old_lane, new_lane, vol, existing_target) in &moves {
+            for (moment_idx, old_lane, new_lane, vol, color, existing_target) in &moves {
                 let id = MomentId(*moment_idx);
                 hits.remove_hit(id, old_lane);
                 if !existing_target {
-                    hits.add_hit_with_volume(id, new_lane.clone(), *vol);
+                    hits.add_hit_with_volume_and_color(id, new_lane.clone(), *vol, color.as_deref());
                 }
             }
         });
         for key in &mut next_selected {
-            if let Some((_, _, new_lane, _, _)) = moves
+            if let Some((_, _, new_lane, _, _, _)) = moves
                 .iter()
-                .find(|(m, old, _, _, _)| *m == key.moment && old == &key.lane)
+                .find(|(m, old, _, _, _, _)| *m == key.moment && old == &key.lane)
             {
                 key.lane = new_lane.clone();
             }
@@ -783,9 +785,9 @@ impl Composer {
                     .total_cmp(&(b.time().ms() - time_ms).abs())
             })?;
         if moment.place() == Place::NoObject && moment.hits().next().is_some() {
-            let orphaned: Vec<(SampleIdentity, i32)> = moment
+            let orphaned: Vec<(SampleIdentity, i32, Option<String>)> = moment
                 .hits()
-                .map(|lane| (lane.clone(), moment.hit_volume(lane)))
+                .map(|lane| (lane.clone(), moment.hit_volume(lane), moment.hit_color(lane).map(str::to_owned)))
                 .collect();
             let nearest_obj = hits
                 .moments()
@@ -800,16 +802,16 @@ impl Composer {
                 self.apply("Snap orphaned hits to object", |h| {
                     let src = MomentId(target_idx);
                     let dst = MomentId(dest_idx);
-                    for (lane, vol) in &orphaned {
+                    for (lane, vol, color) in &orphaned {
                         h.remove_hit(src, lane);
-                        h.add_hit_with_volume(dst, lane.clone(), *vol);
+                        h.add_hit_with_volume_and_color(dst, lane.clone(), *vol, color.as_deref());
                     }
                 });
                 return Some("Snapped orphaned hits to nearest object".into());
             }
             self.apply("Remove orphaned hits", |h| {
                 let src = MomentId(target_idx);
-                for (lane, _) in &orphaned {
+                for (lane, _, _) in &orphaned {
                     h.remove_hit(src, lane);
                 }
             });
@@ -850,7 +852,7 @@ impl Composer {
             .into_iter()
             .map(|k| {
                 let m = &self.hitsounds().moments()[k.moment];
-                (m.time(), (k.lane.clone(), m.hit_volume(&k.lane)))
+                (m.time(), (k.lane.clone(), m.hit_volume(&k.lane), m.hit_color(&k.lane).map(str::to_owned)))
             })
             .collect();
         self.clipboard.copy(items);
@@ -862,9 +864,9 @@ impl Composer {
         let clipboard = self.clipboard.paste_at(SongTime::from_ms(at));
         let mut added = Vec::new();
         self.apply("Paste hits", |h| {
-            for (time, (lane, v)) in clipboard {
+            for (time, (lane, v, color)) in clipboard {
                 let moment = destination_at(h, time.ms(), v, 5.0);
-                h.add_hit_with_volume(moment, lane.clone(), v);
+                h.add_hit_with_volume_and_color(moment, lane.clone(), v, color.as_deref());
                 added.push(HitKey { moment: moment.0, lane });
             }
         });

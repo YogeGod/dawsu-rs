@@ -24,7 +24,7 @@ struct ActiveLaneInfo {
     scene_row: usize,
     title: String,
     colour: Option<String>,
-    colour_key: String,
+    member_colour_keys: Vec<String>,
     muted: bool,
     solo: bool,
     keys: Vec<String>,
@@ -50,7 +50,7 @@ fn resolve_active_lane(app: &Application, scene: Option<&SceneSnapshot>, lanes: 
             scene_row: row.scene_row,
             title,
             colour: row.colour.clone(),
-            colour_key: row.colour_key.clone(),
+            member_colour_keys: row.member_colour_keys.clone(),
             muted: row.muted,
             solo: row.solo,
             keys: row.keys.clone(),
@@ -68,7 +68,7 @@ fn resolve_active_lane(app: &Application, scene: Option<&SceneSnapshot>, lanes: 
         scene_row: active,
         title: lane.name.clone(),
         colour,
-        colour_key: lane.colour_key.clone(),
+        member_colour_keys: vec![lane.colour_key.clone()],
         muted: lane.muted,
         solo: lane.solo,
         keys: vec![lane.key.clone()],
@@ -175,8 +175,10 @@ fn show_hitsounds_header(
         }
         let has_colour = info.as_ref().is_some_and(|i| i.colour.is_some());
         if ui.add_enabled(!busy && has_colour, egui::Button::new("Reset lane colour")).clicked() {
-            if let Some(ref i) = info {
-                crate::inspector::set_lane_colour(app, &i.colour_key, None, true);
+            if let Some(ref i) = info
+                && let Err(error) = app.set_lanes_color(&i.member_colour_keys, None)
+            {
+                app.set_error(Some(error));
             }
             ui.close();
         }
