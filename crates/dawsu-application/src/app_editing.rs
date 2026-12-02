@@ -440,9 +440,16 @@ impl Application {
             return;
         }
         let slot = self.active_lane_slot();
+        let mut jump = None;
         if let Some(document) = self.document.as_mut() {
+            let from = document.composer.history.position();
             document.composer.history.go_to(position);
+            let to = document.composer.history.position();
             document.composer.selected.clear();
+            jump = Some((from, to));
+        }
+        if let Some((from, to)) = jump {
+            self.apply_lane_order_for_history_jump(from, to);
         }
         self.restore_active_lane(slot);
         self.refresh_recovery_edit();
@@ -880,19 +887,19 @@ impl Application {
 
         let root = d.path.parent().ok_or("Missing mapset folder")?;
         let source = source.canonicalize().map_err(|e| format!("Opening {}: {e}", source.display()))?;
-        let extension = source.extension().and_then(|ext| ext.to_str())
-            .map(str::to_ascii_lowercase).filter(|ext| matches!(ext.as_str(), "wav" | "ogg" | "mp3"))
-            .ok_or("Choose a WAV, OGG, or MP3 sample.")?;
+        let raw_ext = source.extension().and_then(|ext| ext.to_str())
+            .map(str::to_ascii_lowercase).filter(|ext| matches!(ext.as_str(), "wav" | "ogg" | "mp3" | "flac"))
+            .ok_or("Choose a WAV, OGG, MP3, or FLAC sample.")?;
         let hits = d.composer.hitsounds();
         let logical = hits.lane_slot(&primary_lane).unwrap_or(&primary_lane);
         let file_path = |lane: &SampleIdentity| match &hits.lane(lane)?.source {
             LaneSource::File(name) => safe_child(root, name).ok(),
             LaneSource::Skin => None,
         };
-        if secondaries.is_empty() && file_path(&primary_lane).as_ref() == Some(&source) {
+        if secondaries.is_empty() && raw_ext != "flac" && file_path(&primary_lane).as_ref() == Some(&source) {
             return Ok(());
         }
-        let existing = source.starts_with(root).then(|| hits.lanes().iter().find(|candidate| {
+        let existing = (raw_ext != "flac" && source.starts_with(root)).then(|| hits.lanes().iter().find(|candidate| {
             let lane = &candidate.identity;
             let compatible = match (&primary_lane, lane) {
                 (SampleIdentity::Standard { set, sound, .. }, SampleIdentity::Standard { set: other_set, sound: other_sound, .. }) =>
@@ -911,11 +918,7 @@ impl Application {
         let replacement = if let Some(lane) = existing {
             lane
         } else {
-            let bytes = std::fs::read(&source).map_err(|e| format!("Reading sample: {e}"))?;
-            let clip = dawsu_audio::decode(&source)?;
-            if !std::fs::read(&source).is_ok_and(|current| current == bytes) {
-                return Err("The sample changed while it was being read. Choose it again.".into());
-            }
+            let (extension, bytes, clip) = crate::lane_edit::stage_sample_source(&source)?;
             let allow_index_one = matches!(
                 primary_lane,
                 SampleIdentity::Standard { index, .. } if index.get() == 0

@@ -53,6 +53,22 @@ pub fn drop_action(drag: &SampleDrag, lane: Option<(&str, bool)>) -> Option<Samp
 fn sample_row(ui: &mut egui::Ui, selected: bool, label: &str, drag: SampleDrag, focus: bool) -> egui::Response {
     let row = list_row(ui, Some("Volume1"), 25.0, label, selected, egui::Sense::click_and_drag());
     row.dnd_set_drag_payload(drag);
+    if row.dragged()
+        && let Some(pos) = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()))
+    {
+        let p = crate::theme::palette();
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            ui.scope_id().with("sample-drag-chip"),
+        ));
+        let galley = painter.layout_no_wrap(label.to_string(), egui::FontId::proportional(11.5), p.text);
+        let box_rect = egui::Rect::from_min_size(
+            pos + egui::vec2(14.0, 10.0),
+            galley.size() + egui::vec2(14.0, 8.0),
+        );
+        painter.rect(box_rect, 4.0, p.chrome, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
+        painter.galley(box_rect.min + egui::vec2(7.0, 4.0), galley, p.text);
+    }
     if focus || row.clicked() {
         row.request_focus();
     }
@@ -75,6 +91,7 @@ fn list_row(ui: &mut egui::Ui, icon: Option<&str>, icon_x: f32, label: &str, sel
     job.wrap = egui::text::TextWrapping::truncate_at_width((rect.right() - left - 8.0).max(8.0));
     let galley = ui.fonts_mut(|f| f.layout_job(job));
     ui.painter().galley(egui::pos2(left, rect.center().y - galley.size().y / 2.0), galley, p.text);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     response
 }
 

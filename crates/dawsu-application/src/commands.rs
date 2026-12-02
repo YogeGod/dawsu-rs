@@ -193,23 +193,13 @@ pub fn catalogue() -> CommandCatalog<Application> {
     registry.bind(
         &kernel::undo(),
         areas::HS_HIT_EDITING,
-        |app| {
-            let slot = app.active_lane_slot();
-            app.document.as_mut().ok_or("Open a difficulty first")?.composer.undo();
-            app.restore_active_lane(slot);
-            Ok(())
-        },
+        Application::undo_with_layout,
         Some(|app| app.document.is_some() && !app.busy),
     );
     registry.bind(
         &kernel::redo(),
         areas::HS_HIT_EDITING,
-        |app| {
-            let slot = app.active_lane_slot();
-            app.document.as_mut().ok_or("Open a difficulty first")?.composer.redo();
-            app.restore_active_lane(slot);
-            Ok(())
-        },
+        Application::redo_with_layout,
         Some(|app| app.document.is_some() && !app.busy),
     );
     doc!(kernel::copy(), d, { d.composer.copy() });

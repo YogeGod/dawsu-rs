@@ -65,6 +65,8 @@ mod tools;
 mod theme;
 mod time_sig;
 mod timeline;
+mod timeline_dnd;
+mod timeline_ux;
 mod toasts;
 mod transport;
 mod volume_bubble;
@@ -254,9 +256,10 @@ impl Native {
         if app.preferences().auto_check_updates {
             prefs.start_update_check(&update_state, true);
         }
+        let song_height = timeline_ux::clamp_song_height(app.preferences().song_bar_height);
         Self {
             app,
-            view: timeline::View::default(),
+            view: timeline::View { song_height, ..timeline::View::default() },
             lanes: timeline::Lanes::default(),
             song: timeline::Song::default(),
             rows_for: None,
@@ -497,15 +500,8 @@ impl Native {
             }
             Item::MoveUp | Item::MoveDown => {
                 let dir = if item == Item::MoveUp { -1 } else { 1 };
-                let adjacent = lane_menu::adjacent_for_move(&self.lanes, row, dir, self.inspector.drums).map(|a| self.lanes.rows[a].colour_key.clone());
-                if let (Some(adjacent), Some(scene)) = (adjacent, self.scene.as_ref()) {
-                    // Every shown lane in its saved order, not only the filtered rows (Tauri `savedLaneRows`).
-                    let base: Vec<usize> = if scene.lane_order.is_empty() { (0..scene.lanes.len()).collect() } else { scene.lane_order.clone() };
-                    let saved: Vec<String> = timeline::saved_order(scene, base).into_iter().filter_map(|r| scene.lanes.get(r).map(|l| l.colour_key.clone())).collect();
-                    let old = self.app.document().and_then(|d| d.lane_layout()).map(|l| l.lane_order.clone()).unwrap_or_default();
-                    if let Some(order) = lane_menu::move_order(&saved, &old, &lane.colour_key, &adjacent, dir) {
-                        self.edit_layout(|layout| layout.lane_order = order);
-                    }
+                if let Some(adjacent) = lane_menu::adjacent_for_move(&self.lanes, row, dir, self.inspector.drums).map(|a| self.lanes.rows[a].colour_key.clone()) {
+                    timeline_dnd::commit_lane_reorder(&mut self.app, self.scene.as_ref(), &lane.colour_key, &adjacent, dir > 0);
                 }
                 Ok(())
             }
@@ -603,11 +599,14 @@ impl Native {
             self.last_zoom = zoom_now;
             prefs::write_scale(zoom_now);
         }
-        // Handle .osu, .osz, or mapset folders dropped onto the native window.
+        // Handle .osu, .osz, or mapset folders dropped onto the native window (OS audio drops run below once modal state is known).
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        let mut pending_audio_drop = Vec::new();
         if let Some(file) = resolve_dropped_path(&dropped) {
             self.app.request_open(file);
             self.start.home = false;
+        } else if !dropped.is_empty() && !self.start.home && !self.keys_mode && !self.app.is_busy() {
+            pending_audio_drop = timeline_dnd::audio_files_in(&dropped);
         }
         self.token = Some(token);
         let lazer = self.app.document().is_some_and(|d| dawsu_application::osu_link::is_lazer_external_edit_path(&d.path));
@@ -620,7 +619,11 @@ impl Native {
             self.rows_for = path.clone();
             // Open where the hits start, not at 0:00 (Pan's first object is at 0:29.582).
             let first = self.lanes.rows.iter().filter_map(|r| r.hits_ms.first().copied()).fold(f64::INFINITY, f64::min);
-            self.view = timeline::View { start_ms: if first.is_finite() { first - 1000.0 } else { 0.0 }, ..timeline::View::default() };
+            self.view = timeline::View {
+                start_ms: if first.is_finite() { first - 1000.0 } else { 0.0 },
+                song_height: timeline_ux::clamp_song_height(self.app.preferences().song_bar_height),
+                ..timeline::View::default()
+            };
             self.roll.clear_selection();
             self.roll.cancel_active_stroke();
             // A new difficulty starts with every lane and no filter, as Tauri's does (Used only is a
@@ -667,6 +670,12 @@ impl Native {
             || !self.app.sound_set_prompts().is_empty()
             || closing
             || self.prompt_open;
+        if !pending_audio_drop.is_empty() && !other_modal && !self.palette.is_open() && !self.app.is_stroke_open() {
+            let drop_pos = ctx.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()));
+            if drop_pos.is_none_or(|p| ctx.layer_id_at(p).is_none_or(|l| l.order == egui::Order::Background)) {
+                timeline_dnd::apply_os_audio_drop(&mut self.app, &self.view.drop_geom, &self.lanes, &pending_audio_drop, drop_pos);
+            }
+        }
         // Keys run the editor's keymap (the Tauri app's shortcuts: tools 1-4, Delete, Ctrl+Z, Space...),
         // except while the time readout holds typed text or a modal dialog is open.
         if !other_modal && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {
@@ -761,17 +770,7 @@ impl Native {
             // Set again by their parts this frame when they still have the keyboard.
             let browser_keys = std::mem::take(&mut self.browser.row_focused);
             let mark_keys = problems::MARK_FOCUSED.swap(false, std::sync::atomic::Ordering::Relaxed);
-            let presses: Vec<_> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
-                egui::Event::Key { key, pressed: true, .. } if over_graph && *key != egui::Key::Space => None,
-                // A focused Browser sample row takes Up, Down and Enter (Tauri `sampleKey`).
-                egui::Event::Key { key: egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::Enter, pressed: true, .. } if browser_keys => None,
-                // A focused problem-strip mark takes Left, Right, Home and End (Tauri `problemMarkHandlers`).
-                egui::Event::Key { key: egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::Home | egui::Key::End, pressed: true, .. } if mark_keys => None,
-                egui::Event::Key { key, pressed: true, modifiers, .. } if taken.contains(key) && !(modifiers.ctrl || modifiers.shift || modifiers.alt || modifiers.command) => None,
-                egui::Event::Key { key, pressed: true, modifiers, .. } if over_mixer && !(modifiers.ctrl || modifiers.alt || modifiers.command) && matches!(key, egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::PageUp | egui::Key::PageDown | egui::Key::Home | egui::Key::End) => None,
-                egui::Event::Key { key, pressed: true, modifiers, .. } => input::chord(*key, *modifiers),
-                _ => None,
-            }).collect());
+            let presses = ctx.input(|i| input::collect_editor_chords(&i.events, over_graph, browser_keys, mark_keys, over_mixer, &taken));
             // Tap record: while armed, A to L tap (and record) the visible lanes 1 to 9 instead of their
             // commands (Tauri `tapLaneSlotForKey`, `resolveVisibleTapRow`).
             let armed = self.app.tap_recording_armed();
@@ -1073,10 +1072,6 @@ impl Native {
                         if ghosts.on_hover_text("The other tracks' notes, greyed").clicked() {
                             self.roll.ghosts = !self.roll.ghosts;
                         }
-                        let lines = chrome::pill(ui, chrome::Pill { font: 12.0, icon_size: 13.0, accent_border: true, ..chrome::Pill::new(Some("ObjectLines"), "Object lines", self.roll.object_lines) });
-                        if lines.on_hover_text("A line at each hit object").clicked() {
-                            self.roll.object_lines = !self.roll.object_lines;
-                        }
                         let typing_label = if self.roll.typing.enabled { format!("Typing {}", keysounds::typing_readout(&self.roll.typing)) } else { "Typing".to_string() };
                         let typing = chrome::pill(ui, chrome::Pill { font: 12.0, icon_size: 13.0, accent_border: true, ..chrome::Pill::new(Some("Keyboard"), &typing_label, self.roll.typing.enabled) });
                         if typing.on_hover_text("Musical Typing (Alt+K): A to ' play white keys, W E T Y U O P black keys; Z X octave, C V velocity").clicked() {
@@ -1093,8 +1088,8 @@ impl Native {
         let inside = |r: Option<egui::Rect>| pointer.zip(r).is_some_and(|(p, r)| r.contains(p));
         let zone = if inside(self.mixer_rect) { "mixer" } else if inside(self.panel_rects.0) { "browser" } else if inside(self.panel_rects.1) { "inspector" } else if pointer.is_some() { "timeline" } else { "" };
         let zoom = 1.0 / self.view.ms_per_px;
-        // The status bar as Tauri's: 32 px on #303036.
-        let asked = egui::Panel::bottom("status").exact_size(32.0).frame(egui::Frame::new().fill(egui::Color32::from_rgb(48, 48, 54)).inner_margin(egui::Margin::symmetric(12, 0))).show(ui, |ui| status::show(ui, &mut self.app, self.scene.as_ref(), zone, zoom, &mut self.next_problem)).inner;
+        // The status bar follows the active colour scheme (`#303036` in Obsidian).
+        let asked = egui::Panel::bottom("status").exact_size(32.0).frame(egui::Frame::new().fill(theme::palette().hover).inner_margin(egui::Margin::symmetric(12, 0))).show(ui, |ui| status::show(ui, &mut self.app, self.scene.as_ref(), zone, zoom, &mut self.next_problem)).inner;
         match asked {
             Some(status::Ask::Zoom(value)) => self.view.ms_per_px = 1.0 / 10f64.powf(value),
             // Fit: the whole difficulty across the timeline's width.
@@ -1137,8 +1132,9 @@ impl Native {
             let inner = ui.style().clone();
             let style = ui.style_mut();
             style.spacing.scroll = egui::style::ScrollStyle { bar_width: 9.0, bar_inner_margin: 12.0, bar_outer_margin: 1.0, dormant_background_opacity: 1.0, active_background_opacity: 1.0, interact_background_opacity: 1.0, dormant_handle_opacity: 1.0, active_handle_opacity: 1.0, interact_handle_opacity: 1.0, ..egui::style::ScrollStyle::solid() };
-            style.visuals.extreme_bg_color = egui::Color32::from_gray(44);
-            style.visuals.widgets.inactive.bg_fill = egui::Color32::from_gray(159);
+            let p = theme::palette();
+            style.visuals.extreme_bg_color = p.control;
+            style.visuals.widgets.inactive.bg_fill = p.muted;
             egui::ScrollArea::vertical().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).show(ui, |ui| {
                 ui.set_style(inner);
                 if self.keys_mode {
@@ -1234,6 +1230,8 @@ impl Native {
             } else {
                 None
             };
+            self.app.set_keysounds_playback(self.keys_mode);
+            self.roll.object_lines = self.app.preferences().object_lines;
             let keys = self.keys_mode.then_some(timeline::Keys { roll: &mut self.roll, snap: &snap, draw_key: draw_key.as_deref() });
             let area = ui.available_rect_before_wrap();
             let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, self.graph.viewer(), &mut self.preview.skin);
@@ -1270,6 +1268,12 @@ impl Native {
                 }
                 timeline::Action::Command(id) => self.app.command(id),
                 timeline::Action::RowHeight(height) => self.app.set_row_height(height),
+                timeline::Action::SongHeight(height) => {
+                    let clamped = timeline_ux::clamp_song_height(height);
+                    self.view.song_height = clamped;
+                    self.app.update_preferences(|pr| pr.song_bar_height = clamped);
+                    self.app.save_preferences();
+                }
                 timeline::Action::AddLayer(row) => {
                     // As Tauri's lane `add_layer`: the lane becomes active, then Add numbered layer runs.
                     if !self.app.is_busy() {
@@ -1391,6 +1395,18 @@ impl Native {
                     if let Err(error) = set {
                         self.app.set_error(Some(error));
                     }
+                }
+                timeline::Action::DropNewLaneSample { drag } => {
+                    if let (Some(map), Some(root)) = (self.app.document().map(|d| d.path.clone()), drag.root.filter(|_| drag.library))
+                        && let Err(error) = dawsu_application::library::Location::new(root.clone(), PathBuf::from(drag.path))
+                            .sample(Some(&root))
+                            .and_then(|s| self.app.add_lane_from_file(&map, &s))
+                    {
+                        self.app.set_error(Some(error));
+                    }
+                }
+                timeline::Action::ReorderLanes { moving_key, target_key, after } => {
+                    timeline_dnd::commit_lane_reorder(&mut self.app, self.scene.as_ref(), &moving_key, &target_key, after);
                 }
             } }
         });

@@ -24,6 +24,22 @@ pub(super) fn without_bom(bytes: &[u8]) -> &[u8] {
     bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)
 }
 
+impl crate::Application {
+    /// Active data root folder (`data_folder()` in production, isolated scratch dir in tests).
+    pub fn data_root(&self) -> &Path {
+        &self.data_root
+    }
+
+    /// Headless application with isolated on-disk `preferences.json` persistence (no audio device,
+    /// no `%LOCALAPPDATA%` reads) for UI persistence tests.
+    pub fn headless_persistent(data_root: PathBuf) -> Self {
+        let (preferences, _) = load(&data_root.join("preferences.json"), None);
+        let mut app = Self::create(preferences, false, None, None, true, data_root.clone());
+        app.project_root = Some(data_root.join("projects"));
+        app
+    }
+}
+
 /// Probes standard cross-platform osu! Songs locations when `songs_folder` is not yet configured.
 pub(super) fn detect_songs_folder_if_empty(preferences: &mut Preferences) {
     detect_songs_folder_with(preferences, default_songs_candidates());

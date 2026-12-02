@@ -1126,6 +1126,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             | "snap_notes_to_grid"
             | "sync_drum_track"
             | "add_note"
+            | "add_notes"
             | "move_note"
             | "resize_note"
             | "delete_note"
@@ -1165,11 +1166,13 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
         }
         "undo" => {
             if app.keysound_history.undo(&mut app.keysounds.document) {
+                crate::keysound_ops::on_document_changed(app, true);
                 app.bump_view_revision();
             }
         }
         "redo" => {
             if app.keysound_history.redo(&mut app.keysounds.document) {
+                crate::keysound_ops::on_document_changed(app, true);
                 app.bump_view_revision();
             }
         }
@@ -1192,6 +1195,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let loaded_path = load_dawsuks_from(app, path)?;
             app.status = format!("Opened Keysound project ({}).", loaded_path.display());
             app.keysound_history.revision = app.keysound_history.revision.saturating_add(1);
+            crate::keysound_ops::on_document_changed(app, true);
             app.bump_view_revision();
         }
         "resolve_chord" => {
@@ -1522,6 +1526,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             track.notes.push(KeysoundNote::new(start_ms, end_ms, pitch, velocity));
             track.sort_notes();
         }
+        "add_notes" => crate::keysound_ops::add_notes(app, track_id, payload)?,
         "move_note" => {
             let id = track_id.ok_or("Missing trackId")?;
             let index = payload.get("noteIndex").and_then(|v| v.as_u64()).ok_or("Missing noteIndex")? as usize;
@@ -2056,9 +2061,9 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                             channels: 2,
                             sample_rate: KEYSOUND_RENDER_RATE,
                         });
-                        let _ = tx.send((clip, 0.9));
+                        let _ = tx.send((target_track_id, clip, 0.9));
                     } else if fallback_synth {
-                        let _ = tx.send((synth_note_clip(pitch, velocity, duration_ms), 0.8));
+                        let _ = tx.send((target_track_id, synth_note_clip(pitch, velocity, duration_ms), 0.8));
                     }
                 });
                 return Ok(json!({ "previewed": true }));
@@ -2186,6 +2191,10 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
         && app.keysounds.document != before
     {
         app.keysound_history.record(before);
+        crate::keysound_ops::on_document_changed(
+            app,
+            matches!(kind, "toggle_mute" | "toggle_solo" | "delete_track"),
+        );
         app.bump_view_revision();
     } else if matches!(kind, "load_vst3" | "load_soundfont" | "set_soundfont_preset" | "sync_to_objects" | "resolve_chord" | "resolve_all_chords" | "preview_bounce") {
         app.bump_view_revision();

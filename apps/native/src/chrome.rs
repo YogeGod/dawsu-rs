@@ -76,8 +76,9 @@ pub fn well<R>(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui) -
 /// Tauri's toggle switch (an `input[type=checkbox]` styled as a switch): 28 × 16, grey off, the
 /// light accent on, with a white knob.
 pub fn switch(ui: &mut egui::Ui, on: bool) -> egui::Response {
+    let p = crate::theme::palette();
     let (rect, response) = ui.allocate_exact_size(vec2(28.0, 16.0), Sense::click());
-    let fill = if on { Color32::from_rgb(119, 189, 250) } else { Color32::from_rgb(69, 69, 69) };
+    let fill = if on { p.accent } else { p.selected };
     ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
     let x = if on { rect.right() - 8.0 } else { rect.left() + 8.0 };
     ui.painter().circle_filled(egui::pos2(x, rect.center().y), 6.0, Color32::WHITE);
@@ -143,7 +144,7 @@ pub fn pill(ui: &mut egui::Ui, p: Pill<'_>) -> egui::Response {
     let painter = ui.painter_at(rect.expand(1.0));
     painter.rect_filled(rect, CornerRadius::same(4), fill);
     if p.on && p.accent_border {
-        painter.rect_stroke(rect, CornerRadius::same(4), egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(90, 200, 250, 115)), egui::StrokeKind::Inside);
+        painter.rect_stroke(rect, CornerRadius::same(4), egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 115)), egui::StrokeKind::Inside);
     }
     let mut x = rect.left() + pad;
     if let Some(name) = p.icon
@@ -452,9 +453,9 @@ pub fn teal_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Respo
     let fill = if !enabled {
         p.panel
     } else if resp.hovered() {
-        Color32::from_rgb(0x18, 0x25, 0x27)
+        crate::timeline_ux::blend(p.canvas, p.teal, 0.16)
     } else {
-        Color32::from_rgb(0x12, 0x17, 0x18)
+        crate::timeline_ux::blend(p.canvas, p.teal, 0.08)
     };
     let stroke = egui::Stroke::new(1.0, if enabled { p.teal } else { p.border });
     ui.painter().rect(rect, CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);

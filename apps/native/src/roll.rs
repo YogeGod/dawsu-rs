@@ -8,14 +8,7 @@ use dawsu_application::Application;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Stroke};
 use serde_json::{Value, json};
 
-const LANE: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
-const LANE_BLACK: Color32 = Color32::from_rgb(0x15, 0x15, 0x17);
-const LANE_OUT_OF_SCALE: Color32 = Color32::from_rgb(0x10, 0x10, 0x12);
-const NOTE_MUTED: Color32 = Color32::from_rgb(0x6e, 0x6e, 0x75);
-const NOTE_NAME: Color32 = Color32::from_rgb(0x08, 0x08, 0x0a);
-const ERASING: Color32 = Color32::from_rgb(0xff, 0x45, 0x3a);
 const OBJECT_LINE: Color32 = Color32::from_rgba_premultiplied(0x43, 0x36, 0x1e, 0x47);
-const VELOCITY_LANE: Color32 = Color32::from_rgb(0x0e, 0x0e, 0x10);
 const KEYS_W: f32 = 44.0;
 const TRACK_H: f32 = 46.0;
 const BAR_REACH_PX: f32 = 6.0;
@@ -34,6 +27,7 @@ pub struct Roll {
     pub summary: Option<Summary>,
     pub selected: Option<usize>,
     pub selected_notes: std::collections::BTreeSet<usize>,
+    pub clipboard: Vec<crate::keysound_keys::ClipboardNote>,
     pub ghosts: bool,
     pub object_lines: bool,
     pub scale_root: u8,
@@ -82,7 +76,7 @@ impl Ramp {
 
 impl Default for Roll {
     fn default() -> Self {
-        Roll { summary: None, selected: None, selected_notes: Default::default(), ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, vel_paint: None, ramp: None, vel_handles: Default::default(), last_track_id: None, scanning: false, loading_vst3: false, generating: false, typing: ks::Typing::default(), held: Vec::new(), chords_open: false, policy: "flatten_polyphonic", bounce: false }
+        Roll { summary: None, selected: None, selected_notes: Default::default(), clipboard: Vec::new(), ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, vel_paint: None, ramp: None, vel_handles: Default::default(), last_track_id: None, scanning: false, loading_vst3: false, generating: false, typing: ks::Typing::default(), held: Vec::new(), chords_open: false, policy: "flatten_polyphonic", bounce: false }
     }
 }
 
@@ -405,9 +399,22 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
                 Drag::Note { .. } => {}
             }
         }
-        let cursor = if tool == "erase" || landing.is_some() { egui::CursorIcon::Crosshair } else if let Some((_, edge)) = hit { if edge { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::Grab } } else { egui::CursorIcon::Default };
+        let roll_base = match tool {
+            "draw" => dawsu_editor::tools::ToolKind::Draw,
+            "erase" => dawsu_editor::tools::ToolKind::Erase,
+            _ => dawsu_editor::tools::ToolKind::Select,
+        };
+        let eff = crate::timeline_ux::effective_tool(roll_base, alt && roll_base == dawsu_editor::tools::ToolKind::Select);
+        let cursor = if eff == dawsu_editor::tools::ToolKind::Erase || eff == dawsu_editor::tools::ToolKind::Draw || landing.is_some() {
+            egui::CursorIcon::Crosshair
+        } else if let Some((_, edge)) = hit {
+            if edge { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::Grab }
+        } else {
+            egui::CursorIcon::Default
+        };
         if on_roll {
             ui.ctx().set_cursor_icon(cursor);
+            crate::timeline_ux::paint_tool_cursor_badge(ui.ctx(), q, eff, alt && roll_base == dawsu_editor::tools::ToolKind::Select, p);
         }
     }
     if let Some(Drag::Draw { start, pitch, end, .. }) = &roll.drag {
@@ -415,14 +422,14 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
     }
 
     // The rows: black keys and out-of-scale rows darker, an octave line under each C.
-    painter.rect_filled(area, 0.0, LANE);
+    painter.rect_filled(area, 0.0, p.chrome);
     let (first, last) = ks::visible_rows(&axis);
     for row in first..=last.max(0) as usize {
         let Some(&pitch) = pitches.get(row) else { break };
         let y = area.top() + row as f32 * roll.row_height - axis.scroll_y as f32;
         let outside = !roll.fold && ks::scale_pitch_mask(f64::from(roll.scale_root), roll.scale) >> (pitch % 12) & 1 == 0;
         if outside || ks::is_black_key(pitch) {
-            painter.rect_filled(Rect::from_min_size(Pos2::new(area.left(), y), egui::vec2(area.width(), roll.row_height)), 0.0, if outside { LANE_OUT_OF_SCALE } else { LANE_BLACK });
+            painter.rect_filled(Rect::from_min_size(Pos2::new(area.left(), y), egui::vec2(area.width(), roll.row_height)), 0.0, if outside { p.grid_bg } else { p.panel });
         }
         let edge = if pitch % 12 == 0 { Color32::from_white_alpha(26) } else { Color32::from_white_alpha(8) };
         painter.line_segment([Pos2::new(area.left(), y + roll.row_height - 0.5), Pos2::new(area.right(), y + roll.row_height - 0.5)], Stroke::new(1.0, edge));
@@ -479,25 +486,26 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
     if let Some(selected) = notes.iter().find(|n| Some(n.index) == roll.selected) {
         order.push(selected);
     }
+    let track_audible = roll.track_id().is_none_or(|tid| ks::is_track_audible(roll.summary.as_ref(), tid));
     for note in order {
         let drawn = shown(note);
         let Some(b) = rect_of(&drawn) else { continue };
         if b.right() < area.left() || b.left() > area.right() || b.bottom() < area.top() || b.top() > area.bottom() {
             continue;
         }
-        let state = note_state(note);
+        let state = if !track_audible { 0 } else { note_state(note) };
         let tone = ks::velocity_colour(f64::from(drawn.velocity));
         if state != 1 {
-            painter.rect_filled(b, 0.0, if state == 0 { NOTE_MUTED } else { tone });
+            painter.rect_filled(b, 0.0, if state == 0 { p.disabled } else { tone });
         }
         let edge = if roll.is_selected(note.index) { Color32::WHITE } else if state == 1 { tone } else { Color32::from_black_alpha(115) };
         painter.rect_stroke(b, 0.0, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
         if roll.row_height >= 11.0 && b.width() >= 22.0 {
-            painter.text(Pos2::new(b.left() + 3.0, b.center().y), Align2::LEFT_CENTER, ks::pitch_name(drawn.pitch), FontId::proportional(9.0), if state == 1 { tone } else { NOTE_NAME });
+            painter.text(Pos2::new(b.left() + 3.0, b.center().y), Align2::LEFT_CENTER, ks::pitch_name(drawn.pitch), FontId::proportional(9.0), if state == 1 { tone } else { p.accent_ink });
         }
         if erasing.contains(&note.index) {
-            painter.rect_filled(b, 0.0, ERASING.gamma_multiply(0.55));
-            painter.rect_stroke(b, 0.0, Stroke::new(1.0, ERASING), egui::StrokeKind::Inside);
+            painter.rect_filled(b, 0.0, p.error.gamma_multiply(0.55));
+            painter.rect_stroke(b, 0.0, Stroke::new(1.0, p.error), egui::StrokeKind::Inside);
         }
     }
     if let Some((start, end, pitch)) = landing {
@@ -524,7 +532,7 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
             let centre = ruler.left() + (x as f32).round() + 0.5;
             let tip = Pos2::new(centre, ruler.bottom() - 1.0);
             let shape = vec![Pos2::new(centre - 4.0, tip.y - 6.0), Pos2::new(centre + 4.0, tip.y - 6.0), tip];
-            ruler_painter.add(egui::Shape::convex_polygon(shape, p.warning, Stroke::new(1.0, Color32::from_rgb(0x08, 0x08, 0x0a))));
+            ruler_painter.add(egui::Shape::convex_polygon(shape, p.warning, Stroke::new(1.0, p.ruler)));
             let chords: Vec<&ks::Chord> = indexes.iter().map(|i| &summary.chord_conflicts[*i]).collect();
             let spot = Rect::from_center_size(Pos2::new(centre, tip.y - 3.0), egui::vec2(10.0, 8.0));
             ui.interact(spot, ui.scope_id().with(("chord-mark", centre as i32)), egui::Sense::hover()).on_hover_text(ks::chord_mark_title(&chords));
@@ -567,24 +575,27 @@ fn side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis: &RollAxis, asks
         let galley = painter.layout(hint.into(), FontId::proportional(12.0), p.secondary, inner_w);
         let box_h = galley.size().y + 24.0;
         let box_rect = Rect::from_min_size(Pos2::new(list.left() + 8.0, y + 10.0), egui::vec2((list.width() - 16.0).max(40.0), box_h));
-        painter.rect_filled(box_rect, 8.0, Color32::from_rgba_unmultiplied(56, 189, 248, 13));
+        painter.rect_filled(box_rect, 8.0, Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 13));
         crate::chrome::dashed_rect(&painter, box_rect, Stroke::new(1.0, p.border), 5.0, 4.0);
         painter.galley(Pos2::new(box_rect.left() + 12.0, box_rect.top() + 12.0), galley, p.secondary);
         y = box_rect.bottom() + 10.0;
     }
+    let any_solo = summary.tracks.iter().any(|t| t.solo);
     for (index, track) in summary.tracks.iter().enumerate() {
         let row = Rect::from_min_size(Pos2::new(list.left(), y), egui::vec2(list.width(), TRACK_H));
         if row.top() > list.bottom() {
             break;
         }
         let active = summary.active_track_id == Some(track.id);
-        let bg = if active { Color32::from_rgba_unmultiplied(90, 200, 250, 36) } else { p.panel };
+        let audible = !track.muted && (!any_solo || track.solo);
+        let bg = if active { Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 36) } else { p.panel };
         painter.rect_filled(row, 0.0, bg);
 
         // Left 24 px full-height number block (`#5ac8fa`/`#000` active, `#3a3a41`/`#c7c7cc` idle).
         let num_rect = Rect::from_min_size(row.min, egui::vec2(24.0, TRACK_H - 1.0));
-        painter.rect_filled(num_rect, 0.0, if active { p.accent } else { p.selected });
-        painter.text(num_rect.center(), Align2::CENTER_CENTER, (index + 1).to_string(), crate::theme::semibold(11.0), if active { Color32::BLACK } else { p.secondary });
+        let num_fill = if active && audible { p.accent } else if active { p.disabled } else { p.selected };
+        painter.rect_filled(num_rect, 0.0, num_fill);
+        painter.text(num_rect.center(), Align2::CENTER_CENTER, (index + 1).to_string(), crate::theme::semibold(11.0), if active { Color32::BLACK } else if audible { p.secondary } else { p.muted });
 
         // Right 24×25 M / S buttons (`gap: 3 px`, right margin `6 px`).
         let s_rect = Rect::from_min_size(Pos2::new(row.right() - 6.0 - 24.0, row.center().y - 12.5), egui::vec2(24.0, 25.0));
@@ -596,7 +607,9 @@ fn side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis: &RollAxis, asks
         .into_iter()
         .enumerate()
         {
-            let resp = ui.interact(btn_rect, ui.scope_id().with(("ks-ms", track.id, slot)), egui::Sense::click()).on_hover_text(tip);
+            let resp = ui.interact(btn_rect, ui.scope_id().with(("ks-ms", track.id, slot)), egui::Sense::click());
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &tip));
+            let resp = resp.on_hover_text(tip);
             let fill = if on { on_fill } else if resp.hovered() { p.hover } else { p.control };
             let stroke = if on { Stroke::NONE } else { Stroke::new(1.0, p.border) };
             let ink = if on { Color32::BLACK } else if resp.hovered() { p.text } else { p.secondary };
@@ -610,7 +623,7 @@ fn side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis: &RollAxis, asks
         // Track name (13 px medium) + caption (11 px muted), truncated clear of M/S.
         let text_left = num_rect.right() + 8.0;
         let text_w = (m_rect.left() - 4.0 - text_left).max(12.0);
-        let mut name_job = egui::text::LayoutJob::simple_singleline(track.name.clone(), crate::theme::medium(13.0), if track.muted { p.muted } else { p.text });
+        let mut name_job = egui::text::LayoutJob::simple_singleline(track.name.clone(), crate::theme::medium(13.0), if audible { p.text } else { p.muted });
         name_job.wrap = egui::text::TextWrapping::truncate_at_width(text_w);
         let name_g = ui.fonts_mut(|f| f.layout_job(name_job));
         painter.galley(Pos2::new(text_left, row.top() + 8.0), name_g, p.text);
@@ -658,9 +671,10 @@ fn side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis: &RollAxis, asks
 /// The velocity lane: a bar per note at its start; a press on a bar drags its velocity.
 /// The left header column (`Velocity | Mixer` + ramp tips) is drawn by `timeline.rs`.
 fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Note], hovered: bool, asks: &mut Vec<Ask>) {
+    let p = crate::theme::palette();
     let lane = frame.lower;
     let painter = ui.painter_at(lane);
-    painter.rect_filled(lane, 0.0, VELOCITY_LANE);
+    painter.rect_filled(lane, 0.0, p.volume);
     for fraction in [0.0, 0.5, 1.0] {
         let y = lane.top() + ((lane.height() - 1.0) * fraction).round();
         painter.line_segment([Pos2::new(lane.left(), y), Pos2::new(lane.right(), y)], Stroke::new(1.0, Color32::from_white_alpha(15)));
@@ -724,6 +738,7 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
         (roll.ramp, roll.velocity, roll.vel_paint) = (None, None, None);
     }
     crate::volume_handles::paint_ghosts(&painter, &roll.vel_handles, lane, false, x_of, y_of);
+    let track_audible = roll.track_id().is_none_or(|tid| ks::is_track_audible(roll.summary.as_ref(), tid));
     for note in notes {
         let x = x_of(note.start_ms).round();
         if x < lane.left() || x > lane.right() { continue; }
@@ -732,8 +747,8 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
             .or_else(|| roll.vel_handles.preview_value(note.index, dawsu_editor::volume_transform::ValueBounds::KEYSOUNDS).map(|v| v.clamp(1, 127) as u8))
             .unwrap_or_else(|| roll.velocity.filter(|v| v.0 == note.index).map_or(note.velocity, |v| v.1));
         let bar = ((lane.height() - 2.0) * f32::from(velocity) / 127.0).round().max(1.0);
-        let (state, selected) = (note_state(note), roll.is_selected(note.index));
-        let tone = if state == 0 { NOTE_MUTED } else { ks::velocity_colour(f64::from(velocity)) };
+        let (state, selected) = (if !track_audible { 0 } else { note_state(note) }, roll.is_selected(note.index));
+        let tone = if state == 0 { p.disabled } else { ks::velocity_colour(f64::from(velocity)) };
         let b = Rect::from_min_size(Pos2::new(x, lane.bottom() - bar), egui::vec2(if state == 1 || selected { 5.0 } else { 3.0 }, bar));
         if state == 1 { painter.rect_stroke(b, 0.0, Stroke::new(1.0, tone), egui::StrokeKind::Inside); } else { painter.rect_filled(b, 0.0, tone); }
         if selected { painter.rect_stroke(b.expand(0.5), 0.0, Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Outside); }

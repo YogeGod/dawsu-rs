@@ -142,6 +142,7 @@ fn audio_callback_performs_zero_rust_allocations_over_1000_buffers() {
                     harness.audition(clip, 0.8);
                 }
             }
+            250 => harness.stop_auditions(),
             300 => {
                 if let Some(clip) = listen_opt.clone() {
                     harness.listen(Some(clip));

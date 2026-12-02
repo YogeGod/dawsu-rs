@@ -74,6 +74,19 @@ pub const CHORD_STRATEGIES: [(&str, &str, &str); 2] = [
     ("top_note_only", "Top Note Only", "Keeps the highest melody note on the hit circle and mutes lower voices."),
 ];
 
+/// Returns whether `track_id` is audible under current Mute and Solo rules.
+pub fn is_track_audible(summary: Option<&Summary>, track_id: u64) -> bool {
+    let Some(summary) = summary else { return true };
+    let Some(track) = summary.tracks.iter().find(|t| t.id == track_id) else {
+        return true;
+    };
+    if track.muted {
+        return false;
+    }
+    let any_solo = summary.tracks.iter().any(|t| t.solo);
+    !any_solo || track.solo
+}
+
 /// `isTrackVst3Active`: true when `choice` is the VST3 already loaded on `track`.
 pub fn is_track_vst3_active(track: Option<&Track>, choice_id: &str, choice_path: &str, fallback_id: &str) -> bool {
     let Some(track) = track.filter(|t| t.has_vst3) else { return false };
