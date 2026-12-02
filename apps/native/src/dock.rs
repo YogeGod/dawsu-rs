@@ -91,6 +91,12 @@ impl Section {
         }
     }
 
+    /// True for sections hosted inside the Left Inspector (History, Bookmarks, and Difficulty
+    /// live as top-level tabs in the Right Zone).
+    pub fn is_left_inspector(self) -> bool {
+        matches!(self, Section::Selection | Section::Lane)
+    }
+
     fn of(id: &str) -> Option<Section> {
         Section::ALL.into_iter().find(|s| s.id() == id)
     }
@@ -140,26 +146,38 @@ impl Dock {
         self.order.get_or_insert_with(read_order).iter().copied().filter(|s| !floating.contains(s)).collect()
     }
 
-    pub fn floating(&self) -> Vec<(Section, egui::Pos2)> {
-        self.floating.clone()
+    /// Docked sections that belong in the Left Inspector, preserving saved relative order.
+    pub fn docked_left(&mut self) -> Vec<Section> {
+        self.docked().into_iter().filter(|s| s.is_left_inspector()).collect()
+    }
+
+    /// Floating sections that belong in the Left Inspector.
+    pub fn floating_left(&self) -> Vec<(Section, egui::Pos2)> {
+        self.floating.iter().copied().filter(|(s, _)| s.is_left_inspector()).collect()
     }
 
     pub fn begin_frame(&mut self) {
         self.rects.clear();
     }
 
-    /// After a docked section is drawn from `top` down to `bottom`: its grip at the header's right
-    /// end, which starts a drag.
-    pub fn grip(&mut self, ui: &mut egui::Ui, section: Section, top: f32, bottom: f32) {
-        self.rects.push((section, top, bottom));
-        let grip = egui::Rect::from_min_size(egui::pos2(ui.max_rect().left(), top + 5.0), egui::vec2(14.0, 18.0));
-        let response = ui.interact(grip, ui.scope_id().with(("dock-grip", section.id())), egui::Sense::drag()).on_hover_text("Drag to move this section, or out of the Inspector to float it").on_hover_cursor(egui::CursorIcon::Grab);
-        let colour = if response.hovered() || response.dragged() { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
-        ui.painter().text(grip.center(), egui::Align2::CENTER_CENTER, "⠿", egui::FontId::proportional(12.0), colour);
+    /// Initiates a dock drag directly from a Cubase section header bar (no separate `⠿` grip).
+    pub fn begin_header_drag(&mut self, ui: &egui::Ui, section: Section, top: f32, response: &egui::Response) {
         if response.drag_started()
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
         {
             self.drag = Some(Drag { section, grab: press - egui::pos2(ui.max_rect().left(), top), moved: false });
+        }
+    }
+
+    /// Records a docked section's vertical span for drop-slot hit testing.
+    pub fn record_section_span(&mut self, section: Section, top: f32, bottom: f32) {
+        self.rects.push((section, top, bottom));
+    }
+
+    /// Extends an already-recorded docked section's bottom edge (e.g. multi-card Selection).
+    pub fn extend_section_span(&mut self, section: Section, bottom: f32) {
+        if let Some(entry) = self.rects.iter_mut().rev().find(|r| r.0 == section) {
+            entry.2 = entry.2.max(bottom);
         }
     }
 
@@ -243,5 +261,21 @@ mod tests {
             assert_eq!(got, (x[1]["left"].as_f64().unwrap(), x[1]["top"].as_f64().unwrap()), "{x}");
         }
         assert_eq!((c["margin"].as_f64().unwrap() as f32, c["threshold"].as_f64().unwrap() as f32), (DETACH_MARGIN, DRAG_THRESHOLD));
+    }
+
+    #[test]
+    fn legacy_five_section_order_filters_cleanly_to_left_inspector_sections() {
+        let legacy_saved = [
+            "inspector-difficulty",
+            "inspector-bookmarks",
+            "inspector-history",
+            "inspector-lane",
+            "inspector-selection",
+        ]
+        .map(String::from);
+        let ids: Vec<&str> = Section::ALL.iter().map(|s| s.id()).collect();
+        let order: Vec<Section> = normalize_order(&legacy_saved, &ids).iter().filter_map(|id| Section::of(id)).collect();
+        let mut dock = Dock { order: Some(order), ..Dock::default() };
+        assert_eq!(dock.docked_left(), vec![Section::Lane, Section::Selection]);
     }
 }

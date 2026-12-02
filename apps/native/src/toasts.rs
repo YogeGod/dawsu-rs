@@ -6,6 +6,7 @@
 //! Not here: toast action buttons (no native caller has one yet; add them with the first that does).
 
 use eframe::egui::{self, RichText};
+#[cfg(not(test))]
 use std::sync::Mutex;
 
 pub const DEFAULT_TOAST_MS: f64 = 5000.0;
@@ -74,11 +75,31 @@ pub fn pause_toast(toast: &Toast, now: f64) -> Toast {
     }
 }
 
+#[cfg(not(test))]
 static QUEUE: Mutex<Vec<Input>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+thread_local! {
+    static QUEUE: std::cell::RefCell<Vec<Input>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn take_queued() -> Vec<Input> {
+    #[cfg(not(test))]
+    {
+        std::mem::take(&mut *QUEUE.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+    #[cfg(test)]
+    {
+        QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut()))
+    }
+}
 
 /// Queues a toast for the stack's next frame.
 pub fn show(input: Input) {
+    #[cfg(not(test))]
     QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push(input);
+    #[cfg(test)]
+    QUEUE.with(|q| q.borrow_mut().push(input));
 }
 
 /// The stack between frames.
@@ -93,7 +114,7 @@ impl Stack {
     /// Takes the queued toasts, drops the expired ones and draws the rest.
     pub fn ui(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time) * 1000.0;
-        for input in std::mem::take(&mut *QUEUE.lock().unwrap_or_else(|e| e.into_inner())) {
+        for input in take_queued() {
             self.next_id += 1;
             let mut item = make_toast(&input, self.next_id);
             if !self.hovered {

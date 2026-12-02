@@ -3,10 +3,15 @@
 pub mod base_layer;
 pub mod desktop_services;
 mod drum_editing;
+pub mod drum_library;
 pub mod drum_view;
+mod drum_view_snapshot;
 pub mod export_manifest;
 pub mod folders;
 pub mod library;
+pub mod media_pool;
+pub mod media_pool_query;
+pub mod media_preview;
 pub mod mixer_fx;
 pub mod osu_link;
 pub mod practice;
@@ -16,12 +21,14 @@ pub mod selection;
 pub mod skin_textures;
 pub mod stem_separation;
 mod bookmarks;
+mod colors;
 mod default_sounds;
 mod slider_body;
 mod slider_export;
 mod commands;
 mod edit_workflows;
 mod controller;
+mod controller_transform;
 mod editor_meter;
 pub mod drum_classify;
 mod drum_detect;
@@ -41,6 +48,8 @@ pub mod node_graph;
 pub mod midi_import;
 pub mod midi_record;
 pub mod vst3;
+mod keysound_color;
+mod keysound_ops;
 mod keysound_session;
 pub mod bounce_plan;
 pub mod preview_diff;
@@ -168,7 +177,6 @@ use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
 use dawsu_osu_format::{check_map_path, find_case_insensitive};
 #[cfg(test)]
 use dawsu_osu_format::OsuFile;
-use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -181,178 +189,12 @@ use std::sync::{Arc, Mutex, mpsc};
 pub const MIN_ZOOM: f64 = 0.0005;
 pub const DEFAULT_SONG_OFFSET_MS: f64 = -22.0;
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Preferences {
-    pub recent: Vec<PathBuf>,
-    pub songs_folder: PathBuf,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hitsound_library: Option<PathBuf>,
-    pub default_samples: PathBuf,
-    pub device: Option<String>,
-    #[serde(skip_serializing_if = "system_audio_backend")]
-    pub audio_backend: OutputBackend,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub audio_device_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub audio_buffer_ms: Option<u32>,
-    pub song_gain: f32,
-    pub song_muted: bool,
-    #[serde(default = "default_hitsound_gain")]
-    pub hitsound_gain: f32,
-    #[serde(default)]
-    pub hitsounds_muted: bool,
-    pub master_gain: f32,
-    pub audition: bool,
-    pub follow: bool,
-    pub return_on_stop: bool,
-    pub show_browser: bool,
-    pub show_inspector: bool,
-    pub show_controller: bool,
-    pub used_only: bool,
-    pub lane_names: bool,
-    pub object_lines: bool,
-    pub classic_browser: bool,
-    pub theme: usize,
-    pub key_preset: String,
-    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub key_overrides: std::collections::BTreeMap<String, std::collections::BTreeMap<String, Vec<String>>>,
-    pub protect_hitnormals: bool,
-    pub clean_redundant_greenlines: bool,
-    /// Keep original song pitch when slowed down or sped up (default true).
-    #[serde(default = "default_true")]
-    pub keep_pitch: bool,
-    /// Automatically check GitHub Releases for newer builds when the app launches (default true).
-    #[serde(default = "default_true")]
-    pub auto_check_updates: bool,
-    /// Compact beat-step pad toggle mode on lane rows (default false).
-    #[serde(default)]
-    pub step_pads_mode: bool,
-    /// Opt-in: after Save, send Ctrl+L to a matching osu!stable editor window on Windows (default false).
-    #[serde(default)]
-    pub reload_osu_after_save: bool,
-    /// The map preview's own window: where it was, and whether it was open when the editor closed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub preview_window: Option<WindowPlace>,
-    /// UI scale percentage (`90..=200`, default `100`).
-    #[serde(default = "default_ui_scale_pct")]
-    pub ui_scale_pct: u16,
-    /// Active UI colour scheme preset name and optional 9-token HSB overrides.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color_scheme: Option<ColorSchemePreference>,
-    /// Last chosen MIDI input port name for hardware keyboard/controller input.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub midi_input_port: Option<String>,
-    /// Whether the start-screen onboarding checklist card has been dismissed.
-    #[serde(default)]
-    pub setup_checklist_dismissed: bool,
-    /// Whether the user has opened the bundled practice mapset at least once.
-    #[serde(default)]
-    pub practice_tried: bool,
-    /// Optional osu! skin override id/path used by the native Map Preview.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preview_skin: Option<String>,
-    /// Seconds between timed recovery copies of a dirty difficulty; `0` is Off (default `30`).
-    #[serde(default = "default_autosave_interval_secs")]
-    pub autosave_interval_secs: u32,
-}
-
-/// Colour scheme preset and optional per-token HSB overrides stored in preferences.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ColorSchemePreference {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preset: Option<String>,
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub custom_hsb: std::collections::BTreeMap<String, [f32; 3]>,
-}
-
-/// A window's place and size in logical pixels, and whether it was open.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct WindowPlace {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-    pub open: bool,
-}
-fn default_hitsound_gain() -> f32 {
-    1.0
-}
-fn default_true() -> bool {
-    true
-}
-fn default_ui_scale_pct() -> u16 {
-    100
-}
-fn default_autosave_interval_secs() -> u32 {
-    DEFAULT_AUTOSAVE_INTERVAL_SECS
-}
-
-fn system_audio_backend(backend: &OutputBackend) -> bool {
-    *backend == OutputBackend::System
-}
+pub use preferences::{ColorSchemePreference, Preferences, WindowPlace, normalize_right_zone_tab};
 
 fn open_preferred_audio(preferences: &Preferences, buffer_ms: Option<u32>) -> Result<AudioEngine, String> {
     match (preferences.audio_backend, preferences.audio_device_id.as_deref(), preferences.device.as_deref()) {
         (OutputBackend::System, None, Some(legacy_name)) => AudioEngine::open_with_buffer(Some(legacy_name), buffer_ms),
         (backend, device, _) => AudioEngine::open_output(backend, device, buffer_ms),
-    }
-}
-
-impl Preferences {
-    fn effective_song_gain(&self) -> f32 {
-        if self.song_muted { 0.0 } else { self.song_gain }
-    }
-    fn effective_hitsound_gain(&self) -> f32 {
-        if self.hitsounds_muted { 0.0 } else { self.hitsound_gain }
-    }
-}
-
-impl Default for Preferences {
-    fn default() -> Self {
-        Self {
-            recent: Vec::new(),
-            songs_folder: PathBuf::new(),
-            hitsound_library: None,
-            default_samples: PathBuf::new(),
-            device: None,
-            audio_backend: OutputBackend::System,
-            audio_device_id: None,
-            audio_buffer_ms: None,
-            song_gain: 0.7,
-            song_muted: false,
-            hitsound_gain: 1.0,
-            hitsounds_muted: false,
-            master_gain: 0.2,
-            audition: true,
-            follow: false,
-            return_on_stop: true,
-            show_browser: true,
-            show_inspector: true,
-            show_controller: true,
-            used_only: false,
-            lane_names: true,
-            object_lines: false,
-            classic_browser: false,
-            theme: 0,
-            key_preset: "DAW".into(),
-            key_overrides: Default::default(),
-            protect_hitnormals: false,
-            clean_redundant_greenlines: false,
-            keep_pitch: true,
-            auto_check_updates: true,
-            step_pads_mode: false,
-            reload_osu_after_save: false,
-            preview_window: None,
-            ui_scale_pct: 100,
-            color_scheme: None,
-            midi_input_port: None,
-            setup_checklist_dismissed: false,
-            practice_tried: false,
-            preview_skin: None,
-            autosave_interval_secs: DEFAULT_AUTOSAVE_INTERVAL_SECS,
-        }
     }
 }
 /// The developer's local default sounds, used by the desktop app when no default sounds
@@ -642,6 +484,7 @@ pub struct Application {
     tap_recorded_hits: Vec<midi_record::RecordedTap>,
     pub keysounds: dawsu_keysounding::KeysoundProject,
     pub keysound_history: keysound_session::KeysoundUndoHistory,
+    pub(crate) keysounds_playback: bool,
     pub bounce_cancel: bounce_plan::BounceCancelToken,
     pub vst3: vst3::Vst3Manager,
     pub mixer_fx: mixer_fx::MixerFxManager,
@@ -655,6 +498,8 @@ pub struct Application {
     drum_vst_state_b64: Option<String>,
     drum_vst_saved: Option<project::DrumVstSession>,
     async_jobs: async_jobs::AsyncJobsState,
+    pub(crate) listen_owner: media_preview::ListenOwner,
+    pub(crate) media_preview: media_preview::MediaPreviewState,
     #[cfg(test)]
     drum_vst_restore_hold: Option<Arc<AtomicBool>>,
 }
@@ -687,6 +532,8 @@ impl Application {
         preferences.master_gain = preferences.master_gain.clamp(0.2, 1.0);
         preferences.autosave_interval_secs =
             normalize_autosave_interval_secs(preferences.autosave_interval_secs);
+        preferences.custom_media_folders =
+            media_pool::normalize_custom_folders(preferences.custom_media_folders);
         let output = open_preferred_audio(&preferences, preferences.audio_buffer_ms);
         let (audio, error) = match output {
             Ok(engine) => (Some(engine), None),
@@ -866,6 +713,7 @@ impl Application {
             tap_recorded_hits: Vec::new(),
             keysounds: dawsu_keysounding::KeysoundProject::new("", "Keysounds"),
             keysound_history: keysound_session::KeysoundUndoHistory::default(),
+            keysounds_playback: false,
             bounce_cancel: bounce_plan::BounceCancelToken::new(),
             view_revision: 0,
             drum_vst: None,
@@ -878,6 +726,8 @@ impl Application {
             drum_vst_state_b64: None,
             drum_vst_saved: None,
             async_jobs: Default::default(),
+            listen_owner: media_preview::ListenOwner::None,
+            media_preview: Default::default(),
             #[cfg(test)]
             drum_vst_restore_hold: None,
         }
@@ -975,6 +825,7 @@ impl Application {
             || self.stem_separation.is_running()
             || self.async_jobs.is_active()
             || self.autosave_job.is_some()
+            || self.media_preview_has_active_work()
     }
 
     pub fn keymap(&self) -> &KeyMap {

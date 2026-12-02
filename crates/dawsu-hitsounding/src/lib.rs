@@ -2,11 +2,14 @@
 //! decompile, compile and the cue list.
 
 pub mod cleanup;
+pub mod colors;
 pub mod compile;
 pub mod copy;
 pub mod cues;
 pub mod decompile;
 pub mod drums;
+mod drums_io;
+mod drums_kits;
 pub mod error;
 pub mod generate;
 pub mod hs;

@@ -40,11 +40,11 @@ const DOCUMENT_ROWS: [&str; 12] = [
 ];
 
 /// Rows that stay enabled in Keysounds mode under the default `"edit"` rule (Tauri `keysoundsSafe` in `commands.js`).
-const KEYSOUNDS_SAFE: [&str; 25] = [
+const KEYSOUNDS_SAFE: [&str; 26] = [
     "openFolder", "save", "startScreen",
     "play", "stop", "goToStart", "goToEnd", "playbackStart", "returnOnStop", "follow", "cycle", "playLocatorRange", "speed", "muteSong",
     "difficulty",
-    "browser", "inspector", "volumePanel", "laneNames", "songWaveform", "objectLines", "zoomIn", "zoomOut", "fit", "viewSettings",
+    "browser", "inspector", "volumePanel", "laneNames", "compactToolbar", "songWaveform", "objectLines", "zoomIn", "zoomOut", "fit", "viewSettings",
 ];
 
 /// Tauri's `PLAYBACK_SPEEDS`.
@@ -66,6 +66,7 @@ pub(crate) fn toggle(app: &Application, id: &str) -> Option<bool> {
         "inspector" => p.show_inspector,
         "volumePanel" => p.show_controller,
         "laneNames" => p.lane_names,
+        "compactToolbar" => p.compact_toolbar,
         // Playback › Tap record: A–L tap and record lanes 1–9 while armed.
         "tapRecord" => app.tap_recording_armed(),
         _ => return None,
@@ -102,12 +103,7 @@ pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
             }
         }
         "browser" => {
-            app.update_preferences(|p| {
-                p.show_browser = on;
-                if on && p.classic_browser {
-                    p.show_inspector = true;
-                }
-            });
+            app.update_preferences(|p| p.show_browser = on);
             app.save_preferences();
         }
         "inspector" => {
@@ -122,6 +118,7 @@ pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
             app.update_preferences(|p| p.lane_names = on);
             app.save_preferences();
         }
+        "compactToolbar" => app.set_compact_toolbar(on),
         _ => {}
     }
 }
@@ -219,14 +216,21 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                     // Open map… is the native file dialog here (keeps its catalogue shortcut text).
                     Row::Item { id: "openMap", label, command } => {
                         let shortcut = command.and_then(|c| keys.get(c)).map(String::as_str).unwrap_or("");
-                        if ui.add_enabled(enabled("openMap", has_map, &checks.rules), egui::Button::new(label).shortcut_text(shortcut)).clicked() {
+                        let mut button = egui::Button::new(label);
+                        if !shortcut.is_empty() {
+                            button = button.shortcut_text(shortcut);
+                        }
+                        if ui.add_enabled(enabled("openMap", has_map, &checks.rules), button).clicked() {
                             ask = Some(Ask::OpenMap);
                             ui.close();
                         }
                     }
                     Row::Item { id, label, command: Some(command) } => {
                         let shortcut = keys.get(command).map(String::as_str).unwrap_or("");
-                        let button = egui::Button::new(label).shortcut_text(shortcut);
+                        let mut button = egui::Button::new(label);
+                        if !shortcut.is_empty() {
+                            button = button.shortcut_text(shortcut);
+                        }
                         if ui.add_enabled(enabled(id, has_map, &checks.rules), button).clicked() {
                             if matches!(id, "importOsz" | "shortcuts" | "generate") {
                                 ask = Some(Ask::Window(id));
@@ -390,7 +394,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<&str> = ids.collect();
-        assert_eq!(ids.len(), 10, "{ids:?}");
+        assert_eq!(ids.len(), 11, "{ids:?}");
         for id in ids {
             for on in [true, false, true] {
                 set_toggle(&mut app, id, on);

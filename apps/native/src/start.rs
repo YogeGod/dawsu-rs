@@ -611,6 +611,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                             let font = crate::theme::semibold(13.0);
                             let g = ui.painter().layout_no_wrap("Resume editing".into(), font, p.accent_ink);
                             let (rect, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 32.0, 32.0), if !busy { egui::Sense::click() } else { egui::Sense::hover() });
+                            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, "Resume editing"));
                             let fill = if busy { p.control } else if resp.hovered() { p.focus } else { p.accent };
                             ui.painter().rect_filled(rect, egui::CornerRadius::same(6), fill);
                             ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, if busy { p.disabled } else { p.accent_ink });

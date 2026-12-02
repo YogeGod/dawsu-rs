@@ -120,10 +120,9 @@ pub struct Target {
 pub struct LaneMenu {
     pub open: Option<(Target, eframe::egui::Pos2)>,
     pub rename: Option<(Target, String, String, String)>,
-    pub colour: Option<(std::path::PathBuf, String, String)>,
+    pub colour: Option<(std::path::PathBuf, Vec<String>, String)>,
     pub delete: Option<(Target, String, usize)>,
     rename_focused: bool,
-    colour_unsaved: bool,
 }
 
 impl LaneMenu {
@@ -179,7 +178,6 @@ impl LaneMenu {
         }
         if self.colour.as_ref().is_some_and(|(map, ..)| current_map != Some(map.as_path())) {
             self.colour = None;
-            self.colour_unsaved = false;
         }
         if self.delete.as_ref().is_some_and(|(t, ..)| current_map != Some(t.map.as_path())) {
             self.delete = None;
@@ -221,9 +219,11 @@ impl LaneMenu {
                 self.rename_focused = false;
             }
         }
-        if let Some((_, colour_key, name)) = &self.colour {
-            let current = app.document().and_then(|d| d.lane_layout()).and_then(|l| l.lane_colours.get(colour_key).cloned());
-            let (key, name) = (colour_key.clone(), name.clone());
+        if let Some((_, colour_keys, name)) = &self.colour {
+            let current = app.document().and_then(|d| d.lane_layout()).and_then(|l| {
+                colour_keys.iter().find_map(|k| l.lane_colours.get(k).cloned())
+            });
+            let (keys, name) = (colour_keys.clone(), name.clone());
             let title = format!("Lane colour · {name}");
             let popup_open = egui::Popup::is_any_open(ctx);
             let (mut done, mut open) = (false, true);
@@ -231,7 +231,15 @@ impl LaneMenu {
             spec.close_on_escape = !popup_open;
             crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
                 m.body(|ui| {
-                    if crate::inspector::swatches(ui, app, &key, current.as_deref(), &mut self.colour_unsaved) {
+                    if let Some(picked) = crate::color_popover::inline_swatch_grid(
+                        ui,
+                        ("lane-menu-swatches", keys.first()),
+                        current.as_deref(),
+                        Some("Propagates to non-overridden notes"),
+                    ) {
+                        if let Err(err) = app.set_lanes_color(&keys, picked.as_deref()) {
+                            app.set_error(Some(err));
+                        }
                         done = true;
                     }
                 });
@@ -247,10 +255,6 @@ impl LaneMenu {
                 ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
             }
             if done || !open {
-                if std::mem::take(&mut self.colour_unsaved) {
-                    let colour = app.document().and_then(|d| d.lane_layout()).and_then(|l| l.lane_colours.get(&key).cloned());
-                    crate::inspector::set_lane_colour(app, &key, colour, true);
-                }
                 self.colour = None;
             }
         }
@@ -299,6 +303,7 @@ mod tests {
             members: vec![i],
             keys: vec![key.into()],
             colour_key: key.into(),
+            member_colour_keys: vec![key.into()],
             colour: None,
             name: key.into(),
             caption: None,
@@ -322,6 +327,7 @@ mod tests {
             gains: Vec::new(),
             on_object: Vec::new(),
             selected: Vec::new(),
+            hit_colors: Vec::new(),
         }
     }
 
@@ -474,7 +480,7 @@ mod tests {
         assert!(!esc_remaining, "Escape must be consumed by the Rename modal");
 
         // Lane colour modal keeps itself open when Escape dismisses an inner popup (e.g. custom colour picker).
-        menu.colour = Some((target.map.clone(), "Skin|normal-hitnormal".into(), "Normal".into()));
+        menu.colour = Some((target.map.clone(), vec!["Skin|normal-hitnormal".into()], "Normal".into()));
         let popup_id = egui::Id::unique("test-colour-picker-popup");
         ctx.run_pass(frame(Vec::new()), |ctx| {
             egui::Popup::open_id(ctx, popup_id);
@@ -516,7 +522,7 @@ mod tests {
 
         let other_map = scratch.path("Other.osu");
         menu.rename = Some((Target { map: other_map.clone(), source_key: "a".into() }, "k".into(), "d".into(), "x".into()));
-        menu.colour = Some((other_map.clone(), "k".into(), "d".into()));
+        menu.colour = Some((other_map.clone(), vec!["k".into()], "d".into()));
         menu.delete = Some((Target { map: other_map, source_key: "a".into() }, "d".into(), 1));
         ctx.run_pass(frame(Vec::new()), |ctx| {
             let _ = menu.dialogs(ctx, &mut app);

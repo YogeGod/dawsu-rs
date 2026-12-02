@@ -1076,6 +1076,7 @@ pub(crate) fn summary(app: &mut Application) -> Value {
                 "isDrumSync": t.is_drum_sync,
                 "muted": t.muted,
                 "solo": t.solo,
+                "color": t.color,
                 "noteCount": t.notes.len(),
                 "instrument": t.instrument.name,
                 "vst3Path": t.instrument.soundfont_path,
@@ -1094,6 +1095,7 @@ pub(crate) fn summary(app: &mut Application) -> Value {
                         "pitch": n.pitch,
                         "velocity": n.velocity,
                         "muted": n.muted,
+                        "color": n.color,
                         // true or false; null when Generate never considers the note.
                         "synced": synced.get(&(t.id, index)),
                     })).collect::<Vec<_>>()
@@ -1126,11 +1128,13 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             | "snap_notes_to_grid"
             | "sync_drum_track"
             | "add_note"
+            | "add_notes"
             | "move_note"
             | "resize_note"
             | "delete_note"
             | "delete_notes"
             | "set_velocity"
+            | "set_velocities"
             | "quantize_notes"
             | "transpose_notes"
             | "strum_notes"
@@ -1140,6 +1144,8 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             | "sync_to_objects"
             | "toggle_mute"
             | "toggle_solo"
+            | "set_track_color"
+            | "set_note_colors"
             | "resolve_chord"
             | "resolve_all_chords"
             | "load_vst3"
@@ -1164,11 +1170,13 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
         }
         "undo" => {
             if app.keysound_history.undo(&mut app.keysounds.document) {
+                crate::keysound_ops::on_document_changed(app, true);
                 app.bump_view_revision();
             }
         }
         "redo" => {
             if app.keysound_history.redo(&mut app.keysounds.document) {
+                crate::keysound_ops::on_document_changed(app, true);
                 app.bump_view_revision();
             }
         }
@@ -1191,6 +1199,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let loaded_path = load_dawsuks_from(app, path)?;
             app.status = format!("Opened Keysound project ({}).", loaded_path.display());
             app.keysound_history.revision = app.keysound_history.revision.saturating_add(1);
+            crate::keysound_ops::on_document_changed(app, true);
             app.bump_view_revision();
         }
         "resolve_chord" => {
@@ -1521,6 +1530,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             track.notes.push(KeysoundNote::new(start_ms, end_ms, pitch, velocity));
             track.sort_notes();
         }
+        "add_notes" => crate::keysound_ops::add_notes(app, track_id, payload)?,
         "move_note" => {
             let id = track_id.ok_or("Missing trackId")?;
             let index = payload.get("noteIndex").and_then(|v| v.as_u64()).ok_or("Missing noteIndex")? as usize;
@@ -1608,6 +1618,19 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 .ok_or("Keysound track not found")?;
             track.notes = editing::set_velocity(&track.notes, Some(&[index]), velocity);
         }
+        "set_velocities" => {
+            let id = track_id.ok_or("Missing trackId")?;
+            let pairs = payload.get("updates").and_then(|v| v.as_array()).ok_or("Missing updates")?;
+            let updates: Vec<(usize, u8)> = pairs
+                .iter()
+                .filter_map(|p| {
+                    let a = p.as_array()?;
+                    Some((a.first()?.as_u64()? as usize, a.get(1)?.as_u64()?.clamp(1, 127) as u8))
+                })
+                .collect();
+            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            track.notes = editing::set_velocities(&track.notes, &updates);
+        }
         "quantize_notes" => {
             let id = track_id.ok_or("Missing trackId")?;
             let step_ms = payload.get("stepMs").and_then(|v| v.as_f64()).unwrap_or(125.0).max(5.0);
@@ -1637,28 +1660,10 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 .ok_or("Keysound track not found")?;
             track.notes = editing::transpose_notes(&track.notes, None, semitones);
         }
-        "toggle_mute" => {
-            let id = track_id.ok_or("Missing trackId")?;
-            let track = app
-                .keysounds
-                .document
-                .tracks
-                .iter_mut()
-                .find(|t| t.id == id)
-                .ok_or("Keysound track not found")?;
-            track.muted = !track.muted;
-        }
-        "toggle_solo" => {
-            let id = track_id.ok_or("Missing trackId")?;
-            let track = app
-                .keysounds
-                .document
-                .tracks
-                .iter_mut()
-                .find(|t| t.id == id)
-                .ok_or("Keysound track not found")?;
-            track.solo = !track.solo;
-        }
+        "toggle_mute" => crate::keysound_color::toggle_track_flag(app, track_id, false)?,
+        "toggle_solo" => crate::keysound_color::toggle_track_flag(app, track_id, true)?,
+        "set_track_color" => crate::keysound_color::set_track_color(app, track_id, payload)?,
+        "set_note_colors" => crate::keysound_color::set_note_colors(app, track_id, payload)?,
         "trim_overlaps" => {
             let id = track_id.ok_or("Missing trackId")?;
             let track = app
@@ -2042,9 +2047,9 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                             channels: 2,
                             sample_rate: KEYSOUND_RENDER_RATE,
                         });
-                        let _ = tx.send((clip, 0.9));
+                        let _ = tx.send((target_track_id, clip, 0.9));
                     } else if fallback_synth {
-                        let _ = tx.send((synth_note_clip(pitch, velocity, duration_ms), 0.8));
+                        let _ = tx.send((target_track_id, synth_note_clip(pitch, velocity, duration_ms), 0.8));
                     }
                 });
                 return Ok(json!({ "previewed": true }));
@@ -2172,6 +2177,10 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
         && app.keysounds.document != before
     {
         app.keysound_history.record(before);
+        crate::keysound_ops::on_document_changed(
+            app,
+            matches!(kind, "toggle_mute" | "toggle_solo" | "delete_track"),
+        );
         app.bump_view_revision();
     } else if matches!(kind, "load_vst3" | "load_soundfont" | "set_soundfont_preset" | "sync_to_objects" | "resolve_chord" | "resolve_all_chords" | "preview_bounce") {
         app.bump_view_revision();
@@ -3482,5 +3491,41 @@ mod tests {
         let err = handle(&mut app, &json!({ "kind": "open_editor", "trackId": tid })).unwrap_err();
         assert_ne!(err, "Load a VST3 instrument on this track first.");
         assert!(handle(&mut app, &json!({ "kind": "open_editor" })).is_err(), "trackId is required");
+    }
+
+    #[test]
+    fn set_velocities_updates_multiple_notes_in_one_undo_step() {
+        let (_scratch, _map_dir, mut app) =
+            setup_mapset("keysound-set-velocities", "256,192,1000,1,0,0:0:0:0:\r\n");
+        let res = handle(&mut app, &json!({ "kind": "add_track", "name": "Piano" })).unwrap();
+        let tid = res["tracks"][0]["id"].as_u64().unwrap();
+        add_test_note(&mut app, tid, 1000.0, 1200.0);
+        add_test_note(&mut app, tid, 1500.0, 1700.0);
+        add_test_note(&mut app, tid, 2000.0, 2200.0);
+
+        let res = handle(
+            &mut app,
+            &json!({
+                "kind": "set_velocities",
+                "trackId": tid,
+                "updates": [[0, 42], [2, 127]]
+            }),
+        )
+        .unwrap();
+        let notes = &res["tracks"][0]["notes"];
+        assert_eq!(notes[0]["velocity"], json!(42));
+        assert_eq!(notes[1]["velocity"], json!(100));
+        assert_eq!(notes[2]["velocity"], json!(127));
+
+        let undone = handle(&mut app, &json!({ "kind": "undo" })).unwrap();
+        let undone_notes = &undone["tracks"][0]["notes"];
+        assert_eq!(undone_notes[0]["velocity"], json!(100));
+        assert_eq!(undone_notes[1]["velocity"], json!(100));
+        assert_eq!(undone_notes[2]["velocity"], json!(100));
+
+        let redone = handle(&mut app, &json!({ "kind": "redo" })).unwrap();
+        let redone_notes = &redone["tracks"][0]["notes"];
+        assert_eq!(redone_notes[0]["velocity"], json!(42));
+        assert_eq!(redone_notes[2]["velocity"], json!(127));
     }
 }

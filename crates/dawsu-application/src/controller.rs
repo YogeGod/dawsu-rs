@@ -1,4 +1,4 @@
-use dawsu_editor::tools::{PointerButton, PointerInput};
+use dawsu_editor::tools::{PointerButton, PointerInput, ToolKind};
 use dawsu_editor::volume_ramp::{RampShape, ramp};
 use dawsu_editor_composer::Composer;
 use dawsu_foundation::SampleIdentity;
@@ -17,8 +17,11 @@ pub(super) enum ControllerStroke {
         originals: HashMap<usize, VolumeBar>,
         scope: Option<BTreeSet<SampleIdentity>>,
         active_lane: Option<SampleIdentity>,
+        zoom: f64,
+        anchor: Option<(MomentId, f64)>,
     },
     Spread(VolumeSpread),
+    Transform(crate::controller_transform::VolumeTransformStroke),
 }
 
 fn moment_in_scope(
@@ -199,6 +202,7 @@ impl ControllerStroke {
         zoom: f64,
         scope: Option<&BTreeSet<SampleIdentity>>,
         active_lane: Option<&SampleIdentity>,
+        tool: ToolKind,
     ) -> Option<Self> {
         if input.button != PointerButton::Left {
             return None;
@@ -206,7 +210,16 @@ impl ControllerStroke {
         let point = point(input);
         let hits = composer.hitsounds();
         let moments = hits.moments();
-        let (label, mut stroke) = if input.mods.alt() {
+        let (label, mut stroke) = if input.mods.alt() || tool == ToolKind::Draw {
+            let click_reach_ms = (10.0 / zoom.max(1e-4)).max(5.0);
+            let anchor = moments
+                .iter()
+                .enumerate()
+                .filter(|(_, moment)| scope.is_none() || moment_in_scope(hits, moment, scope))
+                .map(|(id, moment)| (MomentId(id), moment.time().ms(), (moment.time().ms() - point.0).abs()))
+                .filter(|(_, _, dist)| *dist <= click_reach_ms)
+                .min_by(|(_, _, a), (_, _, b)| a.total_cmp(b))
+                .map(|(id, t, _)| (id, t));
             (
                 "Paint volumes",
                 Self::Paint {
@@ -214,6 +227,8 @@ impl ControllerStroke {
                     originals: HashMap::new(),
                     scope: scope.cloned(),
                     active_lane: active_lane.cloned(),
+                    zoom,
+                    anchor,
                 },
             )
         } else if let Some(nearest) = moments
@@ -221,7 +236,7 @@ impl ControllerStroke {
             .enumerate()
             .filter(|(_, moment)| scope.is_none() || moment_in_scope(hits, moment, scope))
             .map(|(id, moment)| (id, (moment.time().ms() - point.0).abs() * zoom))
-            .filter(|(_, distance)| *distance <= 6.0)
+            .filter(|(_, distance)| *distance <= 10.0)
             .min_by(|(_, a), (_, b)| a.total_cmp(b))
             .map(|(id, _)| id)
         {
@@ -295,8 +310,39 @@ impl ControllerStroke {
     }
 
     pub(super) fn finish(&mut self, composer: &mut Composer, input: PointerInput) {
+        if let Self::Transform(stroke) = self {
+            stroke.finish_history(composer);
+            return;
+        }
         self.apply(composer, input);
-        if matches!(self, Self::Spread(spread) if spread.matches(composer, |gain| gain)) {
+        let unchanged = match self {
+            Self::Spread(spread) => spread.matches(composer, |gain| gain),
+            Self::Paint { originals, .. } => {
+                let moments = composer.hitsounds().moments();
+                originals.is_empty()
+                    || originals.values().all(|bar| {
+                        let current = &moments[bar.moment.0];
+                        (bar.scoped_only || current.volume() == bar.shared)
+                            && bar
+                                .gains
+                                .iter()
+                                .all(|(lane, gain)| current.hit_volume(lane) == *gain)
+                    })
+            }
+            Self::Drag { originals, .. } => {
+                let moments = composer.hitsounds().moments();
+                originals.iter().all(|(bar, _)| {
+                    let current = &moments[bar.moment.0];
+                    (bar.scoped_only || current.volume() == bar.shared)
+                        && bar
+                            .gains
+                            .iter()
+                            .all(|(lane, gain)| current.hit_volume(lane) == *gain)
+                })
+            }
+            Self::Transform(_) => false,
+        };
+        if unchanged {
             composer.history.cancel();
         } else {
             composer.history.commit();
@@ -307,6 +353,7 @@ impl ControllerStroke {
         let current = point(input);
         let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
         let values: Vec<(&VolumeBar, i32)> = match self {
+            Self::Transform(_) => return,
             Self::Spread(spread) => return spread.apply(composer, input.y),
             Self::Drag { start, originals } => originals
                 .iter()
@@ -319,9 +366,11 @@ impl ControllerStroke {
                     (bar, value)
                 })
                 .collect(),
-            Self::Paint { last, originals, scope, active_lane } => {
+            Self::Paint { last, originals, scope, active_lane, zoom, anchor } => {
                 let from = last.0.min(current.0);
                 let to = last.0.max(current.0);
+                let click_reach_ms = (10.0 / (*zoom).max(1e-4)).max(5.0);
+                let stem_ms = (3.5 / (*zoom).max(1e-4)).max(5.0);
                 let hits = composer.hitsounds();
                 let moments: Vec<_> = hits
                     .moments()
@@ -331,7 +380,31 @@ impl ControllerStroke {
                     .map(|(id, moment)| (moment.time().ms(), MomentId(id)))
                     .filter(|(time, _)| (from..=to).contains(time))
                     .collect();
-                let values = ramp(&moments, *last, current, RampShape::Linear);
+                if let Some((anchor_id, anchor_t)) = *anchor
+                    && ((current.0 - anchor_t).abs() > click_reach_ms
+                        || moments.iter().any(|(_, id)| *id != anchor_id))
+                {
+                    *anchor = None;
+                }
+                let mut values: Vec<(MomentId, i32)> = if let Some((anchor_id, _)) = *anchor {
+                    vec![(anchor_id, current.1)]
+                } else if (to - from) < 1e-6 {
+                    moments.iter().map(|&(_, id)| (id, current.1)).collect()
+                } else {
+                    ramp(&moments, *last, current, RampShape::Linear)
+                };
+                if values.is_empty()
+                    && let Some((_, id)) = hits
+                        .moments()
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, moment)| scope.is_none() || moment_in_scope(hits, moment, scope.as_ref()))
+                        .map(|(id, moment)| ((moment.time().ms() - current.0).abs(), MomentId(id)))
+                        .filter(|(dist, _)| *dist <= stem_ms)
+                        .min_by(|(a, _), (b, _)| a.total_cmp(b))
+                {
+                    values.push((id, current.1));
+                }
                 *last = current;
                 for (id, _) in &values {
                     if !originals.contains_key(&id.0)
@@ -414,7 +487,7 @@ mod tests {
     #[test]
     fn dragging_a_bar_moves_every_lane_together_and_a_lane_stopped_at_5_stays_there_after_release() {
         let (mut c, normal) = normal_80_clap_50();
-        let mut stroke = ControllerStroke::start(&mut c, bar(1000.0, 90.0, Mods::NONE), 1.0, None, None).unwrap();
+        let mut stroke = ControllerStroke::start(&mut c, bar(1000.0, 90.0, Mods::NONE), 1.0, None, None, ToolKind::Select).unwrap();
         assert_eq!(normal_and_clap(&c, &normal), (90, 60));
         stroke.apply(&mut c, bar(1000.0, 100.0, Mods::NONE));
         assert_eq!(normal_and_clap(&c, &normal), (100, 70));
@@ -424,10 +497,10 @@ mod tests {
         assert_eq!(normal_and_clap(&c, &normal), (90, 60), "within one drag the clap gets its difference back");
 
         // After the drag ends, a lane that stopped at 5 keeps 5 as its new volume.
-        let mut down = ControllerStroke::start(&mut c, bar(1000.0, 20.0, Mods::NONE), 1.0, None, None).unwrap();
+        let mut down = ControllerStroke::start(&mut c, bar(1000.0, 20.0, Mods::NONE), 1.0, None, None, ToolKind::Select).unwrap();
         down.finish(&mut c, bar(1000.0, 20.0, Mods::NONE));
         assert_eq!(normal_and_clap(&c, &normal), (20, 5));
-        let mut up = ControllerStroke::start(&mut c, bar(1000.0, 90.0, Mods::NONE), 1.0, None, None).unwrap();
+        let mut up = ControllerStroke::start(&mut c, bar(1000.0, 90.0, Mods::NONE), 1.0, None, None, ToolKind::Select).unwrap();
         up.finish(&mut c, bar(1000.0, 90.0, Mods::NONE));
         assert_eq!(normal_and_clap(&c, &normal), (90, 75));
         c.undo();
@@ -442,7 +515,7 @@ mod tests {
         let second = |c: &Composer| c.hitsounds().moments()[1].hit_volume(&normal);
         let at = |y: f64| PointerInput { y, ..bar(1000.0, 80.0, Mods::CTRL) };
         // The mean of 80, 50 and 100 is 76.7; moving up 60 px doubles each sound's distance from it.
-        let mut stroke = ControllerStroke::start(&mut c, at(0.0), 1.0, None, None).unwrap();
+        let mut stroke = ControllerStroke::start(&mut c, at(0.0), 1.0, None, None, ToolKind::Select).unwrap();
         stroke.apply(&mut c, at(-60.0));
         assert_eq!((normal_and_clap(&c, &normal), second(&c)), ((83, 23), 100));
         stroke.finish(&mut c, at(30.0));
@@ -459,7 +532,7 @@ mod tests {
         let at = |y: f64| PointerInput { y, ..bar(1000.0, 80.0, Mods::CTRL) };
         // The mean of 80, 50 and 100 is 76.7; moving up 180 px puts each sound 4 times as far from it,
         // which would take the clap to -30.
-        let mut stroke = ControllerStroke::start(&mut c, at(0.0), 1.0, None, None).unwrap();
+        let mut stroke = ControllerStroke::start(&mut c, at(0.0), 1.0, None, None, ToolKind::Select).unwrap();
         stroke.finish(&mut c, at(-180.0));
         assert_eq!((normal_and_clap(&c, &normal), second(&c)), ((90, 5), 100));
     }
@@ -470,7 +543,7 @@ mod tests {
         c.selected.replace([HitKey { moment: 0, lane: clap() }, HitKey { moment: 1, lane: normal.clone() }]);
         let second = |c: &Composer| c.hitsounds().moments()[1].volume();
         assert_eq!(second(&c), 100);
-        let mut stroke = ControllerStroke::start(&mut c, bar(1000.0, 80.0, Mods::NONE), 1.0, None, None).unwrap();
+        let mut stroke = ControllerStroke::start(&mut c, bar(1000.0, 80.0, Mods::NONE), 1.0, None, None, ToolKind::Select).unwrap();
         stroke.apply(&mut c, bar(1000.0, 90.0, Mods::NONE));
         assert_eq!((normal_and_clap(&c, &normal), second(&c)), ((90, 60), 100));
         stroke.finish(&mut c, bar(1000.0, 20.0, Mods::NONE));
@@ -490,7 +563,7 @@ mod tests {
     fn dragging_a_bar_no_hit_plays_at_moves_from_the_hit_that_plays() {
         let mut c = clap_50_at_a_moment_of_80();
         let clap_volume = |c: &Composer| c.hitsounds().moments()[0].hit_volume(&clap());
-        let mut stroke = ControllerStroke::start(&mut c, bar(1000.0, 80.0, Mods::NONE), 1.0, None, None).unwrap();
+        let mut stroke = ControllerStroke::start(&mut c, bar(1000.0, 80.0, Mods::NONE), 1.0, None, None, ToolKind::Select).unwrap();
         assert_eq!(clap_volume(&c), 80, "the moment's own 80 is not where the clap plays");
         stroke.finish(&mut c, bar(1000.0, 90.0, Mods::NONE));
         assert_eq!(clap_volume(&c), 90);
@@ -501,7 +574,7 @@ mod tests {
         let normal = c.hitsounds().moments()[1].hits().next().unwrap().clone();
         c.selected.replace([HitKey { moment: 0, lane: clap() }, HitKey { moment: 1, lane: normal }]);
         let second = |c: &Composer| c.hitsounds().moments()[1].volume();
-        let mut stroke = ControllerStroke::start(&mut c, bar(1000.0, 80.0, Mods::NONE), 1.0, None, None).unwrap();
+        let mut stroke = ControllerStroke::start(&mut c, bar(1000.0, 80.0, Mods::NONE), 1.0, None, None, ToolKind::Select).unwrap();
         assert_eq!((clap_volume(&c), second(&c)), (50, 100), "a click without a move changes nothing");
         stroke.finish(&mut c, bar(1000.0, 70.0, Mods::NONE));
         assert_eq!((clap_volume(&c), second(&c)), (40, 90));
@@ -510,7 +583,7 @@ mod tests {
     #[test]
     fn painting_bars_moves_every_lane_together_and_keeps_their_difference() {
         let (mut c, normal) = normal_80_clap_50();
-        let mut stroke = ControllerStroke::start(&mut c, bar(900.0, 20.0, Mods::ALT), 1.0, None, None).unwrap();
+        let mut stroke = ControllerStroke::start(&mut c, bar(900.0, 20.0, Mods::ALT), 1.0, None, None, ToolKind::Select).unwrap();
         stroke.apply(&mut c, bar(1100.0, 20.0, Mods::ALT));
         assert_eq!(normal_and_clap(&c, &normal), (20, 5), "the clap stops at 5");
         stroke.apply(&mut c, bar(1100.0, 90.0, Mods::ALT));
@@ -529,7 +602,7 @@ mod tests {
             (moment.hit_volume(&normal), moment.hit_volume(&clap()))
         };
         assert_eq!((normal_and_clap(&c, &normal), second(&c)), ((80, 50), (100, 90)));
-        let mut stroke = ControllerStroke::start(&mut c, bar(900.0, 20.0, Mods::ALT), 1.0, None, None).unwrap();
+        let mut stroke = ControllerStroke::start(&mut c, bar(900.0, 20.0, Mods::ALT), 1.0, None, None, ToolKind::Select).unwrap();
         stroke.apply(&mut c, bar(1600.0, 20.0, Mods::ALT));
         assert_eq!((normal_and_clap(&c, &normal), second(&c)), ((20, 5), (20, 10)));
         stroke.apply(&mut c, bar(1600.0, 60.0, Mods::ALT));
@@ -544,11 +617,55 @@ mod tests {
         let (mut c, normal) = normal_80_clap_50();
         let scope = BTreeSet::from([normal.clone()]);
         let mut stroke =
-            ControllerStroke::start(&mut c, bar(900.0, 25.0, Mods::ALT), 1.0, Some(&scope), Some(&normal)).unwrap();
+            ControllerStroke::start(&mut c, bar(900.0, 25.0, Mods::ALT), 1.0, Some(&scope), Some(&normal), ToolKind::Select).unwrap();
         stroke.finish(&mut c, bar(1100.0, 25.0, Mods::ALT));
         assert_eq!(normal_and_clap(&c, &normal), (25, 50), "unscoped clap stays at 50");
         c.undo();
         assert_eq!(normal_and_clap(&c, &normal), (80, 50));
+    }
+
+    #[test]
+    fn draw_tool_paints_smoothly_handles_click_in_place_and_cancels_empty_drag() {
+        let (mut c, normal) = normal_80_clap_50();
+        let scope = BTreeSet::from([normal.clone()]);
+        // Empty-space sweep with Draw tool leaves history clean (cancels rather than committing).
+        let before_undo = c.history.can_undo();
+        let mut empty =
+            ControllerStroke::start(&mut c, bar(200.0, 30.0, Mods::NONE), 1.0, Some(&scope), Some(&normal), ToolKind::Draw).unwrap();
+        empty.finish(&mut c, bar(400.0, 60.0, Mods::NONE));
+        assert_eq!(c.history.can_undo(), before_undo);
+        assert_eq!((c.hitsounds().moments()[0].hit_volume(&normal), c.hitsounds().moments()[1].hit_volume(&normal)), (80, 100));
+
+        // Vertical drag at exact bar timestamp updates live on every frame (no 1-frame ramp lag).
+        let mut exact =
+            ControllerStroke::start(&mut c, bar(1000.0, 40.0, Mods::NONE), 0.2, Some(&scope), Some(&normal), ToolKind::Draw).unwrap();
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 40);
+        exact.apply(&mut c, bar(1000.0, 90.0, Mods::NONE));
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 90);
+        exact.apply(&mut c, bar(1000.0, 20.0, Mods::NONE));
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 20);
+        exact.finish(&mut c, bar(1000.0, 20.0, Mods::NONE));
+        c.undo();
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 80);
+
+        // Click 6 px off-center (30 ms at zoom 0.2) + 1 px wobble stays smoothly anchored until unanchored.
+        let mut tap =
+            ControllerStroke::start(&mut c, bar(1030.0, 40.0, Mods::NONE), 0.2, Some(&scope), Some(&normal), ToolKind::Draw).unwrap();
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 40);
+        tap.apply(&mut c, bar(1035.0, 55.0, Mods::NONE));
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 55);
+        tap.finish(&mut c, bar(1035.0, 55.0, Mods::NONE));
+        c.undo();
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 80);
+
+        // Fast horizontal Draw sweep interpolates both moments in one undo step.
+        let mut sweep =
+            ControllerStroke::start(&mut c, bar(900.0, 20.0, Mods::NONE), 1.0, Some(&scope), Some(&normal), ToolKind::Draw).unwrap();
+        sweep.finish(&mut c, bar(1600.0, 90.0, Mods::NONE));
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 30);
+        assert_eq!(c.hitsounds().moments()[1].hit_volume(&normal), 80);
+        c.undo();
+        assert_eq!((c.hitsounds().moments()[0].hit_volume(&normal), c.hitsounds().moments()[1].hit_volume(&normal)), (80, 100));
     }
 
     #[test]
@@ -557,9 +674,9 @@ mod tests {
         let scope = BTreeSet::from([normal.clone()]);
         // Moment 0 is at 1000 ms (80%), moment 1 is at 1500 ms (100%). Midpoint 1250 ms expects ~90%.
         // Clicking far outside the +/-12 tolerance does not grab the segment.
-        assert!(ControllerStroke::start(&mut c, bar(1250.0, 40.0, Mods::NONE), 1.0, Some(&scope), Some(&normal)).is_none());
+        assert!(ControllerStroke::start(&mut c, bar(1250.0, 40.0, Mods::NONE), 1.0, Some(&scope), Some(&normal), ToolKind::Select).is_none());
         let mut stroke =
-            ControllerStroke::start(&mut c, bar(1250.0, 88.0, Mods::NONE), 1.0, Some(&scope), Some(&normal)).unwrap();
+            ControllerStroke::start(&mut c, bar(1250.0, 88.0, Mods::NONE), 1.0, Some(&scope), Some(&normal), ToolKind::Select).unwrap();
         assert_eq!((c.hitsounds().moments()[0].hit_volume(&normal), c.hitsounds().moments()[1].hit_volume(&normal)), (80, 100));
         stroke.finish(&mut c, bar(1250.0, 68.0, Mods::NONE));
         assert_eq!((c.hitsounds().moments()[0].hit_volume(&normal), c.hitsounds().moments()[1].hit_volume(&normal)), (60, 80));

@@ -4,12 +4,14 @@ use std::time::{Duration, Instant};
 
 mod async_song_decode;
 mod autosave;
+mod drum_map_setup;
 mod drum_vst_routing;
 mod greenline_cleanup;
 mod live_reload_and_paint;
 mod project_workflow_a;
 mod project_workflow_b;
 mod samples_and_stems;
+mod track_event_colors;
 
 fn open(app: &mut Application, path: PathBuf) {
     app.request_open(path);

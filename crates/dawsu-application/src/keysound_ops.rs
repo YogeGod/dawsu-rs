@@ -1,0 +1,474 @@
+//! Focused Keysounds editing and audio helpers extracted from `keysound_session.rs`
+//! to respect the workspace non-test LOC cap.
+
+use crate::Application;
+use dawsu_audio::{AudioClip, STRIP_HITSOUNDS, ScheduledSound};
+use dawsu_keysounding::{KeysoundDocument, KeysoundNote};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Returns whether any keysound track is currently soloed while Keysounds playback is active.
+pub(crate) fn has_keysound_solo(app: &Application) -> bool {
+    app.keysounds_playback && app.keysounds.document.tracks.iter().any(|t| t.solo)
+}
+
+/// Returns whether transport playback should mute the song due to active solos.
+pub(crate) fn song_muted_by_solo(app: &Application) -> bool {
+    (!app.solo.is_empty() || app.hitsounds_solo || has_keysound_solo(app)) && !app.song_solo
+}
+
+/// Returns whether transport playback should zero the shared hitsound/keysound bus gain
+/// (only when Song is soloed with no hitsound, lane, or keysound solo active).
+pub(crate) fn hitsound_bus_muted_by_solo(app: &Application) -> bool {
+    app.song_solo && !app.hitsounds_solo && app.solo.is_empty() && !has_keysound_solo(app)
+}
+
+/// Returns `(include_hitsounds, include_keysounds)` for transport cue scheduling under active solos.
+pub(crate) fn transport_cue_visibility(app: &Application) -> (bool, bool) {
+    let ks_solo = has_keysound_solo(app);
+    let any_hs_solo = app.hitsounds_solo || !app.solo.is_empty();
+    let include_hitsounds = any_hs_solo || (!app.song_solo && !ks_solo);
+    let include_keysounds = app.keysounds_playback && (ks_solo || (!app.song_solo && !any_hs_solo));
+    (include_hitsounds, include_keysounds)
+}
+
+/// Returns whether `track_id` is audible under current Mute and Solo rules.
+pub(crate) fn is_track_audible(doc: &KeysoundDocument, track_id: u64) -> bool {
+    let Some(track) = doc.tracks.iter().find(|t| t.id == track_id) else {
+        return false;
+    };
+    if track.muted {
+        return false;
+    }
+    let any_solo = doc.tracks.iter().any(|t| t.solo);
+    !any_solo || track.solo
+}
+
+/// Synchronizes live audition voices, pending preview channels, and transport playback after a
+/// keysound document mutation (especially Mute/Solo toggles, undo/redo, and track deletion).
+pub(crate) fn on_document_changed(app: &mut Application, stop_voices: bool) {
+    if stop_voices {
+        app.async_jobs.keysounds_preview_rx = None;
+        if let Some(audio) = app.audio.as_ref() {
+            audio.stop_auditions();
+        }
+    }
+    if stop_voices || app.keysounds_playback {
+        app.sync_audio();
+    }
+}
+
+/// Builds scheduled transport playback cues for all audible, non-muted keysound notes when
+/// Keysounds playback is active. Uses purely non-blocking cached synthesis (never disk/VST3 I/O).
+/// Synthesizes full-velocity normalized clips keyed by `(pitch, dur_bucket)` and applies note
+/// velocity once via `ScheduledSound::gain` as one-shots (`end_ms: None`, never looped).
+pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> {
+    if !app.keysounds_playback {
+        return Vec::new();
+    }
+    let mut cache: HashMap<(u8, u32), Arc<AudioClip>> = HashMap::new();
+    let mut cues = Vec::new();
+    for track in &app.keysounds.document.tracks {
+        if !is_track_audible(&app.keysounds.document, track.id) {
+            continue;
+        }
+        for note in &track.notes {
+            if note.muted || !note.start_ms.is_finite() || !note.end_ms.is_finite() {
+                continue;
+            }
+            let start_ms = note.start_ms.max(0.0);
+            let dur_ms = (note.end_ms - start_ms).clamp(40.0, 2000.0);
+            let dur_bucket = ((dur_ms / 25.0).round() as u32).max(2) * 25;
+            let clip = cache
+                .entry((note.pitch, dur_bucket))
+                .or_insert_with(|| {
+                    crate::keysound_session::synth_note_clip(
+                        note.pitch,
+                        127,
+                        f64::from(dur_bucket),
+                    )
+                })
+                .clone();
+            let gain = (f32::from(note.velocity) / 127.0).clamp(0.05, 1.0) * 0.8;
+            cues.push(ScheduledSound {
+                at_ms: start_ms,
+                end_ms: None,
+                clip,
+                gain,
+                strip_id: STRIP_HITSOUNDS,
+            });
+        }
+    }
+    cues
+}
+
+impl Application {
+    /// Enables or disables live Keysounds transport playback (synced with the native Keysounds
+    /// mode toggle). Resyncs scheduled audio immediately and stops lingering preview voices on exit.
+    pub fn set_keysounds_playback(&mut self, enabled: bool) {
+        if self.keysounds_playback == enabled {
+            return;
+        }
+        self.keysounds_playback = enabled;
+        if !enabled {
+            self.async_jobs.keysounds_preview_rx = None;
+            if let Some(audio) = self.audio.as_ref() {
+                audio.stop_auditions();
+            }
+        }
+        self.sync_audio();
+        self.bump_view_revision();
+    }
+}
+
+/// Appends a batch of notes to `track_id` in one undo step (`add_notes`), used by Keysounds
+/// Paste (`Ctrl+V`) and Duplicate (`Ctrl+D`).
+pub(crate) fn add_notes(app: &mut Application, track_id: Option<u64>, payload: &Value) -> Result<(), String> {
+    let id = track_id.ok_or("Missing trackId")?;
+    let items = payload
+        .get("notes")
+        .and_then(|v| v.as_array())
+        .ok_or("Missing notes")?;
+    let track = app
+        .keysounds
+        .document
+        .tracks
+        .iter_mut()
+        .find(|t| t.id == id)
+        .ok_or("Keysound track not found")?;
+    for item in items {
+        let start_ms = item
+            .get("startMs")
+            .and_then(|v| v.as_f64())
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.0)
+            .max(0.0);
+        let end_ms = item
+            .get("endMs")
+            .and_then(|v| v.as_f64())
+            .filter(|v| v.is_finite())
+            .unwrap_or(start_ms + 200.0)
+            .max(start_ms + 20.0);
+        let pitch = item.get("pitch").and_then(|v| v.as_u64()).unwrap_or(60).min(127) as u8;
+        let velocity = item
+            .get("velocity")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(100)
+            .clamp(1, 127) as u8;
+        let mut note = KeysoundNote::new(start_ms, end_ms, pitch, velocity);
+        note.color = item
+            .get("color")
+            .and_then(|v| v.as_str())
+            .and_then(dawsu_hitsounding::colors::normalize_hex_color);
+        track.notes.push(note);
+    }
+    track.sort_notes();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dawsu_test_support::Scratch;
+    use serde_json::json;
+
+    #[test]
+    fn keysound_playback_cues_and_pending_previews_honor_mute_and_solo() {
+        let scratch = Scratch::new("keysound-ops-solo-mute-playback");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.set_keysounds_playback(true);
+
+        let r1 = app.keysounds_action(&json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+        let t1 = r1["activeTrackId"].as_u64().unwrap();
+        let r2 = app.keysounds_action(&json!({ "kind": "add_track", "name": "Bass" })).unwrap();
+        let t2 = r2["activeTrackId"].as_u64().unwrap();
+        app.keysounds_action(&json!({
+            "kind": "add_note", "trackId": t1, "startMs": 500.0, "endMs": 800.0, "pitch": 60, "velocity": 100
+        }))
+        .unwrap();
+        app.keysounds_action(&json!({
+            "kind": "add_note", "trackId": t2, "startMs": 1000.0, "endMs": 1300.0, "pitch": 48, "velocity": 100
+        }))
+        .unwrap();
+
+        // Both tracks audible -> 2 scheduled playback cues.
+        assert_eq!(scheduled_keysound_cues(&app).len(), 2);
+
+        // Mute Track 1 -> cancels pending preview & drops Track 1 from scheduled cues.
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.async_jobs.keysounds_preview_rx = Some(rx);
+        let _ = tx.send((Some(t1), crate::keysound_session::synth_note_clip(60, 100, 120.0), 0.8));
+        app.keysounds_action(&json!({ "kind": "toggle_mute", "trackId": t1 })).unwrap();
+        assert!(app.async_jobs.keysounds_preview_rx.is_none(), "toggle_mute must drop stale preview channel");
+        let cues_muted = scheduled_keysound_cues(&app);
+        assert_eq!(cues_muted.len(), 1);
+        assert!((cues_muted[0].at_ms - 1000.0).abs() < 1e-6);
+
+        // Unmute Track 1, then Solo Track 1 -> only Track 1 plays; Track 2 is excluded.
+        app.keysounds_action(&json!({ "kind": "toggle_mute", "trackId": t1 })).unwrap();
+        app.keysounds_action(&json!({ "kind": "toggle_solo", "trackId": t1 })).unwrap();
+        let cues_solo = scheduled_keysound_cues(&app);
+        assert_eq!(cues_solo.len(), 1);
+        assert!((cues_solo[0].at_ms - 500.0).abs() < 1e-6);
+
+        // Undo solo -> both tracks audible again.
+        app.keysounds_action(&json!({ "kind": "undo" })).unwrap();
+        assert_eq!(scheduled_keysound_cues(&app).len(), 2);
+
+        // Turning Keysounds playback off removes keysound cues from transport playback.
+        app.set_keysounds_playback(false);
+        assert!(scheduled_keysound_cues(&app).is_empty());
+    }
+
+    #[test]
+    fn scheduled_keysound_cues_play_one_shot_and_scale_velocity_linearly() {
+        let scratch = Scratch::new("keysound-ops-one-shot-linear-vel");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.set_keysounds_playback(true);
+        let r = app.keysounds_action(&json!({ "kind": "add_track", "name": "Piano" })).unwrap();
+        let tid = r["activeTrackId"].as_u64().unwrap();
+        // Duration 112 ms rounds to 100 ms bucket: end_ms must be None so Mixer never loops the clip.
+        app.keysounds_action(&json!({
+            "kind": "add_note", "trackId": tid, "startMs": 100.0, "endMs": 212.0, "pitch": 60, "velocity": 64
+        }))
+        .unwrap();
+        app.keysounds_action(&json!({
+            "kind": "add_note", "trackId": tid, "startMs": 300.0, "endMs": 412.0, "pitch": 60, "velocity": 127
+        }))
+        .unwrap();
+
+        let cues = scheduled_keysound_cues(&app);
+        assert_eq!(cues.len(), 2);
+        assert!(cues.iter().all(|c| c.end_ms.is_none()), "keysound cues must be one-shots, not looped slides");
+        assert!(Arc::ptr_eq(&cues[0].clip, &cues[1].clip), "same (pitch, dur_bucket) must reuse cached clip");
+        let peak_soft = cues[0].clip.samples.iter().fold(0.0f32, |m, &s| m.max(s.abs())) * cues[0].gain;
+        let peak_loud = cues[1].clip.samples.iter().fold(0.0f32, |m, &s| m.max(s.abs())) * cues[1].gain;
+        let ratio = peak_soft / peak_loud;
+        assert!(
+            (ratio - (64.0 / 127.0)).abs() < 0.02,
+            "velocity scaling must be linear (expected ~{:.3}, got {ratio:.3})",
+            64.0 / 127.0
+        );
+    }
+
+    #[test]
+    fn soloing_keysound_track_mutes_song_and_hitsounds_until_unsoloed() {
+        let scratch = Scratch::new("keysound-ops-solo-mutes-song-and-hitsounds");
+        let map_dir = scratch.path("mapset");
+        std::fs::create_dir_all(&map_dir).unwrap();
+        let map_path = map_dir.join("Artist - Song (Mapper) [Hard].osu");
+        let osu = concat!(
+            "osu file format v14\r\n",
+            "[General]\r\nMode:0\r\n",
+            "[Metadata]\r\nArtist:Artist\r\nTitle:Song\r\nCreator:Mapper\r\nVersion:Hard\r\n",
+            "[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n",
+            "[TimingPoints]\r\n0,500,4,1,0,100,1,0\r\n",
+            "[HitObjects]\r\n256,192,2000,1,8,0:0:0:0:\r\n",
+        );
+        std::fs::write(&map_path, osu.as_bytes()).unwrap();
+
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.open_now(crate::OpenSource::Map(map_path));
+        while app.document().is_none() || app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+
+        // Insert dummy hitsound clips for every lane in the beatmap and a constant song clip so
+        // `scheduled_sounds(doc)` and `Mixer::render` exercise real cues and song audio.
+        let hs_clip = Arc::new(AudioClip {
+            samples: vec![0.4; 480],
+            channels: 1,
+            sample_rate: 48_000,
+        });
+        let lanes: Vec<_> = app
+            .document()
+            .unwrap()
+            .composer
+            .hitsounds()
+            .lanes()
+            .iter()
+            .map(|l| (l.identity.clone(), l.plays_as()))
+            .collect();
+        assert!(lanes.len() >= 2, "expected hitnormal + clap lanes");
+        for (_, played) in &lanes {
+            app.samples.insert(played.clone(), hs_clip.clone());
+        }
+        let clap_lane = lanes
+            .iter()
+            .find(|(id, _)| matches!(id, dawsu_foundation::SampleIdentity::Standard { sound: dawsu_foundation::Sound::Hit(dawsu_foundation::Hitsound::Clap), .. }))
+            .expect("clap lane")
+            .0
+            .clone();
+        app.song = Some(Arc::new(AudioClip {
+            samples: vec![0.25; 48_000 * 3],
+            channels: 1,
+            sample_rate: 48_000,
+        }));
+        app.preferences.song_gain = 1.0;
+        app.preferences.hitsound_gain = 1.0;
+
+        let count_at = |app: &Application, target_ms: f64| {
+            app.scheduled_sounds(app.document().unwrap())
+                .into_iter()
+                .filter(|c| (c.at_ms - target_ms).abs() < 1e-6)
+                .count()
+        };
+        let render_at = |app: &Application, pos_ms: f64| {
+            let mut mixer = dawsu_audio::Mixer::new(48_000);
+            mixer.song = app.active_song_clip();
+            mixer.song_gain = app.playback_song_gain();
+            mixer.hitsound_gain = app.playback_hitsound_gain();
+            mixer.cues = app.scheduled_sounds(app.document().unwrap());
+            mixer.seek(pos_ms);
+            mixer.playing = true;
+            let mut buf = [0.0f32; 256];
+            mixer.render(&mut buf, 1);
+            buf.into_iter().fold(0.0f32, |m, s| m.max(s.abs()))
+        };
+        let arm_sync_sentinel = |app: &mut Application| {
+            app.cached_listen_version = u64::MAX;
+        };
+        let assert_synced = |app: &Application, context: &str| {
+            let expected = app.document().unwrap().composer.listen_version;
+            assert_eq!(app.cached_listen_version, expected, "expected sync_audio() on {context}");
+        };
+
+        // Baseline: song gain > 0, hitsound gain > 0, and hitsound cues at 2000 ms are scheduled.
+        assert!(app.playback_song_gain() > 0.0);
+        assert!(app.playback_hitsound_gain() > 0.0);
+        assert_eq!(count_at(&app, 2000.0), 2);
+
+        // Enable Keysounds playback and add two tracks with notes at 500 ms and 1200 ms.
+        arm_sync_sentinel(&mut app);
+        let rev_before = app.view_revision;
+        app.set_keysounds_playback(true);
+        assert_synced(&app, "set_keysounds_playback(true)");
+        assert!(app.view_revision > rev_before);
+
+        let r1 = app.keysounds_action(&json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+        let t1 = r1["activeTrackId"].as_u64().unwrap();
+        let r2 = app.keysounds_action(&json!({ "kind": "add_track", "name": "Bass" })).unwrap();
+        let t2 = r2["activeTrackId"].as_u64().unwrap();
+        app.keysounds_action(&json!({
+            "kind": "add_note", "trackId": t1, "startMs": 500.0, "endMs": 800.0, "pitch": 60, "velocity": 100
+        }))
+        .unwrap();
+        app.keysounds_action(&json!({
+            "kind": "add_note", "trackId": t2, "startMs": 1200.0, "endMs": 1500.0, "pitch": 48, "velocity": 100
+        }))
+        .unwrap();
+
+        // Save an unsoloed .dawsuks snapshot for the live load_dawsuks resync check below.
+        let unsoloed_path = scratch.path("unsoloed.dawsuks");
+        app.keysounds_action(&json!({
+            "kind": "save_dawsuks", "path": unsoloed_path.to_string_lossy()
+        }))
+        .unwrap();
+
+        assert_eq!(app.scheduled_sounds(app.document().unwrap()).len(), 4);
+        assert_eq!(count_at(&app, 500.0), 1);
+        assert_eq!(count_at(&app, 1200.0), 1);
+        assert_eq!(count_at(&app, 2000.0), 2);
+
+        // Solo Track 1: immediately resyncs live audio, mutes song, excludes hitsounds & Track 2.
+        arm_sync_sentinel(&mut app);
+        app.keysounds_action(&json!({ "kind": "toggle_solo", "trackId": t1 })).unwrap();
+        assert_synced(&app, "toggle_solo on");
+        assert_eq!(app.playback_song_gain(), 0.0);
+        assert!(app.playback_hitsound_gain() > 0.0);
+        let cues = app.scheduled_sounds(app.document().unwrap());
+        assert_eq!(cues.len(), 1, "only Track 1 keysound cue should be scheduled");
+        assert!((cues[0].at_ms - 500.0).abs() < 1e-6);
+        assert_eq!(count_at(&app, 1200.0), 0);
+        assert_eq!(count_at(&app, 2000.0), 0);
+        assert!(render_at(&app, 500.0) > 0.01, "soloed Track 1 must render audio");
+        assert!(render_at(&app, 2000.0) < 1e-6, "song and hitsounds must be silent at 2000 ms");
+
+        // Explicit Song Solo overrides keysound-solo song mute while keeping hitsounds excluded.
+        arm_sync_sentinel(&mut app);
+        app.set_song_solo(true);
+        assert_synced(&app, "set_song_solo(true)");
+        assert!(app.playback_song_gain() > 0.0);
+        assert!(app.playback_hitsound_gain() > 0.0);
+        assert_eq!(app.scheduled_sounds(app.document().unwrap()).len(), 1);
+        assert_eq!(count_at(&app, 500.0), 1);
+        assert_eq!(count_at(&app, 2000.0), 0);
+        assert!((render_at(&app, 2000.0) - 0.25).abs() < 0.02, "song plays without hitsounds at 2000 ms");
+
+        app.set_song_solo(false);
+        assert_eq!(app.playback_song_gain(), 0.0);
+
+        // Explicit Hitsounds Solo overrides keysound-solo hitsound mute while Track 1 stays soloed.
+        arm_sync_sentinel(&mut app);
+        app.set_hitsounds_solo(true);
+        assert_synced(&app, "set_hitsounds_solo(true)");
+        assert_eq!(app.playback_song_gain(), 0.0);
+        assert_eq!(count_at(&app, 500.0), 1);
+        assert_eq!(count_at(&app, 1200.0), 0);
+        assert_eq!(count_at(&app, 2000.0), 2);
+        app.set_hitsounds_solo(false);
+        assert_eq!(count_at(&app, 2000.0), 0);
+
+        // Explicit lane solo overrides keysound-solo hitsound mute for just the soloed lane.
+        arm_sync_sentinel(&mut app);
+        app.solo(clap_lane.clone());
+        assert_synced(&app, "lane solo on");
+        assert_eq!(app.playback_song_gain(), 0.0);
+        assert_eq!(count_at(&app, 500.0), 1);
+        assert_eq!(count_at(&app, 1200.0), 0);
+        assert_eq!(count_at(&app, 2000.0), 1);
+        app.solo(clap_lane);
+        assert_eq!(count_at(&app, 2000.0), 0);
+
+        // Muting the soloed keysound track triggers live resync and drops its cue while song stays muted.
+        arm_sync_sentinel(&mut app);
+        app.keysounds_action(&json!({ "kind": "toggle_mute", "trackId": t1 })).unwrap();
+        assert_synced(&app, "toggle_mute on soloed track");
+        assert_eq!(app.playback_song_gain(), 0.0);
+        assert!(app.scheduled_sounds(app.document().unwrap()).is_empty());
+        app.keysounds_action(&json!({ "kind": "toggle_mute", "trackId": t1 })).unwrap();
+        assert_eq!(count_at(&app, 500.0), 1);
+
+        // Unsolo Track 1: restores song gain, hitsounds, and both keysound tracks.
+        arm_sync_sentinel(&mut app);
+        app.keysounds_action(&json!({ "kind": "toggle_solo", "trackId": t1 })).unwrap();
+        assert_synced(&app, "toggle_solo off");
+        assert!(app.playback_song_gain() > 0.0);
+        assert!(app.playback_hitsound_gain() > 0.0);
+        assert_eq!(app.scheduled_sounds(app.document().unwrap()).len(), 4);
+        assert_eq!(count_at(&app, 500.0), 1);
+        assert_eq!(count_at(&app, 1200.0), 1);
+        assert_eq!(count_at(&app, 2000.0), 2);
+
+        // Switching out of Keysounds tab while Track 1 is soloed must NOT silently mute the map.
+        app.keysounds_action(&json!({ "kind": "toggle_solo", "trackId": t1 })).unwrap();
+        assert_eq!(app.playback_song_gain(), 0.0);
+        arm_sync_sentinel(&mut app);
+        app.set_keysounds_playback(false);
+        assert_synced(&app, "set_keysounds_playback(false)");
+        assert!(app.playback_song_gain() > 0.0);
+        assert!(app.playback_hitsound_gain() > 0.0);
+        assert_eq!(app.scheduled_sounds(app.document().unwrap()).len(), 2);
+        assert_eq!(count_at(&app, 2000.0), 2);
+
+        // Returning to Keysounds tab immediately re-engages Track 1 solo on live playback.
+        arm_sync_sentinel(&mut app);
+        app.set_keysounds_playback(true);
+        assert_synced(&app, "set_keysounds_playback(true) with solo retained");
+        assert_eq!(app.playback_song_gain(), 0.0);
+        assert_eq!(app.scheduled_sounds(app.document().unwrap()).len(), 1);
+        assert_eq!(count_at(&app, 500.0), 1);
+
+        // Loading an unsoloed .dawsuks project while Track 1 is soloed must resync live audio too.
+        arm_sync_sentinel(&mut app);
+        app.keysounds_action(&json!({
+            "kind": "load_dawsuks", "path": unsoloed_path.to_string_lossy()
+        }))
+        .unwrap();
+        assert_synced(&app, "load_dawsuks");
+        assert!(app.playback_song_gain() > 0.0);
+        assert_eq!(app.scheduled_sounds(app.document().unwrap()).len(), 4);
+    }
+}

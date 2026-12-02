@@ -19,14 +19,22 @@ pub mod dll;
 #[cfg(windows)]
 mod mme;
 pub mod pdc;
+pub mod probe;
 pub mod ring;
 mod rt_thread;
+pub mod telemetry;
 #[cfg(windows)]
 mod wasapi_low_latency;
 
 pub use dll::{AudioClockDll, ClockSnapshot, ClockSnapshotSlot, monotonic_rel_ns};
 pub use pdc::{DelayLine, PdcEdgeDelay, PdcNode, PdcPlan, compute_pdc};
+pub use probe::{AudioCodec, AudioFileMetadata, probe_metadata};
 pub use ring::{CachePadded, SpscConsumer, SpscProducer, spsc_ring};
+pub use telemetry::AudioTelemetryHandle;
+use telemetry::{
+    AudioTelemetry, LISTEN_PROGRESS_IDLE, pack_f32_pair, pack_listen_progress, unpack_f32_pair,
+    unpack_listen_progress,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -187,12 +195,19 @@ pub fn decode_bytes(bytes: Vec<u8>, extension: Option<&str>) -> Result<Arc<Audio
     decode_source(Box::new(std::io::Cursor::new(bytes)), extension, "memory", &|| false, None)
 }
 pub fn decode_prefix(path: &Path, max_frames: usize) -> Result<Arc<AudioClip>, String> {
+    decode_prefix_with_cancel(path, max_frames, &|| false)
+}
+pub fn decode_prefix_with_cancel(
+    path: &Path,
+    max_frames: usize,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Arc<AudioClip>, String> {
     let source = File::open(path).map_err(|e| format!("Opening {}: {e}", path.display()))?;
     decode_source(
         Box::new(source),
         path.extension().and_then(|s| s.to_str()),
         &path.display().to_string(),
-        &|| false,
+        cancel,
         Some(max_frames.max(1)),
     )
 }
@@ -1234,6 +1249,10 @@ impl Mixer {
             });
         }
     }
+    /// Immediately silences all ringing one-shot audition voices (e.g. on track mute/solo).
+    pub fn stop_auditions(&mut self) {
+        self.voices.clear();
+    }
     /// Plays `clip` in place of the current Listen clip, or stops Listen with `None`. Lane
     /// auditions keep playing either way.
     pub fn listen(&mut self, clip: Option<Arc<AudioClip>>) {
@@ -1751,27 +1770,13 @@ enum Command {
     Play(bool, u64),
     Seek(f64, u64),
     Audition(Arc<AudioClip>, f32),
-    Listen(Option<Arc<AudioClip>>),
+    StopAuditions,
+    Listen(Option<Arc<AudioClip>>, u64),
     Gains(f32, f32),
     HitsoundGain(f32),
     Cycle(Option<(f64, f64)>),
     Offset(f64),
     KeepPitch(bool),
-}
-
-#[derive(Default)]
-pub(crate) struct AudioTelemetry {
-    pub(crate) position: CachePadded<AtomicU64>,
-    pub(crate) playing: CachePadded<AtomicBool>,
-    pub(crate) command_seq: CachePadded<AtomicU64>,
-    pub(crate) peak: CachePadded<AtomicU32>,
-    pub(crate) master_peak_lr: CachePadded<AtomicU64>,
-    pub(crate) master_rms_lr: CachePadded<AtomicU64>,
-    pub(crate) phase_corr: CachePadded<AtomicU32>,
-    pub(crate) bus_peaks: CachePadded<AtomicU64>,
-    pub(crate) underruns: CachePadded<AtomicU64>,
-    pub(crate) observed_buffer_frames: CachePadded<AtomicU32>,
-    pub(crate) pdc_latency_samples: CachePadded<AtomicU32>,
 }
 
 const SPECTRUM_TAP_CAP: usize = 16_384;
@@ -2249,12 +2254,25 @@ impl AudioEngine {
 
     /// Plays `clip` in place of the current Listen clip; `None` stops Listen.
     pub fn listen(&self, clip: Option<Arc<AudioClip>>) {
+        let dur_ms = clip.as_ref().map(|c| c.duration_ms());
         let clip = self.listen.start(clip);
-        self.send_command(Command::Listen(clip), true);
+        let initial = dur_ms.map_or(LISTEN_PROGRESS_IDLE, |dur| pack_listen_progress(0.0, dur));
+        let _ = send_sequenced_command_with_retry(
+            &self.cmd_tx,
+            &self.retired_live_sources,
+            &self.retired_fx_graphs,
+            &self.telemetry.listen_seq,
+            |seq| Command::Listen(clip.clone(), seq),
+            || self.telemetry.listen_progress.store(initial, Ordering::Release),
+        );
     }
     /// Whether a Listen clip is still playing.
     pub fn is_listening(&self) -> bool {
         self.listen.is_listening()
+    }
+    /// Sample-accurate `(position_ms, duration_ms)` of the active Listen clip, or `None` when idle.
+    pub fn listen_progress(&self) -> Option<(f64, f64)> {
+        unpack_listen_progress(self.telemetry.listen_progress.load(Ordering::Acquire))
     }
 
     pub fn play(&self, on: bool) {
@@ -2276,6 +2294,9 @@ impl AudioEngine {
         auditions.push(clip.clone());
         drop(auditions);
         self.send_command(Command::Audition(clip, gain), false);
+    }
+    pub fn stop_auditions(&self) {
+        self.send_command(Command::StopAuditions, true);
     }
     pub fn gains(&self, song: f32, master: f32) {
         self.send_command(
@@ -2342,63 +2363,6 @@ impl AudioEngine {
     pub fn clock_snapshot(&self) -> Option<ClockSnapshot> {
         self.clock_slot.load()
     }
-}
-
-/// Cloneable lock-free handle to an [`AudioEngine`]'s real-time telemetry atomics.
-#[derive(Clone)]
-pub struct AudioTelemetryHandle(Arc<AudioTelemetry>);
-
-impl AudioTelemetryHandle {
-    pub fn position_ms(&self) -> f64 {
-        f64::from_bits(self.0.position.load(Ordering::Relaxed))
-    }
-
-    pub fn is_playing(&self) -> bool {
-        self.0.playing.load(Ordering::Relaxed)
-    }
-
-    pub fn peaks(&self) -> (f32, f32, f32) {
-        let master = f32::from_bits(self.0.peak.load(Ordering::Relaxed));
-        let packed = self.0.bus_peaks.load(Ordering::Relaxed);
-        let song = f32::from_bits((packed >> 32) as u32);
-        let hitsounds = f32::from_bits(packed as u32);
-        (master, song, hitsounds)
-    }
-
-    pub fn stereo_peaks(&self) -> (f32, f32) {
-        unpack_f32_pair(self.0.master_peak_lr.load(Ordering::Relaxed))
-    }
-
-    pub fn stereo_rms(&self) -> (f32, f32) {
-        unpack_f32_pair(self.0.master_rms_lr.load(Ordering::Relaxed))
-    }
-
-    pub fn phase_correlation(&self) -> f32 {
-        f32::from_bits(self.0.phase_corr.load(Ordering::Relaxed))
-    }
-
-    pub fn underruns(&self) -> u64 {
-        self.0.underruns.load(Ordering::Relaxed)
-    }
-
-    pub fn pdc_latency_samples(&self) -> u32 {
-        self.0.pdc_latency_samples.load(Ordering::Relaxed)
-    }
-}
-
-#[inline]
-fn pack_f32_pair(a: f32, b: f32) -> u64 {
-    let a = if a.is_finite() { a } else { 0.0 };
-    let b = if b.is_finite() { b } else { 0.0 };
-    ((a.to_bits() as u64) << 32) | (b.to_bits() as u64)
-}
-
-#[inline]
-fn unpack_f32_pair(packed: u64) -> (f32, f32) {
-    (
-        f32::from_bits((packed >> 32) as u32),
-        f32::from_bits(packed as u32),
-    )
 }
 
 fn send_command_with_retry(
@@ -2496,6 +2460,7 @@ struct StreamRender {
     clock_dll: AudioClockDll,
     clock_generation: u64,
     applied_seq: u64,
+    applied_listen_seq: u64,
     channels: usize,
     scratch: Vec<f32>,
     rt_promotion: bool,
@@ -2531,6 +2496,7 @@ impl StreamRender {
             clock_dll: AudioClockDll::new(0.1),
             clock_generation: 0,
             applied_seq: 0,
+            applied_listen_seq: 0,
             channels,
             scratch: vec![0.0; samples],
             rt_promotion: false,
@@ -2620,7 +2586,11 @@ impl StreamRender {
                     reset_dll = true;
                 }
                 Command::Audition(clip, gain) => self.mixer.audition(clip, gain),
-                Command::Listen(clip) => self.mixer.listen(clip),
+                Command::StopAuditions => self.mixer.stop_auditions(),
+                Command::Listen(clip, seq) => {
+                    self.applied_listen_seq = self.applied_listen_seq.max(seq);
+                    self.mixer.listen(clip);
+                }
                 Command::Gains(song, master) => {
                     self.mixer.song_gain = song;
                     self.mixer.master_gain = master;
@@ -2746,6 +2716,15 @@ impl StreamRender {
                 .playing
                 .store(self.mixer.playing, Ordering::Relaxed);
         }
+        if self.applied_listen_seq >= self.telemetry.listen_seq.load(Ordering::Acquire) {
+            let packed = self.mixer.listen.as_ref().map_or(LISTEN_PROGRESS_IDLE, |v| {
+                let pos_ms = v.frame * 1000.0 / f64::from(v.clip.sample_rate.max(1));
+                pack_listen_progress(pos_ms, v.clip.duration_ms())
+            });
+            self.telemetry
+                .listen_progress
+                .store(packed, Ordering::Release);
+        }
     }
 }
 
@@ -2809,8 +2788,24 @@ impl RtBenchHarness {
         let _ = self.handles.cmd_tx.try_push(Command::Audition(clip, gain));
     }
 
+    pub fn stop_auditions(&mut self) {
+        let _ = self.handles.cmd_tx.try_push(Command::StopAuditions);
+    }
+
     pub fn listen(&mut self, clip: Option<Arc<AudioClip>>) {
-        let _ = self.handles.cmd_tx.try_push(Command::Listen(clip));
+        let initial = clip
+            .as_ref()
+            .map_or(LISTEN_PROGRESS_IDLE, |c| pack_listen_progress(0.0, c.duration_ms()));
+        let seq = self.handles.telemetry.listen_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        self.handles
+            .telemetry
+            .listen_progress
+            .store(initial, Ordering::Release);
+        let _ = self.handles.cmd_tx.try_push(Command::Listen(clip, seq));
+    }
+
+    pub fn listen_progress(&self) -> Option<(f64, f64)> {
+        unpack_listen_progress(self.handles.telemetry.listen_progress.load(Ordering::Acquire))
     }
 
     pub fn set_live_source(&mut self, source: Option<Box<dyn LiveAudioSource>>) {
@@ -3256,6 +3251,37 @@ mod listen_tests {
         mixer.listen(Some(clip(0.25, 2)));
         render(&mut mixer, 3);
         assert!(mixer.listen.is_none());
+    }
+
+    #[test]
+    fn listen_progress_is_seeded_immediately_advances_monotonically_and_clears_on_stop_or_end() {
+        let mut harness = RtBenchHarness::new(1000, 2);
+        assert_eq!(harness.listen_progress(), None);
+
+        // Pre-fill immediacy: seeded before first callback runs.
+        harness.listen(Some(clip(0.5, 100)));
+        assert_eq!(harness.listen_progress(), Some((0.0, 100.0)));
+
+        let mut buf = vec![0.0f32; 40 * 2];
+        harness.fill(&mut buf);
+        let (pos1, dur1) = harness.listen_progress().expect("still playing at 40 ms");
+        assert!((pos1 - 40.0).abs() < 0.1 && (dur1 - 100.0).abs() < 0.1, "got ({pos1}, {dur1})");
+
+        harness.fill(&mut buf);
+        let (pos2, dur2) = harness.listen_progress().expect("still playing at 80 ms");
+        assert!(pos2 > pos1 && (pos2 - 80.0).abs() < 0.1 && (dur2 - 100.0).abs() < 0.1);
+
+        // Pre-fill stop immediacy: clears before next callback.
+        harness.listen(None);
+        assert_eq!(harness.listen_progress(), None);
+        harness.fill(&mut buf);
+        assert_eq!(harness.listen_progress(), None);
+
+        // Natural end clears to None after clip finishes.
+        harness.listen(Some(clip(0.25, 30)));
+        assert_eq!(harness.listen_progress(), Some((0.0, 30.0)));
+        harness.fill(&mut buf);
+        assert_eq!(harness.listen_progress(), None);
     }
 
     #[test]
@@ -4121,6 +4147,30 @@ mod decode_tests {
             seq.load(Ordering::Acquire),
             7,
             "dropped sequenced command must not advance command_seq"
+        );
+    }
+
+    #[test]
+    fn stop_auditions_immediately_silences_active_preview_voices() {
+        let mut engine = RtBenchHarness::new(48_000, 2);
+        let clip = Arc::new(AudioClip {
+            samples: vec![0.5; 4800],
+            channels: 1,
+            sample_rate: 48_000,
+        });
+        engine.audition(clip, 1.0);
+        let mut before = vec![0.0f32; 128];
+        engine.fill(&mut before);
+        assert!(
+            before.iter().any(|&s| s.abs() > 0.1),
+            "audition voice must emit audio before stop_auditions"
+        );
+        engine.stop_auditions();
+        let mut after = vec![0.0f32; 128];
+        engine.fill(&mut after);
+        assert!(
+            after.iter().all(|&s| s.abs() < 1e-6),
+            "stop_auditions must immediately silence active audition voices"
         );
     }
 }

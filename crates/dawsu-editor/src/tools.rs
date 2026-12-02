@@ -176,6 +176,19 @@ pub trait ToolTarget {
     fn insert(&mut self, at: SongTime, row: i32) -> Option<Self::Item>;
     fn delete(&mut self, items: &[Self::Item]);
     fn move_by(&mut self, items: &[Self::Item], delta_ms: f64, delta_rows: i32);
+    /// Moves `items` by `(delta_ms, delta_rows)` without modifying selection and returns the
+    /// updated item handles (used by on-the-fly Paint `Alt` lane / `Shift` time modifiers).
+    fn move_items(
+        &mut self,
+        items: &[Self::Item],
+        delta_ms: f64,
+        delta_rows: i32,
+    ) -> Vec<Self::Item> {
+        self.move_by(items, delta_ms, delta_rows);
+        items.to_vec()
+    }
+    /// Clears any cached move-stroke baseline before starting a new on-the-fly modifier drag.
+    fn reset_move_anchor(&mut self) {}
     fn set_values(&mut self, values: &[(Self::Item, i32)]);
     /// Sets per-item values without shifting sibling items at the same moment.
     fn set_hit_values(&mut self, values: &[(Self::Item, i32)]) {
@@ -274,12 +287,12 @@ impl ToolKind {
                     "Toggle an item / select from the last clicked item in this lane"
                 ),
                 m!(
-                    "Double-click an item (Select tool)",
-                    "Move the playhead to it and hear it"
+                    "Double-click / drag an item (Select tool)",
+                    "Delete the hit and wipe any crossed hits on that lane"
                 ),
                 m!(
-                    "Double-click empty space (Select tool)",
-                    "Insert an item there, as Draw would"
+                    "Double-click / drag empty space (Select tool)",
+                    "Insert hits along the lane (drag up/down: volume, Alt: lane, Shift: time)"
                 ),
                 m!(
                     "Right-click a hit / drag (Select)",
@@ -338,15 +351,7 @@ enum Stroke<I> {
         start: PointerInput,
         dragged: bool,
     },
-    Paint {
-        row: i32,
-        last_time: SongTime,
-        start_y: f64,
-        base_volume: i32,
-        current_volume: i32,
-        volume_adjusted: bool,
-        created: Vec<I>,
-    },
+    Paint(crate::paint::PaintState<I>),
     Wipe {
         row: i32,
         last_time: SongTime,
@@ -507,22 +512,12 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
                         last_time: e.time,
                     });
                 } else {
-                    target.selection().clear();
-                    target.begin("Draw");
-                    let base_volume = target.insert_value().clamp(5, 100);
-                    let mut created = Vec::new();
-                    if let Some(item) = target.insert(at, e.row) {
-                        created.push(item);
-                    }
-                    self.stroke = Some(Stroke::Paint {
-                        row: e.row,
-                        last_time: at,
-                        start_y: e.y,
-                        base_volume,
-                        current_volume: base_volume,
-                        volume_adjusted: false,
-                        created,
-                    });
+                    self.stroke = Some(Stroke::Paint(crate::paint::begin(
+                        target,
+                        e,
+                        at,
+                        e.mods.alt(),
+                    )));
                 }
             }
             ToolKind::Erase => {
@@ -553,17 +548,20 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
 
     fn select_down<T: ToolTarget<Item = I>>(&mut self, target: &mut T, e: PointerInput) {
         let hit = target.hit_test(&e);
-        if e.click_count >= 2 {
+        if e.click_count >= 2 && e.mods == Mods::NONE && e.row >= 0 {
             match hit {
-                Some(item) => target.audition(&item),
+                Some(item) => {
+                    target.begin("Erase");
+                    target.selection().remove(&item);
+                    target.delete(&[item]);
+                    self.stroke = Some(Stroke::Wipe {
+                        row: e.row,
+                        last_time: e.time,
+                    });
+                }
                 None => {
-                    target.begin("Insert");
                     let at = target.snap(e.time);
-                    let inserted = target.insert(at, e.row);
-                    target.commit();
-                    if let Some(item) = inserted {
-                        target.selection().replace([item]);
-                    }
+                    self.stroke = Some(Stroke::Paint(crate::paint::begin(target, e, at, false)));
                 }
             }
             return;
@@ -686,60 +684,7 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
                     to_row: start.row.max(e.row),
                 });
             }
-            Stroke::Paint {
-                row,
-                last_time,
-                start_y,
-                base_volume,
-                current_volume,
-                volume_adjusted,
-                created,
-            } => {
-                let mut added_any = false;
-                for at in target.snap_steps(*last_time, e.time) {
-                    if (at.ms() - last_time.ms()).abs() < 1.0 {
-                        continue;
-                    }
-                    if target
-                        .in_range(
-                            SongTime::from_ms(at.ms() - 5.0),
-                            SongTime::from_ms(at.ms() + 5.0),
-                            *row,
-                            *row,
-                        )
-                        .is_empty()
-                        && let Some(item) = target.insert(at, *row)
-                    {
-                        created.push(item);
-                        added_any = true;
-                    }
-                    *last_time = at;
-                }
-                const DEADZONE_PX: f64 = 18.0;
-                const VOLUME_PER_PX: f64 = 0.35;
-                if added_any && !*volume_adjusted {
-                    // While actively drawing horizontally, re-anchor Y so natural hand drift never edits volume.
-                    *start_y = e.y;
-                } else {
-                    let dy = *start_y - e.y;
-                    if *volume_adjusted || dy.abs() >= DEADZONE_PX {
-                        *volume_adjusted = true;
-                        let effective_dy = if dy > 0.0 {
-                            (dy - DEADZONE_PX).max(0.0)
-                        } else {
-                            (dy + DEADZONE_PX).min(0.0)
-                        };
-                        let next_volume =
-                            (*base_volume + (effective_dy * VOLUME_PER_PX).round() as i32).clamp(5, 100);
-                        if (next_volume != *current_volume || added_any) && !created.is_empty() {
-                            *current_volume = next_volume;
-                            let updates: Vec<(I, i32)> =
-                                created.iter().cloned().map(|item| (item, *current_volume)).collect();
-                            target.set_hit_values(&updates);
-                        }
-                    }
-                }
-            }
+            Stroke::Paint(state) => crate::paint::moved(state, target, e),
             Stroke::Wipe { row, last_time } => {
                 let (from, to) = ordered(*last_time, e.time);
                 let mut crossed = target.in_range(from, to, *row, *row);
@@ -836,7 +781,7 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
                     target.set_range(None);
                 }
             }
-            Stroke::Paint { .. } | Stroke::Wipe { .. } | Stroke::Erase { .. } => target.commit(),
+            Stroke::Paint(_) | Stroke::Wipe { .. } | Stroke::Erase { .. } => target.commit(),
             Stroke::Ramp { start, last } => {
                 target.show_preview(ToolPreview::None);
                 let (from, to) = ordered(start.0, last.0);
@@ -870,7 +815,7 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
         if matches!(
             stroke,
             Stroke::Move { .. }
-                | Stroke::Paint { .. }
+                | Stroke::Paint(_)
                 | Stroke::Wipe { .. }
                 | Stroke::Erase { .. }
                 | Stroke::Marquee {
@@ -883,7 +828,7 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
         }
         match stroke {
             Stroke::Move { moved: true, .. }
-            | Stroke::Paint { .. }
+            | Stroke::Paint(_)
             | Stroke::Wipe { .. }
             | Stroke::Erase { .. } => target.cancel(),
             Stroke::Marquee { .. } | Stroke::Range { .. } | Stroke::Ramp { .. } => {

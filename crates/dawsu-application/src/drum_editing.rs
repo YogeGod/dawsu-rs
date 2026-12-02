@@ -13,7 +13,7 @@ use dawsu_osu_format::OsuFile;
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 
-pub(crate) type DrumMoveStroke = (Hitsounds, Vec<(HitKey, f64, i32)>, f64, i32);
+pub(crate) type DrumMoveStroke = (Hitsounds, Vec<(HitKey, f64, i32, Option<String>)>, f64, i32);
 
 pub(crate) fn is_hitnormal(lane: &SampleIdentity) -> bool {
     matches!(
@@ -387,6 +387,7 @@ impl ToolTarget for DrumRowTarget<'_> {
     }
 
     fn insert(&mut self, at: SongTime, row: i32) -> Option<HitKey> {
+        *self.move_stroke = None;
         let coord = usize::try_from(row).ok()?;
         let lanes = self.ctx.coord_lanes.get(coord)?;
         if lanes.is_empty() {
@@ -475,15 +476,20 @@ impl ToolTarget for DrumRowTarget<'_> {
                 .iter()
                 .filter_map(|k| {
                     let moment = base_hits.moments().get(k.moment)?;
-                    moment
-                        .has_hit(&k.lane)
-                        .then(|| (k.clone(), moment.time().ms(), moment.hit_volume(&k.lane)))
+                    moment.has_hit(&k.lane).then(|| {
+                        (
+                            k.clone(),
+                            moment.time().ms(),
+                            moment.hit_volume(&k.lane),
+                            moment.hit_color(&k.lane).map(str::to_owned),
+                        )
+                    })
                 })
                 .collect();
             if values.is_empty() {
                 return;
             }
-            values.sort_unstable_by(|(a, _, _), (b, _, _)| {
+            values.sort_unstable_by(|(a, _, _, _), (b, _, _, _)| {
                 (Some(a) != primary.as_ref(), a.moment, &a.lane)
                     .cmp(&(Some(b) != primary.as_ref(), b.moment, &b.lane))
             });
@@ -501,11 +507,11 @@ impl ToolTarget for DrumRowTarget<'_> {
         let mut new = Vec::new();
         let _ = self.composer.history.edit(true, |h| {
             *h = base_snapshot;
-            for (k, _, _) in &snapshot_values {
+            for (k, _, _, _) in &snapshot_values {
                 h.remove_hit(MomentId(k.moment), &k.lane);
             }
             let max_c = self.ctx.coord_lanes.len() as i32 - 1;
-            for (k, t, v) in snapshot_values {
+            for (k, t, v, color) in snapshot_values {
                 let orig_g = self.ctx.group_of_identity.get(&k.lane).copied();
                 let dest_members: &[SampleIdentity] = if let Some(g) = orig_g
                     && let Some(&old_c) = self.ctx.coord_of_group.get(&g)
@@ -538,7 +544,7 @@ impl ToolTarget for DrumRowTarget<'_> {
                 let lane = choose_member_lane(h, self.file, dest_ms, dest_members, preferred);
                 let moment = nearest_moment(h, dest_ms, 5.0)
                     .unwrap_or_else(|| h.add_moment(SongTime::from_ms(dest_ms), v));
-                h.add_hit_with_volume(moment, lane.clone(), v);
+                h.add_hit_with_volume_and_color(moment, lane.clone(), v, color.as_deref());
                 new.push(HitKey {
                     moment: moment.0,
                     lane,
@@ -557,11 +563,24 @@ impl ToolTarget for DrumRowTarget<'_> {
         self.composer.selected.replace(new);
     }
 
+    fn move_items(&mut self, items: &[HitKey], delta: f64, rows: i32) -> Vec<HitKey> {
+        let saved = self.composer.selected.snapshot();
+        self.move_by(items, delta, rows);
+        let moved = self.composer.selected.snapshot().0;
+        self.composer.selected.restore(saved);
+        moved
+    }
+
+    fn reset_move_anchor(&mut self) {
+        *self.move_stroke = None;
+    }
+
     fn set_values(&mut self, values: &[(HitKey, i32)]) {
         ToolTarget::set_values(self.composer, values);
     }
 
     fn set_hit_values(&mut self, values: &[(HitKey, i32)]) {
+        *self.move_stroke = None;
         ToolTarget::set_hit_values(self.composer, values);
     }
 

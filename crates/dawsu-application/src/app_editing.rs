@@ -4,10 +4,10 @@ use crate::{
 };
 use dawsu_editor::Selection;
 use dawsu_editor::commands::{EditorScope, HelpGroup, KeyOutcome, RunOutcome};
-use dawsu_editor::keys::{KeyChord, Mods};
+use dawsu_editor::keys::KeyChord;
 use dawsu_editor::tempo::SnapSpacing;
 use dawsu_editor::tools::{
-    PointerButton, PointerInput, PointerSurface, TimeRange, ToolKind, ToolPreview, ToolTarget,
+    PointerInput, PointerSurface, TimeRange, ToolKind, ToolPreview, ToolTarget,
 };
 use dawsu_editor::volume_ramp::RampShape;
 use dawsu_editor_composer::{Composer, HitKey};
@@ -146,6 +146,15 @@ impl ToolTarget for SamplesRowTarget<'_> {
             .move_by_in_view(items, delta_ms, delta_rows, Some(&self.vis));
     }
 
+    fn move_items(&mut self, items: &[HitKey], delta_ms: f64, delta_rows: i32) -> Vec<HitKey> {
+        self.composer
+            .move_items_in_view(items, delta_ms, delta_rows, Some(&self.vis))
+    }
+
+    fn reset_move_anchor(&mut self) {
+        self.composer.reset_move_anchor();
+    }
+
     fn set_values(&mut self, values: &[(HitKey, i32)]) {
         ToolTarget::set_values(self.composer, values);
     }
@@ -201,6 +210,13 @@ impl Application {
         }
         let document = self.document.as_mut().ok_or("No difficulty is open")?;
         layout.normalise();
+        let colours_changed = document
+            .lane_layout
+            .as_ref()
+            .is_none_or(|prev| prev.lane_colours != layout.lane_colours);
+        if colours_changed {
+            Self::sync_hitsounds_from_lane_layout(document, &layout);
+        }
         document.lane_layout = Some(layout);
         self.bump_view_revision();
         Ok(())
@@ -341,19 +357,13 @@ impl Application {
         if self.busy {
             return;
         }
-        if input.click_count >= 2 {
-            if matches!(phase, PointerPhase::Down)
-                && input.button == PointerButton::Left
-                && input.surface == PointerSurface::Grid
-                && input.mods == Mods::NONE
-                && self.tools.active() == ToolKind::Select
-                && !self.is_stroke_open()
-            {
-                self.select_double_click(input, visible_rows);
+        let Some(d) = self.document.as_mut() else { return };
+        if matches!(self.controller_stroke, Some(controller::ControllerStroke::Transform(_))) {
+            if matches!(phase, PointerPhase::Cancel) {
+                self.cancel_controller_stroke();
             }
             return;
         }
-        let Some(d) = self.document.as_mut() else { return };
         if let Some(stroke) = &mut self.controller_stroke {
             match phase {
                 PointerPhase::Down => {}
@@ -390,6 +400,7 @@ impl Application {
                         self.zoom,
                         scope.as_ref(),
                         active_slot.as_ref(),
+                        self.tools.active(),
                     );
                 }
                 return;
@@ -431,72 +442,24 @@ impl Application {
             }
         }
     }
-    pub(crate) fn select_double_click(&mut self, input: PointerInput, visible_rows: Option<&[usize]>) {
-        let Some(document) = self.document.as_mut() else { return };
-        let Ok(row) = usize::try_from(input.row) else { return };
-        if row >= document.composer.lanes.len() {
-            return;
-        }
-        let primary_row = self
-            .drum_row_groups
-            .as_ref()
-            .and_then(|g| g.members_for_row(row))
-            .and_then(|m| m.first().copied())
-            .unwrap_or(row);
-        self.active_lane = primary_row;
-
-        if let Some(groups) = self.drum_row_groups.as_ref() {
-            let ctx = crate::drum_editing::DrumGroupContext::new(
-                groups,
-                &document.composer.lanes,
-                visible_rows,
-            );
-            let translated = ctx.translate_pointer(input);
-            let mut target = crate::drum_editing::DrumRowTarget {
-                composer: &mut document.composer,
-                file: &document.file,
-                ctx,
-                move_stroke: &mut self.drum_move_stroke,
-            };
-            if let Some(hit) = target.hit_test(&translated) {
-                let moment = &document.composer.hitsounds().moments()[hit.moment];
-                let time = moment.time().ms();
-                let gain = moment.hit_volume(&hit.lane) as f32 / 100.0;
-                let lane = hit.lane.clone();
-                document.composer.selected.replace([hit]);
-                self.seek(time);
-                self.audition_lane(&lane, gain);
-            } else {
-                self.tools.down(&mut target, translated);
-                self.tools.up(&mut target, translated);
-            }
-        } else {
-            let composer = &mut document.composer;
-            if let Some(hit) = composer.hit_test(&input) {
-                let moment = &composer.hitsounds().moments()[hit.moment];
-                let time = moment.time().ms();
-                let gain = moment.hit_volume(&hit.lane) as f32 / 100.0;
-                let lane = hit.lane.clone();
-                composer.selected.replace([hit]);
-                self.seek(time);
-                self.audition_lane(&lane, gain);
-            } else {
-                self.tools.down(composer, input);
-                self.tools.up(composer, input);
-            }
-        }
-        self.bump_view_revision();
-    }
-
     pub fn go_to_history(&mut self, position: usize) {
         if self.busy || self.is_stroke_open() {
             return;
         }
         let slot = self.active_lane_slot();
+        let colors_before = self.snapshot_colors_for_history();
+        let mut jump = None;
         if let Some(document) = self.document.as_mut() {
+            let from = document.composer.history.position();
             document.composer.history.go_to(position);
+            let to = document.composer.history.position();
             document.composer.selected.clear();
+            jump = Some((from, to));
         }
+        if let Some((from, to)) = jump {
+            self.apply_lane_order_for_history_jump(from, to);
+        }
+        self.sync_colors_after_history_step(colors_before);
         self.restore_active_lane(slot);
         self.refresh_recovery_edit();
         self.bump_view_revision();
@@ -933,19 +896,19 @@ impl Application {
 
         let root = d.path.parent().ok_or("Missing mapset folder")?;
         let source = source.canonicalize().map_err(|e| format!("Opening {}: {e}", source.display()))?;
-        let extension = source.extension().and_then(|ext| ext.to_str())
-            .map(str::to_ascii_lowercase).filter(|ext| matches!(ext.as_str(), "wav" | "ogg" | "mp3"))
-            .ok_or("Choose a WAV, OGG, or MP3 sample.")?;
+        let raw_ext = source.extension().and_then(|ext| ext.to_str())
+            .map(str::to_ascii_lowercase).filter(|ext| matches!(ext.as_str(), "wav" | "ogg" | "mp3" | "flac"))
+            .ok_or("Choose a WAV, OGG, MP3, or FLAC sample.")?;
         let hits = d.composer.hitsounds();
         let logical = hits.lane_slot(&primary_lane).unwrap_or(&primary_lane);
         let file_path = |lane: &SampleIdentity| match &hits.lane(lane)?.source {
             LaneSource::File(name) => safe_child(root, name).ok(),
             LaneSource::Skin => None,
         };
-        if secondaries.is_empty() && file_path(&primary_lane).as_ref() == Some(&source) {
+        if secondaries.is_empty() && raw_ext != "flac" && file_path(&primary_lane).as_ref() == Some(&source) {
             return Ok(());
         }
-        let existing = source.starts_with(root).then(|| hits.lanes().iter().find(|candidate| {
+        let existing = (raw_ext != "flac" && source.starts_with(root)).then(|| hits.lanes().iter().find(|candidate| {
             let lane = &candidate.identity;
             let compatible = match (&primary_lane, lane) {
                 (SampleIdentity::Standard { set, sound, .. }, SampleIdentity::Standard { set: other_set, sound: other_sound, .. }) =>
@@ -964,11 +927,7 @@ impl Application {
         let replacement = if let Some(lane) = existing {
             lane
         } else {
-            let bytes = std::fs::read(&source).map_err(|e| format!("Reading sample: {e}"))?;
-            let clip = dawsu_audio::decode(&source)?;
-            if !std::fs::read(&source).is_ok_and(|current| current == bytes) {
-                return Err("The sample changed while it was being read. Choose it again.".into());
-            }
+            let (extension, bytes, clip) = crate::lane_edit::stage_sample_source(&source)?;
             let allow_index_one = matches!(
                 primary_lane,
                 SampleIdentity::Standard { index, .. } if index.get() == 0
@@ -1003,17 +962,17 @@ impl Application {
         composer.apply(tx_label, |hits| {
             hits.replace_lane(&primary_lane, replacement.clone());
             for sec in &secondaries {
-                let moves: Vec<(dawsu_hitsounding::MomentId, i32)> = hits
+                let moves: Vec<(dawsu_hitsounding::MomentId, i32, Option<String>)> = hits
                     .moments()
                     .iter()
                     .enumerate()
                     .filter(|(_, moment)| moment.has_hit(sec))
-                    .map(|(i, moment)| (dawsu_hitsounding::MomentId(i), moment.hit_volume(sec)))
+                    .map(|(i, moment)| (dawsu_hitsounding::MomentId(i), moment.hit_volume(sec), moment.hit_color(sec).map(str::to_owned)))
                     .collect();
-                for (moment_id, vol) in moves {
+                for (moment_id, vol, color) in moves {
                     hits.remove_hit(moment_id, sec);
                     if !hits.moments()[moment_id.0].has_hit(&replacement) {
-                        hits.add_hit_with_volume(moment_id, replacement.clone(), vol);
+                        hits.add_hit_with_volume_and_color(moment_id, replacement.clone(), vol, color.as_deref());
                     }
                 }
                 hits.set_lane_hidden(sec, true);

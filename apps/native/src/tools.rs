@@ -28,12 +28,13 @@ pub fn pills() -> [(ToolKind, &'static str); 7] {
     }))
 }
 
-/// The tool pills and Snap. In Keysounds mode only Select, Draw and Erase: the roll treats the
-/// other tools as Select (Tauri `rollTool`).
-/// Returns whether the lane options changed which lanes show.
+/// The tool pills and Snap, with a `compact` icon-only mode for Tools, Audition/Object lines, and
+/// Playhead while keeping `Vol` (`insert_volume_well`, immediately after Tools per `M2`) and `Snap`
+/// full. In Keysounds mode only Select, Draw and Erase appear. Returns whether lane options changed.
 #[expect(clippy::too_many_arguments, reason = "the ribbon's groups, each owned elsewhere")]
-pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, keys: bool, group: Option<crate::snap::Group>, lanes: &crate::timeline::Lanes, lane_options: &mut crate::popovers::LaneOptions, centre: &mut bool) -> bool {
+pub fn show_compact(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, keys: bool, group: Option<crate::snap::Group>, lanes: &crate::timeline::Lanes, lane_options: &mut crate::popovers::LaneOptions, centre: &mut bool, compact: bool) -> bool {
     let mut lanes_changed = false;
+    let gap = if compact { 4.0 } else { 6.0 };
     ui.add_enabled_ui(app.document().is_some(), |ui| {
         let tool = app.tool();
         // Each tool's description and key come from its catalogue command, so the key preset applies.
@@ -59,14 +60,20 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         let main = [ToolKind::Select, ToolKind::Draw, ToolKind::Erase];
         crate::chrome::well(ui, 32.0, |ui| {
             for (kind, label) in pills().into_iter().filter(|(k, _)| main.contains(k)) {
-                if crate::chrome::pill(ui, crate::chrome::Pill::new(Some(icon_of(kind)), label, tool == kind)).on_hover_text(hint(kind).unwrap_or_default()).clicked() {
+                if crate::chrome::pill_compact(ui, crate::chrome::Pill::new(Some(icon_of(kind)), label, tool == kind), compact).on_hover_text(hint(kind).unwrap_or_default()).clicked() {
                     app.set_tool(kind);
                 }
             }
             if !keys {
                 let other = !main.contains(&tool);
                 let tip = if other { format!("{}, More tools (4)", name(tool)) } else { "More tools (4)".to_string() };
-                let more = crate::chrome::pill(ui, crate::chrome::Pill::new(other.then(|| icon_of(tool)), "▾", other)).on_hover_text(tip);
+                let more_pill = crate::chrome::Pill {
+                    font: if compact { 11.0 } else { 13.0 },
+                    ..crate::chrome::Pill::new(other.then(|| icon_of(tool)), "▾", other)
+                };
+                // Keep the overflow arrow visible (`pill_compact` never hides text when `icon.is_none()`,
+                // and when an overflow tool is active we also keep `"▾"` beside its icon).
+                let more = crate::chrome::pill_compact(ui, more_pill, compact && !other).on_hover_text(tip);
                 egui::Popup::menu(&more).show(|ui| {
                     for (kind, label) in pills().into_iter().filter(|(k, _)| !main.contains(k)) {
                         if ui.add(egui::Button::selectable(tool == kind, label)).on_hover_text(hint(kind).unwrap_or_default()).clicked() {
@@ -77,24 +84,27 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 });
             }
         });
-        ui.add_space(8.0);
-        // Audition and Object lines as Tauri's toggle well (Keysounds mode has its own Object lines pill).
+        if !keys && let Some(s) = scene {
+            ui.add_space(if compact { 4.0 } else { 6.0 });
+            insert_volume_well(ui, app, s.insert_volume, compact);
+        }
+        ui.add_space(gap);
+        // Audition and Object lines stay unified across Hitsounds, Drums, and Keysounds modes.
         crate::chrome::well(ui, 32.0, |ui| {
-            let items: &[(&str, &str, &str, &str)] = if keys {
-                &[("audition", "Audition", "Audition", "Audition when placing hits")]
-            } else {
-                &[("audition", "Audition", "Audition", "Audition when placing hits"), ("objectLines", "Object lines", "ObjectLines", "Show vertical lines at gameplay objects")]
-            };
+            let items: &[(&str, &str, &str, &str)] = &[
+                ("audition", "Audition", "Audition", "Audition when placing hits"),
+                ("objectLines", "Object lines", "ObjectLines", "Show vertical lines at gameplay objects"),
+            ];
             for &(id, label, icon, tip) in items {
                 let on = crate::menus::toggle(app, id).unwrap_or(false);
-                if crate::chrome::pill(ui, crate::chrome::Pill::new(Some(icon), label, on)).on_hover_text(tip).clicked() {
+                if crate::chrome::pill_compact(ui, crate::chrome::Pill::new(Some(icon), label, on), compact).on_hover_text(tip).clicked() {
                     crate::menus::set_toggle(app, id, !on);
                 }
             }
         });
-        ui.add_space(8.0);
-        crate::transport::playhead_group(ui, app, centre);
-        ui.add_space(8.0);
+        ui.add_space(gap);
+        crate::transport::playhead_group_compact(ui, app, centre, compact);
+        ui.add_space(gap);
         let Some(scene) = scene else { return };
         let mode = match scene.snap_mode {
             "objects" => SnapMode::Objects,
@@ -106,26 +116,26 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         // Tauri `followGroup`: the wheel's group while it has the snap, else the snap's own.
         let group = crate::snap::next_group(group, beats, scene.divisor);
         let picked = crate::chrome::well(ui, 32.0, |ui| {
-            ui.add_space(8.0);
+            ui.add_space(if compact { 2.0 } else { 6.0 });
             let p = crate::theme::palette();
             if ui.add(egui::Label::new(egui::RichText::new("Snap").color(if on { p.secondary } else { p.muted })).sense(egui::Sense::click())).on_hover_text("Snap on or off").clicked() {
                 on = !on;
             }
-            ui.add_space(6.0);
+            ui.add_space(if compact { 2.0 } else { 5.0 });
             let picked = crate::snap::slider(ui, beats, scene.divisor, scene.snap, group);
-            ui.add_space(8.0);
+            ui.add_space(if compact { 2.0 } else { 6.0 });
             let title = if objects { "Snapping to beatmap objects — click to switch to beat grid" } else { "Snapping to beat grid — click to snap to beatmap objects" };
             let pill = if objects { "Objects" } else { "Grid" };
             // Tauri's mode pill: fully rounded, the accent outline and a faint accent fill when on.
             let text = egui::RichText::new(pill).size(11.0).family(crate::theme::semi_family()).color(p.text);
             let fill = if objects { egui::Color32::from_rgba_unmultiplied(56, 189, 248, 41) } else { egui::Color32::TRANSPARENT };
             let stroke = egui::Stroke::new(1.0, if objects { p.accent } else { p.border });
-            if ui.add(egui::Button::new(text).fill(fill).stroke(stroke).corner_radius(99).min_size(egui::vec2(59.0, 28.0))).on_hover_text(title).clicked() {
+            if ui.add(egui::Button::new(text).fill(fill).stroke(stroke).corner_radius(99).min_size(egui::vec2(if compact { 46.0 } else { 59.0 }, 28.0))).on_hover_text(title).clicked() {
                 objects = !objects;
             }
-            ui.add_space(8.0);
+            ui.add_space(if compact { 2.0 } else { 6.0 });
             crate::snap::chip(ui, beats, scene.divisor);
-            ui.add_space(4.0);
+            ui.add_space(if compact { 1.0 } else { 3.0 });
             picked
         });
         let new_mode = if objects { SnapMode::Objects } else if mode == SnapMode::Objects { SnapMode::Grid } else { mode };
@@ -157,6 +167,59 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         }
     });
     lanes_changed
+}
+
+/// Cubase Drum Editor Note Insert Velocity (`Insert Vol`) toolbar control: compact `5..=100%`
+/// numeric DragValue plus a preset dropdown synced with `scene.insert_volume` / `app.set_insert_volume`.
+fn insert_volume_well(ui: &mut egui::Ui, app: &mut Application, current: i32, compact: bool) {
+    const PRESETS: [(i32, &str); 4] = [
+        (35, "35% Ghost"),
+        (70, "70% Mid"),
+        (85, "85% Loud"),
+        (100, "100% Hard"),
+    ];
+    let p = crate::theme::palette();
+    let label = if !compact && ui.ctx().content_rect().width() >= 1680.0 { "Insert Vol" } else { "Vol" };
+    let mut vol = current.clamp(5, 100);
+    crate::chrome::well(ui, 32.0, |ui| {
+        if compact {
+            ui.spacing_mut().interact_size.x = 30.0;
+        }
+        ui.add_space(if compact { 3.0 } else { 5.0 });
+        ui.label(egui::RichText::new(label).size(11.5).color(p.secondary))
+            .on_hover_text("Insert volume for new hits (5–100%)");
+        ui.add_space(if compact { 2.0 } else { 3.0 });
+        let drag = ui
+            .add(
+                egui::DragValue::new(&mut vol)
+                    .range(5..=100)
+                    .suffix("%")
+                    .speed(0.5),
+            )
+            .on_hover_text("Insert volume for new hits (5–100%)");
+        if vol != current {
+            app.set_insert_volume(vol);
+        }
+        let _ = drag;
+        let more = crate::chrome::pill(
+            ui,
+            crate::chrome::Pill {
+                font: 11.0,
+                height: 24.0,
+                ..crate::chrome::Pill::new(None, "▾", false)
+            },
+        );
+        more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Insert volume presets"));
+        let more = more.on_hover_text("Insert volume presets");
+        egui::Popup::menu(&more).show(|ui| {
+            for (preset, label) in PRESETS {
+                if ui.add(egui::Button::selectable(current == preset, label)).clicked() {
+                    app.set_insert_volume(preset);
+                    ui.close();
+                }
+            }
+        });
+    });
 }
 
 /// Sends one press, move or release on the lanes to the editor's tools, as the Tauri canvas does.

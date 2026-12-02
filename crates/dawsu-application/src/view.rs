@@ -84,16 +84,30 @@ pub struct SceneHit {
     selected: bool,
     muted: bool,
     gain: Option<i32>,
+    color: Option<[u8; 3]>,
 }
 
 impl serde::Serialize for SceneHit {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeSeq;
-        let len = if self.gain.is_some() { 4 } else if self.muted { 3 } else { 2 };
+        let len = if self.color.is_some() {
+            5
+        } else if self.gain.is_some() {
+            4
+        } else if self.muted {
+            3
+        } else {
+            2
+        };
         let mut seq = serializer.serialize_seq(Some(len))?;
         seq.serialize_element(&self.row)?;
         seq.serialize_element(&self.selected)?;
-        if let Some(gain) = self.gain {
+        if let Some([r, g, b]) = self.color {
+            seq.serialize_element(&self.muted)?;
+            seq.serialize_element(&self.gain)?;
+            let hex = format!("#{r:02x}{g:02x}{b:02x}");
+            seq.serialize_element(&hex)?;
+        } else if let Some(gain) = self.gain {
             seq.serialize_element(&self.muted)?;
             seq.serialize_element(&gain)?;
         } else if self.muted {
@@ -110,6 +124,7 @@ pub struct SceneHitView {
     pub gain: Option<i32>,
     pub muted: bool,
     pub selected: bool,
+    pub color: Option<[u8; 3]>,
 }
 
 pub struct SceneMomentEntry {
@@ -136,7 +151,7 @@ impl SceneMoments {
     pub fn hits_by_time(&self) -> impl Iterator<Item = (f64, i32, impl Iterator<Item = SceneHitView> + '_)> + '_ {
         self.moments.iter().map(|m| {
             let hits = self.hits[m.hits_start..m.hits_end].iter();
-            (m.time, m.volume, hits.map(|h| SceneHitView { row: h.row, gain: h.gain, muted: h.muted, selected: h.selected }))
+            (m.time, m.volume, hits.map(|h| SceneHitView { row: h.row, gain: h.gain, muted: h.muted, selected: h.selected, color: h.color }))
         })
     }
 }
@@ -621,6 +636,7 @@ pub fn snapshot_with_static(app: &Application, include_scene: bool, include_stat
                         selected: is_selected,
                         muted,
                         gain: (gain != moment_vol).then_some(gain),
+                        color: moment.hit_color(lane).and_then(dawsu_hitsounding::colors::parse_hex_rgb),
                     });
                 }
                 moment_entries.push(SceneMomentEntry {

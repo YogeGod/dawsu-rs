@@ -206,6 +206,7 @@ impl Application {
     /// Closes the difficulty: its pending files no record still lists are forgotten and their
     /// names released, so the numbers free up. Call after `save_session`.
     pub fn close_document(&mut self) {
+        self.cancel_media_preview();
         self.song_cancel.store(true, Ordering::Relaxed);
         self.song_job = None;
         self.song_loading = false;
@@ -259,6 +260,7 @@ impl Application {
     /// Closes the difficulty without waiting synchronously for the unused-sample cleanup sweep;
     /// any started sweep runs detached in the background and finishes in [`Self::poll`].
     pub fn close_document_nonblocking(&mut self) {
+        self.cancel_media_preview();
         self.song_cancel.store(true, Ordering::Relaxed);
         self.song_job = None;
         self.song_loading = false;
@@ -413,6 +415,7 @@ impl Application {
                 .drum_stem_path
                 .as_ref()
                 .map(|p| p.to_string_lossy().into_owned()),
+            hit_colors: crate::colors::collect_project_hit_colors(document.composer.hitsounds()),
         })
     }
 
@@ -1108,6 +1111,7 @@ impl Application {
         }
     }
     pub(crate) fn open_now(&mut self, source: OpenSource) {
+        self.cancel_media_preview();
         self.start_open(source, true);
     }
 
@@ -1354,6 +1358,7 @@ impl Application {
         self.poll_sweep(false);
         self.check_set_versions_when_read();
         self.poll_drum_detection();
+        self.poll_media_preview();
         self.poll_node_graph();
         self.poll_stem_separation();
         self.poll_async_jobs();
@@ -2896,6 +2901,7 @@ pub(crate) fn load(
         });
     }
     document.lane_layout = project.as_ref().and_then(|p| p.settings.lane_layout.clone());
+    crate::colors::restore_colors_on_open(&mut document, project.as_ref().map(|p| &p.settings));
     // With no saved choice, a diff named as Generate names it ("Hitsounds", "Hitsounds 2") is a
     // Hitsounds diff, so a fresh install opens it as one.
     let saved_hs = project.as_ref().and_then(|p| p.settings.hs_mode);

@@ -57,6 +57,8 @@ pub struct KeysoundNote {
     pub muted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_group: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 impl KeysoundNote {
@@ -68,6 +70,7 @@ impl KeysoundNote {
             velocity: velocity.clamp(1, 127),
             muted: false,
             split_group: None,
+            color: None,
         }
     }
 
@@ -140,6 +143,8 @@ pub struct KeysoundTrack {
     pub notes: Vec<KeysoundNote>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sustain_spans: Vec<SustainSpan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 impl KeysoundTrack {
@@ -165,6 +170,7 @@ impl KeysoundTrack {
             },
             notes: Vec::new(),
             sustain_spans: Vec::new(),
+            color: None,
         }
     }
 
@@ -440,6 +446,7 @@ mod tests {
     fn project_round_trips_through_dawsuks_v1_json() {
         let mut project = KeysoundProject::new("audio.mp3", "Artist - Song (Mapper) [Normal].osu");
         let track_id = project.document.add_track("Lead Piano", 0, false);
+        project.document.tracks[0].color = Some("#5ac8fa".into());
         project.document.tracks[0].notes.push(KeysoundNote {
             start_ms: 1000.0,
             end_ms: 1500.0,
@@ -447,6 +454,7 @@ mod tests {
             velocity: 100,
             muted: false,
             split_group: Some(7),
+            color: Some("#e04545".into()),
         });
         project.document.bookmarks.push(Bookmark {
             time_ms: 1000.0,

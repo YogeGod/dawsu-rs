@@ -1,24 +1,44 @@
-//! Headless `egui_kittest` smoke harness for `dawsu-native` (replaces retired Tauri
-//! `everyday-check.mjs` for automated UI regression testing on copied fixture maps).
+//! Headless `egui_kittest` user-journey UI/UX suite for `dawsu-native`.
+//!
+//! Organized into modular `#[cfg(test)]` submodules under `apps/native/src/smoke_tests/`.
+//! Shared harness helpers live here so every journey drives the real `Native::draw_ui` loop
+//! via AccessKit queries, real keyboard shortcuts, and real pointer gestures.
+
+pub(crate) mod corpus_sampler;
+mod corpus_sweep;
+mod drum_map_setup;
+mod export_copy;
+mod media_browser;
+mod palette_menus_prefs_modes;
+mod timeline_inspector_edit;
+mod track_event_colors;
+mod volume_handles;
+mod wave1_bugs;
+mod wave2_layout;
 
 use crate::{Native, theme, updater};
 use dawsu_application::Application;
 use dawsu_test_support::{Scratch, save_pack_bytes};
 use eframe::egui;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Builds a headless `egui_kittest` harness running the real `Native::draw_ui` loop in an
-/// isolated scratch data directory (no audio device, no `%LOCALAPPDATA%` writes).
-pub(crate) fn build_harness(scratch: &Scratch) -> Harness<'static, Native> {
+pub(crate) const CTRL: egui::Modifiers = egui::Modifiers::CTRL.plus(egui::Modifiers::COMMAND);
+pub(crate) const DEFAULT_SIZE: egui::Vec2 = egui::vec2(1600.0, 900.0);
+pub(crate) const CRAMPED_SIZE: egui::Vec2 = egui::vec2(1024.0, 640.0);
+
+/// Builds a headless `egui_kittest` harness at an explicit viewport size in an isolated scratch
+/// data directory (no audio device, no `%LOCALAPPDATA%` writes).
+pub(crate) fn build_harness_with_size(scratch: &Scratch, size: egui::Vec2) -> Harness<'static, Native> {
     let app = Application::headless_with_projects(scratch.path("data"));
     let state = Native::new(app, Arc::new(updater::StagedUpdate::default()), 1.0);
     Harness::builder()
-        .with_size(egui::vec2(1600.0, 900.0))
+        .with_size(size)
+        .with_step_dt(1.0 / 60.0)
         .allow_missing_glyphs()
         .with_context_setup(|ctx| {
             theme::apply(ctx);
@@ -32,6 +52,11 @@ pub(crate) fn build_harness(scratch: &Scratch) -> Harness<'static, Native> {
         )
 }
 
+/// Builds a headless `egui_kittest` harness at the default `1600x900` desktop size.
+pub(crate) fn build_harness(scratch: &Scratch) -> Harness<'static, Native> {
+    build_harness_with_size(scratch, DEFAULT_SIZE)
+}
+
 /// Copies a save-pack fixture into `scratch/mapset/` and returns the copied `.osu` path.
 pub(crate) fn copy_fixture_map(scratch: &Scratch, rel_fixture: &str, file_name: &str) -> PathBuf {
     let mapset = scratch.path("mapset");
@@ -41,13 +66,98 @@ pub(crate) fn copy_fixture_map(scratch: &Scratch, rel_fixture: &str, file_name: 
     dst
 }
 
+/// Copies a clean synthetic multi-diff mapset (`Source` + `Target`) into `scratch/mapset/`
+/// with matching timing & hit-object timestamps for fast Export and Copy Hitsounds journeys.
+pub(crate) fn copy_synthetic_multi_diff(scratch: &Scratch) -> (PathBuf, PathBuf) {
+    let mapset = scratch.path("mapset");
+    fs::create_dir_all(&mapset).expect("create temp mapset dir");
+    let source = mapset.join("dawsu! - Journey (Tests) [Hitsounds].osu");
+    let target = mapset.join("dawsu! - Journey (Tests) [Hard].osu");
+    let source_osu = "\
+osu file format v14
+
+[General]
+AudioFilename: audio.mp3
+AudioLeadIn: 0
+PreviewTime: -1
+SampleSet: Soft
+Mode: 0
+
+[Metadata]
+Title:Journey
+Artist:dawsu!
+Creator:Tests
+Version:Hitsounds
+BeatmapID:0
+BeatmapSetID:-1
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,0,70,1,0
+2000,-100,4,2,1,80,0,0
+
+[HitObjects]
+256,192,1000,1,8,2:2:0:70:
+256,192,1500,1,2,2:2:0:75:
+256,192,2000,1,4,2:3:0:80:
+256,192,2500,1,8,2:2:0:85:
+";
+    let target_osu = "\
+osu file format v14
+
+[General]
+AudioFilename: audio.mp3
+AudioLeadIn: 0
+PreviewTime: -1
+SampleSet: Normal
+Mode: 0
+
+[Metadata]
+Title:Journey
+Artist:dawsu!
+Creator:Tests
+Version:Hard
+BeatmapID:0
+BeatmapSetID:-1
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,1,0,100,1,0
+
+[HitObjects]
+128,192,1000,1,0,0:0:0:0:
+256,192,1500,1,0,0:0:0:0:
+384,192,2000,1,0,0:0:0:0:
+256,256,2500,1,0,0:0:0:0:
+";
+    fs::write(&source, source_osu).expect("write source .osu");
+    fs::write(&target, target_osu).expect("write target .osu");
+    (source, target)
+}
+
 /// Steps `harness` frames until `ready(native)` becomes true or `timeout` elapses.
+/// Spins with `yield_now()` before backing off to `1 ms` sleeps (zero fixed sleeps).
 pub(crate) fn step_until(
     harness: &mut Harness<'_, Native>,
     timeout: Duration,
     mut ready: impl FnMut(&Native) -> bool,
 ) {
     let deadline = Instant::now() + timeout;
+    let mut spins = 0u32;
     loop {
         harness.step();
         if ready(harness.state()) {
@@ -55,11 +165,17 @@ pub(crate) fn step_until(
         }
         assert!(
             Instant::now() < deadline,
-            "timed out waiting for Native state (busy={}, error={:?})",
+            "timed out waiting for Native state (busy={}, error={:?}, status={:?})",
             harness.state().app.is_busy(),
             harness.state().app.error(),
+            harness.state().app.status(),
         );
-        std::thread::sleep(Duration::from_millis(5));
+        if spins < 32 {
+            spins += 1;
+            std::thread::yield_now();
+        } else {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 }
 
@@ -72,13 +188,126 @@ pub(crate) fn open_copied_map(harness: &mut Harness<'_, Native>, path: PathBuf) 
     harness.run_steps(2);
 }
 
-const CTRL: egui::Modifiers = egui::Modifiers::CTRL.plus(egui::Modifiers::COMMAND);
+/// Total hits across all lanes in the active scene snapshot.
+pub(crate) fn total_hits(native: &Native) -> usize {
+    native
+        .scene
+        .as_ref()
+        .map_or(0, |s| s.lanes.iter().map(|l| l.hit_count).sum())
+}
+
+/// Selected hit count in the active scene snapshot.
+pub(crate) fn selection_count(native: &Native) -> usize {
+    native
+        .scene
+        .as_ref()
+        .and_then(|s| s.selection.as_ref())
+        .map_or(0, |s| s.count)
+}
+
+/// Opens a top-level menu (`File`, `Edit`, `Map`, `View`, etc.) and clicks an item by label.
+/// Matches either exact `item` or `"{item} <shortcut>"` (when egui appends shortcut text in AccessKit),
+/// and picks the dropdown item horizontally aligned with the opened top-level menu below the bar.
+pub(crate) fn click_menu_item(harness: &mut Harness<'_, Native>, menu: &str, item: &str) {
+    let menu_btn = harness.get_by_label(menu);
+    let menu_rect = menu_btn.rect();
+    menu_btn.click();
+    harness.run_steps(2);
+    let matches: Vec<_> = harness
+        .query_all_by_label_contains(item)
+        .filter(|n| {
+            n.accesskit_node().label().is_some_and(|lbl| {
+                lbl == item
+                    || lbl.strip_prefix(item).is_some_and(|rest| {
+                        rest.starts_with(' ') || rest.starts_with('\n') || rest.starts_with('\t')
+                    })
+            })
+        })
+        .collect();
+    assert!(
+        !matches.is_empty(),
+        "menu {menu:?} (rect={menu_rect:?}) -> {item:?}: no matching AccessKit item found"
+    );
+    let rects: Vec<(String, egui::Rect)> = matches
+        .iter()
+        .map(|n| (n.accesskit_node().label().unwrap_or_default().to_string(), n.rect()))
+        .collect();
+    let dropdown: Vec<_> = matches
+        .into_iter()
+        .filter(|n| {
+            n.rect().top() >= menu_rect.bottom() - 2.0
+                && (n.rect().left() - menu_rect.left()).abs() < 120.0
+        })
+        .collect();
+    assert!(
+        !dropdown.is_empty(),
+        "menu {menu:?} (rect={menu_rect:?}) -> {item:?}: dropdown did not contain matching item (all matches={rects:?}, popup_open={})",
+        egui::Popup::is_any_open(&harness.ctx),
+    );
+    let target = dropdown
+        .into_iter()
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .unwrap();
+    target.click();
+    // 2 steps complete pointer down+up; 3rd step lets newly opened centered Areas settle.
+    harness.run_steps(3);
+}
+
+/// Sends a real mouse-wheel scroll at `pos` (`delta_y < 0` scrolls down to reveal lower content).
+pub(crate) fn scroll_at(harness: &mut Harness<'_, Native>, pos: egui::Pos2, delta_y: f32) {
+    harness.input_mut().events.push(egui::Event::PointerMoved(pos));
+    harness.step();
+    harness.input_mut().events.push(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, delta_y),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(2);
+}
+
+/// Replaces the text in the currently focused `TextEdit` via real keyboard events.
+pub(crate) fn replace_focused_text(harness: &mut Harness<'_, Native>, text: &str) {
+    harness.key_press_modifiers(CTRL, egui::Key::A);
+    harness.step();
+    harness.key_press(egui::Key::Backspace);
+    harness.step();
+    if !text.is_empty() {
+        harness.input_mut().events.push(egui::Event::Text(text.to_string()));
+        harness.step();
+    }
+}
+
+/// Asserts `rect` has positive area and lies inside `viewport` (1 px rounding tolerance).
+pub(crate) fn assert_rect_in_viewport(rect: egui::Rect, viewport: egui::Rect, name: &str) {
+    assert!(
+        rect.width() > 0.0 && rect.height() > 0.0,
+        "{name} has zero-sized rect: {rect:?}"
+    );
+    assert!(
+        rect.left() >= viewport.left() - 1.0
+            && rect.top() >= viewport.top() - 1.0
+            && rect.right() <= viewport.right() + 1.0
+            && rect.bottom() <= viewport.bottom() + 1.0,
+        "{name} rect {rect:?} is clipped outside viewport {viewport:?}"
+    );
+}
+
+/// Asserts an AccessKit node matched by exact `label` exists and lies inside viewport bounds.
+pub(crate) fn assert_label_in_viewport(harness: &Harness<'_, Native>, label: &str, context: &str) {
+    let viewport = harness.ctx.content_rect();
+    let node = harness
+        .query_by_label(label)
+        .unwrap_or_else(|| panic!("{context}: missing AccessKit node with label {label:?}"));
+    assert_rect_in_viewport(node.rect(), viewport, &format!("{context} -> {label:?}"));
+}
 
 #[test]
 fn start_screen_renders_cleanly_without_document() {
     let scratch = Scratch::new("kittest-start");
     let mut harness = build_harness(&scratch);
-    harness.run_steps(3);
+    harness.run_steps(2);
 
     assert!(harness.state().app.document().is_none());
     assert!(harness.state().app.error().is_none());
@@ -103,15 +332,7 @@ fn open_copied_fixture_edit_undo_redo_and_save_on_disk() {
     assert!(harness.state().app.error().is_none());
     assert!(!harness.state().app.is_dirty());
 
-    let before_hits: usize = harness
-        .state()
-        .scene
-        .as_ref()
-        .expect("scene built")
-        .lanes
-        .iter()
-        .map(|l| l.hit_count)
-        .sum();
+    let before_hits = total_hits(harness.state());
     assert!(before_hits > 0, "fixture should load existing hits");
 
     // Place a new hit on an existing hit-object timestamp (0 ms) so Save writes into the `.osu`.
@@ -124,44 +345,17 @@ fn open_copied_fixture_edit_undo_redo_and_save_on_disk() {
     );
     harness.run_steps(2);
     assert!(harness.state().app.is_dirty());
-    let after_add: usize = harness
-        .state()
-        .scene
-        .as_ref()
-        .unwrap()
-        .lanes
-        .iter()
-        .map(|l| l.hit_count)
-        .sum();
-    assert_eq!(after_add, before_hits + 1);
+    assert_eq!(total_hits(harness.state()), before_hits + 1);
 
     // Undo via real Ctrl+Z key event through egui_kittest.
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(2);
-    let after_undo: usize = harness
-        .state()
-        .scene
-        .as_ref()
-        .unwrap()
-        .lanes
-        .iter()
-        .map(|l| l.hit_count)
-        .sum();
-    assert_eq!(after_undo, before_hits, "Ctrl+Z should undo the added hit");
+    assert_eq!(total_hits(harness.state()), before_hits, "Ctrl+Z should undo the added hit");
 
     // Redo via real Ctrl+Y key event through egui_kittest.
     harness.key_press_modifiers(CTRL, egui::Key::Y);
     harness.run_steps(2);
-    let after_redo: usize = harness
-        .state()
-        .scene
-        .as_ref()
-        .unwrap()
-        .lanes
-        .iter()
-        .map(|l| l.hit_count)
-        .sum();
-    assert_eq!(after_redo, before_hits + 1, "Ctrl+Y should redo the added hit");
+    assert_eq!(total_hits(harness.state()), before_hits + 1, "Ctrl+Y should redo the added hit");
 
     // Save via real Ctrl+S key event and confirm the copied .osu updates cleanly on disk.
     harness.key_press_modifiers(CTRL, egui::Key::S);
@@ -175,70 +369,6 @@ fn open_copied_fixture_edit_undo_redo_and_save_on_disk() {
     let saved_text = String::from_utf8(saved_bytes).expect("saved .osu is valid UTF-8");
     assert!(saved_text.contains("[HitObjects]"));
     assert!(saved_text.contains("Title:Save Pack"));
-}
-
-#[test]
-fn panels_command_palette_and_modes_render_without_error() {
-    let scratch = Scratch::new("kittest-panels");
-    let map_path = copy_fixture_map(
-        &scratch,
-        "synthetic/custom-samples-and-edges.osu",
-        "dawsu! - Save Pack (dawsu! tests) [Test].osu",
-    );
-
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, map_path);
-
-    // Open and close Command Palette with real Ctrl+K and Escape.
-    harness.key_press_modifiers(CTRL, egui::Key::K);
-    harness.run_steps(2);
-    assert!(harness.state().palette.is_open(), "Ctrl+K should open the Command Palette");
-    harness.key_press(egui::Key::Escape);
-    harness.run_steps(2);
-    assert!(!harness.state().palette.is_open(), "Escape should close the Command Palette");
-
-    // Open and step Export, Preferences, Mixer, and Keysounds mode, verifying each renders.
-    harness.state_mut().export.open = true;
-    harness.run_steps(2);
-    assert!(
-        harness.query_by_label_contains("Export ·").is_some(),
-        "Export modal should render its title"
-    );
-    harness.state_mut().export.open = false;
-    harness.run_steps(1);
-
-    harness.state_mut().prefs.open = true;
-    harness.run_steps(2);
-    assert!(
-        harness.query_by_label("Preferences").is_some(),
-        "Preferences modal should render its title"
-    );
-    harness.state_mut().prefs.open = false;
-    harness.run_steps(1);
-
-    harness.state_mut().mixer.open();
-    harness.run_steps(2);
-    assert!(
-        harness.state().mixer_rect.is_some(),
-        "Mixer panel should render when mixer.open() is called"
-    );
-    harness.state_mut().mixer.open = false;
-    harness.run_steps(2);
-    assert!(
-        harness.state().mixer_rect.is_none(),
-        "Mixer panel should clear its rect once closed"
-    );
-
-    harness.state_mut().keys_mode = true;
-    harness.run_steps(2);
-    assert!(
-        harness.state().roll_for.is_some() && harness.state().roll.summary.is_some(),
-        "Keysounds mode should refresh and render the piano roll summary"
-    );
-    harness.state_mut().keys_mode = false;
-    harness.run_steps(2);
-
-    assert!(harness.state().app.error().is_none());
 }
 
 #[test]
@@ -258,12 +388,17 @@ fn wave2_shortcuts_and_palette_requests_work_on_start_and_editor() {
     harness.run_steps(2);
     assert!(harness.state().prefs.open, "F1 on Start should open Preferences");
     assert_eq!(harness.state().prefs.tab, "shortcuts");
-    harness.state_mut().prefs.open = false;
-    harness.run_steps(1);
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert!(!harness.state().prefs.open);
 
     harness.key_press_modifiers(CTRL, egui::Key::O);
     harness.run_steps(2);
-    assert_eq!(harness.state().open_map_dialog_requests, 1, "Ctrl+O on Start should drain shortcut open request");
+    assert_eq!(
+        harness.state().open_map_dialog_requests,
+        1,
+        "Ctrl+O on Start should drain shortcut open request"
+    );
     assert!(!harness.state_mut().app.take_shortcut_open_request());
 
     // In Editor: reviewOutput, importOsz, and openFolder must dispatch before edit_dialog cancels them.
@@ -271,28 +406,35 @@ fn wave2_shortcuts_and_palette_requests_work_on_start_and_editor() {
     harness.state_mut().app.command("reviewOutput");
     harness.run_steps(2);
     assert!(harness.state().export.open, "reviewOutput command should open Export window");
-    harness.state_mut().export.open = false;
-    harness.run_steps(1);
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert!(!harness.state().export.open);
 
     harness.state_mut().app.command("importOsz");
     harness.run_steps(2);
-    assert_eq!(harness.state().import_osz_dialog_requests, 1, "importOsz command should open .osz picker");
+    assert_eq!(
+        harness.state().import_osz_dialog_requests,
+        1,
+        "importOsz command should open .osz picker"
+    );
 
     harness.state_mut().app.command("openFolder");
     harness.run_steps(2);
     assert!(harness.state().app.requested_edit().is_none(), "openFolder should be consumed");
     assert!(harness.state().app.error().is_none(), "openFolder on open map should succeed");
 
-    // Returning to Start screen with a map still open: global F1 works, but editing shortcuts
-    // (Ctrl+A / Delete) must NOT mutate the hidden open beatmap.
-    harness.state_mut().start.home = true;
-    harness.run_steps(2);
-    let hits_before: usize = harness.state().scene.as_ref().unwrap().lanes.iter().map(|l| l.hit_count).sum();
+    // Returning to Start screen with a map still open: global F1 still works while editing keys stay blocked.
+    click_menu_item(&mut harness, "File", "Start screen");
+    assert!(harness.state().start.home);
+    let hits_before = total_hits(harness.state());
     harness.key_press_modifiers(CTRL, egui::Key::A);
     harness.key_press(egui::Key::Delete);
     harness.run_steps(2);
-    let hits_after: usize = harness.state().scene.as_ref().unwrap().lanes.iter().map(|l| l.hit_count).sum();
-    assert_eq!(hits_before, hits_after, "Start screen must block beatmap editing shortcuts when start.home is true");
+    assert_eq!(
+        total_hits(harness.state()),
+        hits_before,
+        "Start screen must block beatmap editing shortcuts when start.home is true"
+    );
     assert!(!harness.state().app.is_dirty(), "hidden open map must stay clean after Start screen keys");
     harness.key_press(egui::Key::F1);
     harness.run_steps(2);
@@ -339,7 +481,13 @@ fn wave2_closing_cancel_disarms_update_and_save_finishes_closing() {
 
     // Request window close while dirty -> modal appears; clicking Cancel disarms the staged update.
     harness.input_mut().events.push(egui::Event::WindowFocused(true));
-    harness.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+    harness
+        .input_mut()
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default()
+        .events
+        .push(egui::ViewportEvent::Close);
     harness.run_steps(2);
     assert!(harness.state().closing.asking, "closing dirty map must show quit modal");
 
@@ -350,7 +498,13 @@ fn wave2_closing_cancel_disarms_update_and_save_finishes_closing() {
     assert!(harness.state().update_state.take_armed().is_none(), "Cancel must disarm StagedUpdate");
 
     // Re-request close and click Save -> must save cleanly and finish closing (`closing.allowed`).
-    harness.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+    harness
+        .input_mut()
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default()
+        .events
+        .push(egui::ViewportEvent::Close);
     harness.run_steps(2);
     assert!(harness.state().closing.asking);
     harness.get_by_label("Save").click();
@@ -376,18 +530,20 @@ fn wave2_dropped_folder_resolves_hitsounds_first_and_tool_picker_switches_tool()
     // and clicking a tool (including Mute) switches the active tool.
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, normal);
-    harness.state_mut().app.command("selectAll");
+    harness.key_press_modifiers(CTRL, egui::Key::A);
     harness.run_steps(2);
-    let selected_before = harness.state().scene.as_ref().and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
+    let selected_before = selection_count(harness.state());
     assert!(selected_before > 0);
-    harness.state_mut().app.set_tool(dawsu_editor::tools::ToolKind::Select);
     harness.state_mut().tool_picker = Some(egui::pos2(300.0, 300.0));
     harness.run_steps(2);
     harness.key_press(egui::Key::Escape);
     harness.run_steps(2);
     assert!(harness.state().tool_picker.is_none(), "Escape should close tool picker");
-    let selected_after = harness.state().scene.as_ref().and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
-    assert_eq!(selected_before, selected_after, "Escape on tool picker must not clear beatmap selection");
+    assert_eq!(
+        selection_count(harness.state()),
+        selected_before,
+        "Escape on tool picker must not clear beatmap selection"
+    );
 
     harness.state_mut().tool_picker = Some(egui::pos2(300.0, 300.0));
     harness.run_steps(2);

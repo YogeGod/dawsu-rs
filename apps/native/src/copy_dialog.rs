@@ -7,6 +7,9 @@ use dawsu_foundation::SampleSet;
 use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyMode, CopyOptions};
 use eframe::egui::{self, RichText};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static COPY_DIALOG_SEQ: AtomicU64 = AtomicU64::new(1);
 
 const DEFAULT_DIVISORS: &str = "1, 4, 3, 8, 6, 16, 12";
 const DEFAULT_MUTED_DIVISORS: &str = "4, 3, 8, 6, 16, 12";
@@ -15,6 +18,7 @@ const SETS: [(&str, Option<SampleSet>); 4] = [("Keep", None), ("Normal", Some(Sa
 /// The dialog's fields, as Tauri's inputs start them.
 pub struct CopyDialog {
     pub open: bool,
+    open_id: u64,
     source: PathBuf,
     targets: Vec<(PathBuf, bool)>,
     leniency: f64,
@@ -45,6 +49,7 @@ impl Default for CopyDialog {
     fn default() -> Self {
         CopyDialog {
             open: false,
+            open_id: 0,
             source: PathBuf::new(),
             targets: Vec::new(),
             leniency: 5.0,
@@ -97,7 +102,8 @@ impl CopyDialog {
     /// Opens with the mapset's other difficulties to pick from (Tauri `openCopy`).
     pub fn start(scene: &SceneSnapshot) -> Self {
         let targets = scene.difficulties.iter().filter(|p| **p != scene.path).map(|p| (p.clone(), false)).collect();
-        CopyDialog { open: true, source: scene.path.clone(), targets, ..CopyDialog::default() }
+        let open_id = COPY_DIALOG_SEQ.fetch_add(1, Ordering::Relaxed);
+        CopyDialog { open: true, open_id, source: scene.path.clone(), targets, ..CopyDialog::default() }
     }
 
     /// Slider tick and slide audio only applies while unmatched hits are kept and hitsounds and sample sets are copied.
@@ -186,14 +192,16 @@ impl CopyDialog {
                     return;
                 }
                 let scroll_max_h = (ui.available_height() - if self.fail.is_empty() { 0.0 } else { 28.0 } - 28.0).clamp(120.0, 560.0);
-                egui::ScrollArea::vertical().id_salt("copy-body").max_height(scroll_max_h).auto_shrink([false, true]).show(ui, |ui| {
-                    let row = |ui: &mut egui::Ui, label: &str, enabled: bool, add: &mut dyn FnMut(&mut egui::Ui)| {
+                egui::ScrollArea::vertical().id_salt(("copy-body", self.open_id)).max_height(scroll_max_h).auto_shrink([false, true]).show(ui, |ui| {
+                    let row = |ui: &mut egui::Ui, label: &str, enabled: bool, add: &mut dyn FnMut(&mut egui::Ui, egui::Id)| {
                         ui.add_enabled_ui(enabled, |ui| {
                             ui.horizontal(|ui| {
-                                ui.allocate_ui_with_layout(egui::vec2(210.0, 18.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                                    ui.label(label);
-                                });
-                                add(ui);
+                                let label_id = ui
+                                    .allocate_ui_with_layout(egui::vec2(210.0, 18.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                                        ui.label(label).id
+                                    })
+                                    .inner;
+                                add(ui, label_id);
                             });
                         });
                     };
@@ -201,14 +209,18 @@ impl CopyDialog {
                     for ((_, on), (label, name)) in self.targets.iter_mut().zip(&target_labels) {
                         crate::chrome::switch_row(ui, on, label, true).on_hover_text(name);
                     }
-                    row(ui, "Timing tolerance (ms)", true, &mut |ui| {
-                        ui.add(egui::DragValue::new(&mut self.leniency).range(0.0..=1000.0).speed(0.5));
+                    row(ui, "Timing tolerance (ms)", true, &mut |ui, label_id| {
+                        ui.add(egui::DragValue::new(&mut self.leniency).range(0.0..=1000.0).speed(0.5)).labelled_by(label_id);
                     });
-                    row(ui, "Unmatched target hits", true, &mut |ui| {
-                        egui::ComboBox::from_id_salt("copy-mode").selected_text(if self.keep_unmatched { "Keep unmatched hits" } else { "Overwrite everything" }).show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.keep_unmatched, false, "Overwrite everything");
-                            ui.selectable_value(&mut self.keep_unmatched, true, "Keep unmatched hits");
-                        });
+                    row(ui, "Unmatched target hits", true, &mut |ui, label_id| {
+                        egui::ComboBox::from_id_salt("copy-mode")
+                            .selected_text(if self.keep_unmatched { "Keep unmatched hits" } else { "Overwrite everything" })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut self.keep_unmatched, false, "Overwrite everything");
+                                ui.selectable_value(&mut self.keep_unmatched, true, "Keep unmatched hits");
+                            })
+                            .response
+                            .labelled_by(label_id);
                     });
                     crate::chrome::switch_row(ui, &mut self.later_wins, "Later moment wins on nearby hits", true);
                     crate::chrome::switch_row(ui, &mut self.hitsounds, "Copy hitsounds", true);
@@ -216,9 +228,9 @@ impl CopyDialog {
                     crate::chrome::switch_row(ui, &mut self.sets, "Copy sample sets and indexes", true);
                     crate::chrome::switch_row(ui, &mut self.volumes, "Copy volumes", true);
                     crate::chrome::switch_row(ui, &mut self.keep5, "Keep target hits at 5%", self.volumes);
-                    egui::CollapsingHeader::new("Advanced options").id_salt("copy-advanced").default_open(expand_advanced).show(ui, |ui| {
-                        row(ui, "Start index", true, &mut |ui| {
-                            ui.add(egui::DragValue::new(&mut self.start_index).range(2..=2_147_483_647));
+                    egui::CollapsingHeader::new("Advanced options").id_salt(("copy-advanced", self.open_id)).default_open(expand_advanced).show(ui, |ui| {
+                        row(ui, "Start index", true, &mut |ui, label_id| {
+                            ui.add(egui::DragValue::new(&mut self.start_index).range(2..=2_147_483_647)).labelled_by(label_id);
                         });
                         crate::chrome::switch_row(ui, &mut self.never_silent, "Never create silent hitnormals", true);
                         crate::chrome::switch_row(ui, &mut self.storyboard, "Copy storyboard samples", true);
@@ -231,27 +243,31 @@ impl CopyDialog {
                         crate::chrome::switch_row(ui, &mut self.whenever, "Skip samples at any hit", self.storyboard);
                         crate::chrome::switch_row(ui, &mut self.mute, "Mute unmatched slider and spinner ends", true);
                         let mute = self.mute;
-                        row(ui, "Beat divisors (highest priority first)", mute, &mut |ui| {
+                        row(ui, "Beat divisors (highest priority first)", mute, &mut |ui, label_id| {
                             let w = ui.available_width().max(120.0);
-                            ui.add(egui::TextEdit::singleline(&mut self.divisors).desired_width(w));
+                            ui.add(egui::TextEdit::singleline(&mut self.divisors).desired_width(w)).labelled_by(label_id);
                         });
-                        row(ui, "Muted beat divisors", mute, &mut |ui| {
+                        row(ui, "Muted beat divisors", mute, &mut |ui, label_id| {
                             let w = ui.available_width().max(120.0);
-                            ui.add(egui::TextEdit::singleline(&mut self.muted_divisors).desired_width(w));
+                            ui.add(egui::TextEdit::singleline(&mut self.muted_divisors).desired_width(w)).labelled_by(label_id);
                         });
-                        row(ui, "Minimum slider length (beats)", mute, &mut |ui| {
-                            ui.add(egui::DragValue::new(&mut self.min_length).range(0.0..=f64::MAX).speed(0.05));
+                        row(ui, "Minimum slider length (beats)", mute, &mut |ui, label_id| {
+                            ui.add(egui::DragValue::new(&mut self.min_length).range(0.0..=f64::MAX).speed(0.05)).labelled_by(label_id);
                         });
-                        row(ui, "Muted sample index", mute, &mut |ui| {
-                            ui.add(egui::TextEdit::singleline(&mut self.muted_index).hint_text("Keep").desired_width(80.0));
+                        row(ui, "Muted sample index", mute, &mut |ui, label_id| {
+                            ui.add(egui::TextEdit::singleline(&mut self.muted_index).hint_text("Keep").desired_width(80.0)).labelled_by(label_id);
                         });
-                        row(ui, "Muted sample set", mute, &mut |ui| {
+                        row(ui, "Muted sample set", mute, &mut |ui, label_id| {
                             let selected = SETS.get(self.muted_set).map_or(SETS[0].0, |s| s.0);
-                            egui::ComboBox::from_id_salt("copy-muted-set").selected_text(selected).show_ui(ui, |ui| {
-                                for (i, (label, _)) in SETS.iter().enumerate() {
-                                    ui.selectable_value(&mut self.muted_set, i, *label);
-                                }
-                            });
+                            egui::ComboBox::from_id_salt("copy-muted-set")
+                                .selected_text(selected)
+                                .show_ui(ui, |ui| {
+                                    for (i, (label, _)) in SETS.iter().enumerate() {
+                                        ui.selectable_value(&mut self.muted_set, i, *label);
+                                    }
+                                })
+                                .response
+                                .labelled_by(label_id);
                         });
                     });
                 });

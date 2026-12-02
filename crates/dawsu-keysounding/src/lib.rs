@@ -16,8 +16,8 @@ pub use chords::{
 };
 pub use editing::{
     apply_velocity_ramp, deduplicate_notes, glue_notes, humanise_notes, is_pitch_in_scale,
-    quantize_notes, scale_pitch_mask, set_velocity, split_note_at, strum_notes, transpose_notes,
-    trim_overlaps, ScaleKind, StrumDirection,
+    quantize_notes, scale_pitch_mask, set_velocities, set_velocity, split_note_at, strum_notes,
+    transpose_notes, trim_overlaps, ScaleKind, StrumDirection,
 };
 pub use generate::{
     plan_generate_keysounds, preview_sync, quantize_duration_ms, quantize_velocity,

@@ -7,8 +7,12 @@
 
 use crate::model::{Hitsounds, Lane, LaneSource, MomentId};
 use crate::rules::{played_volume, read_sample_file_name, set_word, sound_word};
+pub use crate::drums_io::{base64_decode, base64_encode, read_dawsudrum, read_drm, write_dawsudrum};
+pub use crate::drums_kits::{
+    GGD_HEADER, INSTRUMENT_KIT_PRESETS, general_midi_kit, ggd_invasion, ggd_kit, ggd_matt_garstka,
+    ggd_p5, instrument_kit_by_name, match_instrument_kit,
+};
 use dawsu_foundation::{Hitsound, SampleIdentity, SongTime, Sound};
-use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
@@ -36,11 +40,22 @@ pub struct DrumRow {
     pub lane: Option<String>,
     /// The drum-set sample slot the lane fills, as a lane key.
     pub slot: Option<String>,
-    /// The instrument note it renders with; `None` leaves the lane out of a render.
+    /// The instrument note it renders with (O-Note); `None` leaves the lane out of a render.
     pub midi_note: Option<u8>,
     /// Optional choke group (e.g. `Some(1)` = Choke Group A for Hi-Hat Closed/Pedal/Open).
     pub choke_group: Option<u8>,
+    /// Optional MIDI input note (I-Note, `0..=127`); `None` follows `midi_note`.
+    pub input_note: Option<u8>,
+    /// Optional MIDI channel (`1..=16`); `None` displays GM drum channel `10`.
+    pub midi_channel: Option<u8>,
+    /// Optional per-row snap divisor (`1`, `2`, `3`, `4`, `6`, `8`, `12`, `16`, `32`); `None` follows map snap.
+    pub snap_divisor: Option<u32>,
+    /// Row-level mute state (synced with mapped osu! lanes when assigned).
+    pub muted: bool,
 }
+
+/// Supported per-row snap divisors in Drum Map Setup.
+pub const VALID_SNAP_DIVISORS: &[u32] = &[1, 2, 3, 4, 6, 8, 12, 16, 32];
 
 /// One sample's audio in a portable drum map, base64 in the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +160,15 @@ impl DrumMap {
             if r.midi_note.is_some_and(|n| n > 127) {
                 return Err(invalid(format!("row \"{}\" has a MIDI note over 127", r.name)));
             }
+            if r.input_note.is_some_and(|n| n > 127) {
+                return Err(invalid(format!("row \"{}\" has an input MIDI note over 127", r.name)));
+            }
+            if r.midi_channel.is_some_and(|ch| !(1..=16).contains(&ch)) {
+                return Err(invalid(format!("row \"{}\" has a MIDI channel outside 1-16", r.name)));
+            }
+            if r.snap_divisor.is_some_and(|d| !VALID_SNAP_DIVISORS.contains(&d)) {
+                return Err(invalid(format!("row \"{}\" has an unsupported snap divisor", r.name)));
+            }
             for key in [&r.lane, &r.slot].into_iter().flatten() {
                 check_key(key)?;
             }
@@ -189,6 +213,16 @@ impl DrumMaps {
 
 pub(crate) fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
+}
+
+/// Validates a non-nil 8-4-4-4-12 GUID string.
+pub fn is_valid_guid(id: &str) -> bool {
+    check_id(id, "id").is_ok()
+}
+
+/// Validates a drum map or row display name (1..=128 UTF-16 units, non-blank).
+pub fn is_valid_drum_name(name: &str) -> bool {
+    check_name(name, "name").is_ok()
 }
 
 /// A name the old app accepts: not blank and at most 128 UTF-16 units (.NET's string length).
@@ -322,105 +356,6 @@ pub fn default_note(name: &str) -> Option<u8> {
     })
 }
 
-// The file's JSON as System.Text.Json writes it: PascalCase names, nulls written out. Reading
-// ignores unknown fields, as System.Text.Json does.
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct MapJson {
-    id: Option<String>,
-    name: Option<String>,
-    rows: Option<Vec<Option<RowJson>>>,
-    #[serde(default = "no_audio")]
-    audio: Option<Vec<Option<AudioJson>>>,
-}
-
-fn no_audio() -> Option<Vec<Option<AudioJson>>> {
-    Some(Vec::new())
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct RowJson {
-    id: Option<String>,
-    name: Option<String>,
-    lane_key: Option<String>,
-    slot_key: Option<String>,
-    /// Outer `None`: the field is missing (the row takes its default note); `Some(None)`: null.
-    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
-    midi_note: Option<Option<i64>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    choke_group: Option<u8>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct AudioJson {
-    lane_key: Option<String>,
-    slot_key: Option<String>,
-    bytes: Option<String>,
-}
-
-fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<i64>>, D::Error> {
-    Option::<i64>::deserialize(d).map(Some)
-}
-
-/// Reads a portable `.dawsudrum` file's text, the files the old app wrote included, and checks it
-/// as the old app does (invariant 10).
-pub fn read_dawsudrum(text: &str) -> Result<DrumMap, DrumFileRefusal> {
-    if text.len() > MAX_DAWSUDRUM_BYTES {
-        return Err(DrumFileRefusal::TooLarge { limit_bytes: MAX_DAWSUDRUM_BYTES });
-    }
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let json: MapJson = serde_json::from_str(text).map_err(|e| DrumFileRefusal::NotThisFormat(format!("this is not a drum map file (line {}, column {})", e.line(), e.column())))?;
-    let missing = |what: &str| invalid(format!("the drum map has no {what}"));
-    let rows = json
-        .rows
-        .ok_or_else(|| missing("rows"))?
-        .into_iter()
-        .map(|r| {
-            let r = r.ok_or_else(|| missing("row"))?;
-            let name = r.name.ok_or_else(|| missing("row name"))?;
-            let midi_note = match r.midi_note {
-                None => default_note(&name),
-                Some(None) => None,
-                Some(Some(n)) => Some(u8::try_from(n).ok().filter(|n| *n <= 127).ok_or_else(|| invalid(format!("row \"{name}\" has a MIDI note outside 0-127")))?),
-            };
-            Ok(DrumRow { id: r.id.ok_or_else(|| missing("row id"))?, name, lane: r.lane_key, slot: r.slot_key, midi_note, choke_group: r.choke_group })
-        })
-        .collect::<Result<Vec<_>, DrumFileRefusal>>()?;
-    let audio = json
-        .audio
-        .ok_or_else(|| missing("audio list"))?
-        .into_iter()
-        .map(|a| {
-            let a = a.ok_or_else(|| missing("audio entry"))?;
-            let (lane, slot) = (a.lane_key.ok_or_else(|| missing("audio lane"))?, a.slot_key.ok_or_else(|| missing("audio slot"))?);
-            let bytes = a.bytes.as_deref().and_then(base64_decode).ok_or_else(|| invalid(format!("the audio for {lane} is not base64")))?;
-            Ok(DrumAudio { lane, slot, bytes })
-        })
-        .collect::<Result<Vec<_>, DrumFileRefusal>>()?;
-    let map = DrumMap { id: json.id.ok_or_else(|| missing("id"))?, name: json.name.ok_or_else(|| missing("name"))?, rows, audio };
-    map.validate()?;
-    Ok(map)
-}
-
-/// Writes a drum map as a portable `.dawsudrum` file's text, indented as the old app writes it.
-/// Refuses a map the old app would refuse, so a written file always reads back.
-pub fn write_dawsudrum(map: &DrumMap) -> Result<String, DrumFileRefusal> {
-    map.validate()?;
-    let json = MapJson {
-        id: Some(map.id.clone()),
-        name: Some(map.name.clone()),
-        rows: Some(map.rows.iter().map(|r| Some(RowJson { id: Some(r.id.clone()), name: Some(r.name.clone()), lane_key: r.lane.clone(), slot_key: r.slot.clone(), midi_note: Some(r.midi_note.map(i64::from)), choke_group: r.choke_group })).collect()),
-        audio: Some(map.audio.iter().map(|a| Some(AudioJson { lane_key: Some(a.lane.clone()), slot_key: Some(a.slot.clone()), bytes: Some(base64_encode(&a.bytes)) })).collect()),
-    };
-    let text = serde_json::to_string_pretty(&json).expect("a drum map always serialises");
-    if text.len() > MAX_DAWSUDRUM_BYTES {
-        return Err(DrumFileRefusal::TooLarge { limit_bytes: MAX_DAWSUDRUM_BYTES });
-    }
-    Ok(text)
-}
-
 /// The old app's two starter kits, every lane unassigned; the first is active and the view is off.
 pub fn default_drum_maps(new_id: &mut dyn FnMut() -> String) -> DrumMaps {
     const EXPANDED: [&str; 25] = [
@@ -431,7 +366,18 @@ pub fn default_drum_maps(new_id: &mut dyn FnMut() -> String) -> DrumMaps {
     let mut make = |name: &str, names: &[&str]| DrumMap {
         id: new_id(),
         name: name.into(),
-        rows: names.iter().map(|n| DrumRow { id: new_id(), name: (*n).into(), lane: None, slot: None, midi_note: default_note(n), choke_group: None }).collect(),
+        rows: names.iter().map(|n| DrumRow {
+            id: new_id(),
+            name: (*n).into(),
+            lane: None,
+            slot: None,
+            midi_note: default_note(n),
+            choke_group: None,
+            input_note: None,
+            midi_channel: None,
+            snap_divisor: None,
+            muted: false,
+        }).collect(),
         audio: Vec::new(),
     };
     let maps = vec![make("Yoge Expanded Kit", &EXPANDED), make("Yoge Simple Kit", &SIMPLE)];
@@ -592,207 +538,6 @@ fn title(group: &str) -> String {
         .join(" ")
 }
 
-/// The header line of a GGD map export (`.nka`, saved by EXPORT MAP on a GGD library's Mappings page).
-pub const GGD_HEADER: &str = "%ART__articulation_map";
-const GGD_MAX_BYTES: usize = 65536;
-
-/// Which line of a GGD export is which articulation, in the order the Mappings page shows them
-/// (old `GgdMapFile.Lines`, worked out from a P4 Kit "Invasion" export).
-const GGD_LINES: [(usize, &str, &str); 36] = [
-    (1, "KICK", "Hit"),
-    (4, "SNARE", "Hit"), (3, "SNARE", "Flam"), (6, "SNARE", "Wires Off"), (5, "SNARE", "Ruff"), (2, "SNARE", "Sidestick"),
-    (7, "TOMS", "Rack Tom 1: Hit"), (8, "TOMS", "Rack Tom 2: Hit"), (9, "TOMS", "Floor Tom 1: Hit"), (10, "TOMS", "Floor Tom 2: Hit"),
-    (37, "AUX", "Stick Click"),
-    (19, "HATS", "Tip Tight"), (13, "HATS", "Edge Tight"), (18, "HATS", "Tip Closed"), (12, "HATS", "Edge Closed"),
-    (14, "HATS", "Open 1"), (15, "HATS", "Open 2"), (16, "HATS", "Open 3"), (17, "HATS", "Pedal"), (20, "HATS", "CC"),
-    (21, "RIDE", "Bell"), (22, "RIDE", "Ride"),
-    (30, "CHINA", "Hit"), (29, "CHINA", "Choke"),
-    (24, "CRASHES", "Main Crash L: Hit"), (23, "CRASHES", "Main Crash L: Choke"),
-    (26, "CRASHES", "Wide Crash L: Hit"), (25, "CRASHES", "Wide Crash L: Choke"),
-    (28, "CRASHES", "Main Crash R: Hit"), (27, "CRASHES", "Main Crash R: Choke"),
-    (32, "SPLASHES", "Splash L: Hit"), (31, "SPLASHES", "Splash L: Choke"),
-    (34, "SPLASHES", "Splash C: Hit"), (33, "SPLASHES", "Splash C: Choke"),
-    (35, "MINI HATS", "Hit"),
-    (36, "STACK", "Hit"),
-];
-
-/// A GGD library's own mapping from its exported map's text: the header, then one note per line
-/// (-1 is unmapped), blank lines skipped, at least one line for every articulation.
-pub fn ggd_kit(text: &str) -> Result<Vec<Articulation>, DrumFileRefusal> {
-    if text.len() > GGD_MAX_BYTES {
-        return Err(DrumFileRefusal::TooLarge { limit_bytes: GGD_MAX_BYTES });
-    }
-    let lines: Vec<&str> = text.split(['\r', '\n']).map(str::trim).filter(|l| !l.is_empty()).collect();
-    let last = GGD_LINES.iter().map(|l| l.0).max().unwrap_or(0);
-    if lines.len() < last + 2 || lines[0].trim_start_matches('\u{feff}') != GGD_HEADER {
-        return Err(DrumFileRefusal::NotThisFormat("this isn't a GGD map export (EXPORT MAP on the library's Mappings page)".into()));
-    }
-    let notes = lines[1..]
-        .iter()
-        .enumerate()
-        .map(|(i, l)| match l.parse::<i32>() {
-            Ok(-1) => Ok(None),
-            Ok(n @ 0..=127) => Ok(Some(n as u8)),
-            _ => Err(invalid(format!("line {} of the GGD map isn't a MIDI note", i + 2))),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(GGD_LINES.iter().map(|(line, group, item)| Articulation { group: (*group).into(), item: (*item).into(), note: notes[*line] }).collect())
-}
-
-/// GGD Matt Garstka Signature Drums, mapping preset "GGD", as the instrument's Mappings page shows it.
-pub fn ggd_matt_garstka() -> Vec<Articulation> {
-    let a = |group: &str, item: &str, note: Option<u8>| Articulation { group: group.into(), item: item.into(), note };
-    vec![
-        a("KICK", "Hit", Some(36)),
-        a("SNARE", "Hit", Some(37)), a("SNARE", "Flam", Some(38)), a("SNARE", "Wires Off", Some(41)), a("SNARE", "Ruff", Some(39)), a("SNARE", "Sidestick", Some(40)),
-        a("TOMS", "Rack Tom 1: Hit", Some(42)), a("TOMS", "Rack Tom 2: Hit", Some(45)), a("TOMS", "Floor Tom 1: Hit", Some(43)), a("TOMS", "Floor Tom 2: Hit", Some(46)),
-        a("AUX", "Stick Click", None),
-        a("HATS", "Tip Tight", Some(48)), a("HATS", "Edge Tight", Some(54)), a("HATS", "Tip Closed", Some(49)), a("HATS", "Edge Closed", None),
-        a("HATS", "Open 1", Some(52)), a("HATS", "Open 2", Some(53)), a("HATS", "Open 3", Some(57)), a("HATS", "Pedal", Some(55)),
-        a("HATS", "Pedal Ching", None), a("HATS", "CC", None),
-        a("RIDE", "Bell", Some(74)), a("RIDE", "Ride", Some(73)),
-        a("CHINA", "Hit", Some(71)), a("CHINA", "Choke", Some(72)),
-        a("CRASHES", "Main Crash L: Hit", Some(58)), a("CRASHES", "Main Crash L: Choke", Some(59)),
-        a("CRASHES", "Wide Crash L: Hit", None), a("CRASHES", "Wide Crash L: Choke", None),
-        a("CRASHES", "Main Crash R: Hit", Some(61)), a("CRASHES", "Main Crash R: Choke", Some(62)),
-        a("SPLASHES", "Splash L: Hit", Some(77)), a("SPLASHES", "Splash L: Choke", Some(83)),
-        a("SPLASHES", "Splash C: Hit", None), a("SPLASHES", "Splash C: Choke", None),
-        a("MINI HATS", "Hit", None),
-        a("STACK", "Hit", None),
-    ]
-}
-
-/// GGD P5 (Periphery V: Matt Halpern Signature Pack) default GGD mapping layout.
-pub fn ggd_p5() -> Vec<Articulation> {
-    let a = |group: &str, item: &str, note: Option<u8>| Articulation { group: group.into(), item: item.into(), note };
-    vec![
-        a("KICK", "Hit", Some(24)),
-        a("SNARE", "Hit", Some(26)),
-        a("SNARE", "Flam", Some(27)),
-        a("SNARE", "Ruff", Some(28)),
-        a("SNARE", "Wires Off", Some(29)),
-        a("SNARE", "Sidestick", Some(30)),
-        a("TOMS", "Tom 1: Hit", Some(33)),
-        a("TOMS", "Tom 2: Hit", Some(34)),
-        a("TOMS", "Tom 3: Hit", Some(35)),
-        a("TOMS", "Tom 4: Hit", Some(36)),
-        a("HATS", "Tip Tight", Some(41)),
-        a("HATS", "Edge Tight", Some(42)),
-        a("HATS", "Tip Closed", Some(43)),
-        a("HATS", "Edge Closed", Some(44)),
-        a("HATS", "Open 1", Some(45)),
-        a("HATS", "Open 2", Some(46)),
-        a("HATS", "Open 3", Some(47)),
-        a("HATS", "Pedal", Some(48)),
-        a("CRASHES", "Main Crash L: Hit", Some(52)),
-        a("CRASHES", "Main Crash L: Choke", Some(53)),
-        a("CRASHES", "Main Crash R: Hit", Some(54)),
-        a("CRASHES", "Main Crash R: Choke", Some(55)),
-        a("CRASHES", "Wide Crash L: Hit", Some(58)),
-        a("CRASHES", "Wide Crash L: Choke", Some(59)),
-        a("RIDE", "Bell", Some(61)),
-        a("RIDE", "Ride", Some(62)),
-        a("CHINA", "Hit", Some(64)),
-        a("CHINA", "Choke", Some(65)),
-        a("SPLASHES", "Splash L: Hit", Some(67)),
-        a("SPLASHES", "Splash L: Choke", Some(68)),
-        a("STACK", "Hit", Some(70)),
-    ]
-}
-
-/// GGD Invasion / P4 default mapping layout.
-pub fn ggd_invasion() -> Vec<Articulation> {
-    let a = |group: &str, item: &str, note: Option<u8>| Articulation { group: group.into(), item: item.into(), note };
-    vec![
-        a("KICK", "Hit", Some(24)),
-        a("SNARE", "Hit", Some(26)),
-        a("SNARE", "Flam", Some(27)),
-        a("SNARE", "Ruff", Some(28)),
-        a("SNARE", "Wires Off", Some(29)),
-        a("SNARE", "Sidestick", Some(30)),
-        a("TOMS", "Tom 1: Hit", Some(33)),
-        a("TOMS", "Tom 2: Hit", Some(34)),
-        a("TOMS", "Tom 3: Hit", Some(35)),
-        a("TOMS", "Tom 4: Hit", Some(36)),
-        a("HATS", "Tip Tight", Some(41)),
-        a("HATS", "Edge Tight", Some(42)),
-        a("HATS", "Tip Closed", Some(43)),
-        a("HATS", "Edge Closed", Some(44)),
-        a("HATS", "Open 1", Some(45)),
-        a("HATS", "Open 2", Some(46)),
-        a("HATS", "Open 3", Some(47)),
-        a("HATS", "Pedal", Some(48)),
-        a("CRASHES", "Main Crash L: Hit", Some(52)),
-        a("CRASHES", "Main Crash L: Choke", Some(53)),
-        a("CRASHES", "Main Crash R: Hit", Some(54)),
-        a("CRASHES", "Main Crash R: Choke", Some(55)),
-        a("RIDE", "Bell", Some(61)),
-        a("RIDE", "Ride", Some(62)),
-        a("CHINA", "Hit", Some(64)),
-        a("CHINA", "Choke", Some(65)),
-        a("SPLASHES", "Splash L: Hit", Some(67)),
-        a("SPLASHES", "Splash L: Choke", Some(68)),
-        a("STACK", "Hit", Some(70)),
-    ]
-}
-
-/// Standard General MIDI (GM) drum kit mapping (EZdrummer, Superior Drummer, SSD5, MT Power DrumKit).
-pub fn general_midi_kit() -> Vec<Articulation> {
-    let a = |group: &str, item: &str, note: Option<u8>| Articulation { group: group.into(), item: item.into(), note };
-    vec![
-        a("KICK", "Hit", Some(36)),
-        a("SNARE", "Sidestick", Some(37)),
-        a("SNARE", "Hit", Some(38)),
-        a("AUX", "Clap", Some(39)),
-        a("TOMS", "Tom 1: Hit", Some(50)),
-        a("TOMS", "Tom 2: Hit", Some(47)),
-        a("TOMS", "Tom 3: Hit", Some(45)),
-        a("TOMS", "Tom 4: Hit", Some(41)),
-        a("HATS", "Closed Hat", Some(42)),
-        a("HATS", "Pedal Hat", Some(44)),
-        a("HATS", "Open Hat", Some(46)),
-        a("CRASHES", "Crash 1: Hit", Some(49)),
-        a("CRASHES", "Crash 2: Hit", Some(57)),
-        a("RIDE", "Ride", Some(51)),
-        a("RIDE", "Ride Bell", Some(53)),
-        a("CHINA", "Hit", Some(52)),
-        a("SPLASHES", "Splash: Hit", Some(55)),
-    ]
-}
-
-/// Bundled VST3 instrument kit presets selectable directly in the Drum Map Editor.
-pub const INSTRUMENT_KIT_PRESETS: &[&str] = &[
-    "GGD P5",
-    "GGD Matt Garstka",
-    "GGD Invasion",
-    "General MIDI",
-];
-
-/// Looks up one of [`INSTRUMENT_KIT_PRESETS`] by name.
-pub fn instrument_kit_by_name(name: &str) -> Option<Vec<Articulation>> {
-    match name {
-        "GGD P5" => Some(ggd_p5()),
-        "GGD Matt Garstka" => Some(ggd_matt_garstka()),
-        "GGD Invasion" => Some(ggd_invasion()),
-        "General MIDI" => Some(general_midi_kit()),
-        _ => None,
-    }
-}
-
-/// Selects the closest bundled drum kit articulation table for a VST3 plugin name.
-pub fn match_instrument_kit(plugin_name: &str) -> (&'static str, Vec<Articulation>) {
-    let lower = plugin_name.to_ascii_lowercase();
-    if lower.contains("p5") || lower.contains("periphery v") || lower.contains("periphery 5") || lower.contains("halpern") {
-        ("GGD P5", ggd_p5())
-    } else if lower.contains("garstka") {
-        ("GGD Matt Garstka", ggd_matt_garstka())
-    } else if lower.contains("invasion") || lower.contains("p4") || lower.contains("ggd") || lower.contains("getgood") || lower.contains("okw") {
-        ("GGD Invasion", ggd_invasion())
-    } else {
-        ("General MIDI", general_midi_kit())
-    }
-}
-
 fn is_hihat_row(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.contains("hat")
@@ -859,6 +604,10 @@ pub fn drum_map_from_kit(
                 lane: None,
                 slot: None,
                 midi_note: Some(row.note),
+                input_note: None,
+                midi_channel: None,
+                snap_divisor: None,
+                muted: false,
             }
         })
         .collect();
@@ -868,71 +617,6 @@ pub fn drum_map_from_kit(
         rows,
         audio: Vec::new(),
     }
-}
-// ---------------------------------------------------------------- Cubase .drm (Responsibility 20a)
-
-const DRM_MAX_BYTES: usize = 16 * 1024 * 1024;
-
-/// A child element such as `<int name="ONote" value="40"/>`.
-fn named<'a, 'i>(node: roxmltree::Node<'a, 'i>, tag: &str, name: &str) -> Option<roxmltree::Node<'a, 'i>> {
-    node.children().find(|c| c.is_element() && c.tag_name().name() == tag && c.attribute("name") == Some(name))
-}
-
-fn items<'a, 'i>(node: roxmltree::Node<'a, 'i>) -> Vec<roxmltree::Node<'a, 'i>> {
-    node.children().filter(|c| c.is_element() && c.tag_name().name() == "item").collect()
-}
-
-/// Builds a drum map from a Cubase `.drm` file's XML (ADR 0046), as Yoge decided on 2026-11-15:
-/// the rows in the Order list's order, where each Order value is a row's position in the Map
-/// list (Cubase keys rows by pitch), or in the Map's own order when there is no Order list; only
-/// named rows, a name being neither blank nor Cubase's placeholder `Sound <position + 1>`; each
-/// with its output note (O-Note), the note that plays, and no lane. Every other field is dropped.
-/// A blank map name takes `fallback_name` (the caller passes the file's name).
-pub fn read_drm(text: &str, fallback_name: &str, new_id: &mut dyn FnMut() -> String) -> Result<DrumMap, DrumFileRefusal> {
-    if text.len() > DRM_MAX_BYTES {
-        return Err(DrumFileRefusal::TooLarge { limit_bytes: DRM_MAX_BYTES });
-    }
-    let not_drm = |why: String| DrumFileRefusal::NotThisFormat(format!("this isn't a Cubase drum map: {why}"));
-    // DTDs are refused (roxmltree's default), so no entity expands.
-    let doc = roxmltree::Document::parse(text.strip_prefix('\u{feff}').unwrap_or(text)).map_err(|e| not_drm(e.to_string()))?;
-    let root = doc.root_element();
-    if root.tag_name().name() != "DrumMap" {
-        return Err(not_drm("its root is not DrumMap".into()));
-    }
-    let list = |name: &str| named(root, "list", name);
-    let map = items(list("Map").ok_or_else(|| not_drm("it has no Map list".into()))?);
-    let order: Vec<usize> = match list("Order") {
-        None => (0..map.len()).collect(),
-        Some(o) => {
-            let mut seen = HashSet::new();
-            items(o)
-                .iter()
-                .map(|item| {
-                    let pos = item.attribute("value").and_then(|v| v.trim().parse::<usize>().ok()).filter(|p| *p <= 127 && *p < map.len());
-                    pos.filter(|p| seen.insert(*p)).ok_or_else(|| invalid("the Order list names a row that is not in the map, or one row twice"))
-                })
-                .collect::<Result<_, _>>()?
-        }
-    };
-    let mut rows = Vec::new();
-    for pos in order {
-        let item = map[pos];
-        let name = named(item, "string", "Name").and_then(|n| n.attribute("value")).unwrap_or("").trim();
-        if name.is_empty() || name == format!("Sound {}", pos + 1) {
-            continue;
-        }
-        let note = named(item, "int", "ONote")
-            .and_then(|n| n.attribute("value"))
-            .and_then(|v| v.trim().parse::<i32>().ok())
-            .and_then(|n| u8::try_from(n).ok())
-            .filter(|n| *n <= 127)
-            .ok_or_else(|| invalid(format!("row \"{name}\" has no output note in 0-127")))?;
-        rows.push(DrumRow { id: new_id(), name: name.to_string(), lane: None, slot: None, midi_note: Some(note), choke_group: None });
-    }
-    let title = named(root, "string", "Name").and_then(|n| n.attribute("value")).unwrap_or("").trim();
-    let m = DrumMap { id: new_id(), name: if title.is_empty() { fallback_name.trim().to_string() } else { title.to_string() }, rows, audio: Vec::new() };
-    m.validate()?;
-    Ok(m)
 }
 // ---------------------------------------------------------------- the view rows (invariant 9)
 
@@ -1039,45 +723,4 @@ pub fn drum_render_plan(hitsounds: &Hitsounds, notes: &BTreeMap<SampleIdentity, 
 pub fn render_keys(plan: &[RenderHit]) -> Vec<(u8, u8)> {
     let keys: std::collections::BTreeSet<(u8, u8)> = plan.iter().map(|p| (p.note, p.velocity)).collect();
     keys.into_iter().collect()
-}
-// ---------------------------------------------------------------- base64 (ADR 0047: our own code)
-
-const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/// Standard base64 with padding, as .NET writes a byte array.
-pub fn base64_encode(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
-            out.push(if i <= chunk.len() { BASE64[(n >> shift) as usize & 63] as char } else { '=' });
-        }
-    }
-    out
-}
-
-/// Standard base64 with padding; `None` for anything else.
-pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
-    let t = text.as_bytes();
-    if !t.len().is_multiple_of(4) {
-        return None;
-    }
-    let value = |c: u8| BASE64.iter().position(|&b| b == c).map(|p| p as u32);
-    let mut out = Vec::with_capacity(t.len() / 4 * 3);
-    for (i, quad) in t.chunks(4).enumerate() {
-        let last = i == t.len() / 4 - 1;
-        let pad = quad.iter().rev().take_while(|&&c| c == b'=').count();
-        if pad > 2 || (pad > 0 && !last) {
-            return None;
-        }
-        let mut n = 0u32;
-        for &c in &quad[..4 - pad] {
-            n = (n << 6) | value(c)?;
-        }
-        n <<= 6 * pad as u32;
-        let bytes = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
-        out.extend_from_slice(&bytes[..3 - pad]);
-    }
-    Some(out)
 }

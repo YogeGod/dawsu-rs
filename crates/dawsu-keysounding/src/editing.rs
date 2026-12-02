@@ -170,6 +170,7 @@ pub fn glue_notes(notes: &[KeysoundNote], indices: &[usize]) -> Vec<KeysoundNote
             velocity: first.velocity,
             muted: first.muted,
             split_group: None,
+            color: first.color.clone(),
         });
         consumed.extend(group);
     }
@@ -302,6 +303,18 @@ pub fn set_velocity(
             updated
         })
         .collect()
+}
+
+/// Applies per-note velocity updates in `O(N + U)` time (`1..=127` clamped, out-of-bounds indices
+/// ignored, last write wins on duplicate indices). All other note fields remain untouched.
+pub fn set_velocities(notes: &[KeysoundNote], updates: &[(usize, u8)]) -> Vec<KeysoundNote> {
+    let mut out = notes.to_vec();
+    for &(index, velocity) in updates {
+        if let Some(note) = out.get_mut(index) {
+            note.velocity = velocity.clamp(1, 127);
+        }
+    }
+    out
 }
 
 /// Removes duplicate notes on the same pitch whose `start_ms` are within `tolerance_ms`.
@@ -709,5 +722,39 @@ mod tests {
         assert_eq!(reverse[0].velocity, 20);
         assert_eq!(reverse[1].velocity, 70);
         assert_eq!(reverse[2].velocity, 120);
+    }
+
+    #[test]
+    fn set_velocities_updates_clamps_and_ignores_oob() {
+        let notes = vec![
+            note(0.0, 100.0, 60, 50),
+            note(200.0, 300.0, 64, 80),
+            note(400.0, 500.0, 67, 100),
+        ];
+        let updated = set_velocities(&notes, &[(0, 0), (2, 200), (0, 35), (99, 77)]);
+        assert_eq!(updated[0].velocity, 35, "last write wins");
+        assert_eq!(updated[1].velocity, 80, "untouched note preserved");
+        assert_eq!(updated[2].velocity, 127, "clamped to MIDI max 127");
+        assert_eq!(updated[0].start_ms, 0.0);
+        assert_eq!(updated[2].pitch, 67);
+
+        let clamped_low = set_velocities(&notes, &[(1, 0)]);
+        assert_eq!(clamped_low[1].velocity, 1, "clamped to MIDI min 1");
+    }
+
+    #[test]
+    fn split_and_glue_preserve_note_color() {
+        let mut colored = note(100.0, 500.0, 60, 100);
+        colored.color = Some("#f59e0b".into());
+        let split = split_note_at(&[colored], 0, 250.0, 7);
+        assert_eq!(split.len(), 2);
+        assert_eq!(split[0].color.as_deref(), Some("#f59e0b"));
+        assert_eq!(split[1].color.as_deref(), Some("#f59e0b"));
+
+        let mut second = note(600.0, 800.0, 60, 80);
+        second.color = Some("#06b6d4".into());
+        let glued = glue_notes(&[split[0].clone(), second], &[0, 1]);
+        assert_eq!(glued.len(), 1);
+        assert_eq!(glued[0].color.as_deref(), Some("#f59e0b"));
     }
 }

@@ -114,6 +114,7 @@ pub struct Prefs {
     drum_vst3: crate::drum_detect::DrumVst3Config,
     /// The colour choice and the Colours row whose sliders are open.
     colours: crate::schemes::ColorConfig,
+    colours_loaded: bool,
     colour_row: Option<&'static str>,
     /// Background GitHub Releases update check / download channels and results.
     update_check_rx: Option<std::sync::mpsc::Receiver<Result<crate::updater::UpdateCheckResult, String>>>,
@@ -126,7 +127,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None, scanning: false, scan: None, soundfont: None, midi_ports: None, midi_error: String::new(), drum_vst3: crate::drum_detect::DrumVst3Config::default(), colours: crate::schemes::ColorConfig::default(), colour_row: None, update_check_rx: None, update_check: None, update_check_silent: false, update_dl_rx: None, update_dl: None, update_armed: false }
+        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None, scanning: false, scan: None, soundfont: None, midi_ports: None, midi_error: String::new(), drum_vst3: crate::drum_detect::DrumVst3Config::default(), colours: crate::schemes::ColorConfig::default(), colours_loaded: false, colour_row: None, update_check_rx: None, update_check: None, update_check_silent: false, update_dl_rx: None, update_dl: None, update_armed: false }
     }
 }
 
@@ -140,7 +141,7 @@ impl Prefs {
         let update_armed = self.update_armed;
         *self = Prefs {
             open: true,
-            colours: crate::schemes::read(),
+            colours_loaded: false,
             drum_vst3: crate::drum_detect::read_drum_vst3(),
             update_check_rx,
             update_check,
@@ -342,8 +343,12 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
                                     "midi" | "vst3" => midi_and_vst3(ui, app, state),
                                     "updates" => updates(ui, app, state, update_state),
                                     "colours" => {
+                                        if !state.colours_loaded {
+                                            state.colours = crate::schemes::read_in(app.data_root());
+                                            state.colours_loaded = true;
+                                        }
                                         if let Some(next) = crate::schemes::tab(ui, &state.colours, &mut state.colour_row) {
-                                            crate::schemes::apply(ui.ctx(), &next);
+                                            crate::schemes::apply_in(ui.ctx(), app.data_root(), &next);
                                             state.colours = next;
                                         }
                                     }
@@ -371,7 +376,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
                 } else if state.tab == "colours" {
                     state.colour_row = None;
                     state.colours = crate::schemes::ColorConfig::default();
-                    crate::schemes::apply(ui.ctx(), &state.colours);
+                    state.colours_loaded = true;
+                    crate::schemes::apply_in(ui.ctx(), app.data_root(), &state.colours);
                 } else {
                     app.reset_shortcuts();
                 }
@@ -746,18 +752,25 @@ fn editor_view(ui: &mut egui::Ui, app: &mut Application) {
         app.update_preferences(|p| p.object_lines = object_lines);
         app.save_preferences();
     }
+    let mut reduced_motion = app.preferences().reduced_motion;
+    let was_reduced_motion = reduced_motion;
+    crate::chrome::switch_row(ui, &mut reduced_motion, "Reduce motion (keep Return-to-Playback anchor steady)", true);
+    if reduced_motion != was_reduced_motion {
+        app.update_preferences(|p| p.reduced_motion = reduced_motion);
+        app.save_preferences();
+    }
     ui.separator();
     ui.label(RichText::new("Panels").strong());
     let mut show_browser = app.preferences().show_browser;
     let was_browser = show_browser;
-    crate::chrome::switch_row(ui, &mut show_browser, "Show Browser panel", true);
+    crate::chrome::switch_row(ui, &mut show_browser, "Show Right Zone panel", true);
     if show_browser != was_browser {
         app.update_preferences(|p| p.show_browser = show_browser);
         app.save_preferences();
     }
     let mut show_inspector = app.preferences().show_inspector;
     let was_inspector = show_inspector;
-    crate::chrome::switch_row(ui, &mut show_inspector, "Show Inspector panel", true);
+    crate::chrome::switch_row(ui, &mut show_inspector, "Show Left Inspector panel", true);
     if show_inspector != was_inspector {
         app.update_preferences(|p| p.show_inspector = show_inspector);
         app.save_preferences();
@@ -947,7 +960,8 @@ fn shortcuts(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
         if ui.add(egui::Button::selectable(!osu, "DAW-like")).clicked() {
             pick_preset(app, "DAW");
         }
-        ui.add(egui::TextEdit::singleline(&mut state.query).hint_text("Search commands or keys").desired_width(220.0));
+        let search = ui.add(egui::TextEdit::singleline(&mut state.query).hint_text("Search commands or keys").desired_width(220.0));
+        ui.ctx().accesskit_node_builder(search.id, |b| b.set_label("Search commands or keys"));
         if ui.button("Reset all").clicked() {
             app.reset_shortcuts();
         }

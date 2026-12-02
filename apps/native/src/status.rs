@@ -150,7 +150,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 let track = egui::Rect::from_min_max(egui::pos2(zr.left() + pad, zr.center().y - 2.0), egui::pos2(zr.right() - pad, zr.center().y + 2.0));
                 let knob_x = track.left() + frac * track_w;
                 let zp = ui.painter_at(zr.expand(2.0));
-                zp.rect_filled(track, 2.0, egui::Color32::from_rgb(28, 28, 31));
+                zp.rect_filled(track, 2.0, p.chrome);
                 zp.rect_filled(egui::Rect::from_min_max(track.min, egui::pos2(knob_x, track.bottom())), 2.0, p.accent);
                 let knob_r = if zresp.hovered() || zresp.dragged() { 6.5 } else { 5.5 };
                 zp.circle_filled(egui::pos2(knob_x, zr.center().y), knob_r, if zresp.hovered() || zresp.dragged() { p.focus } else { p.accent });
@@ -179,7 +179,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             let speed = app.playback_speed();
             let keep_pitch = app.preferences().keep_pitch;
             // Tauri's speed and Pitch buttons (`legacy-chrome.css`): 11 px, active `#454545` + `#5ac8fa`.
-            let small = |text: String, on: bool| egui::Button::new(RichText::new(text).size(11.0).color(if on { p.accent } else { p.secondary })).fill(if on { egui::Color32::from_rgb(69, 69, 69) } else { egui::Color32::TRANSPARENT }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0));
+            let small = |text: String, on: bool| egui::Button::new(RichText::new(text).size(11.0).color(if on { p.accent } else { p.secondary })).fill(if on { p.selected } else { egui::Color32::TRANSPARENT }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0));
             ui.spacing_mut().item_spacing.x = 2.0;
             for s in PLAYBACK_SPEEDS {
                 if ui.add_enabled(!busy, small(format!("{}%", (s * 100.0).round()), speed == s)).on_hover_text(if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" }).clicked() {

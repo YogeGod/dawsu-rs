@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const MAX_FINGERPRINT_FRAMES: usize = 72_000;
 pub const MAX_QUERY_RESULTS: usize = 500;
 pub const FINGERPRINT_DIM: usize = 11;
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,6 +66,12 @@ impl SampleFingerprintIndex {
         self.by_path
             .get(rel_path)
             .and_then(|&idx| self.entries.get(idx))
+    }
+
+    pub fn similarity_between(&self, anchor_rel: &str, candidate_rel: &str) -> Option<f32> {
+        let a = self.entry(anchor_rel)?;
+        let b = self.entry(candidate_rel)?;
+        Some(similarity_score(&a.vector, &b.vector))
     }
 
     pub fn from_entries(mut entries: Vec<SampleFingerprint>) -> Self {
@@ -170,7 +176,7 @@ impl SampleFingerprintIndex {
             entries: index.entries.clone(),
         };
         if let Ok(json) = serde_json::to_vec(&persisted) {
-            let _ = std::fs::write(&cache_file, json);
+            let _ = dawsu_foundation::safe_write::write_new(&cache_file, &json);
         }
         index
     }
@@ -289,7 +295,7 @@ fn fingerprint_file(path: &Path, rel_path: String, size: u64, mtime_ms: i128) ->
 
 fn is_audio_file(name: &str) -> bool {
     Path::new(name).extension().is_some_and(|ext| {
-        ["wav", "ogg", "mp3"]
+        ["wav", "ogg", "mp3", "flac"]
             .iter()
             .any(|candidate| ext.eq_ignore_ascii_case(candidate))
     })
@@ -394,5 +400,21 @@ mod tests {
         assert_eq!(res.entries[0].rel_path, "kicks/anchor-kick.wav");
         assert_eq!(res.entries[1].rel_path, "kicks/close-kick.wav");
         assert!(elapsed.as_millis() < 50, "500-item similarity query took {:?}", elapsed);
+    }
+
+    #[test]
+    fn indexes_flac_files_and_supports_similarity_anchor_lookup() {
+        let scratch = dawsu_test_support::Scratch::new("fp-flac");
+        let lib = scratch.path("library");
+        let cache_dir = scratch.path("cache");
+        std::fs::create_dir_all(&lib).unwrap();
+        // Filename classification + index inclusion works for .flac even on minimal header-only fixtures.
+        std::fs::write(lib.join("tight_snare.flac"), b"fLaC").unwrap();
+        let idx = SampleFingerprintIndex::load_or_update(&lib, &cache_dir, 200);
+        let entry = idx.entry("tight_snare.flac").expect("flac should be indexed");
+        assert_eq!(entry.tag, "Snare");
+        let query = idx.query(Some("Snare"), Some("tight_snare.flac"), None, 50);
+        assert_eq!(query.entries.len(), 1);
+        assert_eq!(query.entries[0].rel_path, "tight_snare.flac");
     }
 }
