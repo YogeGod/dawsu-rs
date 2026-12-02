@@ -731,7 +731,8 @@ impl Native {
             if self.quasimode.is_active() {
                 ctx.request_repaint_after(std::time::Duration::from_millis(30));
             }
-            keysound_keys::handle(&ctx, &mut self.app, &mut self.roll);
+            let slider_keys = inspector_chrome::SLIDER_FOCUSED.swap(false, std::sync::atomic::Ordering::Relaxed);
+            keysound_keys::handle(&ctx, &mut self.app, &mut self.roll, slider_keys);
         } else if keys_free {
             // Escape cancels active handle/marquee/tool strokes before reaching `app.key` (C2);
             // mutating shortcuts are suppressed while any stroke is open, while quasimode key-ups
@@ -778,7 +779,8 @@ impl Native {
             // Set again by their parts this frame when they still have the keyboard.
             let browser_keys = std::mem::take(&mut self.browser.row_focused);
             let mark_keys = problems::MARK_FOCUSED.swap(false, std::sync::atomic::Ordering::Relaxed);
-            let presses = ctx.input(|i| input::collect_editor_chords(&i.events, over_graph, browser_keys, mark_keys, over_mixer, &taken));
+            let slider_keys = inspector_chrome::SLIDER_FOCUSED.swap(false, std::sync::atomic::Ordering::Relaxed);
+            let presses = ctx.input(|i| input::collect_editor_chords(&i.events, over_graph, browser_keys, mark_keys, over_mixer || slider_keys, &taken));
             // Tap record: while armed, A to L tap (and record) the visible lanes 1 to 9 instead of their
             // commands (Tauri `tapLaneSlotForKey`, `resolveVisibleTapRow`).
             let armed = self.app.tap_recording_armed();

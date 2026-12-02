@@ -109,6 +109,9 @@ fn wave2_q1_cubase_three_zone_layout_tabs_persistence_and_fold_sync() {
         );
     }
     assert_eq!(harness.state().app.preferences().right_zone_tab, RightZoneTab::Media);
+    // Preserve PR #194 Media folder-button AccessKit labels.
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Open mapset folder").is_some());
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Open sample library folder").is_some());
 
     // 2. Switching Right Zone tabs updates preferences & persists across restart.
     harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Bookmarks").click();
@@ -414,4 +417,83 @@ fn wave2_q4_compact_toolbar_and_pinned_edges() {
     open_copied_map(&mut reopened, map);
     assert!(reopened.state().app.preferences().compact_toolbar, "compact_toolbar must persist across restarts");
     assert!(reopened.state().app.error().is_none());
+}
+
+#[test]
+fn wave2_inspector_sliders_do_not_trap_keyboard_focus_after_pointer_click() {
+    let scratch = Scratch::new("kittest-wave2-slider-focus");
+    let map = write_multi_hit_map(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map);
+
+    // Select all hits so both Track Header gain slider and Selection gradient volume slider are active.
+    harness.state_mut().app.command("selectAll");
+    harness.run_steps(2);
+
+    // 1. Click Track Header gain slider with the mouse, then press Home and ArrowLeft:
+    //    active lane gain must NOT silently slam to 0% or shift.
+    let track_slider = harness.get_by_role_and_label(egui::accesskit::Role::Slider, "Track gain");
+    let ts_pt = track_slider.rect().center();
+    harness.input_mut().events.push(egui::Event::PointerMoved(ts_pt));
+    harness.step();
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: ts_pt,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.step();
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: ts_pt,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(2);
+    let active_idx = harness.state().app.active_lane();
+    let gain_after_click = harness.state().scene.as_ref().unwrap().lanes[active_idx].gain;
+    harness.key_press(egui::Key::Home);
+    harness.run_steps(2);
+    harness.key_press(egui::Key::ArrowLeft);
+    harness.run_steps(2);
+    let gain_after_keys = harness.state().scene.as_ref().unwrap().lanes[active_idx].gain;
+    assert!(
+        (gain_after_keys - gain_after_click).abs() < 1e-6,
+        "Mouse click on Track Header gain slider must not trap focus for Home/ArrowLeft ({gain_after_click} -> {gain_after_keys})"
+    );
+
+    // 2. Click Selection gradient volume slider with the mouse, then press Home and ArrowLeft:
+    //    selection volume must NOT silently slam to 5% or shift.
+    let sel_slider_rect = harness
+        .query_all_by_role(egui::accesskit::Role::Slider)
+        .find(|n| n.accesskit_node().label().unwrap_or_default().is_empty())
+        .expect("Selection gradient volume slider must render")
+        .rect();
+    let ss_pt = sel_slider_rect.center();
+    harness.input_mut().events.push(egui::Event::PointerMoved(ss_pt));
+    harness.step();
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: ss_pt,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.step();
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: ss_pt,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(2);
+    let vol_after_click = crate::inspector::selected_volume_range(&harness.state().lanes).unwrap();
+    harness.key_press(egui::Key::Home);
+    harness.run_steps(2);
+    harness.key_press(egui::Key::ArrowLeft);
+    harness.run_steps(2);
+    let vol_after_keys = crate::inspector::selected_volume_range(&harness.state().lanes).unwrap();
+    assert_eq!(
+        vol_after_keys, vol_after_click,
+        "Mouse click on Selection gradient volume slider must not trap focus for Home/ArrowLeft"
+    );
 }

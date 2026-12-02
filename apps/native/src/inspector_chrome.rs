@@ -14,6 +14,12 @@ pub const LANE_GAIN_MAX: f32 = 2.0;
 pub const KEYSOUND_GAIN_MIN_DB: f64 = -48.0;
 pub const KEYSOUND_GAIN_MAX_DB: f64 = 6.0;
 
+/// True during the frame when an Inspector slider (`gradient_volume_slider` or
+/// `horizontal_gain_slider`) holds intentional keyboard focus, so `main.rs` suppresses timeline
+/// navigation keys (`Arrow*`, `PageUp`/`PageDown`, `Home`/`End`) just like `problems::MARK_FOCUSED`.
+pub(crate) static SLIDER_FOCUSED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 pub fn volume_from_fraction(t: f32) -> i32 {
     let c = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.0 };
     (VOLUME_MIN as f32 + c * (VOLUME_MAX - VOLUME_MIN) as f32).round() as i32
@@ -101,7 +107,8 @@ pub fn section_header(ui: &mut egui::Ui, id_salt: &str, title: &str, a11y_label:
     };
     ui.painter().rect(full_rect, CornerRadius::same(4), fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
     paint_icon(ui.painter(), ui.ctx(), chev, pos2(full_rect.left() + 12.0, full_rect.center().y), 12.0, chev_col);
-    let right_reserve = if add.is_some() { 26.0 } else { 8.0 } + if icon_name.is_some() { 18.0 } else { 0.0 };
+    // Reserve 38 px when icon-only (no `+`) so long titles stay clear of `dock::grip` at `[right - 34, right - 24]`.
+    let right_reserve = if add.is_some() { 44.0 } else if icon_name.is_some() { 38.0 } else { 8.0 };
     paint_truncated(ui, full_rect.left() + 24.0, full_rect.center().y, full_rect.width() - 24.0 - right_reserve, title, font, title_col);
     if let Some(name) = icon_name {
         let ix = full_rect.right() - if add.is_some() { 34.0 } else { 14.0 };
@@ -137,13 +144,18 @@ pub fn gradient_volume_slider(ui: &mut egui::Ui, id_salt: &str, value: &mut i32,
 
     if enabled {
         if (resp.clicked() || resp.dragged() || resp.is_pointer_button_down_on()) && let Some(pos) = resp.interact_pointer_pos() {
-            resp.request_focus();
+            // Match `snap.rs`: pointer drags never trap keyboard focus on the slider so timeline
+            // navigation keys (`Home`, `End`, arrows) do not silently mutate selection volume.
+            resp.surrender_focus();
             let next = volume_from_fraction(((pos.x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0));
             if next != *value { *value = next; resp.mark_changed(); }
         }
-        if resp.has_focus() && let Some(next) = slider_key_step(ui, f64::from((*value).clamp(VOLUME_MIN, VOLUME_MAX)), f64::from(VOLUME_MIN), f64::from(VOLUME_MAX), 1.0, 10.0) {
-            *value = next.round() as i32;
-            resp.mark_changed();
+        if resp.has_focus() {
+            SLIDER_FOCUSED.store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Some(next) = slider_key_step(ui, f64::from((*value).clamp(VOLUME_MIN, VOLUME_MAX)), f64::from(VOLUME_MIN), f64::from(VOLUME_MAX), 1.0, 10.0) {
+                *value = next.round() as i32;
+                resp.mark_changed();
+            }
         }
         if resp.hovered() || resp.dragged() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     }
@@ -233,11 +245,16 @@ fn horizontal_gain_slider(ui: &mut egui::Ui, id: egui::Id, width: f32, value: f6
 
     let mut event = None;
     if enabled {
-        if resp.double_clicked() { event = Some(GainEvent::Commit(default_val)); }
-        else if resp.drag_stopped() { event = Some(GainEvent::Commit(resp.interact_pointer_pos().map(from_pos).unwrap_or(value))); }
-        else if resp.dragged() { if let Some(pt) = resp.interact_pointer_pos() { resp.request_focus(); event = Some(GainEvent::Drag(from_pos(pt))); } }
-        else if resp.clicked() && let Some(pt) = resp.interact_pointer_pos() { resp.request_focus(); event = Some(GainEvent::Commit(from_pos(pt))); }
-        if event.is_none() && resp.has_focus() && let Some(next) = slider_key_step(ui, value, min, max, step, step * 4.0) { event = Some(GainEvent::Commit(next)); }
+        if resp.double_clicked() { resp.surrender_focus(); event = Some(GainEvent::Commit(default_val)); }
+        else if resp.drag_stopped() { resp.surrender_focus(); event = Some(GainEvent::Commit(resp.interact_pointer_pos().map(from_pos).unwrap_or(value))); }
+        else if resp.dragged() { if let Some(pt) = resp.interact_pointer_pos() { resp.surrender_focus(); event = Some(GainEvent::Drag(from_pos(pt))); } }
+        else if resp.clicked() && let Some(pt) = resp.interact_pointer_pos() { resp.surrender_focus(); event = Some(GainEvent::Commit(from_pos(pt))); }
+        if resp.has_focus() {
+            SLIDER_FOCUSED.store(true, std::sync::atomic::Ordering::Relaxed);
+            if event.is_none() && let Some(next) = slider_key_step(ui, value, min, max, step, step * 4.0) {
+                event = Some(GainEvent::Commit(next));
+            }
+        }
         if resp.hovered() || resp.dragged() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     }
 
@@ -512,6 +529,7 @@ mod tests {
         let roles: Vec<egui::accesskit::Role> = out.platform_output.accesskit_update.expect("accesskit").nodes.into_iter().map(|(_, n)| n.role()).collect();
         assert!(roles.contains(&egui::accesskit::Role::Slider), "must emit Slider AccessKit role: {roles:?}");
 
+        let mut slider_id = egui::Id::NULL;
         let right_pt = pos2(slider_rect.right() - 4.0, slider_rect.center().y);
         let mut out = ctx.run_ui(
             egui::RawInput {
@@ -525,13 +543,32 @@ mod tests {
             |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.set_width(180.0);
-                    gradient_volume_slider(ui, "sel-vol", &mut value, true);
+                    slider_id = gradient_volume_slider(ui, "sel-vol", &mut value, true).id;
                 });
             },
         );
         out.textures_delta.clear();
         assert_eq!(value, 100);
 
+        // Mouse click must surrender focus so subsequent navigation keys do NOT silently alter volume.
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Key { key: egui::Key::Home, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }],
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ui.set_width(180.0);
+                    gradient_volume_slider(ui, "sel-vol", &mut value, true);
+                });
+            },
+        );
+        out.textures_delta.clear();
+        assert_eq!(value, 100, "mouse click must not leave keyboard focus trapped on slider");
+
+        // Explicit keyboard focus (Tab) still supports PageDown stepping and flags SLIDER_FOCUSED.
+        ctx.memory_mut(|m| m.request_focus(slider_id));
+        SLIDER_FOCUSED.store(false, std::sync::atomic::Ordering::Relaxed);
         let mut out = ctx.run_ui(
             egui::RawInput {
                 events: vec![egui::Event::Key { key: egui::Key::PageDown, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }],
@@ -546,6 +583,7 @@ mod tests {
         );
         out.textures_delta.clear();
         assert_eq!(value, 90);
+        assert!(SLIDER_FOCUSED.swap(false, std::sync::atomic::Ordering::Relaxed));
     }
 
     #[test]

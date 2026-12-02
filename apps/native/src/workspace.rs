@@ -91,7 +91,9 @@ pub fn show_sidebars(ui: &mut egui::Ui, ctx: SidebarCtx<'_>) -> SidebarOutcome {
     }
     if ctx.inspector.colour_unsaved && !ui.ctx().input(|i| i.pointer.any_down()) {
         ctx.inspector.colour_unsaved = false;
-        let _ = ctx.app.save_session();
+        if let Err(error) = ctx.app.save_session() {
+            ctx.app.set_error(Some(error));
+        }
     }
 
     let (mut show_inspector, mut show_browser) = (

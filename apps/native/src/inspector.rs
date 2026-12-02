@@ -9,7 +9,7 @@ use crate::timeline::Lanes;
 use crate::transport::clock;
 use dawsu_application::{Application, ExportSettings, selection::SliderBodySelection, view::SceneSnapshot};
 use eframe::egui::{self, RichText};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// What the Inspector / Right Zone asks `main.rs` to run or open (Tauri `InspectorDifficulty` buttons).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,39 +18,6 @@ pub enum Ask {
     NewDifficulty,
     Copy,
     MergeSettings,
-}
-
-/// One bookmark row (`bookmarkRows` in Tauri `lib/inspector.js`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct BookmarkRow {
-    pub time: f64,
-    pub label: String,
-    pub clock: String,
-    pub current: bool,
-}
-
-/// Builds the Bookmarks list rows with their formatted clock and active selection flag.
-#[allow(dead_code)]
-pub fn bookmark_rows(marks: &[(f64, Option<String>)], picked: Option<f64>) -> Vec<BookmarkRow> {
-    marks
-        .iter()
-        .map(|(time, label)| BookmarkRow {
-            time: *time,
-            label: label.clone().unwrap_or_default(),
-            clock: clock(*time),
-            current: picked == Some(*time),
-        })
-        .collect()
-}
-
-/// Keeps the picked bookmark only while the same difficulty is open and the bookmark still exists.
-#[allow(dead_code)]
-pub fn resolve_bookmark_pick(current_path: Option<&Path>, pick: Option<&(PathBuf, f64)>, marks: &[(f64, Option<String>)]) -> Option<f64> {
-    let (pick_path, pick_time) = pick?;
-    if current_path != Some(pick_path.as_path()) {
-        return None;
-    }
-    marks.iter().any(|(time, _)| *time == *pick_time).then_some(*pick_time)
 }
 
 /// Moves `priorities[index]` up (`-1`) or down (`+1`) in place; returns the new index if moved.
@@ -722,22 +689,6 @@ pub fn rhythm_presets(bar_ms: f64, beats_per_bar: f64) -> Vec<RhythmPreset> {
     ]
 }
 
-/// One History row (`historyRows`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct HistoryRow {
-    pub label: String,
-    pub position: usize,
-    pub current: bool,
-    /// After the current step: undone, and Redo brings it back.
-    pub undone: bool,
-}
-
-/// `historyRows`: the steps newest first; steps after the current one are undone.
-#[allow(dead_code)]
-pub fn history_rows(steps: &[String], position: usize) -> Vec<HistoryRow> {
-    steps.iter().enumerate().rev().map(|(index, label)| HistoryRow { label: label.clone(), position: index, current: index == position, undone: index > position }).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -752,15 +703,6 @@ mod tests {
         let steps: Vec<(&str, f64, usize)> = rhythm_presets(2000.0, 4.0).iter().map(|p| (p.id, p.step_ms, p.count)).collect();
         assert_eq!(steps, vec![("half-bar", 1000.0, 4), ("bar", 2000.0, 4), ("beat", 500.0, 8), ("offbeat", 250.0, 8), ("roll", 125.0, 8), ("two-bars", 4000.0, 4)]);
         assert_eq!(rhythm_presets(1846.153846, 4.0)[4].step_ms, 115.385);
-    }
-
-    /// Tauri's inspector-bookmarks test: newest first, the current step marked, later ones undone.
-    #[test]
-    fn history_rows_list_the_newest_step_first() {
-        let steps: Vec<String> = ["Opened difficulty", "Draw hit", "Move 4 hits"].map(String::from).to_vec();
-        let row = |label: &str, position, current, undone| HistoryRow { label: label.into(), position, current, undone };
-        assert_eq!(history_rows(&steps, 1), vec![row("Move 4 hits", 2, false, true), row("Draw hit", 1, true, false), row("Opened difficulty", 0, false, false)]);
-        assert!(history_rows(&[], 0).is_empty());
     }
 
     fn row(name: &str, set: &str, volumes: &[Option<i32>], selected: &[bool]) -> Row {
@@ -817,22 +759,6 @@ mod tests {
         // A drum row has no set.
         let drum = Lanes { rows: vec![row("Snare 2", "", &[Some(100)], &[true])], header: Vec::new(), hidden_skin: 0, overview: Vec::new() };
         assert_eq!(selected_sounds(&drum), "Snare 2");
-    }
-
-    #[test]
-    fn bookmark_rows_and_pick_resolution_match_tauri() {
-        let marks = vec![(1000.0, Some("Intro".into())), (2500.0, None)];
-        let rows = bookmark_rows(&marks, Some(2500.0));
-        assert_eq!(rows, vec![
-            BookmarkRow { time: 1000.0, label: "Intro".into(), clock: "00:01.000".into(), current: false },
-            BookmarkRow { time: 2500.0, label: String::new(), clock: "00:02.500".into(), current: true },
-        ]);
-
-        let a = PathBuf::from("a.osu");
-        let b = PathBuf::from("b.osu");
-        assert_eq!(resolve_bookmark_pick(Some(&a), Some(&(a.clone(), 1000.0)), &marks), Some(1000.0));
-        assert_eq!(resolve_bookmark_pick(Some(&b), Some(&(a.clone(), 1000.0)), &marks), None);
-        assert_eq!(resolve_bookmark_pick(Some(&a), Some(&(a.clone(), 9999.0)), &marks), None);
     }
 
     #[test]

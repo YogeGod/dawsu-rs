@@ -307,6 +307,8 @@ fn show_selection_core(ui: &mut egui::Ui, app: &mut Application, has_range: bool
         } else if slider.changed() && !dragging {
             state.slider_draft = None;
             commit_volume_slider(app, lanes, scope_mode, lo, hi, volume);
+        } else if !dragging {
+            state.slider_draft = None;
         }
     } else {
         state.slider_draft = None; state.slider_key = None;

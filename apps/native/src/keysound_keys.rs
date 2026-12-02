@@ -346,7 +346,7 @@ enum KeysEvent {
 }
 
 /// Processes Keysounds keyboard shortcuts for the current frame.
-pub fn handle(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll) {
+pub fn handle(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll, slider_keys: bool) {
     let events: Vec<KeysEvent> = ctx.input(|i| {
         i.events
             .iter()
@@ -489,7 +489,7 @@ pub fn handle(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll)
                 } else if !cmd && !m.alt && !m.shift {
                     match key {
                         Key::Space => app.command("play"),
-                        Key::Home => app.command("start"),
+                        Key::Home if !slider_keys => app.command("start"),
                         Key::L if !roll.typing.enabled => app.command("cycle"),
                         Key::Delete | Key::Backspace => {
                             let indices = roll.selected_indices();
