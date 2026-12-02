@@ -116,10 +116,12 @@ fn open_copied_fixture_edit_undo_redo_and_save_on_disk() {
 
     // Place a new hit on an existing hit-object timestamp (0 ms) so Save writes into the `.osu`.
     harness.state_mut().app.reset_fresh_open_for_tests();
-    let target_lane = (0..harness.state().scene.as_ref().unwrap().lanes.len())
-        .find(|&row| harness.state_mut().app.toggle_step_hit(row, 0.0))
-        .expect("at least one lane should accept a new hit at 0 ms");
-    let _ = target_lane;
+    harness.run_steps(1);
+    let lane_count = harness.state().scene.as_ref().unwrap().lanes.len();
+    assert!(
+        (0..lane_count).any(|row| harness.state_mut().app.toggle_step_hit(row, 0.0)),
+        "at least one lane should accept a new hit at 0 ms"
+    );
     harness.run_steps(2);
     assert!(harness.state().app.is_dirty());
     let after_add: usize = harness
@@ -195,17 +197,44 @@ fn panels_command_palette_and_modes_render_without_error() {
     harness.run_steps(2);
     assert!(!harness.state().palette.is_open(), "Escape should close the Command Palette");
 
-    // Open and step Export, Preferences, Mixer, and Keysounds mode.
+    // Open and step Export, Preferences, Mixer, and Keysounds mode, verifying each renders.
+    harness.state_mut().export.open = true;
+    harness.run_steps(2);
+    assert!(
+        harness.query_by_label_contains("Export ·").is_some(),
+        "Export modal should render its title"
+    );
+    harness.state_mut().export.open = false;
+    harness.run_steps(1);
+
     harness.state_mut().prefs.open = true;
     harness.run_steps(2);
+    assert!(
+        harness.query_by_label("Preferences").is_some(),
+        "Preferences modal should render its title"
+    );
     harness.state_mut().prefs.open = false;
+    harness.run_steps(1);
 
-    harness.state_mut().view.mixer = true;
+    harness.state_mut().mixer.open();
     harness.run_steps(2);
-    harness.state_mut().view.mixer = false;
+    assert!(
+        harness.state().mixer_rect.is_some(),
+        "Mixer panel should render when mixer.open() is called"
+    );
+    harness.state_mut().mixer.open = false;
+    harness.run_steps(2);
+    assert!(
+        harness.state().mixer_rect.is_none(),
+        "Mixer panel should clear its rect once closed"
+    );
 
     harness.state_mut().keys_mode = true;
     harness.run_steps(2);
+    assert!(
+        harness.state().roll_for.is_some() && harness.state().roll.summary.is_some(),
+        "Keysounds mode should refresh and render the piano roll summary"
+    );
     harness.state_mut().keys_mode = false;
     harness.run_steps(2);
 
