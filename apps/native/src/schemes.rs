@@ -392,40 +392,55 @@ pub fn resolve_palette(config: &ColorConfig) -> Resolved {
 
 /// The native palette for `config`: maps every resolved CSS color (including `rgba(...)` grid
 /// lines, ruler, row stripes, overview, and playhead) losslessly without black fallbacks.
+/// `gridBg` overrides only timeline grid/lane/volume surfaces (`grid_bg`, `alternate_row`,
+/// `active_row`, `volume`, `grid_sub`, `grid_beat`, `grid_bar`, `playhead`), leaving all chrome
+/// surfaces, Song bar, Mixer, Preferences visuals, and UI inks intact.
 pub fn native_palette(config: &ColorConfig) -> Palette {
     let r = resolve_palette(config);
-    let c = |key: &str, fallback: Color32| {
-        r.get(key)
+    let chrome_r = if config.rows.contains_key("gridBg") {
+        let mut chrome_cfg = config.clone();
+        chrome_cfg.rows.remove("gridBg");
+        Some(resolve_palette(&chrome_cfg))
+    } else {
+        None
+    };
+    let chrome_src = chrome_r.as_ref().unwrap_or(&r);
+    let c = |src: &Resolved, key: &str, fallback: Color32| {
+        src.get(key)
             .and_then(|value| parse_css_color(value))
             .unwrap_or(fallback)
     };
     Palette {
-        canvas: c("canvas", DARK.canvas),
-        panel: c("panel", DARK.panel),
-        chrome: c("chrome", DARK.chrome),
-        control: c("control", DARK.control),
-        hover: c("hover", DARK.hover),
-        selected: c("selected", DARK.selected),
-        border: c("border", DARK.border),
-        grid: c("grid", DARK.grid),
-        major: c("major", DARK.major),
-        ruler: c("ruler", DARK.ruler),
-        ruler_bar: c("rulerBar", DARK.ruler_bar),
-        alternate_row: c("alternateRow", DARK.alternate_row),
-        active_row: c("activeRow", DARK.active_row),
-        group: c("group", DARK.group),
-        volume: c("volume", DARK.volume),
-        overview: c("overview", DARK.overview),
-        grid_sub: c("gridSub", DARK.grid_sub),
-        grid_beat: c("gridBeat", DARK.grid_beat),
-        grid_bar: c("gridBar", DARK.grid_bar),
-        playhead: c("playhead", DARK.playhead),
-        text: c("text", DARK.text),
-        secondary: c("secondary", DARK.secondary),
-        muted: c("muted", DARK.muted),
-        accent: c("accent", DARK.accent),
-        focus: c("focus", DARK.focus),
-        error: c("reverse", DARK.error),
+        canvas: c(chrome_src, "canvas", DARK.canvas),
+        panel: c(chrome_src, "panel", DARK.panel),
+        chrome: c(chrome_src, "chrome", DARK.chrome),
+        control: c(chrome_src, "control", DARK.control),
+        hover: c(chrome_src, "hover", DARK.hover),
+        selected: c(chrome_src, "selected", DARK.selected),
+        border: c(chrome_src, "border", DARK.border),
+        grid: c(chrome_src, "grid", DARK.grid),
+        grid_bg: c(&r, "canvas", DARK.grid_bg),
+        major: c(chrome_src, "major", DARK.major),
+        ruler: c(chrome_src, "ruler", DARK.ruler),
+        ruler_bar: c(chrome_src, "rulerBar", DARK.ruler_bar),
+        alternate_row: c(&r, "alternateRow", DARK.alternate_row),
+        active_row: c(&r, "activeRow", DARK.active_row),
+        group: c(chrome_src, "group", DARK.group),
+        volume: c(&r, "volume", DARK.volume),
+        overview: c(chrome_src, "overview", DARK.overview),
+        grid_sub: c(&r, "gridSub", DARK.grid_sub),
+        grid_beat: c(&r, "gridBeat", DARK.grid_beat),
+        grid_bar: c(&r, "gridBar", DARK.grid_bar),
+        song_grid_sub: c(chrome_src, "gridSub", DARK.song_grid_sub),
+        song_grid_beat: c(chrome_src, "gridBeat", DARK.song_grid_beat),
+        song_grid_bar: c(chrome_src, "gridBar", DARK.song_grid_bar),
+        playhead: c(&r, "playhead", DARK.playhead),
+        text: c(chrome_src, "text", DARK.text),
+        secondary: c(chrome_src, "secondary", DARK.secondary),
+        muted: c(chrome_src, "muted", DARK.muted),
+        accent: c(chrome_src, "accent", DARK.accent),
+        focus: c(chrome_src, "focus", DARK.focus),
+        error: c(chrome_src, "reverse", DARK.error),
         ..DARK
     }
 }
@@ -533,8 +548,10 @@ pub fn tab(ui: &mut egui::Ui, config: &ColorConfig, expanded: &mut Option<&'stat
                         }
                         next = Some(ColorConfig { rows, ..config.clone() });
                     }
-                    let fill = shown_row_hex(row, config).map_or(Color32::TRANSPARENT, |h| swatch(&h));
-                    let button = egui::Button::new(RichText::new("▾").small()).fill(fill).min_size(egui::vec2(44.0, 18.0));
+                    let hex = shown_row_hex(row, config);
+                    let fill = hex.as_deref().map_or(Color32::TRANSPARENT, swatch);
+                    let arrow_ink = hex.as_deref().map_or(crate::theme::palette().text, |h| swatch(ink_for(h)));
+                    let button = egui::Button::new(RichText::new("▾").small().color(arrow_ink)).fill(fill).min_size(egui::vec2(44.0, 18.0));
                     if ui.add_enabled(enabled, button).clicked() {
                         *expanded = if *expanded == Some(row.id) { None } else { Some(row.id) };
                     }
@@ -653,5 +670,59 @@ mod tests {
             assert_ne!(pal.grid_bar, Color32::TRANSPARENT, "{id} grid_bar must parse cleanly");
             assert_ne!(pal.alternate_row, Color32::BLACK, "{id} alternate_row must parse cleanly");
         }
+    }
+
+    #[test]
+    fn grid_bg_override_changes_grid_without_altering_chrome_canvas() {
+        let base = native_palette(&ColorConfig::default());
+        let base_visuals = crate::theme::visuals_for(&base);
+
+        // Pure white (#ffffff) and mid-grey/purple (#808295): neither may alter chrome surfaces,
+        // Song bar grid lines, UI inks, or egui Preferences widget visuals.
+        for (label, hsb) in [
+            ("pure white", Hsb { h: 0.0, s: 0.0, b: 1.0 }),
+            ("mid-grey/purple", hex_to_hsb("#808295")),
+        ] {
+            let mut cfg = ColorConfig::default();
+            cfg.rows.insert("gridBg".into(), hsb);
+            let custom = native_palette(&cfg);
+            assert_ne!(custom.grid_bg, base.grid_bg, "{label}: gridBg must update timeline lane grid background");
+            assert_ne!(custom.alternate_row, base.alternate_row, "{label}: alternate_row should track gridBg");
+            assert_ne!(custom.active_row, base.active_row, "{label}: active_row should track gridBg");
+            assert_eq!(custom.canvas, base.canvas, "{label}: gridBg must not alter chrome canvas");
+            assert_eq!(custom.panel, base.panel, "{label}: gridBg must not alter panel");
+            assert_eq!(custom.chrome, base.chrome, "{label}: gridBg must not alter chrome");
+            assert_eq!(custom.control, base.control, "{label}: gridBg must not alter control");
+            assert_eq!(custom.hover, base.hover, "{label}: gridBg must not alter hover");
+            assert_eq!(custom.selected, base.selected, "{label}: gridBg must not alter selected");
+            assert_eq!(custom.border, base.border, "{label}: gridBg must not alter border");
+            assert_eq!(custom.grid, base.grid, "{label}: gridBg must not alter chrome grid/faint_bg");
+            assert_eq!(custom.overview, base.overview, "{label}: gridBg must not alter overview");
+            assert_eq!(custom.song_grid_sub, base.song_grid_sub, "{label}: gridBg must not bleach Song bar grid lines");
+            assert_eq!(custom.song_grid_beat, base.song_grid_beat, "{label}: gridBg must not bleach Song bar beat lines");
+            assert_eq!(custom.song_grid_bar, base.song_grid_bar, "{label}: gridBg must not alter Song bar lines");
+            assert_eq!(custom.text, base.text, "{label}: gridBg must not flip chrome text ink");
+            assert_eq!(custom.secondary, base.secondary, "{label}: gridBg must not flip secondary ink");
+            assert_eq!(custom.muted, base.muted, "{label}: gridBg must not flip muted ink");
+            assert_eq!(
+                crate::theme::visuals_for(&custom),
+                base_visuals,
+                "{label}: Preferences/chrome egui Visuals must stay identical when gridBg changes"
+            );
+        }
+
+        // Combined with custom gridLines + pure white gridBg: chrome `grid` (`faint_bg_color` in
+        // Preferences > Shortcuts) and Song bar grid lines stay blended against dark chrome canvas.
+        let mut lines_only = ColorConfig::default();
+        lines_only.rows.insert("gridLines".into(), Hsb { h: 195.0, s: 0.7, b: 0.8 });
+        let lines_pal = native_palette(&lines_only);
+        let mut both = lines_only.clone();
+        both.rows.insert("gridBg".into(), Hsb { h: 0.0, s: 0.0, b: 1.0 });
+        let both_pal = native_palette(&both);
+        assert_eq!(both_pal.grid, lines_pal.grid, "bright gridBg must not whiten chrome faint_bg_color when gridLines is set");
+        assert_eq!(both_pal.song_grid_sub, lines_pal.song_grid_sub);
+        assert_eq!(both_pal.song_grid_beat, lines_pal.song_grid_beat);
+        assert_eq!(both_pal.song_grid_bar, lines_pal.song_grid_bar);
+        assert_eq!(crate::theme::visuals_for(&both_pal), crate::theme::visuals_for(&lines_pal));
     }
 }

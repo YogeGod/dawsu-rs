@@ -1195,6 +1195,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let loaded_path = load_dawsuks_from(app, path)?;
             app.status = format!("Opened Keysound project ({}).", loaded_path.display());
             app.keysound_history.revision = app.keysound_history.revision.saturating_add(1);
+            crate::keysound_ops::on_document_changed(app, true);
             app.bump_view_revision();
         }
         "resolve_chord" => {

@@ -1109,6 +1109,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     // Rows across the timeline: active lane, striped canvas/alternate_row, folder group, border divider.
     if keys.is_none() {
         let rows_painter = painter.with_clip_rect(lanes);
+        rows_painter.rect_filled(lanes, 0.0, p.grid_bg);
         let active = app.active_lane();
         for (i, header_row) in lanes_data.header.iter().enumerate() {
             let top = rows_top + i as f32 * ROW_H;
@@ -1119,7 +1120,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 HeaderRow::Folder { .. } => p.group,
                 HeaderRow::Lane(lane) if lanes_data.rows[*lane].members.contains(&active) || lanes_data.rows[*lane].selected.iter().any(|&s| s) => p.active_row,
                 _ if i % 2 == 1 => p.alternate_row,
-                _ => p.canvas,
+                _ => p.grid_bg,
             };
             rows_painter.rect_filled(Rect::from_min_max(Pos2::new(time_left, top), Pos2::new(main.right(), top + ROW_H)), 0.0, fill);
             rows_painter.hline(time_left..=main.right(), top + ROW_H - 0.5, Stroke::new(1.0, p.border));
@@ -1243,9 +1244,9 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let row_painter = painter.with_clip_rect(song_row);
         for mark in crate::grid::marks(&spec, view.start_ms, view.ms_of(width), 1.0 / view.ms_per_px, false) {
             let grid_col = match mark.kind {
-                crate::grid::Kind::Sub(_) => p.grid_sub,
-                crate::grid::Kind::Beat => p.grid_beat,
-                _ => p.grid_bar,
+                crate::grid::Kind::Sub(_) => p.song_grid_sub,
+                crate::grid::Kind::Beat => p.song_grid_beat,
+                _ => p.song_grid_bar,
             };
             row_painter.vline(time_left + mark.x.round() + 0.5, song_row.y_range(), Stroke::new(1.0, grid_col));
         }
@@ -1272,8 +1273,11 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     // colour with a 2 px white ring, and the combo number on a head the next object leaves in view.
     {
         let object_y = song_row.center().y;
-        let diameter = crate::wave::OBJECT_SIZE.min(song_row.height());
-        let reach = crate::wave::OBJECT_SIZE / 2.0;
+        let diameter = crate::timeline_ux::song_object_diameter(song_row.height());
+        let obj_scale = diameter / crate::wave::OBJECT_SIZE;
+        let ring_w = (2.0 * obj_scale).clamp(1.5, 3.5);
+        let reach = diameter / 2.0 + ring_w * 0.5;
+        let spin_half = (2.5 * obj_scale).clamp(2.0, 6.0);
         let objects_painter = painter.with_clip_rect(song_row);
         let colour_of = |object: usize| song.colours.get(object).copied().unwrap_or(crate::wave::OBJECT_WHITE);
         for &(kind, start, end, object) in &song.gameplay_spans {
@@ -1285,10 +1289,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 let track = diameter * 0.66;
                 let r = Rect::from_min_max(Pos2::new(left, object_y - track / 2.0), Pos2::new(right, object_y + track / 2.0));
                 objects_painter.rect_filled(r, track.min(r.width()) / 2.0, crate::wave::track_shade(colour_of(object)));
-                let inner = r.shrink(1.0);
-                objects_painter.rect_stroke(inner, inner.height().min(inner.width()) / 2.0, Stroke::new(2.0, egui::Color32::from_white_alpha(217)), egui::StrokeKind::Middle);
+                let inner = r.shrink(ring_w * 0.5);
+                objects_painter.rect_stroke(inner, inner.height().min(inner.width()) / 2.0, Stroke::new(ring_w, egui::Color32::from_white_alpha(217)), egui::StrokeKind::Middle);
             } else {
-                objects_painter.rect_filled(Rect::from_min_max(Pos2::new(left.max(time_left), object_y - 2.5), Pos2::new(right.min(main.right()).max(left.max(time_left) + 1.0), object_y + 2.5)), 0.0, crate::wave::OBJECT_WHITE);
+                objects_painter.rect_filled(Rect::from_min_max(Pos2::new(left.max(time_left), object_y - spin_half), Pos2::new(right.min(main.right()).max(left.max(time_left) + 1.0), object_y + spin_half)), 0.0, crate::wave::OBJECT_WHITE);
             }
         }
         let token = app.view_state_token();
@@ -1318,12 +1322,13 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             let covered = next.is_some_and(|(nx, nr)| nx - nr < x + digit / 3.0);
             let shown_combo = if head && number > 0 && !covered { number } else { 0 };
             if !skin.piece(&objects_painter, Pos2::new(x, object_y), radius, colour_of(object), 1.0, shown_combo) {
-                objects_painter.circle(Pos2::new(x, object_y), radius, colour_of(object), Stroke::new(2.0, egui::Color32::WHITE));
+                objects_painter.circle(Pos2::new(x, object_y), radius, colour_of(object), Stroke::new(ring_w, egui::Color32::WHITE));
                 if shown_combo > 0 {
                     let text = shown_combo.to_string();
                     let font = crate::theme::semibold(digit);
-                    // The JS strokes the digits 3 px in black at 55 %; four 1 px offsets stand in for it.
-                    for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+                    // The JS strokes the digits 3 px in black at 55 %; four scaled offsets stand in for it.
+                    let outline = obj_scale.clamp(1.0, 2.0);
+                    for (dx, dy) in [(-outline, 0.0), (outline, 0.0), (0.0, -outline), (0.0, outline)] {
                         objects_painter.text(Pos2::new(x + dx, object_y + dy), Align2::CENTER_CENTER, &text, font.clone(), egui::Color32::from_black_alpha(140));
                     }
                     objects_painter.text(Pos2::new(x, object_y), Align2::CENTER_CENTER, text, font, egui::Color32::WHITE);

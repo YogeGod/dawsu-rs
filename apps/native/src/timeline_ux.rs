@@ -28,6 +28,16 @@ pub fn effective_song_height(preferred: f32, timeline_height: f32, ruler_h: f32,
     clamp_song_height(preferred).min(max_fit)
 }
 
+/// Scales Song-row gameplay object diameter proportionally with the resizable Song bar height
+/// while matching `crate::wave::OBJECT_SIZE` (34 px) exactly at the default `84 px` height.
+pub fn song_object_diameter(song_height: f32) -> f32 {
+    if !song_height.is_finite() {
+        return crate::wave::OBJECT_SIZE;
+    }
+    let scaled = song_height * (crate::wave::OBJECT_SIZE / SONG_H_DEFAULT);
+    scaled.clamp(16.0, (song_height - 8.0).max(16.0))
+}
+
 /// Handles pointer hit-testing and vertical dragging on the bottom edge of the Song audio bar.
 /// Returns `true` when the splitter owns the pointer (hover, active drag, or double-click reset).
 pub fn update_song_bar_splitter(
@@ -478,7 +488,7 @@ pub fn paint_overview_strip(
     }
     if playhead_ms.is_finite() {
         let px = strip.left() + (playhead_ms / duration_ms).clamp(0.0, 1.0) as f32 * strip.width();
-        strip_painter.line_segment([Pos2::new(px, strip.top()), Pos2::new(px, strip.bottom())], Stroke::new(1.0, p.playhead));
+        strip_painter.line_segment([Pos2::new(px, strip.top()), Pos2::new(px, strip.bottom())], Stroke::new(1.0, p.text));
     }
 }
 
@@ -498,6 +508,20 @@ mod tests {
         assert_eq!(clamp_song_height(84.0), SONG_H_DEFAULT);
         assert_eq!(clamp_song_height(500.0), SONG_H_MAX);
         assert_eq!(clamp_song_height(f32::NAN), SONG_H_DEFAULT);
+    }
+
+    #[test]
+    fn song_object_diameter_scales_proportionally_with_song_bar_height() {
+        let d44 = song_object_diameter(SONG_H_MIN);
+        let d84 = song_object_diameter(SONG_H_DEFAULT);
+        let d160 = song_object_diameter(160.0);
+        let d220 = song_object_diameter(SONG_H_MAX);
+        assert!((d84 - crate::wave::OBJECT_SIZE).abs() < 1e-3, "84 px must match OBJECT_SIZE (34 px), got {d84}");
+        assert!(d44 < d84 && d84 < d160 && d160 < d220, "diameter must grow monotonically: {d44}, {d84}, {d160}, {d220}");
+        for (h, d) in [(44.0, d44), (84.0, d84), (160.0, d160), (220.0, d220)] {
+            assert!(d >= 16.0 && d <= h - 8.0, "diameter {d} must fit inside {h} px Song bar with padding");
+        }
+        assert_eq!(song_object_diameter(f32::NAN), crate::wave::OBJECT_SIZE);
     }
 
     #[test]
