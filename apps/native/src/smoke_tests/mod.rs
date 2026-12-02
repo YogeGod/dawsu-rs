@@ -9,6 +9,7 @@ mod corpus_sweep;
 mod export_copy;
 mod palette_menus_prefs_modes;
 mod timeline_inspector_edit;
+mod volume_handles;
 
 use crate::{Native, theme, updater};
 use dawsu_application::Application;

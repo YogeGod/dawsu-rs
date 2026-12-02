@@ -1131,6 +1131,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             | "delete_note"
             | "delete_notes"
             | "set_velocity"
+            | "set_velocities"
             | "quantize_notes"
             | "transpose_notes"
             | "strum_notes"
@@ -1607,6 +1608,19 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 .find(|t| t.id == id)
                 .ok_or("Keysound track not found")?;
             track.notes = editing::set_velocity(&track.notes, Some(&[index]), velocity);
+        }
+        "set_velocities" => {
+            let id = track_id.ok_or("Missing trackId")?;
+            let pairs = payload.get("updates").and_then(|v| v.as_array()).ok_or("Missing updates")?;
+            let updates: Vec<(usize, u8)> = pairs
+                .iter()
+                .filter_map(|p| {
+                    let a = p.as_array()?;
+                    Some((a.first()?.as_u64()? as usize, a.get(1)?.as_u64()?.clamp(1, 127) as u8))
+                })
+                .collect();
+            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            track.notes = editing::set_velocities(&track.notes, &updates);
         }
         "quantize_notes" => {
             let id = track_id.ok_or("Missing trackId")?;
@@ -3482,5 +3496,41 @@ mod tests {
         let err = handle(&mut app, &json!({ "kind": "open_editor", "trackId": tid })).unwrap_err();
         assert_ne!(err, "Load a VST3 instrument on this track first.");
         assert!(handle(&mut app, &json!({ "kind": "open_editor" })).is_err(), "trackId is required");
+    }
+
+    #[test]
+    fn set_velocities_updates_multiple_notes_in_one_undo_step() {
+        let (_scratch, _map_dir, mut app) =
+            setup_mapset("keysound-set-velocities", "256,192,1000,1,0,0:0:0:0:\r\n");
+        let res = handle(&mut app, &json!({ "kind": "add_track", "name": "Piano" })).unwrap();
+        let tid = res["tracks"][0]["id"].as_u64().unwrap();
+        add_test_note(&mut app, tid, 1000.0, 1200.0);
+        add_test_note(&mut app, tid, 1500.0, 1700.0);
+        add_test_note(&mut app, tid, 2000.0, 2200.0);
+
+        let res = handle(
+            &mut app,
+            &json!({
+                "kind": "set_velocities",
+                "trackId": tid,
+                "updates": [[0, 42], [2, 127]]
+            }),
+        )
+        .unwrap();
+        let notes = &res["tracks"][0]["notes"];
+        assert_eq!(notes[0]["velocity"], json!(42));
+        assert_eq!(notes[1]["velocity"], json!(100));
+        assert_eq!(notes[2]["velocity"], json!(127));
+
+        let undone = handle(&mut app, &json!({ "kind": "undo" })).unwrap();
+        let undone_notes = &undone["tracks"][0]["notes"];
+        assert_eq!(undone_notes[0]["velocity"], json!(100));
+        assert_eq!(undone_notes[1]["velocity"], json!(100));
+        assert_eq!(undone_notes[2]["velocity"], json!(100));
+
+        let redone = handle(&mut app, &json!({ "kind": "redo" })).unwrap();
+        let redone_notes = &redone["tracks"][0]["notes"];
+        assert_eq!(redone_notes[0]["velocity"], json!(42));
+        assert_eq!(redone_notes[2]["velocity"], json!(127));
     }
 }

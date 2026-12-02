@@ -19,6 +19,7 @@ pub(super) enum ControllerStroke {
         active_lane: Option<SampleIdentity>,
     },
     Spread(VolumeSpread),
+    Transform(crate::controller_transform::VolumeTransformStroke),
 }
 
 fn moment_in_scope(
@@ -295,6 +296,10 @@ impl ControllerStroke {
     }
 
     pub(super) fn finish(&mut self, composer: &mut Composer, input: PointerInput) {
+        if let Self::Transform(stroke) = self {
+            stroke.finish_history(composer);
+            return;
+        }
         self.apply(composer, input);
         if matches!(self, Self::Spread(spread) if spread.matches(composer, |gain| gain)) {
             composer.history.cancel();
@@ -307,6 +312,7 @@ impl ControllerStroke {
         let current = point(input);
         let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
         let values: Vec<(&VolumeBar, i32)> = match self {
+            Self::Transform(_) => return,
             Self::Spread(spread) => return spread.apply(composer, input.y),
             Self::Drag { start, originals } => originals
                 .iter()

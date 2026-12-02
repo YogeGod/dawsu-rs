@@ -366,6 +366,16 @@ impl Composer {
         }
         self.selected.replace(new);
     }
+
+    /// Moves `items` in `visible_rows` order without altering selection and returns the new keys.
+    pub fn move_items_in_view(&mut self, items: &[HitKey], delta: f64, rows: i32, visible_rows: Option<&[usize]>) -> Vec<HitKey> {
+        let saved = self.selected.snapshot();
+        self.move_by_in_view(items, delta, rows, visible_rows);
+        let moved = self.selected.snapshot().0;
+        self.selected.restore(saved);
+        moved
+    }
+    pub fn reset_move_anchor(&mut self) { self.move_stroke = None; }
     pub fn select_neighbour(&mut self, direction: i32, add: bool) {
         let time = self
             .selected
@@ -1191,6 +1201,7 @@ impl ToolTarget for Composer {
         self.prune_selection();
     }
     fn insert(&mut self, at: SongTime, row: i32) -> Option<HitKey> {
+        self.move_stroke = None;
         let lane = self.lanes.get(row.max(0) as usize)?.clone();
         let volume = self
             .insert_volume
@@ -1226,6 +1237,12 @@ impl ToolTarget for Composer {
     fn move_by(&mut self, items: &[HitKey], delta: f64, rows: i32) {
         self.move_by_in_view(items, delta, rows, None);
     }
+    fn move_items(&mut self, items: &[HitKey], delta: f64, rows: i32) -> Vec<HitKey> {
+        self.move_items_in_view(items, delta, rows, None)
+    }
+    fn reset_move_anchor(&mut self) {
+        self.move_stroke = None;
+    }
     fn set_values(&mut self, values: &[(HitKey, i32)]) {
         let _ = self.history.edit(true, |h| {
             for (key, v) in values {
@@ -1237,6 +1254,7 @@ impl ToolTarget for Composer {
     }
 
     fn set_hit_values(&mut self, values: &[(HitKey, i32)]) {
+        self.move_stroke = None;
         let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
         let _ = self.history.edit(true, |h| {
             let mut touched = BTreeSet::new();

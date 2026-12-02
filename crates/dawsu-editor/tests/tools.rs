@@ -318,18 +318,122 @@ fn esc_during_a_select_drag_restores_the_positions() {
 }
 
 #[test]
-fn select_double_click_previews_a_hit_and_inserts_on_empty_grid() {
-    let mut f = Fake::new(&[(500.0, 0)]);
+fn select_double_click_and_drag_inserts_on_empty_and_wipes_on_existing_hit() {
+    let mut f = Fake::new(&[(500.0, 0), (625.0, 0), (2000.0, 0)]);
     let mut tb = tool(ToolKind::Select, &mut f);
     let double = |ms, row| with(p(ms, row), |e| e.click_count = 2);
+
+    // Double-click-and-drag on an existing hit deletes it and wipes crossed hits on that lane in 1 undo step.
     tb.down(&mut f, double(500.0, 0));
-    tb.up(&mut f, double(500.0, 0));
-    assert_eq!(f.auditioned, vec![0]);
-    assert!(f.history.steps().is_empty());
+    assert_eq!(f.hits(), vec![(625.0, 0), (2000.0, 0)]);
+    tb.moved(&mut f, p(630.0, 0));
+    tb.up(&mut f, p(630.0, 0));
+    assert_eq!(f.hits(), vec![(2000.0, 0)]);
+    assert_eq!(f.history.steps(), vec!["Erase"]);
+
+    // Double-click-and-drag on empty space inserts and repeat-paints along snapped steps in 1 undo step.
     tb.down(&mut f, double(1010.0, 3));
-    tb.up(&mut f, double(1010.0, 3));
-    assert_eq!(f.hits(), vec![(500.0, 0), (1000.0, 3)]);
-    assert_eq!(f.history.steps(), vec!["Insert"]);
+    tb.moved(&mut f, p(1250.0, 3));
+    tb.up(&mut f, p(1250.0, 3));
+    assert_eq!(
+        f.hits(),
+        vec![(1000.0, 3), (1125.0, 3), (1250.0, 3), (2000.0, 0)]
+    );
+    assert_eq!(f.history.steps(), vec!["Erase", "Draw"]);
+}
+
+#[test]
+fn draw_on_the_fly_alt_moves_lane_and_shift_shifts_time_respecting_snap() {
+    let mut f = Fake::new(&[]);
+    let mut tb = tool(ToolKind::Draw, &mut f);
+
+    // Insert at 500 ms on row 0, then hold Alt to move across lanes (0 -> 2 -> 1).
+    tb.down(&mut f, p(500.0, 0));
+    assert_eq!(f.hits(), vec![(500.0, 0)]);
+    tb.moved(&mut f, with(p(500.0, 2), |e| e.mods = Mods::ALT));
+    assert_eq!(f.hits(), vec![(500.0, 2)], "Alt+drag moves newly inserted hit to row 2");
+    tb.moved(&mut f, with(p(500.0, 1), |e| e.mods = Mods::ALT));
+    assert_eq!(f.hits(), vec![(500.0, 1)], "Alt+drag moves newly inserted hit to row 1");
+
+    // Release Alt, hold Shift to shift time right respecting 1/4 snap (125 ms) — Ctrl does NOT disable snap.
+    tb.moved(
+        &mut f,
+        with(p(635.0, 1), |e| e.mods = Mods::SHIFT | Mods::CTRL),
+    );
+    assert_eq!(
+        f.hits(),
+        vec![(625.0, 1)],
+        "Shift+drag shifts time snapped to 1/4 grid even with Ctrl held"
+    );
+    // Shift left back by two steps (-250 ms -> 375 ms).
+    tb.moved(&mut f, with(p(370.0, 1), |e| e.mods = Mods::SHIFT));
+    assert_eq!(f.hits(), vec![(375.0, 1)]);
+
+    tb.up(&mut f, p(375.0, 1));
+    assert_eq!(f.history.steps(), vec!["Draw"], "entire insert + lane/time tweak is 1 undo step");
+    f.history.undo();
+    assert!(f.hits().is_empty(), "single undo removes the tweaked draw stroke");
+
+    // With Snap off, Shift+drag shifts freely without snapping.
+    f.snap.on = false;
+    tb.down(&mut f, p(500.0, 0));
+    tb.moved(&mut f, with(p(543.0, 0), |e| e.mods = Mods::SHIFT));
+    tb.up(&mut f, p(543.0, 0));
+    assert_eq!(f.hits(), vec![(543.0, 0)]);
+}
+
+#[test]
+fn draw_volume_tweak_survives_alt_shift_and_select_double_click_ignores_invalid_row() {
+    let mut f = Fake::new(&[]);
+    let mut tb = tool(ToolKind::Draw, &mut f);
+    let at_y = |ms, row, y, mods| {
+        with(p(ms, row), |e| {
+            e.y = y;
+            e.mods = mods;
+        })
+    };
+
+    // Paint two hits (500, 625) at default 50%, drag UP to raise volume to 71%.
+    tb.down(&mut f, at_y(500.0, 0, 100.0, Mods::NONE));
+    tb.moved(&mut f, at_y(625.0, 0, 100.0, Mods::NONE));
+    tb.moved(&mut f, at_y(625.0, 0, 22.0, Mods::NONE)); // dy = +78 -> +21 -> 71
+    let vols = |f: &Fake| -> Vec<(f64, i32, i32)> {
+        let mut v: Vec<_> = f
+            .history
+            .document()
+            .hits
+            .iter()
+            .map(|h| (h.time, h.row, h.value))
+            .collect();
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v
+    };
+    assert_eq!(vols(&f), vec![(500.0, 0, 71), (625.0, 0, 71)]);
+
+    // Hold Alt to move both hits to row 2, then release Alt at same Y -> volume must stay 71%.
+    tb.moved(&mut f, at_y(625.0, 2, 60.0, Mods::ALT));
+    tb.moved(&mut f, at_y(625.0, 2, 60.0, Mods::NONE));
+    assert_eq!(
+        vols(&f),
+        vec![(500.0, 2, 71), (625.0, 2, 71)],
+        "releasing Alt must not snap tweaked volume back to initial base_volume"
+    );
+
+    // Hold Shift right at 630 ms -> anchor must be 625 ms (closest to last_time), not 500 ms (no jump!).
+    tb.moved(&mut f, at_y(630.0, 2, 60.0, Mods::SHIFT));
+    assert_eq!(
+        vols(&f),
+        vec![(500.0, 2, 71), (625.0, 2, 71)],
+        "Shift time anchor must stay on last_time (625 ms) with zero jump"
+    );
+    tb.up(&mut f, at_y(630.0, 2, 60.0, Mods::NONE));
+
+    // Select double-click at invalid row (-1, e.g. folder header) must not open a Draw stroke.
+    let mut tb_sel = tool(ToolKind::Select, &mut f);
+    let steps_before = f.history.steps().len();
+    tb_sel.down(&mut f, with(p(1000.0, -1), |e| e.click_count = 2));
+    tb_sel.up(&mut f, p(1000.0, -1));
+    assert_eq!(f.history.steps().len(), steps_before);
 }
 
 #[test]

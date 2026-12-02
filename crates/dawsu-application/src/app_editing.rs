@@ -4,10 +4,10 @@ use crate::{
 };
 use dawsu_editor::Selection;
 use dawsu_editor::commands::{EditorScope, HelpGroup, KeyOutcome, RunOutcome};
-use dawsu_editor::keys::{KeyChord, Mods};
+use dawsu_editor::keys::KeyChord;
 use dawsu_editor::tempo::SnapSpacing;
 use dawsu_editor::tools::{
-    PointerButton, PointerInput, PointerSurface, TimeRange, ToolKind, ToolPreview, ToolTarget,
+    PointerInput, PointerSurface, TimeRange, ToolKind, ToolPreview, ToolTarget,
 };
 use dawsu_editor::volume_ramp::RampShape;
 use dawsu_editor_composer::{Composer, HitKey};
@@ -144,6 +144,15 @@ impl ToolTarget for SamplesRowTarget<'_> {
     fn move_by(&mut self, items: &[HitKey], delta_ms: f64, delta_rows: i32) {
         self.composer
             .move_by_in_view(items, delta_ms, delta_rows, Some(&self.vis));
+    }
+
+    fn move_items(&mut self, items: &[HitKey], delta_ms: f64, delta_rows: i32) -> Vec<HitKey> {
+        self.composer
+            .move_items_in_view(items, delta_ms, delta_rows, Some(&self.vis))
+    }
+
+    fn reset_move_anchor(&mut self) {
+        self.composer.reset_move_anchor();
     }
 
     fn set_values(&mut self, values: &[(HitKey, i32)]) {
@@ -341,19 +350,13 @@ impl Application {
         if self.busy {
             return;
         }
-        if input.click_count >= 2 {
-            if matches!(phase, PointerPhase::Down)
-                && input.button == PointerButton::Left
-                && input.surface == PointerSurface::Grid
-                && input.mods == Mods::NONE
-                && self.tools.active() == ToolKind::Select
-                && !self.is_stroke_open()
-            {
-                self.select_double_click(input, visible_rows);
+        let Some(d) = self.document.as_mut() else { return };
+        if matches!(self.controller_stroke, Some(controller::ControllerStroke::Transform(_))) {
+            if matches!(phase, PointerPhase::Cancel) {
+                self.cancel_controller_stroke();
             }
             return;
         }
-        let Some(d) = self.document.as_mut() else { return };
         if let Some(stroke) = &mut self.controller_stroke {
             match phase {
                 PointerPhase::Down => {}
@@ -431,63 +434,6 @@ impl Application {
             }
         }
     }
-    pub(crate) fn select_double_click(&mut self, input: PointerInput, visible_rows: Option<&[usize]>) {
-        let Some(document) = self.document.as_mut() else { return };
-        let Ok(row) = usize::try_from(input.row) else { return };
-        if row >= document.composer.lanes.len() {
-            return;
-        }
-        let primary_row = self
-            .drum_row_groups
-            .as_ref()
-            .and_then(|g| g.members_for_row(row))
-            .and_then(|m| m.first().copied())
-            .unwrap_or(row);
-        self.active_lane = primary_row;
-
-        if let Some(groups) = self.drum_row_groups.as_ref() {
-            let ctx = crate::drum_editing::DrumGroupContext::new(
-                groups,
-                &document.composer.lanes,
-                visible_rows,
-            );
-            let translated = ctx.translate_pointer(input);
-            let mut target = crate::drum_editing::DrumRowTarget {
-                composer: &mut document.composer,
-                file: &document.file,
-                ctx,
-                move_stroke: &mut self.drum_move_stroke,
-            };
-            if let Some(hit) = target.hit_test(&translated) {
-                let moment = &document.composer.hitsounds().moments()[hit.moment];
-                let time = moment.time().ms();
-                let gain = moment.hit_volume(&hit.lane) as f32 / 100.0;
-                let lane = hit.lane.clone();
-                document.composer.selected.replace([hit]);
-                self.seek(time);
-                self.audition_lane(&lane, gain);
-            } else {
-                self.tools.down(&mut target, translated);
-                self.tools.up(&mut target, translated);
-            }
-        } else {
-            let composer = &mut document.composer;
-            if let Some(hit) = composer.hit_test(&input) {
-                let moment = &composer.hitsounds().moments()[hit.moment];
-                let time = moment.time().ms();
-                let gain = moment.hit_volume(&hit.lane) as f32 / 100.0;
-                let lane = hit.lane.clone();
-                composer.selected.replace([hit]);
-                self.seek(time);
-                self.audition_lane(&lane, gain);
-            } else {
-                self.tools.down(composer, input);
-                self.tools.up(composer, input);
-            }
-        }
-        self.bump_view_revision();
-    }
-
     pub fn go_to_history(&mut self, position: usize) {
         if self.busy || self.is_stroke_open() {
             return;
