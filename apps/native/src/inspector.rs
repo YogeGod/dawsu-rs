@@ -894,10 +894,11 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
                 state.start = Some(clock(selection.start));
             }
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Start").size(12.0).color(p.secondary));
+                let start_lbl = ui.label(RichText::new("Start").size(12.0).color(p.secondary));
                 let text = state.start.get_or_insert_with(|| clock(selection.start));
                 let edit = ui
                     .add_enabled(!busy, egui::TextEdit::singleline(text).desired_width(88.0).font(egui::TextStyle::Monospace).hint_text("00:00.000"))
+                    .labelled_by(start_lbl.id)
                     .on_hover_text("Start, as 01:45.263 or in milliseconds");
                 let enter = !busy && edit.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
                 let escape = edit.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));

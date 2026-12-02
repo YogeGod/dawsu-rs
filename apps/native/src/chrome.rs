@@ -81,6 +81,7 @@ pub fn switch(ui: &mut egui::Ui, on: bool) -> egui::Response {
     ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
     let x = if on { rect.right() - 8.0 } else { rect.left() + 8.0 };
     ui.painter().circle_filled(egui::pos2(x, rect.center().y), 6.0, Color32::WHITE);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), on, ""));
     response
 }
 
@@ -155,6 +156,7 @@ pub fn pill(ui: &mut egui::Ui, p: Pill<'_>) -> egui::Response {
     if let Some(g) = galley {
         painter.galley(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, ink);
     }
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, p.on, p.text));
     response
 }
 
@@ -176,6 +178,7 @@ pub fn icon_button_radius(ui: &mut egui::Ui, name: &str, size: Vec2, icon_size: 
         let r = egui::Rect::from_center_size(rect.center(), Vec2::splat(icon_size));
         ui.painter().image(tex.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), if enabled { ink } else { pal.disabled });
     }
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, ""));
     response
 }
 
@@ -227,6 +230,7 @@ pub fn close_button(ui: &mut egui::Ui) -> egui::Response {
     let s = egui::Stroke::new(1.6, ink);
     ui.painter().line_segment([egui::pos2(c.x - d, c.y - d), egui::pos2(c.x + d, c.y + d)], s);
     ui.painter().line_segment([egui::pos2(c.x + d, c.y - d), egui::pos2(c.x - d, c.y + d)], s);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close"));
     resp.on_hover_text("Close")
 }
 
@@ -339,7 +343,13 @@ pub fn modal_frame(
     let r = spec.radius;
     let list_open = egui::Popup::is_any_open(ctx);
     let mut keep_open = *open;
-    let modal = egui::Modal::new(egui::Id::unique(spec.id))
+    let modal_id = egui::Id::unique(spec.id);
+    let frame_nr = ctx.cumulative_frame_nr();
+    let seen_key = modal_id.with("last_open_frame");
+    let prev_frame = ctx.data(|d| d.get_temp::<u64>(seen_key));
+    let opened_this_frame = prev_frame.is_none_or(|prev| prev + 1 != frame_nr);
+    ctx.data_mut(|d| d.insert_temp(seen_key, frame_nr));
+    let modal = egui::Modal::new(modal_id)
         .backdrop_color(Color32::from_rgba_unmultiplied(6, 8, 13, spec.backdrop_alpha))
         .frame(
             egui::Frame::new()
@@ -368,8 +378,8 @@ pub fn modal_frame(
             build(&mut layout);
             keep_open &= layout.open;
         });
-    let esc = spec.close_on_escape && !list_open && ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    let backdrop = spec.close_on_backdrop && !list_open && modal.backdrop_response.clicked();
+    let esc = !opened_this_frame && spec.close_on_escape && !list_open && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let backdrop = !opened_this_frame && spec.close_on_backdrop && !list_open && modal.backdrop_response.clicked();
     if !keep_open || esc || backdrop {
         *open = false;
     }
@@ -385,6 +395,7 @@ pub fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Re
     let fill = if !enabled { p.control } else if resp.hovered() { p.focus } else { p.accent };
     ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp
 }
 
@@ -398,6 +409,7 @@ pub fn secondary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::
     let stroke = egui::Stroke::new(1.0, if enabled && resp.hovered() { p.muted } else { p.border });
     ui.painter().rect(rect, CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp
 }
 
@@ -420,6 +432,7 @@ pub fn danger_button(ui: &mut egui::Ui, label: &str, solid: bool, enabled: bool)
     };
     ui.painter().rect(rect, CornerRadius::same(6), bg, stroke, egui::StrokeKind::Inside);
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp
 }
 
@@ -439,6 +452,7 @@ pub fn teal_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Respo
     let stroke = egui::Stroke::new(1.0, if enabled { p.teal } else { p.border });
     ui.painter().rect(rect, CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp
 }
 
@@ -459,6 +473,7 @@ pub fn nav_item(ui: &mut egui::Ui, width: f32, active: bool, label: &str) -> egu
     let font = if active { crate::theme::semibold(12.0) } else { crate::theme::medium(12.0) };
     let g = painter.layout_no_wrap(label.to_string(), font, ink);
     painter.galley(egui::pos2(rect.left() + 12.0, rect.center().y - g.size().y * 0.5), g, ink);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
     resp
 }
 
@@ -485,6 +500,7 @@ pub fn segmented_tabs<T: Copy + PartialEq>(ui: &mut egui::Ui, current: &mut T, i
                         ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
                     }
                     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, label));
                     if enabled && resp.clicked() && !active {
                         *current = value;
                         changed = true;
@@ -502,10 +518,12 @@ pub fn switch_row(ui: &mut egui::Ui, on: &mut bool, label: &str, enabled: bool) 
     let resp = ui.add_enabled_ui(enabled, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            if switch(ui, *on).clicked() {
+            let sw = switch(ui, *on);
+            if sw.clicked() {
                 clicked = true;
             }
             let r = ui.add(egui::Label::new(egui::RichText::new(label).size(12.5).color(if enabled { p.text } else { p.disabled })).sense(Sense::click()));
+            sw.labelled_by(r.id);
             if r.clicked() {
                 clicked = true;
             }

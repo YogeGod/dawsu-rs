@@ -947,7 +947,8 @@ fn shortcuts(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
         if ui.add(egui::Button::selectable(!osu, "DAW-like")).clicked() {
             pick_preset(app, "DAW");
         }
-        ui.add(egui::TextEdit::singleline(&mut state.query).hint_text("Search commands or keys").desired_width(220.0));
+        let search = ui.add(egui::TextEdit::singleline(&mut state.query).hint_text("Search commands or keys").desired_width(220.0));
+        ui.ctx().accesskit_node_builder(search.id, |b| b.set_label("Search commands or keys"));
         if ui.button("Reset all").clicked() {
             app.reset_shortcuts();
         }

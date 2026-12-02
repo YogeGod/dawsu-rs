@@ -62,6 +62,7 @@ pub fn map_chip(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSn
         painter.image(chevron.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), p.secondary);
     }
     let tip = if scene.version.is_empty() { title } else { format!("{title} [{}]", scene.version) };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
     let response = response.on_hover_text(tip);
     egui::Popup::menu(&response).show(|ui| {
         for difficulty in &scene.difficulties {
@@ -90,7 +91,9 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, mixer_active: bool) -> Ri
     let open = app.document().is_some();
     let prefs = app.preferences().clone();
     for (name, on, tip, which) in [("Sliders", mixer_active, "Volume and Mixer", 2), ("PanelRight", prefs.show_inspector, "Inspector", 1), ("PanelLeft", prefs.show_browser, "Browser", 0)] {
-        if chrome::icon_button(ui, name, vec2(32.0, 32.0), 16.0, Color32::TRANSPARENT, p.selected, on, if on { p.text } else { p.muted }).on_hover_text(tip).clicked() {
+        let btn = chrome::icon_button(ui, name, vec2(32.0, 32.0), 16.0, Color32::TRANSPARENT, p.selected, on, if on { p.text } else { p.muted });
+        btn.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, tip));
+        if btn.on_hover_text(tip).clicked() {
             match which {
                 0 => {
                     app.update_preferences(|pr| pr.show_browser = !on);
@@ -110,9 +113,12 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, mixer_active: bool) -> Ri
     ui.add_space(8.0);
     chrome::divider(ui);
     ui.add_space(8.0);
+    let dirty = open && app.is_dirty();
     ui.add_enabled_ui(open, |ui| {
-        let save = chrome::pill(ui, chrome::Pill { height: 32.0, icon_size: 15.0, semibold: true, ..chrome::Pill::new(Some("Save"), "Save", false) });
-        if save.on_hover_text("Save the difficulty (Ctrl+S)").clicked() {
+        let save_label = if dirty { "Save •" } else { "Save" };
+        let save = chrome::pill(ui, chrome::Pill { height: 32.0, icon_size: 15.0, semibold: true, accent_border: dirty, ..chrome::Pill::new(Some("Save"), save_label, dirty) });
+        let save_tip = if dirty { "Save unsaved changes (Ctrl+S)" } else { "Save the difficulty (Ctrl+S)" };
+        if save.on_hover_text(save_tip).clicked() {
             app.command("save");
         }
     });
@@ -130,6 +136,7 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, mixer_active: bool) -> Ri
         ui.painter().image(t.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), p.accent_ink);
     }
     ui.painter().galley(egui::pos2(rect.left() + 33.0, rect.center().y - g.size().y / 2.0), g, p.accent_ink);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, open, "Export…"));
     if response.on_hover_text("Export… (copy the hitsounds into the mapset's other difficulties)").clicked() {
         asked.export = true;
     }

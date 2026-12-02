@@ -219,14 +219,21 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                     // Open map… is the native file dialog here (keeps its catalogue shortcut text).
                     Row::Item { id: "openMap", label, command } => {
                         let shortcut = command.and_then(|c| keys.get(c)).map(String::as_str).unwrap_or("");
-                        if ui.add_enabled(enabled("openMap", has_map, &checks.rules), egui::Button::new(label).shortcut_text(shortcut)).clicked() {
+                        let mut button = egui::Button::new(label);
+                        if !shortcut.is_empty() {
+                            button = button.shortcut_text(shortcut);
+                        }
+                        if ui.add_enabled(enabled("openMap", has_map, &checks.rules), button).clicked() {
                             ask = Some(Ask::OpenMap);
                             ui.close();
                         }
                     }
                     Row::Item { id, label, command: Some(command) } => {
                         let shortcut = keys.get(command).map(String::as_str).unwrap_or("");
-                        let button = egui::Button::new(label).shortcut_text(shortcut);
+                        let mut button = egui::Button::new(label);
+                        if !shortcut.is_empty() {
+                            button = button.shortcut_text(shortcut);
+                        }
                         if ui.add_enabled(enabled(id, has_map, &checks.rules), button).clicked() {
                             if matches!(id, "importOsz" | "shortcuts" | "generate") {
                                 ask = Some(Ask::Window(id));

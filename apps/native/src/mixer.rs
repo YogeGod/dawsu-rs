@@ -372,7 +372,9 @@ fn strip(
     .enumerate()
     {
         let r = Rect::from_min_size(Pos2::new(x0 + slot_i as f32 * (half_w + 3.0), y), egui::vec2(half_w, 20.0));
-        let resp = ui.interact(r, ui.scope_id().with(("strip-ms", id, slot_i)), egui::Sense::click()).on_hover_text(tip);
+        let resp = ui.interact(r, ui.scope_id().with(("strip-ms", id, slot_i)), egui::Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &tip));
+        let resp = resp.on_hover_text(tip);
         let fill = if on { on_fill } else if resp.hovered() { p.hover } else { ms_idle };
         let stroke = if on { Stroke::NONE } else { Stroke::new(1.0, ms_edge) };
         painter.rect(r, 3.0, fill, stroke, egui::StrokeKind::Inside);
