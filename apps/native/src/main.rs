@@ -599,17 +599,14 @@ impl Native {
             self.last_zoom = zoom_now;
             prefs::write_scale(zoom_now);
         }
-        // Handle .osu, .osz, mapset folders, or OS audio samples dropped onto the native window.
+        // Handle .osu, .osz, or mapset folders dropped onto the native window (OS audio drops run below once modal state is known).
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        let mut pending_audio_drop = Vec::new();
         if let Some(file) = resolve_dropped_path(&dropped) {
             self.app.request_open(file);
             self.start.home = false;
         } else if !dropped.is_empty() && !self.start.home && !self.keys_mode && !self.app.is_busy() {
-            let audio = timeline_dnd::audio_files_in(&dropped);
-            if !audio.is_empty() {
-                let drop_pos = ctx.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()));
-                timeline_dnd::apply_os_audio_drop(&mut self.app, &self.view.drop_geom, &self.lanes, &audio, drop_pos);
-            }
+            pending_audio_drop = timeline_dnd::audio_files_in(&dropped);
         }
         self.token = Some(token);
         let lazer = self.app.document().is_some_and(|d| dawsu_application::osu_link::is_lazer_external_edit_path(&d.path));
@@ -673,6 +670,12 @@ impl Native {
             || !self.app.sound_set_prompts().is_empty()
             || closing
             || self.prompt_open;
+        if !pending_audio_drop.is_empty() && !other_modal && !self.palette.is_open() && !self.app.is_stroke_open() {
+            let drop_pos = ctx.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()));
+            if drop_pos.is_none_or(|p| ctx.layer_id_at(p).is_none_or(|l| l.order == egui::Order::Background)) {
+                timeline_dnd::apply_os_audio_drop(&mut self.app, &self.view.drop_geom, &self.lanes, &pending_audio_drop, drop_pos);
+            }
+        }
         // Keys run the editor's keymap (the Tauri app's shortcuts: tools 1-4, Delete, Ctrl+Z, Space...),
         // except while the time readout holds typed text or a modal dialog is open.
         if !other_modal && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {

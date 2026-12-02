@@ -2283,7 +2283,7 @@ impl AudioEngine {
         self.send_command(Command::Audition(clip, gain), false);
     }
     pub fn stop_auditions(&self) {
-        self.send_command(Command::StopAuditions, false);
+        self.send_command(Command::StopAuditions, true);
     }
     pub fn gains(&self, song: f32, master: f32) {
         self.send_command(

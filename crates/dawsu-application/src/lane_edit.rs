@@ -240,18 +240,16 @@ impl Application {
             return Ok(());
         }
         let after = next.lane_order.clone();
+        let old_evicted = doc.composer.history.evicted();
         let old_pos = doc.composer.history.position();
-        doc.lane_order_history.retain(|&step, _| step <= old_pos);
-        if old_pos >= dawsu_editor::history::MAX_HISTORY_STEPS {
-            doc.lane_order_history = doc
-                .lane_order_history
-                .iter()
-                .filter_map(|(&step, pair)| step.checked_sub(1).filter(|&s| s >= 1).map(|s| (s, pair.clone())))
-                .collect();
-        }
+        let old_global = old_evicted.saturating_add(old_pos as u64);
+        doc.lane_order_history
+            .retain(|&step, _| step > old_evicted && step <= old_global);
         let _ = doc.composer.history.apply::<(), ()>("Reorder lanes", false, |_| Ok(()));
-        let new_pos = doc.composer.history.position();
-        doc.lane_order_history.insert(new_pos, (before, after));
+        let new_evicted = doc.composer.history.evicted();
+        let new_global = new_evicted.saturating_add(doc.composer.history.position() as u64);
+        doc.lane_order_history.retain(|&step, _| step > new_evicted);
+        doc.lane_order_history.insert(new_global, (before, after));
         doc.lane_layout = Some(next);
         let _ = self.save_session();
         self.bump_view_revision();
@@ -264,13 +262,14 @@ impl Application {
         {
             let doc = self.document.as_mut().ok_or("Open a difficulty first")?;
             let before_pos = doc.composer.history.position();
+            let before_key = doc.composer.history.evicted().saturating_add(before_pos as u64);
             let is_reorder = before_pos > 0
                 && doc.composer.history.steps().get(before_pos - 1).copied()
                     == Some("Reorder lanes");
             doc.composer.undo();
             if doc.composer.history.position() < before_pos
                 && is_reorder
-                && let Some((prev_order, _)) = doc.lane_order_history.get(&before_pos).cloned()
+                && let Some((prev_order, _)) = doc.lane_order_history.get(&before_key).cloned()
             {
                 let mut layout = doc.lane_layout.clone().unwrap_or_default();
                 layout.lane_order = prev_order;
@@ -295,11 +294,12 @@ impl Application {
             doc.composer.redo();
             let after_pos = doc.composer.history.position();
             if after_pos > before_pos {
+                let after_key = doc.composer.history.evicted().saturating_add(after_pos as u64);
                 let is_reorder = after_pos > 0
                     && doc.composer.history.steps().get(after_pos - 1).copied()
                         == Some("Reorder lanes");
                 if is_reorder
-                    && let Some((_, next_order)) = doc.lane_order_history.get(&after_pos).cloned()
+                    && let Some((_, next_order)) = doc.lane_order_history.get(&after_key).cloned()
                 {
                     let mut layout = doc.lane_layout.clone().unwrap_or_default();
                     layout.lane_order = next_order;
@@ -319,12 +319,14 @@ impl Application {
     pub(crate) fn apply_lane_order_for_history_jump(&mut self, from_pos: usize, to_pos: usize) {
         let mut layout_changed = false;
         if let Some(doc) = self.document.as_mut() {
+            let evicted = doc.composer.history.evicted();
             let steps = doc.composer.history.steps();
             let reorder_steps: Vec<bool> = steps.into_iter().map(|s| s == "Reorder lanes").collect();
             if to_pos < from_pos {
                 for step in ((to_pos + 1)..=from_pos).rev() {
+                    let key = evicted.saturating_add(step as u64);
                     if reorder_steps.get(step - 1).copied().unwrap_or(false)
-                        && let Some((prev_order, _)) = doc.lane_order_history.get(&step).cloned()
+                        && let Some((prev_order, _)) = doc.lane_order_history.get(&key).cloned()
                     {
                         let mut layout = doc.lane_layout.clone().unwrap_or_default();
                         layout.lane_order = prev_order;
@@ -335,8 +337,9 @@ impl Application {
                 }
             } else if to_pos > from_pos {
                 for step in (from_pos + 1)..=to_pos {
+                    let key = evicted.saturating_add(step as u64);
                     if reorder_steps.get(step - 1).copied().unwrap_or(false)
-                        && let Some((_, next_order)) = doc.lane_order_history.get(&step).cloned()
+                        && let Some((_, next_order)) = doc.lane_order_history.get(&key).cloned()
                     {
                         let mut layout = doc.lane_layout.clone().unwrap_or_default();
                         layout.lane_order = next_order;
@@ -633,19 +636,30 @@ pub(crate) fn stage_sample_source(
 
 fn encode_clip_wav16(clip: &dawsu_audio::AudioClip) -> Result<Vec<u8>, String> {
     let channels = u16::try_from(clip.channels.max(1)).map_err(|_| "Unsupported channel count")?;
+    let block_align = channels.checked_mul(2).ok_or("Unsupported channel count")?;
     let rate = clip.sample_rate.max(1);
-    let data_bytes = u32::try_from(clip.samples.len().saturating_mul(2))
-        .map_err(|_| "Sample is too long to encode as WAV")?;
+    let byte_rate = rate
+        .checked_mul(u32::from(block_align))
+        .ok_or("Unsupported sample rate")?;
+    let data_bytes = clip
+        .samples
+        .len()
+        .checked_mul(2)
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or("Sample is too long to encode as WAV")?;
+    let riff_size = 36u32
+        .checked_add(data_bytes)
+        .ok_or("Sample is too long to encode as WAV")?;
     let mut wav = Vec::with_capacity(44 + data_bytes as usize);
     wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36u32.saturating_add(data_bytes)).to_le_bytes());
+    wav.extend_from_slice(&riff_size.to_le_bytes());
     wav.extend_from_slice(b"WAVEfmt ");
     wav.extend_from_slice(&16u32.to_le_bytes());
     wav.extend_from_slice(&1u16.to_le_bytes());
     wav.extend_from_slice(&channels.to_le_bytes());
     wav.extend_from_slice(&rate.to_le_bytes());
-    wav.extend_from_slice(&(rate.saturating_mul(u32::from(channels) * 2)).to_le_bytes());
-    wav.extend_from_slice(&(channels * 2).to_le_bytes());
+    wav.extend_from_slice(&byte_rate.to_le_bytes());
+    wav.extend_from_slice(&block_align.to_le_bytes());
     wav.extend_from_slice(&16u16.to_le_bytes());
     wav.extend_from_slice(b"data");
     wav.extend_from_slice(&data_bytes.to_le_bytes());
@@ -658,7 +672,9 @@ fn encode_clip_wav16(clip: &dawsu_audio::AudioClip) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::next_numbered_variant_name;
+    use super::{encode_clip_wav16, next_numbered_variant_name};
+    use crate::Application;
+    use dawsu_test_support::Scratch;
 
     #[test]
     fn numbered_variant_increments_and_avoids_case_insensitive_collisions() {
@@ -677,6 +693,80 @@ mod tests {
         assert_eq!(
             next_numbered_variant_name(&[], "drum-snare.wav"),
             "drum-snare2.wav"
+        );
+    }
+
+    #[test]
+    fn encode_clip_wav16_roundtrips_and_sanitizes_non_finite_samples() {
+        let clip = dawsu_audio::AudioClip {
+            samples: vec![0.0, 0.5, -0.5, f32::NAN, f32::INFINITY, -2.0],
+            channels: 2,
+            sample_rate: 44_100,
+        };
+        let wav = encode_clip_wav16(&clip).expect("valid wav16");
+        let decoded = dawsu_audio::decode_bytes(wav, Some("wav")).expect("decodes wav16");
+        assert_eq!(decoded.channels, 2);
+        assert_eq!(decoded.sample_rate, 44_100);
+        assert_eq!(decoded.samples.len(), 6);
+        assert!(decoded.samples[3].abs() < 1e-4, "NaN must encode as silence");
+        assert!(decoded.samples[4].abs() < 1e-4, "Inf must encode as silence");
+        assert!((decoded.samples[1] - 0.5).abs() < 0.01);
+        assert!((decoded.samples[5] + 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn lane_reorder_undo_survives_max_history_evictions_from_normal_edits() {
+        let scratch = Scratch::new("lane-reorder-eviction");
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        std::fs::write(
+            &map,
+            "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n\
+             [TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
+        )
+        .unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map);
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+
+        // Push 10 edits, then a lane reorder, then 250 more edits (> MAX_HISTORY_STEPS = 256)
+        // so the oldest steps evict while the lane reorder remains inside the retained history.
+        let push_noop = |app: &mut Application| {
+            let doc = app.document.as_mut().unwrap();
+            let _ = doc.composer.history.apply::<(), ()>("Edit hit", false, |_| Ok(()));
+        };
+        for _ in 0..10 {
+            push_noop(&mut app);
+        }
+        let reordered = vec!["Skin|normal-hitclap".to_owned(), "Skin|normal-hitnormal".to_owned()];
+        app.reorder_lanes(reordered.clone()).unwrap();
+        assert_eq!(
+            app.document().unwrap().lane_layout().unwrap().lane_order,
+            reordered
+        );
+        for _ in 0..250 {
+            push_noop(&mut app);
+        }
+        assert!(app.document().unwrap().composer.history.evicted() > 0);
+        // Undo the 250 edits, then undo the retained lane reorder.
+        for _ in 0..250 {
+            app.undo_with_layout().unwrap();
+        }
+        assert_eq!(
+            app.document().unwrap().lane_layout().unwrap().lane_order,
+            reordered
+        );
+        app.undo_with_layout().unwrap();
+        assert!(
+            app.document().unwrap().lane_layout().unwrap().lane_order.is_empty(),
+            "undoing a retained lane reorder after MAX_HISTORY_STEPS evictions must restore prior order"
+        );
+        app.redo_with_layout().unwrap();
+        assert_eq!(
+            app.document().unwrap().lane_layout().unwrap().lane_order,
+            reordered
         );
     }
 }

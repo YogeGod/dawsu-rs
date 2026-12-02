@@ -57,6 +57,8 @@ pub struct EditHistory<D: Clone> {
     clean: Option<usize>,
     open: Option<OpenTransaction<D>>,
     version: u64,
+    /// Total oldest steps evicted due to `MAX_HISTORY_STEPS`; lets external metadata track steps monotonically.
+    evicted: u64,
 }
 
 impl<D: Clone> EditHistory<D> {
@@ -69,6 +71,7 @@ impl<D: Clone> EditHistory<D> {
             clean: Some(0),
             open: None,
             version: 0,
+            evicted: 0,
         }
     }
 
@@ -79,6 +82,11 @@ impl<D: Clone> EditHistory<D> {
     /// Bumps on every change of the document or the history; views compare it each frame.
     pub fn version(&self) -> u64 {
         self.version
+    }
+
+    /// Total number of oldest steps evicted to stay within `MAX_HISTORY_STEPS`.
+    pub fn evicted(&self) -> u64 {
+        self.evicted
     }
 
     /// Opens a transaction, or joins the open one (a nested begin keeps the outer label).
@@ -161,6 +169,7 @@ impl<D: Clone> EditHistory<D> {
         });
         while self.done.len() > MAX_HISTORY_STEPS {
             self.done.remove(0);
+            self.evicted = self.evicted.saturating_add(1);
             self.clean = self.clean.and_then(|c| c.checked_sub(1));
         }
         self.version += 1;

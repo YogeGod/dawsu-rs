@@ -36,11 +36,13 @@ pub(crate) fn on_document_changed(app: &mut Application, stop_voices: bool) {
 
 /// Builds scheduled transport playback cues for all audible, non-muted keysound notes when
 /// Keysounds playback is active. Uses purely non-blocking cached synthesis (never disk/VST3 I/O).
+/// Synthesizes full-velocity normalized clips keyed by `(pitch, dur_bucket)` and applies note
+/// velocity once via `ScheduledSound::gain` as one-shots (`end_ms: None`, never looped).
 pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> {
     if !app.keysounds_playback {
         return Vec::new();
     }
-    let mut cache: HashMap<(u8, u8, u32), Arc<AudioClip>> = HashMap::new();
+    let mut cache: HashMap<(u8, u32), Arc<AudioClip>> = HashMap::new();
     let mut cues = Vec::new();
     for track in &app.keysounds.document.tracks {
         if !is_track_audible(&app.keysounds.document, track.id) {
@@ -54,11 +56,11 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
             let dur_ms = (note.end_ms - start_ms).clamp(40.0, 2000.0);
             let dur_bucket = ((dur_ms / 25.0).round() as u32).max(2) * 25;
             let clip = cache
-                .entry((note.pitch, note.velocity, dur_bucket))
+                .entry((note.pitch, dur_bucket))
                 .or_insert_with(|| {
                     crate::keysound_session::synth_note_clip(
                         note.pitch,
-                        note.velocity,
+                        127,
                         f64::from(dur_bucket),
                     )
                 })
@@ -66,7 +68,7 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
             let gain = (f32::from(note.velocity) / 127.0).clamp(0.05, 1.0) * 0.8;
             cues.push(ScheduledSound {
                 at_ms: start_ms,
-                end_ms: Some(start_ms + dur_ms),
+                end_ms: None,
                 clip,
                 gain,
                 strip_id: STRIP_HITSOUNDS,
@@ -186,5 +188,36 @@ mod tests {
         // Turning Keysounds playback off removes keysound cues from transport playback.
         app.set_keysounds_playback(false);
         assert!(scheduled_keysound_cues(&app).is_empty());
+    }
+
+    #[test]
+    fn scheduled_keysound_cues_play_one_shot_and_scale_velocity_linearly() {
+        let scratch = Scratch::new("keysound-ops-one-shot-linear-vel");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.set_keysounds_playback(true);
+        let r = app.keysounds_action(&json!({ "kind": "add_track", "name": "Piano" })).unwrap();
+        let tid = r["activeTrackId"].as_u64().unwrap();
+        // Duration 112 ms rounds to 100 ms bucket: end_ms must be None so Mixer never loops the clip.
+        app.keysounds_action(&json!({
+            "kind": "add_note", "trackId": tid, "startMs": 100.0, "endMs": 212.0, "pitch": 60, "velocity": 64
+        }))
+        .unwrap();
+        app.keysounds_action(&json!({
+            "kind": "add_note", "trackId": tid, "startMs": 300.0, "endMs": 412.0, "pitch": 60, "velocity": 127
+        }))
+        .unwrap();
+
+        let cues = scheduled_keysound_cues(&app);
+        assert_eq!(cues.len(), 2);
+        assert!(cues.iter().all(|c| c.end_ms.is_none()), "keysound cues must be one-shots, not looped slides");
+        assert!(Arc::ptr_eq(&cues[0].clip, &cues[1].clip), "same (pitch, dur_bucket) must reuse cached clip");
+        let peak_soft = cues[0].clip.samples.iter().fold(0.0f32, |m, &s| m.max(s.abs())) * cues[0].gain;
+        let peak_loud = cues[1].clip.samples.iter().fold(0.0f32, |m, &s| m.max(s.abs())) * cues[1].gain;
+        let ratio = peak_soft / peak_loud;
+        assert!(
+            (ratio - (64.0 / 127.0)).abs() < 0.02,
+            "velocity scaling must be linear (expected ~{:.3}, got {ratio:.3})",
+            64.0 / 127.0
+        );
     }
 }

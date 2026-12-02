@@ -1074,6 +1074,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     }
     // Record lane drop geometry and handle Browser SampleDrag, OS audio hover, and lane drag-reorder.
     view.drop_geom = crate::timeline_dnd::LaneDropGeometry {
+        timeline: rect,
         outer: Rect::from_min_max(Pos2::new(rect.left(), lanes.top()), main.max),
         time_left,
         rows_top,
@@ -1090,6 +1091,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             lanes_data,
             &mut view.lane_reorder,
             !song_splitter_active && !app.is_busy() && app.drum_row_groups().is_none() && !view.pressing,
+            app.preferences().step_pads_mode,
             &mut actions,
         );
     } else {
@@ -1874,6 +1876,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     if keys.is_none()
         && !song_splitter_active
         && view.lane_reorder.is_none()
+        && !egui::DragAndDrop::has_any_payload(ui.ctx())
         && response.hovered()
         && let Some(hover) = ui.input(|i| i.pointer.hover_pos())
         && lanes.contains(hover)

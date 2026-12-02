@@ -27,6 +27,8 @@ pub fn audio_files_in(paths: &[PathBuf]) -> Vec<PathBuf> {
 /// exact lane rows without recomputing scroll or layout math.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LaneDropGeometry {
+    /// Full timeline widget rect (ruler, song, lanes, volume/mixer, overview).
+    pub timeline: Rect,
     /// Full lane area including both header column and timeline grid (`rect.left()..main.right()`).
     pub outer: Rect,
     pub time_left: f32,
@@ -39,6 +41,7 @@ pub struct LaneDropGeometry {
 impl Default for LaneDropGeometry {
     fn default() -> Self {
         Self {
+            timeline: Rect::NOTHING,
             outer: Rect::NOTHING,
             time_left: 0.0,
             rows_top: 0.0,
@@ -71,8 +74,12 @@ pub fn hit_test_lane_drop(
     pos: Pos2,
     allow_add_new: bool,
 ) -> Option<DropTarget> {
-    if !geom.outer.contains(pos) || geom.row_h <= 0.0 {
+    if geom.row_h <= 0.0 {
         return None;
+    }
+    if !geom.outer.contains(pos) {
+        return (allow_add_new && geom.timeline.contains(pos) && geom.outer.is_positive())
+            .then(|| add_new_lane_target(geom, lanes));
     }
     let slot_f = ((pos.y - geom.rows_top) / geom.row_h).floor();
     if slot_f >= 0.0 {
@@ -146,6 +153,13 @@ pub fn paint_os_audio_hover(ui: &egui::Ui, geom: &LaneDropGeometry, lanes: &Lane
     let Some(pos) = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos())) else {
         return;
     };
+    if ui
+        .ctx()
+        .layer_id_at(pos)
+        .is_some_and(|layer| layer.order != egui::Order::Background)
+    {
+        return;
+    }
     let p = crate::theme::palette();
     if let Some(target) = hit_test_lane_drop(geom, lanes, pos, true) {
         match target {
@@ -174,7 +188,7 @@ pub fn handle_browser_sample_drop(
     let Some(pos) = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos())) else {
         return;
     };
-    if !geom.outer.contains(pos) {
+    if !geom.outer.contains(pos) && !(payload.library && geom.timeline.contains(pos)) {
         return;
     }
     if ui
@@ -191,7 +205,7 @@ pub fn handle_browser_sample_drop(
     match target {
         DropTarget::ReplaceRow { lane_idx, scene_row, band } => {
             paint_drop_band(ui, band, &format!("Replace {}", lanes.rows[lane_idx].name), p.accent);
-            if ui.input(|i| i.pointer.any_released())
+            if ui.input(|i| i.pointer.primary_released())
                 && let Some(drag) = egui::DragAndDrop::take_payload::<SampleDrag>(ui.ctx())
             {
                 actions.push(Action::DropSample {
@@ -202,7 +216,7 @@ pub fn handle_browser_sample_drop(
         }
         DropTarget::AddNewLane { band } => {
             paint_drop_band(ui, band, "+ Add as new lane", p.accent);
-            if ui.input(|i| i.pointer.any_released())
+            if ui.input(|i| i.pointer.primary_released())
                 && let Some(drag) = egui::DragAndDrop::take_payload::<SampleDrag>(ui.ctx())
             {
                 actions.push(Action::DropNewLaneSample { drag: (*drag).clone() });
@@ -296,6 +310,38 @@ fn resolve_reorder_target(
     }
 }
 
+/// Returns whether `x` lies in a movable lane header's drag zone (left number/icon strip or
+/// lane name zone, excluding M/S, family fold arrow, VST tag, step pads, and +/- buttons).
+pub fn in_lane_reorder_zone(
+    geom: &LaneDropGeometry,
+    row: &crate::timeline::Row,
+    x: f32,
+    step_pads_mode: bool,
+) -> bool {
+    if row.layer || row.colour_key.is_empty() || x < geom.outer.left() || x >= geom.time_left {
+        return false;
+    }
+    let rel_x = x - geom.outer.left();
+    if rel_x < 60.0 {
+        return true;
+    }
+    let name_left = if row.family_head { 134.0 } else { 116.0 };
+    let mut right = geom.time_left - 4.0;
+    if row.remove.is_some() {
+        right -= 22.0;
+    }
+    if row.can_add_layer {
+        right -= 18.0;
+    }
+    if step_pads_mode {
+        right -= 8.0 * 8.0 + 4.0;
+    }
+    if row.vst.is_some() {
+        right -= 30.0;
+    }
+    rel_x >= name_left && x < right - 2.0
+}
+
 /// Starts, updates, paints, and commits vertical lane-header drag-to-reorder.
 /// Returns `true` when an active reorder drag owns the pointer this frame.
 pub fn handle_lane_reorder(
@@ -304,6 +350,7 @@ pub fn handle_lane_reorder(
     lanes: &Lanes,
     drag_state: &mut Option<LaneReorderDrag>,
     enabled: bool,
+    step_pads_mode: bool,
     actions: &mut Vec<Action>,
 ) -> bool {
     if !enabled {
@@ -327,7 +374,7 @@ pub fn handle_lane_reorder(
     }
 
     // Begin pending reorder when primary-pressing on a movable lane header's drag zone
-    // (number/tile strip left of M/S, or the lane name zone past M/S, never over M/S or right buttons).
+    // (number/tile strip left of M/S, or the lane name zone clear of M/S, fold arrow, VST, pads, +/-).
     if drag_state.is_none()
         && pressed
         && !egui::DragAndDrop::has_any_payload(ui.ctx())
@@ -347,10 +394,7 @@ pub fn handle_lane_reorder(
                 && let Some(&HeaderRow::Lane(lane_idx)) = lanes.header.get(slot)
             {
                 let row = &lanes.rows[lane_idx];
-                let rel_x = p.x - geom.outer.left();
-                let in_left_handle = rel_x < 60.0;
-                let in_name_zone = rel_x >= 116.0 && p.x < geom.time_left - 44.0;
-                if !row.layer && !row.colour_key.is_empty() && (in_left_handle || in_name_zone) {
+                if in_lane_reorder_zone(geom, row, p.x, step_pads_mode) {
                     *drag_state = Some(LaneReorderDrag {
                         lane_idx,
                         colour_key: row.colour_key.clone(),
@@ -453,6 +497,8 @@ pub fn commit_lane_reorder(
 }
 
 /// Handles OS audio files (`.wav`/`.ogg`/`.mp3`/`.flac`) dropped onto the timeline lanes or empty space.
+/// When a pointer position is known (`Some`), drops outside the timeline lane area or onto a
+/// non-replaceable lane are ignored instead of silently adding a new lane.
 pub fn apply_os_audio_drop(
     app: &mut dawsu_application::Application,
     geom: &LaneDropGeometry,
@@ -461,7 +507,13 @@ pub fn apply_os_audio_drop(
     drop_pos: Option<Pos2>,
 ) {
     let Some(map) = app.document().map(|d| d.path.clone()) else { return };
-    let target = drop_pos.and_then(|p| hit_test_lane_drop(geom, lanes, p, true));
+    let target = match drop_pos {
+        Some(p) => match hit_test_lane_drop(geom, lanes, p, true) {
+            Some(t) => Some(t),
+            None => return,
+        },
+        None => None,
+    };
     for (idx, file) in files.iter().enumerate() {
         let res = if idx == 0
             && let Some(DropTarget::ReplaceRow { scene_row, .. }) = target
@@ -476,5 +528,111 @@ pub fn apply_os_audio_drop(
             app.set_error(Some(error));
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lanes::LaneIcon;
+    use crate::timeline::Row;
+
+    fn sample_row(can_replace: bool) -> Row {
+        Row {
+            scene_row: 0,
+            key: "k".into(),
+            members: vec![0],
+            keys: vec!["k".into()],
+            colour_key: "Skin|normal-hitnormal".into(),
+            colour: None,
+            name: "Hit".into(),
+            caption: None,
+            set: "Normal".into(),
+            icon: LaneIcon::Normal,
+            group: Some("normal"),
+            muted: false,
+            solo: false,
+            family: None,
+            family_head: false,
+            layer: false,
+            can_add_layer: true,
+            remove: Some(true),
+            can_replace,
+            default_name: "Hit".into(),
+            hit_count: 0,
+            source_key: "k".into(),
+            vst: None,
+            hits_ms: Vec::new(),
+            volumes: Vec::new(),
+            gains: Vec::new(),
+            on_object: Vec::new(),
+            selected: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn hit_test_rejects_non_replaceable_lane_and_outside_positions() {
+        let geom = LaneDropGeometry {
+            timeline: Rect::from_min_max(Pos2::new(100.0, 80.0), Pos2::new(900.0, 700.0)),
+            outer: Rect::from_min_max(Pos2::new(100.0, 200.0), Pos2::new(900.0, 500.0)),
+            time_left: 340.0,
+            rows_top: 200.0,
+            row_h: 40.0,
+            first_slot: 0,
+            last_slot: 1,
+        };
+        let lanes = Lanes {
+            rows: vec![sample_row(false), sample_row(true)],
+            header: vec![HeaderRow::Lane(0), HeaderRow::Lane(1)],
+            overview: Vec::new(),
+            hidden_skin: 0,
+        };
+        // Non-replaceable row (e.g. slider slide) returns None even with allow_add_new=true.
+        assert_eq!(hit_test_lane_drop(&geom, &lanes, Pos2::new(400.0, 220.0), true), None);
+        // Outside timeline rect (e.g. Browser or Inspector) returns None.
+        assert_eq!(hit_test_lane_drop(&geom, &lanes, Pos2::new(50.0, 220.0), true), None);
+        // Replaceable row returns ReplaceRow.
+        assert!(matches!(
+            hit_test_lane_drop(&geom, &lanes, Pos2::new(400.0, 260.0), true),
+            Some(DropTarget::ReplaceRow { lane_idx: 1, .. })
+        ));
+        // Empty space below rows returns AddNewLane.
+        assert!(matches!(
+            hit_test_lane_drop(&geom, &lanes, Pos2::new(400.0, 320.0), true),
+            Some(DropTarget::AddNewLane { .. })
+        ));
+        // Lower timeline area below lanes (e.g. volume lane when lanes fill viewport) returns AddNewLane when allowed.
+        assert!(matches!(
+            hit_test_lane_drop(&geom, &lanes, Pos2::new(400.0, 560.0), true),
+            Some(DropTarget::AddNewLane { .. })
+        ));
+        assert_eq!(hit_test_lane_drop(&geom, &lanes, Pos2::new(400.0, 560.0), false), None);
+    }
+
+    #[test]
+    fn reorder_zone_excludes_family_arrow_vst_tag_and_step_pads() {
+        let geom = LaneDropGeometry {
+            timeline: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(800.0, 600.0)),
+            outer: Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(800.0, 400.0)),
+            time_left: 250.0,
+            rows_top: 100.0,
+            row_h: 40.0,
+            first_slot: 0,
+            last_slot: 0,
+        };
+        let mut row = sample_row(true);
+        row.family_head = true;
+        row.vst = Some(true);
+        // Left handle strip (< 60) is draggable; M/S (62..114) is not.
+        assert!(in_lane_reorder_zone(&geom, &row, 20.0, false));
+        assert!(!in_lane_reorder_zone(&geom, &row, 70.0, false));
+        // Family fold arrow (120..134) must not start a reorder drag.
+        assert!(!in_lane_reorder_zone(&geom, &row, 126.0, false));
+        // Name zone (134..right-2) is draggable when step pads are off (right = 250-4-22-18-30 = 176).
+        assert!(in_lane_reorder_zone(&geom, &row, 150.0, false));
+        // VST tag (176..206) must not start a reorder drag.
+        assert!(!in_lane_reorder_zone(&geom, &row, 185.0, false));
+        // With step pads on (right -= 68 -> 108), the step-pad region must not start a reorder drag.
+        assert!(!in_lane_reorder_zone(&geom, &row, 150.0, true));
     }
 }
