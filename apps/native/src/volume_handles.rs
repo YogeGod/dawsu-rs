@@ -600,7 +600,7 @@ pub fn show_keysounds_velocity_overlay(
     notes: &[crate::keysounds::Note],
     bars: &[Bar],
     bar_reach_px: f32,
-    shift: bool,
+    suppressed: bool,
     roll: &mut crate::roll::Roll,
     x_of: impl Fn(f64) -> f32,
     y_of: impl Fn(f32) -> f32,
@@ -612,11 +612,15 @@ pub fn show_keysounds_velocity_overlay(
         bounds: ValueBounds::KEYSOUNDS,
         suffix: "",
         bar_reach_px,
-        ramp_active: shift,
+        ramp_active: suppressed,
         backend_stroke_open: None,
         mean_override: None,
         scope_rows: &[],
-        allow_marquee: roll.drag.is_none() && roll.ramp.is_none() && roll.velocity.is_none(),
+        allow_marquee: roll.drag.is_none()
+            && roll.ramp.is_none()
+            && roll.velocity.is_none()
+            && roll.vel_paint.is_none()
+            && !suppressed,
     };
     let events = show_overlay(ui, painter, &mut roll.vel_handles, bars, &cfg, &x_of, y_of);
     let track_id = roll.track_id();

@@ -7,6 +7,70 @@
 use crate::{keysounds, roll};
 use dawsu_application::Application;
 use eframe::egui::{self, Key};
+use std::collections::BTreeMap;
+
+/// Smooth freehand Keysounds velocity paint stroke (Draw tool or Alt+drag), committing one
+/// batched `set_velocities` undo step on release.
+#[derive(Clone, Debug)]
+pub struct VelPaint {
+    last: (f64, u8),
+    touched: BTreeMap<usize, u8>,
+}
+
+impl VelPaint {
+    pub fn start(notes: &[keysounds::Note], ms: f64, vel: u8, reach_ms: f64) -> Self {
+        let mut touched = BTreeMap::new();
+        if let Some(note) = notes
+            .iter()
+            .filter(|n| (n.start_ms - ms).abs() <= reach_ms)
+            .min_by(|a, b| (a.start_ms - ms).abs().total_cmp(&(b.start_ms - ms).abs()))
+        {
+            touched.insert(note.index, vel);
+        }
+        Self { last: (ms, vel), touched }
+    }
+
+    pub fn apply(&mut self, notes: &[keysounds::Note], ms: f64, vel: u8, stem_ms: f64) {
+        let (from, to) = (self.last.0.min(ms), self.last.0.max(ms));
+        let span = ms - self.last.0;
+        let mut hit_any = false;
+        for note in notes {
+            if (from..=to).contains(&note.start_ms) {
+                let t = if span.abs() < 1e-6 {
+                    1.0
+                } else {
+                    ((note.start_ms - self.last.0) / span).clamp(0.0, 1.0)
+                };
+                let v = (f64::from(self.last.1) + (f64::from(vel) - f64::from(self.last.1)) * t)
+                    .round()
+                    .clamp(1.0, 127.0) as u8;
+                self.touched.insert(note.index, v);
+                hit_any = true;
+            }
+        }
+        if !hit_any
+            && let Some(note) = notes
+                .iter()
+                .filter(|n| (n.start_ms - ms).abs() <= stem_ms)
+                .min_by(|a, b| (a.start_ms - ms).abs().total_cmp(&(b.start_ms - ms).abs()))
+        {
+            self.touched.insert(note.index, vel);
+        }
+        self.last = (ms, vel);
+    }
+
+    pub fn preview(&self, index: usize) -> Option<u8> {
+        self.touched.get(&index).copied()
+    }
+
+    pub fn finish_pairs(self, notes: &[keysounds::Note]) -> Vec<[usize; 2]> {
+        self.touched
+            .into_iter()
+            .filter(|&(idx, vel)| notes.iter().any(|n| n.index == idx && n.velocity != vel))
+            .map(|(idx, vel)| [idx, usize::from(vel)])
+            .collect()
+    }
+}
 
 impl roll::Roll {
     pub fn is_selected(&self, index: usize) -> bool {
@@ -63,6 +127,7 @@ impl roll::Roll {
     pub fn has_active_stroke(&self) -> bool {
         self.drag.is_some()
             || self.velocity.is_some()
+            || self.vel_paint.is_some()
             || self.ramp.is_some()
             || self.vel_handles.is_active()
     }
@@ -72,6 +137,7 @@ impl roll::Roll {
         let had = self.has_active_stroke();
         self.drag = None;
         self.velocity = None;
+        self.vel_paint = None;
         self.ramp = None;
         self.vel_handles.cancel();
         had
@@ -97,6 +163,7 @@ impl roll::Roll {
                 .or_else(|| self.selected_notes.iter().next().copied());
             if next_notes != prev_notes {
                 self.vel_handles.cancel();
+                self.vel_paint = None;
             } else {
                 self.vel_handles.validate_ids(next_notes);
             }

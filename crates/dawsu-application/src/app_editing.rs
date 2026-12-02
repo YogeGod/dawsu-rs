@@ -393,6 +393,7 @@ impl Application {
                         self.zoom,
                         scope.as_ref(),
                         active_slot.as_ref(),
+                        self.tools.active(),
                     );
                 }
                 return;

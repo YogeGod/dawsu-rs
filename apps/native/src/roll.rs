@@ -43,6 +43,7 @@ pub struct Roll {
     row_height: f32,
     pub(crate) drag: Option<Drag>,
     pub(crate) velocity: Option<(usize, u8)>,
+    pub(crate) vel_paint: Option<crate::keysound_keys::VelPaint>,
     /// A Shift+drag velocity ramp: start and end time and velocity, its curve and the keys' shape.
     pub(crate) ramp: Option<Ramp>,
     pub vel_handles: crate::volume_handles::State,
@@ -81,7 +82,7 @@ impl Ramp {
 
 impl Default for Roll {
     fn default() -> Self {
-        Roll { summary: None, selected: None, selected_notes: Default::default(), ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, ramp: None, vel_handles: Default::default(), last_track_id: None, scanning: false, loading_vst3: false, generating: false, typing: ks::Typing::default(), held: Vec::new(), chords_open: false, policy: "flatten_polyphonic", bounce: false }
+        Roll { summary: None, selected: None, selected_notes: Default::default(), ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, vel_paint: None, ramp: None, vel_handles: Default::default(), last_track_id: None, scanning: false, loading_vst3: false, generating: false, typing: ks::Typing::default(), held: Vec::new(), chords_open: false, policy: "flatten_polyphonic", bounce: false }
     }
 }
 
@@ -678,21 +679,27 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
             ramp.curve = ks::ramp_bend(ramp.curve, f64::from(turn));
         }
     }
-    if right_down && (roll.ramp.is_some() || roll.velocity.is_some()) {
-        (roll.ramp, roll.velocity) = (None, None);
+    let draw_tool = frame.tool == dawsu_editor::tools::ToolKind::Draw;
+    let vh_suppressed = m.shift || draw_tool;
+    if right_down && (roll.ramp.is_some() || roll.velocity.is_some() || roll.vel_paint.is_some()) {
+        (roll.ramp, roll.velocity, roll.vel_paint) = (None, None, None);
     } else if let Some(q) = pos {
         let velocity = ks::velocity_at_y(f64::from(q.y - lane.top()), f64::from(lane.height()));
         let ms = (frame.start_ms + f64::from(q.x - lane.left()) * frame.ms_per_px).max(0.0);
         let ctrl = m.ctrl || m.command;
-        let vh_owned = roll.ramp.is_none() && roll.velocity.is_none() && roll.vel_handles.owns_pointer(lane, &vbars, x_of, q, m, m.shift, pressed, BAR_REACH_PX);
+        let vh_owned = roll.ramp.is_none() && roll.velocity.is_none() && roll.vel_paint.is_none() && roll.vel_handles.owns_pointer(lane, &vbars, x_of, q, m, vh_suppressed, pressed, BAR_REACH_PX);
         let over_handle = !egui::Popup::is_any_open(ui.ctx()) && ui.ctx().layer_id_at(q).is_none_or(|l| l.order == egui::Order::Background) && roll.vel_handles.contains_handle(q);
-        let (ramp_hover, bar_hover) = (hovered || (m.shift && over_handle), hovered || (ctrl && over_handle));
+        let (ramp_hover, bar_hover) = (hovered || (vh_suppressed && over_handle), hovered || (ctrl && over_handle));
         if ramp_hover && pressed && lane.contains(q) && m.shift && roll.ramp.is_none() && !roll.vel_handles.is_active() {
             let curve = ks::ramp_curve(m.alt, m.ctrl, 0.0);
             roll.ramp = Some(Ramp { start_ms: ms, end_ms: ms, start_vel: velocity, end_vel: velocity, curve, keys: curve });
         } else if let Some(ramp) = roll.ramp.as_mut() {
             (ramp.curve, ramp.keys) = ks::ramp_move(ramp.curve, ramp.keys, m.alt, m.ctrl);
             (ramp.end_ms, ramp.end_vel) = (ms, velocity);
+        } else if ramp_hover && !vh_owned && pressed && lane.contains(q) && (draw_tool || m.alt) && !ctrl && roll.velocity.is_none() && roll.vel_paint.is_none() {
+            roll.vel_paint = Some(crate::keysound_keys::VelPaint::start(notes, ms, velocity, f64::from(BAR_REACH_PX) * frame.ms_per_px));
+        } else if let Some(paint) = roll.vel_paint.as_mut() {
+            paint.apply(notes, ms, velocity, (3.5 * frame.ms_per_px).max(5.0));
         } else if bar_hover && !vh_owned && pressed && lane.contains(q) && roll.velocity.is_none() {
             let (reach, at) = (f64::from(BAR_REACH_PX) * frame.ms_per_px, frame.start_ms + f64::from(q.x - lane.left()) * frame.ms_per_px);
             if let Some(note) = notes.iter().filter(|n| (n.start_ms - at).abs() <= reach).min_by(|a, b| (a.start_ms - at).abs().total_cmp(&(b.start_ms - at).abs())) {
@@ -704,17 +711,24 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
         if (released || !any_down) && let Some(ramp) = roll.ramp.take() && ramp.end_ms != ramp.start_ms && let Some(track) = roll.track_id() {
             asks.push(Ask::Send(json!({ "kind": "velocity_ramp", "trackId": track, "startMs": ramp.start_ms.round(), "endMs": ramp.end_ms.round(), "startVelocity": ramp.start_vel, "endVelocity": ramp.end_vel, "curve": ramp.curve.clamp(-4.0, 4.0) })));
         }
+        if (released || !any_down) && let Some(paint) = roll.vel_paint.take() && let Some(track) = roll.track_id() {
+            let pairs = paint.finish_pairs(notes);
+            if !pairs.is_empty() {
+                asks.push(Ask::Send(json!({ "kind": "set_velocities", "trackId": track, "updates": pairs })));
+            }
+        }
         if (released || !any_down) && let Some((index, velocity)) = roll.velocity.take() && let Some(track) = roll.track_id() && notes.iter().any(|n| n.index == index && n.velocity != velocity) {
             asks.push(Ask::Send(json!({ "kind": "set_velocity", "trackId": track, "noteIndex": index, "velocity": velocity })));
         }
     } else if !any_down {
-        (roll.ramp, roll.velocity) = (None, None);
+        (roll.ramp, roll.velocity, roll.vel_paint) = (None, None, None);
     }
     crate::volume_handles::paint_ghosts(&painter, &roll.vel_handles, lane, false, x_of, y_of);
     for note in notes {
         let x = x_of(note.start_ms).round();
         if x < lane.left() || x > lane.right() { continue; }
         let velocity = roll.ramp.and_then(|r| r.velocity_at(note.start_ms))
+            .or_else(|| roll.vel_paint.as_ref().and_then(|p| p.preview(note.index)))
             .or_else(|| roll.vel_handles.preview_value(note.index, dawsu_editor::volume_transform::ValueBounds::KEYSOUNDS).map(|v| v.clamp(1, 127) as u8))
             .unwrap_or_else(|| roll.velocity.filter(|v| v.0 == note.index).map_or(note.velocity, |v| v.1));
         let bar = ((lane.height() - 2.0) * f32::from(velocity) / 127.0).round().max(1.0);
@@ -729,7 +743,7 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
         painter.add(egui::Shape::line(points, Stroke::new(1.5, Color32::from_rgb(0xef, 0xc1, 0x6a))));
     }
     for b in &mut vbars { b.selected = roll.is_selected(b.id); }
-    crate::volume_handles::show_keysounds_velocity_overlay(ui, &painter, lane, notes, &vbars, BAR_REACH_PX, m.shift, roll, x_of, y_of, asks);
+    crate::volume_handles::show_keysounds_velocity_overlay(ui, &painter, lane, notes, &vbars, BAR_REACH_PX, vh_suppressed, roll, x_of, y_of, asks);
 }
 
 /// The scanned plug-ins a keysound track may use (`instrumentChoices`): instruments only, by name.

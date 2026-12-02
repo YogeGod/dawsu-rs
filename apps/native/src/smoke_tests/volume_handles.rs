@@ -785,3 +785,159 @@ fn cubase_drum_editor_draw_alt_lane_and_shift_time_via_ui() {
     assert_eq!(harness.state().lanes.rows[row1_idx].hits_ms.len(), row1_before);
     assert!(harness.state().app.error().is_none());
 }
+
+#[test]
+fn smooth_volume_and_velocity_draw_with_draw_tool_and_alt() {
+    let scratch = Scratch::new("kittest-smooth-vol-draw");
+    let map = write_three_hit_map(&scratch, [80, 80, 80]);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map);
+
+    // 1. Hitsounds Volume lane with Draw tool: fast single-step sweep from empty space before bar 0
+    //    to empty space past bar 2 smoothly interpolates ALL 3 bars (even when sweeping past top/bottom),
+    //    never hijacks into marquee selection, and undoes atomically in one Ctrl+Z.
+    harness.get_by_label("Draw").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().app.tool(), dawsu_editor::tools::ToolKind::Draw);
+
+    let tl = time_left(harness.state());
+    let mid_y = volume_lane_mid_y(&harness);
+    let lane_top = mid_y - 80.0;
+    let lane_bot = mid_y + 80.0;
+    let x_before = tl + harness.state().view.x_of(850.0);
+    let x_after = tl + harness.state().view.x_of(2150.0);
+    // Single fast drag from low (near 20%) to high (near 90%) across all 3 hits (1000, 1500, 2000 ms).
+    drag_with_mods(
+        &mut harness,
+        egui::pos2(x_before, lane_bot - 30.0),
+        egui::pos2(x_after, lane_top + 15.0),
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(
+        selection_count(harness.state()),
+        0,
+        "Draw tool sweep from empty space in Volume lane must paint, not marquee-select"
+    );
+    let after_draw = moment_volumes(harness.state());
+    assert!(
+        after_draw[0] < 45 && after_draw[1] > after_draw[0] && after_draw[2] > after_draw[1] && after_draw[2] >= 75,
+        "Draw tool fast sweep must smoothly interpolate every bar without skipping: {after_draw:?}"
+    );
+    harness.key_press_modifiers(CTRL, egui::Key::Z);
+    harness.run_steps(2);
+    assert_eq!(
+        moment_volumes(harness.state()),
+        vec![80, 80, 80],
+        "Single Ctrl+Z must undo the entire Draw volume stroke atomically"
+    );
+
+    // Dragging below the bottom of the Volume lane must clamp to 5% rather than jumping to 100%.
+    drag_with_mods(
+        &mut harness,
+        egui::pos2(x_before, mid_y),
+        egui::pos2(x_after, lane_bot + 30.0),
+        egui::Modifiers::NONE,
+    );
+    let clamped = moment_volumes(harness.state());
+    assert!(
+        clamped[2] <= 20,
+        "Dragging below the bottom of the Volume lane must clamp downward toward 5%, not snap to 100%: {clamped:?}"
+    );
+    harness.key_press_modifiers(CTRL, egui::Key::Z);
+    harness.run_steps(2);
+    assert_eq!(moment_volumes(harness.state()), vec![80, 80, 80]);
+
+    // 2. Select tool + Alt held: sweeping smoothly from empty space paints every bar in one undo step.
+    harness.get_by_label("Select").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().app.tool(), dawsu_editor::tools::ToolKind::Select);
+    drag_with_mods(
+        &mut harness,
+        egui::pos2(x_before, lane_top + 15.0),
+        egui::pos2(x_after, lane_bot - 25.0),
+        egui::Modifiers::ALT,
+    );
+    let after_alt = moment_volumes(harness.state());
+    assert!(
+        after_alt[0] >= 70 && after_alt[1] < after_alt[0] && after_alt[2] < after_alt[1] && after_alt[2] <= 40,
+        "Select + Alt fast sweep must smoothly interpolate every bar in Volume lane: {after_alt:?}"
+    );
+    harness.key_press_modifiers(CTRL, egui::Key::Z);
+    harness.run_steps(2);
+    assert_eq!(
+        moment_volumes(harness.state()),
+        vec![80, 80, 80],
+        "Single Ctrl+Z must undo the entire Alt volume paint stroke"
+    );
+
+    // 3. Keysounds Velocity lane with Draw tool and Select+Alt: smooth multi-bar paint in 1 undo step.
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds")
+        .click();
+    harness.run_steps(3);
+    assert!(harness.state().keys_mode);
+    {
+        let s = harness.state_mut();
+        s.roll.send(&mut s.app, serde_json::json!({ "kind": "add_track", "name": "Lead" }));
+        let tid = s.roll.summary.as_ref().unwrap().tracks[0].id;
+        s.roll.send(&mut s.app, serde_json::json!({ "kind": "select_track", "trackId": tid }));
+        for (ms, pitch, vel) in [(1000.0, 60, 80), (1500.0, 64, 80), (2000.0, 67, 80)] {
+            s.roll.send(
+                &mut s.app,
+                serde_json::json!({
+                    "kind": "add_note", "trackId": tid,
+                    "startMs": ms, "endMs": ms + 250.0, "pitch": pitch, "velocity": vel,
+                }),
+            );
+        }
+    }
+    harness.run_steps(3);
+    let ks_tl = harness
+        .state()
+        .panel_rects
+        .0
+        .map_or(harness.ctx.content_rect().left(), |r| r.right())
+        + crate::timeline::header_width(harness.ctx.content_rect().width());
+    let ks_x0 = ks_tl + harness.state().view.x_of(850.0);
+    let ks_x1 = ks_tl + harness.state().view.x_of(2150.0);
+    let vels = |n: &crate::Native| -> Vec<u8> {
+        n.roll.summary.as_ref().unwrap().active().unwrap().notes.iter().map(|note| note.velocity).collect()
+    };
+    assert_eq!(vels(harness.state()), vec![80, 80, 80]);
+
+    harness.get_by_label("Draw").click();
+    harness.run_steps(2);
+    drag_with_mods(
+        &mut harness,
+        egui::pos2(ks_x0, lane_bot - 25.0),
+        egui::pos2(ks_x1, lane_top + 15.0),
+        egui::Modifiers::NONE,
+    );
+    let ks_draw = vels(harness.state());
+    assert!(
+        ks_draw[0] < 50 && ks_draw[1] > ks_draw[0] && ks_draw[2] > ks_draw[1] && ks_draw[2] >= 95,
+        "Keysounds Draw tool fast sweep must smoothly paint every velocity bar: {ks_draw:?}"
+    );
+    harness.key_press_modifiers(CTRL, egui::Key::Z);
+    harness.run_steps(3);
+    assert_eq!(vels(harness.state()), vec![80, 80, 80], "Single Ctrl+Z undoes Keysounds velocity paint");
+
+    // Keysounds Select tool + Alt held: smooth multi-bar velocity paint in 1 undo step.
+    harness.get_by_label("Select").click();
+    harness.run_steps(2);
+    drag_with_mods(
+        &mut harness,
+        egui::pos2(ks_x0, lane_top + 15.0),
+        egui::pos2(ks_x1, lane_bot - 25.0),
+        egui::Modifiers::ALT,
+    );
+    let ks_alt = vels(harness.state());
+    assert!(
+        ks_alt[0] >= 90 && ks_alt[1] < ks_alt[0] && ks_alt[2] < ks_alt[1] && ks_alt[2] <= 50,
+        "Keysounds Select + Alt fast sweep must smoothly paint every velocity bar: {ks_alt:?}"
+    );
+    harness.key_press_modifiers(CTRL, egui::Key::Z);
+    harness.run_steps(3);
+    assert_eq!(vels(harness.state()), vec![80, 80, 80], "Single Ctrl+Z undoes Keysounds Alt velocity paint");
+    assert!(harness.state().app.error().is_none());
+}

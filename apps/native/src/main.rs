@@ -746,6 +746,7 @@ impl Native {
                     self.view.vol_handles.cancel();
                     self.app.cancel_active_stroke();
                     self.view.pressing = false;
+                    self.view.volume_stroke = false;
                     self.stroke = false;
                 }
             } else {
@@ -1320,6 +1321,7 @@ impl Native {
                     if phase == dawsu_application::PointerPhase::Down {
                         self.stroke = true;
                         self.quasimode.stroke_start(&mut quasimode::AppHost { app: &mut self.app, dragging: true });
+                        self.app.set_viewport(self.view.start_ms, 1.0 / self.view.ms_per_px, self.app.row_height());
                     }
                     tools::pointer(&mut self.app, phase, ms, row, (x, y), right, clicks, ctx.input(|i| i.modifiers), (&visible_rows, &volume_lanes), value);
                     if matches!(phase, dawsu_application::PointerPhase::Up | dawsu_application::PointerPhase::Cancel) {
