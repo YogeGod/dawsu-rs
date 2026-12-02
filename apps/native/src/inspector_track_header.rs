@@ -210,7 +210,7 @@ fn show_hitsounds_header(
             app.audition(&lane);
         }
 
-        let readout_w = 34.0;
+        let readout_w = 36.0;
         let slider_w = (ui.available_width() - readout_w - 4.0).max(48.0);
         let ev = ui
             .allocate_ui(vec2(slider_w, 20.0), |ui| {
@@ -226,7 +226,8 @@ fn show_hitsounds_header(
         let pct = (ev.value * 100.0).round() as i32;
         ui.add_sized(
             vec2(readout_w, 20.0),
-            egui::Label::new(RichText::new(format!("{pct}%")).font(FontId::monospace(11.0)).color(p.secondary)),
+            egui::Label::new(RichText::new(format!("{pct}%")).font(FontId::monospace(11.0)).color(p.secondary))
+                .wrap_mode(egui::TextWrapMode::Extend),
         );
     });
 
@@ -308,7 +309,7 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
             asks.push(roll::Ask::Preview(60, roll.typing.velocity));
         }
 
-        let readout_w = 42.0;
+        let readout_w = 48.0;
         let slider_w = (ui.available_width() - readout_w - 4.0).max(48.0);
         let ev = ui
             .allocate_ui(vec2(slider_w, 20.0), |ui| {
@@ -320,7 +321,8 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
         }
         ui.add_sized(
             vec2(readout_w, 20.0),
-            egui::Label::new(RichText::new(format!("Vel {}", roll.typing.velocity)).font(FontId::monospace(10.5)).color(p.secondary)),
+            egui::Label::new(RichText::new(format!("Vel {}", roll.typing.velocity)).font(FontId::monospace(10.5)).color(p.secondary))
+                .wrap_mode(egui::TextWrapMode::Extend),
         );
     });
 

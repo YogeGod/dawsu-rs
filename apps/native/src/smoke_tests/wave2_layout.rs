@@ -455,6 +455,15 @@ fn wave2_q2_track_header_mute_solo_gain_and_presets() {
             .is_some(),
         "Keysounds Track Header must expose accessible Track velocity slider"
     );
+    harness.state_mut().roll.typing.velocity = 127;
+    harness.run_steps(2);
+    let vel_rect = harness
+        .get_by_role_and_label(egui::accesskit::Role::Label, "Vel 127")
+        .rect();
+    assert!(
+        vel_rect.height() <= 22.0,
+        "Keysounds 'Vel 127' readout must remain single-line without wrapping: {vel_rect:?}"
+    );
     assert!(harness.state().app.error().is_none());
 }
 
@@ -519,7 +528,7 @@ fn wave2_q3_decluttered_selection_subsections_scale_undo_and_no_dupes() {
         assert_rect_in_viewport(r, left_insp, &format!("1024x640 Selection button {label}"));
     }
 
-    // 3. Multi-step drag on osu! gradient slider must commit in exactly ONE undo step.
+    // 3. Multi-step drag on osu! gradient slider must commit release-frame value in exactly ONE undo step.
     let hist_before = harness.state().scene.as_ref().unwrap().history.len();
     let vol_before = crate::inspector::selected_volume_range(&harness.state().lanes).unwrap();
     let slider_rect = harness
@@ -528,6 +537,7 @@ fn wave2_q3_decluttered_selection_subsections_scale_undo_and_no_dupes() {
     let p_start = egui::pos2(slider_rect.left() + slider_rect.width() * 0.25, slider_rect.center().y);
     let p_mid = egui::pos2(slider_rect.left() + slider_rect.width() * 0.55, slider_rect.center().y);
     let p_end = egui::pos2(slider_rect.left() + slider_rect.width() * 0.90, slider_rect.center().y);
+    let p_release = egui::pos2(slider_rect.right() - 6.0, slider_rect.center().y);
     harness.input_mut().events.push(egui::Event::PointerMoved(p_start));
     harness.input_mut().events.push(egui::Event::PointerButton {
         pos: p_start,
@@ -540,8 +550,10 @@ fn wave2_q3_decluttered_selection_subsections_scale_undo_and_no_dupes() {
     harness.step();
     harness.input_mut().events.push(egui::Event::PointerMoved(p_end));
     harness.step();
+    // Move to 100% on the release frame itself so release-frame position is committed rather than previous draft.
+    harness.input_mut().events.push(egui::Event::PointerMoved(p_release));
     harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: p_end,
+        pos: p_release,
         button: egui::PointerButton::Primary,
         pressed: false,
         modifiers: egui::Modifiers::NONE,
@@ -552,6 +564,19 @@ fn wave2_q3_decluttered_selection_subsections_scale_undo_and_no_dupes() {
         hist_after_drag,
         hist_before + 1,
         "Multi-step drag on volume gradient slider must create exactly 1 History entry"
+    );
+    let vol_after_drag = crate::inspector::selected_volume_range(&harness.state().lanes).unwrap();
+    let mid = crate::inspector::volume_slider_value(vol_before.0, vol_before.1);
+    let expected_after_drag = if vol_before.0 == vol_before.1 {
+        (100, 100)
+    } else {
+        let delta = 100 - mid;
+        ((vol_before.0 + delta).clamp(5, 100), (vol_before.1 + delta).clamp(5, 100))
+    };
+    assert_eq!(
+        vol_after_drag,
+        expected_after_drag,
+        "Gradient slider release must commit the release-frame position (100%, expected {expected_after_drag:?}), got {vol_after_drag:?}"
     );
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(2);

@@ -18,7 +18,7 @@ use crate::theme;
 use crate::timeline::Lanes;
 use crate::transport::clock;
 use dawsu_application::{
-    Application, SelectionVolumeScope, TimelineEdit, VolumeScope,
+    Application, SelectionVolumeScope, TimelineEdit,
     selection::SliderBodySelection,
     view::SceneSnapshot,
 };
@@ -109,14 +109,6 @@ impl VolumeScopeMode {
             Self::AllLanes => "Changes all sounds at the selected times.",
             Self::SelectedLanes if has_selected_lanes => "Changes selected lanes at the selected times.",
             Self::SelectedLanes => "Select lanes to change their volume.",
-        }
-    }
-
-    pub fn to_timeline_volume_scope(self) -> VolumeScope {
-        match self {
-            Self::SelectedHits => VolumeScope::Selected,
-            Self::AllLanes => VolumeScope::All,
-            Self::SelectedLanes => VolumeScope::SelectedLanes,
         }
     }
 }
@@ -314,7 +306,7 @@ pub fn show(
     state: &mut SelectionState,
     drums: bool,
     path: &Option<PathBuf>,
-    dock: Option<&mut Dock>,
+    mut dock: Option<&mut Dock>,
 ) {
     let p = theme::palette();
     let busy = app.is_busy() || app.is_stroke_open();
@@ -338,7 +330,7 @@ pub fn show(
             default_open: true,
             dock: dock.is_some().then_some(Section::Selection),
         },
-        dock,
+        dock.as_deref_mut(),
         |ui| {
             let Some(selection) = selection else {
                 state.start = None;
@@ -395,8 +387,8 @@ pub fn show(
                     state.slider_key = Some(key);
                     state.slider_draft = None;
                 }
-                let shown = if lo == hi { format!("{lo}%") } else { format!("{lo}–{hi}%") };
                 let slider_val = state.slider_draft.unwrap_or_else(|| volume_slider_value(lo, hi));
+                let shown = format_volume_readout(lo, hi, state.slider_draft);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     ui.label(RichText::new("Vol").size(12.0).color(p.secondary));
@@ -430,8 +422,8 @@ pub fn show(
                     state.slider_draft = Some(ev.value);
                 }
                 if ev.committed {
-                    let target = state.slider_draft.take().unwrap_or(ev.value);
-                    commit_volume_slider(app, lanes, scope_mode, lo, hi, target);
+                    state.slider_draft = None;
+                    commit_volume_slider(app, lanes, scope_mode, lo, hi, ev.value);
                 }
             }
 
@@ -604,19 +596,7 @@ pub fn show(
                 match state.change_volume.mode {
                     VolumeChangeMode::Absolute => app.selection_volume(val, false),
                     VolumeChangeMode::Relative => app.selection_volume(val, true),
-                    VolumeChangeMode::Scale => {
-                        if let Some(doc_path) = path {
-                            app.apply_timeline_edit(
-                                doc_path,
-                                TimelineEdit::Scale {
-                                    scope: active_scope.to_timeline_volume_scope(),
-                                    low: 0,
-                                    high: 100,
-                                    percent: f64::from(val),
-                                },
-                            );
-                        }
-                    }
+                    VolumeChangeMode::Scale => app.scale_selection_volume(f64::from(val)),
                 }
             }
             ui.label(RichText::new(active_scope.hint(has_selected_lanes)).size(11.0).color(p.muted));
@@ -676,6 +656,24 @@ pub fn show(
             });
         },
     );
+    if let Some(dock_ref) = dock {
+        dock_ref.extend_section_span(Section::Selection, ui.cursor().top());
+    }
+}
+
+/// Formats the Selection `Vol` readout, reflecting live slider draft values while dragging.
+fn format_volume_readout(lo: i32, hi: i32, draft: Option<i32>) -> String {
+    match draft {
+        Some(v) if lo == hi => format!("{v}%"),
+        Some(v) => {
+            let delta = v - volume_slider_value(lo, hi);
+            let nlo = (lo + delta).clamp(5, 100);
+            let nhi = (hi + delta).clamp(5, 100);
+            if nlo == nhi { format!("{nlo}%") } else { format!("{nlo}–{nhi}%") }
+        }
+        None if lo == hi => format!("{lo}%"),
+        None => format!("{lo}–{hi}%"),
+    }
 }
 
 fn compact_text_btn(ui: &mut egui::Ui, enabled: bool, text: &str, tip: &str) -> egui::Response {
@@ -727,5 +725,16 @@ mod tests {
         assert_eq!(VolumeChangeMode::Relative.amount_label(), "Change by");
         assert_eq!(VolumeChangeMode::Relative.clamp_amount(-150), -100);
         assert_eq!(VolumeChangeMode::Relative.clamp_amount(120), 100);
+    }
+
+    #[test]
+    fn volume_readout_previews_live_slider_draft_for_uniform_and_mixed_ranges() {
+        assert_eq!(format_volume_readout(80, 80, None), "80%");
+        assert_eq!(format_volume_readout(80, 80, Some(45)), "45%");
+        assert_eq!(format_volume_readout(60, 80, None), "60–80%");
+        // Midpoint of 60..=80 is 70; dragging draft to 90 shifts by +20 -> 80..=100.
+        assert_eq!(format_volume_readout(60, 80, Some(90)), "80–100%");
+        // Dragging all the way to 100 clamps both ends to 5..=100.
+        assert_eq!(format_volume_readout(60, 80, Some(100)), "90–100%");
     }
 }

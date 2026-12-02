@@ -174,6 +174,13 @@ impl Dock {
         self.rects.push((section, top, bottom));
     }
 
+    /// Extends an already-recorded docked section's bottom edge (e.g. multi-card Selection).
+    pub fn extend_section_span(&mut self, section: Section, bottom: f32) {
+        if let Some(entry) = self.rects.iter_mut().rev().find(|r| r.0 == section) {
+            entry.2 = entry.2.max(bottom);
+        }
+    }
+
     /// Follows the drag: past the Inspector's edge the section floats; on release inside, it takes
     /// the slot under the pointer and the order is kept.
     pub fn follow(&mut self, ui: &egui::Ui) {

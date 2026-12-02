@@ -626,8 +626,9 @@ fn section(
                             }
                         });
                     });
+                    let busy = app.is_busy() || app.is_stroke_open();
                     let lane = app.document().and_then(|d| d.composer.lanes.get(row.scene_row).cloned());
-                    if button(ui, row.can_replace && lane.is_some(), "Replace sample…").clicked()
+                    if button(ui, !busy && row.can_replace && lane.is_some(), "Replace sample…").clicked()
                         && let (Some(lane), Some(map)) = (lane, path.clone())
                         && let Some(file) = rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()
                         && let Err(error) = app.replace_lane_sample(&map, &lane, &file)
