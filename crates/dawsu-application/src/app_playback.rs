@@ -666,6 +666,15 @@ impl Application {
         self.sync_audio();
         self.bump_view_revision();
     }
+    pub fn set_lane_muted(&mut self, lane: &SampleIdentity, muted: bool) {
+        match (muted, self.muted.iter().position(|id| id == lane)) {
+            (true, None) => self.muted.push(lane.clone()),
+            (false, Some(pos)) => { self.muted.remove(pos); }
+            _ => return,
+        }
+        self.sync_audio();
+        self.bump_view_revision();
+    }
     pub fn solo(&mut self, lane: SampleIdentity) {
         toggle(&mut self.solo, lane);
         self.sync_audio();

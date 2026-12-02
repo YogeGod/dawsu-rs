@@ -5,7 +5,7 @@
 //! Owns panel collapse commit (avoiding `show_collapsible` stale-local clobber), tab persistence
 //! through `Application::preferences()`, and hover-zone attribution for the status bar.
 
-use crate::{browser, chrome, inspector, preview, roll, theme, timeline};
+use crate::{browser, chrome, inspector, inspector_chrome, inspector_track_header, preview, roll, theme, timeline};
 use dawsu_application::{Application, normalize_right_zone_tab, view::SceneSnapshot};
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, vec2};
 
@@ -79,6 +79,7 @@ pub struct ZoneContext<'a> {
 pub struct ZoneOutcome {
     pub rects: ZoneRects,
     pub inspector_ask: Option<inspector::Ask>,
+    pub track_ask: Option<inspector_track_header::TrackHeaderAsk>,
 }
 
 /// Maps pointer location to a status-bar hint zone (`"mixer"`, `"browser"`, `"inspector"`, `"timeline"`).
@@ -138,6 +139,7 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
     let mut active_tab = RightZoneTab::from_pref(&app.preferences().right_zone_tab);
     let (mut fold_left, mut fold_right) = (false, false);
     let mut inspector_ask = None;
+    let mut track_ask = None;
 
     let left_panel = egui::Panel::left("inspector")
         .exact_size(LEFT_INSPECTOR_W)
@@ -150,6 +152,7 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
                 grip_colour,
             );
             fold_left = left_header(ui, "Inspector", "PanelLeft", "Hide Left Inspector");
+            track_ask = inspector_track_header::show(ui, app, scene, lanes, roll, keys_mode, inspector.drums);
 
             if keys_mode {
                 egui::Panel::bottom("inspector-ks-foot").frame(egui::Frame::NONE).show(ui, |ui| {
@@ -178,21 +181,31 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
                     }
                     inspector_ask = inspector_ask.take().or(inspector::show_left(ui, app, scene, lanes, inspector, keys_mode));
                     if map_preview {
-                        let top = ui.cursor().top();
-                        inspector::collapsing(ui, "Map preview", true, |ui| {
-                            if *preview_window {
-                                ui.label(RichText::new("The map preview is in its own window.").color(theme::palette().secondary));
-                                if inspector::button(ui, true, "Show it here").clicked() {
-                                    *preview_window = false;
+                        inspector_chrome::cubase_section(
+                            ui,
+                            inspector_chrome::SectionHeaderSpec {
+                                id: "map-preview",
+                                title: "Map Preview",
+                                a11y_label: None,
+                                icon: Some("ScanEye"),
+                                default_open: false,
+                                dock: None,
+                            },
+                            None,
+                            |ui| {
+                                if *preview_window {
+                                    ui.label(RichText::new("The map preview is in its own window.").color(theme::palette().secondary));
+                                    if inspector::button(ui, true, "Show it here").clicked() {
+                                        *preview_window = false;
+                                    }
+                                } else {
+                                    preview::show(ui, app, preview, 176.0);
+                                    if ui.add_sized([ui.available_width(), 26.0], egui::Button::new("Open in its own window")).clicked() {
+                                        *preview_window = true;
+                                    }
                                 }
-                            } else {
-                                preview::show(ui, app, preview, 176.0);
-                                if ui.add_sized([ui.available_width(), 26.0], egui::Button::new("Open in its own window")).clicked() {
-                                    *preview_window = true;
-                                }
-                            }
-                        });
-                        inspector::static_grip(ui, top);
+                            },
+                        );
                     }
                 });
         });
@@ -249,6 +262,7 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
             right_zone: right_panel.map(|r| r.response.rect),
         },
         inspector_ask,
+        track_ask,
     }
 }
 

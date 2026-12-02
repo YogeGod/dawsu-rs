@@ -8,6 +8,8 @@ pub mod copy;
 pub mod cues;
 pub mod decompile;
 pub mod drums;
+mod drums_io;
+mod drums_kits;
 pub mod error;
 pub mod generate;
 pub mod hs;

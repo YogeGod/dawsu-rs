@@ -1,0 +1,369 @@
+//! Compact pinned top Track Header strip inside the Left Inspector (Wave 2, `W2-Q2`).
+//!
+//! Pinned above the Inspector's vertical `ScrollArea` so active-lane / active-track M/S/Aud,
+//! gain or MIDI velocity slider, and quick Track Presets stay visible while scrolling.
+
+use crate::inspector_chrome::{compact_toggle_chip, cyan_slider_f32, cyan_slider_u8};
+use crate::roll::{self, Roll};
+use crate::theme;
+use crate::timeline::Lanes;
+use dawsu_application::{Application, view::SceneSnapshot};
+use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, vec2};
+use serde_json::json;
+
+/// Requests that the Track Header strip forwards up to `main.rs` so it stays decoupled from modals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackHeaderAsk {
+    PlaceSoundSet,
+    SaveSoundSet,
+    OpenDrumMap,
+}
+
+/// Active Hitsounds/Drums lane metadata resolved from either visible timeline rows or `SceneSnapshot`.
+struct ActiveLaneInfo {
+    scene_row: usize,
+    title: String,
+    colour: Option<String>,
+    member_colour_keys: Vec<String>,
+    muted: bool,
+    solo: bool,
+    keys: Vec<String>,
+    gain: f32,
+    can_replace: bool,
+}
+
+fn resolve_active_lane(app: &Application, scene: Option<&SceneSnapshot>, lanes: &Lanes) -> Option<ActiveLaneInfo> {
+    let active = app.active_lane();
+    let scene_lane = scene.and_then(|s| s.lanes.get(active));
+    if let Some(row) = lanes.rows.iter().find(|r| r.members.contains(&active)) {
+        let set_short = row.set.split(" · ").next().unwrap_or(&row.set);
+        let title = if set_short.is_empty() {
+            row.name.clone()
+        } else {
+            format!("{} ({set_short})", row.name)
+        };
+        let gain = scene
+            .and_then(|s| s.lanes.get(row.scene_row))
+            .or(scene_lane)
+            .map_or(1.0, |l| l.gain as f32);
+        return Some(ActiveLaneInfo {
+            scene_row: row.scene_row,
+            title,
+            colour: row.colour.clone(),
+            member_colour_keys: row.member_colour_keys.clone(),
+            muted: row.muted,
+            solo: row.solo,
+            keys: row.keys.clone(),
+            gain,
+            can_replace: row.can_replace,
+        });
+    }
+    let lane = scene_lane?;
+    let colour = app
+        .document()
+        .and_then(|d| d.lane_layout())
+        .and_then(|l| l.lane_colours.get(&lane.colour_key))
+        .cloned();
+    Some(ActiveLaneInfo {
+        scene_row: active,
+        title: lane.name.clone(),
+        colour,
+        member_colour_keys: vec![lane.colour_key.clone()],
+        muted: lane.muted,
+        solo: lane.solo,
+        keys: vec![lane.key.clone()],
+        gain: lane.gain as f32,
+        can_replace: lane.can_replace,
+    })
+}
+
+/// Renders the pinned top Track Header card and returns any modal request for `main.rs`.
+pub fn show(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    scene: Option<&SceneSnapshot>,
+    lanes: &Lanes,
+    roll: &mut Roll,
+    keys_mode: bool,
+    drums_mode: bool,
+) -> Option<TrackHeaderAsk> {
+    let p = theme::palette();
+    let mut ask = None;
+
+    egui::Frame::new()
+        .fill(p.chrome)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(5))
+        .inner_margin(egui::Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.set_width((ui.available_width()).max(120.0));
+            ui.spacing_mut().item_spacing.y = 5.0;
+            if keys_mode {
+                show_keysounds_header(ui, app, roll);
+            } else {
+                ask = show_hitsounds_header(ui, app, scene, lanes, drums_mode);
+            }
+        });
+    ui.add_space(6.0);
+    ask
+}
+
+fn show_hitsounds_header(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    scene: Option<&SceneSnapshot>,
+    lanes: &Lanes,
+    drums_mode: bool,
+) -> Option<TrackHeaderAsk> {
+    let p = theme::palette();
+    let busy = app.is_busy() || app.is_stroke_open();
+    let info = resolve_active_lane(app, scene, lanes);
+    let has_lane = info.is_some();
+    let selection_count = scene.and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
+    let mut ask = None;
+
+    // Row 1: colour dot + active lane name + Track presets menu button.
+    let dot_col = info
+        .as_ref()
+        .and_then(|i| i.colour.as_deref())
+        .map_or(p.accent, |hex| crate::colour::colour32(hex, 255));
+    let title = info.as_ref().map_or("No active lane", |i| i.title.as_str());
+    let presets_btn = header_title_row(ui, dot_col, title, "Track presets");
+    egui::Popup::menu(&presets_btn).show(|ui| {
+        ui.set_min_width(188.0);
+        ui.label(RichText::new("Gain presets").small().strong());
+        for (label, gain) in [
+            ("Unity (100%)", 1.0f32),
+            ("Boost (+3 dB)", 1.41f32),
+            ("Soft (70%)", 0.70f32),
+            ("Subtle (40%)", 0.40f32),
+        ] {
+            if ui.add_enabled(!busy && has_lane, egui::Button::new(label)).clicked()
+                && let Some(ref i) = info
+            {
+                dawsu_application::presentation::set_row_gain(app, i.scene_row, gain);
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui.add_enabled(!busy, egui::Button::new("Place sound set…")).clicked() {
+            ask = Some(TrackHeaderAsk::PlaceSoundSet);
+            ui.close();
+        }
+        if ui
+            .add_enabled(!busy && selection_count > 0, egui::Button::new("Save selection as sound set…"))
+            .on_disabled_hover_text("Select hits on the timeline first")
+            .clicked()
+        {
+            ask = Some(TrackHeaderAsk::SaveSoundSet);
+            ui.close();
+        }
+        let can_replace = info.as_ref().is_some_and(|i| i.can_replace) && app.document().is_some();
+        if ui
+            .add_enabled(!busy && can_replace, egui::Button::new("Replace sample…"))
+            .on_disabled_hover_text("This lane's sample cannot be replaced")
+            .clicked()
+        {
+            if let (Some(i), Some(map)) = (&info, app.document().map(|d| d.path.clone()))
+                && let Some(lane) = app.document().and_then(|d| d.composer.lanes.get(i.scene_row).cloned())
+                && let Some(file) = rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()
+                && let Err(error) = app.replace_lane_sample(&map, &lane, &file)
+            {
+                app.set_error(Some(error));
+            }
+            ui.close();
+        }
+        let has_colour = info.as_ref().is_some_and(|i| i.colour.is_some());
+        if ui.add_enabled(!busy && has_colour, egui::Button::new("Reset lane colour")).clicked() {
+            if let Some(ref i) = info
+                && let Err(error) = app.set_lanes_color(&i.member_colour_keys, None)
+            {
+                app.set_error(Some(error));
+            }
+            ui.close();
+        }
+        if drums_mode {
+            ui.separator();
+            if ui.add_enabled(!busy, egui::Button::new("Open Drum Map…")).clicked() {
+                ask = Some(TrackHeaderAsk::OpenDrumMap);
+                ui.close();
+            }
+        }
+    });
+
+    // Row 2: M / S / Aud + cyan gain slider (0..=200%) + tabular readout.
+    let (muted, solo, gain) = info.as_ref().map_or((false, false, 1.0), |i| (i.muted, i.solo, i.gain));
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if compact_toggle_chip(ui, !busy && has_lane, muted, p.accent, "M", vec2(22.0, 20.0), "Track mute", "Mute active lane").clicked()
+            && let Some(ref i) = info
+        {
+            mix_track_keys(app, &i.keys, "mute");
+        }
+        if compact_toggle_chip(ui, !busy && has_lane, solo, p.warning, "S", vec2(22.0, 20.0), "Track solo", "Solo active lane").clicked()
+            && let Some(ref i) = info
+        {
+            mix_track_keys(app, &i.keys, "solo");
+        }
+        if compact_toggle_chip(ui, !busy && has_lane, false, p.accent, "Aud", vec2(28.0, 20.0), "Audition active lane", "Audition active lane sample").clicked()
+            && let Some(ref i) = info
+            && let Some(lane) = app.document().and_then(|d| d.composer.lanes.get(i.scene_row).cloned())
+        {
+            app.audition(&lane);
+        }
+
+        let readout_w = 36.0;
+        let slider_w = (ui.available_width() - readout_w - 4.0).max(48.0);
+        let ev = ui
+            .allocate_ui(vec2(slider_w, 20.0), |ui| {
+                cyan_slider_f32(ui, "track-gain-slider", !busy && has_lane, gain, 0.0..=2.0, "Track gain")
+            })
+            .inner;
+        if let Some(ref i) = info
+            && (ev.dragging || ev.committed)
+            && (ev.value - gain).abs() > 0.002
+        {
+            dawsu_application::presentation::set_row_gain(app, i.scene_row, ev.value);
+        }
+        let pct = (ev.value * 100.0).round() as i32;
+        ui.add_sized(
+            vec2(readout_w, 20.0),
+            egui::Label::new(RichText::new(format!("{pct}%")).font(FontId::monospace(11.0)).color(p.secondary))
+                .wrap_mode(egui::TextWrapMode::Extend),
+        );
+    });
+
+    ask
+}
+
+fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll) {
+    let p = theme::palette();
+    let track = roll.summary.as_ref().and_then(|s| s.active()).cloned();
+    let has_track = track.is_some();
+    let dot_col = if has_track { p.accent } else { p.muted };
+    let title = track.as_ref().map_or("No tracks", |t| t.name.as_str());
+    let mut asks: Vec<roll::Ask> = Vec::new();
+
+    let presets_btn = header_title_row(ui, dot_col, title, "Track presets");
+    egui::Popup::menu(&presets_btn).show(|ui| {
+        ui.set_min_width(188.0);
+        if let Some(ref t) = track
+            && t.is_soundfont
+            && t.soundfont_presets.len() > 1
+        {
+            ui.label(RichText::new("SoundFont presets").small().strong());
+            egui::ScrollArea::vertical().id_salt("track-hdr-sf-presets").max_height(180.0).show(ui, |ui| {
+                for (i, preset) in t.soundfont_presets.iter().enumerate() {
+                    if ui.selectable_label(i == t.soundfont_preset, preset).clicked() && i != t.soundfont_preset {
+                        asks.push(roll::Ask::Send(json!({ "kind": "set_soundfont_preset", "trackId": t.id, "presetIndex": i })));
+                        ui.close();
+                    }
+                }
+            });
+            ui.separator();
+        }
+        if ui.add_enabled(has_track, egui::Button::new("Load SFZ / SF2…")).clicked() {
+            if let (Some(t), Some(path)) = (
+                &track,
+                rfd::FileDialog::new()
+                    .set_title("Choose SoundFont or SFZ instrument")
+                    .add_filter("SoundFont / SFZ", &["sf2", "sfz"])
+                    .pick_file(),
+            ) {
+                asks.push(roll::Ask::Send(json!({
+                    "kind": "load_soundfont",
+                    "trackId": t.id,
+                    "path": path.to_string_lossy(),
+                    "presetIndex": 0
+                })));
+            }
+            ui.close();
+        }
+        if ui
+            .add_enabled(!roll.scanning, egui::Button::new(if roll.scanning { "Scanning…" } else { "Scan VST3" }))
+            .clicked()
+        {
+            app.spawn_vst3_scan(false);
+            roll.scanning = true;
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("New track").clicked() {
+            asks.push(roll::Ask::AddTrack);
+            ui.close();
+        }
+    });
+
+    let (muted, solo) = track.as_ref().map_or((false, false), |t| (t.muted, t.solo));
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if compact_toggle_chip(ui, has_track, muted, p.accent, "M", vec2(22.0, 20.0), "Track mute", "Mute active track").clicked()
+            && let Some(ref t) = track
+        {
+            asks.push(roll::Ask::Send(json!({ "kind": "toggle_mute", "trackId": t.id })));
+        }
+        if compact_toggle_chip(ui, has_track, solo, p.warning, "S", vec2(22.0, 20.0), "Track solo", "Solo active track").clicked()
+            && let Some(ref t) = track
+        {
+            asks.push(roll::Ask::Send(json!({ "kind": "toggle_solo", "trackId": t.id })));
+        }
+        if compact_toggle_chip(ui, has_track, false, p.accent, "Aud", vec2(28.0, 20.0), "Audition active lane", "Preview active track (C4)").clicked() {
+            asks.push(roll::Ask::Preview(60, roll.typing.velocity));
+        }
+
+        let readout_w = 48.0;
+        let slider_w = (ui.available_width() - readout_w - 4.0).max(48.0);
+        let ev = ui
+            .allocate_ui(vec2(slider_w, 20.0), |ui| {
+                cyan_slider_u8(ui, "track-vel-slider", has_track, roll.typing.velocity, 1..=127, "Track velocity")
+            })
+            .inner;
+        if ev.dragging || ev.committed {
+            roll.typing.velocity = ev.value;
+        }
+        ui.add_sized(
+            vec2(readout_w, 20.0),
+            egui::Label::new(RichText::new(format!("Vel {}", roll.typing.velocity)).font(FontId::monospace(10.5)).color(p.secondary))
+                .wrap_mode(egui::TextWrapMode::Extend),
+        );
+    });
+
+    for ask in asks {
+        roll.run(app, ask);
+    }
+}
+
+fn header_title_row(ui: &mut egui::Ui, dot_col: Color32, title: &str, presets_tip: &str) -> egui::Response {
+    let p = theme::palette();
+    let avail = ui.available_width().max(100.0);
+    let (row_rect, _) = ui.allocate_exact_size(vec2(avail, 22.0), Sense::hover());
+
+    ui.painter().circle_filled(Pos2::new(row_rect.left() + 5.0, row_rect.center().y), 4.0, dot_col);
+
+    let btn_w = 24.0;
+    let btn_rect = Rect::from_center_size(Pos2::new(row_rect.right() - btn_w * 0.5, row_rect.center().y), vec2(btn_w, 20.0));
+    let btn_resp = ui.interact(btn_rect, ui.scope_id().with("track-presets-btn"), Sense::click());
+    if btn_resp.hovered() {
+        ui.painter().rect_filled(btn_rect, CornerRadius::same(4), p.hover);
+    }
+    if let Some(tex) = crate::chrome::icon(ui.ctx(), "Settings") {
+        let icon_r = Rect::from_center_size(btn_rect.center(), vec2(12.0, 12.0));
+        ui.painter().image(tex.id(), icon_r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), if btn_resp.hovered() { p.text } else { p.secondary });
+    }
+    btn_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, presets_tip));
+
+    let text_left = row_rect.left() + 14.0;
+    let text_budget = (btn_rect.left() - text_left - 4.0).max(24.0);
+    let mut job = egui::text::LayoutJob::simple_singleline(title.to_string(), theme::semibold(12.0), p.text);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(text_budget);
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    ui.painter().galley(Pos2::new(text_left, row_rect.center().y - galley.size().y * 0.5), galley, p.text);
+
+    btn_resp.on_hover_text(presets_tip)
+}
+
+fn mix_track_keys(app: &mut Application, keys: &[String], which: &str) {
+    let lanes: Vec<_> = keys.iter().filter_map(|k| dawsu_application::presentation::lane_by_key(app, k).ok()).collect();
+    let clicked = lanes.first().cloned();
+    dawsu_application::presentation::mix_lanes(app, lanes, which, clicked);
+}

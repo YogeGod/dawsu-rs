@@ -3,7 +3,9 @@
 pub mod base_layer;
 pub mod desktop_services;
 mod drum_editing;
+pub mod drum_library;
 pub mod drum_view;
+mod drum_view_snapshot;
 pub mod export_manifest;
 pub mod folders;
 pub mod library;

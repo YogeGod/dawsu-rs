@@ -25,6 +25,8 @@ mod coverage;
 mod diagnostics;
 mod dock;
 mod drum_detect;
+mod drum_setup;
+mod drum_setup_table;
 mod drum_vst;
 mod drums;
 mod edit_dialogs;
@@ -36,6 +38,9 @@ mod input;
 mod keysound_keys;
 mod keysounds;
 mod inspector;
+mod inspector_chrome;
+mod inspector_selection;
+mod inspector_track_header;
 mod lane_menu;
 mod lanes;
 mod menus;
@@ -1136,6 +1141,12 @@ impl Native {
             }
             Some(inspector::Ask::MergeSettings) => self.inspector.open_merge_settings(&self.app),
             Some(inspector::Ask::TrackColor { keys, label, current, at }) => self.color_popover.open_at(&ctx, at, color_popover::ColorTarget::HitsoundTracks { keys, label, current }),
+            None => {}
+        }
+        match zone_outcome.track_ask {
+            Some(inspector_track_header::TrackHeaderAsk::PlaceSoundSet) => self.sound_sets.open_place(&self.app),
+            Some(inspector_track_header::TrackHeaderAsk::SaveSoundSet) => self.sound_sets.open_save(),
+            Some(inspector_track_header::TrackHeaderAsk::OpenDrumMap) => self.drum_ui.setup = true,
             None => {}
         }
         self.view.mixer = self.mixer.open && self.app.preferences().show_controller;

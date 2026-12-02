@@ -3,17 +3,18 @@
 //! actions, and the bookmarks. Every change goes through the same `Application` calls the Tauri
 //! Inspector's actions make.
 
-use crate::dock::Section;
+use crate::dock::{Dock, Section};
+use crate::inspector_chrome::{SectionHeaderSpec, cubase_section};
+use crate::inspector_selection::SelectionState;
+#[cfg(test)]
+pub use crate::inspector_selection::{
+    ChangeVolumeState, SliderBodyDraft, VolumeChangeMode, VolumeScopeMode, parse_clock,
+    parse_move_start, sample_set_label, selected_sounds, selected_volume_range, whistle_set_label,
+};
 use crate::timeline::Lanes;
 use crate::transport::clock;
-use dawsu_application::{
-    Application, ExportSettings, SelectionVolumeScope, TimelineEdit,
-    selection::SliderBodySelection,
-    view::SceneSnapshot,
-};
-use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet};
+use dawsu_application::{Application, ExportSettings, view::SceneSnapshot};
 use eframe::egui::{self, RichText};
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// What the Inspector asks `main.rs` to run or open (Tauri `InspectorDifficulty` buttons).
@@ -29,192 +30,6 @@ pub enum Ask {
         current: Option<String>,
         at: egui::Pos2,
     },
-}
-
-/// How the Selection's "Change volume" block applies its amount (Tauri `InspectorSelection`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum VolumeChangeMode {
-    #[default]
-    Absolute,
-    Relative,
-}
-
-impl VolumeChangeMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Absolute => "Set all",
-            Self::Relative => "Relative",
-        }
-    }
-
-    /// Tauri `startingAmount`: Set all starts at 100%, Relative at 0%.
-    pub fn starting_amount(self) -> i32 {
-        match self {
-            Self::Absolute => 100,
-            Self::Relative => 0,
-        }
-    }
-
-    /// Tauri `volumeLabel`: "Set to" for Set all, "Change by" for Relative.
-    pub fn amount_label(self) -> &'static str {
-        match self {
-            Self::Absolute => "Set to",
-            Self::Relative => "Change by",
-        }
-    }
-
-    pub fn range(self) -> std::ops::RangeInclusive<i32> {
-        match self {
-            Self::Absolute => 0..=100,
-            Self::Relative => -100..=100,
-        }
-    }
-
-    pub fn clamp_amount(self, value: i32) -> i32 {
-        let range = self.range();
-        value.clamp(*range.start(), *range.end())
-    }
-}
-
-/// Which hits/lanes the Selection's volume controls apply to (`SelectionVolumeScope`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum VolumeScopeMode {
-    #[default]
-    SelectedHits,
-    AllLanes,
-    SelectedLanes,
-}
-
-impl VolumeScopeMode {
-    pub const ALL: [Self; 3] = [Self::SelectedHits, Self::AllLanes, Self::SelectedLanes];
-
-    pub fn from_backend(raw: &str) -> Self {
-        match raw {
-            "all" => Self::AllLanes,
-            "selected" => Self::SelectedLanes,
-            _ => Self::SelectedHits,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::SelectedHits => "Selected hits",
-            Self::AllLanes => "All lanes",
-            Self::SelectedLanes => "Selected lanes",
-        }
-    }
-
-    /// Tauri `volumeScopeHint`: the explanatory line under Change volume.
-    pub fn hint(self, has_selected_lanes: bool) -> &'static str {
-        match self {
-            Self::SelectedHits => "Changes only the selected hits.",
-            Self::AllLanes => "Changes all sounds at the selected times.",
-            Self::SelectedLanes if has_selected_lanes => "Changes selected lanes at the selected times.",
-            Self::SelectedLanes => "Select lanes to change their volume.",
-        }
-    }
-}
-
-/// State for the Selection's "Change volume" block.
-struct ChangeVolumeState {
-    mode: VolumeChangeMode,
-    amount: i32,
-}
-
-impl Default for ChangeVolumeState {
-    fn default() -> Self {
-        Self { mode: VolumeChangeMode::Absolute, amount: VolumeChangeMode::Absolute.starting_amount() }
-    }
-}
-
-/// Draft fields for the Slider body sounds form, re-seeded only when the difficulty or body changes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SliderBodyDraft {
-    pub set: Option<SampleSet>,
-    pub whistle: bool,
-    pub whistle_set: Option<SampleSet>,
-    pub volume: i32,
-}
-
-impl SliderBodyDraft {
-    pub fn from_selection(body: &SliderBodySelection) -> Self {
-        Self {
-            set: body.set.and_then(sample_set_from_str),
-            whistle: body.whistle,
-            whistle_set: sample_set_from_str(body.whistle_set),
-            volume: body.volume,
-        }
-    }
-}
-
-/// Parses `"normal"`, `"soft"`, `"drum"` to `SampleSet` (returns `None` for `"auto"` or empty).
-pub fn sample_set_from_str(name: &str) -> Option<SampleSet> {
-    match name {
-        "normal" => Some(SampleSet::Normal),
-        "soft" => Some(SampleSet::Soft),
-        "drum" => Some(SampleSet::Drum),
-        _ => None,
-    }
-}
-
-pub fn sample_set_label(set: Option<SampleSet>) -> &'static str {
-    match set {
-        Some(SampleSet::Normal) => "Normal",
-        Some(SampleSet::Soft) => "Soft",
-        Some(SampleSet::Drum) => "Drum",
-        None => "Current sample",
-    }
-}
-
-pub fn whistle_set_label(set: Option<SampleSet>) -> &'static str {
-    match set {
-        Some(SampleSet::Normal) => "Normal",
-        Some(SampleSet::Soft) => "Soft",
-        Some(SampleSet::Drum) => "Drum",
-        None => "Auto",
-    }
-}
-
-/// Tauri `parseClock`: reads an osu! editor timestamp (`01:45.263` or `01:45:263`) or plain milliseconds.
-pub fn parse_clock(text: &str) -> Option<f64> {
-    let value = text.trim();
-    if value.is_empty() {
-        return None;
-    }
-    let head = value.split(char::is_whitespace).next().unwrap_or("");
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    if let Some((minutes, rest)) = head.split_once(':') {
-        let (seconds, mark, part) = match rest.find(['.', ':']) {
-            Some(at) => (&rest[..at], Some(rest.as_bytes()[at]), Some(&rest[at + 1..])),
-            None => (rest, None, None),
-        };
-        let ok_part = part.is_none_or(|m| digits(m) && m.len() <= 3);
-        if !digits(minutes) || !digits(seconds) || seconds.len() > 2 || !ok_part {
-            return None;
-        }
-        let minutes: f64 = minutes.parse().ok()?;
-        let seconds: f64 = seconds.parse().ok()?;
-        let millis = match (mark, part) {
-            (Some(b'.'), Some(p)) => format!("{p:0<3}").parse::<f64>().ok()?,
-            (Some(b':'), Some(p)) => p.parse::<f64>().ok()?,
-            _ => 0.0,
-        };
-        let ms = minutes * 60_000.0 + seconds * 1_000.0 + millis;
-        return ms.is_finite().then_some(ms);
-    }
-    let (whole, fraction) = value.split_once('.').map_or((value, None), |(w, f)| (w, Some(f)));
-    if !digits(whole) || fraction.is_some_and(|f| !digits(f)) {
-        return None;
-    }
-    value.parse::<f64>().ok().filter(|v| v.is_finite())
-}
-
-/// Tauri `moveStart`: returns `Some(ms)` only when `typed` parses and differs from the shown clock.
-pub fn parse_move_start(typed: &str, current_start_ms: f64) -> Option<f64> {
-    if typed.trim() == clock(current_start_ms) {
-        return None;
-    }
-    parse_clock(typed)
 }
 
 /// One bookmark row (`bookmarkRows` in Tauri `lib/inspector.js`).
@@ -280,24 +95,10 @@ struct MergeSettingsModal {
     status_is_error: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct SliderKey {
-    count: usize,
-    start_bits: u64,
-    range: (i32, i32),
-}
-
 /// What the Inspector holds between frames: drafts, bookmark selection, and its own dialogs.
 #[derive(Default)]
 pub struct Inspector {
-    start: Option<String>,
-    start_key: Option<(Option<PathBuf>, u64)>,
-    /// Live drag value for the Selection volume slider, discarded if selection changes externally.
-    slider_draft: Option<i32>,
-    slider_key: Option<SliderKey>,
-    change_volume: ChangeVolumeState,
-    slider_body_key: Option<(Option<PathBuf>, SliderBodySelection)>,
-    slider_body: Option<SliderBodyDraft>,
+    pub(crate) selection: SelectionState,
     /// Selected bookmark `(difficulty path, time ms)` for Go to, Rename…, and Remove.
     bookmark_pick: Option<(PathBuf, f64)>,
     bookmark_modal: Option<BookmarkModal>,
@@ -619,68 +420,6 @@ fn save_merge_preset_file(value: &ExportSettings) -> Result<bool, String> {
     Ok(true)
 }
 
-/// The volume range of the selected hits ("60–80%", or "80%" when they agree), from the lanes.
-pub fn selected_volume_range(lanes: &Lanes) -> Option<(i32, i32)> {
-    let volumes = lanes.rows.iter().flat_map(|row| row.volumes.iter().zip(&row.selected).filter(|(_, s)| **s).filter_map(|(v, _)| *v));
-    volumes.fold(None, |range, v| Some(range.map_or((v, v), |(lo, hi): (i32, i32)| (lo.min(v), hi.max(v)))))
-}
-
-/// The selected lanes' names ("Clap (Soft)", "Normal (Soft) +1"), as the Tauri summary shows them.
-pub fn selected_sounds(lanes: &Lanes) -> String {
-    let names: Vec<String> = lanes
-        .rows
-        .iter()
-        .filter(|row| row.selected.iter().any(|s| *s))
-        // Drum rows have no set: the drum's name alone.
-        .map(|row| match row.set.split(" · ").next().unwrap_or(&row.set) {
-            "" => row.name.clone(),
-            set => format!("{} ({set})", row.name),
-        })
-        .collect();
-    match names.as_slice() {
-        [] => String::new(),
-        [one] => one.clone(),
-        [first, rest @ ..] => format!("{first} +{}", rest.len()),
-    }
-}
-
-/// Resolves the scene rows currently selected (or active) into `SampleIdentity` slots for
-/// `SelectionVolumeScope::SelectedLanes`.
-fn selected_lane_identities(app: &Application, lanes: &Lanes) -> BTreeSet<SampleIdentity> {
-    let Some(doc) = app.document() else { return BTreeSet::new() };
-    let hits = doc.composer.hitsounds();
-    let rows = crate::timeline::volume_rows(lanes, app.active_lane());
-    rows.into_iter()
-        .filter_map(|row| doc.composer.lanes.get(row))
-        .map(|lane| hits.lane_slot(lane).unwrap_or(lane).clone())
-        .collect()
-}
-
-fn apply_volume_scope(app: &mut Application, lanes: &Lanes, mode: VolumeScopeMode) {
-    let scope = match mode {
-        VolumeScopeMode::SelectedHits => SelectionVolumeScope::SelectedHits,
-        VolumeScopeMode::AllLanes => SelectionVolumeScope::AllLanes,
-        VolumeScopeMode::SelectedLanes => SelectionVolumeScope::SelectedLanes(selected_lane_identities(app, lanes)),
-    };
-    if let Err(error) = app.set_selection_volume_scope(scope) {
-        app.set_error(Some(error));
-    }
-}
-
-fn commit_volume_slider(app: &mut Application, lanes: &Lanes, scope: VolumeScopeMode, lo: i32, hi: i32, target: i32) {
-    if scope == VolumeScopeMode::SelectedLanes {
-        apply_volume_scope(app, lanes, scope);
-    }
-    if lo != hi {
-        let delta = target - volume_slider_value(lo, hi);
-        if delta != 0 {
-            app.selection_volume(delta, true);
-        }
-    } else {
-        app.selection_volume(target, false);
-    }
-}
-
 impl Inspector {
     /// Consumes any pending Previous/Next bookmark jump step so the highlighted row stays synced
     /// even when the Right Zone is currently showing another tab.
@@ -701,7 +440,8 @@ impl Inspector {
     }
 }
 
-/// The Left Inspector's sections (`Selection` and `Lane`); in Keysounds mode `Keysounds` takes Selection's place.
+/// The Left Inspector's sections (`Selection` and `Sample & Routing`); in Keysounds mode
+/// `Keysounds` takes Selection's place.
 pub fn show_left(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, lanes: &Lanes, state: &mut Inspector, keys: bool) -> Option<Ask> {
     let Some(scene) = scene else {
         ui.label(RichText::new("Open a difficulty to start").weak());
@@ -709,17 +449,10 @@ pub fn show_left(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
     };
     let path = app.document().map(|d| d.path.clone());
 
-    // The sections in the mapper's order, each with its grip; floating ones in their own windows
-    // (Tauri `inspectorDock.js`). Only Left Inspector sections dock/float here.
     let mut asked = None;
     state.dock.begin_frame();
     for which in state.dock.docked_left() {
-        let top = ui.cursor().top();
-        asked = asked.or(section(ui, app, scene, lanes, state, keys, &path, which));
-        let bottom = ui.cursor().top();
-        if bottom > top {
-            state.dock.grip(ui, which, top, bottom);
-        }
+        asked = asked.take().or(section(ui, app, scene, lanes, &mut state.selection, state.drums, keys, &path, which, Some(&mut state.dock)));
     }
     state.dock.follow(ui);
     for (which, at) in state.dock.floating_left() {
@@ -734,44 +467,33 @@ pub fn show_left(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
                 if ui.small_button("Dock").on_hover_text("Put this section back in the Inspector").clicked() {
                     state.dock.dock_back(which);
                 }
-                asked = asked.take().or(section(ui, app, scene, lanes, state, keys, &path, which));
+                asked = asked.take().or(section(ui, app, scene, lanes, &mut state.selection, state.drums, keys, &path, which, None));
             });
     }
     asked
 }
 
-/// A section as Tauri's Inspector draws it (`.insp-head`): a 28 px head with the chevron and the
-/// title in 12 px (the dock grip sits before it), then the body while open.
+/// Collapsible Inspector section header delegating to [`cubase_section`] so `roll::inspector`
+/// inherits the Cubase elevated header style with zero churn.
 pub fn collapsing(ui: &mut egui::Ui, title: &str, default_open: bool, add: impl FnOnce(&mut egui::Ui)) {
-    let p = crate::theme::palette();
-    let id = ui.make_persistent_id(("inspector-section", title));
-    let mut open = ui.data_mut(|d| *d.get_persisted_mut_or(id, default_open));
-    let (full_rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::hover());
-    let response = ui.interact(full_rect, id.with("toggle"), egui::Sense::click());
-    if let Some(t) = crate::chrome::icon(ui.ctx(), if open { "ChevronDown" } else { "ChevronRight" }) {
-        let r = egui::Rect::from_center_size(egui::pos2(full_rect.left() + 22.0, full_rect.center().y), egui::vec2(12.0, 12.0));
-        ui.painter().image(t.id(), r, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), p.secondary);
-    }
-    ui.painter().text(egui::pos2(full_rect.left() + 34.0, full_rect.center().y), egui::Align2::LEFT_CENTER, title, crate::theme::semibold(12.0), p.text);
-    if response.clicked() {
-        open = !open;
-        ui.data_mut(|d| d.insert_persisted(id, open));
-    }
-    if open {
-        add(ui);
-    }
-    ui.add_space(5.0);
-    let (line, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-    ui.painter().rect_filled(line, 0.0, p.border);
-    ui.add_space(2.0);
+    cubase_section(
+        ui,
+        SectionHeaderSpec {
+            id: title,
+            title,
+            a11y_label: (title == "Keysounds").then_some("Keysounds section"),
+            icon: None,
+            default_open,
+            dock: None,
+        },
+        None,
+        add,
+    );
 }
 
-/// Draws the matching `⠿` grip icon at the left of a fixed Inspector section header (`Map preview`,
-/// `Keysounds`) so every section aligns with the docked sections' drag grips (`dock.rs`).
-pub fn static_grip(ui: &egui::Ui, top: f32) {
-    let grip = egui::Rect::from_min_size(egui::pos2(ui.max_rect().left(), top + 5.0), egui::vec2(14.0, 18.0));
-    ui.painter().text(grip.center(), egui::Align2::CENTER_CENTER, "⠿", egui::FontId::proportional(12.0), ui.visuals().weak_text_color());
-}
+/// Legacy no-op retained so `roll::inspector` stays untouched (dock drags now initiate from
+/// Cubase section headers directly with no `⠿` glyph overpaint).
+pub fn static_grip(_ui: &egui::Ui, _top: f32) {}
 
 /// A line of Inspector text (Tauri `.insp-summary`): inset 12 px from the rows' edge.
 pub fn summary(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
@@ -796,351 +518,87 @@ pub fn button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
     ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(12.0)).fill(crate::theme::palette().control).corner_radius(4).min_size(egui::vec2(0.0, 26.0)))
 }
 
-/// One Inspector section.
-#[expect(clippy::too_many_arguments, reason = "the Inspector's state, each owned elsewhere")]
-fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lanes: &Lanes, state: &mut Inspector, keys: bool, path: &Option<std::path::PathBuf>, which: Section) -> Option<Ask> {
+/// One Left Inspector section (`Selection` or `Sample & Routing`).
+#[expect(clippy::too_many_arguments, reason = "borrowed Inspector state split cleanly for Dock drag")]
+fn section(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    scene: &SceneSnapshot,
+    lanes: &Lanes,
+    selection: &mut SelectionState,
+    drums: bool,
+    keys: bool,
+    path: &Option<PathBuf>,
+    which: Section,
+    dock: Option<&mut Dock>,
+) -> Option<Ask> {
     let mut asked = None;
-    let busy = app.is_busy() || app.is_stroke_open();
     match which {
-    Section::Selection => if !keys {
-    collapsing(ui, "Selection", true, |ui| {
-        let p = crate::theme::palette();
-        let selection = scene.selection.as_ref().filter(|s| s.count > 0);
-        if let Some(selection) = selection {
-            let sounds = selected_sounds(lanes);
-            let plural = if selection.count == 1 { "" } else { "s" };
-            summary(ui, format!("{} hit{plural} selected{}", selection.count, if sounds.is_empty() { String::new() } else { format!(" · {sounds}") }));
-
-            // Start: type a time and click Move or press Enter (Tauri `moveStart`).
-            let start_key = (path.clone(), selection.start.to_bits());
-            if state.start_key.as_ref() != Some(&start_key) {
-                state.start_key = Some(start_key);
-                state.start = Some(clock(selection.start));
+        Section::Selection => {
+            if !keys {
+                crate::inspector_selection::show(ui, app, scene, lanes, selection, drums, path, dock);
             }
-            ui.horizontal(|ui| {
-                let start_lbl = ui.label(RichText::new("Start").size(12.0).color(p.secondary));
-                let text = state.start.get_or_insert_with(|| clock(selection.start));
-                let edit = ui
-                    .add_enabled(!busy, egui::TextEdit::singleline(text).desired_width(88.0).font(egui::TextStyle::Monospace).hint_text("00:00.000"))
-                    .labelled_by(start_lbl.id)
-                    .on_hover_text("Start, as 01:45.263 or in milliseconds");
-                let enter = !busy && edit.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-                let escape = edit.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-                let move_clicked = button(ui, !busy, "Move").clicked();
-                if enter || move_clicked {
-                    if let (Some(ms), Some(doc_path)) = (parse_move_start(text, selection.start), path.clone()) {
-                        app.apply_timeline_edit(&doc_path, TimelineEdit::MoveSelectionStart(ms));
+        }
+        Section::Lane => {
+            cubase_section(
+                ui,
+                SectionHeaderSpec {
+                    id: "sample-routing",
+                    title: "Sample & Routing",
+                    a11y_label: None,
+                    icon: Some("AudioWaveform"),
+                    default_open: false,
+                    dock: dock.is_some().then_some(Section::Lane),
+                },
+                dock,
+                |ui| {
+                    let active = app.active_lane();
+                    let Some(row) = lanes.rows.iter().find(|r| r.members.contains(&active)) else {
+                        summary(ui, RichText::new("Click a lane's name to pick it").weak());
+                        return;
+                    };
+                    let p = crate::theme::palette();
+                    let folder = row.group.map(crate::lanes::folder_name);
+                    let title_text = folder.map_or(row.name.clone(), |f| format!("{} · {f}", row.name));
+                    let title_resp = ui
+                        .add(egui::Label::new(RichText::new(title_text).size(12.0).family(crate::theme::semi_family()).color(p.text)).sense(egui::Sense::click()))
+                        .on_hover_text("Alt-click to choose track color");
+                    if title_resp.clicked() && ui.input(|i| i.modifiers.alt) {
+                        asked = Some(Ask::TrackColor {
+                            keys: row.member_colour_keys.clone(),
+                            label: row.name.clone(),
+                            current: row.colour.clone(),
+                            at: title_resp.rect.left_bottom(),
+                        });
                     }
-                    state.start = Some(clock(selection.start));
-                    state.start_key = None;
-                } else if escape {
-                    state.start = Some(clock(selection.start));
-                }
-            });
-
-            let scope_mode = VolumeScopeMode::from_backend(app.selection_volume_scope_str());
-
-            // Volume: readout, live slider (5–100%) and Audition button.
-            if let Some((lo, hi)) = selected_volume_range(lanes) {
-                let key = SliderKey { count: selection.count, start_bits: selection.start.to_bits(), range: (lo, hi) };
-                if state.slider_key != Some(key) {
-                    state.slider_key = Some(key);
-                    state.slider_draft = None;
-                }
-                let shown = if lo == hi { format!("{lo}%") } else { format!("{lo}–{hi}%") };
-                let slider_val = state.slider_draft.unwrap_or_else(|| volume_slider_value(lo, hi));
-                field_row(ui, "Volume", 28.0, |ui| {
-                    if state.drums {
-                        let velocity = osu_volume_to_midi_velocity(slider_val);
-                        ui.monospace(format!("{shown} · Vel {velocity} ({})", velocity_tier(velocity)));
-                    } else {
-                        ui.monospace(shown);
+                    if let Some(file) = scene.lanes.get(row.scene_row).and_then(|l| l.sample.clone()) {
+                        summary(ui, RichText::new(file).size(12.0).color(p.muted));
                     }
-                });
-                ui.horizontal(|ui| {
-                    let mut volume = slider_val;
-                    let slider = ui.add_enabled(!busy, egui::Slider::new(&mut volume, 5..=100).suffix("%"));
-                    if slider.dragged() {
-                        state.slider_draft = Some(volume);
-                    }
-                    if slider.drag_stopped() {
-                        let target = state.slider_draft.take().unwrap_or(volume);
-                        commit_volume_slider(app, lanes, scope_mode, lo, hi, target);
-                    } else if slider.changed() && !slider.dragged() {
-                        state.slider_draft = None;
-                        commit_volume_slider(app, lanes, scope_mode, lo, hi, volume);
-                    }
-                    if button(ui, !busy, "▶").on_hover_text("Audition selected hits").clicked() {
-                        app.audition_selection();
-                    }
-                });
-            }
-
-            // Sample set and additions, lit when every selected hit has them.
-            ui.horizontal(|ui| {
-                for (pill, set) in sample_set_pills(selection.sample_set, selection.has_custom_file).into_iter().zip([SampleSet::Soft, SampleSet::Normal, SampleSet::Drum]) {
-                    let text = if pill.mixed { format!("{}*", pill.label) } else { pill.label.to_string() };
-                    if ui.add_enabled(!busy && !pill.disabled, egui::Button::selectable(pill.active, text)).on_hover_text(&pill.title).on_disabled_hover_text(&pill.title).clicked() {
-                        app.set_selection_sample_set(set);
-                    }
-                }
-            });
-            if let Some(additions) = &selection.additions {
-                ui.horizontal(|ui| {
-                    for (label, title, state_str, sound) in [
-                        ("W", "Whistle", additions.whistle, Hitsound::Whistle),
-                        ("F", "Finish", additions.finish, Hitsound::Finish),
-                        ("C", "Clap", additions.clap, Hitsound::Clap),
-                    ] {
-                        let text = if state_str == "mixed" { format!("{label}*") } else { label.to_string() };
-                        if ui.add_enabled(!busy, egui::Button::selectable(state_str == "on", text)).on_hover_text(title).clicked() {
-                            app.toggle_selection_addition(sound);
-                        }
-                    }
-                });
-            }
-            summary(ui, RichText::new(format!("On object: {}", selection.object)).size(12.0).color(p.secondary));
-
-            // Change volume block (Tauri `InspectorSelection.svelte`): mode, amount, scope, Apply/−5/+5, hint.
-            ui.add_space(4.0);
-            summary(ui, RichText::new("Change volume").size(12.0).family(crate::theme::semi_family()).color(p.secondary));
-            let mut mode = state.change_volume.mode;
-            field_row(ui, "Change", 28.0, |ui| {
-                ui.add_enabled_ui(!busy, |ui| {
-                    egui::ComboBox::from_id_salt("insp-volume-mode").width(106.0).selected_text(mode.label()).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut mode, VolumeChangeMode::Absolute, VolumeChangeMode::Absolute.label());
-                        ui.selectable_value(&mut mode, VolumeChangeMode::Relative, VolumeChangeMode::Relative.label());
-                    });
-                });
-            });
-            if mode != state.change_volume.mode {
-                state.change_volume.mode = mode;
-                state.change_volume.amount = mode.starting_amount();
-            }
-            let amount_range = state.change_volume.mode.range();
-            let mut amount = state.change_volume.amount;
-            field_row(ui, state.change_volume.mode.amount_label(), 28.0, |ui| {
-                ui.label(RichText::new("%").size(11.0));
-                if ui.add_enabled(!busy, egui::DragValue::new(&mut amount).range(amount_range)).changed() {
-                    state.change_volume.amount = state.change_volume.mode.clamp_amount(amount);
-                }
-            });
-            let mut picked_scope = scope_mode;
-            field_row(ui, "Applies to", 28.0, |ui| {
-                ui.add_enabled_ui(!busy, |ui| {
-                    egui::ComboBox::from_id_salt("insp-volume-scope").width(114.0).selected_text(picked_scope.label()).show_ui(ui, |ui| {
-                        for choice in VolumeScopeMode::ALL {
-                            ui.selectable_value(&mut picked_scope, choice, choice.label());
+                    field_row(ui, "Lane colour", 32.0, |ui| {
+                        let pill_resp = crate::color_popover::inspector_track_color_pill(ui, row.colour.as_deref(), &row.name)
+                            .on_hover_text("Click or Alt-click to choose track color");
+                        if pill_resp.clicked() {
+                            asked = Some(Ask::TrackColor {
+                                keys: row.member_colour_keys.clone(),
+                                label: row.name.clone(),
+                                current: row.colour.clone(),
+                                at: pill_resp.rect.left_bottom(),
+                            });
                         }
                     });
-                });
-            });
-            if picked_scope != scope_mode {
-                apply_volume_scope(app, lanes, picked_scope);
-            }
-            let active_scope = VolumeScopeMode::from_backend(app.selection_volume_scope_str());
-            let has_selected_lanes = !selected_lane_identities(app, lanes).is_empty();
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                if button(ui, !busy, "Apply").clicked() {
-                    if active_scope == VolumeScopeMode::SelectedLanes {
-                        apply_volume_scope(app, lanes, active_scope);
+                    let busy = app.is_busy() || app.is_stroke_open();
+                    let lane = app.document().and_then(|d| d.composer.lanes.get(row.scene_row).cloned());
+                    if button(ui, !busy && row.can_replace && lane.is_some(), "Replace sample…").clicked()
+                        && let (Some(lane), Some(map)) = (lane, path.clone())
+                        && let Some(file) = rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()
+                        && let Err(error) = app.replace_lane_sample(&map, &lane, &file)
+                    {
+                        app.set_error(Some(error));
                     }
-                    let val = state.change_volume.mode.clamp_amount(state.change_volume.amount);
-                    app.selection_volume(val, state.change_volume.mode == VolumeChangeMode::Relative);
-                }
-                if button(ui, !busy, "−5").clicked() {
-                    if active_scope == VolumeScopeMode::SelectedLanes {
-                        apply_volume_scope(app, lanes, active_scope);
-                    }
-                    app.selection_volume(-5, true);
-                }
-                if button(ui, !busy, "+5").clicked() {
-                    if active_scope == VolumeScopeMode::SelectedLanes {
-                        apply_volume_scope(app, lanes, active_scope);
-                    }
-                    app.selection_volume(5, true);
-                }
-            });
-            summary(ui, RichText::new(active_scope.hint(has_selected_lanes)).size(11.0).color(p.muted));
-
-            // Selection action buttons: Quantize…, Repeat…, Duplicate, Delete.
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                if button(ui, !busy, "Quantize…").clicked() {
-                    app.command("quantizeDialog");
-                }
-                if button(ui, !busy, "Repeat…").clicked() {
-                    app.command("repeat");
-                }
-                if button(ui, !busy, "Duplicate").clicked() {
-                    app.command("duplicate");
-                }
-                if button(ui, !busy, "Delete").clicked() {
-                    app.command("delete");
-                }
-            });
-
-            // The rhythm gallery (Tauri `rhythmGallery.js`): stamp the selection at a musical step.
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Rhythm gallery").small().weak());
-                // Custom… runs Pattern stamp…, whose dialog asks for the repeats and step.
-                if ui.add_enabled(!busy, egui::Button::new("Custom…").small()).on_hover_text("Pattern stamp…").clicked() {
-                    app.command("patternStamp");
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                for preset in rhythm_presets(active_bar_ms(scene.pattern_stamp_step, None, None), 4.0) {
-                    if ui.add_enabled(!busy, egui::Button::new(preset.label)).on_hover_text(preset.title).clicked() {
-                        app.pattern_stamp(dawsu_application::PatternStampOptions { repeat_count: preset.count, step_ms: preset.step_ms, snap_to_objects: true, quantize_volumes: false, ..Default::default() });
-                    }
-                }
-            });
-        } else {
-            state.start = None;
-            state.start_key = None;
-            state.slider_draft = None;
-            state.slider_key = None;
-            ui.add_space(2.0);
-            summary(ui, RichText::new("Nothing selected").size(12.0).color(p.secondary));
+                },
+            );
         }
-
-        // Always accessible below selection controls (matching `InspectorSelection.svelte`).
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            if button(ui, !busy && scene.range.is_some(), "Edit range…").on_disabled_hover_text("Mark a range with the Range tool first").clicked() {
-                app.command("editRange");
-            }
-            if button(ui, !busy, "Scale by volume…").clicked() {
-                app.command("scaleByVolume");
-            }
-        });
-
-        // Slider body sounds form, shown when a single slider's hit points are selected.
-        if let Some(body) = selection.and_then(|s| s.slider_body.as_ref()) {
-            let body_key = (path.clone(), body.clone());
-            if state.slider_body_key.as_ref() != Some(&body_key) {
-                state.slider_body_key = Some(body_key);
-                state.slider_body = Some(SliderBodyDraft::from_selection(body));
-            }
-            if let Some(draft) = state.slider_body.as_mut() {
-                ui.add_space(4.0);
-                summary(ui, RichText::new("Slider body sounds").size(12.0).family(crate::theme::semi_family()).color(p.secondary));
-                field_row(ui, "Slide & tick set", 28.0, |ui| {
-                    ui.add_enabled_ui(!busy && body.set.is_some(), |ui| {
-                        egui::ComboBox::from_id_salt("insp-body-set").width(96.0).selected_text(sample_set_label(draft.set)).show_ui(ui, |ui| {
-                            for set in [SampleSet::Normal, SampleSet::Soft, SampleSet::Drum] {
-                                ui.selectable_value(&mut draft.set, Some(set), sample_set_label(Some(set)));
-                            }
-                        });
-                    });
-                });
-                let mut whistle_clicked = false;
-                field_row(ui, "Whistle on slide", 28.0, |ui| {
-                    ui.add_enabled_ui(!busy, |ui| {
-                        whistle_clicked = crate::chrome::switch(ui, draft.whistle).clicked();
-                    });
-                });
-                if whistle_clicked {
-                    draft.whistle = !draft.whistle;
-                }
-                field_row(ui, "Whistle set", 28.0, |ui| {
-                    ui.add_enabled_ui(!busy, |ui| {
-                        egui::ComboBox::from_id_salt("insp-body-whistle-set").width(96.0).selected_text(whistle_set_label(draft.whistle_set)).show_ui(ui, |ui| {
-                            for choice in [None, Some(SampleSet::Normal), Some(SampleSet::Soft), Some(SampleSet::Drum)] {
-                                ui.selectable_value(&mut draft.whistle_set, choice, whistle_set_label(choice));
-                            }
-                        });
-                    });
-                });
-                field_row(ui, "Body volume", 28.0, |ui| {
-                    ui.label(RichText::new("%").size(11.0));
-                    ui.add_enabled(!busy, egui::DragValue::new(&mut draft.volume).range(5..=100));
-                });
-                ui.add_space(2.0);
-                if button(ui, !busy, "Apply").clicked()
-                    && let Err(error) = app.edit_slider_body(body.index, draft.set, Some(draft.whistle_set), draft.whistle, draft.volume)
-                {
-                    app.set_error(Some(error));
-                }
-            }
-        } else {
-            state.slider_body_key = None;
-            state.slider_body = None;
-        }
-
-        ui.add_space(2.0);
-        let mut insert = scene.insert_volume;
-        field_row(ui, "Insert volume", 30.0, |ui| {
-            ui.label(RichText::new("%").size(11.0));
-            if ui.add(egui::DragValue::new(&mut insert).range(5..=100)).changed() {
-                app.set_insert_volume(insert);
-            }
-        });
-        for (id, label) in [("protect", "Protect normals"), ("audition", "Audition")] {
-            let on = crate::menus::toggle(app, id).unwrap_or(false);
-            let mut clicked = false;
-            field_row(ui, label, 28.0, |ui| clicked = crate::chrome::switch(ui, on).clicked());
-            if clicked {
-                crate::menus::set_toggle(app, id, !on);
-            }
-        }
-    });
-
-    },
-    Section::Lane => {
-    collapsing(ui, "Lane", true, |ui| {
-        // The active lane (click a lane's name to change it): its name, mute, solo, audition and
-        // its sample, which a file from disk can replace.
-        let active = app.active_lane();
-        let Some(row) = lanes.rows.iter().find(|r| r.scene_row == active) else {
-            summary(ui, RichText::new("Click a lane's name to pick it").weak());
-            return;
-        };
-        let p = crate::theme::palette();
-        let folder = row.group.map(crate::lanes::folder_name);
-        ui.add_space(4.0);
-        let title_text = folder.map_or(row.name.clone(), |f| format!("{} · {f}", row.name));
-        let title_resp = ui
-            .add(egui::Label::new(RichText::new(title_text).size(12.0).family(crate::theme::semi_family()).color(p.text)).sense(egui::Sense::click()))
-            .on_hover_text("Alt-click to choose track color");
-        if title_resp.clicked() && ui.input(|i| i.modifiers.alt) {
-            asked = Some(Ask::TrackColor {
-                keys: row.member_colour_keys.clone(),
-                label: row.name.clone(),
-                current: row.colour.clone(),
-                at: title_resp.rect.left_bottom(),
-            });
-        }
-        if let Some(file) = scene.lanes.get(active).and_then(|l| l.sample.clone()) {
-            summary(ui, RichText::new(file).size(12.0).color(p.muted));
-        }
-        ui.add_space(4.0);
-        field_row(ui, "Lane colour", 32.0, |ui| {
-            let pill_resp = crate::color_popover::inspector_track_color_pill(ui, row.colour.as_deref(), &row.name)
-                .on_hover_text("Click or Alt-click to choose track color");
-            if pill_resp.clicked() {
-                asked = Some(Ask::TrackColor {
-                    keys: row.member_colour_keys.clone(),
-                    label: row.name.clone(),
-                    current: row.colour.clone(),
-                    at: pill_resp.rect.left_bottom(),
-                });
-            }
-        });
-        ui.add_space(4.0);
-        let lane = app.document().and_then(|d| d.composer.lanes.get(active).cloned());
-        if button(ui, true, "Replace sample…").clicked()
-            && let (Some(lane), Some(map)) = (lane, path.clone())
-            && let Some(file) = rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()
-            && let Err(error) = app.replace_lane_sample(&map, &lane, &file)
-        {
-            app.set_error(Some(error));
-        }
-    });
-    }
-    Section::Difficulty | Section::Bookmarks | Section::History => {}
+        Section::Difficulty | Section::Bookmarks | Section::History => {}
     }
     asked
 }
@@ -1427,6 +885,8 @@ pub fn history_rows(steps: &[String], position: usize) -> Vec<HistoryRow> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dawsu_application::selection::SliderBodySelection;
+    use dawsu_foundation::SampleSet;
 
     /// Tauri's rhythm-gallery cases.
     #[test]

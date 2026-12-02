@@ -16,7 +16,18 @@ fn ids() -> impl FnMut() -> String {
 const ID: &str = "11111111-2222-4333-8444-555555555555";
 
 fn row(id: u32, name: &str, lane: Option<&str>, note: Option<u8>) -> DrumRow {
-    DrumRow { id: format!("aaaaaaaa-0000-4000-8000-{id:012}"), name: name.into(), lane: lane.map(String::from), slot: lane.map(String::from), midi_note: note, choke_group: None }
+    DrumRow {
+        id: format!("aaaaaaaa-0000-4000-8000-{id:012}"),
+        name: name.into(),
+        lane: lane.map(String::from),
+        slot: lane.map(String::from),
+        midi_note: note,
+        choke_group: None,
+        input_note: None,
+        midi_channel: None,
+        snap_divisor: None,
+        muted: false,
+    }
 }
 
 fn map(rows: Vec<DrumRow>) -> DrumMap {
@@ -715,4 +726,68 @@ fn corpus(extension: &str) -> Option<Vec<std::path::PathBuf>> {
     let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(extension))).collect();
     files.sort();
     Some(files)
+}
+
+#[test]
+fn cubase_row_columns_round_trip_and_reject_invalid_bounds() {
+    let mut r1 = row(1, "Kick", Some("Skin|drum-hitnormal"), Some(36));
+    r1.input_note = Some(35);
+    r1.midi_channel = Some(10);
+    r1.snap_divisor = Some(8);
+    r1.muted = true;
+    let r2 = row(2, "Snare", None, Some(38));
+    let m = map(vec![r1, r2]);
+    let json = write_dawsudrum(&m).unwrap();
+    assert!(json.contains("\"InputNote\": 35"));
+    assert!(json.contains("\"MidiChannel\": 10"));
+    assert!(json.contains("\"SnapDivisor\": 8"));
+    assert!(json.contains("\"Muted\": true"));
+    assert_eq!(read_dawsudrum(&json).unwrap(), m);
+
+    for bad_field in [
+        r#""InputNote": -1"#,
+        r#""InputNote": 128"#,
+        r#""MidiChannel": 0"#,
+        r#""MidiChannel": 17"#,
+        r#""SnapDivisor": 0"#,
+        r#""SnapDivisor": 5"#,
+    ] {
+        let text = format!(
+            r#"{{"Id":"{ID}","Name":"Kit","Rows":[{{"Id":"{ID}","Name":"Kick","LaneKey":null,"SlotKey":null,"MidiNote":36,{bad_field}}}]}}"#
+        );
+        refused(read_dawsudrum(&text));
+    }
+}
+
+#[test]
+fn drm_imports_zero_based_channel_and_input_note() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<DrumMap>
+  <string name="Name" value="Cubase Kit" wide="true"/>
+  <list name="Map" type="list">
+    <item>
+      <int name="INote" value="36"/>
+      <int name="ONote" value="36"/>
+      <int name="Channel" value="9"/>
+      <string name="Name" value="Kick" wide="true"/>
+    </item>
+    <item>
+      <int name="INote" value="38"/>
+      <int name="ONote" value="40"/>
+      <int name="Channel" value="0"/>
+      <string name="Name" value="Snare" wide="true"/>
+    </item>
+    <item>
+      <int name="INote" value="42"/>
+      <int name="ONote" value="42"/>
+      <int name="Channel" value="-1"/>
+      <string name="Name" value="Closed Hat" wide="true"/>
+    </item>
+  </list>
+</DrumMap>"#;
+    let m = read_drm(xml, "fallback", &mut ids()).unwrap();
+    assert_eq!(m.rows.len(), 3);
+    assert_eq!((m.rows[0].input_note, m.rows[0].midi_note, m.rows[0].midi_channel), (Some(36), Some(36), Some(10)));
+    assert_eq!((m.rows[1].input_note, m.rows[1].midi_note, m.rows[1].midi_channel), (Some(38), Some(40), Some(1)));
+    assert_eq!((m.rows[2].input_note, m.rows[2].midi_note, m.rows[2].midi_channel), (Some(42), Some(42), None));
 }

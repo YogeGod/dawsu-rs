@@ -160,18 +160,24 @@ impl Dock {
         self.rects.clear();
     }
 
-    /// After a docked section is drawn from `top` down to `bottom`: its grip at the header's right
-    /// end, which starts a drag.
-    pub fn grip(&mut self, ui: &mut egui::Ui, section: Section, top: f32, bottom: f32) {
-        self.rects.push((section, top, bottom));
-        let grip = egui::Rect::from_min_size(egui::pos2(ui.max_rect().left(), top + 5.0), egui::vec2(14.0, 18.0));
-        let response = ui.interact(grip, ui.scope_id().with(("dock-grip", section.id())), egui::Sense::drag()).on_hover_text("Drag to move this section, or out of the Inspector to float it").on_hover_cursor(egui::CursorIcon::Grab);
-        let colour = if response.hovered() || response.dragged() { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
-        ui.painter().text(grip.center(), egui::Align2::CENTER_CENTER, "⠿", egui::FontId::proportional(12.0), colour);
+    /// Initiates a dock drag directly from a Cubase section header bar (no separate `⠿` grip).
+    pub fn begin_header_drag(&mut self, ui: &egui::Ui, section: Section, top: f32, response: &egui::Response) {
         if response.drag_started()
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
         {
             self.drag = Some(Drag { section, grab: press - egui::pos2(ui.max_rect().left(), top), moved: false });
+        }
+    }
+
+    /// Records a docked section's vertical span for drop-slot hit testing.
+    pub fn record_section_span(&mut self, section: Section, top: f32, bottom: f32) {
+        self.rects.push((section, top, bottom));
+    }
+
+    /// Extends an already-recorded docked section's bottom edge (e.g. multi-card Selection).
+    pub fn extend_section_span(&mut self, section: Section, bottom: f32) {
+        if let Some(entry) = self.rects.iter_mut().rev().find(|r| r.0 == section) {
+            entry.2 = entry.2.max(bottom);
         }
     }
 

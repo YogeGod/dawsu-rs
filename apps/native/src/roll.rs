@@ -41,7 +41,7 @@ pub struct Roll {
     pub vel_handles: crate::volume_handles::State,
     pub(crate) last_track_id: Option<u64>,
     /// A VST3 scan runs on the backend's thread; the summary is read again when it ends.
-    scanning: bool,
+    pub(crate) scanning: bool,
     /// A Keysounds VST3 instrument is loading on a background worker thread.
     loading_vst3: bool,
     /// A direct Generate [Keysounds] bounce is running on a background worker thread.
