@@ -1142,14 +1142,11 @@ dependencies = [
  "dawsu-hitsounding",
  "dawsu-keysounding",
  "dawsu-osu-format",
+ "dawsu-stems",
  "dawsu-test-support",
- "ort",
- "reqwest",
  "serde",
  "serde_json",
- "sha2",
  "vorbis_rs",
- "zip",
 ]
 
 [[package]]
@@ -1276,6 +1273,19 @@ version = "0.2.0-alpha.1"
 dependencies = [
  "dawsu-foundation",
  "dawsu-test-support",
+ "zip",
+]
+
+[[package]]
+name = "dawsu-stems"
+version = "0.2.0-alpha.1"
+dependencies = [
+ "dawsu-audio",
+ "dawsu-foundation",
+ "dawsu-test-support",
+ "ort",
+ "reqwest",
+ "sha2",
  "zip",
 ]
 

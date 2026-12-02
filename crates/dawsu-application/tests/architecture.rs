@@ -1,7 +1,7 @@
 //! Workspace-wide structural guardrails:
 //! - Layer dependency boundaries across all workspace crates (including zero deps in `dawsu-foundation`).
 //! - External dependency freeze on `dawsu-application`.
-//! - No `OnceLock<Result<` in production code (1-entry legacy allowlist for `stem_separation.rs`).
+//! - No `OnceLock<Result<` in production code across the workspace.
 //! - `Application` raw `pub` field ratchet (no new raw `pub` view fields).
 //! - Single workspace-wide 800 non-test LOC cap + legacy file ratchet (+25 LOC hotfix margin).
 
@@ -52,7 +52,6 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("crates/dawsu-application/src/songs_filter.rs", 1461),
     ("crates/dawsu-application/src/songs_index.rs", 2136),
     ("crates/dawsu-application/src/sound_sets.rs", 1681),
-    ("crates/dawsu-application/src/stem_separation.rs", 1187),
     ("crates/dawsu-application/src/view.rs", 956),
     ("crates/dawsu-application/src/vst3.rs", 1352),
     ("crates/dawsu-audio-instruments/src/sfz.rs", 872),
@@ -75,6 +74,7 @@ fn workspace_source_roots() -> Vec<(&'static str, PathBuf)> {
         "crates/dawsu-keysounding",
         "crates/dawsu-audio",
         "crates/dawsu-audio-instruments",
+        "crates/dawsu-stems",
         "crates/dawsu-graph",
         "crates/dawsu-graph-audio",
         "crates/dawsu-editor",
@@ -95,7 +95,7 @@ fn dependency_names(manifest_text: &str) -> Vec<String> {
 
 #[test]
 fn new_modules_keep_the_vaults_reference_boundaries() {
-    let cases: [(&str, &[&str]); 13] = [
+    let cases: [(&str, &[&str]); 14] = [
         // Layer 1 · Foundation
         ("crates/dawsu-foundation", &[]),
         // Layer 2 · osu! adapters
@@ -112,6 +112,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
         // Layer 4 · Engines
         ("crates/dawsu-audio", &["dawsu-foundation"]),
         ("crates/dawsu-audio-instruments", &["dawsu-foundation"]),
+        ("crates/dawsu-stems", &["dawsu-foundation"]),
         ("crates/dawsu-graph", &["dawsu-foundation"]),
         (
             "crates/dawsu-graph-audio",
@@ -150,6 +151,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
                 "dawsu-editor-composer",
                 "dawsu-audio",
                 "dawsu-audio-instruments",
+                "dawsu-stems",
                 "dawsu-graph",
                 "dawsu-graph-audio",
                 "dawsu-editor-nodal",
@@ -192,13 +194,9 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
 #[test]
 fn dawsu_application_does_not_add_new_external_dependencies() {
     let allowed_external = [
-        "ort",
-        "reqwest",
         "serde",
         "serde_json",
-        "sha2",
         "vorbis_rs",
-        "zip",
     ];
     let text = fs::read_to_string(
         workspace_root()
@@ -217,11 +215,8 @@ fn dawsu_application_does_not_add_new_external_dependencies() {
 
 #[test]
 fn no_oncelock_result_in_production_code() {
-    // Legacy 1-entry ratchet: remove once `stem_separation.rs` drops `OnceLock<Result<...>>`.
-    let legacy_allowed = ["crates/dawsu-application/src/stem_separation.rs"];
     let root = workspace_root();
     let mut violations = Vec::new();
-    let mut seen_legacy = BTreeSet::new();
     for (_crate_rel, src_dir) in workspace_source_roots() {
         for path in collect_production_rs_files(&src_dir) {
             let rel = path
@@ -235,23 +230,11 @@ fn no_oncelock_result_in_production_code() {
                     continue;
                 }
                 if line.contains("OnceLock<Result<") {
-                    if let Some(&allowed) = legacy_allowed.iter().find(|&&p| p == rel) {
-                        seen_legacy.insert(allowed);
-                    } else {
-                        violations.push(format!("{rel}:{line_no}: {line}"));
-                    }
+                    violations.push(format!("{rel}:{line_no}: {line}"));
                 }
             }
         }
     }
-    let stale: Vec<&str> = legacy_allowed
-        .into_iter()
-        .filter(|p| !seen_legacy.contains(p))
-        .collect();
-    assert!(
-        stale.is_empty(),
-        "stale legacy_allowed entries in no_oncelock_result_in_production_code (remove them): {stale:?}"
-    );
     assert!(
         violations.is_empty(),
         "never cache fallible init in OnceLock<Result<...>>:\n{}",
