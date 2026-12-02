@@ -8,6 +8,85 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// Minimum persisted Keysounds track gain in dB (`<= -48.0 dB` maps to linear `0.0` silence).
+pub const KEYSOUND_GAIN_MIN_DB: f64 = -48.0;
+/// Maximum persisted Keysounds track gain in dB (matches Mixer `+6 dB` ceiling).
+pub const KEYSOUND_GAIN_MAX_DB: f64 = 6.0;
+
+/// Converts a Keysounds track `gain_db` to a linear amplitude multiplier.
+/// `<= -48.0` or `-Inf` -> `0.0`; `NaN` or `+Inf` -> `1.0`; else `10^(clamp(db, -48, 6) / 20)`.
+pub(crate) fn track_gain_linear(gain_db: f64) -> f32 {
+    if gain_db.is_nan() || gain_db == f64::INFINITY {
+        return 1.0;
+    }
+    if gain_db <= KEYSOUND_GAIN_MIN_DB {
+        return 0.0;
+    }
+    10f32.powf((gain_db.clamp(KEYSOUND_GAIN_MIN_DB, KEYSOUND_GAIN_MAX_DB) / 20.0) as f32)
+}
+
+/// Scales `samples` in place by `track_gain_linear(gain_db)`, sanitizing any non-finite input or
+/// output sample to `0.0`.
+pub(crate) fn apply_track_gain(samples: &mut [f32], gain_db: f64) {
+    let gain = track_gain_linear(gain_db);
+    for sample in samples {
+        let scaled = if sample.is_finite() { *sample * gain } else { 0.0 };
+        *sample = if scaled.is_finite() { scaled } else { 0.0 };
+    }
+}
+
+/// Sets a keysound track's `instrument.gain_db`, clamping finite values into `-48.0..=6.0`.
+pub(crate) fn set_track_gain(
+    app: &mut Application,
+    track_id: Option<u64>,
+    payload: &Value,
+) -> Result<(), String> {
+    let id = track_id.ok_or("Missing trackId")?;
+    let raw = payload
+        .get("gainDb")
+        .and_then(|v| v.as_f64())
+        .filter(|v| v.is_finite())
+        .ok_or("Missing or invalid gainDb")?;
+    let clamped = raw.clamp(KEYSOUND_GAIN_MIN_DB, KEYSOUND_GAIN_MAX_DB);
+    let track = app
+        .keysounds
+        .document
+        .tracks
+        .iter_mut()
+        .find(|t| t.id == id)
+        .ok_or("Keysound track not found")?;
+    track.instrument.gain_db = if clamped == 0.0 { 0.0 } else { clamped };
+    Ok(())
+}
+
+/// Toggles mute on a keysound track (`toggle_mute` action).
+pub(crate) fn toggle_mute(app: &mut Application, track_id: Option<u64>) -> Result<(), String> {
+    let id = track_id.ok_or("Missing trackId")?;
+    let track = app
+        .keysounds
+        .document
+        .tracks
+        .iter_mut()
+        .find(|t| t.id == id)
+        .ok_or("Keysound track not found")?;
+    track.muted = !track.muted;
+    Ok(())
+}
+
+/// Toggles solo on a keysound track (`toggle_solo` action).
+pub(crate) fn toggle_solo(app: &mut Application, track_id: Option<u64>) -> Result<(), String> {
+    let id = track_id.ok_or("Missing trackId")?;
+    let track = app
+        .keysounds
+        .document
+        .tracks
+        .iter_mut()
+        .find(|t| t.id == id)
+        .ok_or("Keysound track not found")?;
+    track.solo = !track.solo;
+    Ok(())
+}
+
 /// Returns whether any keysound track is currently soloed while Keysounds playback is active.
 pub(crate) fn has_keysound_solo(app: &Application) -> bool {
     app.keysounds_playback && app.keysounds.document.tracks.iter().any(|t| t.solo)
@@ -73,6 +152,7 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
         if !is_track_audible(&app.keysounds.document, track.id) {
             continue;
         }
+        let track_gain = track_gain_linear(track.instrument.gain_db);
         for note in &track.notes {
             if note.muted || !note.start_ms.is_finite() || !note.end_ms.is_finite() {
                 continue;
@@ -90,7 +170,7 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
                     )
                 })
                 .clone();
-            let gain = (f32::from(note.velocity) / 127.0).clamp(0.05, 1.0) * 0.8;
+            let gain = (f32::from(note.velocity) / 127.0).clamp(0.05, 1.0) * 0.8 * track_gain;
             cues.push(ScheduledSound {
                 at_ms: start_ms,
                 end_ms: None,
@@ -465,5 +545,98 @@ mod tests {
         assert_synced(&app, "load_dawsuks");
         assert!(app.playback_song_gain() > 0.0);
         assert_eq!(app.scheduled_sounds(app.document().unwrap()).len(), 4);
+    }
+
+    #[test]
+    fn track_gain_linear_and_apply_track_gain_handle_edge_cases_and_sanitize() {
+        assert_eq!(track_gain_linear(f64::NAN), 1.0);
+        assert_eq!(track_gain_linear(f64::INFINITY), 1.0);
+        assert_eq!(track_gain_linear(f64::NEG_INFINITY), 0.0);
+        assert_eq!(track_gain_linear(-48.0), 0.0);
+        assert_eq!(track_gain_linear(-96.0), 0.0);
+        assert!((track_gain_linear(0.0) - 1.0).abs() < 1e-6);
+        assert!((track_gain_linear(-6.0) - 10f32.powf(-6.0 / 20.0)).abs() < 1e-6);
+        assert!((track_gain_linear(6.0) - 10f32.powf(6.0 / 20.0)).abs() < 1e-6);
+        assert!(
+            (track_gain_linear(24.0) - track_gain_linear(6.0)).abs() < 1e-6,
+            "values above +6 dB must clamp to +6 dB"
+        );
+
+        let mut samples = vec![0.5, -0.5, f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX];
+        apply_track_gain(&mut samples, 6.0);
+        let expected_half = 0.5 * track_gain_linear(6.0);
+        assert!((samples[0] - expected_half).abs() < 1e-6);
+        assert!((samples[1] + expected_half).abs() < 1e-6);
+        assert_eq!(samples[2], 0.0, "NaN sample must sanitize to 0.0");
+        assert_eq!(samples[3], 0.0, "+Inf sample must sanitize to 0.0");
+        assert_eq!(samples[4], 0.0, "-Inf sample must sanitize to 0.0");
+        assert_eq!(samples[5], 0.0, "overflowing sample must sanitize to 0.0");
+
+        let mut muted = vec![0.5, -0.25];
+        apply_track_gain(&mut muted, -48.0);
+        assert_eq!(muted, vec![0.0, 0.0]);
+    }
+
+    #[test]
+    fn set_track_gain_clamps_rejects_invalid_supports_undo_and_scales_scheduled_cues() {
+        let scratch = Scratch::new("keysound-ops-track-gain");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.set_keysounds_playback(true);
+
+        let created = app
+            .keysounds_action(&json!({ "kind": "add_track", "name": "Lead" }))
+            .unwrap();
+        let tid = created["activeTrackId"].as_u64().unwrap();
+        assert_eq!(created["tracks"][0]["gainDb"], json!(0.0));
+        app.keysounds_action(&json!({
+            "kind": "add_note", "trackId": tid, "startMs": 500.0, "endMs": 800.0, "pitch": 60, "velocity": 100
+        }))
+        .unwrap();
+
+        let base_gain = scheduled_keysound_cues(&app)[0].gain;
+        assert!(base_gain > 0.0);
+
+        // Missing or non-numeric gainDb and missing/unknown trackId are rejected cleanly.
+        assert!(app.keysounds_action(&json!({ "kind": "set_track_gain", "trackId": tid })).is_err());
+        assert!(
+            app.keysounds_action(&json!({ "kind": "set_track_gain", "trackId": tid, "gainDb": "bad" }))
+                .is_err()
+        );
+        assert!(app.keysounds_action(&json!({ "kind": "set_track_gain", "gainDb": -6.0 })).is_err());
+        assert!(
+            app.keysounds_action(&json!({ "kind": "set_track_gain", "trackId": tid + 99, "gainDb": -6.0 }))
+                .is_err()
+        );
+
+        // -6 dB scales scheduled cue gain by ~0.501x and bumps keysound revision.
+        let rev0 = app.keysound_history.revision;
+        let res = app
+            .keysounds_action(&json!({ "kind": "set_track_gain", "trackId": tid, "gainDb": -6.0 }))
+            .unwrap();
+        assert_eq!(res["tracks"][0]["gainDb"], json!(-6.0));
+        assert!(app.keysound_history.revision > rev0);
+        let cues_minus6 = scheduled_keysound_cues(&app);
+        assert!((cues_minus6[0].gain - base_gain * track_gain_linear(-6.0)).abs() < 1e-5);
+
+        // Values outside [-48, +6] clamp cleanly; -48 dB silences scheduled cues to 0.0.
+        let res_low = app
+            .keysounds_action(&json!({ "kind": "set_track_gain", "trackId": tid, "gainDb": -100.0 }))
+            .unwrap();
+        assert_eq!(res_low["tracks"][0]["gainDb"], json!(-48.0));
+        assert_eq!(scheduled_keysound_cues(&app)[0].gain, 0.0);
+
+        let res_high = app
+            .keysounds_action(&json!({ "kind": "set_track_gain", "trackId": tid, "gainDb": 20.0 }))
+            .unwrap();
+        assert_eq!(res_high["tracks"][0]["gainDb"], json!(6.0));
+        assert!((scheduled_keysound_cues(&app)[0].gain - base_gain * track_gain_linear(6.0)).abs() < 1e-5);
+
+        // Undo / Redo restores previous track gain values cleanly.
+        let undone = app.keysounds_action(&json!({ "kind": "undo" })).unwrap();
+        assert_eq!(undone["tracks"][0]["gainDb"], json!(-48.0));
+        let undone2 = app.keysounds_action(&json!({ "kind": "undo" })).unwrap();
+        assert_eq!(undone2["tracks"][0]["gainDb"], json!(-6.0));
+        let redone = app.keysounds_action(&json!({ "kind": "redo" })).unwrap();
+        assert_eq!(redone["tracks"][0]["gainDb"], json!(-48.0));
     }
 }

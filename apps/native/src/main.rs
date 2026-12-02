@@ -34,6 +34,8 @@ mod input;
 mod keysound_keys;
 mod keysounds;
 mod inspector;
+mod inspector_chrome;
+mod inspector_selection;
 mod lane_menu;
 mod lanes;
 mod menus;
@@ -49,6 +51,8 @@ mod preview;
 mod prompts;
 mod quasimode;
 mod revert;
+mod ribbon;
+mod right_zone;
 mod quick_start;
 mod roll;
 mod schemes;
@@ -72,6 +76,7 @@ mod transport;
 mod volume_bubble;
 mod volume_handles;
 mod volume_handles_paint;
+mod workspace;
 #[cfg(test)]
 mod smoke_tests;
 

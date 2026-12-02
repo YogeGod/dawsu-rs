@@ -34,6 +34,8 @@ pub struct Track {
     pub is_drum: bool,
     pub muted: bool,
     pub solo: bool,
+    #[serde(default, rename = "gainDb")]
+    pub gain_db: f64,
     pub note_count: usize,
     pub instrument: String,
     pub has_vst3: bool,
@@ -1001,5 +1003,13 @@ mod tests {
         let unloaded = Track { has_vst3: false, vst3_uid: Some("uid-1".into()), ..Track::default() };
         assert!(!is_track_vst3_active(Some(&unloaded), "uid-1", "/a.vst3", "uid-1"));
         assert!(!is_track_vst3_active(None, "uid-1", "/a.vst3", "uid-1"));
+    }
+
+    #[test]
+    fn track_deserializes_gain_db_with_zero_default() {
+        let with_gain: Track = serde_json::from_value(json!({ "id": 1, "name": "Lead", "gainDb": -6.5 })).unwrap();
+        assert_eq!(with_gain.gain_db, -6.5);
+        let default_gain: Track = serde_json::from_value(json!({ "id": 2, "name": "Bass" })).unwrap();
+        assert_eq!(default_gain.gain_db, 0.0);
     }
 }

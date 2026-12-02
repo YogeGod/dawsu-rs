@@ -86,18 +86,20 @@ pub fn switch(ui: &mut egui::Ui, on: bool) -> egui::Response {
     response
 }
 
-/// A side panel's title row (Tauri `Browser` / `Inspector`): 13 px text and a 28 px fold button
-/// with `icon` at the right end. Returns whether the fold button was clicked.
+/// A side panel's title row (`Inspector` / `Right Zone`): 13 px semibold text and a 28 px fold
+/// button with `icon_name` at the right end. Returns whether the fold button was clicked.
 pub fn panel_title(ui: &mut egui::Ui, title: &str, icon_name: &str) -> bool {
     let p = crate::theme::palette();
     let mut fold = false;
     ui.horizontal(|ui| {
         ui.set_height(36.0);
-        // Tauri's titles start 16 px in, whatever the panel's own margin.
-        ui.add_space((16.0 - (ui.max_rect().left() - ui.ctx().content_rect().left()).min(16.0)).max(0.0));
+        ui.add_space(4.0);
         ui.label(egui::RichText::new(title).size(13.0).family(crate::theme::semi_family()).color(p.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            fold = icon_button(ui, icon_name, vec2(28.0, 28.0), 16.0, Color32::TRANSPARENT, p.selected, false, p.secondary).on_hover_text(format!("Hide the {title}")).clicked();
+            let label = format!("Hide {title}");
+            let btn = icon_button(ui, icon_name, vec2(28.0, 28.0), 16.0, Color32::TRANSPARENT, p.selected, false, p.secondary);
+            btn.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+            fold = btn.on_hover_text(label).clicked();
         });
     });
     fold
@@ -119,46 +121,70 @@ pub struct Pill<'a> {
     pub icon_size: f32,
     pub semibold: bool,
     pub accent_border: bool,
+    /// When `true` and `icon.is_some()`, renders as a compact `28×height` icon-only pill while
+    /// preserving the full AccessKit label (`text`) and hover tooltip.
+    pub icon_only: bool,
 }
 
 impl<'a> Pill<'a> {
     pub fn new(icon: Option<&'a str>, text: &'a str, on: bool) -> Self {
-        Pill { icon, text, on, height: 26.0, font: 13.0, icon_size: 14.0, semibold: false, accent_border: false }
+        Pill { icon, text, on, height: 26.0, font: 13.0, icon_size: 14.0, semibold: false, accent_border: false, icon_only: false }
     }
 }
 
 /// A pill inside a well (Tauri `.ui-pill`): 4 px corners, `#3a3a41` and the accent when on, the
 /// hover grey under the pointer, 12 px padding with 6 px between icon and text.
 pub fn pill(ui: &mut egui::Ui, p: Pill<'_>) -> egui::Response {
+    pill_compact(ui, p, false)
+}
+
+/// Like [`pill`], with an explicit `icon_only` compact toggle. Text is suppressed **only** when
+/// `(icon_only || p.icon_only) && p.icon.is_some()` so icon-less pills never become blank.
+pub fn pill_compact(ui: &mut egui::Ui, p: Pill<'_>, icon_only: bool) -> egui::Response {
     let pal = crate::theme::palette();
     let enabled = ui.is_enabled();
+    let compact = (icon_only || p.icon_only) && p.icon.is_some();
     let ink = if !enabled { pal.disabled } else if p.on { pal.accent } else { pal.text };
     let font = if p.semibold { crate::theme::semibold(p.font) } else { egui::FontId::proportional(p.font) };
-    let galley = (!p.text.is_empty()).then(|| ui.painter().layout_no_wrap(p.text.to_string(), font.clone(), ink));
+    let galley = (!compact && !p.text.is_empty()).then(|| ui.painter().layout_no_wrap(p.text.to_string(), font.clone(), ink));
     let icon_w = if p.icon.is_some() { p.icon_size } else { 0.0 };
     let gap = if p.icon.is_some() && galley.is_some() { 6.0 } else { 0.0 };
     let text_w = galley.as_ref().map_or(0.0, |g| g.size().x);
     let pad = if galley.is_some() { if p.font <= 12.0 { 9.0 } else { 12.0 } } else { (p.height - icon_w) / 2.0 };
-    let (rect, response) = ui.allocate_exact_size(vec2(pad * 2.0 + icon_w + gap + text_w, p.height), Sense::click());
+    let size = if compact { vec2(28.0, p.height) } else { vec2(pad * 2.0 + icon_w + gap + text_w, p.height) };
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let fill = if p.on { pal.selected } else if response.hovered() && enabled { pal.hover } else { Color32::TRANSPARENT };
     let painter = ui.painter_at(rect.expand(1.0));
     painter.rect_filled(rect, CornerRadius::same(4), fill);
     if p.on && p.accent_border {
         painter.rect_stroke(rect, CornerRadius::same(4), egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 115)), egui::StrokeKind::Inside);
     }
-    let mut x = rect.left() + pad;
-    if let Some(name) = p.icon
-        && let Some(tex) = icon(ui.ctx(), name)
-    {
-        let r = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - icon_w / 2.0), Vec2::splat(icon_w));
-        painter.image(tex.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), ink);
-        x += icon_w + gap;
-    }
-    if let Some(g) = galley {
-        painter.galley(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, ink);
+    if compact {
+        if let Some(name) = p.icon
+            && let Some(tex) = icon(ui.ctx(), name)
+        {
+            let r = egui::Rect::from_center_size(rect.center(), Vec2::splat(icon_w));
+            painter.image(tex.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), ink);
+        }
+    } else {
+        let mut x = rect.left() + pad;
+        if let Some(name) = p.icon
+            && let Some(tex) = icon(ui.ctx(), name)
+        {
+            let r = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - icon_w / 2.0), Vec2::splat(icon_w));
+            painter.image(tex.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), ink);
+            x += icon_w + gap;
+        }
+        if let Some(g) = galley {
+            painter.galley(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, ink);
+        }
     }
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, p.on, p.text));
-    response
+    if compact && !p.text.is_empty() {
+        response.on_hover_text(p.text).on_disabled_hover_text(p.text)
+    } else {
+        response
+    }
 }
 
 /// A square icon button of `size` px (the header's panel toggles, the playhead buttons).
@@ -630,5 +656,69 @@ mod tests {
         });
         out.textures_delta.clear();
         assert!(open, "Reopening on the very next frame after closing must suppress same-frame Escape");
+    }
+
+    #[test]
+    fn pill_compact_shrinks_icon_pills_and_keeps_text_without_icon() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let (mut full_rect, mut compact_rect, mut field_compact_rect, mut no_icon_full, mut no_icon_compact) =
+            (egui::Rect::NOTHING, egui::Rect::NOTHING, egui::Rect::NOTHING, egui::Rect::NOTHING, egui::Rect::NOTHING);
+
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                full_rect = pill_compact(ui, Pill::new(Some("Play"), "Hitsounds", true), false).rect;
+                compact_rect = pill_compact(ui, Pill::new(Some("Play"), "Hitsounds", true), true).rect;
+                field_compact_rect = pill(ui, Pill { icon_only: true, ..Pill::new(Some("Play"), "Drums", false) }).rect;
+                no_icon_full = pill_compact(ui, Pill::new(None, "FallbackLabel", false), false).rect;
+                no_icon_compact = pill_compact(ui, Pill::new(None, "FallbackLabel", false), true).rect;
+            });
+        });
+        out.textures_delta.clear();
+
+        assert_eq!(compact_rect.size(), vec2(28.0, 26.0), "compact icon pill must size to 28x26");
+        assert_eq!(field_compact_rect.size(), vec2(28.0, 26.0), "Pill::icon_only must size to 28x26");
+        assert!(full_rect.width() > compact_rect.width(), "full pill must be wider than 28 px compact pill");
+        assert_eq!(
+            no_icon_compact.width(),
+            no_icon_full.width(),
+            "icon-less pill must never suppress text in compact mode"
+        );
+        assert!(no_icon_compact.width() > 28.0, "icon-less pill keeps its label width");
+
+        let labels: Vec<String> = out
+            .platform_output
+            .accesskit_update
+            .expect("accesskit tree")
+            .nodes
+            .into_iter()
+            .filter_map(|(_, node)| node.label().map(str::to_string))
+            .collect();
+        assert!(labels.iter().any(|l| l == "Hitsounds"), "compact pill must preserve AccessKit label: {labels:?}");
+        assert!(labels.iter().any(|l| l == "Drums"), "Pill::icon_only must preserve AccessKit label: {labels:?}");
+    }
+
+    #[test]
+    fn panel_title_emits_hide_label_and_consistent_inset_on_right_panel() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::Panel::right("test-right-panel").exact_size(240.0).show(ui, |ui| {
+                let _ = panel_title(ui, "Right Zone", "PanelRight");
+            });
+        });
+        out.textures_delta.clear();
+        let labels: Vec<String> = out
+            .platform_output
+            .accesskit_update
+            .expect("accesskit tree")
+            .nodes
+            .into_iter()
+            .filter_map(|(_, node)| node.label().map(str::to_string))
+            .collect();
+        assert!(
+            labels.iter().any(|l| l == "Hide Right Zone"),
+            "panel_title fold button must emit 'Hide {{title}}' AccessKit label: {labels:?}"
+        );
     }
 }

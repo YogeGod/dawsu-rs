@@ -4,7 +4,7 @@ use dawsu_foundation::{SampleIdentity, SongTime};
 use dawsu_hitsounding::{Hitsounds, MomentId, Place};
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
 };
 
 #[derive(Clone, Copy)]
@@ -19,6 +19,17 @@ pub enum VolumeScope {
     Selected,
     SelectedLanes,
     All,
+}
+
+/// Scope for [`Composer::scale_selection_volume`], matching `SelectionVolumeScope`.
+#[derive(Clone, Copy, Debug)]
+pub enum SelectionScaleScope<'a> {
+    /// Scale only the selected hits, leaving unselected siblings untouched.
+    SelectedHits,
+    /// Scale every lane at the selected moments, leaving unselected moments untouched.
+    AllLanes,
+    /// Scale only the specified logical lane slots at the selected moments.
+    SelectedLanes(&'a BTreeSet<SampleIdentity>),
 }
 
 impl Composer {
@@ -385,6 +396,126 @@ impl Composer {
         });
         true
     }
+
+    /// Scales volumes in the current selection by `percent` (e.g. `50.0` halves, `120.0` boosts),
+    /// strictly honoring `scope`:
+    /// - `SelectedHits`: only the selected hits; sibling hits and unselected moments stay intact.
+    /// - `AllLanes`: every lane only at selected moments; unselected moments stay intact.
+    /// - `SelectedLanes(lanes)`: only those logical lane slots only at selected moments.
+    ///
+    /// Non-zero volumes clamp to `volume.min(SAVED_VOLUME_FLOOR)..=100`; silent (`0`) hits stay `0`.
+    pub fn scale_selection_volume(
+        &mut self,
+        percent: f64,
+        scope: SelectionScaleScope<'_>,
+    ) -> bool {
+        if !percent.is_finite() || percent < 0.0 {
+            return false;
+        }
+        let scale = |volume: i32| {
+            if volume == 0 {
+                return 0;
+            }
+            let floor = f64::from(volume.min(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR));
+            (f64::from(volume) * percent / 100.0)
+                .round()
+                .clamp(floor, 100.0) as i32
+        };
+        let hits = self.hitsounds();
+        let selected_moments = || -> BTreeSet<usize> {
+            self.selected
+                .items()
+                .iter()
+                .filter_map(|key| {
+                    hits.moments()
+                        .get(key.moment)?
+                        .has_hit(&key.lane)
+                        .then_some(key.moment)
+                })
+                .collect()
+        };
+        let updates: Vec<(MomentId, SampleIdentity, i32)> = match scope {
+            SelectionScaleScope::SelectedHits => self
+                .selected
+                .items()
+                .iter()
+                .filter_map(|key| {
+                    let moment = hits.moments().get(key.moment)?;
+                    if !moment.has_hit(&key.lane) {
+                        return None;
+                    }
+                    let before = moment.hit_volume(&key.lane);
+                    let after = scale(before);
+                    (after != before).then(|| (MomentId(key.moment), key.lane.clone(), after))
+                })
+                .collect(),
+            SelectionScaleScope::SelectedLanes(lanes) => {
+                let mut list = Vec::new();
+                for index in selected_moments() {
+                    let id = MomentId(index);
+                    let moment = hits.moment(id);
+                    for lane in moment.hits() {
+                        if !lanes.contains(hits.lane_slot(lane).unwrap_or(lane)) {
+                            continue;
+                        }
+                        let before = moment.hit_volume(lane);
+                        let after = scale(before);
+                        if after != before {
+                            list.push((id, lane.clone(), after));
+                        }
+                    }
+                }
+                list
+            }
+            SelectionScaleScope::AllLanes => {
+                let mut changes = Vec::new();
+                for index in selected_moments() {
+                    let id = MomentId(index);
+                    let moment = hits.moment(id);
+                    let before_ref = moment.reference_volume();
+                    let new_vol = scale(before_ref);
+                    let gains: Vec<_> = moment
+                        .hits()
+                        .map(|lane| (lane.clone(), scale(moment.hit_volume(lane))))
+                        .collect();
+                    if new_vol != before_ref
+                        || gains
+                            .iter()
+                            .any(|(lane, gain)| *gain != moment.hit_volume(lane))
+                    {
+                        changes.push((id, new_vol, gains));
+                    }
+                }
+                if changes.is_empty() {
+                    return false;
+                }
+                self.apply("Scale volume", |hits| {
+                    for (id, volume, gains) in changes {
+                        hits.set_volume(id, volume);
+                        for (lane, gain) in gains {
+                            hits.set_hit_volume(id, &lane, gain);
+                        }
+                        crate::collapse_uniform_moment_volume(hits, id);
+                    }
+                });
+                return true;
+            }
+        };
+        if updates.is_empty() {
+            return false;
+        }
+        self.apply("Scale volume", |hits| {
+            let mut touched = BTreeSet::new();
+            for (moment, lane, target) in &updates {
+                hits.set_hit_volume(*moment, lane, *target);
+                touched.insert(moment.0);
+            }
+            for idx in touched {
+                crate::collapse_uniform_moment_volume(hits, MomentId(idx));
+            }
+        });
+        true
+    }
 }
 
 /// An ordered index lets large repeats reuse nearby objects without rescanning every moment for each hit.
@@ -464,5 +595,131 @@ impl PartialOrd for EditTime {
 impl Ord for EditTime {
     fn cmp(&self, other: &Self) -> Ordering {
         self.0.total_cmp(&other.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+    use dawsu_hitsounding::{Decompiled, decompile};
+    use dawsu_osu_format::OsuFile;
+
+    fn std_lane(sound: Hitsound) -> SampleIdentity {
+        SampleIdentity::Standard {
+            set: SampleSet::Normal,
+            sound: Sound::Hit(sound),
+            index: CustomIndex::new(0),
+        }
+    }
+
+    fn fixture_composer() -> (Composer, SampleIdentity, SampleIdentity, SampleIdentity) {
+        let f = OsuFile::read(
+            b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n"
+                .to_vec(),
+        )
+        .file;
+        let Decompiled::Done(h) = decompile(&f, &[], &|| false, &mut |_, _| {}) else {
+            panic!("empty fixture")
+        };
+        let mut c = Composer::new(h);
+        let normal = std_lane(Hitsound::Normal);
+        let clap = std_lane(Hitsound::Clap);
+        let whistle = std_lane(Hitsound::Whistle);
+        // Moment 0 at 1000 ms: normal=80, clap=60, whistle=40
+        c.add(1000.0, normal.clone(), 80, 0.0);
+        c.add(1000.0, clap.clone(), 80, 0.0);
+        c.add(1000.0, whistle.clone(), 80, 0.0);
+        // Moment 1 at 2000 ms (unselected timestamp): normal=80, clap=60
+        c.add(2000.0, normal.clone(), 80, 0.0);
+        c.add(2000.0, clap.clone(), 80, 0.0);
+        c.apply("Seed volumes", |hits| {
+            hits.set_hit_volume(MomentId(0), &clap, 60);
+            hits.set_hit_volume(MomentId(0), &whistle, 40);
+            hits.set_hit_volume(MomentId(1), &clap, 60);
+        });
+        (c, normal, clap, whistle)
+    }
+
+    #[test]
+    fn scale_selection_volume_respects_all_three_scopes_and_preserves_unselected() {
+        let (mut c, normal, clap, whistle) = fixture_composer();
+        // Select only `normal` at moment 0.
+        c.selected
+            .replace([HitKey { moment: 0, lane: normal.clone() }]);
+
+        // 1. SelectedHits: scales ONLY `normal` at moment 0; siblings & moment 1 stay intact.
+        assert!(c.scale_selection_volume(50.0, SelectionScaleScope::SelectedHits));
+        assert_eq!(c.hitsounds().moment(MomentId(0)).hit_volume(&normal), 40);
+        assert_eq!(c.hitsounds().moment(MomentId(0)).hit_volume(&clap), 60);
+        assert_eq!(c.hitsounds().moment(MomentId(0)).hit_volume(&whistle), 40);
+        assert_eq!(c.hitsounds().moment(MomentId(1)).hit_volume(&normal), 80);
+        assert_eq!(c.hitsounds().moment(MomentId(1)).hit_volume(&clap), 60);
+
+        // Single-step Undo / Redo restores & re-applies cleanly.
+        c.undo();
+        assert_eq!(c.hitsounds().moment(MomentId(0)).hit_volume(&normal), 80);
+        c.redo();
+        assert_eq!(c.hitsounds().moment(MomentId(0)).hit_volume(&normal), 40);
+        c.undo();
+
+        // 2. AllLanes: scales ALL lanes at moment 0 ONLY; moment 1 stays untouched.
+        c.selected
+            .replace([HitKey { moment: 0, lane: normal.clone() }]);
+        assert!(c.scale_selection_volume(50.0, SelectionScaleScope::AllLanes));
+        assert_eq!(c.hitsounds().moment(MomentId(0)).hit_volume(&normal), 40);
+        assert_eq!(c.hitsounds().moment(MomentId(0)).hit_volume(&clap), 30);
+        assert_eq!(c.hitsounds().moment(MomentId(0)).hit_volume(&whistle), 20);
+        assert_eq!(c.hitsounds().moment(MomentId(1)).hit_volume(&normal), 80);
+        assert_eq!(c.hitsounds().moment(MomentId(1)).hit_volume(&clap), 60);
+        c.undo();
+
+        // 3. SelectedLanes({clap}): scales ONLY `clap` at moment 0; `normal`, `whistle`, and moment 1 stay untouched.
+        c.selected
+            .replace([HitKey { moment: 0, lane: normal.clone() }]);
+        let lane_scope = BTreeSet::from([clap.clone()]);
+        assert!(c.scale_selection_volume(50.0, SelectionScaleScope::SelectedLanes(&lane_scope)));
+        assert_eq!(c.hitsounds().moment(MomentId(0)).hit_volume(&normal), 80);
+        assert_eq!(c.hitsounds().moment(MomentId(0)).hit_volume(&clap), 30);
+        assert_eq!(c.hitsounds().moment(MomentId(0)).hit_volume(&whistle), 40);
+        assert_eq!(c.hitsounds().moment(MomentId(1)).hit_volume(&normal), 80);
+        assert_eq!(c.hitsounds().moment(MomentId(1)).hit_volume(&clap), 60);
+    }
+
+    #[test]
+    fn scale_selection_volume_preserves_silent_clamps_floor_and_rejects_invalid_percent() {
+        let (mut c, normal, clap, _whistle) = fixture_composer();
+        c.apply("Mute clap", |hits| {
+            hits.set_hit_volume(MomentId(0), &clap, 0);
+        });
+        c.selected.replace([
+            HitKey { moment: 0, lane: normal.clone() },
+            HitKey { moment: 0, lane: clap.clone() },
+        ]);
+
+        // Reject NaN, Inf, negative cleanly with no undo entry.
+        let version_before = c.history.version();
+        assert!(!c.scale_selection_volume(f64::NAN, SelectionScaleScope::SelectedHits));
+        assert!(!c.scale_selection_volume(f64::INFINITY, SelectionScaleScope::SelectedHits));
+        assert!(!c.scale_selection_volume(-5.0, SelectionScaleScope::SelectedHits));
+        assert_eq!(c.history.version(), version_before);
+
+        // Scaling down to 1% clamps non-zero hits to SAVED_VOLUME_FLOOR (5) while keeping 0 silent.
+        assert!(c.scale_selection_volume(1.0, SelectionScaleScope::SelectedHits));
+        assert_eq!(
+            c.hitsounds().moment(MomentId(0)).hit_volume(&normal),
+            dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR
+        );
+        assert_eq!(c.hitsounds().moment(MomentId(0)).hit_volume(&clap), 0);
+
+        // Scaling up clamps at 100 while keeping 0 silent.
+        c.undo();
+        c.selected.replace([
+            HitKey { moment: 0, lane: normal.clone() },
+            HitKey { moment: 0, lane: clap.clone() },
+        ]);
+        assert!(c.scale_selection_volume(300.0, SelectionScaleScope::SelectedHits));
+        assert_eq!(c.hitsounds().moment(MomentId(0)).hit_volume(&normal), 100);
+        assert_eq!(c.hitsounds().moment(MomentId(0)).hit_volume(&clap), 0);
     }
 }

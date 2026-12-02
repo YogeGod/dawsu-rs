@@ -49,6 +49,25 @@ pub fn drop_action(drag: &SampleDrag, lane: Option<(&str, bool)>) -> Option<Samp
     Some(SampleDrop::Mapset { lane, path: drag.path.clone() })
 }
 
+/// Clamps a floating drag-chip's top-left corner on both X and Y inside `viewport.shrink(4.0)` so
+/// dragging samples from the Right Zone near any window edge never clips off-screen.
+pub(crate) fn clamp_drag_chip_pos(pos: egui::Pos2, chip_size: egui::Vec2, viewport: egui::Rect) -> egui::Pos2 {
+    let bounds = if viewport.width() > 8.0 && viewport.height() > 8.0 {
+        viewport.shrink(4.0)
+    } else {
+        viewport
+    };
+    let max_x = (bounds.right() - chip_size.x).max(bounds.left());
+    let max_y = (bounds.bottom() - chip_size.y).max(bounds.top());
+    egui::pos2(pos.x.clamp(bounds.left(), max_x), pos.y.clamp(bounds.top(), max_y))
+}
+
+/// Clamps the Browser list's scroll area height so short windows (including with the `32 px` Right
+/// Zone tab bar above) never compute a negative max height.
+fn list_max_height(available_height: f32, has_preview: bool) -> f32 {
+    (available_height - if has_preview { 200.0 } else { 80.0 }).max(60.0)
+}
+
 /// A sample row: picked by a click, dragged onto a lane, and focused for the arrow keys.
 fn sample_row(ui: &mut egui::Ui, selected: bool, label: &str, drag: SampleDrag, focus: bool) -> egui::Response {
     let row = list_row(ui, Some("Volume1"), 25.0, label, selected, egui::Sense::click_and_drag());
@@ -62,10 +81,9 @@ fn sample_row(ui: &mut egui::Ui, selected: bool, label: &str, drag: SampleDrag, 
             ui.scope_id().with("sample-drag-chip"),
         ));
         let galley = painter.layout_no_wrap(label.to_string(), egui::FontId::proportional(11.5), p.text);
-        let box_rect = egui::Rect::from_min_size(
-            pos + egui::vec2(14.0, 10.0),
-            galley.size() + egui::vec2(14.0, 8.0),
-        );
+        let chip_size = galley.size() + egui::vec2(14.0, 8.0);
+        let chip_pos = clamp_drag_chip_pos(pos + egui::vec2(14.0, 10.0), chip_size, ui.ctx().content_rect());
+        let box_rect = egui::Rect::from_min_size(chip_pos, chip_size);
         painter.rect(box_rect, 4.0, p.chrome, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
         painter.galley(box_rect.min + egui::vec2(7.0, 4.0), galley, p.text);
     }
@@ -329,15 +347,17 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     ui.spacing_mut().item_spacing = egui::vec2(4.0, 6.0);
     ui.add_space(8.0);
     // The search field (black, with the search icon) and the mapset's and the library's folders.
+    // Reserve 76 px for the two 28 px folder buttons, two 4 px gaps, and 12 px frame inner margin.
     ui.horizontal(|ui| {
+        let search_w = (ui.available_width() - 76.0).max(96.0);
         egui::Frame::new().fill(crate::chrome::WELL).corner_radius(6).inner_margin(egui::Margin { left: 8, right: 4, top: 0, bottom: 0 }).show(ui, |ui| {
-            ui.set_width(154.0);
+            ui.set_width(search_w);
             ui.set_height(30.0);
             ui.horizontal_centered(|ui| {
                 if let Some(img) = crate::chrome::icon(ui.ctx(), "Search") {
                     ui.add(egui::Image::new((img.id(), egui::vec2(13.0, 13.0))).tint(p.muted));
                 }
-                ui.add(egui::TextEdit::singleline(&mut state.search).hint_text(RichText::new("Search samples").size(12.0)).frame(egui::Frame::NONE).font(egui::FontId::proportional(12.0)).desired_width(120.0));
+                ui.add(egui::TextEdit::singleline(&mut state.search).hint_text(RichText::new("Search samples").size(12.0)).frame(egui::Frame::NONE).font(egui::FontId::proportional(12.0)).desired_width((search_w - 22.0).max(72.0)));
             });
         });
         for (icon, folder, tip) in [("FolderOpen", dawsu_application::folders::Folder::Map, "Open mapset folder"), ("Folder", dawsu_application::folders::Folder::Library, "Open sample library folder")] {
@@ -403,7 +423,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             let mut picked = None;
             let shown: Vec<(String, usize)> = samples.into_iter().filter(|(s, _)| matches(s)).collect();
             let mut focused = None;
-            egui::ScrollArea::vertical().id_salt("browser-mapset").max_height(ui.available_height() - if state.preview.is_some() { 200.0 } else { 80.0 }).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("browser-mapset").max_height(list_max_height(ui.available_height(), state.preview.is_some())).show(ui, |ui| {
                 for (i, (sample, row)) in shown.iter().enumerate() {
                     let selected = state.mapset_selected.as_ref().is_some_and(|s| s.0 == *sample);
                     let drag = SampleDrag { path: sample.clone(), library: false, root: None };
@@ -467,7 +487,7 @@ fn semantic(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     let mut shown = 0;
     let mut keys: Vec<(String, String, Option<usize>)> = Vec::new();
     let mut focused = None;
-    egui::ScrollArea::vertical().id_salt("browser-semantic").max_height(ui.available_height() - if state.preview.is_some() { 200.0 } else { 80.0 }).show(ui, |ui| {
+    egui::ScrollArea::vertical().id_salt("browser-semantic").max_height(list_max_height(ui.available_height(), state.preview.is_some())).show(ui, |ui| {
         for hit in &result.entries {
             let rel = rel_path(Path::new(&hit.rel_path));
             let row = mapset.iter().find(|(s, _)| *s == rel).map(|(_, r)| *r);
@@ -548,7 +568,7 @@ fn library(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, matche
     let mut picked: Option<(String, PathBuf)> = None;
     let mut files: Vec<(String, PathBuf)> = Vec::new();
     let mut focused = None;
-    egui::ScrollArea::vertical().id_salt("browser-library").max_height(ui.available_height() - if state.preview.is_some() { 200.0 } else { 80.0 }).show(ui, |ui| match entries {
+    egui::ScrollArea::vertical().id_salt("browser-library").max_height(list_max_height(ui.available_height(), state.preview.is_some())).show(ui, |ui| match entries {
         Err(error) => {
             ui.label(RichText::new(error.as_str()).color(crate::theme::palette().error));
         }
@@ -633,5 +653,63 @@ mod tests {
         got.reverse();
         got.sort_by(|a, b| compare_entries((a, folder(a)), (b, folder(b))));
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn clamp_drag_chip_pos_keeps_chip_inside_all_four_viewport_edges() {
+        let viewport = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1024.0, 640.0));
+        let chip = egui::vec2(120.0, 24.0);
+
+        // Interior position stays unchanged.
+        assert_eq!(clamp_drag_chip_pos(egui::pos2(300.0, 200.0), chip, viewport), egui::pos2(300.0, 200.0));
+        // Top-left edge clamps inside the 4 px inset margin.
+        assert_eq!(clamp_drag_chip_pos(egui::pos2(-18.0, 1.0), chip, viewport), egui::pos2(4.0, 4.0));
+        // Right edge (dragging from Right Zone) clamps X so chip stays within viewport.right() - 4.
+        assert_eq!(clamp_drag_chip_pos(egui::pos2(980.0, 200.0), chip, viewport), egui::pos2(900.0, 200.0));
+        // Bottom edge clamps Y so chip stays within viewport.bottom() - 4.
+        assert_eq!(clamp_drag_chip_pos(egui::pos2(300.0, 630.0), chip, viewport), egui::pos2(300.0, 612.0));
+        // Bottom-right corner clamps both X and Y simultaneously.
+        assert_eq!(clamp_drag_chip_pos(egui::pos2(1015.0, 638.0), chip, viewport), egui::pos2(900.0, 612.0));
+
+        // Oversized chip or tiny viewport never panics and pins cleanly to the inset origin.
+        let tiny = egui::Rect::from_min_max(egui::pos2(10.0, 20.0), egui::pos2(50.0, 40.0));
+        assert_eq!(clamp_drag_chip_pos(egui::pos2(100.0, 100.0), chip, tiny), egui::pos2(14.0, 24.0));
+        let micro = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(4.0, 4.0));
+        assert_eq!(clamp_drag_chip_pos(egui::pos2(10.0, 10.0), chip, micro), egui::pos2(0.0, 0.0));
+    }
+
+    #[test]
+    fn list_max_height_never_drops_below_floor_on_short_windows() {
+        assert_eq!(list_max_height(400.0, false), 320.0);
+        assert_eq!(list_max_height(400.0, true), 200.0);
+        assert_eq!(list_max_height(100.0, true), 60.0);
+        assert_eq!(list_max_height(20.0, false), 60.0);
+        assert_eq!(list_max_height(-10.0, true), 60.0);
+    }
+
+    #[test]
+    fn browser_search_row_fits_narrow_and_standard_right_zone_widths() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        for panel_w in [220.0_f32, 230.0, 240.0] {
+            let mut app = Application::headless();
+            let mut browser = Browser::default();
+            let mut panel_rect = egui::Rect::NOTHING;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let resp = egui::Panel::right(format!("test-browser-{panel_w}"))
+                    .exact_size(panel_w)
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        show(ui, &mut app, None, &mut browser);
+                    });
+                panel_rect = resp.response.rect;
+            });
+            out.textures_delta.clear();
+            assert!(
+                panel_rect.width() <= panel_w + 0.5,
+                "browser search row must not overflow a {panel_w} px Right Zone (got {:.2})",
+                panel_rect.width()
+            );
+        }
     }
 }

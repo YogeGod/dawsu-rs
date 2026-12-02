@@ -115,6 +115,8 @@ pub use mixer_fx::{
     MixerFxSession, MixerFxSnapshot, normalize_strip_key,
 };
 mod preferences;
+pub use keysound_ops::{KEYSOUND_GAIN_MAX_DB, KEYSOUND_GAIN_MIN_DB};
+pub use preferences::RightZoneTab;
 mod shortcuts;
 mod problems;
 mod recovery;
@@ -263,6 +265,12 @@ pub struct Preferences {
     /// Disable blinking playhead animations for accessibility (default `false`).
     #[serde(default)]
     pub reduced_motion: bool,
+    /// Render the top ribbon in compact icon-only mode (default `false`).
+    #[serde(default)]
+    pub compact_toolbar: bool,
+    /// Active tab inside the unified Right Zone panel (default `Media`).
+    #[serde(default, deserialize_with = "preferences::deserialize_right_zone_tab")]
+    pub right_zone_tab: RightZoneTab,
 }
 
 /// Colour scheme preset and optional per-token HSB overrides stored in preferences.
@@ -296,7 +304,7 @@ fn default_ui_scale_pct() -> u16 {
 fn default_autosave_interval_secs() -> u32 {
     DEFAULT_AUTOSAVE_INTERVAL_SECS
 }
-fn default_song_bar_height() -> f32 {
+pub(crate) fn default_song_bar_height() -> f32 {
     84.0
 }
 
@@ -317,55 +325,6 @@ impl Preferences {
     }
     fn effective_hitsound_gain(&self) -> f32 {
         if self.hitsounds_muted { 0.0 } else { self.hitsound_gain }
-    }
-}
-
-impl Default for Preferences {
-    fn default() -> Self {
-        Self {
-            recent: Vec::new(),
-            songs_folder: PathBuf::new(),
-            hitsound_library: None,
-            default_samples: PathBuf::new(),
-            device: None,
-            audio_backend: OutputBackend::System,
-            audio_device_id: None,
-            audio_buffer_ms: None,
-            song_gain: 0.7,
-            song_muted: false,
-            hitsound_gain: 1.0,
-            hitsounds_muted: false,
-            master_gain: 0.2,
-            audition: true,
-            follow: false,
-            return_on_stop: true,
-            show_browser: true,
-            show_inspector: true,
-            show_controller: true,
-            used_only: false,
-            lane_names: true,
-            object_lines: false,
-            classic_browser: false,
-            theme: 0,
-            key_preset: "DAW".into(),
-            key_overrides: Default::default(),
-            protect_hitnormals: false,
-            clean_redundant_greenlines: false,
-            keep_pitch: true,
-            auto_check_updates: true,
-            step_pads_mode: false,
-            reload_osu_after_save: false,
-            preview_window: None,
-            ui_scale_pct: 100,
-            color_scheme: None,
-            midi_input_port: None,
-            setup_checklist_dismissed: false,
-            practice_tried: false,
-            preview_skin: None,
-            autosave_interval_secs: DEFAULT_AUTOSAVE_INTERVAL_SECS,
-            song_bar_height: default_song_bar_height(),
-            reduced_motion: false,
-        }
     }
 }
 /// The developer's local default sounds, used by the desktop app when no default sounds

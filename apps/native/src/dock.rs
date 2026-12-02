@@ -70,6 +70,8 @@ pub enum Section {
 
 impl Section {
     pub const ALL: [Section; 5] = [Section::Selection, Section::Lane, Section::Difficulty, Section::Bookmarks, Section::History];
+    /// Sections docked in the Wave 2 Left Inspector (Difficulty, Bookmarks, and History live in the Right Zone).
+    pub const LEFT_INSPECTOR: [Section; 2] = [Section::Selection, Section::Lane];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -84,7 +86,7 @@ impl Section {
     pub fn title(self) -> &'static str {
         match self {
             Section::Selection => "Selection",
-            Section::Lane => "Lane",
+            Section::Lane => "Sample & Routing",
             Section::Difficulty => "Difficulty",
             Section::Bookmarks => "Bookmarks",
             Section::History => "History",
@@ -101,11 +103,24 @@ fn order_file() -> std::path::PathBuf {
     dawsu_application::data_folder().join("inspector-order.json")
 }
 
-/// `readSavedOrder` and `normalizeOrder`: the kept order, or the default when there is none.
+/// Normalizes a persisted `inspector-order.json` list to the Wave 2 Left Inspector sections,
+/// gracefully dropping legacy Difficulty/Bookmarks/History entries while preserving Selection/Lane order.
+pub fn normalize_left_inspector_order(saved: &[String]) -> Vec<Section> {
+    let ids: Vec<&str> = Section::LEFT_INSPECTOR.iter().map(|s| s.id()).collect();
+    normalize_order(saved, &ids).iter().filter_map(|id| Section::of(id)).collect()
+}
+
+/// `readSavedOrder` and `normalizeOrder`: the kept Left Inspector order, or default when absent.
 fn read_order() -> Vec<Section> {
     let saved: Vec<String> = std::fs::read_to_string(order_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    let ids: Vec<&str> = Section::ALL.iter().map(|s| s.id()).collect();
-    normalize_order(&saved, &ids).iter().filter_map(|id| Section::of(id)).collect()
+    normalize_left_inspector_order(&saved)
+}
+
+/// Computes the slim `10×18` drag-reorder grip placed just left of the Cubase header's right icon,
+/// staying clear of both the left disclosure chevron and the right section icon.
+fn grip_rect(max_rect: egui::Rect, top: f32) -> egui::Rect {
+    let x = (max_rect.right() - 34.0).max(max_rect.left() + 24.0);
+    egui::Rect::from_min_size(egui::pos2(x, top + 5.0), egui::vec2(10.0, 18.0))
 }
 
 /// `writeSavedOrder`: a failed write keeps the order for this run only.
@@ -134,10 +149,21 @@ pub struct Dock {
 }
 
 impl Dock {
-    /// The docked sections in order (the kept order, read once).
+    /// Creates a `Dock` seeded with the default Left Inspector section list (`[Selection, Lane]`).
+    #[allow(dead_code)]
+    pub fn new() -> Self {
+        Self { order: Some(Section::LEFT_INSPECTOR.to_vec()), ..Self::default() }
+    }
+
+    /// The docked Left Inspector sections in order (persisted order read once and filtered to `LEFT_INSPECTOR`).
     pub fn docked(&mut self) -> Vec<Section> {
         let floating: Vec<Section> = self.floating.iter().map(|f| f.0).collect();
-        self.order.get_or_insert_with(read_order).iter().copied().filter(|s| !floating.contains(s)).collect()
+        self.order
+            .get_or_insert_with(read_order)
+            .iter()
+            .copied()
+            .filter(|s| Section::LEFT_INSPECTOR.contains(s) && !floating.contains(s))
+            .collect()
     }
 
     pub fn floating(&self) -> Vec<(Section, egui::Pos2)> {
@@ -148,14 +174,18 @@ impl Dock {
         self.rects.clear();
     }
 
-    /// After a docked section is drawn from `top` down to `bottom`: its grip at the header's right
-    /// end, which starts a drag.
+    /// After a docked section is drawn from `top` down to `bottom`: places a slim `10×18` drag-reorder
+    /// grip just left of the Cubase header's right icon so it never overlaps the left chevron.
     pub fn grip(&mut self, ui: &mut egui::Ui, section: Section, top: f32, bottom: f32) {
         self.rects.push((section, top, bottom));
-        let grip = egui::Rect::from_min_size(egui::pos2(ui.max_rect().left(), top + 5.0), egui::vec2(14.0, 18.0));
-        let response = ui.interact(grip, ui.scope_id().with(("dock-grip", section.id())), egui::Sense::drag()).on_hover_text("Drag to move this section, or out of the Inspector to float it").on_hover_cursor(egui::CursorIcon::Grab);
-        let colour = if response.hovered() || response.dragged() { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
-        ui.painter().text(grip.center(), egui::Align2::CENTER_CENTER, "⠿", egui::FontId::proportional(12.0), colour);
+        let grip = grip_rect(ui.max_rect(), top);
+        let response = ui
+            .interact(grip, ui.scope_id().with(("dock-grip", section.id())), egui::Sense::drag())
+            .on_hover_text("Drag to move this section, or out of the Inspector to float it")
+            .on_hover_cursor(egui::CursorIcon::Grab);
+        let p = crate::theme::palette();
+        let colour = if response.hovered() || response.dragged() { p.text } else { p.disabled };
+        ui.painter().text(grip.center(), egui::Align2::CENTER_CENTER, "⠿", egui::FontId::proportional(10.5), colour);
         if response.drag_started()
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
         {
@@ -243,5 +273,51 @@ mod tests {
             assert_eq!(got, (x[1]["left"].as_f64().unwrap(), x[1]["top"].as_f64().unwrap()), "{x}");
         }
         assert_eq!((c["margin"].as_f64().unwrap() as f32, c["threshold"].as_f64().unwrap() as f32), (DETACH_MARGIN, DRAG_THRESHOLD));
+    }
+
+    #[test]
+    fn legacy_five_section_order_migrates_cleanly_to_left_inspector() {
+        let to_strings = |items: &[&str]| -> Vec<String> { items.iter().map(|s| (*s).to_string()).collect() };
+
+        // Empty or default 5-section order migrates to [Selection, Lane].
+        assert_eq!(normalize_left_inspector_order(&[]), vec![Section::Selection, Section::Lane]);
+        let legacy_default = to_strings(&[
+            "inspector-selection",
+            "inspector-lane",
+            "inspector-difficulty",
+            "inspector-bookmarks",
+            "inspector-history",
+        ]);
+        assert_eq!(normalize_left_inspector_order(&legacy_default), vec![Section::Selection, Section::Lane]);
+
+        // Reordered legacy 5-section order preserves Lane-before-Selection while dropping Right Zone tabs.
+        let legacy_swapped = to_strings(&[
+            "inspector-bookmarks",
+            "inspector-lane",
+            "inspector-history",
+            "inspector-selection",
+            "inspector-difficulty",
+        ]);
+        assert_eq!(normalize_left_inspector_order(&legacy_swapped), vec![Section::Lane, Section::Selection]);
+
+        // Unknown & duplicated entries are ignored and missing sections appended cleanly.
+        let corrupt = to_strings(&["unknown-id", "inspector-difficulty", "inspector-lane", "inspector-lane"]);
+        assert_eq!(normalize_left_inspector_order(&corrupt), vec![Section::Lane, Section::Selection]);
+
+        // Dock::docked filters out any legacy sections even if injected directly.
+        let mut dock = Dock { order: Some(Section::ALL.to_vec()), ..Dock::default() };
+        assert_eq!(dock.docked(), vec![Section::Selection, Section::Lane]);
+        assert_eq!(Dock::new().docked(), vec![Section::Selection, Section::Lane]);
+    }
+
+    #[test]
+    fn dock_grip_stays_clear_of_cubase_chevron_and_right_icon() {
+        let header = egui::Rect::from_min_size(egui::pos2(8.0, 40.0), egui::vec2(210.0, 28.0));
+        let grip = grip_rect(header, header.top());
+        let chevron_zone = egui::Rect::from_min_size(egui::pos2(header.left() + 6.0, header.top()), egui::vec2(12.0, 28.0));
+        let icon_zone = egui::Rect::from_min_size(egui::pos2(header.right() - 20.5, header.top()), egui::vec2(13.0, 28.0));
+        assert!(!grip.intersects(chevron_zone), "grip {grip:?} must not overlap chevron {chevron_zone:?}");
+        assert!(!grip.intersects(icon_zone), "grip {grip:?} must not overlap right icon {icon_zone:?}");
+        assert!(grip.top() >= header.top() && grip.bottom() <= header.bottom(), "grip must fit inside 28 px header");
     }
 }

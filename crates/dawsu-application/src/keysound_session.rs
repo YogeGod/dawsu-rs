@@ -444,7 +444,7 @@ pub(crate) enum PreparedKeysoundTrack {
 
 pub(crate) struct PreparedKeysoundRenderJob {
     pub(crate) manifest: Vec<SampleManifestEntry>,
-    pub(crate) track_targets: BTreeMap<u64, (Vec<usize>, PreparedKeysoundTrack)>,
+    pub(crate) track_targets: BTreeMap<u64, (Vec<usize>, PreparedKeysoundTrack, f64)>,
 }
 
 pub(crate) fn prepare_keysound_render_job(
@@ -471,6 +471,7 @@ pub(crate) fn prepare_keysound_render_job(
                     t.instrument.vst3_plugin_uid.clone(),
                     t.instrument.vst3_state_b64.clone(),
                     t.instrument.program.unwrap_or(0) as usize,
+                    t.instrument.gain_db,
                 )
             });
 
@@ -491,7 +492,7 @@ pub(crate) fn prepare_keysound_render_job(
                 .as_deref()
                 .and_then(|id| app.vst3.instance_info(id))
                 .or_else(|| {
-                    track_meta.as_ref().and_then(|(_, path, uid, _, _)| {
+                    track_meta.as_ref().and_then(|(_, path, uid, _, _, _)| {
                         let raw = path.as_deref()?;
                         if raw.to_ascii_lowercase().ends_with(".vst3") || Path::new(raw).exists() {
                             Some((PathBuf::from(raw), uid.clone()))
@@ -527,7 +528,8 @@ pub(crate) fn prepare_keysound_render_job(
                 PreparedKeysoundTrack::Synth
             }
         };
-        track_targets.insert(tid, (indices, target));
+        let gain_db = track_meta.as_ref().map_or(0.0, |m| m.5);
+        track_targets.insert(tid, (indices, target, gain_db));
     }
     Ok(PreparedKeysoundRenderJob {
         manifest: manifest.to_vec(),
@@ -543,7 +545,7 @@ pub(crate) fn render_manifest_clips_standalone(
 ) -> Result<RenderedManifestClips, String> {
     let mut clips: Vec<Option<Vec<f32>>> = vec![None; job.manifest.len()];
     let mut newly_loaded_sf = Vec::new();
-    for (indices, target) in job.track_targets.values() {
+    for (indices, target, gain_db) in job.track_targets.values() {
         if cancel.is_cancelled() {
             return Err("Render cancelled.".into());
         }
@@ -637,6 +639,11 @@ pub(crate) fn render_manifest_clips_standalone(
                             .clone(),
                     );
                 }
+            }
+        }
+        for &idx in indices {
+            if let Some(buf) = clips[idx].as_mut() {
+                crate::keysound_ops::apply_track_gain(buf, *gain_db);
             }
         }
     }
@@ -910,8 +917,10 @@ fn render_manifest_clips(
                     t.instrument.vst3_plugin_uid.clone(),
                     t.instrument.vst3_state_b64.clone(),
                     t.instrument.program.unwrap_or(0) as usize,
+                    t.instrument.gain_db,
                 )
             });
+        let gain_db = track_meta.as_ref().map_or(0.0, |m| m.5);
 
         // Pure-Rust SoundFont / SFZ rendering works on all platforms without a VST3 sidecar.
         if let Some(sf_path_str) = track_meta.as_ref().and_then(|m| m.1.as_deref())
@@ -920,7 +929,7 @@ fn render_manifest_clips(
         {
             let preset_index = track_meta.as_ref().map_or(0, |m| m.4);
             let instrument = load_cached_soundfont(app, Path::new(sf_path_str))?;
-            for idx in indices {
+            for &idx in &indices {
                 if cancel.is_cancelled() {
                     return Err("Render cancelled.".into());
                 }
@@ -941,87 +950,77 @@ fn render_manifest_clips(
                     samples
                 });
             }
-            continue;
-        }
-
-        let vst3_info = live_id
-            .as_deref()
-            .and_then(|id| app.vst3.instance_info(id))
-            .or_else(|| {
-                track_meta.as_ref().and_then(|(_, path, uid, _, _)| {
-                    let raw = path.as_deref()?;
-                    if raw.to_ascii_lowercase().ends_with(".vst3") || Path::new(raw).exists() {
-                        Some((PathBuf::from(raw), uid.clone()))
-                    } else {
-                        None
-                    }
-                })
-            });
-
-        let channel = track_meta.as_ref().map_or(0, |m| m.0);
-        let saved_state = track_meta.as_ref().and_then(|m| m.3.as_deref());
-
-        if let Some((plugin_path, plugin_uid)) = vst3_info
-            && app.vst3.is_sidecar_available()
-        {
-            let batches: Vec<Vec<MidiEvent>> = indices
-                .iter()
-                .map(|&idx| {
-                    let entry = &manifest[idx];
-                    chord_midi_events(
-                        channel,
-                        &entry.chord_pitches,
-                        entry.velocity,
-                        entry.duration_ms,
+        } else {
+            let vst3_info = live_id
+                .as_deref()
+                .and_then(|id| app.vst3.instance_info(id))
+                .or_else(|| {
+                    track_meta.as_ref().and_then(|(_, path, uid, _, _, _)| {
+                        let raw = path.as_deref()?;
+                        if raw.to_ascii_lowercase().ends_with(".vst3") || Path::new(raw).exists() {
+                            Some((PathBuf::from(raw), uid.clone()))
+                        } else {
+                            None
+                        }
+                    })
+                });
+            let channel = track_meta.as_ref().map_or(0, |m| m.0);
+            let saved_state = track_meta.as_ref().and_then(|m| m.3.as_deref());
+            if let Some((plugin_path, plugin_uid)) = vst3_info
+                && app.vst3.is_sidecar_available()
+            {
+                let batches: Vec<Vec<MidiEvent>> = indices
+                    .iter()
+                    .map(|&idx| {
+                        let entry = &manifest[idx];
+                        chord_midi_events(
+                            channel,
+                            &entry.chord_pitches,
+                            entry.velocity,
+                            entry.duration_ms,
+                            KEYSOUND_RENDER_RATE,
+                        )
+                    })
+                    .collect();
+                let rendered = app
+                    .vst3
+                    .render_midi_batches_via_vst3(
+                        crate::vst3::Vst3RenderTarget {
+                            live_instance_id: live_id.as_deref(),
+                            plugin_path: &plugin_path,
+                            plugin_uid,
+                            saved_state_b64: saved_state,
+                        },
+                        &batches,
                         KEYSOUND_RENDER_RATE,
+                        Some(cancel),
                     )
-                })
-                .collect();
-            let rendered = app
-                .vst3
-                .render_midi_batches_via_vst3(
-                    crate::vst3::Vst3RenderTarget {
-                        live_instance_id: live_id.as_deref(),
-                        plugin_path: &plugin_path,
-                        plugin_uid,
-                        saved_state_b64: saved_state,
-                    },
-                    &batches,
-                    KEYSOUND_RENDER_RATE,
-                    Some(cancel),
-                )
-                .map_err(|e| e.to_string())?;
-            for (&idx, buf) in indices.iter().zip(rendered) {
-                clips[idx] = Some(buf);
+                    .map_err(|e| e.to_string())?;
+                for (&idx, buf) in indices.iter().zip(rendered) {
+                    clips[idx] = Some(buf);
+                }
+            } else {
+                for &idx in &indices {
+                    if cancel.is_cancelled() {
+                        return Err("Render cancelled.".into());
+                    }
+                    let entry = &manifest[idx];
+                    clips[idx] = Some(
+                        synth_chord_clip(&entry.chord_pitches, entry.velocity, entry.duration_ms)
+                            .samples
+                            .clone(),
+                    );
+                }
             }
-            continue;
         }
-
         for idx in indices {
-            if cancel.is_cancelled() {
-                return Err("Render cancelled.".into());
+            if let Some(buf) = clips[idx].as_mut() {
+                crate::keysound_ops::apply_track_gain(buf, gain_db);
             }
-            let entry = &manifest[idx];
-            clips[idx] = Some(
-                synth_chord_clip(&entry.chord_pitches, entry.velocity, entry.duration_ms)
-                    .samples
-                    .clone(),
-            );
         }
     }
 
     Ok(clips.into_iter().map(|c| c.unwrap_or_default()).collect())
-}
-
-fn is_track_audible(doc: &KeysoundDocument, track_id: u64) -> bool {
-    let Some(track) = doc.tracks.iter().find(|t| t.id == track_id) else {
-        return false;
-    };
-    if track.muted {
-        return false;
-    }
-    let any_solo = doc.tracks.iter().any(|t| t.solo);
-    !any_solo || track.solo
 }
 
 pub(crate) fn summary(app: &mut Application) -> Value {
@@ -1054,7 +1053,7 @@ pub(crate) fn summary(app: &mut Application) -> Value {
         "chordConflicts": chord_conflicts,
         "tracks": app.keysounds.document.tracks.iter().map(|t| {
             let is_active = Some(t.id) == active_id;
-            let is_audible = is_track_audible(&app.keysounds.document, t.id);
+            let is_audible = crate::keysound_ops::is_track_audible(&app.keysounds.document, t.id);
             let sf_presets: Vec<String> = t
                 .instrument
                 .soundfont_path
@@ -1076,6 +1075,7 @@ pub(crate) fn summary(app: &mut Application) -> Value {
                 "isDrumSync": t.is_drum_sync,
                 "muted": t.muted,
                 "solo": t.solo,
+                "gainDb": t.instrument.gain_db,
                 "noteCount": t.notes.len(),
                 "instrument": t.instrument.name,
                 "vst3Path": t.instrument.soundfont_path,
@@ -1142,6 +1142,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             | "sync_to_objects"
             | "toggle_mute"
             | "toggle_solo"
+            | "set_track_gain"
             | "resolve_chord"
             | "resolve_all_chords"
             | "load_vst3"
@@ -1656,28 +1657,9 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 .ok_or("Keysound track not found")?;
             track.notes = editing::transpose_notes(&track.notes, None, semitones);
         }
-        "toggle_mute" => {
-            let id = track_id.ok_or("Missing trackId")?;
-            let track = app
-                .keysounds
-                .document
-                .tracks
-                .iter_mut()
-                .find(|t| t.id == id)
-                .ok_or("Keysound track not found")?;
-            track.muted = !track.muted;
-        }
-        "toggle_solo" => {
-            let id = track_id.ok_or("Missing trackId")?;
-            let track = app
-                .keysounds
-                .document
-                .tracks
-                .iter_mut()
-                .find(|t| t.id == id)
-                .ok_or("Keysound track not found")?;
-            track.solo = !track.solo;
-        }
+        "toggle_mute" => crate::keysound_ops::toggle_mute(app, track_id)?,
+        "toggle_solo" => crate::keysound_ops::toggle_solo(app, track_id)?,
+        "set_track_gain" => crate::keysound_ops::set_track_gain(app, track_id, payload)?,
         "trim_overlaps" => {
             let id = track_id.ok_or("Missing trackId")?;
             let track = app
@@ -1953,7 +1935,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let duration_ms = payload.get("durationMs").and_then(|v| v.as_f64()).unwrap_or(140.0);
             let target_track_id = track_id.or(app.keysound_history.active_track_id);
             if let Some(tid) = target_track_id
-                && !is_track_audible(&app.keysounds.document, tid)
+                && !crate::keysound_ops::is_track_audible(&app.keysounds.document, tid)
             {
                 return Ok(json!({ "previewed": true }));
             }
@@ -1967,9 +1949,12 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                         t.instrument.vst3_plugin_uid.clone(),
                         t.instrument.vst3_state_b64.clone(),
                         t.instrument.program.unwrap_or(0) as usize,
+                        t.instrument.gain_db,
                     )
                 })
             });
+            let track_gain =
+                crate::keysound_ops::track_gain_linear(track_meta.as_ref().map_or(0.0, |m| m.5));
             // SoundFont / SFZ direct preview (cross-platform, zero sidecar needed).
             if let Some(sf_path_str) = track_meta.as_ref().and_then(|m| m.1.as_deref())
                 && SampleInstrument::is_soundfont_path(Path::new(sf_path_str))
@@ -1994,7 +1979,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                                 channels: 2,
                                 sample_rate: KEYSOUND_RENDER_RATE,
                             }),
-                            0.9,
+                            0.9 * track_gain,
                         );
                     }
                     return Ok(json!({ "previewed": true }));
@@ -2016,7 +2001,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 .as_deref()
                 .and_then(|id| app.vst3.instance_info(id))
                 .or_else(|| {
-                    track_meta.as_ref().and_then(|(_, path, uid, _, _)| {
+                    track_meta.as_ref().and_then(|(_, path, uid, _, _, _)| {
                         let raw = path.as_deref()?;
                         if raw.to_ascii_lowercase().ends_with(".vst3") || Path::new(raw).exists() {
                             Some((PathBuf::from(raw), uid.clone()))
@@ -2061,9 +2046,13 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                             channels: 2,
                             sample_rate: KEYSOUND_RENDER_RATE,
                         });
-                        let _ = tx.send((target_track_id, clip, 0.9));
+                        let _ = tx.send((target_track_id, clip, 0.9 * track_gain));
                     } else if fallback_synth {
-                        let _ = tx.send((target_track_id, synth_note_clip(pitch, velocity, duration_ms), 0.8));
+                        let _ = tx.send((
+                            target_track_id,
+                            synth_note_clip(pitch, velocity, duration_ms),
+                            0.8 * track_gain,
+                        ));
                     }
                 });
                 return Ok(json!({ "previewed": true }));
@@ -2071,7 +2060,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             if let Some(audio) = app.audio.as_ref()
                 && live_id.is_none()
             {
-                audio.audition(synth_note_clip(pitch, velocity, duration_ms), 0.8);
+                audio.audition(synth_note_clip(pitch, velocity, duration_ms), 0.8 * track_gain);
             }
             // The caller only wants the sound; building the whole summary per key press is waste.
             return Ok(json!({ "previewed": true }));
@@ -2512,6 +2501,7 @@ fn prepare_and_write_wavs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keysound_ops::is_track_audible;
     use dawsu_osu_format::OsuFile;
     use dawsu_test_support::Scratch;
     use std::fs;
@@ -3541,5 +3531,71 @@ mod tests {
         let redone_notes = &redone["tracks"][0]["notes"];
         assert_eq!(redone_notes[0]["velocity"], json!(42));
         assert_eq!(redone_notes[2]["velocity"], json!(127));
+    }
+
+    #[test]
+    fn track_gain_scales_render_manifest_clips_standalone_and_preview_bounce() {
+        let (_scratch, _map_dir, mut app) = setup_mapset(
+            "keysound-track-gain-bounce",
+            "256,192,1000,1,0,0:0:0:0:\r\n256,192,1500,1,0,0:0:0:0:\r\n",
+        );
+        let r1 = handle(&mut app, &json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+        let t1 = r1["tracks"][0]["id"].as_u64().unwrap();
+        assert_eq!(r1["tracks"][0]["gainDb"], json!(0.0));
+        add_test_note(&mut app, t1, 1000.0, 1200.0);
+
+        let cancel = BounceCancelToken::new();
+        let plan_for = |app: &Application| {
+            let doc = app.document.as_ref().unwrap();
+            plan_generate_keysounds(&app.keysounds.document, &doc.file, "map.osu", &ExportSettings::default())
+        };
+        let peak = |samples: &[f32]| samples.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
+
+        // Baseline 0 dB across both sync (`render_manifest_clips`) and standalone (`prepare_keysound_render_job`).
+        let plan0 = plan_for(&app);
+        let sync_0 = render_manifest_clips(&mut app, &plan0.manifest, &cancel).unwrap();
+        let job_0 = prepare_keysound_render_job(&mut app, &plan0.manifest).unwrap();
+        let (standalone_0, _) = render_manifest_clips_standalone(&job_0, &cancel).unwrap();
+        let peak_sync_0 = peak(&sync_0[0]);
+        let peak_standalone_0 = peak(&standalone_0[0]);
+        assert!(peak_sync_0 > 0.05);
+        assert!((peak_sync_0 - peak_standalone_0).abs() < 1e-6);
+
+        let preview_0 = handle(&mut app, &json!({ "kind": "preview_bounce", "normalize": false })).unwrap();
+        let dbfs_0 = preview_0["bouncePreview"]["samples"][0]["peakDbfs"].as_f64().unwrap();
+
+        // Set -6 dB: both render paths halve amplitude (~0.501x) and preview_bounce drops ~6 dB.
+        handle(&mut app, &json!({ "kind": "set_track_gain", "trackId": t1, "gainDb": -6.0 })).unwrap();
+        let plan_m6 = plan_for(&app);
+        let sync_m6 = render_manifest_clips(&mut app, &plan_m6.manifest, &cancel).unwrap();
+        let job_m6 = prepare_keysound_render_job(&mut app, &plan_m6.manifest).unwrap();
+        let (standalone_m6, _) = render_manifest_clips_standalone(&job_m6, &cancel).unwrap();
+        let expected_ratio = crate::keysound_ops::track_gain_linear(-6.0);
+        assert!((peak(&sync_m6[0]) / peak_sync_0 - expected_ratio).abs() < 1e-4);
+        assert!((peak(&standalone_m6[0]) / peak_standalone_0 - expected_ratio).abs() < 1e-4);
+
+        let preview_m6 = handle(&mut app, &json!({ "kind": "preview_bounce", "normalize": false })).unwrap();
+        let dbfs_m6 = preview_m6["bouncePreview"]["samples"][0]["peakDbfs"].as_f64().unwrap();
+        assert!(((dbfs_m6 - dbfs_0) - (-6.0)).abs() < 0.25, "expected ~-6 dB drop, got {} -> {}", dbfs_0, dbfs_m6);
+
+        // With two tracks (t1 at -6 dB, t2 at 0 dB) and normalize: true, relative balance survives batch norm.
+        let r2 = handle(&mut app, &json!({ "kind": "add_track", "name": "Pad" })).unwrap();
+        let t2 = r2["activeTrackId"].as_u64().unwrap();
+        add_test_note(&mut app, t2, 1500.0, 1700.0);
+        let preview_norm = handle(&mut app, &json!({ "kind": "preview_bounce", "normalize": true })).unwrap();
+        let norm_samples = preview_norm["bouncePreview"]["samples"].as_array().unwrap();
+        assert_eq!(norm_samples.len(), 2);
+        let d0 = norm_samples[0]["peakDbfs"].as_f64().unwrap();
+        let d1 = norm_samples[1]["peakDbfs"].as_f64().unwrap();
+        assert!(((d0 - d1).abs() - 6.0).abs() < 0.35, "expected ~6 dB gap under uniform batch norm, got {d0} vs {d1}");
+
+        // At -48 dB, rendered clip is completely silent and preview_bounce flags silent=true.
+        handle(&mut app, &json!({ "kind": "delete_track", "trackId": t2 })).unwrap();
+        handle(&mut app, &json!({ "kind": "set_track_gain", "trackId": t1, "gainDb": -48.0 })).unwrap();
+        let plan_mute = plan_for(&app);
+        let sync_mute = render_manifest_clips(&mut app, &plan_mute.manifest, &cancel).unwrap();
+        assert_eq!(peak(&sync_mute[0]), 0.0);
+        let preview_mute = handle(&mut app, &json!({ "kind": "preview_bounce", "normalize": false })).unwrap();
+        assert_eq!(preview_mute["bouncePreview"]["samples"][0]["silent"], json!(true));
     }
 }

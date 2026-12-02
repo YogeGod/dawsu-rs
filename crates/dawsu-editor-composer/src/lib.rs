@@ -19,7 +19,7 @@ pub use batch::{
     PatternStampOptions, Policy, quantize_stamp_volume,
 };
 pub use sound_sets::{MOMENT_HITNORMAL, SetHitnormal};
-pub use workflows::{RangeOperation, VolumeScope};
+pub use workflows::{RangeOperation, SelectionScaleScope, VolumeScope};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct HitKey {

@@ -238,17 +238,37 @@ fn act(app: &mut Application, drums: &mut DrumView, action: DrumMapAction) {
     report(app, result);
 }
 
-/// The Hitsounds / Drums / Keysounds switch (the Tauri toolbar's mode buttons: Drums again opens
-/// Drum Map Setup) and, in the Drums view or with a VST3 loaded, the drum instrument slot. True
-/// when Keysounds mode was just entered.
-pub fn mode_bar(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: Option<&DrumViewSnapshot>, state: &mut DrumUi, keys: &mut bool) -> bool {
+/// The Hitsounds / Drums / Keysounds mode pills (`chrome::pill_compact`), polling any active VST3
+/// scan. Returns `true` when Keysounds mode was just entered.
+pub fn mode_bar_compact(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    drums: &mut DrumView,
+    view: Option<&DrumViewSnapshot>,
+    state: &mut DrumUi,
+    keys: &mut bool,
+    compact: bool,
+) -> bool {
     if state.scanning {
         poll_scan(app, state);
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
     }
     let enabled = view.is_some_and(|v| v.enabled);
     let open = app.document().is_some();
-    let pill = |ui: &mut egui::Ui, icon: &str, text: &str, on: bool| ui.add_enabled_ui(open, |ui| crate::chrome::pill(ui, crate::chrome::Pill { font: 12.0, icon_size: 13.0, ..crate::chrome::Pill::new(Some(icon), text, on) })).inner;
+    let pill = |ui: &mut egui::Ui, icon: &str, text: &str, on: bool| {
+        ui.add_enabled_ui(open, |ui| {
+            crate::chrome::pill_compact(
+                ui,
+                crate::chrome::Pill {
+                    font: 12.0,
+                    icon_size: 13.0,
+                    ..crate::chrome::Pill::new(Some(icon), text, on)
+                },
+                compact,
+            )
+        })
+        .inner
+    };
     if pill(ui, "ModeHitsounds", "Hitsounds", !enabled && !*keys).on_hover_text("The hitsound lanes").clicked() {
         *keys = false;
         if enabled {
@@ -268,7 +288,42 @@ pub fn mode_bar(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, 
     if entered {
         *keys = true;
     }
-    let live = app.drum_vst().map(|v| (v.plugin_name.clone(), v.plugin_uid.clone().unwrap_or_default(), v.plugin_path.clone(), v.is_enabled(), v.routed_notes().len()));
+    entered
+}
+
+/// Conditional Drum VST3 instrument slot + `EditInstrument` button wrapped in its own black well
+/// for the scrollable center ribbon strip (keeps pinned Left Modes compact even in Drums mode).
+/// Returns `true` when rendered so the caller can emit a trailing gap.
+#[allow(dead_code)]
+pub fn drum_instrument_well(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    drums: &mut DrumView,
+    view: Option<&DrumViewSnapshot>,
+    state: &mut DrumUi,
+    keys: bool,
+) -> bool {
+    let enabled = view.is_some_and(|v| v.enabled);
+    let live = app.drum_vst().map(|v| {
+        (v.plugin_name.clone(), v.plugin_uid.clone().unwrap_or_default(), v.plugin_path.clone(), v.is_enabled(), v.routed_notes().len())
+    });
+    if (enabled && !keys) || live.is_some() || state.force_open_picker {
+        crate::chrome::well(ui, 32.0, |ui| instrument_slot(ui, app, drums, live, state));
+        true
+    } else {
+        false
+    }
+}
+
+/// The Hitsounds / Drums / Keysounds switch (the Tauri toolbar's mode buttons: Drums again opens
+/// Drum Map Setup) and, in the Drums view or with a VST3 loaded, the drum instrument slot. True
+/// when Keysounds mode was just entered.
+pub fn mode_bar(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: Option<&DrumViewSnapshot>, state: &mut DrumUi, keys: &mut bool) -> bool {
+    let entered = mode_bar_compact(ui, app, drums, view, state, keys, false);
+    let enabled = view.is_some_and(|v| v.enabled);
+    let live = app.drum_vst().map(|v| {
+        (v.plugin_name.clone(), v.plugin_uid.clone().unwrap_or_default(), v.plugin_path.clone(), v.is_enabled(), v.routed_notes().len())
+    });
     if (enabled && !*keys) || live.is_some() || state.force_open_picker {
         instrument_slot(ui, app, drums, live, state);
     }

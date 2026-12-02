@@ -763,7 +763,7 @@ fn editor_view(ui: &mut egui::Ui, app: &mut Application) {
     ui.label(RichText::new("Panels").strong());
     let mut show_browser = app.preferences().show_browser;
     let was_browser = show_browser;
-    crate::chrome::switch_row(ui, &mut show_browser, "Show Browser panel", true);
+    crate::chrome::switch_row(ui, &mut show_browser, "Show Right Zone (Media) panel", true);
     if show_browser != was_browser {
         app.update_preferences(|p| p.show_browser = show_browser);
         app.save_preferences();

@@ -1,0 +1,493 @@
+#![allow(dead_code)]
+//! Edge-pinned compact/full workspace ribbon (Wave 2 `W2-Q4`):
+//! - **Pinned Left** (outside horizontal scroll): `Modes` well (`Hitsounds | Drums | Keysounds`).
+//! - **Center** (horizontal `ScrollArea`): conditional Drum VST3 slot -> `Tools` -> `Vol` (always
+//!   full, immediately after `Tools` per `M2`) -> `Audition` + `Object lines` -> `Playhead` ->
+//!   `Snap` (always full) + Grid `▾` -> conditional Keysounds `Ghosts` + `Typing` well.
+//! - **Pinned Right** (outside horizontal scroll): `Compact toolbar` (`30×30`) + `6 px` gap +
+//!   3-zone switches well (`Inspector`, `Volume and Mixer`, `Right Zone`).
+
+use crate::{chrome, drums, keysounds, popovers, roll, snap, theme, timeline, tools};
+use dawsu_application::{
+    Application,
+    drum_view::{DrumView, DrumViewSnapshot},
+    view::SceneSnapshot,
+};
+use eframe::egui::{self, Color32, CornerRadius, Rect, Sense, Stroke, Vec2, pos2, vec2};
+
+/// Fixed ribbon bar height matching `#editor-ribbon`.
+pub const RIBBON_HEIGHT: f32 = 43.0;
+const COMPACT_BTN_SIZE: Vec2 = vec2(30.0, 30.0);
+const ZONE_BTN_SIZE: Vec2 = vec2(28.0, 26.0);
+const RIGHT_INNER_GAP: f32 = 6.0;
+/// Exact width of the pinned right group: `30×30` Compact button + `6 px` gap + `32 px` Zone well
+/// (`3 px` margins + 3 × `28 px` toggles + 2 × `2 px` gaps = `94 px`) = `130 px`.
+pub const RIGHT_GROUP_WIDTH: f32 = COMPACT_BTN_SIZE.x + RIGHT_INNER_GAP + (6.0 + 3.0 * ZONE_BTN_SIZE.x + 2.0 * 2.0);
+
+/// Actions the workspace ribbon asks `Native` to perform after rendering.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RibbonAsk {
+    pub toggle_mixer: bool,
+    pub entered_keysounds: bool,
+    pub lanes_changed: bool,
+}
+
+/// Borrowed application and shell state needed to render the 3-region workspace ribbon.
+pub struct RibbonCtx<'a> {
+    pub app: &'a mut Application,
+    pub scene: Option<&'a SceneSnapshot>,
+    pub drums: &'a mut DrumView,
+    pub drum_view: Option<&'a DrumViewSnapshot>,
+    pub drum_ui: &'a mut drums::DrumUi,
+    pub keys_mode: &'a mut bool,
+    pub snap_group: Option<snap::Group>,
+    pub lanes: &'a timeline::Lanes,
+    pub lane_options: &'a mut popovers::LaneOptions,
+    pub centre: &'a mut bool,
+    pub roll: &'a mut roll::Roll,
+    pub mixer_active: bool,
+}
+
+/// Partitions `row_rect` into non-overlapping `(left_rect, center_rect, right_rect)` slices:
+/// `right_rect` is anchored flush right, `left_rect` flush left (clamped before `right_rect`),
+/// and `center_rect` spans the remaining middle region with non-negative width.
+pub fn partition_ribbon_rects(row_rect: Rect, left_width: f32, right_width: f32, gap: f32) -> (Rect, Rect, Rect) {
+    let left_w = left_width.max(0.0);
+    let right_w = right_width.max(0.0);
+    let gap = gap.max(0.0);
+    let right_left = (row_rect.right() - right_w).max(row_rect.left());
+    let right_rect = Rect::from_min_max(pos2(right_left, row_rect.top()), row_rect.right_bottom());
+    let left_right = (row_rect.left() + left_w).min(right_rect.left());
+    let left_rect = Rect::from_min_max(row_rect.left_top(), pos2(left_right, row_rect.bottom()));
+    let center_left = (left_rect.right() + gap).min(right_rect.left());
+    let center_right = (right_rect.left() - gap).max(center_left);
+    let center_rect = Rect::from_min_max(pos2(center_left, row_rect.top()), pos2(center_right, row_rect.bottom()));
+    (left_rect, center_rect, right_rect)
+}
+
+/// Renders the `43 px` top workspace ribbon panel with edge-pinned Left Modes, scrollable Center
+/// toolbar, and edge-pinned Right Compact + Zone toggles.
+pub fn show(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk {
+    let chrome_fill = theme::palette().chrome;
+    let compact = ctx.app.preferences().compact_toolbar;
+    let h_margin: i8 = if compact { 12 } else { 16 };
+    egui::Panel::top("transport")
+        .exact_size(RIBBON_HEIGHT)
+        .frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(h_margin, 0)))
+        .show(ui, |ui| show_contents(ui, ctx))
+        .inner
+}
+
+/// Renders the 3-region ribbon inside an already-allocated `row_rect` (used by [`show`] and unit tests).
+pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk {
+    let compact = ctx.app.preferences().compact_toolbar;
+    let gap = if compact { 6.0 } else { 8.0 };
+    let row_rect = ui.max_rect();
+    let (_, _, right_rect) = partition_ribbon_rects(row_rect, 0.0, RIGHT_GROUP_WIDTH, gap);
+
+    let mut ask = RibbonAsk::default();
+    let mut measured_left_w = 0.0;
+
+    // 1. Pinned Left: Modes well rendered directly on `ui` (OUTSIDE horizontal scroll).
+    let left_cap = Rect::from_min_max(row_rect.left_top(), pos2(right_rect.left(), row_rect.bottom()));
+    if left_cap.width() > 1.0 {
+        let left_out = ui.scope_builder(egui::UiBuilder::new().max_rect(left_cap), |ui| {
+            ui.set_clip_rect(left_cap);
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let entered = chrome::well(ui, 32.0, |ui| {
+                    drums::mode_bar_compact(
+                        ui,
+                        ctx.app,
+                        ctx.drums,
+                        ctx.drum_view,
+                        ctx.drum_ui,
+                        ctx.keys_mode,
+                        compact,
+                    )
+                });
+                (entered, (ui.min_rect().right() - row_rect.left()).max(0.0))
+            })
+            .inner
+        });
+        ask.entered_keysounds = left_out.inner.0;
+        measured_left_w = left_out.inner.1;
+    }
+
+    let (_left_rect, center_rect, right_rect) = partition_ribbon_rects(row_rect, measured_left_w, RIGHT_GROUP_WIDTH, gap);
+
+    // 2. Center: Horizontally scrollable toolbar strip strictly clamped between Left and Right.
+    if center_rect.width() > 1.0 {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(center_rect), |ui| {
+            ui.set_clip_rect(center_rect);
+            ui.style_mut().spacing.scroll.bar_width = 5.0;
+            egui::ScrollArea::horizontal()
+                .id_salt("editor-ribbon")
+                .max_width(center_rect.width())
+                .auto_shrink([false, false])
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                .show(ui, |ui| {
+                    ui.set_min_height(center_rect.height());
+                    ui.horizontal_centered(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        if drums::drum_instrument_well(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, *ctx.keys_mode) {
+                            ui.add_space(gap);
+                        }
+                        if tools::show_compact(
+                            ui,
+                            ctx.app,
+                            ctx.scene,
+                            *ctx.keys_mode,
+                            ctx.snap_group,
+                            ctx.lanes,
+                            ctx.lane_options,
+                            ctx.centre,
+                            compact,
+                        ) {
+                            ask.lanes_changed = true;
+                        }
+                        if *ctx.keys_mode {
+                            ui.add_space(gap);
+                            keysounds_toggles_well(ui, ctx.roll, compact);
+                        }
+                    });
+                });
+        });
+    }
+
+    // 3. Pinned Right: Compact toolbar toggle + 3-zone switches well (OUTSIDE horizontal scroll).
+    if right_rect.width() > 1.0 {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
+            ui.set_clip_rect(right_rect);
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                if compact_toggle_button(ui, compact).clicked() {
+                    ctx.app.set_compact_toolbar(!compact);
+                }
+                ui.add_space(RIGHT_INNER_GAP);
+                if zone_switches_well(ui, ctx.app, ctx.mixer_active) {
+                    ask.toggle_mixer = true;
+                }
+            });
+        });
+    }
+
+    ask
+}
+
+fn compact_toggle_button(ui: &mut egui::Ui, compact: bool) -> egui::Response {
+    let p = theme::palette();
+    let (rect, resp) = ui.allocate_exact_size(COMPACT_BTN_SIZE, Sense::click());
+    let fill = if compact {
+        p.accent
+    } else if resp.hovered() {
+        p.hover
+    } else {
+        p.control
+    };
+    let stroke = if compact { Stroke::NONE } else { Stroke::new(1.0, p.border) };
+    let ink = if compact {
+        p.accent_ink
+    } else if resp.hovered() {
+        p.text
+    } else {
+        p.secondary
+    };
+    ui.painter().rect(rect, CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
+    if let Some(tex) = chrome::icon(ui.ctx(), "ChevronsDownUp") {
+        let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(15.0));
+        ui.painter().image(tex.id(), icon_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), ink);
+    }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, compact, "Compact toolbar"));
+    let tip = if compact {
+        "Compact toolbar (on) — click to show full text labels"
+    } else {
+        "Compact toolbar — switch to icon-only pills"
+    };
+    resp.on_hover_text(tip)
+}
+
+/// Pinned Right 3-zone switch well (`Inspector` | `Volume and Mixer` | `Right Zone`).
+/// Returns `true` when the `"Volume and Mixer"` toggle was clicked.
+fn zone_switches_well(ui: &mut egui::Ui, app: &mut Application, mixer_active: bool) -> bool {
+    let p = theme::palette();
+    let show_inspector = app.preferences().show_inspector;
+    let show_browser = app.preferences().show_browser;
+    let mut toggle_mixer = false;
+
+    chrome::well(ui, 32.0, |ui| {
+        let zones = [
+            ("PanelLeft", show_inspector, "Inspector", "Toggle Left Inspector panel", 0u8),
+            ("Sliders", mixer_active, "Volume and Mixer", "Toggle Volume and Mixer drawer", 1u8),
+            ("PanelRight", show_browser, "Right Zone", "Toggle Right Zone panel (Media, History, Bookmarks, Difficulty)", 2u8),
+        ];
+        for (icon, on, label, tip, which) in zones {
+            let ink = if on { p.accent } else { p.muted };
+            let btn = chrome::icon_button(ui, icon, ZONE_BTN_SIZE, 15.0, Color32::TRANSPARENT, p.selected, on, ink);
+            btn.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
+            if btn.on_hover_text(tip).clicked() {
+                match which {
+                    0 => {
+                        app.update_preferences(|pr| pr.show_inspector = !show_inspector);
+                        app.save_preferences();
+                    }
+                    1 => toggle_mixer = true,
+                    _ => {
+                        app.update_preferences(|pr| pr.show_browser = !show_browser);
+                        app.save_preferences();
+                    }
+                }
+            }
+        }
+    });
+    toggle_mixer
+}
+
+fn keysounds_toggles_well(ui: &mut egui::Ui, roll: &mut roll::Roll, compact: bool) {
+    chrome::well(ui, 32.0, |ui| {
+        let ghosts = chrome::pill_compact(
+            ui,
+            chrome::Pill {
+                font: 12.0,
+                icon_size: 13.0,
+                accent_border: true,
+                ..chrome::Pill::new(Some("Layers"), "Ghosts", roll.ghosts)
+            },
+            compact,
+        );
+        if ghosts.on_hover_text("The other tracks' notes, greyed").clicked() {
+            roll.ghosts = !roll.ghosts;
+        }
+        let typing_readout = roll.typing.enabled.then(|| keysounds::typing_readout(&roll.typing));
+        let typing_label = if !compact && let Some(ref r) = typing_readout {
+            format!("Typing {r}")
+        } else {
+            "Typing".to_string()
+        };
+        let typing_tip = match typing_readout {
+            Some(r) if compact => format!("Musical Typing ({r}, Alt+K): A to ' play white keys, W E T Y U O P black keys; Z X octave, C V velocity"),
+            _ => "Musical Typing (Alt+K): A to ' play white keys, W E T Y U O P black keys; Z X octave, C V velocity".to_string(),
+        };
+        let typing = chrome::pill_compact(
+            ui,
+            chrome::Pill {
+                font: 12.0,
+                icon_size: 13.0,
+                accent_border: true,
+                ..chrome::Pill::new(Some("Keyboard"), &typing_label, roll.typing.enabled)
+            },
+            compact,
+        );
+        if typing.on_hover_text(typing_tip).clicked() {
+            roll.typing.enabled = !roll.typing.enabled;
+            roll.held.clear();
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dawsu_application::view::snapshot_view;
+    use dawsu_test_support::Scratch;
+
+    fn assert_partition_invariants(width: f32, left_w: f32, right_w: f32, gap: f32) -> (Rect, Rect, Rect) {
+        let row = Rect::from_min_size(pos2(12.0, 52.0), vec2(width, RIBBON_HEIGHT));
+        let (left, center, right) = partition_ribbon_rects(row, left_w, right_w, gap);
+        assert_eq!(left.left(), row.left(), "left must anchor flush left at width={width}");
+        assert_eq!(right.right(), row.right(), "right must anchor flush right at width={width}");
+        assert!(left.width() >= 0.0, "left width non-negative at width={width}");
+        assert!(center.width() >= 0.0, "center width non-negative at width={width}");
+        assert!(right.width() >= 0.0, "right width non-negative at width={width}");
+        assert!(left.right() <= center.left() + 0.01, "left must not overlap center at width={width}");
+        assert!(center.right() <= right.left() + 0.01, "center must not overlap right at width={width}");
+        assert!(left.right() <= right.left() + 0.01, "left must not overlap right at width={width}");
+        assert_eq!(left.height(), RIBBON_HEIGHT);
+        assert_eq!(center.height(), RIBBON_HEIGHT);
+        assert_eq!(right.height(), RIBBON_HEIGHT);
+        (left, center, right)
+    }
+
+    #[test]
+    fn partition_ribbon_rects_anchors_edges_and_never_overlaps_across_widths() {
+        for width in [1600.0, 1024.0, 900.0, 400.0] {
+            let (l, c, r) = assert_partition_invariants(width, 94.0, RIGHT_GROUP_WIDTH, 6.0);
+            assert_eq!(l.width(), 94.0);
+            assert_eq!(r.width(), RIGHT_GROUP_WIDTH);
+            assert_eq!(c.width(), width - 94.0 - RIGHT_GROUP_WIDTH - 12.0);
+        }
+        // Ultra-narrow edge cases where left + right + 2*gap exceeds row width (full modes = 240 px).
+        let (l400, c400, r400) = assert_partition_invariants(400.0, 240.0, RIGHT_GROUP_WIDTH, 8.0);
+        assert_eq!(l400.width(), 240.0);
+        assert_eq!(r400.width(), RIGHT_GROUP_WIDTH);
+        assert_eq!(c400.width(), 400.0 - 240.0 - RIGHT_GROUP_WIDTH - 16.0);
+
+        let (_l200, c200, r200) = assert_partition_invariants(200.0, 240.0, RIGHT_GROUP_WIDTH, 8.0);
+        assert_eq!(r200.width(), RIGHT_GROUP_WIDTH);
+        assert_eq!(c200.width(), 0.0, "center collapses cleanly to 0 when left+right exceeds row");
+    }
+
+    fn open_test_app(name: &str) -> (Scratch, Application) {
+        let scratch = Scratch::new(name);
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        std::fs::write(
+            &map,
+            "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
+        )
+        .unwrap();
+        let mut app = Application::with_data_root(scratch.path("data"));
+        app.request_open(map);
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        (scratch, app)
+    }
+
+    fn collect_button_rects(out: &egui::FullOutput) -> Vec<(String, Rect)> {
+        let update = out.platform_output.accesskit_update.as_ref().expect("accesskit tree");
+        update
+            .nodes
+            .iter()
+            .filter_map(|(_, node)| {
+                if node.role() != egui::accesskit::Role::Button {
+                    return None;
+                }
+                let label = node.label()?.to_string();
+                let bounds = node.bounds()?;
+                Some((label, Rect::from_min_max(pos2(bounds.x0 as f32, bounds.y0 as f32), pos2(bounds.x1 as f32, bounds.y1 as f32))))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn compact_ribbon_fits_1024px_without_overflow_and_full_keeps_insert_vol_visible() {
+        let (_scratch, mut app) = open_test_app("ribbon-layout-fit");
+        let scene = snapshot_view(&app, true).scene.expect("scene");
+        let lanes = timeline::lanes_of(&scene);
+        let mut drums = DrumView::for_editor();
+        let mut drum_ui = drums::DrumUi::default();
+        let mut lane_options = popovers::LaneOptions::default();
+        let mut centre = false;
+        let mut roll = roll::Roll::default();
+        let mut keys_mode = false;
+
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        ctx.enable_accesskit();
+
+        let mut render_at = |app: &mut Application, width: f32, keys_mode: &mut bool| {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 640.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let _ = show(
+                    ui,
+                    RibbonCtx {
+                        app,
+                        scene: Some(&scene),
+                        drums: &mut drums,
+                        drum_view: None,
+                        drum_ui: &mut drum_ui,
+                        keys_mode,
+                        snap_group: None,
+                        lanes: &lanes,
+                        lane_options: &mut lane_options,
+                        centre: &mut centre,
+                        roll: &mut roll,
+                        mixer_active: false,
+                    },
+                );
+            });
+            out.textures_delta.clear();
+            collect_button_rects(&out)
+        };
+
+        // 1. Full mode at 1024 px: "Insert volume presets" must lie cleanly inside viewport left of Pinned Right.
+        app.set_compact_toolbar(false);
+        let _ = render_at(&mut app, 1024.0, &mut keys_mode);
+        let full_btns = render_at(&mut app, 1024.0, &mut keys_mode);
+        let find_btn = |btns: &[(String, Rect)], label: &str| -> Rect {
+            let found: Vec<Rect> = btns.iter().filter(|(l, _)| l == label).map(|(_, r)| *r).collect();
+            assert_eq!(found.len(), 1, "expected exactly 1 button {label:?}, found {found:?} (all={btns:?})");
+            found[0]
+        };
+        let vol_full = find_btn(&full_btns, "Insert volume presets");
+        let compact_full = find_btn(&full_btns, "Compact toolbar");
+        assert!(
+            vol_full.right() <= compact_full.left(),
+            "Full mode at 1024 px must keep Insert volume presets ({vol_full:?}) visible left of Compact ({compact_full:?})"
+        );
+
+        // 2. Compact mode at 1024 px (Hitsounds): every control fits cleanly left of Pinned Right with zero scroll!
+        app.set_compact_toolbar(true);
+        let _ = render_at(&mut app, 1024.0, &mut keys_mode);
+        let compact_btns = render_at(&mut app, 1024.0, &mut keys_mode);
+        let compact_btn = find_btn(&compact_btns, "Compact toolbar");
+        let right_zone_btn = find_btn(&compact_btns, "Right Zone");
+        assert!(right_zone_btn.right() <= 1024.0, "Right Zone must stay inside 1024 px: {right_zone_btn:?}");
+
+        for label in [
+            "Hitsounds",
+            "Drums",
+            "Keysounds",
+            "Select",
+            "Draw",
+            "Erase",
+            "Insert volume presets",
+            "Audition",
+            "Object lines",
+            "Follow",
+            "Centre",
+            "Return on stop",
+        ] {
+            let r = find_btn(&compact_btns, label);
+            assert!(
+                r.right() <= compact_btn.left(),
+                "Compact 1024 px: {label:?} ({r:?}) must sit strictly left of Pinned Right ({compact_btn:?})"
+            );
+        }
+        // Audition and Object lines remain adjacent inside one well (< 24 px apart).
+        let aud = find_btn(&compact_btns, "Audition");
+        let obj = find_btn(&compact_btns, "Object lines");
+        assert!(
+            obj.left() >= aud.right() - 1.0 && obj.left() - aud.right() < 24.0,
+            "Audition ({aud:?}) and Object lines ({obj:?}) must stay adjacent in compact mode"
+        );
+        // Snap mode button ("Grid" or "Objects") must also fit completely left of Pinned Right!
+        let snap_mode_rect = compact_btns
+            .iter()
+            .find(|(l, _)| l == "Grid" || l == "Objects")
+            .map(|(_, r)| *r)
+            .expect("Snap Grid/Objects button must render");
+        assert!(
+            snap_mode_rect.right() <= compact_btn.left(),
+            "Compact 1024 px: Snap mode ({snap_mode_rect:?}) must fit left of Pinned Right ({compact_btn:?})"
+        );
+        // Verify zero horizontal overflow in the ScrollArea: Grid options "▾" (rightmost item in Snap) fits!
+        let rightmost_center = compact_btns
+            .iter()
+            .filter(|(l, _)| !matches!(l.as_str(), "Compact toolbar" | "Inspector" | "Volume and Mixer" | "Right Zone"))
+            .map(|(_, r)| r.right())
+            .fold(0.0f32, f32::max);
+        assert!(
+            rightmost_center <= compact_btn.left() - 4.0,
+            "Compact 1024 px center strip must fit with zero horizontal scroll: rightmost={rightmost_center}, pinned_right_left={}",
+            compact_btn.left()
+        );
+
+        // 3. Compact mode at 1024 px (Keysounds): Ghosts & Typing also preserve AccessKit labels and fit cleanly!
+        keys_mode = true;
+        let _ = render_at(&mut app, 1024.0, &mut keys_mode);
+        let ks_btns = render_at(&mut app, 1024.0, &mut keys_mode);
+        let ks_compact = find_btn(&ks_btns, "Compact toolbar");
+        for label in ["Ghosts", "Typing"] {
+            let r = find_btn(&ks_btns, label);
+            assert!(
+                r.right() <= ks_compact.left(),
+                "Compact Keysounds 1024 px: {label:?} ({r:?}) must fit left of Pinned Right ({ks_compact:?})"
+            );
+        }
+    }
+}
