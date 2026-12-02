@@ -1079,7 +1079,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let vh_suppressed = ramp || draw_tool;
         let vol_owned = !view.mixer && !view.pressing && view.vol_handles.owns_pointer(volume_lane, &vol_handle_bars, |t| time_left + view.x_of(t), pos, ui.input(|i| i.modifiers), vh_suppressed, pressed_left, 10.0);
         let on_lanes = !vol_owned && lanes.contains(pos) && !(max_scroll > 0.0 && scrollbar.contains(pos)) && response.hovered() && (boxes || lane_at(pos.y, false).is_some());
-        let vol_hover = response.hovered() || (vh_suppressed && !egui::Popup::is_any_open(ui.ctx()) && ui.ctx().layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background) && view.vol_handles.contains_handle(pos));
+        let vol_hover = response.hovered() || ((vh_suppressed || ui.input(|i| i.modifiers.ctrl || i.modifiers.command)) && !egui::Popup::is_any_open(ui.ctx()) && ui.ctx().layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background) && view.vol_handles.contains_handle(pos));
         let on_volume = !view.mixer && !vol_owned && volume_lane.contains(pos) && vol_hover;
         let value = volume_at(pos.y, volume_lane.top(), volume_lane.height());
         let pressed_at = if on_volume_press(pressed_left || pressed_right, ui.input(|i| i.modifiers.alt)) { nearest_hit_ms(lanes_data, ms, &volume_scope, 10.0 * view.ms_per_px).unwrap_or(ms) } else { ms };

@@ -870,6 +870,43 @@ fn smooth_volume_and_velocity_draw_with_draw_tool_and_alt() {
         "Single Ctrl+Z must undo the entire Alt volume paint stroke"
     );
 
+    // 2b. Ctrl+drag on a selected bar directly underneath a live TopRight pill runs Spread cleanly.
+    // First give bars distinct volumes (40, 80, 100) via a Draw sweep, then marquee-select all 3.
+    harness.get_by_label("Draw").click();
+    harness.run_steps(2);
+    drag_with_mods(
+        &mut harness,
+        egui::pos2(x_before, lane_bot - 50.0),
+        egui::pos2(x_after, lane_top + 5.0),
+        egui::Modifiers::NONE,
+    );
+    let pre_spread = moment_volumes(harness.state());
+    assert!(pre_spread[2] > pre_spread[0] + 20, "need distinct volumes before spread: {pre_spread:?}");
+    harness.get_by_label("Select").click();
+    harness.run_steps(2);
+    drag_with_mods(
+        &mut harness,
+        egui::pos2(x_before, mid_y),
+        egui::pos2(x_after, mid_y),
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(selection_count(harness.state()), 3);
+    let bar2_under_pill = egui::pos2(tl + harness.state().view.x_of(2000.0), lane_top + 15.0);
+    drag_with_mods(
+        &mut harness,
+        bar2_under_pill,
+        egui::pos2(bar2_under_pill.x, bar2_under_pill.y + 40.0),
+        CTRL,
+    );
+    let after_spread = moment_volumes(harness.state());
+    assert_ne!(
+        after_spread, pre_spread,
+        "Ctrl+drag on a selected bar under a live handle pill must trigger volume spread, not be swallowed"
+    );
+    harness.key_press_modifiers(CTRL, egui::Key::Z);
+    harness.run_steps(2);
+    assert_eq!(moment_volumes(harness.state()), pre_spread);
+
     // 3. Keysounds Velocity lane with Draw tool and Select+Alt: smooth multi-bar paint in 1 undo step.
     harness
         .get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds")
@@ -921,6 +958,23 @@ fn smooth_volume_and_velocity_draw_with_draw_tool_and_alt() {
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(3);
     assert_eq!(vels(harness.state()), vec![80, 80, 80], "Single Ctrl+Z undoes Keysounds velocity paint");
+
+    // Keysounds Draw vertical scrub clicking right edge of bar 0 (x + 4.5 px) stays anchored smoothly.
+    let bar0_right_edge = ks_tl + harness.state().view.x_of(1000.0) + 4.5;
+    drag_with_mods(
+        &mut harness,
+        egui::pos2(bar0_right_edge, mid_y),
+        egui::pos2(bar0_right_edge, lane_top + 12.0),
+        egui::Modifiers::NONE,
+    );
+    let ks_scrub = vels(harness.state());
+    assert!(
+        ks_scrub[0] >= 105 && ks_scrub[1] == 80 && ks_scrub[2] == 80,
+        "Keysounds Draw vertical scrub on right edge of bar must stay anchored, not freeze: {ks_scrub:?}"
+    );
+    harness.key_press_modifiers(CTRL, egui::Key::Z);
+    harness.run_steps(3);
+    assert_eq!(vels(harness.state()), vec![80, 80, 80]);
 
     // Keysounds Select tool + Alt held: smooth multi-bar velocity paint in 1 undo step.
     harness.get_by_label("Select").click();

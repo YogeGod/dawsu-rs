@@ -18,6 +18,7 @@ pub(super) enum ControllerStroke {
         scope: Option<BTreeSet<SampleIdentity>>,
         active_lane: Option<SampleIdentity>,
         zoom: f64,
+        anchor: Option<(MomentId, f64)>,
     },
     Spread(VolumeSpread),
     Transform(crate::controller_transform::VolumeTransformStroke),
@@ -210,6 +211,15 @@ impl ControllerStroke {
         let hits = composer.hitsounds();
         let moments = hits.moments();
         let (label, mut stroke) = if input.mods.alt() || tool == ToolKind::Draw {
+            let click_reach_ms = (10.0 / zoom.max(1e-4)).max(5.0);
+            let anchor = moments
+                .iter()
+                .enumerate()
+                .filter(|(_, moment)| scope.is_none() || moment_in_scope(hits, moment, scope))
+                .map(|(id, moment)| (MomentId(id), moment.time().ms(), (moment.time().ms() - point.0).abs()))
+                .filter(|(_, _, dist)| *dist <= click_reach_ms)
+                .min_by(|(_, _, a), (_, _, b)| a.total_cmp(b))
+                .map(|(id, t, _)| (id, t));
             (
                 "Paint volumes",
                 Self::Paint {
@@ -218,6 +228,7 @@ impl ControllerStroke {
                     scope: scope.cloned(),
                     active_lane: active_lane.cloned(),
                     zoom,
+                    anchor,
                 },
             )
         } else if let Some(nearest) = moments
@@ -355,9 +366,11 @@ impl ControllerStroke {
                     (bar, value)
                 })
                 .collect(),
-            Self::Paint { last, originals, scope, active_lane, zoom } => {
+            Self::Paint { last, originals, scope, active_lane, zoom, anchor } => {
                 let from = last.0.min(current.0);
                 let to = last.0.max(current.0);
+                let click_reach_ms = (10.0 / (*zoom).max(1e-4)).max(5.0);
+                let stem_ms = (3.5 / (*zoom).max(1e-4)).max(5.0);
                 let hits = composer.hitsounds();
                 let moments: Vec<_> = hits
                     .moments()
@@ -367,21 +380,30 @@ impl ControllerStroke {
                     .map(|(id, moment)| (moment.time().ms(), MomentId(id)))
                     .filter(|(time, _)| (from..=to).contains(time))
                     .collect();
-                let mut values = ramp(&moments, *last, current, RampShape::Linear);
-                if values.is_empty() {
-                    let reach_px = if (to - from) < 1e-6 { 10.0 } else { 3.5 };
-                    let reach_ms = (reach_px / (*zoom).max(1e-4)).max(5.0);
-                    if let Some((_, id)) = hits
+                if let Some((anchor_id, anchor_t)) = *anchor
+                    && ((current.0 - anchor_t).abs() > click_reach_ms
+                        || moments.iter().any(|(_, id)| *id != anchor_id))
+                {
+                    *anchor = None;
+                }
+                let mut values: Vec<(MomentId, i32)> = if let Some((anchor_id, _)) = *anchor {
+                    vec![(anchor_id, current.1)]
+                } else if (to - from) < 1e-6 {
+                    moments.iter().map(|&(_, id)| (id, current.1)).collect()
+                } else {
+                    ramp(&moments, *last, current, RampShape::Linear)
+                };
+                if values.is_empty()
+                    && let Some((_, id)) = hits
                         .moments()
                         .iter()
                         .enumerate()
                         .filter(|(_, moment)| scope.is_none() || moment_in_scope(hits, moment, scope.as_ref()))
                         .map(|(id, moment)| ((moment.time().ms() - current.0).abs(), MomentId(id)))
-                        .filter(|(dist, _)| *dist <= reach_ms)
+                        .filter(|(dist, _)| *dist <= stem_ms)
                         .min_by(|(a, _), (b, _)| a.total_cmp(b))
-                    {
-                        values.push((id, current.1));
-                    }
+                {
+                    values.push((id, current.1));
                 }
                 *last = current;
                 for (id, _) in &values {
@@ -614,13 +636,25 @@ mod tests {
         assert_eq!(c.history.can_undo(), before_undo);
         assert_eq!((c.hitsounds().moments()[0].hit_volume(&normal), c.hitsounds().moments()[1].hit_volume(&normal)), (80, 100));
 
-        // Click slightly off-center (within 10 px) + tiny vertical wobble scrubs the bar immediately.
-        let mut tap =
-            ControllerStroke::start(&mut c, bar(1006.0, 40.0, Mods::NONE), 1.0, Some(&scope), Some(&normal), ToolKind::Draw).unwrap();
+        // Vertical drag at exact bar timestamp updates live on every frame (no 1-frame ramp lag).
+        let mut exact =
+            ControllerStroke::start(&mut c, bar(1000.0, 40.0, Mods::NONE), 0.2, Some(&scope), Some(&normal), ToolKind::Draw).unwrap();
         assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 40);
-        tap.apply(&mut c, bar(1003.0, 55.0, Mods::NONE));
+        exact.apply(&mut c, bar(1000.0, 90.0, Mods::NONE));
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 90);
+        exact.apply(&mut c, bar(1000.0, 20.0, Mods::NONE));
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 20);
+        exact.finish(&mut c, bar(1000.0, 20.0, Mods::NONE));
+        c.undo();
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 80);
+
+        // Click 6 px off-center (30 ms at zoom 0.2) + 1 px wobble stays smoothly anchored until unanchored.
+        let mut tap =
+            ControllerStroke::start(&mut c, bar(1030.0, 40.0, Mods::NONE), 0.2, Some(&scope), Some(&normal), ToolKind::Draw).unwrap();
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 40);
+        tap.apply(&mut c, bar(1035.0, 55.0, Mods::NONE));
         assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 55);
-        tap.finish(&mut c, bar(1003.0, 55.0, Mods::NONE));
+        tap.finish(&mut c, bar(1035.0, 55.0, Mods::NONE));
         c.undo();
         assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 80);
 

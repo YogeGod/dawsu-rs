@@ -433,7 +433,7 @@ pub fn show_overlay(
             let hovered_pill = !suppressed
                 && (resp.hovered() || hover.is_some_and(|p| hit_rect.contains(p) && !pointer_occluded(p)));
             any_hovered |= hovered_pill;
-            if !state.is_dragging() {
+            if !state.is_dragging() && !suppressed {
                 resp.on_hover_text(mode.tooltip());
             }
             if !started_drag && !state.is_active() && cfg.allow_marquee && !suppressed && pressed_left

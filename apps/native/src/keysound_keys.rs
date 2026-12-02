@@ -14,24 +14,44 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug)]
 pub struct VelPaint {
     last: (f64, u8),
+    anchor_ms: Option<f64>,
+    reach_ms: f64,
     touched: BTreeMap<usize, u8>,
 }
 
 impl VelPaint {
     pub fn start(notes: &[keysounds::Note], ms: f64, vel: u8, reach_ms: f64) -> Self {
         let mut touched = BTreeMap::new();
-        if let Some(note) = notes
+        let anchor_ms = notes
             .iter()
             .filter(|n| (n.start_ms - ms).abs() <= reach_ms)
             .min_by(|a, b| (a.start_ms - ms).abs().total_cmp(&(b.start_ms - ms).abs()))
-        {
-            touched.insert(note.index, vel);
+            .map(|n| n.start_ms);
+        if let Some(t) = anchor_ms {
+            for note in notes.iter().filter(|n| (n.start_ms - t).abs() <= 0.5) {
+                touched.insert(note.index, vel);
+            }
         }
-        Self { last: (ms, vel), touched }
+        Self { last: (ms, vel), anchor_ms, reach_ms, touched }
     }
 
     pub fn apply(&mut self, notes: &[keysounds::Note], ms: f64, vel: u8, stem_ms: f64) {
         let (from, to) = (self.last.0.min(ms), self.last.0.max(ms));
+        if let Some(t) = self.anchor_ms
+            && ((ms - t).abs() > self.reach_ms
+                || notes
+                    .iter()
+                    .any(|n| (from..=to).contains(&n.start_ms) && (n.start_ms - t).abs() > 0.5))
+        {
+            self.anchor_ms = None;
+        }
+        if let Some(t) = self.anchor_ms {
+            for note in notes.iter().filter(|n| (n.start_ms - t).abs() <= 0.5) {
+                self.touched.insert(note.index, vel);
+            }
+            self.last = (ms, vel);
+            return;
+        }
         let span = ms - self.last.0;
         let mut hit_any = false;
         for note in notes {
@@ -49,12 +69,15 @@ impl VelPaint {
             }
         }
         if !hit_any
-            && let Some(note) = notes
+            && let Some(t) = notes
                 .iter()
                 .filter(|n| (n.start_ms - ms).abs() <= stem_ms)
                 .min_by(|a, b| (a.start_ms - ms).abs().total_cmp(&(b.start_ms - ms).abs()))
+                .map(|n| n.start_ms)
         {
-            self.touched.insert(note.index, vel);
+            for note in notes.iter().filter(|n| (n.start_ms - t).abs() <= 0.5) {
+                self.touched.insert(note.index, vel);
+            }
         }
         self.last = (ms, vel);
     }
