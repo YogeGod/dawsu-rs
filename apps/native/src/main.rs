@@ -72,6 +72,7 @@ mod transport;
 mod volume_bubble;
 mod volume_handles;
 mod volume_handles_paint;
+mod workspace_zones;
 #[cfg(test)]
 mod smoke_tests;
 
@@ -205,8 +206,8 @@ struct Native {
     strip_matched: std::collections::HashMap<PathBuf, usize>,
     /// Last persisted UI zoom factor.
     last_zoom: f32,
-    /// Where the Browser and Inspector were drawn last frame (the status bar's hover hints).
-    panel_rects: (Option<egui::Rect>, Option<egui::Rect>),
+    /// Where the Left Inspector and Right Zone were drawn last frame (status bar hover hints + tests).
+    zones: workspace_zones::ZoneRects,
     /// Background osu! link worker (`find_open_osu_map` / `reload_osu_editor`).
     osu_link_rx: Option<std::sync::mpsc::Receiver<OsuLinkDone>>,
     #[cfg(test)]
@@ -296,7 +297,7 @@ impl Native {
             drum_vst: drum_vst::DrumVstWindow::default(),
             revert: revert::Revert::default(),
             next_problem: 0,
-            panel_rects: Default::default(),
+            zones: workspace_zones::ZoneRects::default(),
             ribbon: diagnostics::Ribbon::default(),
             map_preview: true,
             preview_window: false,
@@ -431,15 +432,15 @@ impl Native {
         }
     }
 
-    /// Fits the whole difficulty across the visible timeline width (Browser and Inspector are 252 px).
+    /// Fits the whole difficulty across the visible timeline width (Left Inspector and Right Zone).
     fn fit_timeline(&mut self, ctx: &egui::Context) {
         let total = ctx.content_rect().width();
         let prefs = self.app.preferences();
         let width = f64::from(
             total
                 - timeline::header_width(total)
-                - if prefs.show_browser { 252.0 } else { 0.0 }
-                - if prefs.show_inspector { 252.0 } else { 0.0 },
+                - if prefs.show_inspector { workspace_zones::LEFT_INSPECTOR_W } else { 0.0 }
+                - if prefs.show_browser { workspace_zones::RIGHT_ZONE_W } else { 0.0 },
         )
         .max(200.0);
         self.view.start_ms = 0.0;
@@ -1041,7 +1042,7 @@ impl Native {
         }
         if showing_start {
             self.mixer_rect = None;
-            self.panel_rects = (None, None);
+            self.zones = workspace_zones::ZoneRects::default();
             self.view.mixer = false;
             egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::palette().canvas)).show(ui, |ui| {
                 if let Some(start::Ask::Preferences(tab)) = start::show(ui, &mut self.app, &mut self.start) {
@@ -1085,8 +1086,8 @@ impl Native {
         });
         // The status bar, with the hover hints for where the pointer is (Tauri `hintZoneFromTarget`).
         let pointer = ctx.input(|i| i.pointer.hover_pos());
-        let inside = |r: Option<egui::Rect>| pointer.zip(r).is_some_and(|(p, r)| r.contains(p));
-        let zone = if inside(self.mixer_rect) { "mixer" } else if inside(self.panel_rects.0) { "browser" } else if inside(self.panel_rects.1) { "inspector" } else if pointer.is_some() { "timeline" } else { "" };
+        let right_tab = workspace_zones::RightZoneTab::from_pref(&self.app.preferences().right_zone_tab);
+        let zone = workspace_zones::hover_zone(pointer, self.mixer_rect, self.zones, right_tab);
         let zoom = 1.0 / self.view.ms_per_px;
         // The status bar follows the active colour scheme (`#303036` in Obsidian).
         let asked = egui::Panel::bottom("status").exact_size(32.0).frame(egui::Frame::new().fill(theme::palette().hover).inner_margin(egui::Margin::symmetric(12, 0))).show(ui, |ui| status::show(ui, &mut self.app, self.scene.as_ref(), zone, zoom, &mut self.next_problem)).inner;
@@ -1097,91 +1098,35 @@ impl Native {
             Some(status::Ask::Audio) => self.prefs.show_tab("audio"),
             None => {}
         }
-        // View › Browser and View › Inspector fold their panels.
-        let (mut show_browser, mut show_inspector) = (self.app.preferences().show_browser, self.app.preferences().show_inspector);
-        // The side panels as Tauri's: 246 px on the panel colour with a 6 px dock grip on the canvas
-        // colour towards the timeline, and a title row with its fold button.
-        let grip_colour = theme::palette().canvas;
-        let side = |left: i8, right: i8| egui::Frame::new().fill(theme::palette().panel).inner_margin(egui::Margin { left, right, top: 0, bottom: 0 });
-        let browser_panel = egui::Panel::left("browser").exact_size(252.0).frame(side(8, 14)).show_collapsible(ui, &mut show_browser, |ui| {
-            let r = ui.max_rect();
-            ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(r.right() + 8.0, r.top()), egui::pos2(r.right() + 14.0, r.bottom())), 0.0, grip_colour);
-            ui.add_space(0.0);
-            if chrome::panel_title(ui, "Browser", "PanelLeft") {
-                self.app.update_preferences(|p| p.show_browser = false);
-                self.app.save_preferences();
+        // Cubase 3-Zone side panels: Left Inspector + tabbed Right Zone (Media | History | Bookmarks | Difficulty).
+        let zone_outcome = workspace_zones::show(
+            ui,
+            workspace_zones::ZoneContext {
+                app: &mut self.app,
+                scene: self.scene.as_ref(),
+                lanes: &self.lanes,
+                inspector: &mut self.inspector,
+                browser: &mut self.browser,
+                roll: &mut self.roll,
+                preview: &mut self.preview,
+                map_preview: self.map_preview,
+                preview_window: &mut self.preview_window,
+                keys_mode: self.keys_mode,
+            },
+        );
+        self.zones = zone_outcome.rects;
+        match zone_outcome.inspector_ask {
+            Some(inspector::Ask::Generate) => self.generate.open(&self.app),
+            Some(inspector::Ask::NewDifficulty) => self.app.command("newDiff"),
+            Some(inspector::Ask::Copy) => {
+                if !self.app.is_busy()
+                    && let Some(scene) = self.scene.as_ref()
+                {
+                    self.copy = copy_dialog::CopyDialog::start(scene);
+                }
             }
-            browser::show(ui, &mut self.app, self.scene.as_ref(), &mut self.browser);
-        });
-        let inspector_panel = egui::Panel::right("inspector").exact_size(252.0).frame(side(18, 2)).show_collapsible(ui, &mut show_inspector, |ui| {
-            let r = ui.max_rect();
-            ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(r.left() - 18.0, r.top()), egui::pos2(r.left() - 12.0, r.bottom())), 0.0, grip_colour);
-            // The title keeps Tauri's 12 px right margin; the list below runs to the panel's edge with
-            // an always-shown scroll bar in the 15 px gutter, as Tauri's Inspector scrolls.
-            egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 10, top: 0, bottom: 0 }).show(ui, |ui| {
-                if chrome::panel_title(ui, "Inspector", "PanelRight") {
-                    self.app.update_preferences(|p| p.show_inspector = false);
-                    self.app.save_preferences();
-                }
-            });
-            if self.keys_mode {
-                egui::Panel::bottom("inspector-ks-foot").frame(egui::Frame::NONE).show(ui, |ui| {
-                    roll::inspector_footer(ui, &mut self.app, &mut self.roll);
-                });
-            }
-            let inner = ui.style().clone();
-            let style = ui.style_mut();
-            style.spacing.scroll = egui::style::ScrollStyle { bar_width: 9.0, bar_inner_margin: 12.0, bar_outer_margin: 1.0, dormant_background_opacity: 1.0, active_background_opacity: 1.0, interact_background_opacity: 1.0, dormant_handle_opacity: 1.0, active_handle_opacity: 1.0, interact_handle_opacity: 1.0, ..egui::style::ScrollStyle::solid() };
-            let p = theme::palette();
-            style.visuals.extreme_bg_color = p.control;
-            style.visuals.widgets.inactive.bg_fill = p.muted;
-            egui::ScrollArea::vertical().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).show(ui, |ui| {
-                ui.set_style(inner);
-                if self.keys_mode {
-                    roll::inspector(ui, &mut self.app, &mut self.roll, self.scene.as_ref().is_some_and(|s| s.snap));
-                }
-                // The map preview sits at the top of the Inspector while View › Map preview is on.
-                if self.map_preview {
-                    let (app, state, window) = (&self.app, &mut self.preview, &mut self.preview_window);
-                    let top = ui.cursor().top();
-                    inspector::collapsing(ui, "Map preview", true, |ui| {
-                        if *window {
-                            ui.label(egui::RichText::new("The map preview is in its own window.").color(theme::palette().secondary));
-                            if inspector::button(ui, true, "Show it here").clicked() {
-                                *window = false;
-                            }
-                        } else {
-                            preview::show(ui, app, state, 176.0);
-                            if ui.add_sized([ui.available_width(), 26.0], egui::Button::new("Open in its own window")).clicked() {
-                                *window = true;
-                            }
-                        }
-                    });
-                    inspector::static_grip(ui, top);
-                }
-                match inspector::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.inspector, self.keys_mode) {
-                    Some(inspector::Ask::Generate) => self.generate.open(&self.app),
-                    Some(inspector::Ask::NewDifficulty) => self.app.command("newDiff"),
-                    Some(inspector::Ask::Copy) => {
-                        if !self.app.is_busy()
-                            && let Some(scene) = self.scene.as_ref()
-                        {
-                            self.copy = copy_dialog::CopyDialog::start(scene);
-                        }
-                    }
-                    Some(inspector::Ask::MergeSettings) => self.inspector.open_merge_settings(&self.app),
-                    None => {}
-                }
-            });
-        });
-        self.panel_rects = (browser_panel.map(|r| r.response.rect), inspector_panel.map(|r| r.response.rect));
-        // A panel folded or opened from its own edge is kept, as the menu toggle keeps it.
-        if (show_browser, show_inspector) != (self.app.preferences().show_browser, self.app.preferences().show_inspector) {
-            self.app.update_preferences(|p| {
-                p.show_browser = show_browser;
-                p.show_inspector = show_inspector;
-            });
-            self.app.save_preferences();
+            Some(inspector::Ask::MergeSettings) => self.inspector.open_merge_settings(&self.app),
+            None => {}
         }
         self.view.mixer = self.mixer.open && self.app.preferences().show_controller;
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {

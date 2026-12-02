@@ -885,7 +885,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             }
         }
     }
-    if !song_splitter_active
+    if !song_splitter_active && !view.pressing && !view.vol_handles.is_active()
         && let Some(pos) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged())
     {
         if overview.contains(pos) {

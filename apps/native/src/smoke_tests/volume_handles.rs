@@ -461,8 +461,8 @@ fn keysounds_velocity_marquee_handle_drag_and_undo() {
     // Marquee drag in Keysounds Velocity lane selects all 3 notes and reveals the 5 handles.
     let tl = harness
         .state()
-        .panel_rects
-        .0
+        .zones
+        .left_inspector
         .map_or(harness.ctx.content_rect().left(), |r| r.right())
         + crate::timeline::header_width(harness.ctx.content_rect().width());
     let x0 = tl + harness.state().view.x_of(850.0);
@@ -931,8 +931,8 @@ fn smooth_volume_and_velocity_draw_with_draw_tool_and_alt() {
     harness.run_steps(3);
     let ks_tl = harness
         .state()
-        .panel_rects
-        .0
+        .zones
+        .left_inspector
         .map_or(harness.ctx.content_rect().left(), |r| r.right())
         + crate::timeline::header_width(harness.ctx.content_rect().width());
     let ks_x0 = ks_tl + harness.state().view.x_of(850.0);

@@ -763,14 +763,14 @@ fn editor_view(ui: &mut egui::Ui, app: &mut Application) {
     ui.label(RichText::new("Panels").strong());
     let mut show_browser = app.preferences().show_browser;
     let was_browser = show_browser;
-    crate::chrome::switch_row(ui, &mut show_browser, "Show Browser panel", true);
+    crate::chrome::switch_row(ui, &mut show_browser, "Show Right Zone panel", true);
     if show_browser != was_browser {
         app.update_preferences(|p| p.show_browser = show_browser);
         app.save_preferences();
     }
     let mut show_inspector = app.preferences().show_inspector;
     let was_inspector = show_inspector;
-    crate::chrome::switch_row(ui, &mut show_inspector, "Show Inspector panel", true);
+    crate::chrome::switch_row(ui, &mut show_inspector, "Show Left Inspector panel", true);
     if show_inspector != was_inspector {
         app.update_preferences(|p| p.show_inspector = show_inspector);
         app.save_preferences();

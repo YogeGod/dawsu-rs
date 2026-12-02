@@ -103,8 +103,8 @@ pub const MENUS: [(&str, &[Row]); 6] = [
         Row::Item { id: "deleteActiveLane", label: "Delete active lane…", command: None },
     ]),
     ("View", &[
-        Row::Item { id: "browser", label: "Browser", command: None },
-        Row::Item { id: "inspector", label: "Inspector", command: None },
+        Row::Item { id: "inspector", label: "Left Inspector", command: None },
+        Row::Item { id: "browser", label: "Right Zone", command: None },
         Row::Item { id: "volumePanel", label: "Volume and Mixer", command: None },
         Row::Item { id: "mapPreview", label: "Map preview", command: None },
         Row::Item { id: "laneNames", label: "Lane names", command: None },
