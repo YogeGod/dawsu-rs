@@ -240,3 +240,130 @@ fn panels_command_palette_and_modes_render_without_error() {
 
     assert!(harness.state().app.error().is_none());
 }
+
+#[test]
+fn wave2_shortcuts_and_palette_requests_work_on_start_and_editor() {
+    let scratch = Scratch::new("kittest-wave2-shortcuts");
+    let map_path = copy_fixture_map(
+        &scratch,
+        "synthetic/custom-samples-and-edges.osu",
+        "dawsu! - Save Pack (dawsu! tests) [Test].osu",
+    );
+
+    let mut harness = build_harness(&scratch);
+    harness.run_steps(2);
+
+    // On Start screen: F1 opens Preferences -> Shortcuts, Ctrl+O triggers open-map dialog request.
+    harness.key_press(egui::Key::F1);
+    harness.run_steps(2);
+    assert!(harness.state().prefs.open, "F1 on Start should open Preferences");
+    assert_eq!(harness.state().prefs.tab, "shortcuts");
+    harness.state_mut().prefs.open = false;
+    harness.run_steps(1);
+
+    harness.key_press_modifiers(CTRL, egui::Key::O);
+    harness.run_steps(2);
+    assert_eq!(harness.state().open_map_dialog_requests, 1, "Ctrl+O on Start should drain shortcut open request");
+    assert!(!harness.state_mut().app.take_shortcut_open_request());
+
+    // In Editor: reviewOutput, importOsz, and openFolder must dispatch before edit_dialog cancels them.
+    open_copied_map(&mut harness, map_path);
+    harness.state_mut().app.command("reviewOutput");
+    harness.run_steps(2);
+    assert!(harness.state().export.open, "reviewOutput command should open Export window");
+    harness.state_mut().export.open = false;
+    harness.run_steps(1);
+
+    harness.state_mut().app.command("importOsz");
+    harness.run_steps(2);
+    assert_eq!(harness.state().import_osz_dialog_requests, 1, "importOsz command should open .osz picker");
+
+    harness.state_mut().app.command("openFolder");
+    harness.run_steps(2);
+    assert!(harness.state().app.requested_edit().is_none(), "openFolder should be consumed");
+    assert!(harness.state().app.error().is_none(), "openFolder on open map should succeed");
+}
+
+#[test]
+fn wave2_closing_cancel_disarms_update_and_save_finishes_closing() {
+    let scratch = Scratch::new("kittest-wave2-closing");
+    let map_path = copy_fixture_map(
+        &scratch,
+        "synthetic/custom-samples-and-edges.osu",
+        "dawsu! - Save Pack (dawsu! tests) [Test].osu",
+    );
+
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map_path.clone());
+    harness.state_mut().app.reset_fresh_open_for_tests();
+    harness.run_steps(1);
+    let lane_count = harness.state().scene.as_ref().unwrap().lanes.len();
+    assert!((0..lane_count).any(|row| harness.state_mut().app.toggle_step_hit(row, 0.0)));
+    harness.run_steps(2);
+    assert!(harness.state().app.is_dirty());
+
+    // Arm a staged update inside the data folder so `arm_verified_download` succeeds.
+    let updates_dir = dawsu_application::data_folder().join("updates");
+    fs::create_dir_all(&updates_dir).expect("create updates dir");
+    let staged_exe = updates_dir.join(format!("dawsu-setup-test-{}.exe", std::process::id()));
+    fs::write(&staged_exe, b"test-installer-bytes").expect("write staged exe");
+    let sha = dawsu_foundation::digest::sha256_hex(b"test-installer-bytes");
+    harness.state().update_state.record_download(updater::VerifiedDownload {
+        version: "9.9.9".into(),
+        path: staged_exe.clone(),
+        expected_sha256: sha,
+        kind: updater::UpdatePackageKind::Installer,
+    });
+    harness
+        .state()
+        .update_state
+        .arm_verified_download(&dawsu_application::data_folder())
+        .expect("arm verified download");
+    harness.state_mut().prefs.update_armed = true;
+
+    // Request window close while dirty -> modal appears; clicking Cancel disarms the staged update.
+    harness.input_mut().events.push(egui::Event::WindowFocused(true));
+    harness.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+    harness.run_steps(2);
+    assert!(harness.state().closing.asking, "closing dirty map must show quit modal");
+
+    harness.get_by_label("Cancel").click();
+    harness.run_steps(2);
+    assert!(!harness.state().closing.asking);
+    assert!(!harness.state().prefs.update_armed, "Cancel must clear prefs.update_armed");
+    assert!(harness.state().update_state.take_armed().is_none(), "Cancel must disarm StagedUpdate");
+
+    // Re-request close and click Save -> must save cleanly and finish closing (`closing.allowed`).
+    harness.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+    harness.run_steps(2);
+    assert!(harness.state().closing.asking);
+    harness.get_by_label("Save").click();
+    step_until(&mut harness, Duration::from_secs(10), |n| n.closing.allowed);
+    assert!(!harness.state().closing.pending_close_after_save);
+    assert!(!harness.state().app.is_dirty());
+    let _ = fs::remove_file(&staged_exe);
+}
+
+#[test]
+fn wave2_dropped_folder_resolves_hitsounds_first_and_tool_picker_switches_tool() {
+    let scratch = Scratch::new("kittest-wave2-drop-picker");
+    let dir = scratch.path("dropped-mapset");
+    fs::create_dir_all(&dir).unwrap();
+    let normal = dir.join("Artist - Song [Normal].osu");
+    let hs = dir.join("Artist - Song [Hitsounds].osu");
+    fs::write(&normal, save_pack_bytes("synthetic/custom-samples-and-edges.osu")).unwrap();
+    assert_eq!(crate::resolve_dropped_path(std::slice::from_ref(&dir)), Some(normal.clone()));
+    fs::write(&hs, save_pack_bytes("synthetic/custom-samples-and-edges.osu")).unwrap();
+    assert_eq!(crate::resolve_dropped_path(std::slice::from_ref(&dir)), Some(hs));
+
+    // Verify tool picker popup opens when requested and switches active tool on click.
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, normal);
+    harness.state_mut().app.set_tool(dawsu_editor::tools::ToolKind::Select);
+    harness.state_mut().tool_picker = Some(egui::pos2(300.0, 300.0));
+    harness.run_steps(2);
+    harness.get_by_label("Draw").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().app.tool(), dawsu_editor::tools::ToolKind::Draw);
+    assert!(harness.state().tool_picker.is_none());
+}

@@ -1982,7 +1982,6 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 }
             }
             let channel = track_meta.as_ref().map_or(0, |m| m.0);
-            let mut vst3_clip: Option<Arc<AudioClip>> = None;
             if let Some(ref instance_id) = live_id {
                 let _ = app.vst3.send_preview_note(
                     instance_id,
@@ -2009,36 +2008,51 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 });
             if let Some((plugin_path, plugin_uid)) = vst3_info
                 && app.vst3.is_sidecar_available()
+                && let Ok(host_exe) = app.vst3.host_executable()
             {
                 let events =
                     chord_midi_events(channel, &[pitch], velocity, duration_ms, KEYSOUND_RENDER_RATE);
-                let saved_state = track_meta.as_ref().and_then(|m| m.3.as_deref());
-                if let Ok(mut rendered) = app.vst3.render_midi_batches_via_vst3(
-                    crate::vst3::Vst3RenderTarget {
-                        live_instance_id: live_id.as_deref(),
-                        plugin_path: &plugin_path,
+                let state_b64 = live_id
+                    .as_deref()
+                    .and_then(|id| app.vst3.get_plugin_state(id).ok())
+                    .or_else(|| track_meta.as_ref().and_then(|m| m.3.clone()));
+                let shm_name = app.vst3.next_shm_name();
+                let tmp_dir = app.data_root.join("renders").join("preview-note");
+                let fallback_synth = live_id.is_none();
+                let (tx, rx) = std::sync::mpsc::channel();
+                app.async_jobs.keysounds_preview_rx = Some(rx);
+                std::thread::spawn(move || {
+                    let rendered = crate::vst3::render_midi_batches_standalone(
+                        host_exe,
+                        shm_name,
+                        tmp_dir,
+                        plugin_path,
                         plugin_uid,
-                        saved_state_b64: saved_state,
-                    },
-                    &[events],
-                    KEYSOUND_RENDER_RATE,
-                    None,
-                ) && let Some(samples) = rendered.pop()
-                    && !samples.is_empty()
-                {
-                    vst3_clip = Some(Arc::new(AudioClip {
-                        samples,
-                        channels: 2,
-                        sample_rate: KEYSOUND_RENDER_RATE,
-                    }));
-                }
+                        state_b64,
+                        &[events],
+                        KEYSOUND_RENDER_RATE,
+                        None,
+                    );
+                    if let Ok(mut batches) = rendered
+                        && let Some(samples) = batches.pop()
+                        && !samples.is_empty()
+                    {
+                        let clip = Arc::new(AudioClip {
+                            samples,
+                            channels: 2,
+                            sample_rate: KEYSOUND_RENDER_RATE,
+                        });
+                        let _ = tx.send((clip, 0.9));
+                    } else if fallback_synth {
+                        let _ = tx.send((synth_note_clip(pitch, velocity, duration_ms), 0.8));
+                    }
+                });
+                return Ok(json!({ "previewed": true }));
             }
-            if let Some(audio) = app.audio.as_ref() {
-                if let Some(clip) = vst3_clip {
-                    audio.audition(clip, 0.9);
-                } else if live_id.is_none() {
-                    audio.audition(synth_note_clip(pitch, velocity, duration_ms), 0.8);
-                }
+            if let Some(audio) = app.audio.as_ref()
+                && live_id.is_none()
+            {
+                audio.audition(synth_note_clip(pitch, velocity, duration_ms), 0.8);
             }
             // The caller only wants the sound; building the whole summary per key press is waste.
             return Ok(json!({ "previewed": true }));

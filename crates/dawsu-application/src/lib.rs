@@ -1233,6 +1233,16 @@ impl Application {
         }
         taken
     }
+    pub fn take_tool_picker_request(&mut self) -> bool {
+        let taken = self
+            .document
+            .as_mut()
+            .is_some_and(|d| std::mem::take(&mut d.composer.picker_requested));
+        if taken {
+            self.bump_view_revision();
+        }
+        taken
+    }
     pub fn take_bookmark_step(&mut self) -> Option<f64> {
         let taken = self.bookmark_step.take();
         if taken.is_some() {

@@ -222,7 +222,7 @@ fn meter_colour(peak: f64) -> Color32 {
 
 /// Exact Tauri `Fader.svelte` block: 30 px recessed slot with 22×12 `#cdcdcd` cap, middle right-aligned
 /// 9 px scale marks, and right 11 px stereo L/R meter (`#0a0a0a`, 1 px pad, 1 px gap).
-fn fader_in_rect(ui: &mut egui::Ui, rect: Rect, id: impl std::hash::Hash + std::fmt::Debug, gain: f64, (min, max): (f64, f64), (peak_l, peak_r): (f64, f64)) -> Option<f64> {
+fn fader_in_rect(ui: &mut egui::Ui, rect: Rect, id: impl std::hash::Hash + std::fmt::Debug, gain: f64, (min, max): (f64, f64), (peak_l, peak_r): (f64, f64)) -> (Option<f64>, bool) {
     let p = &crate::theme::palette();
     let slot = Rect::from_min_max(rect.min, Pos2::new(rect.left() + 30.0, rect.bottom()));
     let meter = Rect::from_min_max(Pos2::new(rect.right() - 11.0, rect.top()), rect.max);
@@ -284,7 +284,9 @@ fn fader_in_rect(ui: &mut egui::Ui, rect: Rect, id: impl std::hash::Hash + std::
             next = pressed;
         }
     }
-    next.filter(|g| (g - gain).abs() >= 0.0005).map(|g| g.clamp(min, max))
+    let next = next.filter(|g| (g - gain).abs() >= 0.0005).map(|g| g.clamp(min, max));
+    let committed = response.drag_stopped() || (next.is_some() && !response.dragged());
+    (next, committed)
 }
 
 #[derive(Clone, Copy)]
@@ -315,6 +317,7 @@ fn draw_strip_icon(painter: &egui::Painter, rect: Rect, kind: StripIcon, colour:
 /// What a strip asked for.
 enum StripAsk {
     Gain(f64),
+    CommitGain,
     Mute,
     Solo,
     Fx,
@@ -472,8 +475,12 @@ fn strip(
     // Fader fills the remaining vertical space cleanly between top bars and dB boxes.
     let fader_bottom = (box_y - 4.0).max(y + 44.0);
     let fader_rect = Rect::from_min_max(Pos2::new(x0, y), Pos2::new(x0 + inner_w, fader_bottom));
-    if let Some(next) = fader_in_rect(ui, fader_rect, id, gain, range, (peak, peak)) {
+    let (next, committed) = fader_in_rect(ui, fader_rect, id, gain, range, (peak, peak));
+    if let Some(next) = next {
         asks.push(StripAsk::Gain(next));
+    }
+    if committed {
+        asks.push(StripAsk::CommitGain);
     }
 
     // 1 px inset border drawn last so it crisply frames the strip and plate.
@@ -559,9 +566,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                         app.update_preferences(|p| p.song_gain = g.clamp(0.0, 1.0) as f32);
                                         app.gains_changed();
                                     }
+                                    StripAsk::CommitGain => app.save_preferences(),
                                     StripAsk::Mute => {
                                         app.update_preferences(|p| p.song_muted = !p.song_muted);
                                         app.gains_changed();
+                                        app.save_preferences();
                                     }
                                     StripAsk::Solo => app.set_song_solo(!app.song_solo()),
                                     StripAsk::Fx => toggle_fx(mixer, "song", "Song"),
@@ -589,9 +598,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                         app.update_preferences(|p| p.hitsound_gain = g.clamp(0.0, 2.0) as f32);
                                         app.gains_changed();
                                     }
+                                    StripAsk::CommitGain => app.save_preferences(),
                                     StripAsk::Mute => {
                                         app.update_preferences(|p| p.hitsounds_muted = !p.hitsounds_muted);
                                         app.gains_changed();
+                                        app.save_preferences();
                                     }
                                     StripAsk::Solo => app.set_hitsounds_solo(!app.hitsounds_solo()),
                                     StripAsk::Fx => toggle_fx(mixer, "hitsounds", "Hitsounds"),
@@ -636,6 +647,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                 ) {
                                     match ask {
                                         StripAsk::Gain(g) => dawsu_application::presentation::set_row_gain(app, row.scene_row, g as f32),
+                                        StripAsk::CommitGain => {}
                                         StripAsk::Mute | StripAsk::Solo => {
                                             let lanes: Vec<_> = row.keys.iter().filter_map(|k| dawsu_application::presentation::lane_by_key(app, k).ok()).collect();
                                             let clicked = lanes.first().cloned();
@@ -692,9 +704,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     let (fader_r, _) = ui.allocate_exact_size(egui::vec2(65.0, body_h.min(150.0)), egui::Sense::hover());
-                    if let Some(next) = fader_in_rect(ui, fader_r, "master", f64::from(prefs.master_gain), (0.2, 1.0), (master_l, master_r)) {
+                    let (next, committed) = fader_in_rect(ui, fader_r, "master", f64::from(prefs.master_gain), (0.2, 1.0), (master_l, master_r));
+                    if let Some(next) = next {
                         app.update_preferences(|p| p.master_gain = next.clamp(0.2, 1.0) as f32);
                         app.gains_changed();
+                    }
+                    if committed {
+                        app.save_preferences();
                     }
                     ui.vertical(|ui| {
                         ui.set_width(81.0);

@@ -100,6 +100,7 @@ pub(crate) struct AsyncJobsState {
     mixer_fx_result: Option<Result<MixerFxSnapshot, String>>,
     sound_set_save: Option<mpsc::Receiver<Result<(String, usize), SaveSetError>>>,
     sound_set_save_result: Option<Result<(), SaveSetError>>,
+    pub(crate) keysounds_preview_rx: Option<mpsc::Receiver<(Arc<dawsu_audio::AudioClip>, f32)>>,
 }
 
 impl AsyncJobsState {
@@ -111,6 +112,7 @@ impl AsyncJobsState {
             || self.mixer_fx_add.is_some()
             || self.mixer_fx_restore.is_some()
             || self.sound_set_save.is_some()
+            || self.keysounds_preview_rx.is_some()
     }
 
     /// Both bounces share `Application::bounce_cancel`: a second one would reset a pending
@@ -650,6 +652,11 @@ impl Application {
     }
 
     pub(crate) fn poll_async_jobs(&mut self) {
+        if let Some(Ok((clip, gain))) = try_take_channel(&mut self.async_jobs.keysounds_preview_rx)
+            && let Some(audio) = self.audio.as_ref()
+        {
+            audio.audition(clip, gain);
+        }
         if let Some(msg) = try_take_channel(&mut self.async_jobs.vst3_scan) {
             self.async_jobs.vst3_scan_result = Some(match msg {
                 Ok(Ok((report, blacklist, dirty))) => {

@@ -44,6 +44,9 @@ struct OpenTransaction<D> {
     depth: u32,
 }
 
+/// Maximum undo steps kept per document so long sessions stay bounded in memory.
+pub const MAX_HISTORY_STEPS: usize = 256;
+
 /// The edit history of one document.
 pub struct EditHistory<D: Clone> {
     doc: D,
@@ -156,6 +159,10 @@ impl<D: Clone> EditHistory<D> {
             affects_save: open.affects_save,
             other: open.before,
         });
+        while self.done.len() > MAX_HISTORY_STEPS {
+            self.done.remove(0);
+            self.clean = self.clean.and_then(|c| c.checked_sub(1));
+        }
         self.version += 1;
     }
 
@@ -276,5 +283,34 @@ impl<D: Clone> EditHistory<D> {
         } else {
             &self.undone[self.undone.len() - 1 - (i - self.done.len())]
         }
+    }
+}
+
+#[cfg(test)]
+mod cap_tests {
+    use super::*;
+
+    #[test]
+    fn history_caps_at_max_steps_and_updates_clean_position() {
+        let mut h = EditHistory::new(0usize);
+        for i in 1..=(MAX_HISTORY_STEPS + 20) {
+            let _ = h.apply("inc", true, |doc| {
+                *doc = i;
+                Ok::<_, ()>(())
+            });
+        }
+        assert_eq!(h.position(), MAX_HISTORY_STEPS);
+        assert!(h.is_dirty(), "evicted clean=0 state must leave history dirty");
+
+        h.mark_clean();
+        assert!(!h.is_dirty());
+        let _ = h.apply("extra", true, |doc| {
+            *doc += 1;
+            Ok::<_, ()>(())
+        });
+        assert_eq!(h.position(), MAX_HISTORY_STEPS);
+        assert!(h.is_dirty());
+        assert!(h.undo());
+        assert!(!h.is_dirty(), "shifting clean index on eviction must allow undo back to saved state");
     }
 }

@@ -49,11 +49,15 @@ pub fn announce(before: &View, after: &View, announced: &mut Option<String>) -> 
 
 impl Seen {
     /// Reads this frame's view and queues the toast it calls for.
-    pub fn frame(&mut self, now: View) {
+    /// Returns `true` when a difficulty Save just finished cleanly.
+    pub fn frame(&mut self, now: View) -> bool {
+        let mut saved = false;
         if let Some((title, body)) = announce(&self.before, &now, &mut self.announced) {
+            saved = matches!(title, "Saved" | "Saved to osu!lazer");
             crate::toasts::show(crate::toasts::Input { tone: "success", title: title.into(), body, ..Default::default() });
         }
         self.before = now;
+        saved
     }
 }
 

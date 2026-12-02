@@ -608,9 +608,9 @@ fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, vi
             report(app, result);
         }
     });
-    ui.label(RichText::new("Test plays nothing? Set your drum plug-in's note mapping to General MIDI, or use MIDI Learn.").weak().small());
+    ui.label(RichText::new("Test plays nothing? Set your drum plug-in's note mapping to General MIDI.").weak().small());
     egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-        egui::Grid::new("drum-editor").striped(true).num_columns(5).show(ui, |ui| {
+        egui::Grid::new("drum-editor").striped(true).num_columns(4).show(ui, |ui| {
             for row in &view.rows {
                 ui.label(&row.name);
                 ui.label(format_midi_note_label(row.midi_note));
@@ -619,7 +619,6 @@ fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, vi
                 {
                     vst.preview(row.midi_note.unwrap_or(36), 110);
                 }
-                ui.add_enabled(false, egui::Button::new("MIDI Learn")).on_disabled_hover_text("Connect a MIDI controller to use MIDI Learn");
                 egui::ComboBox::from_id_salt(("drum-choke", row.index)).selected_text(format_choke_group(row.choke_group)).show_ui(ui, |ui| {
                     for group in [None, Some(1), Some(2)] {
                         if ui.selectable_label(row.choke_group == group, format_choke_group(group)).clicked()

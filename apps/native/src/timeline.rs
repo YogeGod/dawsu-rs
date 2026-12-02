@@ -39,15 +39,32 @@ pub struct View {
     pub header_rects: Vec<(usize, Rect)>,
     /// The held press on the lanes is the right button (Tauri `gesture.button`), for its moves.
     pub press_right: bool,
+    /// Per-revision derived render caches (volume bars, overview bins/dots, object radii).
+    pub(crate) cache: RenderCache,
+}
+
+type NodeRadius = (f32, bool);
+type OverviewDot = (usize, usize, usize, i32);
+type OverviewBin = (usize, f32);
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct RenderCache {
+    node_radii: Option<(dawsu_application::ViewStateToken, u32, Vec<NodeRadius>)>,
+    volume_bars: Option<(dawsu_application::ViewStateToken, usize, Vec<VolumeBar>)>,
+    overview_dots: Option<(dawsu_application::ViewStateToken, usize, Vec<OverviewDot>)>,
+    overview_bins: Option<(dawsu_application::ViewStateToken, u64, Vec<OverviewBin>)>,
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false, cache: RenderCache::default() }
     }
 }
 
 impl View {
+    pub fn clear_cache(&mut self) {
+        self.cache = RenderCache::default();
+    }
     pub fn x_of(&self, ms: f64) -> f32 {
         ((ms - self.start_ms) / self.ms_per_px) as f32
     }
@@ -976,12 +993,37 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             _ => None,
         }
     };
-    let (pos, pressed_left, pressed_right, released_left, released_right, double) = ui.input(|i| {
+    let (pos, pressed_left, pressed_right, released_left, released_right, double, any_down) = ui.input(|i| {
         (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.secondary_pressed(), i.pointer.primary_released(), i.pointer.secondary_released(),
-         i.pointer.button_double_clicked(egui::PointerButton::Primary))
+         i.pointer.button_double_clicked(egui::PointerButton::Primary), i.pointer.any_down())
     });
+    let prev_pointer = view.last_pointer;
     let moved = pos.is_some() && pos != view.last_pointer;
-    view.last_pointer = pos;
+    if pos.is_some() {
+        view.last_pointer = pos;
+    }
+    if view.pressing && !any_down && pos.is_none() {
+        // Mouse released outside the OS window: close the active stroke using the last pointer position.
+        let fallback = prev_pointer.unwrap_or_else(|| lanes.center());
+        let ms = view.ms_of(fallback.x - time_left).max(0.0);
+        let row = view.last_row.unwrap_or(-1);
+        let right = view.press_right;
+        view.pressing = false;
+        view.press_right = false;
+        view.press_at = None;
+        actions.push(Action::Pointer {
+            phase: dawsu_application::PointerPhase::Up,
+            ms,
+            row,
+            x: f64::from(fallback.x - time_left),
+            y: f64::from(fallback.y - rows_top),
+            right,
+            clicks: 1,
+            visible_rows: visible_rows.clone(),
+            value: volume_lane.contains(fallback).then(|| f64::from(volume_at(fallback.y, volume_lane.top(), volume_lane.height()))),
+            volume_lanes: volume_scope.clone(),
+        });
+    }
     if let Some(pos) = pos {
         let ms = view.ms_of(pos.x - time_left).max(0.0);
         // A press starts a new gesture; its row is the last lane it passed over (-1 until one).
@@ -1059,7 +1101,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 view.press_at = None;
                 actions.push(pointer(dawsu_application::PointerPhase::Up, 1, right));
             }
-        } else if view.pressing && released {
+        } else if view.pressing && (released || !any_down) {
             view.pressing = false;
             view.press_right = false;
             view.press_at = None;
@@ -1345,7 +1387,17 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 objects_painter.rect_filled(Rect::from_min_max(Pos2::new(left.max(time_left), object_y - 2.5), Pos2::new(right.min(main.right()).max(left.max(time_left) + 1.0), object_y + 2.5)), 0.0, crate::wave::OBJECT_WHITE);
             }
         }
-        let radii = crate::wave::node_radii(&song.points, diameter);
+        let token = app.view_state_token();
+        let diam_bits = diameter.to_bits();
+        let radii_cached = view
+            .cache
+            .node_radii
+            .as_ref()
+            .is_some_and(|(t, d, _)| *t == token && *d == diam_bits);
+        if !radii_cached {
+            view.cache.node_radii = Some((token, diam_bits, crate::wave::node_radii(&song.points, diameter)));
+        }
+        let radii = &view.cache.node_radii.as_ref().expect("populated above").2;
         let digit = (diameter * 0.47).round().max(8.0);
         for (at, &(_, time, object)) in song.points.iter().enumerate() {
             let x = time_left + view.x_of(time);
@@ -1636,11 +1688,14 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 name_painter.galley(Pos2::new(name_left + 4.0, mid - galley.size().y / 2.0), galley, ink);
             }
         }
-        for (hit_index, (&ms, &volume)) in row.hits_ms.iter().zip(&row.volumes).enumerate() {
+        let vis_min_ms = view.ms_of(-6.0);
+        let vis_max_ms = view.ms_of(main.right() - time_left + 6.0);
+        let lo = row.hits_ms.partition_point(|&ms| ms < vis_min_ms);
+        let hi = row.hits_ms.partition_point(|&ms| ms <= vis_max_ms);
+        for hit_index in lo..hi {
+            let ms = row.hits_ms[hit_index];
+            let volume = row.volumes.get(hit_index).copied().flatten();
             let x = time_left + view.x_of(ms);
-            if x < time_left - 6.0 || x > main.right() + 6.0 {
-                continue;
-            }
             // Hit diamonds take their volume's colour; muted hits are grey (as the Tauri timeline draws them).
             let colour = volume.filter(|_| !row.muted).map_or(crate::theme::MUTED_HIT, crate::theme::volume_colour);
             // Tauri's `fillHitDiamond`: 8 px to each point; selected hits take a 2 px white ring,
@@ -1708,7 +1763,11 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             let row = &lanes_data.rows[*lane];
             let ms = view.ms_of(pos.x - time_left);
             let reach = 10.0 * view.ms_per_px;
-            let (hit, time) = row.hits_ms.iter().enumerate().filter(|(_, t)| (**t - ms).abs() <= reach).min_by(|a, b| (a.1 - ms).abs().total_cmp(&(b.1 - ms).abs()))?;
+            let lo = row.hits_ms.partition_point(|&t| t < ms - reach);
+            let hi = row.hits_ms.partition_point(|&t| t <= ms + reach);
+            let (hit, time) = (lo..hi)
+                .map(|i| (i, &row.hits_ms[i]))
+                .min_by(|a, b| (a.1 - ms).abs().total_cmp(&(b.1 - ms).abs()))?;
             let on_object = row.on_object.get(hit).copied().unwrap_or(false);
             let object = crate::hit_card::object_name(*time, on_object, &song.points, &song.combos);
             let set = row.group.map(crate::lanes::folder_name).filter(|_| row.set.as_str() != "");
@@ -1798,9 +1857,19 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     }
     // The bars: 5 px in the volume's colour with a 5 px cap (white when selected), a faint line
     // joining their tops, and a white tick for another shown hit's different volume.
-    let shown = volume_bars(lanes_data, app.active_lane());
+    let token = app.view_state_token();
+    let active_lane = app.active_lane();
+    let bars_cached = view
+        .cache
+        .volume_bars
+        .as_ref()
+        .is_some_and(|(t, a, _)| *t == token && *a == active_lane);
+    if !bars_cached {
+        view.cache.volume_bars = Some((token, active_lane, volume_bars(lanes_data, active_lane)));
+    }
+    let shown = &view.cache.volume_bars.as_ref().expect("populated above").2;
     let mut previous: Option<Pos2> = None;
-    for bar in &shown {
+    for bar in shown {
         let x = time_left + view.x_of(bar.ms);
         let top = y_of(bar.volume as f32);
         let point = Pos2::new(x, top);
@@ -1846,15 +1915,35 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         // lane row and column under them in its moment's volume band.
         let diamond = |c: Pos2, half: f32, fill: egui::Color32| painter.add(egui::Shape::convex_polygon(vec![Pos2::new(c.x, c.y - half), Pos2::new(c.x + half, c.y), Pos2::new(c.x, c.y + half), Pos2::new(c.x - half, c.y)], fill, Stroke::NONE));
         let band = Rect::from_min_max(Pos2::new(strip.left(), overview.top()), Pos2::new(strip.right(), overview.bottom()));
+        let token = app.view_state_token();
         let columns = OVERVIEW_COLUMNS.min((band.width() / 3.0) as usize).max(1);
-        let dots = if band.height() >= 28.0 { overview_dots(&lanes_data.overview, song.duration_ms, columns) } else { Vec::new() };
+        let dots_cached = view
+            .cache
+            .overview_dots
+            .as_ref()
+            .is_some_and(|(t, c, _)| *t == token && *c == columns);
+        if !dots_cached {
+            let computed = if band.height() >= 28.0 { overview_dots(&lanes_data.overview, song.duration_ms, columns) } else { Vec::new() };
+            view.cache.overview_dots = Some((token, columns, computed));
+        }
+        let dur_bits = song.duration_ms.to_bits();
+        let bins_cached = view
+            .cache
+            .overview_bins
+            .as_ref()
+            .is_some_and(|(t, d, _)| *t == token && *d == dur_bits);
+        if !bins_cached {
+            view.cache.overview_bins = Some((token, dur_bits, overview_bins(&song.points, song.duration_ms)));
+        }
+        let dots = &view.cache.overview_dots.as_ref().expect("populated above").2;
+        let bins = &view.cache.overview_bins.as_ref().expect("populated above").2;
         let object_y = if dots.is_empty() { band.center().y } else { band.top() + 7.0 };
-        for (col, strength) in overview_bins(&song.points, song.duration_ms) {
+        for &(col, strength) in bins {
             let x = band.left() + (col as f32 + 0.5) * band.width() / OVERVIEW_COLUMNS as f32;
             diamond(Pos2::new(x, object_y), if dots.is_empty() { 3.5 } else { 2.5 }, egui::Color32::from_rgba_unmultiplied(196, 196, 196, (strength * 255.0) as u8));
         }
         let (top, height) = (band.top() + 14.0, (band.height() - 18.0).max(10.0));
-        for (col, row, count, volume) in dots {
+        for &(col, row, count, volume) in dots {
             let x = band.left() + (col as f32 + 0.5) * band.width() / columns as f32;
             let y = if count > 1 { top + row as f32 * height / (count - 1) as f32 } else { top + height / 2.0 };
             diamond(Pos2::new(x, y), 2.0, overview_colour(volume));
