@@ -24,8 +24,13 @@ fn hitsound_only_export_conflict_keeps_the_export_button_ready_to_retry() {
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
     click_menu_item(&mut harness, "File", "Export…");
-    harness.get_by_label("Into the mapset").click();
-    harness.run_steps(1);
+    harness
+        .get_by(|node| {
+            node.role() == egui::accesskit::Role::ComboBox
+                && node.value().as_deref() == Some("Into the mapset")
+        })
+        .click();
+    harness.run_steps(2);
     harness.get_by_label("Hitsound-only folder").click();
     step_until(&mut harness, Duration::from_secs(10), |native| {
         native.app.export_status().preview.is_some_and(|preview| {
