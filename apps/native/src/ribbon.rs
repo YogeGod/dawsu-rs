@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Edge-pinned compact/full workspace ribbon (Wave 2 `W2-Q4`):
 //! - **Pinned Left** (outside horizontal scroll): `Modes` well (`Hitsounds | Drums | Keysounds`).
 //! - **Center** (horizontal `ScrollArea`): conditional Drum VST3 slot -> `Tools` -> `Vol` (always
@@ -489,5 +488,93 @@ mod tests {
                 "Compact Keysounds 1024 px: {label:?} ({r:?}) must fit left of Pinned Right ({ks_compact:?})"
             );
         }
+    }
+
+    #[test]
+    fn pinned_right_buttons_toggle_compact_zones_and_mixer_ask() {
+        let (_scratch, mut app) = open_test_app("ribbon-right-actions");
+        let scene = snapshot_view(&app, true).scene.expect("scene");
+        let lanes = timeline::lanes_of(&scene);
+        let mut drums = DrumView::for_editor();
+        let mut drum_ui = drums::DrumUi::default();
+        let mut lane_options = popovers::LaneOptions::default();
+        let mut centre = false;
+        let mut roll = roll::Roll::default();
+        let mut keys_mode = false;
+
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        ctx.enable_accesskit();
+
+        let mut step = |app: &mut Application, events: Vec<egui::Event>| -> (RibbonAsk, Vec<(String, Rect)>) {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 640.0))),
+                events,
+                ..Default::default()
+            };
+            let mut ask = RibbonAsk::default();
+            let mut out = ctx.run_ui(raw, |ui| {
+                ask = show(
+                    ui,
+                    RibbonCtx {
+                        app,
+                        scene: Some(&scene),
+                        drums: &mut drums,
+                        drum_view: None,
+                        drum_ui: &mut drum_ui,
+                        keys_mode: &mut keys_mode,
+                        snap_group: None,
+                        lanes: &lanes,
+                        lane_options: &mut lane_options,
+                        centre: &mut centre,
+                        roll: &mut roll,
+                        mixer_active: false,
+                    },
+                );
+            });
+            out.textures_delta.clear();
+            (ask, collect_button_rects(&out))
+        };
+
+        let (_, btns) = step(&mut app, vec![]);
+        let center_of = |label: &str| {
+            btns.iter()
+                .find(|(l, _)| l == label)
+                .map(|(_, r)| r.center())
+                .unwrap_or_else(|| panic!("missing button {label:?}"))
+        };
+
+        let click = |pos: egui::Pos2| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+
+        let before_compact = app.preferences().compact_toolbar;
+        let _ = step(&mut app, click(center_of("Compact toolbar")));
+        assert_eq!(app.preferences().compact_toolbar, !before_compact, "Compact toolbar button must toggle pref");
+
+        let before_insp = app.preferences().show_inspector;
+        let _ = step(&mut app, click(center_of("Inspector")));
+        assert_eq!(app.preferences().show_inspector, !before_insp, "Inspector button must toggle show_inspector");
+
+        let (mixer_ask, _) = step(&mut app, click(center_of("Volume and Mixer")));
+        assert!(mixer_ask.toggle_mixer, "Volume and Mixer button must set RibbonAsk::toggle_mixer");
+
+        let before_rz = app.preferences().show_browser;
+        let _ = step(&mut app, click(center_of("Right Zone")));
+        assert_eq!(app.preferences().show_browser, !before_rz, "Right Zone button must toggle show_browser");
     }
 }

@@ -294,7 +294,6 @@ pub fn mode_bar_compact(
 /// Conditional Drum VST3 instrument slot + `EditInstrument` button wrapped in its own black well
 /// for the scrollable center ribbon strip (keeps pinned Left Modes compact even in Drums mode).
 /// Returns `true` when rendered so the caller can emit a trailing gap.
-#[allow(dead_code)]
 pub fn drum_instrument_well(
     ui: &mut egui::Ui,
     app: &mut Application,
@@ -313,21 +312,6 @@ pub fn drum_instrument_well(
     } else {
         false
     }
-}
-
-/// The Hitsounds / Drums / Keysounds switch (the Tauri toolbar's mode buttons: Drums again opens
-/// Drum Map Setup) and, in the Drums view or with a VST3 loaded, the drum instrument slot. True
-/// when Keysounds mode was just entered.
-pub fn mode_bar(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: Option<&DrumViewSnapshot>, state: &mut DrumUi, keys: &mut bool) -> bool {
-    let entered = mode_bar_compact(ui, app, drums, view, state, keys, false);
-    let enabled = view.is_some_and(|v| v.enabled);
-    let live = app.drum_vst().map(|v| {
-        (v.plugin_name.clone(), v.plugin_uid.clone().unwrap_or_default(), v.plugin_path.clone(), v.is_enabled(), v.routed_notes().len())
-    });
-    if (enabled && !*keys) || live.is_some() || state.force_open_picker {
-        instrument_slot(ui, app, drums, live, state);
-    }
-    entered
 }
 
 /// True when a drum VST3 choice matches the already-loaded instrument by UID or path (PR #172).

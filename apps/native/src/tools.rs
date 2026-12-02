@@ -28,16 +28,9 @@ pub fn pills() -> [(ToolKind, &'static str); 7] {
     }))
 }
 
-/// The tool pills and Snap. In Keysounds mode only Select, Draw and Erase: the roll treats the
-/// other tools as Select (Tauri `rollTool`).
-/// Returns whether the lane options changed which lanes show.
-#[expect(clippy::too_many_arguments, reason = "the ribbon's groups, each owned elsewhere")]
-pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, keys: bool, group: Option<crate::snap::Group>, lanes: &crate::timeline::Lanes, lane_options: &mut crate::popovers::LaneOptions, centre: &mut bool) -> bool {
-    show_compact(ui, app, scene, keys, group, lanes, lane_options, centre, false)
-}
-
-/// Like [`show`], with a `compact` icon-only mode for Tools, Audition/Object lines, and Playhead
-/// while keeping `Vol` (`insert_volume_well`, immediately after Tools per `M2`) and `Snap` full.
+/// The tool pills and Snap, with a `compact` icon-only mode for Tools, Audition/Object lines, and
+/// Playhead while keeping `Vol` (`insert_volume_well`, immediately after Tools per `M2`) and `Snap`
+/// full. In Keysounds mode only Select, Draw and Erase appear. Returns whether lane options changed.
 #[expect(clippy::too_many_arguments, reason = "the ribbon's groups, each owned elsewhere")]
 pub fn show_compact(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, keys: bool, group: Option<crate::snap::Group>, lanes: &crate::timeline::Lanes, lane_options: &mut crate::popovers::LaneOptions, centre: &mut bool, compact: bool) -> bool {
     let mut lanes_changed = false;

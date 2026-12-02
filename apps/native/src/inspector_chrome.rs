@@ -23,7 +23,6 @@ pub fn volume_to_fraction(value: i32) -> f32 {
     (value.clamp(VOLUME_MIN, VOLUME_MAX) - VOLUME_MIN) as f32 / (VOLUME_MAX - VOLUME_MIN) as f32
 }
 
-#[allow(dead_code)]
 pub fn format_lane_gain_pct(gain: f32) -> String {
     let g = if gain.is_finite() { gain.clamp(LANE_GAIN_MIN, LANE_GAIN_MAX) } else { 1.0 };
     format!("{}%", (g * 100.0).round() as i32)
@@ -35,7 +34,6 @@ pub fn clamp_keysound_gain_db(gain_db: f64) -> f64 {
     if r.abs() < 0.05 { 0.0 } else { r }
 }
 
-#[allow(dead_code)]
 pub fn format_keysound_gain_db(gain_db: f64) -> String {
     if !gain_db.is_finite() { return if gain_db.is_sign_negative() { "-∞".into() } else { "0.0 dB".into() }; }
     if gain_db <= KEYSOUND_GAIN_MIN_DB { return "-∞".into(); }
@@ -131,7 +129,6 @@ pub fn section_header(ui: &mut egui::Ui, id_salt: &str, title: &str, a11y_label:
 }
 
 /// Custom-painted gradient horizontal volume slider (`5..=100%`) coloured with `theme::volume_colour`.
-#[allow(dead_code)]
 pub fn gradient_volume_slider(ui: &mut egui::Ui, id_salt: &str, value: &mut i32, enabled: bool) -> egui::Response {
     let p = crate::theme::palette();
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().max(48.0), 20.0), Sense::hover());
@@ -174,14 +171,12 @@ pub fn gradient_volume_slider(ui: &mut egui::Ui, id_salt: &str, value: &mut i32,
 }
 
 /// Persistent draft state for the sticky Track Header Strip gain slider (prevents 60 Hz Undo floods).
-#[allow(dead_code)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct TrackStripState {
     pub draft_gain: Option<(u64, f64)>,
     pub lane_draft_gain: Option<(usize, f32)>,
 }
 
-#[allow(dead_code)]
 impl TrackStripState {
     pub fn displayed_keysound_gain(&mut self, track_id: u64, live_db: f64) -> f64 {
         match self.draft_gain {
@@ -190,6 +185,7 @@ impl TrackStripState {
         }
     }
     pub fn set_keysound_draft(&mut self, track_id: u64, gain_db: f64) { self.draft_gain = Some((track_id, clamp_keysound_gain_db(gain_db))); }
+    #[cfg(test)]
     pub fn commit_keysound_draft(&mut self, track_id: u64, fallback_db: f64) -> f64 {
         match self.draft_gain.take() { Some((id, db)) if id == track_id => clamp_keysound_gain_db(db), _ => clamp_keysound_gain_db(fallback_db) }
     }
@@ -204,7 +200,6 @@ impl TrackStripState {
 }
 
 /// Actions emitted by [`track_header_strip`] for `workspace.rs` to dispatch cleanly.
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum TrackStripAsk {
     OpenSaveSoundSet,
@@ -216,7 +211,6 @@ pub enum TrackStripAsk {
 }
 
 /// Context passed into [`track_header_strip`].
-#[allow(dead_code)]
 pub struct TrackStripCtx<'a> {
     pub app: &'a mut Application,
     pub scene: Option<&'a SceneSnapshot>,
@@ -337,7 +331,6 @@ fn presets_menu_contents(ui: &mut egui::Ui, ctx: &mut TrackStripCtx<'_>, drums_a
 }
 
 /// Sticky compact top Track Header Strip (`<= 62 px` tall, `w2-q2-inspector.png` Option A).
-#[allow(dead_code)]
 pub fn track_header_strip(ui: &mut egui::Ui, ctx: &mut TrackStripCtx<'_>, state: &mut TrackStripState) -> Option<TrackStripAsk> {
     let p = crate::theme::palette();
     let busy = ctx.app.is_busy() || ctx.app.is_stroke_open();

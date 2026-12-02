@@ -231,8 +231,8 @@ fn inspector_editing_volume_additions_undo_and_text_focus_isolation() {
     let insp_rect = harness
         .state()
         .panel_rects
-        .1
-        .expect("Inspector panel must be visible");
+        .0
+        .expect("Inspector panel must be visible on Left Zone");
     let minus_btn = harness.get_by_label("−5");
     let minus_rect_before = minus_btn.rect();
     if minus_rect_before.bottom() > insp_rect.bottom() - 8.0 {
@@ -249,11 +249,34 @@ fn inspector_editing_volume_additions_undo_and_text_focus_isolation() {
     );
     assert!(harness.state().app.is_dirty());
 
-    // Also test switching Change mode to Set all -> Apply (100% default).
+    // Expand Batch Volume & Scale (collapsed by default per Wave 2 W2-Q3), then Set all -> Apply (100%).
+    let batch_hdr = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Batch Volume & Scale");
+    let batch_rect = batch_hdr.rect();
+    if batch_rect.bottom() > insp_rect.bottom() - 8.0 {
+        super::scroll_at(&mut harness, insp_rect.center(), -(batch_rect.bottom() - insp_rect.bottom() + 80.0));
+    }
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Batch Volume & Scale")
+        .click();
+    harness.run_steps(2);
+    for _ in 0..8 {
+        let apply_rect = harness.get_by_label("Apply").rect();
+        if apply_rect.bottom() <= insp_rect.bottom() - 8.0 {
+            break;
+        }
+        super::scroll_at(&mut harness, insp_rect.center(), -(apply_rect.bottom() - insp_rect.bottom() + 80.0));
+    }
+    // Let ScrollArea smooth-wheel deceleration finish so Apply doesn't shift mid-click.
+    harness.run_steps(10);
+    let apply_rect_after = harness.get_by_label("Apply").rect();
     harness.get_by_label("Apply").click();
     harness.run_steps(2);
     let range_set_all = crate::inspector::selected_volume_range(&harness.state().lanes).unwrap();
-    assert_eq!(range_set_all, (100, 100), "Set all Apply (100%) must set all selected hits to 100%");
+    assert_eq!(
+        range_set_all,
+        (100, 100),
+        "Set all Apply (100%) must set all selected hits to 100% (insp={insp_rect:?}, batch={batch_rect:?}, apply_after={apply_rect_after:?})"
+    );
     assert!(
         harness
             .query_by_role_and_label(egui::accesskit::Role::Label, "100%")
@@ -278,6 +301,7 @@ fn inspector_editing_volume_additions_undo_and_text_focus_isolation() {
     // 2. Toggle a sample set pill ('Normal' or 'Normal*' when mixed) and addition pill ('W'/'W*')
     //    via real Inspector buttons, verify scene updates, and undo cleanly.
     super::scroll_at(&mut harness, insp_rect.center(), 400.0);
+    harness.run_steps(10);
     let lanes_before: Vec<String> = harness
         .state()
         .lanes
@@ -605,8 +629,8 @@ fn timeline_inspector_and_edit_dialog_fit_cramped_viewport() {
     let insp_rect = harness
         .state()
         .panel_rects
-        .1
-        .expect("Inspector panel must render at 1024x640");
+        .0
+        .expect("Inspector panel must render on Left Zone at 1024x640");
     assert_rect_in_viewport(insp_rect, viewport, "1024x640 Inspector panel");
     assert_label_in_viewport(&harness, "Scale by volume…", "1024x640 Inspector primary control");
 

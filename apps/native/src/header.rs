@@ -80,12 +80,10 @@ pub fn map_chip(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSn
 #[derive(Default)]
 pub struct Right {
     pub export: bool,
-    /// Temporary Stage B compile shim (always `false`; removed in Task 6 once `main.rs` wires `ribbon::show`).
-    pub toggle_mixer: bool,
 }
 
 /// Export… (filled with the accent) and Save, laid out right to left.
-pub fn right(ui: &mut egui::Ui, app: &mut Application, _mixer_active: bool) -> Right {
+pub fn right(ui: &mut egui::Ui, app: &mut Application) -> Right {
     let p = crate::theme::palette();
     let mut asked = Right::default();
     let open = app.document().is_some();

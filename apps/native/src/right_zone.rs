@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Unified tabbed Right Zone (`Media | History | Bookmarks | Difficulty`, Wave 2 `W2-Q1`).
 //!
 //! Renders a proportional `32 px` top horizontal tab bar (sized to text width at `11.5 px` so all
@@ -502,26 +500,41 @@ mod tests {
 
         assert!(!fold_requested);
         let update = out.platform_output.accesskit_update.expect("accesskit update");
-        let tabs: Vec<(String, bool)> = update
+        let mut tabs: Vec<(String, bool)> = update
             .nodes
             .iter()
             .filter(|(_, n)| n.role() == egui::accesskit::Role::Tab)
-            .map(|(_, n)| (n.label().unwrap_or_default().to_string(), n.is_selected() == Some(true)))
+            .map(|(_, n)| {
+                if let Some(bounds) = n.bounds() {
+                    assert!(
+                        bounds.x1 <= f64::from(panel_rect.right()) + 0.5,
+                        "tab {:?} right edge ({:.2}) must stay inside 240 px Right Zone ({:.2})",
+                        n.label(),
+                        bounds.x1,
+                        panel_rect.right()
+                    );
+                }
+                (n.label().unwrap_or_default().to_string(), n.toggled() == Some(egui::accesskit::Toggled::True))
+            })
             .collect();
+        tabs.sort();
         assert_eq!(
             tabs,
             vec![
-                ("Media".into(), true),
-                ("History".into(), false),
                 ("Bookmarks".into(), false),
                 ("Difficulty".into(), false),
+                ("History".into(), false),
+                ("Media".into(), true),
             ]
         );
-        let has_hide = update
+        let hide = update
             .nodes
             .iter()
-            .any(|(_, n)| n.role() == egui::accesskit::Role::Button && n.label() == Some("Hide Right Zone"));
-        assert!(has_hide, "tab bar must expose 'Hide Right Zone' button");
+            .find(|(_, n)| n.role() == egui::accesskit::Role::Button && n.label() == Some("Hide Right Zone"))
+            .expect("tab bar must expose 'Hide Right Zone' button");
+        if let Some(bounds) = hide.1.bounds() {
+            assert!(bounds.x1 <= f64::from(panel_rect.right()) + 0.5, "'Hide Right Zone' must fit inside 240 px panel");
+        }
         assert!(panel_rect.width() <= 240.5, "tab bar must not expand a 240 px Right Zone: {panel_rect:?}");
     }
 

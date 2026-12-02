@@ -25,49 +25,21 @@ pub enum VolumeChangeMode {
 
 impl VolumeChangeMode {
     pub const ALL: [Self; 3] = [Self::Absolute, Self::ScalePercent, Self::Relative];
-
-    pub fn label(self) -> &'static str {
-        match self { Self::Absolute => "Set all", Self::ScalePercent => "Scale %", Self::Relative => "Add delta" }
-    }
-
-    pub fn starting_amount(self) -> i32 {
-        match self { Self::Absolute | Self::ScalePercent => 100, Self::Relative => 0 }
-    }
-
-    pub fn amount_label(self) -> &'static str {
-        match self { Self::Absolute => "Set to", Self::ScalePercent => "Scale by", Self::Relative => "Change by" }
-    }
-
-    pub fn range(self) -> std::ops::RangeInclusive<i32> {
-        match self { Self::Absolute => 5..=100, Self::ScalePercent => 0..=300, Self::Relative => -100..=100 }
-    }
-
-    pub fn clamp_amount(self, value: i32) -> i32 {
-        let range = self.range();
-        value.clamp(*range.start(), *range.end())
-    }
+    pub fn label(self) -> &'static str { match self { Self::Absolute => "Set all", Self::ScalePercent => "Scale %", Self::Relative => "Add delta" } }
+    pub fn starting_amount(self) -> i32 { match self { Self::Absolute | Self::ScalePercent => 100, Self::Relative => 0 } }
+    pub fn amount_label(self) -> &'static str { match self { Self::Absolute => "Set to", Self::ScalePercent => "Scale by", Self::Relative => "Change by" } }
+    pub fn range(self) -> std::ops::RangeInclusive<i32> { match self { Self::Absolute => 5..=100, Self::ScalePercent => 0..=300, Self::Relative => -100..=100 } }
+    pub fn clamp_amount(self, value: i32) -> i32 { let r = self.range(); value.clamp(*r.start(), *r.end()) }
 }
 
 /// Which hits/lanes the Selection's volume controls apply to (`SelectionVolumeScope`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum VolumeScopeMode {
-    #[default]
-    SelectedHits,
-    AllLanes,
-    SelectedLanes,
-}
+pub enum VolumeScopeMode { #[default] SelectedHits, AllLanes, SelectedLanes }
 
 impl VolumeScopeMode {
     pub const ALL: [Self; 3] = [Self::SelectedHits, Self::AllLanes, Self::SelectedLanes];
-
-    pub fn from_backend(raw: &str) -> Self {
-        match raw { "all" => Self::AllLanes, "selected" => Self::SelectedLanes, _ => Self::SelectedHits }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self { Self::SelectedHits => "Selected hits", Self::AllLanes => "All lanes", Self::SelectedLanes => "Selected lanes" }
-    }
-
+    pub fn from_backend(raw: &str) -> Self { match raw { "all" => Self::AllLanes, "selected" => Self::SelectedLanes, _ => Self::SelectedHits } }
+    pub fn label(self) -> &'static str { match self { Self::SelectedHits => "Selected hits", Self::AllLanes => "All lanes", Self::SelectedLanes => "Selected lanes" } }
     pub fn hint(self, has_selected_lanes: bool) -> &'static str {
         match self {
             Self::SelectedHits => "Changes only the selected hits.",
@@ -78,50 +50,26 @@ impl VolumeScopeMode {
     }
 }
 
-pub(crate) struct ChangeVolumeState {
-    pub(crate) mode: VolumeChangeMode,
-    pub(crate) amount: i32,
-}
-
+pub(crate) struct ChangeVolumeState { pub(crate) mode: VolumeChangeMode, pub(crate) amount: i32 }
 impl Default for ChangeVolumeState {
-    fn default() -> Self {
-        Self { mode: VolumeChangeMode::Absolute, amount: VolumeChangeMode::Absolute.starting_amount() }
-    }
+    fn default() -> Self { Self { mode: VolumeChangeMode::Absolute, amount: VolumeChangeMode::Absolute.starting_amount() } }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SliderKey {
-    pub(crate) count: usize,
-    pub(crate) start_bits: u64,
-    pub(crate) range: (i32, i32),
-}
+pub(crate) struct SliderKey { pub(crate) count: usize, pub(crate) start_bits: u64, pub(crate) range: (i32, i32) }
 
 /// Draft fields for the Slider body sounds form, re-seeded only when the difficulty or body changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SliderBodyDraft {
-    pub set: Option<SampleSet>,
-    pub whistle: bool,
-    pub whistle_set: Option<SampleSet>,
-    pub volume: i32,
-}
-
+pub struct SliderBodyDraft { pub set: Option<SampleSet>, pub whistle: bool, pub whistle_set: Option<SampleSet>, pub volume: i32 }
 impl SliderBodyDraft {
     pub fn from_selection(body: &SliderBodySelection) -> Self {
         Self { set: body.set.and_then(sample_set_from_str), whistle: body.whistle, whistle_set: sample_set_from_str(body.whistle_set), volume: body.volume }
     }
 }
 
-pub fn sample_set_from_str(name: &str) -> Option<SampleSet> {
-    match name { "normal" => Some(SampleSet::Normal), "soft" => Some(SampleSet::Soft), "drum" => Some(SampleSet::Drum), _ => None }
-}
-
-pub fn sample_set_label(set: Option<SampleSet>) -> &'static str {
-    match set { Some(SampleSet::Normal) => "Normal", Some(SampleSet::Soft) => "Soft", Some(SampleSet::Drum) => "Drum", None => "Current sample" }
-}
-
-pub fn whistle_set_label(set: Option<SampleSet>) -> &'static str {
-    match set { Some(SampleSet::Normal) => "Normal", Some(SampleSet::Soft) => "Soft", Some(SampleSet::Drum) => "Drum", None => "Auto" }
-}
+pub fn sample_set_from_str(name: &str) -> Option<SampleSet> { match name { "normal" => Some(SampleSet::Normal), "soft" => Some(SampleSet::Soft), "drum" => Some(SampleSet::Drum), _ => None } }
+pub fn sample_set_label(set: Option<SampleSet>) -> &'static str { match set { Some(SampleSet::Normal) => "Normal", Some(SampleSet::Soft) => "Soft", Some(SampleSet::Drum) => "Drum", None => "Current sample" } }
+pub fn whistle_set_label(set: Option<SampleSet>) -> &'static str { match set { Some(SampleSet::Normal) => "Normal", Some(SampleSet::Soft) => "Soft", Some(SampleSet::Drum) => "Drum", None => "Auto" } }
 
 /// Tauri `parseClock`: reads an osu! editor timestamp (`01:45.263` or `01:45:263`) or plain milliseconds.
 pub fn parse_clock(text: &str) -> Option<f64> {
@@ -213,31 +161,30 @@ pub(crate) fn apply_volume_scope(app: &mut Application, lanes: &Lanes, mode: Vol
     }
 }
 
-pub(crate) fn commit_volume_slider(app: &mut Application, lanes: &Lanes, scope: VolumeScopeMode, lo: i32, hi: i32, target: i32) {
+fn apply_scoped_volume(app: &mut Application, lanes: &Lanes, scope: VolumeScopeMode, value: i32, relative: bool) {
     if scope == VolumeScopeMode::SelectedLanes { apply_volume_scope(app, lanes, scope); }
+    app.selection_volume(value, relative);
+}
+
+pub(crate) fn commit_volume_slider(app: &mut Application, lanes: &Lanes, scope: VolumeScopeMode, lo: i32, hi: i32, target: i32) {
     if lo != hi {
         let delta = target - volume_slider_value(lo, hi);
-        if delta != 0 { app.selection_volume(delta, true); }
+        if delta != 0 { apply_scoped_volume(app, lanes, scope, delta, true); }
     } else {
-        app.selection_volume(target, false);
+        apply_scoped_volume(app, lanes, scope, target, false);
     }
 }
 
-fn compact_btn(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
+fn mini_btn(ui: &mut egui::Ui, enabled: bool, text: &str, min_size: Vec2, font: f32, pad: Vec2) -> egui::Response {
     let p = crate::theme::palette();
     ui.scope(|ui| {
-        ui.spacing_mut().button_padding = vec2(5.0, 2.0);
-        ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(11.5)).fill(p.control).stroke(Stroke::new(1.0, p.border)).corner_radius(4).min_size(vec2(0.0, 24.0)))
+        ui.spacing_mut().button_padding = pad;
+        ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(font)).fill(p.control).stroke(Stroke::new(1.0, p.border)).corner_radius(4).min_size(min_size))
     }).inner
 }
 
-fn step_btn(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
-    let p = crate::theme::palette();
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = vec2(4.0, 1.0);
-        ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(11.0)).fill(p.control).stroke(Stroke::new(1.0, p.border)).corner_radius(4).min_size(vec2(24.0, 22.0)))
-    }).inner
-}
+fn compact_btn(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response { mini_btn(ui, enabled, text, vec2(0.0, 24.0), 11.5, vec2(5.0, 2.0)) }
+fn step_btn(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response { mini_btn(ui, enabled, text, vec2(24.0, 22.0), 11.0, vec2(4.0, 1.0)) }
 
 fn choice_pill(ui: &mut egui::Ui, enabled: bool, active: bool, text: &str) -> egui::Response {
     let p = crate::theme::palette();
@@ -341,14 +288,8 @@ fn show_selection_core(ui: &mut egui::Ui, app: &mut Application, has_range: bool
             ui.label(RichText::new(&shown).monospace().size(11.5).color(p.text));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
-                if step_btn(ui, !busy, "+5").clicked() {
-                    if scope_mode == VolumeScopeMode::SelectedLanes { apply_volume_scope(app, lanes, scope_mode); }
-                    app.selection_volume(5, true);
-                }
-                if step_btn(ui, !busy, "−5").clicked() {
-                    if scope_mode == VolumeScopeMode::SelectedLanes { apply_volume_scope(app, lanes, scope_mode); }
-                    app.selection_volume(-5, true);
-                }
+                if step_btn(ui, !busy, "+5").clicked() { apply_scoped_volume(app, lanes, scope_mode, 5, true); }
+                if step_btn(ui, !busy, "−5").clicked() { apply_scoped_volume(app, lanes, scope_mode, -5, true); }
                 if step_btn(ui, !busy, "▶").on_hover_text("Audition selected hits").clicked() { app.audition_selection(); }
             });
         });
@@ -481,18 +422,12 @@ fn show_batch_volume(ui: &mut egui::Ui, app: &mut Application, lanes: &Lanes, st
         if compact_btn(ui, !busy && has_selection, "Apply").clicked() {
             let val = state.change_volume.mode.clamp_amount(state.change_volume.amount);
             match state.change_volume.mode {
-                VolumeChangeMode::Absolute => {
-                    if active_scope == VolumeScopeMode::SelectedLanes { apply_volume_scope(app, lanes, active_scope); }
-                    app.selection_volume(val, false);
-                }
+                VolumeChangeMode::Absolute => apply_scoped_volume(app, lanes, active_scope, val, false),
                 VolumeChangeMode::ScalePercent => {
                     apply_volume_scope(app, lanes, active_scope);
                     let _ = app.scale_selection_volume(f64::from(val));
                 }
-                VolumeChangeMode::Relative => {
-                    if active_scope == VolumeScopeMode::SelectedLanes { apply_volume_scope(app, lanes, active_scope); }
-                    app.selection_volume(val, true);
-                }
+                VolumeChangeMode::Relative => apply_scoped_volume(app, lanes, active_scope, val, true),
             }
         }
         // Rendered here ONLY when hits are selected (0-hit Selection renders it when unselected).
@@ -715,16 +650,22 @@ mod tests {
         let nodes2 = run_frame(&ctx, &mut app, &mut state, 2, Vec::new());
         let scale2 = nodes2.iter().filter(|(_, n)| n.label() == Some("Scale by volume…")).count();
         assert_eq!(scale2, 1, "With hits selected and Batch Volume open, 'Scale by volume…' must still be unique");
-        assert!(nodes2.iter().any(|(_, n)| n.label() == Some("2 hits selected · Finish (Normal)")));
-        assert!(nodes2.iter().any(|(_, n)| n.role() == egui::accesskit::Role::Label && n.label() == Some("30–67%")));
-        assert!(nodes2.iter().any(|(_, n)| n.role() == egui::accesskit::Role::Button && n.label() == Some("Delete")));
-        assert!(nodes2.iter().any(|(_, n)| n.role() == egui::accesskit::Role::Button && n.label() == Some("Quantize…")));
-        assert!(nodes2.iter().any(|(_, n)| n.role() == egui::accesskit::Role::Button && n.label() == Some("Repeat…")));
-        assert!(nodes2.iter().any(|(_, n)| n.role() == egui::accesskit::Role::Button && n.label() == Some("−5")));
-        assert!(nodes2.iter().any(|(_, n)| n.role() == egui::accesskit::Role::Button && n.label() == Some("+5")));
+        let has_label = |role, text| {
+            nodes2.iter().any(|(_, n)| n.role() == role && (n.label() == Some(text) || n.value() == Some(text)))
+        };
+        assert!(has_label(egui::accesskit::Role::Label, "2 hits selected · Finish (Normal)"));
+        assert!(has_label(egui::accesskit::Role::Label, "30–67%"));
+        assert!(has_label(egui::accesskit::Role::Label, "Vel 62 (ghost)"));
+        assert!(has_label(egui::accesskit::Role::Button, "Delete"));
+        assert!(has_label(egui::accesskit::Role::Button, "Quantize…"));
+        assert!(has_label(egui::accesskit::Role::Button, "Repeat…"));
+        assert!(has_label(egui::accesskit::Role::Button, "−5"));
+        assert!(has_label(egui::accesskit::Role::Button, "+5"));
+        assert!(nodes2.iter().any(|(_, n)| n.role() == egui::accesskit::Role::Slider));
 
-        // Verify narrow card fit: key interactive controls stay within the 214 px left panel.
-        for label in ["Move", "−5", "+5", "Quantize…", "Repeat…", "Dup", "Delete"] {
+        // Verify narrow card fit: key interactive controls stay within the 214 px left panel,
+        // and Drums velocity caption sits on the next line below the Vol row.
+        for label in ["Move", "▶", "−5", "+5", "Quantize…", "Repeat…", "Dup", "Delete"] {
             let bounds = nodes2
                 .iter()
                 .find(|(_, n)| n.label() == Some(label))
@@ -732,5 +673,27 @@ mod tests {
                 .unwrap_or_else(|| panic!("expected control {label:?}"));
             assert!(bounds.x1 <= 214.5, "control {label:?} overflowed left panel: right={}", bounds.x1);
         }
+        let minus_y1 = nodes2.iter().find(|(_, n)| n.label() == Some("−5")).and_then(|(_, n)| n.bounds()).unwrap().y1;
+        let vel_y0 = nodes2.iter().find(|(_, n)| n.role() == egui::accesskit::Role::Label && n.value() == Some("Vel 62 (ghost)")).and_then(|(_, n)| n.bounds()).unwrap().y0;
+        assert!(vel_y0 >= minus_y1 - 2.0, "Drums velocity caption must sit below Vol row: vel_y0={vel_y0}, minus_y1={minus_y1}");
+
+        // Collapsing Selection persists across dynamic selection count changes (2 -> 5 -> 0).
+        let sel_rect = nodes2.iter().find(|(_, n)| n.label() == Some("Selection")).and_then(|(_, n)| n.bounds()).unwrap();
+        let sel_pt = pos2(((sel_rect.x0 + sel_rect.x1) * 0.5) as f32, ((sel_rect.y0 + sel_rect.y1) * 0.5) as f32);
+        let _ = run_frame(
+            &ctx,
+            &mut app,
+            &mut state,
+            2,
+            vec![
+                egui::Event::PointerMoved(sel_pt),
+                egui::Event::PointerButton { pos: sel_pt, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+                egui::Event::PointerButton { pos: sel_pt, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
+            ],
+        );
+        let nodes5_closed = run_frame(&ctx, &mut app, &mut state, 5, Vec::new());
+        assert!(!nodes5_closed.iter().any(|(_, n)| n.label() == Some("Quantize…")), "Selection must stay collapsed when count changes 2 -> 5");
+        let nodes0_closed = run_frame(&ctx, &mut app, &mut state, 0, Vec::new());
+        assert!(!nodes0_closed.iter().any(|(_, n)| n.value() == Some("Nothing selected")), "Selection must stay collapsed when count changes 5 -> 0");
     }
 }

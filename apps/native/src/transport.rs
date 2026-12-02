@@ -7,14 +7,8 @@ use eframe::egui::{self, RichText};
 
 /// The Playhead group (Tauri `PlayheadGroup`): Follow keeps the playhead in view, Centre keeps it
 /// in the middle while following (this window only, as Tauri keeps it), Return goes back to the
-/// playback start on stop. All wait without a map or while a job runs; Centre also waits for Follow.
-#[allow(dead_code)]
-pub fn playhead_group(ui: &mut egui::Ui, app: &mut Application, centre: &mut bool) {
-    playhead_group_compact(ui, app, centre, false);
-}
-
-/// Like [`playhead_group`], omitting the `"Playhead"` label and glyph in compact icon-only mode
-/// while keeping all 3 toggles accessible with hover tooltips and AccessKit labels.
+/// playback start on stop. Omits the `"Playhead"` label and glyph in compact icon-only mode while
+/// keeping all 3 toggles accessible with hover tooltips and AccessKit labels.
 pub fn playhead_group_compact(ui: &mut egui::Ui, app: &mut Application, centre: &mut bool, compact: bool) {
     let ready = app.document().is_some() && !app.is_busy();
     let follow = crate::menus::toggle(app, "follow").unwrap_or(false);
