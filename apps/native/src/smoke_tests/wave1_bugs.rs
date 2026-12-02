@@ -550,7 +550,8 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
     let scratch = Scratch::new("kittest-wave1-song-resize");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let make_persistent = || {
-        let app = dawsu_application::Application::headless_persistent(scratch.path("data"));
+        let mut app = dawsu_application::Application::headless_persistent(scratch.path("data"));
+        app.update_preferences(|p| p.auto_check_updates = false);
         let state = crate::Native::new(app, std::sync::Arc::new(crate::updater::StagedUpdate::default()), 1.0);
         egui_kittest::Harness::builder()
             .with_size(super::DEFAULT_SIZE)
@@ -584,6 +585,7 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
     let start = egui::pos2(splitter_x, splitter_y);
     let dragged = egui::pos2(splitter_x, splitter_y + 60.0);
     harness.input_mut().events.push(egui::Event::PointerMoved(start));
+    harness.step();
     harness.input_mut().events.push(egui::Event::PointerButton {
         pos: start,
         button: egui::PointerButton::Primary,
@@ -612,6 +614,7 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
     let up_start = egui::pos2(splitter_x, after_grow);
     let up_end = egui::pos2(splitter_x, splitter_y - 200.0);
     harness.input_mut().events.push(egui::Event::PointerMoved(up_start));
+    harness.step();
     harness.input_mut().events.push(egui::Event::PointerButton {
         pos: up_start,
         button: egui::PointerButton::Primary,
