@@ -6,6 +6,9 @@ if(NOT VST3_SDK_ROOT)
     message(FATAL_ERROR "Set VST3_SDK_ROOT to a VST 3 SDK 3.8+ checkout (base, pluginterfaces, public.sdk, cmake).")
 endif()
 
+# A Windows path ("D:\a\...") written into try_compile's scratch project reads as escapes ("\a")
+# and fails the compiler check under CMake 4.x: use CMake's forward-slash form everywhere.
+file(TO_CMAKE_PATH "${VST3_SDK_ROOT}" VST3_SDK_ROOT)
 list(APPEND CMAKE_MODULE_PATH "${VST3_SDK_ROOT}/cmake/modules")
 include(SMTG_VST3_SDK)
 project(dawsu_vst3_host LANGUAGES CXX)
@@ -28,6 +31,9 @@ add_executable(dawsu_vst3_host
     ${SDK_ROOT}/public.sdk/source/vst/hosting/plugprovider.cpp
     ${SDK_ROOT}/public.sdk/source/common/memorystream.cpp
 )
+# The SDK's CMake sends executables to build/bin/<config>; the release workflow and
+# tools/package-release.ps1 look for build/<config>/dawsu_vst3_host.exe (multi-config adds <config>).
+set_target_properties(dawsu_vst3_host PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_compile_features(dawsu_vst3_host PRIVATE cxx_std_17)
 target_compile_definitions(dawsu_vst3_host PRIVATE UNICODE _UNICODE)
 target_link_libraries(dawsu_vst3_host PRIVATE sdk_hosting ole32 crypt32 avrt)
