@@ -13,6 +13,8 @@ asio-local = ["dawsu-audio/asio-local"]
 [dependencies]
 dawsu-foundation = { path = "../dawsu-foundation" }
 dawsu-osu-format = { path = "../dawsu-osu-format" }
+dawsu-songs = { path = "../dawsu-songs" }
+dawsu-media-pool = { path = "../dawsu-media-pool" }
 dawsu-hitsounding = { path = "../dawsu-hitsounding" }
 dawsu-editor = { path = "../dawsu-editor" }
 dawsu-editor-composer = { path = "../dawsu-editor-composer" }

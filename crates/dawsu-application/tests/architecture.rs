@@ -37,7 +37,6 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("crates/dawsu-application/src/async_jobs.rs", 862),
     ("crates/dawsu-application/src/base_layer.rs", 1488),
     ("crates/dawsu-application/src/commands.rs", 868),
-    ("crates/dawsu-application/src/desktop_services.rs", 927),
     ("crates/dawsu-application/src/document.rs", 966),
     ("crates/dawsu-application/src/drum_editing.rs", 843),
     ("crates/dawsu-application/src/drum_view.rs", 1260),
@@ -49,8 +48,6 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("crates/dawsu-application/src/node_graph.rs", 1611),
     ("crates/dawsu-application/src/output.rs", 2378),
     ("crates/dawsu-application/src/recovery.rs", 880),
-    ("crates/dawsu-application/src/songs_filter.rs", 1461),
-    ("crates/dawsu-application/src/songs_index.rs", 2136),
     ("crates/dawsu-application/src/sound_sets.rs", 1681),
     ("crates/dawsu-application/src/view.rs", 956),
     ("crates/dawsu-application/src/vst3.rs", 1352),
@@ -74,6 +71,8 @@ fn workspace_source_roots() -> Vec<(&'static str, PathBuf)> {
         "crates/dawsu-audio",
         "crates/dawsu-audio-instruments",
         "crates/dawsu-stems",
+        "crates/dawsu-songs",
+        "crates/dawsu-media-pool",
         "crates/dawsu-graph",
         "crates/dawsu-graph-audio",
         "crates/dawsu-editor",
@@ -94,11 +93,12 @@ fn dependency_names(manifest_text: &str) -> Vec<String> {
 
 #[test]
 fn new_modules_keep_the_vaults_reference_boundaries() {
-    let cases: [(&str, &[&str]); 14] = [
+    let cases: &[(&str, &[&str])] = &[
         // Layer 1 · Foundation
         ("crates/dawsu-foundation", &[]),
         // Layer 2 · osu! adapters
         ("crates/dawsu-osu-format", &["dawsu-foundation"]),
+        ("crates/dawsu-songs", &["dawsu-foundation"]),
         // Layer 3 · Domain
         (
             "crates/dawsu-hitsounding",
@@ -112,6 +112,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
         ("crates/dawsu-audio", &["dawsu-foundation"]),
         ("crates/dawsu-audio-instruments", &["dawsu-foundation"]),
         ("crates/dawsu-stems", &["dawsu-foundation"]),
+        ("crates/dawsu-media-pool", &["dawsu-foundation", "dawsu-audio"]),
         ("crates/dawsu-graph", &["dawsu-foundation"]),
         (
             "crates/dawsu-graph-audio",
@@ -151,6 +152,8 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
                 "dawsu-audio",
                 "dawsu-audio-instruments",
                 "dawsu-stems",
+                "dawsu-songs",
+                "dawsu-media-pool",
                 "dawsu-graph",
                 "dawsu-graph-audio",
                 "dawsu-editor-nodal",
@@ -168,7 +171,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
         ),
     ];
 
-    for (crate_path, allowed) in cases {
+    for &(crate_path, allowed) in cases {
         let text = fs::read_to_string(workspace_root().join(crate_path).join("Cargo.toml"))
             .unwrap();
         let deps = dependency_names(&text);

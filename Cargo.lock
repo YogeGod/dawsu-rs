@@ -1141,7 +1141,9 @@ dependencies = [
  "dawsu-graph-audio",
  "dawsu-hitsounding",
  "dawsu-keysounding",
+ "dawsu-media-pool",
  "dawsu-osu-format",
+ "dawsu-songs",
  "dawsu-stems",
  "dawsu-test-support",
  "serde",
@@ -1251,6 +1253,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dawsu-media-pool"
+version = "1.5.0-alpha.1"
+dependencies = [
+ "dawsu-audio",
+ "dawsu-foundation",
+ "dawsu-test-support",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dawsu-native"
 version = "1.5.0-alpha.1"
 dependencies = [
@@ -1274,6 +1287,16 @@ dependencies = [
  "dawsu-foundation",
  "dawsu-test-support",
  "zip",
+]
+
+[[package]]
+name = "dawsu-songs"
+version = "1.5.0-alpha.1"
+dependencies = [
+ "dawsu-foundation",
+ "dawsu-test-support",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

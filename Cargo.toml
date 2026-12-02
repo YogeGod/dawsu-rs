@@ -11,6 +11,8 @@ members = [
     "crates/dawsu-audio",
     "crates/dawsu-audio-instruments",
     "crates/dawsu-stems",
+    "crates/dawsu-songs",
+    "crates/dawsu-media-pool",
     "crates/dawsu-graph",
     "crates/dawsu-graph-audio",
     "crates/dawsu-editor-nodal",
