@@ -1,5 +1,5 @@
 //! Structural checks for `dawsu-editor-nodal` (Layer 5 · Editing), enforcing Rule R9
-//! (no reference to `dawsu-graph-audio` or `dawsu-graph-stems`) and no static mutable state.
+//! (no reference to `dawsu-graph-audio` or `dawsu-stems`) and no static mutable state.
 
 use std::fs;
 use std::path::PathBuf;
@@ -58,11 +58,11 @@ fn crate_respects_module_map_and_rule_r9() {
 fn no_forbidden_node_library_audio_format_or_ui_references() {
     let banned = [
         "dawsu_graph_audio",
-        "dawsu_graph_stems",
+        "dawsu_stems",
         "dawsu_audio",
         "dawsu_osu_format",
         "dawsu_application",
-        "dawsu_ui",
+        "dawsu_native",
         "tauri",
     ];
     for (name, text) in sources() {

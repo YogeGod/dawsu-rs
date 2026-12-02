@@ -93,10 +93,39 @@ $CargoTargetDir = if (-not [string]::IsNullOrWhiteSpace($env:CARGO_TARGET_DIR)) 
 
 $Libclang = if (-not [string]::IsNullOrWhiteSpace($env:LIBCLANG_PATH)) {
     $env:LIBCLANG_PATH
-} elseif (Test-Path -LiteralPath "E:/Claude/drum-onnx/venv311/Lib/site-packages/clang/native") {
-    "E:/Claude/drum-onnx/venv311/Lib/site-packages/clang/native"
 } else {
     "unset"
 }
 
-Write-Output "setup-worktree: target=$TargetStatus | CARGO_TARGET_DIR=$CargoTargetDir | sccache=$SccacheInfo | LIBCLANG_PATH=$Libclang"
+# 2. Propagate gitignored local agent notes from main repo root when missing in this worktree.
+$LocalNotesStatus = @()
+$prevPref = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    $gitLines = @(& git -C $RepoRoot rev-parse --path-format=absolute --git-common-dir 2>$null)
+    $gitExit = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = $prevPref
+}
+$GitCommonDir = if ($gitExit -eq 0 -and $gitLines.Count -gt 0) { [string]$gitLines[0] } else { "" }
+if (-not [string]::IsNullOrWhiteSpace($GitCommonDir)) {
+    $MainRepoRoot = Split-Path -Parent $GitCommonDir.Trim()
+    if (-not [string]::IsNullOrWhiteSpace($MainRepoRoot) -and (Normalize-WinPath $MainRepoRoot) -ne (Normalize-WinPath $RepoRoot)) {
+        foreach ($localName in @("AGENTS.local.md", "CLAUDE.local.md")) {
+            $srcFile = Join-Path $MainRepoRoot $localName
+            $dstFile = Join-Path $RepoRoot $localName
+            if ((Test-Path -LiteralPath $srcFile) -and -not (Test-Path -LiteralPath $dstFile)) {
+                try {
+                    New-Item -ItemType HardLink -Path $dstFile -Target $srcFile -ErrorAction Stop | Out-Null
+                    $LocalNotesStatus += "${localName}=hardlinked"
+                } catch {
+                    Copy-Item -LiteralPath $srcFile -Destination $dstFile -Force
+                    $LocalNotesStatus += "${localName}=copied"
+                }
+            }
+        }
+    }
+}
+$LocalNotesSummary = if ($LocalNotesStatus.Count -gt 0) { $LocalNotesStatus -join "," } else { "unchanged" }
+
+Write-Output "setup-worktree: target=$TargetStatus | local=$LocalNotesSummary | CARGO_TARGET_DIR=$CargoTargetDir | sccache=$SccacheInfo | LIBCLANG_PATH=$Libclang"

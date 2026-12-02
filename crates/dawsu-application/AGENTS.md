@@ -1,0 +1,10 @@
+# dawsu-application
+
+Thin use-case orchestrator (Layer 6): owns `Application` session state, command dispatch, async worker coordination, and O(1) `ViewStateToken` / `SceneSnapshot` projections.
+
+- May reference: workspace Layers 1–5 crates, `serde`, `serde_json`, and stdlib. Do not add new heavy native/ML/HTTP/archive deps (`ort`, `reqwest`, `zip`, `vorbis_rs` are legacy debt slated for extraction to `dawsu-stems` / `dawsu-export`).
+- Must never reference: `egui`, `eframe`, `rfd`, `image`, or any UI toolkit.
+- Keep `Application` view fields `pub(crate)` and bump `view_revision` on every UI-visible mutation (ratchet down legacy `pub` fields in `src/lib.rs`, never add new ones).
+- Do not build new self-contained domain engines here — extract cohesive domains (`dawsu-songs`, `dawsu-export`, `dawsu-sound-sets`, `dawsu-stems`) into sibling crates with their own `AGENTS.md` and `tests/architecture.rs`.
+- Module cap: <=600 target, 800 hard non-test LOC per `.rs` file (`#[cfg(test)]` excluded). Never expand existing >800-LOC files (`sound_sets.rs`, `app_save_io.rs`, `keysound_session.rs`, `songs_index.rs`, `export.rs`, etc.) for new features — split focused submodules first (+25 LOC emergency hotfix margin in ratchet).
+- Persist user/project files via `dawsu_foundation::safe_write`; guard background in-flight flags with drop guards; never use `OnceLock<Result<...>>`.

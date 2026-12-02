@@ -9,9 +9,10 @@
 //   3. cargo test --workspace --locked --no-fail-fast (or cargo nextest with --nextest)
 //   4. cargo build -p dawsu-native --locked (the editor binary)
 //      Steps 2-4 are skipped with --ui-only, or with --auto when no Rust/Cargo file changed.
-//   5. --with-everyday: the Tauri WebView2 everyday harness was retired; reported as SKIP until a
-//      native GUI driver exists (use the manual checklist on a copied map in the meantime).
-//   6. git diff --stat origin/main...HEAD with risk flags for Cargo.toml, Cargo.lock and crates/ count changes
+//   5. --with-everyday: reports SKIP (headless UI smoke runs via egui_kittest inside cargo test;
+//      real OS window/audio/picker flows use the manual checklist on a copied map).
+//   6. git diff --stat origin/main...HEAD with risk flags for Cargo.toml / Cargo.lock edits
+//      and an informational reminder when crates/ count changes.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -20,7 +21,6 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const DEFAULT_WIN_LIBCLANG_PATH = "E:/Claude/drum-onnx/venv311/Lib/site-packages/clang/native";
 
 export function resolveTargetDir({ envTargetDir = "", metadataTargetDir = "", repoDir = repo } = {}) {
   const envTrimmed = String(envTargetDir ?? "").trim();
@@ -102,7 +102,7 @@ function printHelp() {
 Options:
   --auto           Skip Clippy, Rust tests and the editor build when no Rust/Cargo files changed
   --ui-only        Unconditionally skip Clippy, Rust tests and the editor build
-  --with-everyday  Ask for the built-editor smoke check (SKIP: no dawsu-native driver yet)
+  --with-everyday  Report SKIP reminder for manual native checklist (egui_kittest runs in cargo test)
   --nextest        Use cargo nextest run --workspace --locked --no-fail-fast for Rust tests
   --help, -h       Show this help and exit`);
 }
@@ -116,12 +116,6 @@ function section(title) {
 }
 
 function buildRustEnv() {
-  if (process.platform !== "win32" || process.env.LIBCLANG_PATH) {
-    return process.env;
-  }
-  if (existsSync(DEFAULT_WIN_LIBCLANG_PATH)) {
-    return { ...process.env, LIBCLANG_PATH: DEFAULT_WIN_LIBCLANG_PATH };
-  }
   return process.env;
 }
 
@@ -330,18 +324,20 @@ function main() {
     results.push(runCommand(buildLabel, "cargo", ["build", "-p", "dawsu-native", "--locked"], { env: rustEnv }));
   }
 
-  // 5. Built-editor smoke check (--with-everyday): Tauri WebView2 harness retired; manual
-  // checklist replaces it until a native GUI driver exists.
+  // 5. Built-editor smoke check (--with-everyday): headless UI smoke runs inside cargo test
+  // via egui_kittest (apps/native/src/smoke_tests.rs); OS window/audio/picker flows use the
+  // manual checklist on a copied map.
   if (opts.withEveryday) {
     const label = "Everyday check (manual native checklist)";
     section(label);
-    console.log("SKIP: Tauri WebView2 everyday harness retired; run the manual checklist on a copied map until a native GUI driver exists.");
+    console.log("SKIP: headless UI smoke runs in `cargo test` via egui_kittest (apps/native/src/smoke_tests.rs); run the manual checklist on a copied map for real window/audio/picker flows.");
     results.push({ label, status: "SKIP", seconds: "0.0" });
   }
 
-  // 6. Diff stat against origin/main...HEAD and sensitive-file flags
+  // 6. Diff stat against origin/main...HEAD, sensitive-file flags, and crate-count notes
   section(`Diff summary (${baseRef ?? "origin/main"}...HEAD)`);
   const flags = [];
+  const notes = [];
   if (baseRef) {
     const diffStatRes = git(["diff", "--stat", `${baseRef}...HEAD`]);
     if (diffStatRes.status === 0) {
@@ -362,10 +358,10 @@ function main() {
     const headCrates = countCratesAtRef("HEAD");
     const diskCrates = countCratesOnDisk();
     if (baseCrates !== null && headCrates !== null && baseCrates !== headCrates) {
-      flags.push(`[crates/ count changed] ${baseRef}: ${baseCrates} -> HEAD: ${headCrates}`);
+      notes.push(`[crates/ count changed] ${baseRef}: ${baseCrates} -> HEAD: ${headCrates} (verify any new crate includes AGENTS.md and tests/architecture.rs)`);
     }
     if (headCrates !== null && diskCrates !== headCrates) {
-      flags.push(`[crates/ count changed in working tree] HEAD: ${headCrates} -> disk: ${diskCrates}`);
+      notes.push(`[crates/ count changed in working tree] HEAD: ${headCrates} -> disk: ${diskCrates} (verify any new crate includes AGENTS.md and tests/architecture.rs)`);
     }
   }
 
@@ -379,10 +375,11 @@ function main() {
 
   section("Handoff risk flags");
   if (flags.length === 0) {
-    console.log("None — no edits to Cargo.toml, Cargo.lock or the crates/ count.");
+    console.log("None — no edits to Cargo.toml or Cargo.lock.");
   } else {
     for (const flag of flags) console.warn(`FLAG: ${flag}`);
   }
+  for (const note of notes) console.log(`NOTE: ${note}`);
 
   // Summary
   section("Handoff verification summary");

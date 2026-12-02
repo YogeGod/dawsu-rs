@@ -11,7 +11,7 @@ Run one phase per session. Use `/ship-feature plan <feature or tracker item>`, `
 
 ## Plan and handoff
 
-1. Read the tracker item, the checkout's instructions, and the accepted design for the area. The rewrite tracker is `dawsu-rewrite/todo.md` in the Obsidian vault. Use `docs/DESIGN.md` and `docs/FEATURE-COVERAGE.md` in the Rust checkout where present. Check Git status and identify the intended base and checkout.
+1. Read the tracker item, the checkout's instructions, and the accepted design for the area. Read the project tracker (see `AGENTS.local.md` if present). Use `docs/DESIGN.md` and `docs/FEATURE-COVERAGE.md` in the Rust checkout where present. Check Git status and identify the intended base and checkout.
 2. Resolve the decisions required for the work. Use grilling when available and a small reproduction or prototype when a decision needs runnable evidence.
 3. Show the goal, files, observable finish, and checks. Wait for approval of that plan. An existing approval that covers the same plan is enough.
 4. Use the approved checkout. If the plan calls for a new worktree, create it from the recorded base after approval. Copy any needed corpus inputs as described in [verify-dawsu](../verify-dawsu/SKILL.md).

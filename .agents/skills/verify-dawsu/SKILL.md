@@ -16,17 +16,17 @@ Run from the Rust checkout root with the toolchain in `rust-toolchain.toml`. Use
 
 ## Checks
 
-Run `node tools/verify-handoff.mjs --auto` (`--nextest` uses `cargo-nextest`; `--with-everyday` reports `SKIP` since the Tauri WebView2 harness was retired).
+Run `node tools/verify-handoff.mjs --auto` (`--nextest` uses `cargo-nextest`; see gitignored `AGENTS.local.md` if present for machine-local build cache and CI notes).
 
-- **Local gate required:** `.github/workflows/windows-checks.yml` is currently disabled on GitHub, so local Clippy, `cargo test --workspace --locked`, and `cargo build -p dawsu-native --locked` are mandatory whenever Rust, Cargo, asset, or config files change.
+- **Local gate required:** Run local Clippy, `cargo test --workspace --locked`, and `cargo build -p dawsu-native --locked` whenever Rust, Cargo, asset, or config files change.
 - **Single gate owner:** Implementer runs targeted tests during TDD plus the full gate once before handoff; `/ready-review` runs only touched tests unless editing code; orchestrator skips re-running an unchanged green gate.
 
 Individual commands (what `verify-handoff.mjs` wraps):
 
 1. **Rust Clippy (CI gate):** `cargo clippy --workspace --all-targets --locked -- -D warnings`.
 2. **Rust workspace tests:** `cargo test --workspace --locked` (add `-- --show-output` when auditing skipped corpus tests). For targeted `--release` unit benchmarks/tests (e.g. `songs_index_bench_5000`), pass `--lib` (`cargo test -p <crate> --lib --release --locked -- --ignored ...`) so Cargo does not recompile every integration test binary in release mode.
-3. **Native editor build:** `cargo build -p dawsu-native --locked` (`verify-handoff.mjs` auto-resolves `CARGO_TARGET_DIR` / `cargo metadata` `target_directory` and pre-starts `sccache --start-server` to prevent Windows `os error 10048` races). When building while a running `dawsu-native.exe` locks `E:/dev-caches/cargo-target`, or in 2-wide parallel worktree waves, set `CARGO_TARGET_DIR=<worktree>\target` (using `tools/setup-worktree.ps1`'s `E:` junction).
-4. **Native GUI smoke check (UI/workflow changes):** The old Tauri WebView2 `everyday-check.mjs` harness was retired (`--with-everyday` reports `SKIP`). Until a native GUI driver exists, run a manual checklist on a copied map in built `dawsu-native.exe` and record results in the PR.
+3. **Native editor build:** `cargo build -p dawsu-native --locked` (`verify-handoff.mjs` auto-resolves `CARGO_TARGET_DIR` / `cargo metadata` `target_directory` and pre-starts `sccache --start-server` on Windows). When building while a running `dawsu-native` locks a shared target dir or in parallel worktrees, override `CARGO_TARGET_DIR=<worktree>/target`.
+4. **Native GUI smoke check (UI/workflow changes):** Automated headless smoke tests run inside `cargo test` via `egui_kittest` (`apps/native/src/smoke_tests.rs`). For real OS window, picker, audio, and save flows, also run the manual checklist on a copied map in built `dawsu-native` and record results in the PR.
 5. **osu!lazer oracle (format/timing/hitsound/fixture changes):** `dotnet run -c Release --project tools/lazer-oracle -- tests/fixtures/lazer-oracle tests/fixtures/save-pack tests/fixtures/oracle-cases`.
 6. Record any actual native window, picker, playback, audio listening, or osu! import checks separately.
 

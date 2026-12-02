@@ -1,6 +1,8 @@
 //! Test-only helpers (ADR 0039): where the shared test files are, and scratch folders.
 //! Only tests use this crate; it is not a module of the module map and never ships.
 
+pub mod rust_source;
+
 use std::fs;
 
 /// serde_json for the tests that read the oracle's results (ADR 0040).
