@@ -157,20 +157,19 @@ use dawsu_application::{
     view::SceneSnapshot,
 };
 use eframe::egui::{self, RichText};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// One scanned VST3 instrument in the slot's list.
 #[derive(Clone, Debug)]
-struct Choice {
-    name: String,
-    vendor: String,
-    path: PathBuf,
-    uid: String,
+pub(crate) struct Choice {
+    pub(crate) name: String,
+    pub(crate) vendor: String,
+    pub(crate) path: PathBuf,
+    pub(crate) uid: String,
 }
 
-/// What the Drums view holds between frames: its windows, the scanned instruments, the MIDI notes
-/// being typed in Drum Map Setup.
+/// What the Drums view holds between frames: its windows, the scanned instruments, and the
+/// Cubase 2-pane Drum Map Setup state.
 #[derive(Default)]
 pub struct DrumUi {
     pub setup: bool,
@@ -183,11 +182,8 @@ pub struct DrumUi {
     pub force_open_picker: bool,
     plugins: Option<Vec<Choice>>,
     sidecar: bool,
-    scanning: bool,
-    /// The MIDI notes being typed, by row, for the drum view's revision they were typed in: a move,
-    /// a preset or a file changes which drum a row is, so the old text is dropped.
-    notes: HashMap<usize, String>,
-    notes_rev: u64,
+    pub(crate) scanning: bool,
+    pub(crate) setup_ui: crate::drum_setup::SetupState,
 }
 
 impl DrumUi {
@@ -195,16 +191,20 @@ impl DrumUi {
     pub fn modal(&self) -> bool {
         self.setup || self.editor
     }
+
+    pub(crate) fn scanned_plugins(&self) -> &[Choice] {
+        self.plugins.as_deref().unwrap_or(&[])
+    }
 }
 
-fn report(app: &mut Application, result: Result<(), String>) {
+pub(crate) fn report(app: &mut Application, result: Result<(), String>) {
     if let Err(error) = result {
         app.set_error(Some(error));
     }
 }
 
 /// Reads the VST3 scan: the running scan's result, or the plug-ins the last scan cached.
-fn poll_scan(app: &mut Application, state: &mut DrumUi) {
+pub(crate) fn poll_scan(app: &mut Application, state: &mut DrumUi) {
     let Some(result) = app.poll_vst3_scan() else { return };
     state.scanning = false;
     match result {
@@ -232,7 +232,7 @@ fn set_view(app: &mut Application, drums: &mut DrumView, on: bool) {
     report(app, result);
 }
 
-fn act(app: &mut Application, drums: &mut DrumView, action: DrumMapAction) {
+pub(crate) fn act(app: &mut Application, drums: &mut DrumView, action: DrumMapAction) {
     let Some(map) = app.document().map(|d| d.path.clone()) else { return };
     let result = drums.apply_action_and_sync(app, &map, action);
     report(app, result);
@@ -417,37 +417,11 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
 
 /// Drum Map Setup and the Drum Map Editor, when open.
 pub fn windows(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, view: Option<&DrumViewSnapshot>, scene: Option<&SceneSnapshot>, state: &mut DrumUi) {
+    crate::drum_setup::show_setup_window(ctx, app, drums, view, scene, state);
     let Some(view) = view else {
-        state.setup = false;
         state.editor = false;
         return;
     };
-    if state.notes_rev != drums.revision() {
-        state.notes.clear();
-        state.notes_rev = drums.revision();
-    }
-    if state.setup {
-        let mut setup = true;
-        let mut spec = crate::chrome::ModalSpec::new("drum-map-setup", "Drum Map Setup", 760.0);
-        spec.radius = 12;
-        spec.backdrop_alpha = 166;
-        spec.max_height = 640.0;
-        crate::chrome::modal_frame(ctx, spec, &mut setup, |m| {
-            m.body(|ui| map_setup(ui, app, drums, view, scene, state));
-            let mut close_now = false;
-            m.footer(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::chrome::primary_button(ui, "Done", true).clicked() {
-                        close_now = true;
-                    }
-                });
-            });
-            if close_now {
-                m.close();
-            }
-        });
-        state.setup = setup;
-    }
     if state.editor {
         let mut editor = true;
         let mut spec = crate::chrome::ModalSpec::new("drum-map-editor", "Drum Map Editor", 720.0);
@@ -495,98 +469,6 @@ fn preset_picker(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView,
     });
 }
 
-/// Which lane each drum row plays, its order and MIDI note (Tauri `openDrumMapSetup`).
-fn map_setup(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: &DrumViewSnapshot, scene: Option<&SceneSnapshot>, state: &mut DrumUi) {
-    ui.horizontal(|ui| {
-        preset_picker(ui, app, drums, view, false);
-        if ui.button("Open .dawsudrum file…").clicked()
-            && let Some(map) = app.document().map(|d| d.path.clone())
-            && let Some(file) = rfd::FileDialog::new().set_title("Open drum map").add_filter("Drum maps", &["dawsudrum", "drm", "nka"]).pick_file()
-        {
-            let result = drums.open_or_toggle_and_sync(app, &map, Some(&file), true);
-            report(app, result);
-        }
-    });
-    // The lanes a row can play: the lane's name, with its sample when that says more.
-    let choices: Vec<(String, String)> = view
-        .lanes
-        .iter()
-        .map(|item| {
-            let sample = scene.and_then(|s| s.lanes.iter().find(|l| l.source_key == item.scene_key || l.key == item.scene_key)).and_then(|l| l.sample.clone());
-            let label = match sample {
-                Some(sample) if !item.name.contains(&sample) => format!("{} ({sample})", item.name),
-                _ => item.name.clone(),
-            };
-            (item.key.clone(), label)
-        })
-        .collect();
-    let live = app.drum_vst().is_some_and(|v| v.is_enabled());
-    let rows = view.rows.len();
-    egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-        egui::Grid::new("drum-setup").striped(true).num_columns(7).show(ui, |ui| {
-            for row in &view.rows {
-                let name = RichText::new(&row.name);
-                ui.label(if row.assigned { name } else { name.color(crate::theme::palette().secondary) });
-                let current = row.lane_key.as_ref().filter(|k| row.assigned && choices.iter().any(|(c, _)| c == *k));
-                let shown = current.and_then(|k| choices.iter().find(|(c, _)| c == k)).map_or("Unassigned".to_string(), |(_, l)| l.clone());
-                egui::ComboBox::from_id_salt(("drum-lane", row.index)).selected_text(shown).width(290.0).show_ui(ui, |ui| {
-                    if ui.selectable_label(current.is_none(), "Unassigned").clicked() && current.is_some() {
-                        act(app, drums, DrumMapAction::AssignRow { row_index: row.index, lane_key: None });
-                    }
-                    for (key, label) in &choices {
-                        if ui.selectable_label(current == Some(key), label).clicked() && current != Some(key) {
-                            act(app, drums, DrumMapAction::AssignRow { row_index: row.index, lane_key: Some(key.clone()) });
-                        }
-                    }
-                });
-                if ui.add_enabled(row.index > 0, egui::Button::new("↑")).on_hover_text("Move up").clicked() {
-                    act(app, drums, DrumMapAction::MoveRow { from_index: row.index, to_index: row.index - 1 });
-                }
-                if ui.add_enabled(row.index + 1 < rows, egui::Button::new("↓")).on_hover_text("Move down").clicked() {
-                    act(app, drums, DrumMapAction::MoveRow { from_index: row.index, to_index: row.index + 1 });
-                }
-                // The row's MIDI note: empty keeps sample playback; the hint is the note its name suggests.
-                let note = drum_row_to_midi_note(&row.name, row.midi_note);
-                let text = state.notes.entry(row.index).or_insert_with(|| row.midi_note.map(|n| n.to_string()).unwrap_or_default());
-                let field = ui.add(egui::TextEdit::singleline(text).hint_text(note.to_string()).desired_width(40.0)).on_hover_text("MIDI note 0–127 (clear to stay on sample playback)");
-                if field.lost_focus() {
-                    let typed = text.trim().to_string();
-                    let next = if typed.is_empty() { None } else { typed.parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| n.round().clamp(0.0, 127.0) as u8) };
-                    if next != row.midi_note {
-                        act(app, drums, DrumMapAction::SetMidiNote { row_index: row.index, midi_note: next });
-                    }
-                    state.notes.remove(&row.index);
-                }
-                let badge = ui.add_enabled(live, egui::Button::new(format!("▶ {note}")).small()).on_hover_text(format!("Audition MIDI note {note} on the live Drum VST3"));
-                if badge.clicked()
-                    && let Some(vst) = app.drum_vst()
-                {
-                    vst.preview(note, 100);
-                }
-                if row.merged_lane_keys.len() > 1 {
-                    ui.label(RichText::new(format!("+{} merged", row.merged_lane_keys.len() - 1)).weak().small()).on_hover_text(row.merged_lane_keys.join("\n"));
-                } else {
-                    ui.label("");
-                }
-                ui.end_row();
-            }
-        });
-    });
-    ui.horizontal(|ui| {
-        let mut auto = view.auto_detect;
-        if ui.checkbox(&mut auto, "Auto-detect on open").changed() {
-            act(app, drums, DrumMapAction::SetAutoDetect { on: auto });
-        }
-        let mut hide = view.hide_unassigned;
-        if ui.checkbox(&mut hide, "Hide unassigned rows").changed() {
-            act(app, drums, DrumMapAction::SetHideUnassigned { on: hide });
-        }
-        if ui.button("Auto-detect now").on_hover_text("Match the drum rows to this mapset's samples by their sound").clicked() {
-            act(app, drums, DrumMapAction::AutoDetect);
-        }
-    });
-}
-
 /// MIDI notes, choke groups, presets and .dawsudrum files (the Tauri Drum Map Editor).
 fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: &DrumViewSnapshot) {
     let map = app.document().map(|d| d.path.clone());
@@ -604,7 +486,7 @@ fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, vi
             report(app, result);
         }
         if ui.button("Save .dawsudrum…").clicked() {
-            let result = export(app, drums);
+            let result = export(app, drums, &view.name);
             report(app, result);
         }
     });
@@ -637,13 +519,11 @@ fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, vi
 }
 
 /// Saves the active drum map as a .dawsudrum file, as the Tauri `export_dawsudrum` action does.
-fn export(app: &Application, drums: &DrumView) -> Result<(), String> {
-    let kit = drums.active_map(app).ok_or("Open a drum map first.")?;
-    let Some(path) = rfd::FileDialog::new().set_title("Save drum map").set_file_name(format!("{}.dawsudrum", kit.name)).add_filter("dawsu! drum map", &["dawsudrum"]).save_file() else {
+fn export(app: &Application, drums: &DrumView, suggested_name: &str) -> Result<(), String> {
+    let Some(path) = rfd::FileDialog::new().set_title("Save drum map").set_file_name(format!("{suggested_name}.dawsudrum")).add_filter("dawsu! drum map", &["dawsudrum"]).save_file() else {
         return Ok(());
     };
-    let text = dawsu_hitsounding::drums::write_dawsudrum(kit).map_err(|e| e.to_string())?;
-    dawsu_foundation::safe_write::write_new(Path::new(&path), text.as_bytes()).map_err(|e| e.to_string())?;
+    drums.export_active_to_path(app, Path::new(&path))?;
     // Tauri `DrumStudioHost`'s toast for a saved map.
     crate::toasts::show(crate::toasts::Input { tone: "success", title: "Saved drum map".into(), body: path.display().to_string(), ..Default::default() });
     Ok(())

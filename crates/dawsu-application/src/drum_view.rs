@@ -1,20 +1,27 @@
+use crate::drum_library::{
+    self, DrumMapLibrary, apply_persisted_mutes, bind_preset_lanes, parse_builtin_id,
+    parse_drum_file, read_and_bind_builtin,
+};
+pub use crate::drum_library::DrumMapListItem;
+pub use crate::drum_view_snapshot::{
+    AssignableLane, DecoratedDrumView, DrumRowGroups, DrumRowSnapshot, DrumSetupRow,
+    DrumViewSnapshot,
+};
+use crate::drum_view_snapshot::ViewBuildContext;
 use crate::presentation::{lane_header_rows, scene_lane_key};
-use crate::{Application, Document, HsStarterMode, lane_name};
+use crate::{Application, Document, HsStarterMode};
 use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::{
     Lane,
     drums::{
-        BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumMap, DrumViewRow, INSTRUMENT_KIT_PRESETS,
-        MAX_DAWSUDRUM_BYTES, drum_map_from_kit, drum_rows, ggd_kit, instrument_kit_by_name,
-        kit_from_note_names, lane_for_key, lane_key, match_instrument_kit, read_dawsudrum,
-        read_drm, write_dawsudrum,
+        BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumMap, default_note, drum_map_from_kit,
+        instrument_kit_by_name, kit_from_note_names, lane_for_key, lane_key, match_instrument_kit,
+        read_dawsudrum, write_dawsudrum,
     },
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs::File,
-    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -51,95 +58,37 @@ pub enum DrumMapAction {
         from_index: usize,
         to_index: usize,
     },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AssignableLane {
-    pub key: String,
-    pub name: String,
-    pub scene_key: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DrumSetupRow {
-    pub assigned: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub choke_group: Option<u8>,
-    pub index: usize,
-    pub lane_key: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub merged_lane_keys: Vec<String>,
-    pub midi_note: Option<u8>,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DrumViewSnapshot {
-    pub auto_detect: bool,
-    pub enabled: bool,
-    pub hide_unassigned: bool,
-    pub lanes: Vec<AssignableLane>,
-    pub name: String,
-    pub presets: Vec<&'static str>,
-    pub rows: Vec<DrumSetupRow>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DrumRowSnapshot {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub drum_row_index: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub midi_note: Option<u8>,
-    pub name: Option<String>,
-    pub row: Option<usize>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub rows: Vec<usize>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct DrumRowGroups {
-    pub groups: Vec<Vec<usize>>,
-    pub group_of_lane: HashMap<usize, usize>,
-}
-
-impl DrumRowGroups {
-    pub fn from_rows<'a>(snapshots: impl IntoIterator<Item = &'a DrumRowSnapshot>) -> Self {
-        let mut groups = Vec::new();
-        let mut group_of_lane = HashMap::new();
-        for snap in snapshots {
-            let members: Vec<usize> = if !snap.rows.is_empty() {
-                snap.rows.clone()
-            } else if let Some(row) = snap.row {
-                vec![row]
-            } else {
-                continue;
-            };
-            let g = groups.len();
-            for &row in &members {
-                group_of_lane.entry(row).or_insert(g);
-            }
-            groups.push(members);
-        }
-        Self {
-            groups,
-            group_of_lane,
-        }
-    }
-
-    pub fn members_for_row(&self, row: usize) -> Option<&[usize]> {
-        let &g = self.group_of_lane.get(&row)?;
-        Some(self.groups[g].as_slice())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DecoratedDrumView {
-    pub drum_view: DrumViewSnapshot,
-    pub drum_rows: Option<Vec<DrumRowSnapshot>>,
+    SelectMap {
+        id: String,
+    },
+    NewMap,
+    CopyActiveMap,
+    RemoveMap {
+        id: String,
+    },
+    AddRow,
+    RemoveRow {
+        row_index: usize,
+    },
+    RenameRow {
+        row_index: usize,
+        name: String,
+    },
+    SetInputNote {
+        row_index: usize,
+        note: Option<u8>,
+    },
+    SetMidiChannel {
+        row_index: usize,
+        channel: Option<u8>,
+    },
+    SetSnapDivisor {
+        row_index: usize,
+        divisor: Option<u32>,
+    },
+    ToggleRowMute {
+        row_index: usize,
+    },
 }
 
 pub type SceneLaneKeys<'a> = (&'a [usize], &'a [(String, String)]);
@@ -155,6 +104,7 @@ pub struct DrumView {
     /// Per-difficulty auto-activated kits (e.g. Path 2 `Default osu! kit`, VST3 kits), kept
     /// separate from mapset-wide user presets so they never bleed into sibling gameplay diffs.
     per_diff: HashMap<PathBuf, Kit>,
+    library: DrumMapLibrary,
     last_generation: u64,
     last_history_version: u64,
     last_drum_vst_id: Option<String>,
@@ -168,6 +118,7 @@ impl Default for DrumView {
         Self {
             mapsets: HashMap::new(),
             per_diff: HashMap::new(),
+            library: DrumMapLibrary::default(),
             last_generation: 0,
             last_history_version: 0,
             last_drum_vst_id: None,
@@ -184,6 +135,7 @@ impl DrumView {
         Self {
             mapsets: HashMap::new(),
             per_diff: HashMap::new(),
+            library: DrumMapLibrary::default(),
             last_generation: 0,
             last_history_version: 0,
             last_drum_vst_id: None,
@@ -252,11 +204,93 @@ impl DrumView {
         }
     }
 
+    fn promote_to_per_diff(&mut self, expected_map: &Path, folder: &Path) {
+        if !self.per_diff.contains_key(expected_map)
+            && let Some(kit) = self.mapsets.get(folder)
+        {
+            self.per_diff.insert(
+                expected_map.to_path_buf(),
+                Kit {
+                    preset: kit.preset.clone(),
+                    enabled: kit.enabled,
+                    auto_detected: kit.auto_detected,
+                },
+            );
+        }
+    }
+
+    fn persist_edit(&mut self, app: &mut Application, expected_map: &Path) {
+        if let Some(folder) = expected_map.parent() {
+            self.promote_to_per_diff(expected_map, folder);
+        }
+        self.persist_per_diff(app);
+        if let Some(kit) = self.per_diff.get(expected_map)
+            && self.library.contains_id(&kit.preset.id)
+        {
+            let _ = self.library.save_map(app.data_root(), &kit.preset);
+        }
+    }
+
+    /// Ensures the active document has an initialized drum kit (e.g. when Drum Map Setup is opened
+    /// from the menu while in Hitsounds mode) without forcing the timeline into Drums mode.
+    pub fn ensure_initialized(
+        &mut self,
+        app: &mut Application,
+        expected_map: &Path,
+    ) -> Result<(), String> {
+        self.library.ensure_loaded(app.data_root());
+        let folder = current_mapset(app, expected_map)?.to_path_buf();
+        if self.kit_for_mut(expected_map, &folder).is_some() {
+            return Ok(());
+        }
+        let lanes = visible_lanes(app);
+        let preset = read_and_bind_builtin(DEFAULT_OSU_KIT_NAME, &lanes)?;
+        self.mapsets.insert(
+            folder,
+            Kit {
+                preset,
+                enabled: false,
+                auto_detected: false,
+            },
+        );
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Auditions one drum map row: plays MIDI note on live Drum VST3 when enabled, otherwise
+    /// auditions the row's assigned osu! hitsound lane sample.
+    pub fn audition_row(&self, app: &Application, row_index: usize) {
+        let Some(doc) = app.document() else { return };
+        let Some(kit) = self.kit_for(doc) else { return };
+        let Some(row) = kit.preset.rows.get(row_index) else { return };
+        if let Some(vst) = app.drum_vst().filter(|v| v.is_enabled()) {
+            let note = row
+                .midi_note
+                .or_else(|| default_note(&row.name))
+                .unwrap_or(36)
+                .min(127);
+            vst.preview(note, 100);
+            return;
+        }
+        let lanes = visible_lanes(app);
+        if let Some(idx) = row.lane.as_deref().and_then(|k| lane_for_key(k, &lanes)) {
+            app.audition(&lanes[idx].identity);
+        }
+    }
+
+    /// Exports the active drum map atomically to `path` via `dawsu_foundation::safe_write`.
+    pub fn export_active_to_path(&self, app: &Application, path: &Path) -> Result<(), String> {
+        let doc = app.document().ok_or("Open a difficulty first.")?;
+        let kit = self.kit_for(doc).ok_or("Open a drum map first.")?;
+        drum_library::export_map_to_path(&kit.preset, app.data_root(), path)
+    }
+
     /// Runs whenever the open document generation, edit history, or attached Drum VST3 changes:
     /// restores saved per-diff drum maps (re-ensuring any `vst-drum-*` virtual lanes),
     /// auto-activates Path 2's `Default osu! kit`, syncs Drum VST routing and merged row groups,
     /// and bumps [`DrumView::revision`].
     pub fn sync_on_document_open(&mut self, app: &mut Application) -> bool {
+        self.library.ensure_loaded(app.data_root());
         let generation = app.document_generation();
         let history_version = app
             .document()
@@ -306,6 +340,8 @@ impl DrumView {
             {
                 preset.audio = Vec::new();
                 app.ensure_virtual_lanes_for_existing_rows(&preset);
+                let lanes = visible_lanes(app);
+                apply_persisted_mutes(app, &preset, &lanes);
                 self.per_diff.insert(
                     path.clone(),
                     Kit {
@@ -347,42 +383,7 @@ impl DrumView {
 
     pub fn load(&mut self, app: &Application, expected_map: &Path, path: &Path) -> Result<(), String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
-        let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or("").to_ascii_lowercase();
-        // A Cubase drum map (ADR 0046) may be larger than a .dawsudrum; each reader checks its own limit.
-        let limit = match ext.as_str() {
-            "dawsudrum" => MAX_DAWSUDRUM_BYTES,
-            "drm" => 16 * 1024 * 1024,
-            "nka" => 65_536,
-            _ => return Err("Choose a .dawsudrum, Cubase .drm, or GGD .nka file.".into()),
-        };
-        let file = File::open(path).map_err(|error| format!("Opening drum map: {error}"))?;
-        let mut limited = file.take(limit as u64 + 1);
-        let mut text = String::new();
-        limited
-            .read_to_string(&mut text)
-            .map_err(|error| format!("Reading drum map: {error}"))?;
-        let mut preset = if ext == "drm" {
-            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Drum map");
-            let mut n = 0u64;
-            let mut new_id = || {
-                n += 1;
-                format!("d0000002-0000-4000-8000-{n:012x}")
-            };
-            read_drm(&text, stem, &mut new_id).map_err(|error| error.to_string())?
-        } else if ext == "nka" {
-            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("GGD Kit");
-            let art = ggd_kit(&text).map_err(|error| error.to_string())?;
-            let mut n = 0u64;
-            let mut new_id = || {
-                n += 1;
-                format!("d0000003-0000-4000-8000-{n:012x}")
-            };
-            drum_map_from_kit(stem, &art, false, &mut new_id)
-        } else {
-            read_dawsudrum(&text).map_err(|error| error.to_string())?
-        };
-        // This view uses only the instrument order and settings. Embedded audio stays in the selected file.
-        preset.audio = Vec::new();
+        let preset = parse_drum_file(path)?;
         self.per_diff.remove(expected_map);
         self.mapsets.insert(
             folder,
@@ -392,6 +393,46 @@ impl DrumView {
                 auto_detected: false,
             },
         );
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Imports an external `.dawsudrum`/`.drm`/`.nka` file into the persistent user library,
+    /// binds lanes, activates it on the current diff, and persists via `safe_write`.
+    pub fn load_into_library_and_sync(
+        &mut self,
+        app: &mut Application,
+        expected_map: &Path,
+        path: &Path,
+    ) -> Result<(), String> {
+        current_mapset(app, expected_map)?;
+        let mut preset = parse_drum_file(path)?;
+        let lanes = visible_lanes(app);
+        bind_preset_lanes(&mut preset, &lanes);
+        let saved = self.library.import_and_save(app.data_root(), preset)?;
+        let mut active = saved;
+        if matches!(
+            path.extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+                .as_deref(),
+            Some("nka" | "drm")
+        ) && app.document().is_some_and(|d| {
+            d.starter_mode == Some(HsStarterMode::Vst3Kit) || lanes.is_empty()
+        }) {
+            app.ensure_vst_kit_lanes(&mut active, true);
+        }
+        apply_persisted_mutes(app, &active, &lanes);
+        self.per_diff.insert(
+            expected_map.to_path_buf(),
+            Kit {
+                preset: active,
+                enabled: true,
+                auto_detected: false,
+            },
+        );
+        self.persist_per_diff(app);
+        self.sync_app(app);
         self.bump_revision();
         Ok(())
     }
@@ -696,8 +737,18 @@ impl DrumView {
         row_index: usize,
         choke_group: Option<u8>,
     ) -> Result<(), String> {
-        self.set_row_choke_group(app, expected_map, row_index, choke_group)?;
-        self.persist_per_diff(app);
+        let folder = current_mapset(app, expected_map)?.to_path_buf();
+        let promoted_now = !self.per_diff.contains_key(expected_map);
+        if promoted_now {
+            self.promote_to_per_diff(expected_map, &folder);
+        }
+        if let Err(err) = self.set_row_choke_group(app, expected_map, row_index, choke_group) {
+            if promoted_now {
+                self.per_diff.remove(expected_map);
+            }
+            return Err(err);
+        }
+        self.persist_edit(app, expected_map);
         app.set_drum_vst_choke_groups(self.choke_groups(app));
         Ok(())
     }
@@ -838,13 +889,80 @@ impl DrumView {
         Ok(())
     }
 
+    fn toggle_row_mute(
+        &mut self,
+        app: &mut Application,
+        expected_map: &Path,
+        row_index: usize,
+    ) -> Result<(), String> {
+        let folder = current_mapset(app, expected_map)?.to_path_buf();
+        let lanes = visible_lanes(app);
+        let member_ids: Vec<SampleIdentity> = {
+            let kit = self
+                .kit_for_mut(expected_map, &folder)
+                .ok_or("Open a drum map first.")?;
+            if row_index >= kit.preset.rows.len() {
+                return Err("That drum row does not exist.".into());
+            }
+            let members_by_row = drum_library::row_member_lane_indices(app, &kit.preset, &lanes);
+            members_by_row[row_index]
+                .iter()
+                .map(|&idx| lanes[idx].identity.clone())
+                .collect()
+        };
+        let kit = self
+            .kit_for_mut(expected_map, &folder)
+            .ok_or("Open a drum map first.")?;
+        let row = kit
+            .preset
+            .rows
+            .get_mut(row_index)
+            .ok_or("That drum row does not exist.")?;
+        let currently_muted = if member_ids.is_empty() {
+            row.muted
+        } else {
+            member_ids.iter().all(|id| app.is_muted(id))
+        };
+        let next = !currently_muted;
+        row.muted = next;
+        for id in &member_ids {
+            app.set_lane_muted(id, next);
+        }
+        self.bump_revision();
+        Ok(())
+    }
+
     pub fn apply_action_and_sync(
         &mut self,
         app: &mut Application,
         expected_map: &Path,
         action: DrumMapAction,
     ) -> Result<(), String> {
-        match action {
+        self.library.ensure_loaded(app.data_root());
+        let is_row_edit = matches!(
+            action,
+            DrumMapAction::AssignRow { .. }
+                | DrumMapAction::SetMidiNote { .. }
+                | DrumMapAction::MoveRow { .. }
+                | DrumMapAction::AddRow
+                | DrumMapAction::RemoveRow { .. }
+                | DrumMapAction::RenameRow { .. }
+                | DrumMapAction::SetInputNote { .. }
+                | DrumMapAction::SetMidiChannel { .. }
+                | DrumMapAction::SetSnapDivisor { .. }
+                | DrumMapAction::ToggleRowMute { .. }
+        );
+        let promoted_now = if is_row_edit && !self.per_diff.contains_key(expected_map) {
+            if let Ok(folder) = current_mapset(app, expected_map).map(Path::to_path_buf) {
+                self.promote_to_per_diff(expected_map, &folder);
+                self.per_diff.contains_key(expected_map)
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        let outcome: Result<bool, String> = (|| match action {
             DrumMapAction::LoadBuiltin { name } => {
                 if let Some(art) = instrument_kit_by_name(&name) {
                     current_mapset(app, expected_map)?;
@@ -867,25 +985,174 @@ impl DrumView {
                 } else {
                     self.load_builtin(app, expected_map, &name)?;
                 }
+                Ok(false)
+            }
+            DrumMapAction::SelectMap { id } => {
+                if let Some(builtin_name) = parse_builtin_id(&id) {
+                    self.apply_action_and_sync(
+                        app,
+                        expected_map,
+                        DrumMapAction::LoadBuiltin {
+                            name: builtin_name.to_string(),
+                        },
+                    )?;
+                    return Ok(false);
+                }
+                current_mapset(app, expected_map)?;
+                let mut preset = self
+                    .library
+                    .get(&id)
+                    .cloned()
+                    .ok_or("That drum map is no longer in the library.")?;
+                let lanes = visible_lanes(app);
+                bind_preset_lanes(&mut preset, &lanes);
+                apply_persisted_mutes(app, &preset, &lanes);
+                let enabled = self
+                    .kit_for(app.document().ok_or("Open a difficulty first.")?)
+                    .is_none_or(|k| k.enabled);
+                self.per_diff.insert(
+                    expected_map.to_path_buf(),
+                    Kit {
+                        preset,
+                        enabled,
+                        auto_detected: false,
+                    },
+                );
+                self.bump_revision();
+                Ok(false)
+            }
+            DrumMapAction::NewMap => {
+                current_mapset(app, expected_map)?;
+                let mut preset = self.library.create_new(app.data_root())?;
+                let lanes = visible_lanes(app);
+                bind_preset_lanes(&mut preset, &lanes);
+                self.per_diff.insert(
+                    expected_map.to_path_buf(),
+                    Kit {
+                        preset,
+                        enabled: true,
+                        auto_detected: false,
+                    },
+                );
+                self.bump_revision();
+                Ok(false)
+            }
+            DrumMapAction::CopyActiveMap => {
+                let folder = current_mapset(app, expected_map)?.to_path_buf();
+                let source = self
+                    .kit_for_mut(expected_map, &folder)
+                    .ok_or("Open a drum map first.")?
+                    .preset
+                    .clone();
+                let mut preset = self.library.duplicate(app.data_root(), &source)?;
+                let lanes = visible_lanes(app);
+                bind_preset_lanes(&mut preset, &lanes);
+                self.per_diff.insert(
+                    expected_map.to_path_buf(),
+                    Kit {
+                        preset,
+                        enabled: true,
+                        auto_detected: false,
+                    },
+                );
+                self.bump_revision();
+                Ok(false)
+            }
+            DrumMapAction::RemoveMap { id } => {
+                let folder = current_mapset(app, expected_map)?.to_path_buf();
+                let was_active = self
+                    .kit_for_mut(expected_map, &folder)
+                    .is_some_and(|k| k.preset.id == id);
+                self.library.remove(app.data_root(), &id)?;
+                if was_active {
+                    if let Some(next_id) = self.library.first_id().map(str::to_owned) {
+                        self.apply_action_and_sync(
+                            app,
+                            expected_map,
+                            DrumMapAction::SelectMap { id: next_id },
+                        )?;
+                        return Ok(false);
+                    }
+                    self.load_builtin(app, expected_map, DEFAULT_OSU_KIT_NAME)?;
+                } else {
+                    self.bump_revision();
+                }
+                Ok(false)
             }
             DrumMapAction::AssignRow { row_index, lane_key } => {
-                self.assign_row(app, expected_map, row_index, lane_key.as_deref())?
+                self.assign_row(app, expected_map, row_index, lane_key.as_deref())?;
+                Ok(true)
             }
             DrumMapAction::SetMidiNote {
                 row_index,
                 midi_note,
-            } => self.set_midi_note(app, expected_map, row_index, midi_note)?,
-            DrumMapAction::AutoDetect => self.auto_detect_now(app, expected_map)?,
-            DrumMapAction::SetAutoDetect { on } => self.set_auto_detect(app, expected_map, on)?,
+            } => {
+                self.set_midi_note(app, expected_map, row_index, midi_note)?;
+                Ok(true)
+            }
+            DrumMapAction::AutoDetect => {
+                self.auto_detect_now(app, expected_map)?;
+                Ok(false)
+            }
+            DrumMapAction::SetAutoDetect { on } => {
+                self.set_auto_detect(app, expected_map, on)?;
+                Ok(false)
+            }
             DrumMapAction::SetHideUnassigned { on } => {
-                self.set_hide_unassigned(app, expected_map, on)?
+                self.set_hide_unassigned(app, expected_map, on)?;
+                Ok(false)
             }
             DrumMapAction::MoveRow {
                 from_index,
                 to_index,
-            } => self.move_row(app, expected_map, from_index, to_index)?,
+            } => {
+                self.move_row(app, expected_map, from_index, to_index)?;
+                Ok(true)
+            }
+            DrumMapAction::AddRow => {
+                current_mapset(app, expected_map)?;
+                let kit = self.per_diff.get_mut(expected_map).ok_or("Open a drum map first.")?;
+                drum_library::add_row(&mut kit.preset, &mut self.library)?;
+                self.bump_revision();
+                Ok(true)
+            }
+            DrumMapAction::RemoveRow { .. }
+            | DrumMapAction::RenameRow { .. }
+            | DrumMapAction::SetInputNote { .. }
+            | DrumMapAction::SetMidiChannel { .. }
+            | DrumMapAction::SetSnapDivisor { .. } => {
+                let folder = current_mapset(app, expected_map)?.to_path_buf();
+                let kit = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?;
+                match action {
+                    DrumMapAction::RemoveRow { row_index } => drum_library::remove_row(&mut kit.preset, row_index)?,
+                    DrumMapAction::RenameRow { row_index, name } => drum_library::rename_row(&mut kit.preset, row_index, &name)?,
+                    DrumMapAction::SetInputNote { row_index, note } => drum_library::set_input_note(&mut kit.preset, row_index, note)?,
+                    DrumMapAction::SetMidiChannel { row_index, channel } => drum_library::set_midi_channel(&mut kit.preset, row_index, channel)?,
+                    DrumMapAction::SetSnapDivisor { row_index, divisor } => drum_library::set_snap_divisor(&mut kit.preset, row_index, divisor)?,
+                    _ => unreachable!(),
+                }
+                self.bump_revision();
+                Ok(true)
+            }
+            DrumMapAction::ToggleRowMute { row_index } => {
+                self.toggle_row_mute(app, expected_map, row_index)?;
+                Ok(true)
+            }
+        })();
+        let edited = match outcome {
+            Ok(edited) => edited,
+            Err(err) => {
+                if promoted_now {
+                    self.per_diff.remove(expected_map);
+                }
+                return Err(err);
+            }
+        };
+        if edited {
+            self.persist_edit(app, expected_map);
+        } else {
+            self.persist_per_diff(app);
         }
-        self.persist_per_diff(app);
         self.sync_app(app);
         Ok(())
     }
@@ -899,309 +1166,17 @@ impl DrumView {
     ) -> Option<DecoratedDrumView> {
         let document = app.document()?;
         let kit = self.kit_for(document)?;
-        let composer = &document.composer;
-        let model = composer.hitsounds();
-        let definitions: HashMap<_, _> = model
-            .lanes()
-            .iter()
-            .map(|lane| (&lane.identity, lane))
-            .collect();
-        let hit_counts = hit_counts_for(document);
-        let presets: Vec<&'static str> = BUILTIN_DRUM_MAPS
-            .iter()
-            .map(|(name, _)| *name)
-            .chain(INSTRUMENT_KIT_PRESETS.iter().copied())
-            .collect();
-        let visible_lanes = visible_lanes(app);
-        let assignable_lanes: Vec<AssignableLane> = visible_lanes
-            .iter()
-            .map(|lane| AssignableLane {
-                key: lane_key(lane),
-                name: lane_name(&lane.identity),
-                scene_key: scene_lane_key(&lane.identity),
-            })
-            .collect();
-
-        let Some((lane_order, lane_keys)) = scene_lanes.filter(|_| kit.enabled) else {
-            let lane_refs: Vec<&Lane> = visible_lanes.iter().collect();
-            let (groups, group_of) = crate::sound_groups::group_lanes_by_sound(
-                &lane_refs,
-                &|id| app.lane_clip(id),
-                &hit_counts,
-                true,
-            );
-            let explicit_idxs: HashSet<usize> = kit
-                .preset
-                .rows
-                .iter()
-                .filter_map(|row| row.lane.as_deref().and_then(|key| lane_for_key(key, &visible_lanes)))
-                .collect();
-            let mut claimed = explicit_idxs;
-            let setup_rows: Vec<DrumSetupRow> = kit
-                .preset
-                .rows
-                .iter()
-                .enumerate()
-                .map(|(index, row)| {
-                    let matched_idx = row
-                        .lane
-                        .as_deref()
-                        .and_then(|key| lane_for_key(key, &visible_lanes));
-                    let matched = matched_idx.map(|i| lane_key(&visible_lanes[i]));
-                    let mut merged_lane_keys = Vec::new();
-                    if let Some(primary) = matched_idx
-                        && let Some(g) = group_of[primary]
-                    {
-                        merged_lane_keys.push(lane_key(&visible_lanes[primary]));
-                        for &sibling in &groups[g].member_indices {
-                            if sibling != primary && claimed.insert(sibling) {
-                                merged_lane_keys.push(lane_key(&visible_lanes[sibling]));
-                            }
-                        }
-                    }
-                    DrumSetupRow {
-                        assigned: matched.is_some(),
-                        choke_group: row.choke_group,
-                        index,
-                        lane_key: matched.or_else(|| row.lane.clone()),
-                        merged_lane_keys: if merged_lane_keys.len() > 1 {
-                            merged_lane_keys
-                        } else {
-                            Vec::new()
-                        },
-                        midi_note: row.midi_note,
-                        name: row.name.clone(),
-                    }
-                })
-                .collect();
-            return Some(DecoratedDrumView {
-                drum_view: DrumViewSnapshot {
-                    auto_detect: self.auto_detect,
-                    enabled: kit.enabled,
-                    hide_unassigned: self.hide_unassigned,
-                    lanes: assignable_lanes,
-                    name: kit.preset.name.clone(),
-                    presets,
-                    rows: setup_rows,
-                },
-                drum_rows: None,
-            });
-        };
-
-        let filled = |row: usize| {
-            let (shown_key, shown_source_key) = lane_keys.get(row)?;
-            let key = (shown_key != shown_source_key).then_some(shown_key.as_str())?;
-            model
-                .lanes()
-                .iter()
-                .find(|lane| scene_lane_key(&lane.identity) == key)
-        };
-        let visible_composer_rows: Vec<(usize, &Lane)> = lane_order
-            .iter()
-            .filter_map(|&row| {
-                let identity = composer.lanes.get(row)?;
-                Some((row, *definitions.get(identity)?))
-            })
-            .collect();
-        let playing_refs: Vec<&Lane> = visible_composer_rows.iter().map(|(_, lane)| *lane).collect();
-        let (audio_groups, audio_group_of) = crate::sound_groups::group_lanes_by_sound(
-            &playing_refs,
-            &|id| app.lane_clip(id),
-            &hit_counts,
-            true,
-        );
-        let row_to_group: HashMap<usize, usize> = visible_composer_rows
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &(row, _))| audio_group_of[i].map(|g| (row, g)))
-            .collect();
-        let group_rows: Vec<Vec<usize>> = audio_groups
-            .iter()
-            .map(|group| {
-                group
-                    .member_indices
-                    .iter()
-                    .map(|&idx| visible_composer_rows[idx].0)
-                    .collect()
-            })
-            .collect();
-
-        let available: Vec<_> = visible_composer_rows
-            .iter()
-            .copied()
-            .flat_map(|(row, lane)| std::iter::once((row, lane)).chain(filled(row).map(|slot| (row, slot))))
-            .collect();
-        let rows: HashMap<_, _> = available.iter().map(|(row, lane)| (&lane.identity, *row)).collect();
-        let hidden = composer
-            .lanes
-            .iter()
-            .filter(|lane| model.is_lane_hidden(lane))
-            .flat_map(|lane| [Some(lane), model.lane_slot(lane)].into_iter().flatten())
-            .filter(|lane| !rows.contains_key(lane))
-            .filter_map(|lane| definitions.get(lane).copied());
-        let lanes = available
-            .iter()
-            .map(|(_, lane)| *lane)
-            .chain(hidden)
-            .cloned()
-            .collect::<Vec<_>>();
-        let entries = drum_rows(Some(&kit.preset), &lanes);
-
-        let explicit_rows: HashSet<usize> = entries
-            .iter()
-            .filter_map(|entry| match entry {
-                DrumViewRow::Instrument { lane, .. } => rows.get(&lane.identity).copied(),
-                _ => None,
-            })
-            .collect();
-        let mut claimed_for_presets = explicit_rows.clone();
-        let mut preset_members_by_index: Vec<Vec<usize>> = vec![Vec::new(); kit.preset.rows.len()];
-        let mut merged_by_primary: HashMap<usize, Vec<usize>> = HashMap::new();
-        for (index, entry) in entries.iter().take(kit.preset.rows.len()).enumerate() {
-            if let DrumViewRow::Instrument { lane, .. } = entry
-                && let Some(&primary) = rows.get(&lane.identity)
-            {
-                let mut members = vec![primary];
-                if let Some(&g) = row_to_group.get(&primary) {
-                    for &sibling in &group_rows[g] {
-                        if sibling != primary && claimed_for_presets.insert(sibling) {
-                            members.push(sibling);
-                        }
-                    }
-                }
-                merged_by_primary.entry(primary).or_insert_with(|| members.clone());
-                preset_members_by_index[index] = members;
-            }
-        }
-
-        let playing_lane_key = |composer_row: usize| -> Option<String> {
-            let id = composer.lanes.get(composer_row)?;
-            definitions.get(id).map(|l| lane_key(l))
-        };
-        let setup_rows: Vec<DrumSetupRow> = entries
-            .iter()
-            .take(kit.preset.rows.len())
-            .enumerate()
-            .map(|(index, entry)| match entry {
-                DrumViewRow::Instrument { row, lane } if rows.contains_key(&lane.identity) => {
-                    let primary = rows[&lane.identity];
-                    let merged = merged_by_primary
-                        .get(&primary)
-                        .filter(|m| m.len() > 1)
-                        .map(|m| m.iter().filter_map(|&r| playing_lane_key(r)).collect())
-                        .unwrap_or_default();
-                    DrumSetupRow {
-                        assigned: true,
-                        choke_group: row.choke_group,
-                        index,
-                        lane_key: Some(lane_key(lane)),
-                        merged_lane_keys: merged,
-                        midi_note: row.midi_note,
-                        name: row.name.clone(),
-                    }
-                }
-                DrumViewRow::Instrument { row, .. } | DrumViewRow::Unassigned(row) => {
-                    DrumSetupRow {
-                        assigned: false,
-                        choke_group: row.choke_group,
-                        index,
-                        lane_key: row.lane.clone(),
-                        merged_lane_keys: Vec::new(),
-                        midi_note: row.midi_note,
-                        name: row.name.clone(),
-                    }
-                }
-                DrumViewRow::Other(_) => {
-                    unreachable!("first kit.preset.rows.len() entries are preset rows")
-                }
-            })
-            .collect();
-        let mut names: HashMap<usize, Vec<&str>> = HashMap::new();
-        for entry in &entries {
-            if let DrumViewRow::Instrument { row, lane } = entry
-                && let Some(&shown) = rows.get(&lane.identity)
-            {
-                names.entry(shown).or_default().push(&row.name);
-            }
-        }
-        let mut shown_rows = HashSet::new();
-        let mut shown = Vec::new();
-        for (index, entry) in entries.iter().enumerate() {
-            match entry {
-                DrumViewRow::Instrument { row: drum_row, lane } => {
-                    let Some(&primary) = rows.get(&lane.identity) else {
-                        continue;
-                    };
-                    if !shown_rows.insert(primary) {
-                        continue;
-                    }
-                    let members = preset_members_by_index[index].clone();
-                    for &m in &members {
-                        shown_rows.insert(m);
-                    }
-                    shown.push(DrumRowSnapshot {
-                        drum_row_index: Some(index),
-                        midi_note: drum_row.midi_note,
-                        name: Some(names[&primary].join(" / ")),
-                        row: Some(primary),
-                        rows: members,
-                    });
-                }
-                DrumViewRow::Unassigned(row) => {
-                    if !self.hide_unassigned {
-                        shown.push(DrumRowSnapshot {
-                            drum_row_index: Some(index),
-                            midi_note: row.midi_note,
-                            name: Some(row.name.clone()),
-                            row: None,
-                            rows: Vec::new(),
-                        });
-                    }
-                }
-                DrumViewRow::Other(lane) => {
-                    let Some(&row) = rows.get(&lane.identity) else {
-                        continue;
-                    };
-                    if shown_rows.contains(&row) {
-                        continue;
-                    }
-                    let members: Vec<usize> = row_to_group
-                        .get(&row)
-                        .map(|&g| {
-                            group_rows[g]
-                                .iter()
-                                .copied()
-                                .filter(|m| !shown_rows.contains(m) && !explicit_rows.contains(m))
-                                .collect::<Vec<_>>()
-                        })
-                        .filter(|v| !v.is_empty())
-                        .unwrap_or_else(|| vec![row]);
-                    let primary = members[0];
-                    for &m in &members {
-                        shown_rows.insert(m);
-                    }
-                    shown.push(DrumRowSnapshot {
-                        drum_row_index: None,
-                        midi_note: None,
-                        name: None,
-                        row: Some(primary),
-                        rows: members,
-                    });
-                }
-            }
-        }
-        Some(DecoratedDrumView {
-            drum_view: DrumViewSnapshot {
-                auto_detect: self.auto_detect,
+        crate::drum_view_snapshot::build_decorated_view(
+            ViewBuildContext {
+                preset: &kit.preset,
                 enabled: kit.enabled,
+                auto_detect: self.auto_detect,
                 hide_unassigned: self.hide_unassigned,
-                lanes: assignable_lanes,
-                name: kit.preset.name.clone(),
-                presets,
-                rows: setup_rows,
+                library: &self.library,
             },
-            drum_rows: Some(shown),
-        })
+            app,
+            scene_lanes,
+        )
     }
 
     /// Convenience helper for UI shells (like `apps/native`) that render directly from `Application`
@@ -1228,7 +1203,7 @@ impl DrumView {
     }
 }
 
-fn hit_counts_for(document: &Document) -> HashMap<SampleIdentity, usize> {
+pub(crate) fn hit_counts_for(document: &Document) -> HashMap<SampleIdentity, usize> {
     let mut counts = HashMap::new();
     for id in document
         .composer
@@ -1242,7 +1217,7 @@ fn hit_counts_for(document: &Document) -> HashMap<SampleIdentity, usize> {
     counts
 }
 
-fn visible_lanes(app: &Application) -> Vec<Lane> {
+pub(crate) fn visible_lanes(app: &Application) -> Vec<Lane> {
     let Some(document) = app.document() else {
         return Vec::new();
     };
@@ -1260,53 +1235,6 @@ fn visible_lanes(app: &Application) -> Vec<Lane> {
         .filter_map(|id| definitions.get(id).copied())
         .cloned()
         .collect()
-}
-
-fn read_and_bind_builtin(name: &str, lanes: &[Lane]) -> Result<DrumMap, String> {
-    let (_, json_text) = BUILTIN_DRUM_MAPS
-        .iter()
-        .find(|(preset_name, _)| *preset_name == name)
-        .ok_or_else(|| format!("Unknown drum map preset: {name}"))?;
-    let mut preset = read_dawsudrum(json_text).map_err(|error| error.to_string())?;
-    preset.audio = Vec::new();
-    bind_builtin_preset(&mut preset, lanes);
-    Ok(preset)
-}
-
-fn bind_builtin_preset(preset: &mut DrumMap, lanes: &[Lane]) {
-    for row in &mut preset.rows {
-        let Some(key) = row.lane.as_deref() else {
-            continue;
-        };
-        if lane_for_key(key, lanes).is_some() {
-            continue;
-        }
-        let Some(file) = key.strip_prefix("BeatmapFile|") else {
-            continue;
-        };
-        let stem = file
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or(file)
-            .split('.')
-            .next()
-            .unwrap_or(file)
-            .to_ascii_lowercase();
-        let skin_target = format!("Skin|{stem}");
-        if let Some(idx) = lane_for_key(&skin_target, lanes) {
-            row.lane = Some(lane_key(&lanes[idx]));
-            continue;
-        }
-        if let Some(matched) = lanes.iter().find(|lane| {
-            let name = lane_name(&lane.identity).to_ascii_lowercase();
-            name == stem
-                || name
-                    .strip_prefix(&stem)
-                    .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
-        }) {
-            row.lane = Some(lane_key(matched));
-        }
-    }
 }
 
 fn current_mapset<'a>(app: &'a Application, expected_map: &Path) -> Result<&'a Path, String> {

@@ -1,0 +1,485 @@
+//! Cubase-style 2-pane Drum Map Setup modal (`W3-Q1` Option A): left Drum maps sidebar +
+//! Output selector, delegating the right 11-column sound table to `crate::drum_setup_table`.
+
+use crate::drum_setup_table::right_sound_table;
+use crate::drums::{DrumUi, act, is_same_drum_vst, poll_scan, report};
+use dawsu_application::{
+    Application,
+    drum_view::{DrumMapAction, DrumView, DrumViewSnapshot},
+    view::SceneSnapshot,
+};
+use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke};
+use std::collections::HashMap;
+use std::path::Path;
+
+const PITCH_NAMES: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+
+/// Short Yamaha/Cubase pitch label matching `drums::format_midi_note_label` (`C1` = 36, `C-2` = 0, `G8` = 127).
+pub fn format_pitch_short(note: Option<u8>) -> String {
+    match note.filter(|n| *n <= 127) {
+        Some(n) => format!("{}{}", PITCH_NAMES[usize::from(n % 12)], i32::from(n / 12) - 2),
+        None => "—".into(),
+    }
+}
+
+/// Parses a MIDI note from either an integer (`"0"`..`"127"`) or Yamaha/Cubase pitch name
+/// (`"C1"` = 36, `"F#1"` = 42, `"Db1"` = 37, `"C-2"` = 0, `"G8"` = 127).
+pub fn parse_midi_note_input(text: &str) -> Option<u8> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(num) = trimmed.parse::<i32>() {
+        return (0..=127).contains(&num).then_some(num as u8);
+    }
+    let bytes = trimmed.as_bytes();
+    let base: i32 = match bytes.first()?.to_ascii_uppercase() {
+        b'C' => 0,
+        b'D' => 2,
+        b'E' => 4,
+        b'F' => 5,
+        b'G' => 7,
+        b'A' => 9,
+        b'B' => 11,
+        _ => return None,
+    };
+    let mut idx = 1;
+    let accidental: i32 = match bytes.get(idx).copied() {
+        Some(b'#') => {
+            idx += 1;
+            1
+        }
+        Some(b'b' | b'B') => {
+            idx += 1;
+            -1
+        }
+        _ => 0,
+    };
+    let octave: i32 = trimmed.get(idx..)?.parse().ok()?;
+    let midi = (octave + 2) * 12 + base + accidental;
+    (0..=127).contains(&midi).then_some(midi as u8)
+}
+
+/// Computes the insertion gap index (`0..=row_rects.len()`) for a pointer at `pointer_y`.
+pub fn drop_gap_index(pointer_y: f32, row_rects: &[Rect]) -> usize {
+    for (idx, rect) in row_rects.iter().enumerate() {
+        if pointer_y < rect.center().y {
+            return idx;
+        }
+    }
+    row_rects.len()
+}
+
+/// Converts `(from_index, insertion_gap, row_count)` into the `to_index` expected by
+/// `Vec::remove(from); Vec::insert(to_index, row)`.
+pub fn compute_move_destination(from: usize, gap: usize, len: usize) -> usize {
+    if len <= 1 {
+        return 0;
+    }
+    let from = from.min(len - 1);
+    let gap = gap.min(len);
+    if gap <= from {
+        gap
+    } else if gap == from + 1 {
+        from
+    } else {
+        (gap - 1).min(len - 1)
+    }
+}
+
+/// Persistent UI state for the 2-pane Drum Map Setup modal.
+#[derive(Default)]
+pub struct SetupState {
+    pub drag_from: Option<usize>,
+    pub rename_row: Option<(usize, String)>,
+    pub rename_just_started: bool,
+    pub inote_edits: HashMap<usize, String>,
+    pub onote_edits: HashMap<usize, String>,
+    pub rev: u64,
+    /// Last-painted row rects (in screen coordinates) for drop-line math and `egui_kittest`.
+    pub row_rects: Vec<Rect>,
+    /// Last-painted leading grip handle rects (in screen coordinates) for `egui_kittest`.
+    pub grip_rects: Vec<Rect>,
+}
+
+impl SetupState {
+    pub fn sync_revision(&mut self, rev: u64) {
+        if self.rev != rev {
+            self.drag_from = None;
+            self.inote_edits.clear();
+            self.onote_edits.clear();
+            self.rename_row = None;
+            self.rename_just_started = false;
+            self.rev = rev;
+        }
+    }
+}
+
+/// Renders the Cubase 2-pane Drum Map Setup modal when `state.setup` is true.
+pub fn show_setup_window(
+    ctx: &egui::Context,
+    app: &mut Application,
+    drums: &mut DrumView,
+    view: Option<&DrumViewSnapshot>,
+    scene: Option<&SceneSnapshot>,
+    state: &mut DrumUi,
+) {
+    if !state.setup {
+        return;
+    }
+    if state.scanning {
+        poll_scan(app, state);
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+    }
+    // If opened from menu while in Hitsounds mode before Drums view was ever toggled, initialize.
+    let owned_view = if view.is_none() {
+        let Some(map) = app.document().map(|d| d.path.clone()) else {
+            state.setup = false;
+            return;
+        };
+        if let Err(err) = drums.ensure_initialized(app, &map) {
+            app.set_error(Some(err));
+            state.setup = false;
+            return;
+        }
+        drums.build_view(app, false).map(|d| d.drum_view)
+    } else {
+        None
+    };
+    let Some(view) = view.or(owned_view.as_ref()) else {
+        state.setup = false;
+        return;
+    };
+    state.setup_ui.sync_revision(drums.revision());
+
+    let screen = ctx.content_rect();
+    let width = 1040.0f32.min((screen.width() - 32.0).max(620.0));
+    let max_height = 640.0f32.min((screen.height() - 36.0).max(400.0));
+    let mut open = true;
+    let mut spec = crate::chrome::ModalSpec::new("drum-map-setup", "Drum Map Setup", width);
+    spec.radius = 10;
+    spec.backdrop_alpha = 166;
+    spec.max_height = max_height;
+
+    crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+        m.body(|ui| {
+            let body_h = (max_height - 124.0).max(260.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                left_maps_pane(ui, app, drums, view, state, body_h);
+                right_sound_table(ui, app, drums, view, scene, state, body_h);
+            });
+        });
+        let mut close_now = false;
+        m.footer(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if crate::chrome::primary_button(ui, "Done", true).clicked() {
+                    close_now = true;
+                }
+            });
+        });
+        if close_now {
+            m.close();
+        }
+    });
+    if !open {
+        state.setup_ui.drag_from = None;
+    }
+    state.setup = open;
+}
+
+fn left_maps_pane(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    drums: &mut DrumView,
+    view: &DrumViewSnapshot,
+    state: &mut DrumUi,
+    height: f32,
+) {
+    let p = crate::theme::palette();
+    let pane_w = 194.0;
+    egui::Frame::new()
+        .fill(p.panel)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(6)
+        .inner_margin(8)
+        .show(ui, |ui| {
+            ui.set_width(pane_w - 16.0);
+            ui.set_min_height((height - 16.0).max(220.0));
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Drum maps").size(12.5).color(p.secondary).strong());
+                ui.add_space(6.0);
+
+                let list_h = (height - 170.0).max(110.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("drum-setup-maps-list")
+                    .max_height(list_h)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let mut showed_builtin_divider = false;
+                        for item in &view.maps {
+                            if item.builtin && !showed_builtin_divider && view.maps.iter().any(|m| !m.builtin) {
+                                ui.add_space(4.0);
+                                ui.label(RichText::new("Built-in presets").size(10.5).color(p.muted));
+                                showed_builtin_divider = true;
+                            }
+                            let row_w = ui.available_width();
+                            let (rect, resp) = ui.allocate_exact_size(egui::vec2(row_w, 26.0), Sense::click());
+                            resp.widget_info(|| {
+                                egui::WidgetInfo::selected(egui::Role::Button, true, item.active, &item.name)
+                            });
+                            let fill = if item.active {
+                                Color32::from_rgba_unmultiplied(90, 200, 250, 26)
+                            } else if resp.hovered() {
+                                p.hover
+                            } else {
+                                Color32::TRANSPARENT
+                            };
+                            let stroke = if item.active {
+                                Stroke::new(1.0, p.accent)
+                            } else {
+                                Stroke::NONE
+                            };
+                            ui.painter().rect(rect, CornerRadius::same(4), fill, stroke, egui::StrokeKind::Inside);
+                            let ink = if item.active { p.text } else { p.secondary };
+                            let mut job = egui::text::LayoutJob::simple_singleline(
+                                item.name.clone(),
+                                if item.active { crate::theme::semibold(12.0) } else { FontId::proportional(12.0) },
+                                ink,
+                            );
+                            job.wrap = egui::text::TextWrapping::truncate_at_width((row_w - 14.0).max(20.0));
+                            let galley = ui.fonts_mut(|f| f.layout_job(job));
+                            ui.painter().galley(
+                                Pos2::new(rect.left() + 8.0, rect.center().y - galley.size().y * 0.5),
+                                galley,
+                                ink,
+                            );
+                            if resp.clicked() && !item.active {
+                                act(app, drums, DrumMapAction::SelectMap { id: item.id.clone() });
+                            }
+                        }
+                    });
+
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if sidebar_btn(ui, "+ New Map", 86.0, true, false).clicked() {
+                        act(app, drums, DrumMapAction::NewMap);
+                    }
+                    if sidebar_btn(ui, "Copy", 84.0, true, false).clicked() {
+                        act(app, drums, DrumMapAction::CopyActiveMap);
+                    }
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if sidebar_btn(ui, "Load", 68.0, true, false).clicked()
+                        && let Some(map) = app.document().map(|d| d.path.clone())
+                        && let Some(file) = rfd::FileDialog::new()
+                            .set_title("Load drum map")
+                            .add_filter("Drum maps", &["dawsudrum", "drm", "nka"])
+                            .pick_file()
+                    {
+                        let result = drums.load_into_library_and_sync(app, &map, &file);
+                        report(app, result);
+                    }
+                    if sidebar_btn(ui, "Save", 68.0, true, false).clicked() {
+                        let result = export_active(app, drums, &view.name);
+                        report(app, result);
+                    }
+                    let active_is_custom = view.maps.iter().any(|m| m.active && !m.builtin);
+                    let rm = sidebar_btn(ui, "🗑", 26.0, active_is_custom, true);
+                    rm.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, active_is_custom, "Remove drum map")
+                    });
+                    if rm
+                        .on_hover_text(if active_is_custom {
+                            "Remove selected custom drum map"
+                        } else {
+                            "Built-in presets cannot be removed"
+                        })
+                        .clicked()
+                    {
+                        act(app, drums, DrumMapAction::RemoveMap { id: view.active_id.clone() });
+                    }
+                });
+
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(6.0);
+                output_selector(ui, app, state);
+            });
+        });
+}
+
+pub(crate) fn sidebar_btn(
+    ui: &mut egui::Ui,
+    label: &str,
+    width: f32,
+    enabled: bool,
+    danger: bool,
+) -> egui::Response {
+    let p = crate::theme::palette();
+    let ink = if !enabled {
+        p.disabled
+    } else if danger {
+        p.error
+    } else {
+        p.text
+    };
+    let fill = if danger && enabled {
+        Color32::from_rgba_unmultiplied(255, 69, 58, 28)
+    } else {
+        p.control
+    };
+    let stroke = if danger && enabled {
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 69, 58, 120))
+    } else {
+        Stroke::new(1.0, p.border)
+    };
+    ui.add_enabled(
+        enabled,
+        egui::Button::new(RichText::new(label).size(11.5).color(ink))
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(4)
+            .min_size(egui::vec2(width, 25.0)),
+    )
+}
+
+fn output_selector(ui: &mut egui::Ui, app: &mut Application, state: &mut DrumUi) {
+    let p = crate::theme::palette();
+    let loading = app.is_drum_vst_loading();
+    let live = app.drum_vst().map(|v| {
+        (
+            v.plugin_name.clone(),
+            v.plugin_uid.clone().unwrap_or_default(),
+            v.plugin_path.clone(),
+            v.is_enabled(),
+        )
+    });
+    let active_label = if loading {
+        "Loading VST3…".to_string()
+    } else if let Some((name, _, _, true)) = &live {
+        name.clone()
+    } else {
+        "Hitsound Bank".to_string()
+    };
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Output").size(11.5).color(p.muted));
+        egui::ComboBox::from_id_salt("drum-setup-output")
+            .selected_text(active_label)
+            .width(118.0)
+            .truncate()
+            .show_ui(ui, |ui| {
+                if !state.scanning {
+                    poll_scan(app, state);
+                }
+                let bank_on = !loading && !live.as_ref().is_some_and(|l| l.3);
+                if ui.selectable_label(bank_on, "Hitsound Bank").clicked() && live.is_some() {
+                    app.set_drum_vst_enabled(false);
+                }
+                let plugins = state.scanned_plugins().to_vec();
+                if !plugins.is_empty() {
+                    ui.separator();
+                    ui.label(RichText::new("VST3 instruments").weak().small());
+                    for choice in plugins {
+                        let choice_path = choice.path.to_string_lossy();
+                        let on = live
+                            .as_ref()
+                            .is_some_and(|l| l.3 && is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
+                        if ui.selectable_label(on, &choice.name).clicked() {
+                            let same = live
+                                .as_ref()
+                                .is_some_and(|l| is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
+                            if same {
+                                app.set_drum_vst_enabled(true);
+                            } else {
+                                // Non-blocking async load (M1: never block 60 Hz UI thread).
+                                let uid = (!choice.uid.is_empty()).then_some(choice.uid.clone());
+                                app.spawn_load_drum_vst(choice.path.clone(), uid);
+                            }
+                        }
+                    }
+                }
+                ui.separator();
+                if ui
+                    .add_enabled(
+                        !state.scanning,
+                        egui::Button::new(if state.scanning { "Scanning…" } else { "Scan VST3…" }),
+                    )
+                    .clicked()
+                {
+                    app.spawn_vst3_scan(false);
+                    state.scanning = true;
+                }
+            });
+    });
+}
+
+fn export_active(app: &Application, drums: &DrumView, suggested_name: &str) -> Result<(), String> {
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("Save drum map")
+        .set_file_name(format!("{suggested_name}.dawsudrum"))
+        .add_filter("dawsu! drum map", &["dawsudrum"])
+        .save_file()
+    else {
+        return Ok(());
+    };
+    drums.export_active_to_path(app, Path::new(&path))?;
+    crate::toasts::show(crate::toasts::Input {
+        tone: "success",
+        title: "Saved drum map".into(),
+        body: path.display().to_string(),
+        ..Default::default()
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pitch_parser_round_trips_all_128_yamaha_cubase_midi_notes() {
+        for note in 0..=127u8 {
+            let label = format_pitch_short(Some(note));
+            assert_eq!(parse_midi_note_input(&label), Some(note), "note {note} -> {label}");
+        }
+        assert_eq!(format_pitch_short(Some(36)), "C1");
+        assert_eq!(format_pitch_short(Some(60)), "C3");
+        assert_eq!(format_pitch_short(Some(0)), "C-2");
+        assert_eq!(format_pitch_short(Some(127)), "G8");
+        assert_eq!(format_pitch_short(None), "—");
+        assert_eq!(parse_midi_note_input("db1"), Some(37));
+        assert_eq!(parse_midi_note_input("36"), Some(36));
+        assert_eq!(parse_midi_note_input("128"), None);
+        assert_eq!(parse_midi_note_input("-1"), None);
+        assert_eq!(parse_midi_note_input("H3"), None);
+    }
+
+    #[test]
+    fn drop_gap_and_move_destination_handle_up_down_and_boundaries() {
+        let rects: Vec<Rect> = (0..4)
+            .map(|i| Rect::from_min_size(Pos2::new(0.0, i as f32 * 30.0), egui::vec2(400.0, 28.0)))
+            .collect();
+        assert_eq!(drop_gap_index(5.0, &rects), 0);
+        assert_eq!(drop_gap_index(20.0, &rects), 1);
+        assert_eq!(drop_gap_index(70.0, &rects), 2);
+        assert_eq!(drop_gap_index(115.0, &rects), 4);
+
+        // Downward drags: gap after row 2 (gap = 3) moves row 0 -> index 2.
+        assert_eq!(compute_move_destination(0, 0, 4), 0);
+        assert_eq!(compute_move_destination(0, 1, 4), 0);
+        assert_eq!(compute_move_destination(0, 2, 4), 1);
+        assert_eq!(compute_move_destination(0, 3, 4), 2);
+        assert_eq!(compute_move_destination(0, 4, 4), 3);
+        // Upward drags: gap before row 1 (gap = 1) moves row 3 -> index 1.
+        assert_eq!(compute_move_destination(3, 0, 4), 0);
+        assert_eq!(compute_move_destination(3, 1, 4), 1);
+        assert_eq!(compute_move_destination(3, 3, 4), 3);
+        assert_eq!(compute_move_destination(3, 4, 4), 3);
+    }
+}

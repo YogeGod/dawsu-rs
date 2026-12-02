@@ -1,0 +1,731 @@
+//! Persistent multi-map Drum Map library (`<data_root>/drum-maps/<guid>.dawsudrum`),
+//! atomic `.dawsudrum` export, and row-editing helpers for [`crate::drum_view`].
+
+use dawsu_foundation::safe_write::{self, BackupPolicy, WriteOutcome};
+use dawsu_foundation::{SampleIdentity, SampleSet};
+use dawsu_hitsounding::{
+    Lane, LaneSource,
+    drums::{
+        BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumMap, DrumRow, INSTRUMENT_KIT_PRESETS,
+        MAX_DAWSUDRUM_BYTES, VALID_SNAP_DIVISORS, is_valid_drum_name, is_valid_guid,
+        read_dawsudrum, write_dawsudrum,
+    },
+};
+use serde::Serialize;
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+const MAX_LIBRARY_MAPS: usize = 64;
+const BUILTIN_PREFIX: &str = "builtin:";
+
+/// One entry in the Cubase 2-pane Drum Map Setup left sidebar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrumMapListItem {
+    pub id: String,
+    pub name: String,
+    pub builtin: bool,
+    pub active: bool,
+    pub row_count: usize,
+}
+
+/// Cached user Drum Map library rooted at `<data_root>/drum-maps/`.
+#[derive(Default)]
+pub(crate) struct DrumMapLibrary {
+    loaded_root: Option<PathBuf>,
+    maps: Vec<DrumMap>,
+    seq: u64,
+}
+
+impl DrumMapLibrary {
+    /// Lazily loads `<data_root>/drum-maps/*.dawsudrum` once per `data_root` (zero per-frame disk I/O).
+    pub(crate) fn ensure_loaded(&mut self, data_root: &Path) {
+        if self.loaded_root.as_deref() == Some(data_root) {
+            return;
+        }
+        self.loaded_root = Some(data_root.to_path_buf());
+        self.maps.clear();
+        let dir = library_dir(data_root);
+        let Ok(entries) = fs::read_dir(&dir) else {
+            return;
+        };
+        let mut seen = HashSet::new();
+        for entry in entries.flatten() {
+            if self.maps.len() >= MAX_LIBRARY_MAPS {
+                break;
+            }
+            // NTFS-safe: use `entry.file_type()`, never `entry.metadata()`.
+            if !entry.file_type().is_ok_and(|ft| ft.is_file()) {
+                continue;
+            }
+            let path = entry.path();
+            if !path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("dawsudrum"))
+            {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !is_valid_guid(stem) {
+                continue;
+            }
+            let Ok(file) = File::open(&path) else {
+                continue;
+            };
+            let mut text = String::new();
+            if file
+                .take(MAX_DAWSUDRUM_BYTES as u64 + 1)
+                .read_to_string(&mut text)
+                .is_err()
+            {
+                continue;
+            }
+            let Ok(mut map) = read_dawsudrum(&text) else {
+                continue;
+            };
+            map.audio = Vec::new();
+            if map.id.eq_ignore_ascii_case(stem) && seen.insert(map.id.to_ascii_lowercase()) {
+                self.maps.push(map);
+            }
+        }
+        sort_library(&mut self.maps);
+    }
+
+    pub(crate) fn contains_id(&self, id: &str) -> bool {
+        self.maps.iter().any(|m| m.id == id)
+    }
+
+    pub(crate) fn get(&self, id: &str) -> Option<&DrumMap> {
+        self.maps.iter().find(|m| m.id == id)
+    }
+
+    pub(crate) fn first_id(&self) -> Option<&str> {
+        self.maps.first().map(|m| m.id.as_str())
+    }
+
+    pub(crate) fn next_guid(&mut self, avoid: &HashSet<String>) -> String {
+        let salt = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1u64, |d| d.as_nanos() as u64);
+        loop {
+            self.seq = self.seq.wrapping_add(1);
+            let hi = (((salt ^ (self.seq.wrapping_mul(0x9e37_79b9_7f4a_7c15))) as u32) & 0x00ff_ffff) | 1;
+            let lo = (self.seq ^ (salt >> 16)) & 0x0000_ffff_ffff_ffff;
+            let id = format!("d1{hi:06x}-0000-4000-8000-{lo:012x}");
+            let taken = avoid.contains(&id)
+                || self.maps.iter().any(|m| {
+                    m.id == id || m.rows.iter().any(|r| r.id == id)
+                });
+            if !taken && is_valid_guid(&id) {
+                return id;
+            }
+        }
+    }
+
+    fn unique_name(&self, base: &str) -> String {
+        let mut taken: HashSet<String> = self
+            .maps
+            .iter()
+            .map(|m| m.name.to_ascii_lowercase())
+            .collect();
+        for &(name, _) in BUILTIN_DRUM_MAPS {
+            taken.insert(name.to_ascii_lowercase());
+        }
+        for &name in INSTRUMENT_KIT_PRESETS {
+            taken.insert(name.to_ascii_lowercase());
+        }
+        let clean = truncate_utf16(base.trim(), 128);
+        let seed = if clean.is_empty() {
+            "Custom Drum Map".to_string()
+        } else {
+            clean
+        };
+        if !taken.contains(&seed.to_ascii_lowercase()) && is_valid_drum_name(&seed) {
+            return seed;
+        }
+        for n in 2..=999 {
+            let suffix = format!(" {n}");
+            let prefix = truncate_utf16(&seed, 128 - suffix.len());
+            let candidate = format!("{prefix}{suffix}");
+            if !taken.contains(&candidate.to_ascii_lowercase()) && is_valid_drum_name(&candidate) {
+                return candidate;
+            }
+        }
+        let prefix = truncate_utf16(&seed, 128 - 7);
+        format!("{prefix} Custom")
+    }
+
+    /// Saves a reusable user map to `<data_root>/drum-maps/<id>.dawsudrum` atomically via `safe_write`.
+    pub(crate) fn save_map(&mut self, data_root: &Path, map: &DrumMap) -> Result<(), String> {
+        self.ensure_loaded(data_root);
+        if !is_valid_guid(&map.id) {
+            return Err("Drum map id is not a valid GUID.".into());
+        }
+        if !self.contains_id(&map.id) && self.maps.len() >= MAX_LIBRARY_MAPS {
+            return Err("Drum map library reached the 64-map limit.".into());
+        }
+        let mut sanitized = map.clone();
+        sanitized.audio = Vec::new();
+        // Never leak synthetic per-diff `vst-drum-*` virtual lane keys into shared library templates.
+        for row in &mut sanitized.rows {
+            if row
+                .lane
+                .as_deref()
+                .and_then(|k| k.strip_prefix("BeatmapFile|"))
+                .is_some_and(|f| f.starts_with("vst-drum-"))
+            {
+                row.lane = None;
+            }
+        }
+        let json = write_dawsudrum(&sanitized).map_err(|e| e.to_string())?;
+        let dir = library_dir(data_root);
+        fs::create_dir_all(&dir).map_err(|e| format!("Creating drum maps folder: {e}"))?;
+        let path = library_file(data_root, &sanitized.id)?;
+        safe_write::write_new(&path, json.as_bytes())
+            .map_err(|e| format!("Saving drum map: {e}"))?;
+        if let Some(existing) = self.maps.iter_mut().find(|m| m.id == sanitized.id) {
+            *existing = sanitized;
+        } else {
+            self.maps.push(sanitized);
+        }
+        sort_library(&mut self.maps);
+        Ok(())
+    }
+
+    /// Creates a new editable 4-piece GM starter drum map, persists it, and returns it.
+    pub(crate) fn create_new(&mut self, data_root: &Path) -> Result<DrumMap, String> {
+        self.ensure_loaded(data_root);
+        let mut used = HashSet::new();
+        let map_id = self.next_guid(&used);
+        used.insert(map_id.clone());
+        struct StarterRow {
+            name: &'static str,
+            note: u8,
+            choke_group: Option<u8>,
+            snap_divisor: Option<u32>,
+            lane: Option<&'static str>,
+        }
+        let starter = [
+            StarterRow { name: "Acoustic Bass Drum", note: 36, choke_group: None, snap_divisor: Some(4), lane: Some("Skin|drum-hitnormal") },
+            StarterRow { name: "Acoustic Snare", note: 38, choke_group: None, snap_divisor: Some(4), lane: Some("Skin|normal-hitclap") },
+            StarterRow { name: "Closed Hi-Hat", note: 42, choke_group: Some(1), snap_divisor: Some(8), lane: Some("Skin|soft-hitwhistle") },
+            StarterRow { name: "Crash Cymbal 1", note: 49, choke_group: None, snap_divisor: Some(2), lane: Some("Skin|normal-hitfinish") },
+        ];
+        let mut rows = Vec::with_capacity(starter.len());
+        for s in starter {
+            let id = self.next_guid(&used);
+            used.insert(id.clone());
+            rows.push(DrumRow {
+                id,
+                name: s.name.into(),
+                lane: s.lane.map(str::to_string),
+                slot: None,
+                midi_note: Some(s.note),
+                choke_group: s.choke_group,
+                input_note: Some(s.note),
+                midi_channel: Some(10),
+                snap_divisor: s.snap_divisor,
+                muted: false,
+            });
+        }
+        let map = DrumMap {
+            id: map_id,
+            name: self.unique_name("Custom Drum Map"),
+            rows,
+            audio: Vec::new(),
+        };
+        self.save_map(data_root, &map)?;
+        Ok(map)
+    }
+
+    /// Clones `source` with fresh GUIDs and a unique `"<name> (Copy)"` name and persists it.
+    pub(crate) fn duplicate(
+        &mut self,
+        data_root: &Path,
+        source: &DrumMap,
+    ) -> Result<DrumMap, String> {
+        self.ensure_loaded(data_root);
+        let mut used = HashSet::new();
+        let map_id = self.next_guid(&used);
+        used.insert(map_id.clone());
+        let rows = source
+            .rows
+            .iter()
+            .map(|r| {
+                let id = self.next_guid(&used);
+                used.insert(id.clone());
+                let mut cloned = r.clone();
+                cloned.id = id;
+                cloned
+            })
+            .collect();
+        let prefix = truncate_utf16(source.name.trim(), 128 - " (Copy)".len());
+        let base_copy = if prefix.is_empty() {
+            "Custom Drum Map (Copy)".to_string()
+        } else {
+            format!("{prefix} (Copy)")
+        };
+        let map = DrumMap {
+            id: map_id,
+            name: self.unique_name(&base_copy),
+            rows,
+            audio: Vec::new(),
+        };
+        self.save_map(data_root, &map)?;
+        Ok(map)
+    }
+
+    /// Imports an external map into the persistent user library under a fresh GUID so imported
+    /// files never collide with built-in preset GUIDs or previously imported entries.
+    pub(crate) fn import_and_save(
+        &mut self,
+        data_root: &Path,
+        mut map: DrumMap,
+    ) -> Result<DrumMap, String> {
+        self.ensure_loaded(data_root);
+        let used: HashSet<String> = map.rows.iter().map(|r| r.id.clone()).collect();
+        map.id = self.next_guid(&used);
+        map.name = self.unique_name(&map.name);
+        map.audio = Vec::new();
+        self.save_map(data_root, &map)?;
+        Ok(map)
+    }
+
+    /// Removes a user library map by GUID. Refuses built-in presets.
+    pub(crate) fn remove(&mut self, data_root: &Path, id: &str) -> Result<bool, String> {
+        self.ensure_loaded(data_root);
+        if id.starts_with(BUILTIN_PREFIX) {
+            return Err("Built-in drum map presets cannot be removed.".into());
+        }
+        if !is_valid_guid(id) {
+            return Err("Select a saved custom drum map to remove.".into());
+        }
+        let before = self.maps.len();
+        self.maps.retain(|m| m.id != id);
+        let path = library_file(data_root, id)?;
+        if path.exists() {
+            fs::remove_file(&path).map_err(|e| format!("Removing drum map: {e}"))?;
+        }
+        Ok(self.maps.len() != before)
+    }
+
+    /// Builds the left-sidebar `Drum maps` list: user/loaded maps first, then built-in presets.
+    pub(crate) fn list_items(
+        &self,
+        active_id: &str,
+        active_name: &str,
+        active_rows: usize,
+    ) -> Vec<DrumMapListItem> {
+        let mut items = Vec::new();
+        let mut active_matched = false;
+        for map in &self.maps {
+            let is_active = map.id == active_id;
+            active_matched |= is_active;
+            items.push(DrumMapListItem {
+                id: map.id.clone(),
+                name: map.name.clone(),
+                builtin: false,
+                active: is_active,
+                row_count: if is_active { active_rows } else { map.rows.len() },
+            });
+        }
+        let mut builtin_names: Vec<&'static str> = Vec::new();
+        for name in ["General MIDI", DEFAULT_OSU_KIT_NAME] {
+            builtin_names.push(name);
+        }
+        for &name in INSTRUMENT_KIT_PRESETS {
+            if !builtin_names.contains(&name) {
+                builtin_names.push(name);
+            }
+        }
+        for &(name, _) in BUILTIN_DRUM_MAPS {
+            if !builtin_names.contains(&name) {
+                builtin_names.push(name);
+            }
+        }
+        for name in builtin_names {
+            let id = builtin_id(name);
+            let is_active = !active_matched && (active_id == id || active_name == name);
+            active_matched |= is_active;
+            items.push(DrumMapListItem {
+                id,
+                name: name.to_string(),
+                builtin: true,
+                active: is_active,
+                row_count: if is_active { active_rows } else { 0 },
+            });
+        }
+        if !active_matched && !active_name.is_empty() {
+            items.insert(
+                0,
+                DrumMapListItem {
+                    id: active_id.to_string(),
+                    name: active_name.to_string(),
+                    builtin: false,
+                    active: true,
+                    row_count: active_rows,
+                },
+            );
+        }
+        items
+    }
+}
+
+pub(crate) fn builtin_id(name: &str) -> String {
+    format!("{BUILTIN_PREFIX}{name}")
+}
+
+pub(crate) fn parse_builtin_id(id: &str) -> Option<&str> {
+    id.strip_prefix(BUILTIN_PREFIX)
+}
+
+fn library_dir(data_root: &Path) -> PathBuf {
+    data_root.join("drum-maps")
+}
+
+fn library_file(data_root: &Path, id: &str) -> Result<PathBuf, String> {
+    if !is_valid_guid(id) {
+        return Err("Invalid drum map id.".into());
+    }
+    Ok(library_dir(data_root).join(format!("{id}.dawsudrum")))
+}
+
+fn sort_library(maps: &mut [DrumMap]) {
+    maps.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
+// ---------------------------------------------------------------- Row edit & export helpers
+
+pub(crate) fn add_row(preset: &mut DrumMap, library: &mut DrumMapLibrary) -> Result<(), String> {
+    let used: HashSet<String> = preset.rows.iter().map(|r| r.id.clone()).collect();
+    let id = library.next_guid(&used);
+    let next_note = preset
+        .rows
+        .iter()
+        .filter_map(|r| r.midi_note)
+        .max()
+        .map_or(36, |n| n.saturating_add(1).min(127));
+    let name = format!("Sound {}", preset.rows.len() + 1);
+    preset.rows.push(DrumRow {
+        id,
+        name,
+        lane: None,
+        slot: None,
+        midi_note: Some(next_note),
+        choke_group: None,
+        input_note: Some(next_note),
+        midi_channel: Some(10),
+        snap_divisor: Some(4),
+        muted: false,
+    });
+    preset.validate().map_err(|e| e.to_string())
+}
+
+pub(crate) fn remove_row(preset: &mut DrumMap, row_index: usize) -> Result<(), String> {
+    if row_index >= preset.rows.len() {
+        return Err("That drum row does not exist.".into());
+    }
+    preset.rows.remove(row_index);
+    Ok(())
+}
+
+pub(crate) fn rename_row(
+    preset: &mut DrumMap,
+    row_index: usize,
+    name: &str,
+) -> Result<(), String> {
+    let trimmed = name.trim();
+    if !is_valid_drum_name(trimmed) {
+        return Err("Instrument name must be 1 to 128 characters.".into());
+    }
+    let row = preset
+        .rows
+        .get_mut(row_index)
+        .ok_or("That drum row does not exist.")?;
+    row.name = trimmed.to_string();
+    Ok(())
+}
+
+pub(crate) fn set_input_note(
+    preset: &mut DrumMap,
+    row_index: usize,
+    note: Option<u8>,
+) -> Result<(), String> {
+    let row = preset
+        .rows
+        .get_mut(row_index)
+        .ok_or("That drum row does not exist.")?;
+    row.input_note = note.map(|n| n.min(127));
+    Ok(())
+}
+
+pub(crate) fn set_midi_channel(
+    preset: &mut DrumMap,
+    row_index: usize,
+    channel: Option<u8>,
+) -> Result<(), String> {
+    if let Some(ch) = channel
+        && !(1..=16).contains(&ch)
+    {
+        return Err("MIDI channel must be between 1 and 16.".into());
+    }
+    let row = preset
+        .rows
+        .get_mut(row_index)
+        .ok_or("That drum row does not exist.")?;
+    row.midi_channel = channel;
+    Ok(())
+}
+
+pub(crate) fn set_snap_divisor(
+    preset: &mut DrumMap,
+    row_index: usize,
+    divisor: Option<u32>,
+) -> Result<(), String> {
+    if let Some(d) = divisor
+        && !VALID_SNAP_DIVISORS.contains(&d)
+    {
+        return Err("Unsupported snap divisor.".into());
+    }
+    let row = preset
+        .rows
+        .get_mut(row_index)
+        .ok_or("That drum row does not exist.")?;
+    row.snap_divisor = divisor;
+    Ok(())
+}
+
+/// Atomically exports `kit` as `.dawsudrum` using `safe_write::replace` (with backups if overwriting)
+/// or `safe_write::create` when creating a new file.
+pub(crate) fn export_map_to_path(
+    kit: &DrumMap,
+    data_root: &Path,
+    path: &Path,
+) -> Result<(), String> {
+    let text = write_dawsudrum(kit).map_err(|e| e.to_string())?;
+    let bytes = text.as_bytes();
+    match fs::read(path) {
+        Ok(expected) => {
+            let backups = BackupPolicy::new(data_root.join("backups"), 5);
+            match safe_write::replace(path, &expected, bytes, &backups)
+                .map_err(|e| e.to_string())?
+            {
+                WriteOutcome::Saved { .. } => Ok(()),
+                WriteOutcome::ChangedOnDisk => {
+                    Err("The drum map file changed while saving. Choose a new file or try again."
+                        .into())
+                }
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            safe_write::create(path, bytes).map_err(|e| e.to_string())
+        }
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+/// Sample display filename and osu! sample-set pill tag for a matched lane.
+pub(crate) fn lane_display_meta(lane: &Lane) -> (Option<String>, Option<String>) {
+    let sample = match &lane.source {
+        LaneSource::File(name) => Some(name.clone()),
+        LaneSource::Skin => Some(format!("{}.wav", crate::lane_name(&lane.identity))),
+    };
+    let set = match &lane.identity {
+        SampleIdentity::Standard { set, .. } => Some(
+            match set {
+                SampleSet::Normal => "Normal",
+                SampleSet::Soft => "Soft",
+                SampleSet::Drum => "Drum",
+            }
+            .to_string(),
+        ),
+        SampleIdentity::File(_) => Some("File".to_string()),
+    };
+    (sample, set)
+}
+
+/// Parses a `.dawsudrum`, Cubase `.drm`, or GGD `.nka` file from disk with bounded reads.
+pub(crate) fn parse_drum_file(path: &Path) -> Result<DrumMap, String> {
+    let ext = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let limit = match ext.as_str() {
+        "dawsudrum" => MAX_DAWSUDRUM_BYTES,
+        "drm" => 16 * 1024 * 1024,
+        "nka" => 65_536,
+        _ => return Err("Choose a .dawsudrum, Cubase .drm, or GGD .nka file.".into()),
+    };
+    let file = File::open(path).map_err(|error| format!("Opening drum map: {error}"))?;
+    let mut limited = file.take(limit as u64 + 1);
+    let mut text = String::new();
+    limited
+        .read_to_string(&mut text)
+        .map_err(|error| format!("Reading drum map: {error}"))?;
+    let mut preset = if ext == "drm" {
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Drum map");
+        let mut n = 0u64;
+        let mut new_id = || {
+            n += 1;
+            format!("d0000002-0000-4000-8000-{n:012x}")
+        };
+        dawsu_hitsounding::drums::read_drm(&text, stem, &mut new_id)
+            .map_err(|error| error.to_string())?
+    } else if ext == "nka" {
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("GGD Kit");
+        let art = dawsu_hitsounding::drums::ggd_kit(&text).map_err(|error| error.to_string())?;
+        let mut n = 0u64;
+        let mut new_id = || {
+            n += 1;
+            format!("d0000003-0000-4000-8000-{n:012x}")
+        };
+        dawsu_hitsounding::drums::drum_map_from_kit(stem, &art, false, &mut new_id)
+    } else {
+        read_dawsudrum(&text).map_err(|error| error.to_string())?
+    };
+    preset.audio = Vec::new();
+    Ok(preset)
+}
+
+pub(crate) fn read_and_bind_builtin(name: &str, lanes: &[Lane]) -> Result<DrumMap, String> {
+    let (_, json_text) = BUILTIN_DRUM_MAPS
+        .iter()
+        .find(|(preset_name, _)| *preset_name == name)
+        .ok_or_else(|| format!("Unknown drum map preset: {name}"))?;
+    let mut preset = read_dawsudrum(json_text).map_err(|error| error.to_string())?;
+    preset.audio = Vec::new();
+    bind_preset_lanes(&mut preset, lanes);
+    Ok(preset)
+}
+
+pub(crate) fn bind_preset_lanes(preset: &mut DrumMap, lanes: &[Lane]) {
+    use dawsu_hitsounding::drums::{lane_for_key, lane_key};
+    for row in &mut preset.rows {
+        let Some(key) = row.lane.as_deref() else {
+            continue;
+        };
+        if lane_for_key(key, lanes).is_some() {
+            continue;
+        }
+        let Some(file) = key.strip_prefix("BeatmapFile|") else {
+            continue;
+        };
+        let stem = file
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(file)
+            .split('.')
+            .next()
+            .unwrap_or(file)
+            .to_ascii_lowercase();
+        let skin_target = format!("Skin|{stem}");
+        if let Some(idx) = lane_for_key(&skin_target, lanes) {
+            row.lane = Some(lane_key(&lanes[idx]));
+            continue;
+        }
+        if let Some(matched) = lanes.iter().find(|lane| {
+            let name = crate::lane_name(&lane.identity).to_ascii_lowercase();
+            name == stem
+                || name
+                    .strip_prefix(&stem)
+                    .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+        }) {
+            row.lane = Some(lane_key(matched));
+        }
+    }
+}
+
+fn truncate_utf16(text: &str, max_units: usize) -> String {
+    let mut out = String::new();
+    let mut units = 0usize;
+    for ch in text.chars() {
+        let len = ch.len_utf16();
+        if units + len > max_units {
+            break;
+        }
+        out.push(ch);
+        units += len;
+    }
+    out.trim_end().to_string()
+}
+
+/// Resolves each drum row's owned lane indices (its primary lane plus unclaimed merged audio-group
+/// siblings, excluding lanes explicitly assigned to other rows), matching `build_decorated_view`.
+pub(crate) fn row_member_lane_indices(
+    app: &crate::Application,
+    preset: &DrumMap,
+    lanes: &[Lane],
+) -> Vec<Vec<usize>> {
+    use dawsu_hitsounding::drums::lane_for_key;
+    use std::collections::HashMap;
+    let hit_counts = app
+        .document()
+        .map(crate::drum_view::hit_counts_for)
+        .unwrap_or_default();
+    let lane_refs: Vec<&Lane> = lanes.iter().collect();
+    let (groups, group_of) = crate::sound_groups::group_lanes_by_sound(
+        &lane_refs,
+        &|id| app.lane_clip(id),
+        &hit_counts,
+        true,
+    );
+    let explicit_idxs: HashSet<usize> = preset
+        .rows
+        .iter()
+        .filter_map(|row| row.lane.as_deref().and_then(|key| lane_for_key(key, lanes)))
+        .collect();
+    let mut claimed = explicit_idxs;
+    let mut merged_by_primary: HashMap<usize, Vec<usize>> = HashMap::new();
+    preset
+        .rows
+        .iter()
+        .map(|row| {
+            let Some(primary) = row.lane.as_deref().and_then(|key| lane_for_key(key, lanes)) else {
+                return Vec::new();
+            };
+            merged_by_primary
+                .entry(primary)
+                .or_insert_with(|| {
+                    let mut members = vec![primary];
+                    if let Some(g) = group_of[primary] {
+                        for &sibling in &groups[g].member_indices {
+                            if sibling != primary && claimed.insert(sibling) {
+                                members.push(sibling);
+                            }
+                        }
+                    }
+                    members
+                })
+                .clone()
+        })
+        .collect()
+}
+
+/// Applies persisted `row.muted == true` flags to mapped lanes (and their merged audio-group
+/// siblings) on open or map switch.
+pub(crate) fn apply_persisted_mutes(
+    app: &mut crate::Application,
+    preset: &DrumMap,
+    lanes: &[Lane],
+) {
+    let members_by_row = row_member_lane_indices(app, preset, lanes);
+    for (row, members) in preset.rows.iter().zip(members_by_row) {
+        if !row.muted {
+            continue;
+        }
+        for idx in members {
+            app.set_lane_muted(&lanes[idx].identity, true);
+        }
+    }
+}

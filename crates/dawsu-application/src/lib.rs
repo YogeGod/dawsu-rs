@@ -3,7 +3,9 @@
 pub mod base_layer;
 pub mod desktop_services;
 mod drum_editing;
+pub mod drum_library;
 pub mod drum_view;
+mod drum_view_snapshot;
 pub mod export_manifest;
 pub mod folders;
 pub mod library;
@@ -662,6 +664,10 @@ pub struct Application {
 impl Application {
     pub fn new() -> Self {
         Self::with_data_root(data_folder())
+    }
+    /// Root directory where per-app user state (preferences, drum map library, backups) is stored.
+    pub fn data_root(&self) -> &Path {
+        &self.data_root
     }
     /// The desktop app's start: [`Self::with_data_root`], then the local default sounds when
     /// the preferences name no default sounds folder. Tests that build the app in the same

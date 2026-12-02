@@ -24,6 +24,8 @@ mod coverage;
 mod diagnostics;
 mod dock;
 mod drum_detect;
+mod drum_setup;
+mod drum_setup_table;
 mod drum_vst;
 mod drums;
 mod edit_dialogs;
