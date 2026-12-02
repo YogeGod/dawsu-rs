@@ -669,3 +669,73 @@ fn wave2_q3_decluttered_selection_subsections_scale_undo_and_no_dupes() {
     );
     assert!(harness.state().app.error().is_none());
 }
+
+#[test]
+fn wave2_q4_compact_toolbar_and_pinned_edges() {
+    let scratch = Scratch::new("kittest-wave2-q4-ribbon");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+
+    // 1. At 1024x640 AND 900x640, Modes stay pinned far left & Compact + 3 Zone switches stay pinned far right.
+    for size in [CRAMPED_SIZE, egui::vec2(900.0, 640.0)] {
+        let mut harness = build_persistent_harness(&scratch, size);
+        open_copied_map(&mut harness, source.clone());
+        let vp = harness.ctx.content_rect();
+
+        let hitsounds_r = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Hitsounds").rect();
+        let compact_r = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Compact toolbar").rect();
+        let left_insp_r = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Left Inspector").rect();
+        let right_zone_r = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Right Zone").rect();
+        assert_rect_in_viewport(hitsounds_r, vp, "Pinned left Hitsounds mode");
+        assert_rect_in_viewport(compact_r, vp, "Pinned right Compact toggle");
+        assert_rect_in_viewport(left_insp_r, vp, "Pinned right Left Inspector toggle");
+        assert_rect_in_viewport(right_zone_r, vp, "Pinned right Right Zone toggle");
+        assert!(hitsounds_r.left() < 40.0, "Modes well must stay glued far left: {hitsounds_r:?}");
+        assert!(vp.right() - right_zone_r.right() < 40.0, "Zone switches must stay glued far right: {right_zone_r:?} in {vp:?}");
+        assert!(compact_r.right() <= left_insp_r.left(), "Compact button sits immediately left of Zone switches");
+
+        if size.x >= 1024.0 {
+            super::assert_label_in_viewport(&harness, "Insert volume presets", "1024x640 full ribbon Vol presets");
+        }
+    }
+
+    // 2. Toggle Compact mode at 1024x640: pills shrink to icon-only while Snap + Vol stay full & Audition/Object lines stay adjacent.
+    let mut harness = build_persistent_harness(&scratch, CRAMPED_SIZE);
+    open_copied_map(&mut harness, source.clone());
+    let full_select_w = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Select").rect().width();
+
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Compact toolbar").click();
+    harness.run_steps(2);
+    assert!(harness.state().app.preferences().compact_toolbar, "Compact toolbar toggle must enable compact mode");
+
+    let compact_select_w = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Select").rect().width();
+    assert!(
+        compact_select_w < full_select_w - 15.0,
+        "Compact mode must shrink Select pill to icon-only ({compact_select_w} vs {full_select_w})"
+    );
+    super::assert_label_in_viewport(&harness, "Insert volume presets", "Compact mode keeps Vol presets full & visible");
+    let snap_pill = harness
+        .query_by_label("Grid")
+        .or_else(|| harness.query_by_label("Objects"))
+        .expect("Compact mode keeps Snap mode pill full & visible");
+    assert_rect_in_viewport(snap_pill.rect(), harness.ctx.content_rect(), "Compact mode Snap mode pill at 1024x640");
+
+    let aud_r = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Audition").rect();
+    let obj_r = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Object lines").rect();
+    assert!((aud_r.center().y - obj_r.center().y).abs() < 4.0);
+    assert!(obj_r.left() >= aud_r.right() - 1.0 && obj_r.left() - aud_r.right() < 24.0);
+
+    // 3. View > Compact toolbar works in Keysounds mode too and persists across restart.
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds").click();
+    harness.run_steps(2);
+    assert!(harness.state().keys_mode);
+    super::click_menu_item(&mut harness, "View", "Compact toolbar");
+    assert!(!harness.state().app.preferences().compact_toolbar, "View > Compact toolbar must toggle off in Keysounds mode");
+    super::click_menu_item(&mut harness, "View", "Compact toolbar");
+    assert!(harness.state().app.preferences().compact_toolbar, "View > Compact toolbar must toggle back on");
+    drop(harness);
+
+    let mut reopened = build_persistent_harness(&scratch, CRAMPED_SIZE);
+    open_copied_map(&mut reopened, source);
+    assert!(reopened.state().app.preferences().compact_toolbar, "compact_toolbar must persist across restarts");
+    assert!(reopened.state().app.error().is_none());
+}

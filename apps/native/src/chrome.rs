@@ -102,34 +102,45 @@ pub struct Pill<'a> {
     pub icon_size: f32,
     pub semibold: bool,
     pub accent_border: bool,
+    /// When `true` and `icon.is_some()`, renders as a compact `28×height` icon-only pill while
+    /// preserving the full AccessKit label (`text`) and hover tooltip.
+    pub icon_only: bool,
 }
 
 impl<'a> Pill<'a> {
     pub fn new(icon: Option<&'a str>, text: &'a str, on: bool) -> Self {
-        Pill { icon, text, on, height: 26.0, font: 13.0, icon_size: 14.0, semibold: false, accent_border: false }
+        Pill { icon, text, on, height: 26.0, font: 13.0, icon_size: 14.0, semibold: false, accent_border: false, icon_only: false }
     }
 }
 
 /// A pill inside a well (Tauri `.ui-pill`): 4 px corners, `#3a3a41` and the accent when on, the
 /// hover grey under the pointer, 12 px padding with 6 px between icon and text.
 pub fn pill(ui: &mut egui::Ui, p: Pill<'_>) -> egui::Response {
+    pill_compact(ui, p, false)
+}
+
+/// Like [`pill`], with an explicit `icon_only` compact toggle. Text is suppressed **only** when
+/// `(icon_only || p.icon_only) && p.icon.is_some()` so icon-less pills never become blank.
+pub fn pill_compact(ui: &mut egui::Ui, p: Pill<'_>, icon_only: bool) -> egui::Response {
     let pal = crate::theme::palette();
     let enabled = ui.is_enabled();
+    let compact = (icon_only || p.icon_only) && p.icon.is_some();
     let ink = if !enabled { pal.disabled } else if p.on { pal.accent } else { pal.text };
     let font = if p.semibold { crate::theme::semibold(p.font) } else { egui::FontId::proportional(p.font) };
-    let galley = (!p.text.is_empty()).then(|| ui.painter().layout_no_wrap(p.text.to_string(), font.clone(), ink));
+    let galley = (!compact && !p.text.is_empty()).then(|| ui.painter().layout_no_wrap(p.text.to_string(), font.clone(), ink));
     let icon_w = if p.icon.is_some() { p.icon_size } else { 0.0 };
     let gap = if p.icon.is_some() && galley.is_some() { 6.0 } else { 0.0 };
     let text_w = galley.as_ref().map_or(0.0, |g| g.size().x);
     let pad = if galley.is_some() { if p.font <= 12.0 { 9.0 } else { 12.0 } } else { (p.height - icon_w) / 2.0 };
-    let (rect, response) = ui.allocate_exact_size(vec2(pad * 2.0 + icon_w + gap + text_w, p.height), Sense::click());
+    let size = if compact { vec2(28.0, p.height) } else { vec2(pad * 2.0 + icon_w + gap + text_w, p.height) };
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let fill = if p.on { pal.selected } else if response.hovered() && enabled { pal.hover } else { Color32::TRANSPARENT };
     let painter = ui.painter_at(rect.expand(1.0));
     painter.rect_filled(rect, CornerRadius::same(4), fill);
     if p.on && p.accent_border {
         painter.rect_stroke(rect, CornerRadius::same(4), egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 115)), egui::StrokeKind::Inside);
     }
-    let mut x = rect.left() + pad;
+    let mut x = if compact { rect.center().x - icon_w / 2.0 } else { rect.left() + pad };
     if let Some(name) = p.icon
         && let Some(tex) = icon(ui.ctx(), name)
     {

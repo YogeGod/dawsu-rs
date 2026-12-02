@@ -120,6 +120,8 @@ impl ColorPopoverState {
 }
 
 /// Renders the compact top-ribbon `Color` swatch well for independent Event/Note colorizing.
+/// When `compact` is `true`, renders only the swatch chip inside a `26×26` button while
+/// preserving the `"Event Color"` AccessKit label and hover tooltip.
 pub fn toolbar_event_color_well(
     ui: &mut egui::Ui,
     app: &Application,
@@ -127,6 +129,7 @@ pub fn toolbar_event_color_well(
     roll: &crate::roll::Roll,
     keys_mode: bool,
     popover: &mut ColorPopoverState,
+    compact: bool,
 ) {
     let p = crate::theme::palette();
     let (count, current_hex, preview_rgb, target_opt) = if keys_mode {
@@ -164,16 +167,18 @@ pub fn toolbar_event_color_well(
         .is_some_and(|(_, t, _)| !t.is_track());
 
     crate::chrome::well(ui, 32.0, |ui| {
+        let swatch_only = compact || ui.ctx().content_rect().width() < 1680.0;
         let label = "Color";
         let font = if active { crate::theme::semibold(12.0) } else { FontId::proportional(12.0) };
         let ink = if !enabled { p.disabled } else if active { p.accent } else { p.text };
-        let g = ui.painter().layout_no_wrap(label.into(), font, ink);
-        let total_w = g.size().x + 36.0;
+        let galley = (!swatch_only).then(|| ui.painter().layout_no_wrap(label.into(), font, ink));
+        let total_w = galley.as_ref().map_or(26.0, |g| g.size().x + 36.0);
         let (rect, resp) = ui.allocate_exact_size(
             vec2(total_w, 26.0),
             if enabled { Sense::click() } else { Sense::hover() },
         );
-        popover.toolbar_rect = Some(rect);
+        let visible = rect.intersect(ui.clip_rect());
+        popover.toolbar_rect = visible.is_positive().then_some(visible);
         resp.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Event Color")
         });
@@ -196,8 +201,13 @@ pub fn toolbar_event_color_well(
             );
         }
 
-        // Swatch preview chip on the left of the label.
-        let chip = Rect::from_center_size(Pos2::new(rect.left() + 13.0, rect.center().y), vec2(13.0, 13.0));
+        // Swatch preview chip (centered in compact/narrow mode, left of label on wide viewports).
+        let chip_center = if swatch_only {
+            rect.center()
+        } else {
+            Pos2::new(rect.left() + 13.0, rect.center().y)
+        };
+        let chip = Rect::from_center_size(chip_center, vec2(13.0, 13.0));
         if let Some(c) = preview_rgb {
             ui.painter().rect(
                 chip,
@@ -221,11 +231,13 @@ pub fn toolbar_event_color_well(
                 Stroke::new(1.0, if enabled { p.muted } else { p.disabled }),
             );
         }
-        ui.painter().galley(
-            Pos2::new(chip.right() + 7.0, rect.center().y - g.size().y * 0.5),
-            g,
-            ink,
-        );
+        if let Some(g) = galley {
+            ui.painter().galley(
+                Pos2::new(chip.right() + 7.0, rect.center().y - g.size().y * 0.5),
+                g,
+                ink,
+            );
+        }
 
         let tip = if let Some(hex) = current_hex.as_deref() {
             format!("Event color override ({hex}, {count} selected). Click to change or reset")
