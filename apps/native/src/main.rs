@@ -59,6 +59,7 @@ mod preview;
 mod prompts;
 mod quasimode;
 mod revert;
+mod ribbon;
 mod quick_start;
 mod roll;
 mod roll_tracks;
@@ -895,13 +896,12 @@ impl Native {
                 }).inner;
                 if !showing_start {
                     ui.add_space(12.0);
-                    // Reserve ~316 px for right-side controls (Export/Save/panels) + ~560 px for transport
-                    // + 24 px gaps so map_chip never crowds transport into Export….
-                    let chip_max = (ui.available_width() - 316.0 - 560.0 - 24.0).clamp(120.0, 290.0);
+                    // Reserve ~208 px for right-side controls (Export/Save; panel toggles live on
+                    // the pinned far-right ribbon edge) + ~560 px for transport + 24 px gaps.
+                    let chip_max = (ui.available_width() - 208.0 - 560.0 - 24.0).clamp(120.0, 290.0);
                     header::map_chip(ui, &mut self.app, self.scene.as_ref(), chip_max);
-                    let mixer_active = self.mixer.open && self.app.preferences().show_controller;
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        header_right = header::right(ui, &mut self.app, mixer_active);
+                        header_right = header::right(ui, &mut self.app);
                         ui.add_space(8.0);
                         // Transport sits centered in the remaining space between map_chip and Export…,
                         // strictly clipped to that rect so it can never overlap Export….
@@ -927,18 +927,6 @@ impl Native {
         }).inner;
         if header_right.export {
             self.export.open = true;
-        }
-        if header_right.toggle_mixer {
-            let active = self.mixer.open && self.app.preferences().show_controller;
-            if active {
-                self.mixer.open = false;
-            } else {
-                if !self.app.preferences().show_controller {
-                    self.app.update_preferences(|pr| pr.show_controller = true);
-                    self.app.save_preferences();
-                }
-                self.mixer.open();
-            }
         }
         {
                 match asked {
@@ -1066,42 +1054,43 @@ impl Native {
                 }
             });
         } else {
-        // The ribbon as Tauri's (`#editor-ribbon`): 43 px on the chrome colour, groups in black wells.
-        egui::Panel::top("transport").exact_size(43.0).frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0))).show(ui, |ui| {
-            ui.style_mut().spacing.scroll.bar_width = 5.0;
-            egui::ScrollArea::horizontal().id_salt("editor-ribbon").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded).show(ui, |ui| {
-                ui.set_min_height(43.0);
-                ui.horizontal_centered(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                let entered = chrome::well(ui, 32.0, |ui| drums::mode_bar(ui, &mut self.app, &mut self.drums, self.drum_view.as_ref(), &mut self.drum_ui, &mut self.keys_mode));
-                if entered {
-                    self.roll_for = None;
+        // Edge-pinned compact/full workspace ribbon (Wave 2 W2-Q4).
+        let mixer_active = self.mixer.open && self.app.preferences().show_controller;
+        let ribbon_ask = crate::ribbon::show(
+            ui,
+            crate::ribbon::RibbonCtx {
+                app: &mut self.app,
+                scene: self.scene.as_ref(),
+                drums: &mut self.drums,
+                drum_view: self.drum_view.as_ref(),
+                drum_ui: &mut self.drum_ui,
+                keys_mode: &mut self.keys_mode,
+                snap_group: self.view.snap_group,
+                lanes: &self.lanes,
+                lane_options: &mut self.lane_options,
+                centre: &mut self.centre,
+                roll: &mut self.roll,
+                color_popover: &mut self.color_popover,
+                mixer_active,
+            },
+        );
+        if ribbon_ask.entered_keysounds {
+            self.roll_for = None;
+        }
+        if ribbon_ask.lanes_changed {
+            self.token = None;
+        }
+        if ribbon_ask.toggle_mixer {
+            if mixer_active {
+                self.mixer.open = false;
+            } else {
+                if !self.app.preferences().show_controller {
+                    self.app.update_preferences(|pr| pr.show_controller = true);
+                    self.app.save_preferences();
                 }
-                ui.add_space(8.0);
-                color_popover::toolbar_event_color_well(ui, &self.app, self.scene.as_ref(), &self.roll, self.keys_mode, &mut self.color_popover);
-                ui.add_space(8.0);
-                if tools::show(ui, &mut self.app, self.scene.as_ref(), self.keys_mode, self.view.snap_group, &self.lanes, &mut self.lane_options, &mut self.centre) {
-                    // Build the rows again on the next frame.
-                    self.token = None;
-                }
-                if self.keys_mode {
-                    ui.add_space(8.0);
-                    chrome::well(ui, 32.0, |ui| {
-                        let ghosts = chrome::pill(ui, chrome::Pill { font: 12.0, icon_size: 13.0, accent_border: true, ..chrome::Pill::new(Some("Layers"), "Ghosts", self.roll.ghosts) });
-                        if ghosts.on_hover_text("The other tracks' notes, greyed").clicked() {
-                            self.roll.ghosts = !self.roll.ghosts;
-                        }
-                        let typing_label = if self.roll.typing.enabled { format!("Typing {}", keysounds::typing_readout(&self.roll.typing)) } else { "Typing".to_string() };
-                        let typing = chrome::pill(ui, chrome::Pill { font: 12.0, icon_size: 13.0, accent_border: true, ..chrome::Pill::new(Some("Keyboard"), &typing_label, self.roll.typing.enabled) });
-                        if typing.on_hover_text("Musical Typing (Alt+K): A to ' play white keys, W E T Y U O P black keys; Z X octave, C V velocity").clicked() {
-                            self.roll.typing.enabled = !self.roll.typing.enabled;
-                            self.roll.held.clear();
-                        }
-                    });
-                }
-                });
-            });
-        });
+                self.mixer.open();
+            }
+        }
         // The status bar, with the hover hints for where the pointer is (Tauri `hintZoneFromTarget`).
         let pointer = ctx.input(|i| i.pointer.hover_pos());
         let right_tab = workspace_zones::RightZoneTab::from_pref(&self.app.preferences().right_zone_tab);

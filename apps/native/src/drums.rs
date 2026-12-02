@@ -238,24 +238,47 @@ pub(crate) fn act(app: &mut Application, drums: &mut DrumView, action: DrumMapAc
     report(app, result);
 }
 
-/// The Hitsounds / Drums / Keysounds switch (the Tauri toolbar's mode buttons: Drums again opens
-/// Drum Map Setup) and, in the Drums view or with a VST3 loaded, the drum instrument slot. True
-/// when Keysounds mode was just entered.
-pub fn mode_bar(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: Option<&DrumViewSnapshot>, state: &mut DrumUi, keys: &mut bool) -> bool {
+/// The Hitsounds / Drums / Keysounds switch (pinned Left Modes well in `ribbon.rs`).
+/// When `compact` is `true`, renders icon-only pills while preserving tooltips and AccessKit labels.
+/// True when Keysounds mode was just entered.
+pub fn mode_bar_compact(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    drums: &mut DrumView,
+    view: Option<&DrumViewSnapshot>,
+    state: &mut DrumUi,
+    keys: &mut bool,
+    compact: bool,
+) -> bool {
     if state.scanning {
         poll_scan(app, state);
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
     }
     let enabled = view.is_some_and(|v| v.enabled);
     let open = app.document().is_some();
-    let pill = |ui: &mut egui::Ui, icon: &str, text: &str, on: bool| ui.add_enabled_ui(open, |ui| crate::chrome::pill(ui, crate::chrome::Pill { font: 12.0, icon_size: 13.0, ..crate::chrome::Pill::new(Some(icon), text, on) })).inner;
-    if pill(ui, "ModeHitsounds", "Hitsounds", !enabled && !*keys).on_hover_text("The hitsound lanes").clicked() {
+    let pill = |ui: &mut egui::Ui, icon: &str, text: &str, on: bool| {
+        ui.add_enabled_ui(open, |ui| {
+            crate::chrome::pill_compact(
+                ui,
+                crate::chrome::Pill { font: 12.0, icon_size: 13.0, ..crate::chrome::Pill::new(Some(icon), text, on) },
+                compact,
+            )
+        })
+        .inner
+    };
+    let hs_tip = if compact { "Hitsounds — the hitsound lanes" } else { "The hitsound lanes" };
+    if pill(ui, "ModeHitsounds", "Hitsounds", !enabled && !*keys).on_hover_text(hs_tip).clicked() {
         *keys = false;
         if enabled {
             set_view(app, drums, false);
         }
     }
-    let hint = if enabled { "Drum Map Setup: which lane each drum plays" } else { "Show the lanes as drum rows" };
+    let hint = match (compact, enabled) {
+        (true, true) => "Drums — Drum Map Setup: which lane each drum plays",
+        (true, false) => "Drums — show the lanes as drum rows",
+        (false, true) => "Drum Map Setup: which lane each drum plays",
+        (false, false) => "Show the lanes as drum rows",
+    };
     if pill(ui, "ModeDrums", "Drums", enabled && !*keys).on_hover_text(hint).clicked() {
         if enabled && !*keys {
             state.setup = true;
@@ -264,15 +287,34 @@ pub fn mode_bar(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, 
         }
         *keys = false;
     }
-    let entered = pill(ui, "ModeKeysounds", "Keysounds", *keys).on_hover_text("Melodic Keysounding (Piano Roll)").clicked() && !*keys;
+    let ks_tip = if compact { "Keysounds — Melodic Keysounding (Piano Roll)" } else { "Melodic Keysounding (Piano Roll)" };
+    let entered = pill(ui, "ModeKeysounds", "Keysounds", *keys).on_hover_text(ks_tip).clicked() && !*keys;
     if entered {
         *keys = true;
     }
-    let live = app.drum_vst().map(|v| (v.plugin_name.clone(), v.plugin_uid.clone().unwrap_or_default(), v.plugin_path.clone(), v.is_enabled(), v.routed_notes().len()));
-    if (enabled && !*keys) || live.is_some() || state.force_open_picker {
-        instrument_slot(ui, app, drums, live, state);
-    }
     entered
+}
+
+/// Conditional Drum VST3 instrument slot + Edit instrument icon in its own well, rendered at the
+/// start of the scrollable center ribbon strip so pinned Left Modes stays compact in Drums mode.
+pub fn drum_instrument_well(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    drums: &mut DrumView,
+    view: Option<&DrumViewSnapshot>,
+    state: &mut DrumUi,
+    keys: bool,
+) -> bool {
+    let enabled = view.is_some_and(|v| v.enabled);
+    let live = app.drum_vst().map(|v| {
+        (v.plugin_name.clone(), v.plugin_uid.clone().unwrap_or_default(), v.plugin_path.clone(), v.is_enabled(), v.routed_notes().len())
+    });
+    if (enabled && !keys) || live.is_some() || state.force_open_picker {
+        crate::chrome::well(ui, 32.0, |ui| instrument_slot(ui, app, drums, live, state));
+        true
+    } else {
+        false
+    }
 }
 
 /// True when a drum VST3 choice matches the already-loaded instrument by UID or path (PR #172).

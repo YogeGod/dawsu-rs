@@ -99,6 +99,9 @@ pub struct Preferences {
     /// Active tab in the Right Zone (`"media"`, `"history"`, `"bookmarks"`, `"difficulty"`).
     #[serde(default = "default_right_zone_tab")]
     pub right_zone_tab: String,
+    /// Render top workspace ribbon pills in compact icon-only mode (Wave 2 `W2-Q4`, default `false`).
+    #[serde(default)]
+    pub compact_toolbar: bool,
     /// User-added custom sample folders shown in the Media tab Location selector (max 16).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_media_folders: Vec<PathBuf>,
@@ -213,6 +216,7 @@ impl Default for Preferences {
             song_bar_height: default_song_bar_height(),
             reduced_motion: false,
             right_zone_tab: default_right_zone_tab(),
+            compact_toolbar: false,
             custom_media_folders: Vec::new(),
             media_auto_play: true,
         }
@@ -255,6 +259,16 @@ impl crate::Application {
         let mut app = Self::create(preferences, false, None, None, true, data_root.clone());
         app.project_root = Some(data_root.join("projects"));
         app
+    }
+
+    /// Persists whether the top workspace ribbon renders in compact icon-only mode.
+    pub fn set_compact_toolbar(&mut self, compact: bool) {
+        if self.preferences.compact_toolbar == compact {
+            return;
+        }
+        self.preferences.compact_toolbar = compact;
+        self.bump_view_revision();
+        self.save_preferences();
     }
 }
 

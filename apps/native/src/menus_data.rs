@@ -108,6 +108,7 @@ pub const MENUS: [(&str, &[Row]); 6] = [
         Row::Item { id: "volumePanel", label: "Volume and Mixer", command: None },
         Row::Item { id: "mapPreview", label: "Map preview", command: None },
         Row::Item { id: "laneNames", label: "Lane names", command: None },
+        Row::Item { id: "compactToolbar", label: "Compact toolbar", command: None },
         Row::Separator,
         Row::Item { id: "songWaveform", label: "Song waveform", command: None },
         Row::Item { id: "soundFirst", label: "Sound-first · hide missing-object warnings", command: None },

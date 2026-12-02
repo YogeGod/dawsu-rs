@@ -40,11 +40,11 @@ const DOCUMENT_ROWS: [&str; 12] = [
 ];
 
 /// Rows that stay enabled in Keysounds mode under the default `"edit"` rule (Tauri `keysoundsSafe` in `commands.js`).
-const KEYSOUNDS_SAFE: [&str; 25] = [
+const KEYSOUNDS_SAFE: [&str; 26] = [
     "openFolder", "save", "startScreen",
     "play", "stop", "goToStart", "goToEnd", "playbackStart", "returnOnStop", "follow", "cycle", "playLocatorRange", "speed", "muteSong",
     "difficulty",
-    "browser", "inspector", "volumePanel", "laneNames", "songWaveform", "objectLines", "zoomIn", "zoomOut", "fit", "viewSettings",
+    "browser", "inspector", "volumePanel", "laneNames", "compactToolbar", "songWaveform", "objectLines", "zoomIn", "zoomOut", "fit", "viewSettings",
 ];
 
 /// Tauri's `PLAYBACK_SPEEDS`.
@@ -66,6 +66,7 @@ pub(crate) fn toggle(app: &Application, id: &str) -> Option<bool> {
         "inspector" => p.show_inspector,
         "volumePanel" => p.show_controller,
         "laneNames" => p.lane_names,
+        "compactToolbar" => p.compact_toolbar,
         // Playback › Tap record: A–L tap and record lanes 1–9 while armed.
         "tapRecord" => app.tap_recording_armed(),
         _ => return None,
@@ -117,6 +118,7 @@ pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
             app.update_preferences(|p| p.lane_names = on);
             app.save_preferences();
         }
+        "compactToolbar" => app.set_compact_toolbar(on),
         _ => {}
     }
 }
@@ -392,7 +394,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<&str> = ids.collect();
-        assert_eq!(ids.len(), 10, "{ids:?}");
+        assert_eq!(ids.len(), 11, "{ids:?}");
         for id in ids {
             for on in [true, false, true] {
                 set_toggle(&mut app, id, on);
