@@ -1007,7 +1007,10 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
             let more_r = Rect::from_min_max(Pos2::new(go_r.right(), cta_r.top()), cta_r.max);
             let go_sense = if disabled { egui::Sense::hover() } else { egui::Sense::click() };
             let go_resp = ui.interact(go_r, ui.scope_id().with("ks-gen-go"), go_sense);
-            let more_resp = ui.interact(more_r, ui.scope_id().with("ks-gen-more"), go_sense).on_hover_text("More Generate options");
+            go_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !disabled, "Generate [Keysounds]"));
+            let more_resp = ui.interact(more_r, ui.scope_id().with("ks-gen-more"), go_sense);
+            more_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !disabled, "More Generate options"));
+            let more_resp = more_resp.on_hover_text("More Generate options");
 
             let gold = Color32::from_rgb(0xef, 0xc1, 0x6a);
             let gold_hover = Color32::from_rgb(0xf5, 0xce, 0x82);

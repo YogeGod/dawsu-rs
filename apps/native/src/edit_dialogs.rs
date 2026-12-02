@@ -106,22 +106,22 @@ impl EditDialog {
         let spec = crate::chrome::ModalSpec::new("timeline-edit", title, 440.0);
         crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
             m.body(|ui| {
-                let row = |ui: &mut egui::Ui, label: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
+                let row = |ui: &mut egui::Ui, label: &str, add: &mut dyn FnMut(&mut egui::Ui, egui::Id)| {
                     ui.horizontal(|ui| {
-                        ui.add_sized([150.0, 18.0], egui::Label::new(label));
-                        add(ui);
+                        let label_id = ui.add_sized([150.0, 18.0], egui::Label::new(label)).id;
+                        add(ui, label_id);
                     });
                 };
                 match kind {
-                    "quantize" => row(ui, "Strength (%)", &mut |ui| {
-                        ui.add(egui::DragValue::new(&mut self.strength).range(1.0..=100.0));
+                    "quantize" => row(ui, "Strength (%)", &mut |ui, label_id| {
+                        ui.add(egui::DragValue::new(&mut self.strength).range(1.0..=100.0)).labelled_by(label_id);
                     }),
                     "repeat" => {
-                        row(ui, "Copies", &mut |ui| {
-                            ui.add(egui::DragValue::new(&mut self.copies).range(1..=64));
+                        row(ui, "Copies", &mut |ui, label_id| {
+                            ui.add(egui::DragValue::new(&mut self.copies).range(1..=64)).labelled_by(label_id);
                         });
-                        row(ui, "Gap in snap steps", &mut |ui| {
-                            ui.add(egui::DragValue::new(&mut self.gap).range(1..=1024));
+                        row(ui, "Gap in snap steps", &mut |ui, label_id| {
+                            ui.add(egui::DragValue::new(&mut self.gap).range(1..=1024)).labelled_by(label_id);
                         });
                     }
                     "pattern_stamp" => {
@@ -134,44 +134,44 @@ impl EditDialog {
                                 }
                             }
                         });
-                        row(ui, "Repeats", &mut |ui| {
-                            ui.add(egui::DragValue::new(&mut self.count).range(1..=64));
+                        row(ui, "Repeats", &mut |ui, label_id| {
+                            ui.add(egui::DragValue::new(&mut self.count).range(1..=64)).labelled_by(label_id);
                         });
-                        row(ui, "Step (ms)", &mut |ui| {
-                            ui.add(egui::DragValue::new(&mut self.step_ms).range(0.001..=f64::MAX).speed(1.0));
+                        row(ui, "Step (ms)", &mut |ui, label_id| {
+                            ui.add(egui::DragValue::new(&mut self.step_ms).range(0.001..=f64::MAX).speed(1.0)).labelled_by(label_id);
                         });
                         crate::chrome::switch_row(ui, &mut self.snap_to_objects, "Snap to gameplay objects", true);
                         crate::chrome::switch_row(ui, &mut self.quantize_volumes, "Quantize volumes (35 / 70 / 100%)", true);
                     }
                     "range" => {
-                        row(ui, "Operation", &mut |ui| {
+                        row(ui, "Operation", &mut |ui, label_id| {
                             egui::ComboBox::from_id_salt("range-operation").selected_text(OPERATIONS[self.operation].0).show_ui(ui, |ui| {
                                 for (i, (label, _)) in OPERATIONS.iter().enumerate() {
                                     ui.selectable_value(&mut self.operation, i, *label);
                                 }
-                            });
+                            }).response.labelled_by(label_id);
                         });
                         let delete = self.operation == 2;
-                        row(ui, "Offset (ms)", &mut |ui| {
-                            ui.add_enabled(!delete, egui::DragValue::new(&mut self.offset).speed(1.0));
+                        row(ui, "Offset (ms)", &mut |ui, label_id| {
+                            ui.add_enabled(!delete, egui::DragValue::new(&mut self.offset).speed(1.0)).labelled_by(label_id);
                         });
                     }
                     _ => {
-                        row(ui, "Applies to", &mut |ui| {
+                        row(ui, "Applies to", &mut |ui, label_id| {
                             egui::ComboBox::from_id_salt("scale-scope").selected_text(SCOPES[self.scope].0).show_ui(ui, |ui| {
                                 for (i, (label, _)) in SCOPES.iter().enumerate() {
                                     ui.selectable_value(&mut self.scope, i, *label);
                                 }
-                            });
+                            }).response.labelled_by(label_id);
                         });
-                        row(ui, "From volume (%)", &mut |ui| {
-                            ui.add(egui::DragValue::new(&mut self.low).range(0..=100));
+                        row(ui, "From volume (%)", &mut |ui, label_id| {
+                            ui.add(egui::DragValue::new(&mut self.low).range(0..=100)).labelled_by(label_id);
                         });
-                        row(ui, "To volume (%)", &mut |ui| {
-                            ui.add(egui::DragValue::new(&mut self.high).range(0..=100));
+                        row(ui, "To volume (%)", &mut |ui, label_id| {
+                            ui.add(egui::DragValue::new(&mut self.high).range(0..=100)).labelled_by(label_id);
                         });
-                        row(ui, "Scale by (%)", &mut |ui| {
-                            ui.add(egui::DragValue::new(&mut self.percent).range(0.0..=f64::MAX));
+                        row(ui, "Scale by (%)", &mut |ui, label_id| {
+                            ui.add(egui::DragValue::new(&mut self.percent).range(0.0..=f64::MAX)).labelled_by(label_id);
                         });
                         ui.label(RichText::new("Every sound it applies to is scaled by the same factor, so their balance stays. A sound that reaches 1% or 100% stops there; a silent sound stays silent.").small().color(crate::theme::palette().muted));
                     }

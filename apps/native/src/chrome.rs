@@ -81,6 +81,7 @@ pub fn switch(ui: &mut egui::Ui, on: bool) -> egui::Response {
     ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
     let x = if on { rect.right() - 8.0 } else { rect.left() + 8.0 };
     ui.painter().circle_filled(egui::pos2(x, rect.center().y), 6.0, Color32::WHITE);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), on, ""));
     response
 }
 
@@ -155,6 +156,7 @@ pub fn pill(ui: &mut egui::Ui, p: Pill<'_>) -> egui::Response {
     if let Some(g) = galley {
         painter.galley(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, ink);
     }
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, p.on, p.text));
     response
 }
 
@@ -176,6 +178,7 @@ pub fn icon_button_radius(ui: &mut egui::Ui, name: &str, size: Vec2, icon_size: 
         let r = egui::Rect::from_center_size(rect.center(), Vec2::splat(icon_size));
         ui.painter().image(tex.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), if enabled { ink } else { pal.disabled });
     }
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, ""));
     response
 }
 
@@ -227,6 +230,7 @@ pub fn close_button(ui: &mut egui::Ui) -> egui::Response {
     let s = egui::Stroke::new(1.6, ink);
     ui.painter().line_segment([egui::pos2(c.x - d, c.y - d), egui::pos2(c.x + d, c.y + d)], s);
     ui.painter().line_segment([egui::pos2(c.x + d, c.y - d), egui::pos2(c.x - d, c.y + d)], s);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close"));
     resp.on_hover_text("Close")
 }
 
@@ -339,7 +343,19 @@ pub fn modal_frame(
     let r = spec.radius;
     let list_open = egui::Popup::is_any_open(ctx);
     let mut keep_open = *open;
-    let modal = egui::Modal::new(egui::Id::unique(spec.id))
+    let modal_id = egui::Id::unique(spec.id);
+    let frame_nr = ctx.cumulative_frame_nr();
+    let seen_key = modal_id.with("open_frames");
+    let (opened_on, opened_this_frame) = match ctx.data(|d| d.get_temp::<(u64, u64)>(seen_key)) {
+        // Multi-pass frame (`request_discard`): preserve whether this frame opened the modal.
+        Some((last_seen, opened_on)) if last_seen == frame_nr => (opened_on, opened_on == frame_nr),
+        // Consecutive frame while remaining open: already visible before this frame.
+        Some((last_seen, opened_on)) if last_seen.saturating_add(1) == frame_nr => (opened_on, false),
+        // Newly opened on this frame (first open or reopened after closing).
+        _ => (frame_nr, true),
+    };
+    ctx.data_mut(|d| d.insert_temp(seen_key, (frame_nr, opened_on)));
+    let modal = egui::Modal::new(modal_id)
         .backdrop_color(Color32::from_rgba_unmultiplied(6, 8, 13, spec.backdrop_alpha))
         .frame(
             egui::Frame::new()
@@ -368,10 +384,11 @@ pub fn modal_frame(
             build(&mut layout);
             keep_open &= layout.open;
         });
-    let esc = spec.close_on_escape && !list_open && ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    let backdrop = spec.close_on_backdrop && !list_open && modal.backdrop_response.clicked();
+    let esc = !opened_this_frame && spec.close_on_escape && !list_open && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let backdrop = !opened_this_frame && spec.close_on_backdrop && !list_open && modal.backdrop_response.clicked();
     if !keep_open || esc || backdrop {
         *open = false;
+        ctx.data_mut(|d| d.remove_temp::<(u64, u64)>(seen_key));
     }
     modal.response.rect
 }
@@ -385,6 +402,7 @@ pub fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Re
     let fill = if !enabled { p.control } else if resp.hovered() { p.focus } else { p.accent };
     ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp
 }
 
@@ -398,6 +416,7 @@ pub fn secondary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::
     let stroke = egui::Stroke::new(1.0, if enabled && resp.hovered() { p.muted } else { p.border });
     ui.painter().rect(rect, CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp
 }
 
@@ -420,6 +439,7 @@ pub fn danger_button(ui: &mut egui::Ui, label: &str, solid: bool, enabled: bool)
     };
     ui.painter().rect(rect, CornerRadius::same(6), bg, stroke, egui::StrokeKind::Inside);
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp
 }
 
@@ -439,6 +459,7 @@ pub fn teal_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Respo
     let stroke = egui::Stroke::new(1.0, if enabled { p.teal } else { p.border });
     ui.painter().rect(rect, CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp
 }
 
@@ -459,6 +480,7 @@ pub fn nav_item(ui: &mut egui::Ui, width: f32, active: bool, label: &str) -> egu
     let font = if active { crate::theme::semibold(12.0) } else { crate::theme::medium(12.0) };
     let g = painter.layout_no_wrap(label.to_string(), font, ink);
     painter.galley(egui::pos2(rect.left() + 12.0, rect.center().y - g.size().y * 0.5), g, ink);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
     resp
 }
 
@@ -485,6 +507,7 @@ pub fn segmented_tabs<T: Copy + PartialEq>(ui: &mut egui::Ui, current: &mut T, i
                         ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
                     }
                     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, label));
                     if enabled && resp.clicked() && !active {
                         *current = value;
                         changed = true;
@@ -502,10 +525,12 @@ pub fn switch_row(ui: &mut egui::Ui, on: &mut bool, label: &str, enabled: bool) 
     let resp = ui.add_enabled_ui(enabled, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            if switch(ui, *on).clicked() {
+            let sw = switch(ui, *on);
+            if sw.clicked() {
                 clicked = true;
             }
             let r = ui.add(egui::Label::new(egui::RichText::new(label).size(12.5).color(if enabled { p.text } else { p.disabled })).sense(Sense::click()));
+            sw.labelled_by(r.id);
             if r.clicked() {
                 clicked = true;
             }
@@ -516,4 +541,93 @@ pub fn switch_row(ui: &mut egui::Ui, on: &mut bool, label: &str, enabled: bool) 
         *on = !*on;
     }
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key_escape_input() -> egui::RawInput {
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn modal_frame_same_frame_guard_survives_multipass_and_consecutive_reopen() {
+        let ctx = egui::Context::default();
+        let mut open = true;
+
+        // Frame 0 (opening frame): same-frame Escape must NOT dismiss the modal.
+        let mut out = ctx.run_ui(key_escape_input(), |ui| {
+            modal_frame(ui.ctx(), ModalSpec::new("test-modal", "Test", 320.0), &mut open, |m| {
+                m.body(|ui| {
+                    ui.label("body");
+                });
+            });
+        });
+        out.textures_delta.clear();
+        assert!(open, "Escape on the opening frame must not dismiss modal_frame");
+
+        // Frame 1 (steady-state multi-pass frame via request_discard): must preserve opened_on
+        // from Frame 0 across both passes (never re-arm opened_this_frame on pass 2).
+        let mut pass = 0u32;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            pass += 1;
+            if pass == 1 {
+                ui.ctx().request_discard("simulate layout sizing pass");
+            }
+            modal_frame(ui.ctx(), ModalSpec::new("test-modal", "Test", 320.0), &mut open, |m| {
+                m.body(|ui| {
+                    ui.label("body");
+                });
+            });
+        });
+        out.textures_delta.clear();
+        assert_eq!(pass, 2, "test must exercise a 2-pass frame");
+        assert!(open, "multi-pass steady-state frame without Escape keeps modal open");
+        let seen_key = egui::Id::unique("test-modal").with("open_frames");
+        let recorded = ctx.data(|d| d.get_temp::<(u64, u64)>(seen_key));
+        assert_eq!(
+            recorded,
+            Some((1, 0)),
+            "pass 2 of Frame 1 must preserve opened_on=0 rather than re-arming opened_this_frame"
+        );
+
+        // Frame 2 (steady-state Escape): MUST dismiss the modal and clear open_frames state.
+        let mut out = ctx.run_ui(key_escape_input(), |ui| {
+            modal_frame(ui.ctx(), ModalSpec::new("test-modal", "Test", 320.0), &mut open, |m| {
+                m.body(|ui| {
+                    ui.label("body");
+                });
+            });
+        });
+        out.textures_delta.clear();
+        assert!(!open, "Escape on a steady-state frame must dismiss modal_frame");
+        assert_eq!(
+            ctx.data(|d| d.get_temp::<(u64, u64)>(seen_key)),
+            None,
+            "closing modal_frame must clear open_frames state"
+        );
+
+        // Frame 3 (immediately reopened on the consecutive frame after closing):
+        // same-frame Escape must again be suppressed.
+        open = true;
+        let mut out = ctx.run_ui(key_escape_input(), |ui| {
+            modal_frame(ui.ctx(), ModalSpec::new("test-modal", "Test", 320.0), &mut open, |m| {
+                m.body(|ui| {
+                    ui.label("body");
+                });
+            });
+        });
+        out.textures_delta.clear();
+        assert!(open, "Reopening on the very next frame after closing must suppress same-frame Escape");
+    }
 }

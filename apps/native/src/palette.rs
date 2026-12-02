@@ -257,6 +257,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
                                 .hint_text("Type a command…")
                                 .desired_width((ui.available_width() - esc_w - 10.0).max(120.0)),
                         );
+                        ui.ctx().accesskit_node_builder(edit.id, |b| b.set_label("Command palette search"));
                         edit.request_focus();
                         if edit.changed() {
                             palette.selected = 0;
@@ -287,6 +288,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
                         let active = i == palette.selected;
                         let is_recent = palette.recent.contains(&entry.id);
                         let (rect, resp) = ui.allocate_exact_size(egui::vec2(row_w, 34.0), egui::Sense::click());
+                        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, &entry.label));
                         let fill = if active { active_bg } else if resp.hovered() { p.hover } else { egui::Color32::TRANSPARENT };
                         let stroke = if active { egui::Stroke::new(1.0, p.accent) } else { egui::Stroke::NONE };
                         let painter = ui.painter();
