@@ -196,7 +196,7 @@ impl roll::Roll {
 }
 
 /// Processes Keysounds keyboard shortcuts for the current frame.
-pub fn handle(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll) {
+pub fn handle(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll, browser_keys: bool) {
     let events: Vec<(Key, Key, bool, bool, egui::Modifiers)> = ctx.input(|i| {
         i.events
             .iter()
@@ -291,7 +291,7 @@ pub fn handle(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll)
             }
         } else if !m.command && !m.alt && !m.shift {
             match key {
-                Key::Space => app.command("play"),
+                Key::Space if !browser_keys => app.command("play"),
                 Key::Home => app.command("start"),
                 Key::L if !roll.typing.enabled => app.command("cycle"),
                 Key::Delete | Key::Backspace => {

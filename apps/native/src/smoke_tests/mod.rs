@@ -7,6 +7,7 @@
 pub(crate) mod corpus_sampler;
 mod corpus_sweep;
 mod export_copy;
+mod media_browser;
 mod palette_menus_prefs_modes;
 mod timeline_inspector_edit;
 mod volume_handles;

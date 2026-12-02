@@ -17,6 +17,9 @@ mod wave;
 mod header;
 mod icon_data;
 mod browser;
+mod browser_filters;
+mod browser_preview;
+mod browser_table;
 mod closing;
 mod colour;
 mod copy_dialog;
@@ -691,6 +694,8 @@ impl Native {
         if self.quasimode.is_active() && (!keys_free || !ctx.input(|i| i.focused)) {
             self.quasimode.cancel(&mut quasimode::AppHost { app: &mut self.app, dragging: self.stroke }, true);
         }
+        // Set again by Browser table this frame when a sample row still holds keyboard focus.
+        let browser_keys = std::mem::take(&mut self.browser.row_focused);
         if keys_free && self.keys_mode && !over_graph {
             // Plain 1 to 4 are the tool quasimode here too (Tauri `keysoundsToolKey`); every other key
             // stays with Keysounds mode.
@@ -714,7 +719,7 @@ impl Native {
             if self.quasimode.is_active() {
                 ctx.request_repaint_after(std::time::Duration::from_millis(30));
             }
-            keysound_keys::handle(&ctx, &mut self.app, &mut self.roll);
+            keysound_keys::handle(&ctx, &mut self.app, &mut self.roll, browser_keys);
         } else if keys_free {
             // Escape cancels active handle/marquee/tool strokes before reaching `app.key` (C2);
             // mutating shortcuts are suppressed while any stroke is open, while quasimode key-ups
@@ -759,12 +764,11 @@ impl Native {
                 }
             }
             // Set again by their parts this frame when they still have the keyboard.
-            let browser_keys = std::mem::take(&mut self.browser.row_focused);
             let mark_keys = problems::MARK_FOCUSED.swap(false, std::sync::atomic::Ordering::Relaxed);
             let presses: Vec<_> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
                 egui::Event::Key { key, pressed: true, .. } if over_graph && *key != egui::Key::Space => None,
-                // A focused Browser sample row takes Up, Down and Enter (Tauri `sampleKey`).
-                egui::Event::Key { key: egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::Enter, pressed: true, .. } if browser_keys => None,
+                // A focused Browser sample row takes plain Up, Down, Enter and Space.
+                egui::Event::Key { key: egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::Enter | egui::Key::Space, pressed: true, modifiers, .. } if browser_keys && !(modifiers.ctrl || modifiers.alt || modifiers.shift || modifiers.command) => None,
                 // A focused problem-strip mark takes Left, Right, Home and End (Tauri `problemMarkHandlers`).
                 egui::Event::Key { key: egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::Home | egui::Key::End, pressed: true, .. } if mark_keys => None,
                 egui::Event::Key { key, pressed: true, modifiers, .. } if taken.contains(key) && !(modifiers.ctrl || modifiers.shift || modifiers.alt || modifiers.command) => None,
@@ -1113,6 +1117,7 @@ impl Native {
             ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(r.right() + 8.0, r.top()), egui::pos2(r.right() + 14.0, r.bottom())), 0.0, grip_colour);
             ui.add_space(0.0);
             if chrome::panel_title(ui, "Browser", "PanelLeft") {
+                self.app.cancel_media_preview();
                 self.app.update_preferences(|p| p.show_browser = false);
                 self.app.save_preferences();
             }
@@ -1178,9 +1183,16 @@ impl Native {
                 }
             });
         });
+        if self.panel_rects.0.is_some() && browser_panel.is_none() {
+            self.app.cancel_media_preview();
+            self.browser.row_focused = false;
+        }
         self.panel_rects = (browser_panel.map(|r| r.response.rect), inspector_panel.map(|r| r.response.rect));
         // A panel folded or opened from its own edge is kept, as the menu toggle keeps it.
         if (show_browser, show_inspector) != (self.app.preferences().show_browser, self.app.preferences().show_inspector) {
+            if !show_browser {
+                self.app.cancel_media_preview();
+            }
             self.app.update_preferences(|p| {
                 p.show_browser = show_browser;
                 p.show_inspector = show_inspector;
@@ -1384,8 +1396,7 @@ impl Native {
                         self.app.set_active_lane(row);
                     }
                     let set = match (map, browser::drop_action(&drag, lane.as_ref().map(|(k, c)| (k.as_str(), *c)))) {
-                        (Some(map), Some(browser::SampleDrop::Mapset { lane, path })) => dawsu_application::presentation::assign_sample(&mut self.app, &map, &lane, std::path::PathBuf::from(path), true),
-                        (Some(map), Some(browser::SampleDrop::Library { lane, root, path })) => dawsu_application::library::Location::new(root.clone(), std::path::PathBuf::from(path)).sample(Some(&root)).and_then(|s| dawsu_application::presentation::assign_sample(&mut self.app, &map, &lane, s, false)),
+                        (Some(map), Some(drop)) => browser::apply_drop(&mut self.app, &map, drop),
                         _ => Ok(()),
                     };
                     if let Err(error) = set {
