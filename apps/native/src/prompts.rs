@@ -225,9 +225,16 @@ fn draw_output_review(
     (picked, audition, rect)
 }
 
+/// Cached JSON payload for the output review modal, keyed by `ViewStateToken` so 60 Hz redraws
+/// do not re-serialize `SceneSnapshot` every frame.
+#[derive(Default)]
+pub struct PromptCache {
+    review: Option<(dawsu_application::ViewStateToken, serde_json::Value)>,
+}
+
 /// Shows the question the editor is waiting on, if any. True while one is open (the timeline's
 /// keys wait, as Tauri's open modal holds them).
-pub fn show(ctx: &egui::Context, app: &mut Application) -> bool {
+pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache) -> bool {
     let p = &crate::theme::palette();
     if let Some(error) = app.error().map(str::to_string) {
         if modal(ctx, "Editor message", |ui| { ui.label(&error); }, &["OK"]).is_some() {
@@ -318,8 +325,16 @@ pub fn show(ctx: &egui::Context, app: &mut Application) -> bool {
         return true;
     }
     if app.output_review().is_some() {
-        let view = dawsu_application::view::snapshot_view(app, false);
-        let review = serde_json::to_value(&view.review).unwrap_or_default();
+        let token = app.view_state_token();
+        let review = match &cache.review {
+            Some((cached, value)) if *cached == token => value.clone(),
+            _ => {
+                let view = dawsu_application::view::snapshot_view(app, false);
+                let value = serde_json::to_value(&view.review).unwrap_or_default();
+                cache.review = Some((token, value.clone()));
+                value
+            }
+        };
         let map = app.document().map(|d| name_of(&d.path));
         let (picked, audition, _) = draw_output_review(ctx, &review, map.as_deref());
         match picked {
@@ -500,7 +515,7 @@ mod review_tests {
             enter_remaining = ui.ctx().input(|i| i.key_pressed(egui::Key::Enter));
             // Simulate a synchronous modal queued right after Generate/Bookmark submit.
             app.set_error(Some("Check me".into()));
-            show(ui.ctx(), &mut app);
+            show(ui.ctx(), &mut app, &mut PromptCache::default());
         });
         out.textures_delta.clear();
         assert!(!dlg.open, "GenerateDialog should submit on Enter");

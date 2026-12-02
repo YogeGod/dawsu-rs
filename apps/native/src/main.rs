@@ -130,6 +130,9 @@ struct Native {
     mixer_rect: Option<egui::Rect>,
     /// One of the editor's questions (Review Save, unsaved changes...) was open last frame.
     prompt_open: bool,
+    prompt_cache: prompts::PromptCache,
+    /// Right-click quick tool picker position when open (`picker_requested`).
+    tool_picker: Option<egui::Pos2>,
     /// The Export window, and the drum hit detection window.
     export: export::Export,
     drum_window: drum_detect::DrumWindow,
@@ -199,10 +202,55 @@ struct Native {
     last_zoom: f32,
     /// Where the Browser and Inspector were drawn last frame (the status bar's hover hints).
     panel_rects: (Option<egui::Rect>, Option<egui::Rect>),
+    /// Background osu! link worker (`find_open_osu_map` / `reload_osu_editor`).
+    osu_link_rx: Option<std::sync::mpsc::Receiver<OsuLinkDone>>,
+    #[cfg(test)]
+    pub(crate) open_map_dialog_requests: usize,
+    #[cfg(test)]
+    pub(crate) import_osz_dialog_requests: usize,
+    #[cfg(test)]
+    pub(crate) open_keysound_dialog_requests: usize,
+}
+
+enum OsuLinkDone {
+    Open(Result<PathBuf, String>),
+    Reload(dawsu_application::osu_link::OsuReloadResult),
+}
+
+fn resolve_dropped_path(paths: &[PathBuf]) -> Option<PathBuf> {
+    if let Some(file) = paths.iter().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu") || e.eq_ignore_ascii_case("osz"))) {
+        return Some(file.clone());
+    }
+    for dir in paths.iter().filter(|p| p.is_dir()) {
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        let mut osu_files: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")))
+            .collect();
+        osu_files.sort();
+        if let Some(hs) = osu_files.iter().find(|p| {
+            p.file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.to_ascii_lowercase().contains("[hitsounds"))
+        }) {
+            return Some(hs.clone());
+        }
+        if let Some(first) = osu_files.into_iter().next() {
+            return Some(first);
+        }
+    }
+    None
 }
 
 impl Native {
     fn new(app: Application, update_state: std::sync::Arc<updater::StagedUpdate>, initial_zoom: f32) -> Self {
+        #[allow(unused_mut)]
+        let mut prefs = prefs::Prefs::default();
+        #[cfg(not(test))]
+        if app.preferences().auto_check_updates {
+            prefs.start_update_check(&update_state, true);
+        }
         Self {
             app,
             view: timeline::View::default(),
@@ -227,13 +275,15 @@ impl Native {
             mixer: mixer::Mixer::default(),
             mixer_rect: None,
             prompt_open: false,
+            prompt_cache: prompts::PromptCache::default(),
+            tool_picker: None,
             export: export::Export::default(),
             drum_window: drum_detect::DrumWindow::default(),
             stem_window: stems::StemWindow::default(),
             graph: graph_window::GraphWindow::default(),
             kit_bounce: bounce::KitBounce::default(),
             key_bounce: bounce::KeyBounce::default(),
-            prefs: prefs::Prefs::default(),
+            prefs,
             start: start::Start::default(),
             quick: quick_start::QuickStart::default(),
             closing: closing::Closing::default(),
@@ -264,6 +314,114 @@ impl Native {
             update_state,
             strip_matched: std::collections::HashMap::new(),
             last_zoom: initial_zoom,
+            osu_link_rx: None,
+            #[cfg(test)]
+            open_map_dialog_requests: 0,
+            #[cfg(test)]
+            import_osz_dialog_requests: 0,
+            #[cfg(test)]
+            open_keysound_dialog_requests: 0,
+        }
+    }
+
+    fn pick_and_open_map(&mut self) {
+        #[cfg(test)]
+        {
+            self.open_map_dialog_requests += 1;
+        }
+        #[cfg(not(test))]
+        if let Some(map) = rfd::FileDialog::new().add_filter("osu! difficulty", &["osu"]).pick_file() {
+            self.app.request_open(map);
+            self.start.home = false;
+        }
+    }
+
+    fn pick_and_import_osz(&mut self) {
+        #[cfg(test)]
+        {
+            self.import_osz_dialog_requests += 1;
+        }
+        #[cfg(not(test))]
+        if let Some(path) = rfd::FileDialog::new().set_title("Import an .osz").add_filter("osu! beatmap archive", &["osz"]).pick_file() {
+            self.app.request_open(path);
+            self.start.home = false;
+        }
+    }
+
+    fn pick_and_open_keysound_project(&mut self) {
+        #[cfg(test)]
+        {
+            self.open_keysound_dialog_requests += 1;
+        }
+        #[cfg(not(test))]
+        if let Some(path) = rfd::FileDialog::new()
+            .set_title("Open Keysound project")
+            .add_filter("dawsu! Keysound project", &["dawsuks"])
+            .pick_file()
+        {
+            self.keys_mode = true;
+            self.roll.run(
+                &mut self.app,
+                roll::Ask::Send(serde_json::json!({ "kind": "load_dawsuks", "path": path.to_string_lossy() })),
+            );
+        }
+    }
+
+    fn spawn_open_from_osu(&mut self) {
+        if self.osu_link_rx.is_some() {
+            return;
+        }
+        let songs = Some(self.app.preferences().songs_folder.clone()).filter(|s| !s.as_os_str().is_empty());
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.osu_link_rx = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(OsuLinkDone::Open(dawsu_application::osu_link::find_open_osu_map(songs.as_deref())));
+        });
+    }
+
+    fn spawn_osu_reload(&mut self) {
+        if self.osu_link_rx.is_some() {
+            return;
+        }
+        let Some(doc) = self.app.document() else { return };
+        let path = doc.path.clone();
+        let id = dawsu_application::osu_link::SavedMapIdentity::from_document(doc);
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.osu_link_rx = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(OsuLinkDone::Reload(dawsu_application::osu_link::reload_osu_editor(&path, &id)));
+        });
+    }
+
+    fn poll_osu_link(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.osu_link_rx else { return };
+        match rx.try_recv() {
+            Ok(OsuLinkDone::Open(Ok(map))) => {
+                self.osu_link_rx = None;
+                self.app.request_open(map);
+                self.start.home = false;
+            }
+            Ok(OsuLinkDone::Open(Err(error))) => {
+                self.osu_link_rx = None;
+                self.app.set_status(format!("Open from osu!: {error}"));
+            }
+            Ok(OsuLinkDone::Reload(res)) => {
+                self.osu_link_rx = None;
+                let tone = if res.status.starts_with("reloaded") {
+                    "success"
+                } else if res.status == "lazer_external_edit" {
+                    "info"
+                } else {
+                    "warning"
+                };
+                toasts::show(toasts::Input { tone, title: "Reload in osu!".into(), body: res.message, ..Default::default() });
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.osu_link_rx = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
         }
     }
 
@@ -467,7 +625,10 @@ impl Native {
     fn draw_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.app.poll();
-        let closing = closing::guard(&ctx, &mut self.app, &mut self.closing);
+        self.prefs.poll_updates(&ctx);
+        self.poll_osu_link(&ctx);
+        self.roll.poll_background(&ctx, &mut self.app);
+        let closing = closing::guard(&ctx, &mut self.app, &mut self.closing, &self.update_state, &mut self.prefs.update_armed);
         let path = self.app.document().map(|d| d.path.clone());
         // Edits, undo and mutes change the view state: the lanes are read again when it does.
         // The scene (lanes, selection, snap, coverage) is built once per view state and shared.
@@ -496,6 +657,7 @@ impl Native {
                     self.strip_matched.insert(PathBuf::from(diff.path), diff.matched);
                 }
             }
+            self.view.clear_cache();
         }
         // Persist interface scale whenever changed via Preferences or Ctrl+=/Ctrl+-/Ctrl+0.
         let zoom_now = ctx.zoom_factor();
@@ -503,15 +665,18 @@ impl Native {
             self.last_zoom = zoom_now;
             prefs::write_scale(zoom_now);
         }
-        // Handle .osu / .osz files dropped onto the native window.
+        // Handle .osu, .osz, or mapset folders dropped onto the native window.
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        if let Some(file) = dropped.into_iter().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu") || e.eq_ignore_ascii_case("osz"))) {
+        if let Some(file) = resolve_dropped_path(&dropped) {
             self.app.request_open(file);
             self.start.home = false;
         }
         self.token = Some(token);
         let lazer = self.app.document().is_some_and(|d| dawsu_application::osu_link::is_lazer_external_edit_path(&d.path));
-        self.writes.frame(announce::View { status: self.app.status().to_string(), error: self.app.error().is_some(), dirty: self.app.is_dirty(), has_map: self.app.document().is_some(), lazer });
+        let saved_now = self.writes.frame(announce::View { status: self.app.status().to_string(), error: self.app.error().is_some(), dirty: self.app.is_dirty(), has_map: self.app.document().is_some(), lazer });
+        if saved_now && self.app.preferences().reload_osu_after_save {
+            self.spawn_osu_reload();
+        }
         if path != self.rows_for {
             self.song = timeline::song(&self.app);
             self.rows_for = path.clone();
@@ -566,6 +731,7 @@ impl Native {
         // except while the time readout holds typed text or a modal dialog is open.
         if !other_modal && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {
             self.lane_menu.open = None;
+            self.tool_picker = None;
             self.palette.open();
         }
         // Keysounds mode reads its summary on entry and again for another map.
@@ -575,7 +741,7 @@ impl Native {
                 self.roll.refresh(&mut self.app);
             }
         }
-        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !other_modal && !self.start.home && self.lane_menu.open.is_none() && !ctx.egui_wants_keyboard_input();
+        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !other_modal && !self.start.home && self.lane_menu.open.is_none() && self.tool_picker.is_none() && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
         // Keys over a floating window (the node graph, Export, Drum detection, a menu) belong to it,
         // not the timeline behind it; Space still plays.
@@ -678,6 +844,27 @@ impl Native {
             }
             for chord in presses.into_iter().filter(|chord| coverage_step.is_none() || chord.key != dawsu_editor::keys::Key::N) {
                 self.app.key(chord);
+            }
+        } else if (self.app.document().is_none() || self.start.home)
+            && !self.palette.is_open()
+            && !other_modal
+            && !ctx.egui_wants_keyboard_input()
+        {
+            // Only global Start-screen shortcuts run here so pressing Delete/Ctrl+Z/Space on Start
+            // never mutates or plays a hidden open beatmap (`start.home == true`).
+            let presses: Vec<_> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
+                egui::Event::Key { key, pressed: true, modifiers, .. } => input::chord(*key, *modifiers),
+                _ => None,
+            }).collect());
+            for chord in presses {
+                let start_safe = self
+                    .app
+                    .keymap()
+                    .commands_for(chord.combination())
+                    .any(|id| matches!(id, "open" | "help" | "importOsz" | "openHitsoundFolder"));
+                if start_safe {
+                    self.app.key(chord);
+                }
             }
         }
 
@@ -786,18 +973,8 @@ impl Native {
         }
         {
                 match asked {
-                    Some(menus::Ask::OpenMap) => {
-                        if let Some(map) = rfd::FileDialog::new().add_filter("osu! difficulty", &["osu"]).pick_file() {
-                            self.app.request_open(map);
-                            self.start.home = false;
-                        }
-                    }
-                    Some(menus::Ask::Window("importOsz")) => {
-                        if let Some(path) = rfd::FileDialog::new().set_title("Import an .osz").add_filter("osu! beatmap archive", &["osz"]).pick_file() {
-                            self.app.request_open(path);
-                            self.start.home = false;
-                        }
-                    }
+                    Some(menus::Ask::OpenMap) => self.pick_and_open_map(),
+                    Some(menus::Ask::Window("importOsz")) => self.pick_and_import_osz(),
                     Some(menus::Ask::Window("shortcuts")) => self.prefs.show_tab("shortcuts"),
                     Some(menus::Ask::Palette) => self.palette.open(),
                     Some(menus::Ask::PlaybackStart(mode)) => self.playback_start = mode,
@@ -826,13 +1003,7 @@ impl Native {
                             self.copy = copy_dialog::CopyDialog::start(scene);
                         }
                     }
-                    Some(menus::Ask::Window("openFromOsu")) => {
-                        let songs = Some(self.app.preferences().songs_folder.clone()).filter(|s| !s.as_os_str().is_empty());
-                        match dawsu_application::osu_link::find_open_osu_map(songs.as_deref()) {
-                            Ok(map) => self.app.request_open(map),
-                            Err(error) => self.app.set_status(format!("Open from osu!: {error}")),
-                        }
-                    }
+                    Some(menus::Ask::Window("openFromOsu")) => self.spawn_open_from_osu(),
                     Some(menus::Ask::Window("openCrashLogs")) => {
                         let folder = dawsu_application::folders::Folder::CrashLogs;
                         if let Err(error) = folder.resolve(None, None, &dawsu_application::data_folder(), None).and_then(|path| folder.open(&path)) {
@@ -883,9 +1054,7 @@ impl Native {
                             None => self.app.set_error(Some("No active lane to delete.".to_string())),
                         }
                     }
-                    Some(menus::Ask::Window("openKeysoundProject")) => {
-                        self.roll.run(&mut self.app, roll::Ask::Send(serde_json::json!({ "kind": "load_dawsuks" })));
-                    }
+                    Some(menus::Ask::Window("openKeysoundProject")) => self.pick_and_open_keysound_project(),
                     Some(menus::Ask::Window("saveKeysoundProject")) => {
                         self.roll.run(&mut self.app, roll::Ask::Send(serde_json::json!({ "kind": "save_dawsuks" })));
                     }
@@ -906,14 +1075,7 @@ impl Native {
                             }
                         }
                     }
-                    Some(menus::Ask::Window("reloadInOsu")) => {
-                        if let Some(doc) = self.app.document() {
-                            let id = dawsu_application::osu_link::SavedMapIdentity::from_document(doc);
-                            let res = dawsu_application::osu_link::reload_osu_editor(&doc.path, &id);
-                            let tone = if res.status == "reloaded" { "success" } else if res.status == "lazer_external_edit" { "info" } else { "warning" };
-                            toasts::show(toasts::Input { tone, title: "Reload in osu!".into(), body: res.message, ..Default::default() });
-                        }
-                    }
+                    Some(menus::Ask::Window("reloadInOsu")) => self.spawn_osu_reload(),
                     Some(menus::Ask::Window("placeSoundSet")) => self.sound_sets.open_place(&self.app),
                     Some(menus::Ask::Window("saveSoundSet")) => self.sound_sets.open_save(),
                     Some(menus::Ask::Window("soundSetPlacement")) => self.sound_sets.open_placement(&self.app, self.scene.as_ref()),
@@ -922,6 +1084,9 @@ impl Native {
                 }
         }
         let showing_start = self.app.document().is_none() || self.start.home;
+        if !showing_start && self.start.has_thumbs() {
+            self.start.clear_thumbs();
+        }
         if showing_start {
             self.mixer_rect = None;
             self.panel_rects = (None, None);
@@ -1301,9 +1466,34 @@ impl Native {
         prefs::window(&ctx, &mut self.app, &mut self.prefs, &self.update_state);
         self.add_lane.show(&ctx, &mut self.app);
         self.time_sig.show(&ctx, &mut self.app);
-        if self.app.requested_edit() == Some("newDiff") {
-            self.app.take_requested_edit();
-            self.inspector.open_new_difficulty(&self.app);
+        if self.app.take_shortcut_open_request() {
+            self.pick_and_open_map();
+        }
+        if self.app.take_shortcut_help() {
+            self.prefs.show_tab("shortcuts");
+        }
+        match self.app.requested_edit() {
+            Some("newDiff") => {
+                self.app.take_requested_edit();
+                self.inspector.open_new_difficulty(&self.app);
+            }
+            Some("openFolder") => {
+                self.app.take_requested_edit();
+                prefs::open_folder(&mut self.app, dawsu_application::folders::Folder::Map);
+            }
+            Some("openHitsoundFolder") => {
+                self.app.take_requested_edit();
+                prefs::open_folder(&mut self.app, dawsu_application::folders::Folder::Library);
+            }
+            Some("importOsz") => {
+                self.app.take_requested_edit();
+                self.pick_and_import_osz();
+            }
+            Some("reviewOutput") => {
+                self.app.take_requested_edit();
+                self.export.open = true;
+            }
+            _ => {}
         }
         self.inspector.dialogs(&ctx, &mut self.app);
         self.edit_dialog.show(&ctx, &mut self.app, self.scene.as_ref());
@@ -1336,12 +1526,46 @@ impl Native {
         let draw_key = self.app.shortcuts().into_iter().find(|(id, _, _)| *id == draw).and_then(|s| s.2.first().cloned());
         quick_start::show(&ctx, &self.app, self.start.home, draw_key.as_deref(), &mut self.quick);
         bounce::keys_window(&ctx, &mut self.app, &mut self.roll, &mut self.key_bounce);
-        self.prompt_open = prompts::show(&ctx, &mut self.app);
+        let just_opened_picker = self.app.take_tool_picker_request();
+        if just_opened_picker {
+            self.tool_picker = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())).or_else(|| Some(ctx.content_rect().center()));
+        }
+        if let Some(at) = self.tool_picker {
+            let mut close = other_modal || showing_start || self.keys_mode || ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            let resp = egui::Area::new(egui::Id::unique("tool-picker"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(at)
+                .constrain(true)
+                .show(&ctx, |ui| {
+                    let p = theme::palette();
+                    egui::Frame::popup(ui.style()).fill(p.panel).stroke(egui::Stroke::new(1.0, p.border)).show(ui, |ui| {
+                        ui.set_min_width(120.0);
+                        let current = self.app.tool();
+                        for (tool, label) in tools::pills() {
+                            if ui.selectable_label(current == tool, label).clicked() {
+                                self.app.set_tool(tool);
+                                close = true;
+                            }
+                        }
+                    });
+                });
+            if !close
+                && !just_opened_picker
+                && ctx.input(|i| i.pointer.any_pressed())
+                && ctx.input(|i| i.pointer.interact_pos()).is_some_and(|pos| !resp.response.rect.contains(pos))
+            {
+                close = true;
+            }
+            if close {
+                self.tool_picker = None;
+            }
+        }
+        self.prompt_open = prompts::show(&ctx, &mut self.app, &mut self.prompt_cache);
         if self.keys_mode {
             roll::chord_window(&ctx, &mut self.app, &mut self.roll);
         }
         palette::show(&ctx, &mut self.app, &mut self.palette);
-        if self.app.is_playing() || self.app.is_busy() {
+        if self.app.is_playing() || self.app.has_active_background_jobs() {
             ctx.request_repaint_after(Duration::from_millis(16));
         } else {
             ctx.request_repaint_after(Duration::from_millis(250));

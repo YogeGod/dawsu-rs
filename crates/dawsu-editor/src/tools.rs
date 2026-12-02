@@ -869,7 +869,8 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
         // Only strokes that changed the selection as a side effect put it back.
         if matches!(
             stroke,
-            Stroke::Paint { .. }
+            Stroke::Move { .. }
+                | Stroke::Paint { .. }
                 | Stroke::Wipe { .. }
                 | Stroke::Erase { .. }
                 | Stroke::Marquee {

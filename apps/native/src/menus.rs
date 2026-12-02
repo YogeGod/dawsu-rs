@@ -313,10 +313,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                         ui.add_enabled_ui(enabled("difficulty", has_map, &checks.rules), |ui| {
                             ui.menu_button(label, |ui| {
                                 let open = app.document().map(|d| d.path.clone());
-                                let mut maps: Vec<std::path::PathBuf> = open.as_ref().and_then(|p| p.parent()).and_then(|dir| std::fs::read_dir(dir).ok()).into_iter().flatten()
-                                    .filter_map(|e| e.ok().map(|e| e.path()))
-                                    .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("osu")))
-                                    .collect();
+                                let mut maps = app.document().map(|d| d.difficulties.clone()).unwrap_or_default();
                                 maps.sort();
                                 for map in maps {
                                     let name = map.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();

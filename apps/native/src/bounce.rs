@@ -124,7 +124,7 @@ pub struct KitBounce {
     samples: Vec<Value>,
     base: f64,
     bounced: f64,
-    /// A render asked for: it runs next frame, once "Rendering…" has shown.
+    /// A render asked for or running asynchronously on the backend's worker thread.
     job: Option<(Job, bool)>,
 }
 
@@ -154,36 +154,51 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
         return;
     }
     match state.job {
-        Some((job, true)) => {
-            state.job = None;
+        Some((job, false)) => {
             drums.sync_app(app);
-            if job == Job::Render {
-                match app.preview_drum_vst_render_with_options(state.mode(), state.audio_format(), state.normalize, state.auto_trim) {
-                    Ok(res) => {
+            match app.spawn_drum_vst_bounce(state.mode(), state.audio_format(), state.normalize, state.auto_trim, job == Job::Render) {
+                Ok(()) => {
+                    state.job = Some((job, true));
+                    ctx.request_repaint_after(std::time::Duration::from_millis(50));
+                }
+                Err(error) => {
+                    state.job = None;
+                    if job == Job::Render {
+                        state.samples.clear();
+                        app.set_error(Some(format!("Bounce Preview: {error}")));
+                    } else {
+                        app.set_error(Some(format!("Bounce VST3 Kit: {error}")));
+                    }
+                }
+            }
+        }
+        Some((job, true)) => {
+            if let Some(outcome) = app.take_drum_vst_bounce_result() {
+                state.job = None;
+                match outcome {
+                    Ok(dawsu_application::DrumVstBounceOutcome::Preview(res)) => {
                         state.samples = res["samples"].as_array().cloned().unwrap_or_default();
                         state.base = res["baseBytes"].as_f64().unwrap_or(0.0);
                         state.bounced = res["bouncedBytes"].as_f64().unwrap_or(0.0);
                     }
-                    Err(error) => {
-                        state.samples.clear();
-                        app.set_error(Some(format!("Bounce Preview: {error}")));
-                    }
-                }
-            } else {
-                match app.render_drum_vst_with_options(state.mode(), state.audio_format(), state.normalize, state.auto_trim) {
-                    Ok((plan, outputs)) => {
+                    Ok(dawsu_application::DrumVstBounceOutcome::Rendered { plan, outputs }) => {
                         drums.sync_app(app);
                         app.set_status(format!("Bounced VST3 drums: staged {} samples across {} hits.", outputs.len(), plan.assignments.len()));
                         state.open = false;
                         return;
                     }
-                    Err(error) => app.set_error(Some(format!("Bounce VST3 Kit: {error}"))),
+                    Err(error) => {
+                        if job == Job::Render {
+                            state.samples.clear();
+                            app.set_error(Some(format!("Bounce Preview: {error}")));
+                        } else {
+                            app.set_error(Some(format!("Bounce VST3 Kit: {error}")));
+                        }
+                    }
                 }
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
             }
-        }
-        Some((job, false)) => {
-            state.job = Some((job, true));
-            ctx.request_repaint();
         }
         None => {}
     }
@@ -303,28 +318,40 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
         return;
     }
     match state.job {
-        Some((job, true)) => {
-            state.job = None;
+        Some((job, false)) => {
             let kind = if job == Job::Render { "preview_bounce" } else { "generate_keysounds" };
-            match app.keysounds_action(&state.options(kind)) {
-                Ok(answer) => {
-                    if job == Job::Render {
-                        state.preview = answer.get("bouncePreview").cloned();
-                    } else {
-                        tell_generated(app, &answer["generated"]);
-                        state.open = false;
-                    }
-                    roll.take_answer(answer);
-                    if !state.open {
-                        return;
-                    }
+            match app.spawn_keysounds_bounce(state.options(kind), job == Job::Render) {
+                Ok(()) => {
+                    state.job = Some((job, true));
+                    ctx.request_repaint_after(std::time::Duration::from_millis(50));
                 }
-                Err(error) => crate::toasts::show(crate::toasts::Input { tone: "error", title: (if job == Job::Render { "Bounce preview" } else { "Generate [Keysounds]" }).into(), body: error, ..Default::default() }),
+                Err(error) => {
+                    state.job = None;
+                    crate::toasts::show(crate::toasts::Input { tone: "error", title: (if job == Job::Render { "Bounce preview" } else { "Generate [Keysounds]" }).into(), body: error, ..Default::default() });
+                }
             }
         }
-        Some((job, false)) => {
-            state.job = Some((job, true));
-            ctx.request_repaint();
+        Some((job, true)) => {
+            if let Some(outcome) = app.take_keysounds_bounce_result() {
+                state.job = None;
+                match outcome {
+                    Ok(answer) => {
+                        if job == Job::Render {
+                            state.preview = answer.get("bouncePreview").cloned();
+                        } else {
+                            tell_generated(app, &answer["generated"]);
+                            state.open = false;
+                        }
+                        roll.take_answer(answer);
+                        if !state.open {
+                            return;
+                        }
+                    }
+                    Err(error) => crate::toasts::show(crate::toasts::Input { tone: "error", title: (if job == Job::Render { "Bounce preview" } else { "Generate [Keysounds]" }).into(), body: error, ..Default::default() }),
+                }
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
         }
         None => {}
     }

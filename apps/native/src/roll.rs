@@ -46,6 +46,10 @@ pub struct Roll {
     ramp: Option<Ramp>,
     /// A VST3 scan runs on the backend's thread; the summary is read again when it ends.
     scanning: bool,
+    /// A Keysounds VST3 instrument is loading on a background worker thread.
+    loading_vst3: bool,
+    /// A direct Generate [Keysounds] bounce is running on a background worker thread.
+    generating: bool,
     /// Musical Typing and the keys it holds down.
     pub typing: ks::Typing,
     pub held: Vec<String>,
@@ -74,7 +78,7 @@ impl Ramp {
 
 impl Default for Roll {
     fn default() -> Self {
-        Roll { summary: None, selected: None, ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, ramp: None, scanning: false, typing: ks::Typing::default(), held: Vec::new(), chords_open: false, policy: "flatten_polyphonic", bounce: false }
+        Roll { summary: None, selected: None, ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, ramp: None, scanning: false, loading_vst3: false, generating: false, typing: ks::Typing::default(), held: Vec::new(), chords_open: false, policy: "flatten_polyphonic", bounce: false }
     }
 }
 
@@ -92,6 +96,36 @@ pub enum Ask {
 }
 
 impl Roll {
+    /// Polls background Keysounds VST3 load and Generate jobs unconditionally so folding the
+    /// Inspector or leaving Keysounds mode cannot strand results or collide with `KeyBounce`.
+    pub fn poll_background(&mut self, ctx: &egui::Context, app: &mut Application) {
+        if self.loading_vst3 {
+            if let Some(result) = app.poll_keysounds_vst3_load() {
+                self.loading_vst3 = false;
+                match result {
+                    Ok(answer) => self.take_answer(answer),
+                    Err(error) => app.set_error(Some(format!("Load VST3: {error}"))),
+                }
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+        }
+        if self.generating {
+            if let Some(outcome) = app.take_keysounds_bounce_result() {
+                self.generating = false;
+                match outcome {
+                    Ok(answer) => {
+                        crate::bounce::tell_generated(app, &answer["generated"]);
+                        self.take_answer(answer);
+                    }
+                    Err(error) => crate::toasts::show(crate::toasts::Input { tone: "error", title: "Generate [Keysounds]".into(), body: error, ..Default::default() }),
+                }
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+
     /// A ramp is being drawn: the wheel bends it, so the timeline leaves the wheel alone.
     pub fn wants_wheel(&self) -> bool {
         self.ramp.is_some()
@@ -809,8 +843,11 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                             && let Some(t) = &track
                         {
                             // Re-picking the track's already-loaded VST3 keeps its live instance and patch state (PR #172).
-                            if !active {
-                                asks.push(Ask::Send(json!({ "kind": "load_vst3", "trackId": t.id, "pluginPath": plugin.path, "pluginUid": plugin.id, "pluginName": plugin.name })));
+                            if !active && !roll.loading_vst3 {
+                                match app.spawn_keysounds_load_vst3(t.id, std::path::PathBuf::from(&plugin.path), Some(plugin.id.clone()), plugin.name.clone()) {
+                                    Ok(()) => roll.loading_vst3 = true,
+                                    Err(error) => app.set_error(Some(format!("Load VST3: {error}"))),
+                                }
                             }
                             ui.close();
                         }
@@ -941,7 +978,7 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
     let p = &crate::theme::palette();
     let Some(summary) = roll.summary.clone() else { return };
     let any_notes = summary.tracks.iter().any(|t| t.note_count > 0);
-    let (chords, disabled) = ks::generate_footer(summary.chord_conflicts.len(), any_notes, false);
+    let (chords, disabled) = ks::generate_footer(summary.chord_conflicts.len(), any_notes, roll.generating);
     let mut generate = false;
 
     let top_rect = ui.available_rect_before_wrap();
@@ -1005,11 +1042,11 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
             }
         });
 
-    if generate {
-        match app.keysounds_action(&json!({ "kind": "generate_keysounds" })) {
-            Ok(answer) => {
-                crate::bounce::tell_generated(app, &answer["generated"]);
-                roll.take_answer(answer);
+    if generate && !roll.generating {
+        match app.spawn_keysounds_bounce(json!({ "kind": "generate_keysounds" }), false) {
+            Ok(()) => {
+                roll.generating = true;
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
             }
             Err(error) => crate::toasts::show(crate::toasts::Input { tone: "error", title: "Generate [Keysounds]".into(), body: error, ..Default::default() }),
         }

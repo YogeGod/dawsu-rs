@@ -1188,6 +1188,7 @@ impl ToolTarget for Composer {
     fn cancel(&mut self) {
         self.move_stroke = None;
         self.history.cancel();
+        self.prune_selection();
     }
     fn insert(&mut self, at: SongTime, row: i32) -> Option<HitKey> {
         let lane = self.lanes.get(row.max(0) as usize)?.clone();
@@ -1430,5 +1431,45 @@ mod tests {
         assert!(composer.hitsounds().moments().iter().any(|m| (m.time().ms() - 999.0).abs() < 1e-6 && m.has_hit(&normal)));
         composer.undo();
         assert!(composer.hitsounds().moments().iter().any(|m| (m.time().ms() - 1001.0).abs() < 1e-6 && m.has_hit(&normal)));
+    }
+
+    #[test]
+    fn cancel_move_stroke_restores_selection_without_out_of_bounds_panic() {
+        use dawsu_editor::tools::{PointerInput, ToolBox, ToolKind};
+
+        let mut composer = empty_composer();
+        let normal = lane_normal();
+        let clap = lane_clap();
+        composer.add(1000.0, normal.clone(), 80, 0.0);
+        composer.add(1000.0, clap.clone(), 80, 0.0);
+        assert_eq!(composer.hitsounds().moments().len(), 1);
+        composer.selected.replace([HitKey { moment: 0, lane: normal.clone() }]);
+
+        let mut tools = ToolBox::new();
+        tools.select_tool(ToolKind::Select, &mut composer);
+        let mut down = PointerInput::at(1000.0, 0);
+        down.x = 100.0;
+        down.y = 10.0;
+        tools.down(&mut composer, down);
+        // Dragging `normal` to 2000 ms creates a second moment (index 1) and updates `selected` to moment 1.
+        let mut drag = PointerInput::at(2000.0, 0);
+        drag.x = 300.0;
+        drag.y = 10.0;
+        tools.moved(&mut composer, drag);
+        assert_eq!(composer.hitsounds().moments().len(), 2);
+
+        // Esc mid-Move cancels the transaction (back to 1 moment) and must restore valid selection.
+        tools.cancel(&mut composer);
+        assert_eq!(composer.hitsounds().moments().len(), 1);
+        assert!(
+            composer
+                .selected
+                .items()
+                .iter()
+                .all(|k| k.moment < composer.hitsounds().moments().len()),
+            "cancelled Move stroke must not leave out-of-bounds moment index in selection"
+        );
+        // Next edit on selection must not panic.
+        composer.nudge_ms(10.0);
     }
 }

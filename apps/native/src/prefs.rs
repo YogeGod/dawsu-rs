@@ -94,7 +94,7 @@ fn backend_id(backend: OutputBackend) -> String {
 pub struct Prefs {
     pub open: bool,
     map_scope: bool,
-    tab: &'static str,
+    pub(crate) tab: &'static str,
     audio: Option<AudioOutputSettingsSnapshot>,
     backend: Option<OutputBackend>,
     device: String,
@@ -118,26 +118,98 @@ pub struct Prefs {
     /// Background GitHub Releases update check / download channels and results.
     update_check_rx: Option<std::sync::mpsc::Receiver<Result<crate::updater::UpdateCheckResult, String>>>,
     update_check: Option<Result<crate::updater::UpdateCheckResult, String>>,
+    update_check_silent: bool,
     update_dl_rx: Option<std::sync::mpsc::Receiver<Result<crate::updater::VerifiedDownload, String>>>,
     update_dl: Option<Result<crate::updater::VerifiedDownload, String>>,
-    update_armed: bool,
+    pub(crate) update_armed: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None, scanning: false, scan: None, soundfont: None, midi_ports: None, midi_error: String::new(), drum_vst3: crate::drum_detect::DrumVst3Config::default(), colours: crate::schemes::ColorConfig::default(), colour_row: None, update_check_rx: None, update_check: None, update_dl_rx: None, update_dl: None, update_armed: false }
+        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None, scanning: false, scan: None, soundfont: None, midi_ports: None, midi_error: String::new(), drum_vst3: crate::drum_detect::DrumVst3Config::default(), colours: crate::schemes::ColorConfig::default(), colour_row: None, update_check_rx: None, update_check: None, update_check_silent: false, update_dl_rx: None, update_dl: None, update_armed: false }
     }
 }
 
 impl Prefs {
     pub fn show(&mut self) {
-        *self = Prefs { open: true, colours: crate::schemes::read(), drum_vst3: crate::drum_detect::read_drum_vst3(), ..Prefs::default() };
+        let update_check_rx = self.update_check_rx.take();
+        let update_check = self.update_check.take();
+        let update_check_silent = self.update_check_silent;
+        let update_dl_rx = self.update_dl_rx.take();
+        let update_dl = self.update_dl.take();
+        let update_armed = self.update_armed;
+        *self = Prefs {
+            open: true,
+            colours: crate::schemes::read(),
+            drum_vst3: crate::drum_detect::read_drum_vst3(),
+            update_check_rx,
+            update_check,
+            update_check_silent,
+            update_dl_rx,
+            update_dl,
+            update_armed,
+            ..Prefs::default()
+        };
     }
 
     /// Opens on `tab` (the start screen's Folders…, Audio and Shortcuts steps, or View › View settings…).
     pub fn show_tab(&mut self, tab: &'static str) {
         self.show();
         self.tab = normalize_tab(tab);
+    }
+
+    pub(crate) fn start_update_check(&mut self, update_state: &std::sync::Arc<crate::updater::StagedUpdate>, silent: bool) {
+        if self.update_check_rx.is_some() || self.update_dl_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let shared = std::sync::Arc::clone(update_state);
+        self.update_check_rx = Some(rx);
+        self.update_check_silent = silent;
+        if !silent {
+            self.update_dl = None;
+            self.update_armed = false;
+        }
+        std::thread::spawn(move || {
+            let out = crate::updater::check_latest_release_parsed().map(|(res, parsed)| {
+                shared.record_release(parsed);
+                res
+            });
+            let _ = tx.send(out);
+        });
+    }
+
+    pub(crate) fn poll_updates(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.update_check_rx
+            && let Ok(res) = rx.try_recv()
+        {
+            let silent = self.update_check_silent;
+            self.update_check_silent = false;
+            self.update_check_rx = None;
+            if silent {
+                if let Ok(info) = res {
+                    if info.update_available {
+                        toast(
+                            "info",
+                            &format!("Update available: v{}", info.latest_version),
+                            "Open Preferences › Updates to download and install.".into(),
+                        );
+                    }
+                    self.update_check = Some(Ok(info));
+                }
+            } else {
+                self.update_check = Some(res);
+            }
+        }
+        if let Some(rx) = &self.update_dl_rx
+            && let Ok(res) = rx.try_recv()
+        {
+            self.update_dl = Some(res);
+            self.update_dl_rx = None;
+        }
+        if self.update_check_rx.is_some() || self.update_dl_rx.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
     }
 }
 
@@ -151,8 +223,13 @@ fn load_audio(app: &Application, state: &mut Prefs, backend: Option<OutputBacken
     state.audio = Some(snapshot);
 }
 
-fn open_folder(app: &mut Application, folder: Folder) {
+pub(crate) fn open_folder(app: &mut Application, folder: Folder) {
     let resolved = folder.resolve(app.document().map(|d| d.path.as_path()), app.preferences().hitsound_library.as_deref(), &dawsu_application::data_folder(), app.last_hitsound_only_export());
+    #[cfg(test)]
+    if let Err(error) = resolved {
+        app.set_error(Some(error));
+    }
+    #[cfg(not(test))]
     if let Err(error) = resolved.and_then(|path| folder.open(&path)) {
         app.set_error(Some(error));
     }
@@ -205,21 +282,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
     if !state.open {
         return;
     }
-    if let Some(rx) = &state.update_check_rx
-        && let Ok(res) = rx.try_recv()
-    {
-        state.update_check = Some(res);
-        state.update_check_rx = None;
-    }
-    if let Some(rx) = &state.update_dl_rx
-        && let Ok(res) = rx.try_recv()
-    {
-        state.update_dl = Some(res);
-        state.update_dl_rx = None;
-    }
-    if state.update_check_rx.is_some() || state.update_dl_rx.is_some() {
-        ctx.request_repaint_after(std::time::Duration::from_millis(150));
-    }
+    state.poll_updates(ctx);
     let was_capturing = state.capturing.is_some();
     if let Some(id) = state.capturing.clone() {
         capture(ctx, app, state, &id);
@@ -346,18 +409,7 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
     let downloading = state.update_dl_rx.is_some();
     ui.horizontal(|ui| {
         if ui.add_enabled(!checking && !downloading, egui::Button::new(if checking { "Checking…" } else { "Check for updates" })).clicked() {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let shared = std::sync::Arc::clone(update_state);
-            state.update_check_rx = Some(rx);
-            state.update_dl = None;
-            state.update_armed = false;
-            std::thread::spawn(move || {
-                let out = crate::updater::check_latest_release_parsed().map(|(res, parsed)| {
-                    shared.record_release(parsed);
-                    res
-                });
-                let _ = tx.send(out);
-            });
+            state.start_update_check(update_state, false);
         }
         if ui.button("Open crash logs folder").clicked() {
             open_folder(app, Folder::CrashLogs);

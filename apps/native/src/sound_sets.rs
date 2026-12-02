@@ -14,6 +14,7 @@ pub struct SoundSets {
     error: Option<String>,
     library: Option<SoundSetLibrary>,
     placement: Option<PlacementView>,
+    placement_gain_draft: Option<i32>,
 }
 
 impl SoundSets {
@@ -46,6 +47,7 @@ impl SoundSets {
         match app.sound_set_placement(id) {
             Ok(view) => {
                 self.placement_id = Some(id);
+                self.placement_gain_draft = None;
                 self.placement = Some(view);
             }
             Err(error) => {
@@ -94,6 +96,12 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                 });
                 if let Some(err) = &state.error {
                     ui.label(RichText::new(err).color(p.error));
+                }
+                if state.library.as_ref().is_some_and(|l| l.reading) {
+                    state.refresh_library(app);
+                    if state.library.as_ref().is_some_and(|l| l.reading) {
+                        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                    }
                 }
                 if let Some(lib) = state.library.clone() {
                     if !lib.configured {
@@ -224,11 +232,21 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                     if let Some(reason) = &view.frozen {
                         ui.label(RichText::new(reason).color(p.warning).small());
                     } else {
-                        let mut gain = view.gain;
+                        let mut gain = state.placement_gain_draft.unwrap_or(view.gain);
                         ui.horizontal(|ui| {
                             ui.label("Volume");
-                            if ui.add(egui::Slider::new(&mut gain, 5..=100).suffix("%")).changed() {
-                                match app.set_sound_set_placement_gain(id, gain) {
+                            let resp = ui.add(egui::Slider::new(&mut gain, 5..=100).suffix("%"));
+                            if resp.changed() {
+                                state.placement_gain_draft = Some(gain);
+                            }
+                            let commit = resp.drag_stopped()
+                                || (resp.lost_focus() && state.placement_gain_draft.is_some())
+                                || (resp.changed() && !resp.dragged() && !resp.has_focus());
+                            if commit
+                                && let Some(next_gain) = state.placement_gain_draft.take()
+                                && next_gain != view.gain
+                            {
+                                match app.set_sound_set_placement_gain(id, next_gain) {
                                     Ok(()) => state.placement = app.sound_set_placement(id).ok(),
                                     Err(error) => state.error = Some(error),
                                 }
@@ -247,6 +265,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                         match app.update_sound_set(&view.set_id) {
                             Ok(()) => {
                                 crate::toasts::show(crate::toasts::Input { tone: "success", title: "Sound set updated".into(), ..Default::default() });
+                                state.placement_gain_draft = None;
                                 state.placement = app.sound_set_placement(id).ok();
                             }
                             Err(error) => state.error = Some(error),
@@ -254,7 +273,10 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                     }
                     if crate::chrome::secondary_button(ui, "Reset", true).clicked() {
                         match app.reset_sound_set_placement(id) {
-                            Ok(()) => state.placement = app.sound_set_placement(id).ok(),
+                            Ok(()) => {
+                                state.placement_gain_draft = None;
+                                state.placement = app.sound_set_placement(id).ok();
+                            }
                             Err(error) => state.error = Some(error),
                         }
                     }

@@ -249,8 +249,20 @@ pub struct Start {
     result: Option<SongsSearchResult>,
     /// What the screen read from disk, and when: read again every 2 s, not every frame.
     disk: Option<Disk>,
-    /// Cached mapset background thumbnails keyed by folder (decoded lazily, max 2 per frame).
-    thumbs: std::collections::HashMap<String, Option<egui::TextureHandle>>,
+    /// LRU-capped (128) mapset background thumbnails decoded on a background worker thread.
+    thumbs: std::collections::HashMap<String, (u64, Option<egui::TextureHandle>)>,
+    thumb_tick: u64,
+    thumbs_in_flight: std::collections::HashSet<String>,
+    thumb_tx: Option<mpsc::Sender<(String, String)>>,
+    thumb_rx: Option<mpsc::Receiver<DecodedThumb>>,
+}
+
+const MAX_THUMBS: usize = 128;
+const MAX_THUMBS_IN_FLIGHT: usize = 32;
+
+struct DecodedThumb {
+    folder: String,
+    image: Option<(usize, usize, Vec<u8>)>,
 }
 
 struct Disk {
@@ -262,11 +274,124 @@ struct Disk {
 
 impl Default for Start {
     fn default() -> Self {
-        Start { home: false, dismissed: false, practice_tried: false, query: String::new(), hide_offline: false, sort: SortMode::Artist, mode: None, converts: true, group: GroupMode::None, wanted_group: String::new(), collection: String::new(), stars: (0.0, STARS_MAX), stars_held: None, selected: None, reference: None, intake: None, cache: None, pending: None, asked: None, result: None, disk: None, thumbs: std::collections::HashMap::new() }
+        Start {
+            home: false,
+            dismissed: false,
+            practice_tried: false,
+            query: String::new(),
+            hide_offline: false,
+            sort: SortMode::Artist,
+            mode: None,
+            converts: true,
+            group: GroupMode::None,
+            wanted_group: String::new(),
+            collection: String::new(),
+            stars: (0.0, STARS_MAX),
+            stars_held: None,
+            selected: None,
+            reference: None,
+            intake: None,
+            cache: None,
+            pending: None,
+            asked: None,
+            result: None,
+            disk: None,
+            thumbs: std::collections::HashMap::new(),
+            thumb_tick: 0,
+            thumbs_in_flight: std::collections::HashSet::new(),
+            thumb_tx: None,
+            thumb_rx: None,
+        }
     }
 }
 
-fn load_thumb(ctx: &egui::Context, folder: &str, sample_osu: &str) -> Option<egui::TextureHandle> {
+impl Start {
+    /// Drops cached GPU thumbnail textures and shuts down the background decoder worker.
+    pub fn clear_thumbs(&mut self) {
+        self.thumbs.clear();
+        self.thumbs_in_flight.clear();
+        self.thumb_tx = None;
+        self.thumb_rx = None;
+    }
+
+    pub fn has_thumbs(&self) -> bool {
+        !self.thumbs.is_empty() || !self.thumbs_in_flight.is_empty() || self.thumb_tx.is_some()
+    }
+
+    fn poll_thumbs(&mut self, ctx: &egui::Context) {
+        let mut uploaded = 0usize;
+        let mut disconnected = false;
+        if let Some(rx) = &self.thumb_rx {
+            while uploaded < 4 {
+                match rx.try_recv() {
+                    Ok(decoded) => {
+                        self.thumbs_in_flight.remove(&decoded.folder);
+                        let tex = decoded.image.map(|(w, h, rgba)| {
+                            let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
+                            ctx.load_texture(format!("bg-{}", decoded.folder), img, egui::TextureOptions::LINEAR)
+                        });
+                        self.thumb_tick = self.thumb_tick.wrapping_add(1);
+                        self.thumbs.insert(decoded.folder, (self.thumb_tick, tex));
+                        while self.thumbs.len() > MAX_THUMBS {
+                            if let Some(oldest) = self.thumbs.iter().min_by_key(|(_, (tick, _))| *tick).map(|(k, _)| k.clone()) {
+                                self.thumbs.remove(&oldest);
+                            } else {
+                                break;
+                            }
+                        }
+                        uploaded += 1;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if disconnected {
+            self.thumb_tx = None;
+            self.thumb_rx = None;
+            self.thumbs_in_flight.clear();
+        }
+        if uploaded > 0 || !self.thumbs_in_flight.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+    }
+
+    fn get_or_request_thumb(&mut self, folder: &str, sample_osu: &str) -> Option<(egui::TextureId, [usize; 2])> {
+        if let Some((tick, handle)) = self.thumbs.get_mut(folder) {
+            self.thumb_tick = self.thumb_tick.wrapping_add(1);
+            *tick = self.thumb_tick;
+            return handle.as_ref().map(|t| (t.id(), t.size()));
+        }
+        if sample_osu.is_empty() || self.thumbs_in_flight.contains(folder) || self.thumbs_in_flight.len() >= MAX_THUMBS_IN_FLIGHT {
+            return None;
+        }
+        if self.thumb_tx.is_none() {
+            let (req_tx, req_rx) = mpsc::channel::<(String, String)>();
+            let (res_tx, res_rx) = mpsc::channel::<DecodedThumb>();
+            std::thread::spawn(move || {
+                while let Ok((folder, sample_osu)) = req_rx.recv() {
+                    let image = decode_thumb_rgba(&sample_osu);
+                    if res_tx.send(DecodedThumb { folder, image }).is_err() {
+                        break;
+                    }
+                }
+            });
+            self.thumb_tx = Some(req_tx);
+            self.thumb_rx = Some(res_rx);
+        }
+        if let Some(tx) = &self.thumb_tx
+            && tx.send((folder.to_string(), sample_osu.to_string())).is_ok()
+        {
+            self.thumbs_in_flight.insert(folder.to_string());
+        }
+        None
+    }
+}
+
+fn decode_thumb_rgba(sample_osu: &str) -> Option<(usize, usize, Vec<u8>)> {
     if sample_osu.is_empty() {
         return None;
     }
@@ -278,9 +403,7 @@ fn load_thumb(ctx: &egui::Context, folder: &str, sample_osu: &str) -> Option<egu
     let bytes = std::fs::read(&bg).ok()?;
     let decoded = image::load_from_memory(&bytes).ok()?;
     let small = decoded.thumbnail(320, 180).to_rgba8();
-    let size = [small.width() as usize, small.height() as usize];
-    let img = egui::ColorImage::from_rgba_unmultiplied(size, small.as_raw());
-    Some(ctx.load_texture(format!("bg-{folder}"), img, egui::TextureOptions::LINEAR))
+    Some((small.width() as usize, small.height() as usize, small.into_raw()))
 }
 
 /// What the start screen asks of the app beyond the backend calls it makes itself.
@@ -794,6 +917,7 @@ fn created_text(created_ms: u64) -> String {
 fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &Path, col_w: f32) {
     let p = crate::theme::palette();
     let busy = app.is_busy();
+    start.poll_thumbs(ui.ctx());
     ui.add_space(16.0);
     let query = start.query.trim().to_string();
     let key = songs_search_key(start, folder, &query);
@@ -838,6 +962,9 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
             });
             let wanted = start.pending.as_ref().map(|p| &p.1).or(start.asked.as_ref()) != Some(&key);
             if wanted || refresh {
+                if refresh {
+                    start.clear_thumbs();
+                }
                 let cache = start.cache.get_or_insert_with(|| SongsIndexCache::new(dawsu_application::data_folder())).clone();
                 let filters = filter_request(start);
                 let (tx, rx) = mpsc::channel();
@@ -954,169 +1081,176 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
                 return;
             }
             // Scrollable card grid (max-height 440 px, responsive >= 230 px columns, 10 px gap).
-            egui::ScrollArea::vertical().id_salt("start-songs-cards").max_height(440.0).auto_shrink([false, true]).show(ui, |ui| {
-                let grid_w = (inner_w - 10.0).max(230.0);
-                let card_gap = 10.0;
-                let cols = ((grid_w + card_gap) / 240.0).floor().max(1.0) as usize;
-                let card_w = ((grid_w - card_gap * (cols - 1) as f32) / cols as f32).floor();
-                let groups: Vec<Option<&dawsu_application::songs_filter::GroupSummary>> = if result.groups.is_empty() { vec![None] } else { result.groups.iter().map(Some).collect() };
-                for group in groups {
-                    if let Some(g) = group {
-                        let open = result.open_group.as_deref() == Some(g.title.as_str());
-                        let label = format!("{} {}  {} {}", if open { "▾" } else { "▸" }, g.title, grouped(g.count), if g.count == 1 { "card" } else { "cards" });
-                        if ui.add_enabled(!busy, egui::Button::selectable(open, label)).clicked() {
-                            start.wanted_group = g.title.clone();
+            let grid_w = (inner_w - 10.0).max(230.0);
+            let card_gap = 10.0;
+            let cols = ((grid_w + card_gap) / 240.0).floor().max(1.0) as usize;
+            let card_w = ((grid_w - card_gap * (cols - 1) as f32) / cols as f32).floor();
+            let draw_row = |ui: &mut egui::Ui, row: &[dawsu_application::songs_index::SongMapsetEntry], start: &mut Start, ask: &mut Option<Pick>| {
+                let mut selected_in_row: Option<&dawsu_application::songs_index::SongMapsetEntry> = None;
+                let row_visible = ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(grid_w, 122.0)));
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = card_gap;
+                    for set in row {
+                        let first = set.diffs.iter().find(|d| d.matched).or_else(|| set.diffs.first()).map_or("", |d| d.path.as_str());
+                        let card = format!("{}|{first}", set.folder);
+                        let selected = start.selected.as_deref() == Some(card.as_str());
+                        if selected {
+                            selected_in_row = Some(set);
                         }
-                        if !open {
-                            continue;
-                        }
-                    }
-                    let mut decoded_this_frame = 0usize;
-                    for row in result.matches.chunks(cols) {
-                        let mut selected_in_row: Option<&dawsu_application::songs_index::SongMapsetEntry> = None;
-                        ui.horizontal_top(|ui| {
-                            ui.spacing_mut().item_spacing.x = card_gap;
-                            for set in row {
-                                let first = set.diffs.iter().find(|d| d.matched).or_else(|| set.diffs.first()).map_or("", |d| d.path.as_str());
-                                let card = format!("{}|{first}", set.folder);
-                                let selected = start.selected.as_deref() == Some(card.as_str());
-                                if selected {
-                                    selected_in_row = Some(set);
-                                }
-                                if !start.thumbs.contains_key(&set.folder) && decoded_this_frame < 2 {
-                                    decoded_this_frame += 1;
-                                    let tex = load_thumb(ui.ctx(), &set.folder, first);
-                                    start.thumbs.insert(set.folder.clone(), tex);
-                                    if decoded_this_frame == 2 {
-                                        ui.ctx().request_repaint();
+                        let thumb = if row_visible { start.get_or_request_thumb(&set.folder, first) } else { None };
+                        let bg_idx = ui.painter().add(egui::Shape::Noop);
+                        let resp = ui.allocate_ui_with_layout(egui::vec2(card_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                            ui.set_width(card_w);
+                            ui.set_min_height(112.0);
+                            egui::Frame::NONE
+                                .inner_margin(egui::Margin { left: 12, right: 12, top: 14, bottom: 11 })
+                                .show(ui, |ui| {
+                                    ui.set_width((card_w - 24.0).max(80.0));
+                                    ui.spacing_mut().item_spacing.y = 4.0;
+                                    let heading_text = mapset_heading(&set.artist, &set.title, &set.folder);
+                                    let h_resp = ui.add(
+                                        egui::Label::new(RichText::new(heading_text).size(13.0).family(crate::theme::semi_family()).color(p.text))
+                                            .truncate()
+                                            .sense(egui::Sense::click()),
+                                    ).on_hover_text("Show the mapset's difficulties and how to start");
+                                    if h_resp.clicked() {
+                                        start.selected = if selected { None } else { Some(card.clone()) };
+                                        start.reference = None;
                                     }
-                                }
-                                let thumb = start.thumbs.get(&set.folder).and_then(|t| t.as_ref()).map(|t| (t.id(), t.size()));
-                                let bg_idx = ui.painter().add(egui::Shape::Noop);
-                                let resp = ui.allocate_ui_with_layout(egui::vec2(card_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                                    ui.set_width(card_w);
-                                    ui.set_min_height(112.0);
-                                    egui::Frame::NONE
-                                        .inner_margin(egui::Margin { left: 12, right: 12, top: 14, bottom: 11 })
-                                        .show(ui, |ui| {
-                                            ui.set_width((card_w - 24.0).max(80.0));
-                                            ui.spacing_mut().item_spacing.y = 4.0;
-                                            let heading_text = mapset_heading(&set.artist, &set.title, &set.folder);
-                                            let h_resp = ui.add(
-                                                egui::Label::new(RichText::new(heading_text).size(13.0).family(crate::theme::semi_family()).color(p.text))
-                                                    .truncate()
-                                                    .sense(egui::Sense::click()),
-                                            ).on_hover_text("Show the mapset's difficulties and how to start");
-                                            if h_resp.clicked() {
-                                                start.selected = if selected { None } else { Some(card.clone()) };
-                                                start.reference = None;
+                                    if !set.creator.is_empty() {
+                                        ui.add(egui::Label::new(RichText::new(format!("mapped by {}", set.creator)).size(11.5).color(p.secondary)).truncate());
+                                    }
+                                    ui.add_space(4.0);
+                                    let (shown, hidden) = card_diffs(&set.diffs, |d| d.matched, 6);
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
+                                        for diff in shown {
+                                            let is_hs = is_hitsound_version(&diff.version);
+                                            let mut text = diff.version.clone();
+                                            if let Some(mode) = mode_label(diff.mode) {
+                                                text.push_str(&format!(" · {mode}"));
                                             }
-                                            if !set.creator.is_empty() {
-                                                ui.add(egui::Label::new(RichText::new(format!("mapped by {}", set.creator)).size(11.5).color(p.secondary)).truncate());
+                                            if diff.stars > 0.0 {
+                                                text.push_str(&format!(" · {}★", crate::node_graph::fixed(diff.stars, 2)));
                                             }
-                                            ui.add_space(4.0);
-                                            let (shown, hidden) = card_diffs(&set.diffs, |d| d.matched, 6);
-                                            ui.horizontal_wrapped(|ui| {
-                                                ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
-                                                for diff in shown {
-                                                    let is_hs = is_hitsound_version(&diff.version);
-                                                    let mut text = diff.version.clone();
-                                                    if let Some(mode) = mode_label(diff.mode) {
-                                                        text.push_str(&format!(" · {mode}"));
-                                                    }
-                                                    if diff.stars > 0.0 {
-                                                        text.push_str(&format!(" · {}★", crate::node_graph::fixed(diff.stars, 2)));
-                                                    }
-                                                    let g = ui.painter().layout_no_wrap(text, egui::FontId::proportional(11.5), p.text);
-                                                    let hs_w = if is_hs { 28.0 } else { 0.0 };
-                                                    let pill_w = (g.size().x + 16.0 + hs_w).min((card_w - 26.0).max(60.0));
-                                                    let (pr, pr_resp) = ui.allocate_exact_size(egui::vec2(pill_w, 23.0), if !busy { egui::Sense::click() } else { egui::Sense::hover() });
-                                                    let pill_fill = egui::Color32::from_rgba_unmultiplied(16, 16, 20, 199);
-                                                    let pill_stroke = if !busy && pr_resp.hovered() {
-                                                        egui::Stroke::new(1.0, p.accent)
-                                                    } else {
-                                                        egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 36))
-                                                    };
-                                                    ui.painter().rect(pr, egui::CornerRadius::same(12), pill_fill, pill_stroke, egui::StrokeKind::Inside);
-                                                    let text_clip = egui::Rect::from_min_max(egui::pos2(pr.left() + 8.0, pr.top()), egui::pos2((pr.right() - 8.0 - hs_w).max(pr.left() + 8.0), pr.bottom()));
-                                                    ui.painter().with_clip_rect(text_clip).galley(egui::pos2(pr.left() + 8.0, pr.center().y - g.size().y * 0.5), g, p.text);
-                                                    if is_hs {
-                                                        draw_hs_badge(ui.painter(), pr.right() - 26.0, pr.center().y);
-                                                    }
-                                                    if !busy && pr_resp.on_hover_text(&diff.path).clicked() {
-                                                        ask = Some(Pick::Open(PathBuf::from(&diff.path)));
-                                                    }
-                                                }
-                                                if hidden > 0 {
-                                                    ui.label(RichText::new(format!("+{hidden} more")).size(11.0).color(p.muted));
-                                                }
-                                            });
-                                        });
+                                            let g = ui.painter().layout_no_wrap(text, egui::FontId::proportional(11.5), p.text);
+                                            let hs_w = if is_hs { 28.0 } else { 0.0 };
+                                            let pill_w = (g.size().x + 16.0 + hs_w).min((card_w - 26.0).max(60.0));
+                                            let (pr, pr_resp) = ui.allocate_exact_size(egui::vec2(pill_w, 23.0), if !busy { egui::Sense::click() } else { egui::Sense::hover() });
+                                            let pill_fill = egui::Color32::from_rgba_unmultiplied(16, 16, 20, 199);
+                                            let pill_stroke = if !busy && pr_resp.hovered() {
+                                                egui::Stroke::new(1.0, p.accent)
+                                            } else {
+                                                egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 36))
+                                            };
+                                            ui.painter().rect(pr, egui::CornerRadius::same(12), pill_fill, pill_stroke, egui::StrokeKind::Inside);
+                                            let text_clip = egui::Rect::from_min_max(egui::pos2(pr.left() + 8.0, pr.top()), egui::pos2((pr.right() - 8.0 - hs_w).max(pr.left() + 8.0), pr.bottom()));
+                                            ui.painter().with_clip_rect(text_clip).galley(egui::pos2(pr.left() + 8.0, pr.center().y - g.size().y * 0.5), g, p.text);
+                                            if is_hs {
+                                                draw_hs_badge(ui.painter(), pr.right() - 26.0, pr.center().y);
+                                            }
+                                            if !busy && pr_resp.on_hover_text(&diff.path).clicked() {
+                                                *ask = Some(Pick::Open(PathBuf::from(&diff.path)));
+                                            }
+                                        }
+                                        if hidden > 0 {
+                                            ui.label(RichText::new(format!("+{hidden} more")).size(11.0).color(p.muted));
+                                        }
+                                    });
                                 });
-                                let card_rect = egui::Rect::from_min_size(resp.response.rect.min, egui::vec2(card_w, resp.response.rect.height().max(112.0)));
-                                let hovered = ui.rect_contains_pointer(card_rect);
-                                // Draw background image + smooth bottom-weighted dark scrim behind card content.
-                                let border_col = if selected { p.accent } else if hovered { p.muted } else { p.border };
-                                let mut bg_shapes = Vec::new();
-                                bg_shapes.push(egui::Shape::rect_filled(card_rect, egui::CornerRadius::same(10), p.chrome));
-                                if let Some((id, [tw, th])) = thumb
-                                    && tw > 0
-                                    && th > 0
-                                {
-                                    let card_aspect = card_rect.width() / card_rect.height().max(1.0);
-                                    let img_aspect = tw as f32 / th as f32;
-                                    let uv = if img_aspect > card_aspect {
-                                        let keep = card_aspect / img_aspect;
-                                        let pad = (1.0 - keep) * 0.5;
-                                        egui::Rect::from_min_max(egui::pos2(pad, 0.0), egui::pos2(1.0 - pad, 1.0))
-                                    } else {
-                                        let keep = img_aspect / card_aspect;
-                                        let pad = (1.0 - keep) * 0.5;
-                                        egui::Rect::from_min_max(egui::pos2(0.0, pad), egui::pos2(1.0, 1.0 - pad))
-                                    };
-                                    let mut img_mesh = egui::Mesh::with_texture(id);
-                                    img_mesh.add_rect_with_uv(card_rect.shrink(1.0), uv, egui::Color32::WHITE);
-                                    bg_shapes.push(egui::Shape::mesh(img_mesh));
-                                }
-                                let inner = card_rect.shrink(1.0);
-                                let mid_y = inner.top() + inner.height() * 0.52;
-                                let c0 = egui::Color32::from_rgba_unmultiplied(10, 10, 13, 56);
-                                let c1 = egui::Color32::from_rgba_unmultiplied(10, 10, 13, 158);
-                                let c2 = egui::Color32::from_rgba_unmultiplied(10, 10, 13, 230);
-                                let mut scrim = egui::Mesh::default();
-                                let v = |x, y, color| egui::epaint::Vertex { pos: egui::pos2(x, y), uv: egui::epaint::WHITE_UV, color };
-                                scrim.vertices = vec![
-                                    v(inner.left(), inner.top(), c0),
-                                    v(inner.right(), inner.top(), c0),
-                                    v(inner.left(), mid_y, c1),
-                                    v(inner.right(), mid_y, c1),
-                                    v(inner.left(), inner.bottom(), c2),
-                                    v(inner.right(), inner.bottom(), c2),
-                                ];
-                                scrim.indices = vec![0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4];
-                                bg_shapes.push(egui::Shape::mesh(scrim));
-                                ui.painter().set(bg_idx, egui::Shape::Vec(bg_shapes));
-                                ui.painter().rect_stroke(card_rect, egui::CornerRadius::same(10), egui::Stroke::new(1.0, border_col), egui::StrokeKind::Inside);
+                        });
+                        let card_rect = egui::Rect::from_min_size(resp.response.rect.min, egui::vec2(card_w, resp.response.rect.height().max(112.0)));
+                        let hovered = ui.rect_contains_pointer(card_rect);
+                        // Draw background image + smooth bottom-weighted dark scrim behind card content.
+                        let border_col = if selected { p.accent } else if hovered { p.muted } else { p.border };
+                        let mut bg_shapes = Vec::new();
+                        bg_shapes.push(egui::Shape::rect_filled(card_rect, egui::CornerRadius::same(10), p.chrome));
+                        if let Some((id, [tw, th])) = thumb
+                            && tw > 0
+                            && th > 0
+                        {
+                            let card_aspect = card_rect.width() / card_rect.height().max(1.0);
+                            let img_aspect = tw as f32 / th as f32;
+                            let uv = if img_aspect > card_aspect {
+                                let keep = card_aspect / img_aspect;
+                                let pad = (1.0 - keep) * 0.5;
+                                egui::Rect::from_min_max(egui::pos2(pad, 0.0), egui::pos2(1.0 - pad, 1.0))
+                            } else {
+                                let keep = img_aspect / card_aspect;
+                                let pad = (1.0 - keep) * 0.5;
+                                egui::Rect::from_min_max(egui::pos2(0.0, pad), egui::pos2(1.0, 1.0 - pad))
+                            };
+                            let mut img_mesh = egui::Mesh::with_texture(id);
+                            img_mesh.add_rect_with_uv(card_rect.shrink(1.0), uv, egui::Color32::WHITE);
+                            bg_shapes.push(egui::Shape::mesh(img_mesh));
+                        }
+                        let inner = card_rect.shrink(1.0);
+                        let mid_y = inner.top() + inner.height() * 0.52;
+                        let c0 = egui::Color32::from_rgba_unmultiplied(10, 10, 13, 56);
+                        let c1 = egui::Color32::from_rgba_unmultiplied(10, 10, 13, 158);
+                        let c2 = egui::Color32::from_rgba_unmultiplied(10, 10, 13, 230);
+                        let mut scrim = egui::Mesh::default();
+                        let v = |x, y, color| egui::epaint::Vertex { pos: egui::pos2(x, y), uv: egui::epaint::WHITE_UV, color };
+                        scrim.vertices = vec![
+                            v(inner.left(), inner.top(), c0),
+                            v(inner.right(), inner.top(), c0),
+                            v(inner.left(), mid_y, c1),
+                            v(inner.right(), mid_y, c1),
+                            v(inner.left(), inner.bottom(), c2),
+                            v(inner.right(), inner.bottom(), c2),
+                        ];
+                        scrim.indices = vec![0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4];
+                        bg_shapes.push(egui::Shape::mesh(scrim));
+                        ui.painter().set(bg_idx, egui::Shape::Vec(bg_shapes));
+                        ui.painter().rect_stroke(card_rect, egui::CornerRadius::same(10), egui::Stroke::new(1.0, border_col), egui::StrokeKind::Inside);
+                    }
+                });
+                if let Some(set) = selected_in_row {
+                    ui.add_space(6.0);
+                    egui::Frame::new()
+                        .fill(p.chrome)
+                        .stroke(egui::Stroke::new(1.0, p.accent))
+                        .corner_radius(8)
+                        .inner_margin(egui::Margin::symmetric(14, 12))
+                        .show(ui, |ui| {
+                            ui.set_width((grid_w - 28.0).max(160.0));
+                            if let Some(pick) = mapset_panel(ui, set, &mut start.reference, busy) {
+                                *ask = Some(pick);
                             }
                         });
-                        if let Some(set) = selected_in_row {
-                            ui.add_space(6.0);
-                            egui::Frame::new()
-                                .fill(p.chrome)
-                                .stroke(egui::Stroke::new(1.0, p.accent))
-                                .corner_radius(8)
-                                .inner_margin(egui::Margin::symmetric(14, 12))
-                                .show(ui, |ui| {
-                                    ui.set_width((grid_w - 28.0).max(160.0));
-                                    if let Some(pick) = mapset_panel(ui, set, &mut start.reference, busy) {
-                                        ask = Some(pick);
-                                    }
-                                });
-                        }
-                        ui.add_space(card_gap);
-                    }
                 }
-            });
+                ui.add_space(card_gap);
+            };
+            let scroll = egui::ScrollArea::vertical().id_salt("start-songs-cards").max_height(440.0).auto_shrink([false, true]);
+            if result.groups.is_empty() && start.selected.is_none() {
+                let total_rows = result.matches.len().div_ceil(cols);
+                scroll.show_rows(ui, 122.0, total_rows, |ui, row_range| {
+                    for row_idx in row_range {
+                        let start_idx = row_idx * cols;
+                        let end_idx = (start_idx + cols).min(result.matches.len());
+                        draw_row(ui, &result.matches[start_idx..end_idx], start, &mut ask);
+                    }
+                });
+            } else {
+                scroll.show(ui, |ui| {
+                    let groups: Vec<Option<&dawsu_application::songs_filter::GroupSummary>> = if result.groups.is_empty() { vec![None] } else { result.groups.iter().map(Some).collect() };
+                    for group in groups {
+                        if let Some(g) = group {
+                            let open = result.open_group.as_deref() == Some(g.title.as_str());
+                            let label = format!("{} {}  {} {}", if open { "▾" } else { "▸" }, g.title, grouped(g.count), if g.count == 1 { "card" } else { "cards" });
+                            if ui.add_enabled(!busy, egui::Button::selectable(open, label)).clicked() {
+                                start.wanted_group = g.title.clone();
+                            }
+                            if !open {
+                                continue;
+                            }
+                        }
+                        for row in result.matches.chunks(cols) {
+                            draw_row(ui, row, start, &mut ask);
+                        }
+                    }
+                });
+            }
         });
     if let Some(pick) = ask {
         open_pick(app, start, pick);
