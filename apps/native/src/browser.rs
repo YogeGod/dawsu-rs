@@ -361,7 +361,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             });
         });
         for (icon, folder, tip) in [("FolderOpen", dawsu_application::folders::Folder::Map, "Open mapset folder"), ("Folder", dawsu_application::folders::Folder::Library, "Open sample library folder")] {
-            if crate::chrome::icon_button(ui, icon, egui::vec2(28.0, 28.0), 15.0, egui::Color32::TRANSPARENT, p.selected, false, p.secondary).on_hover_text(tip).clicked() {
+            let btn = crate::chrome::icon_button(ui, icon, egui::vec2(28.0, 28.0), 15.0, egui::Color32::TRANSPARENT, p.selected, false, p.secondary);
+            btn.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+            if btn.on_hover_text(tip).clicked() {
                 let resolved = folder.resolve(app.document().map(|d| d.path.as_path()), app.preferences().hitsound_library.as_deref(), &dawsu_application::data_folder(), app.last_hitsound_only_export());
                 if let Err(error) = resolved.and_then(|path| folder.open(&path)) {
                     app.set_error(Some(error));
@@ -555,7 +557,8 @@ fn library(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, matche
         if ui.add_enabled(state.folder.parent().is_some(), egui::Button::new("⬆")).on_hover_text("Up a folder").clicked() {
             state.folder.pop();
         }
-        ui.label(RichText::new(format!("{}", root.join(&state.folder).display())).weak().small());
+        let full_path = format!("{}", root.join(&state.folder).display());
+        ui.add(egui::Label::new(RichText::new(&full_path).weak().small()).truncate()).on_hover_text(full_path);
     });
     let location = Location::new(root.clone(), state.folder.clone());
     let entries = state.listed.entry(state.folder.clone()).or_insert_with(|| {

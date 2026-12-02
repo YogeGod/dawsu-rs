@@ -1,4 +1,7 @@
-use crate::{DEFAULT_AUTOSAVE_INTERVAL_SECS, OutputBackend, Preferences, default_song_bar_height, shortcuts};
+use crate::{
+    DEFAULT_AUTOSAVE_INTERVAL_SECS, OutputBackend, Preferences, default_song_bar_height,
+    normalize_autosave_interval_secs, shortcuts,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -16,7 +19,7 @@ pub enum RightZoneTab {
 
 impl RightZoneTab {
     fn from_serialized(raw: &str) -> Self {
-        match raw {
+        match raw.trim().to_ascii_lowercase().as_str() {
             "history" => Self::History,
             "bookmarks" => Self::Bookmarks,
             "difficulty" => Self::Difficulty,
@@ -45,6 +48,15 @@ where
         .as_str()
         .map(RightZoneTab::from_serialized)
         .unwrap_or(RightZoneTab::Media))
+}
+
+impl Preferences {
+    /// Clamps and normalizes loaded preferences so every entry point (`with_data_root`,
+    /// `headless_persistent`, legacy import) observes identical invariants.
+    pub(crate) fn normalize(&mut self) {
+        self.master_gain = self.master_gain.clamp(0.2, 1.0);
+        self.autosave_interval_secs = normalize_autosave_interval_secs(self.autosave_interval_secs);
+    }
 }
 
 impl Default for Preferences {
@@ -99,7 +111,7 @@ impl Default for Preferences {
 }
 
 pub(super) fn load(native: &Path, legacy: Option<&Path>) -> (Preferences, bool) {
-    match std::fs::read(native) {
+    let (mut preferences, first_launch) = match std::fs::read(native) {
         Ok(bytes) => (
             serde_json::from_slice(without_bom(&bytes)).unwrap_or_default(),
             false,
@@ -112,7 +124,9 @@ pub(super) fn load(native: &Path, legacy: Option<&Path>) -> (Preferences, bool) 
                 LegacyPreferences::convert,
             ),
         Err(_) => (Preferences::default(), false),
-    }
+    };
+    preferences.normalize();
+    (preferences, first_launch)
 }
 
 pub(super) fn without_bom(bytes: &[u8]) -> &[u8] {
@@ -357,8 +371,8 @@ mod tests {
     }
 
     #[test]
-    fn unknown_right_zone_tab_falls_back_to_media_without_wiping_preferences() {
-        for raw_tab in [r#""future_unknown_tab""#, "null", "42", r#"{"nested":true}"#] {
+    fn unknown_and_mixed_case_right_zone_tab_normalize_without_wiping_preferences() {
+        for raw_tab in [r#""future_unknown_tab""#, r#""""#, "null", "42", r#"{"nested":true}"#] {
             let json = format!(
                 r#"{{"songs_folder":"E:/Custom/Songs","compact_toolbar":true,"right_zone_tab":{raw_tab}}}"#
             );
@@ -368,16 +382,16 @@ mod tests {
             assert!(prefs.compact_toolbar, "raw={raw_tab}");
             assert_eq!(prefs.right_zone_tab, RightZoneTab::Media, "raw={raw_tab}");
         }
-        for (raw, expected) in [
-            ("media", RightZoneTab::Media),
-            ("history", RightZoneTab::History),
-            ("bookmarks", RightZoneTab::Bookmarks),
-            ("difficulty", RightZoneTab::Difficulty),
+        for (raw, expected, canonical) in [
+            ("media", RightZoneTab::Media, "media"),
+            ("History", RightZoneTab::History, "history"),
+            ("bookmarks", RightZoneTab::Bookmarks, "bookmarks"),
+            ("DIFFICULTY", RightZoneTab::Difficulty, "difficulty"),
         ] {
             let json = format!(r#"{{"right_zone_tab":"{raw}"}}"#);
             let prefs: Preferences = serde_json::from_slice(json.as_bytes()).unwrap();
             assert_eq!(prefs.right_zone_tab, expected);
-            assert_eq!(serde_json::to_string(&expected).unwrap(), format!(r#""{raw}""#));
+            assert_eq!(serde_json::to_string(&expected).unwrap(), format!(r#""{canonical}""#));
         }
     }
 
