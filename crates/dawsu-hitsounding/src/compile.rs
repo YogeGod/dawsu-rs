@@ -489,7 +489,7 @@ impl Context {
         problems: &mut Vec<SaveProblem>,
     ) -> Result<bool, ()> {
         let Some(s) = &answer.slider else { return Err(()) };
-        let nodes = (fields.slides - 1).max(0) as usize + 2;
+        let nodes = fields.slides.saturating_sub(1).max(0) as usize + 2;
         // A slider lazer reads as zero length keeps only its first and last node's sounds, so the
         // answer's node 1 is the file's last node.
         let collapsed = s.repeat_count + 2 != nodes;

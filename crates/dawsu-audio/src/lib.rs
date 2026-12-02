@@ -423,7 +423,11 @@ impl MasterLimiter {
 
     fn process_frame(&mut self, frame: &mut [f32]) {
         let mut peak = 0.0_f32;
-        for sample in frame.iter() {
+        for sample in frame.iter_mut() {
+            if !sample.is_finite() {
+                *sample = 0.0;
+                continue;
+            }
             let mag = sample.abs();
             if mag > peak {
                 peak = mag;
@@ -444,13 +448,12 @@ impl MasterLimiter {
         }
         if self.gain < 1.0 {
             for sample in frame.iter_mut() {
-                *sample = (*sample * self.gain).clamp(-1.0, 1.0);
-            }
-        } else {
-            for sample in frame.iter_mut() {
-                if !sample.is_finite() {
-                    *sample = 0.0;
-                }
+                let scaled = *sample * self.gain;
+                *sample = if scaled.is_finite() {
+                    scaled.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                };
             }
         }
     }
@@ -1371,7 +1374,7 @@ impl Mixer {
                                     if self.position_ms >= end {
                                         continue;
                                     }
-                                    let len = cue.clip.samples.len() / cue.clip.channels;
+                                    let len = cue.clip.samples.len() / cue.clip.channels.max(1);
                                     if len > 0 {
                                         source %= len as f64;
                                     }
@@ -1401,10 +1404,10 @@ impl Mixer {
                     }
 
                     for voice in self.voices.iter_mut().chain(&mut self.listen) {
-                        voice.frame += voice.clip.sample_rate as f64 / self.sample_rate as f64;
+                        voice.frame += voice.clip.sample_rate as f64 / self.sample_rate.max(1) as f64;
                     }
                     self.voices
-                        .retain(|v| v.frame < (v.clip.samples.len() / v.clip.channels) as f64);
+                        .retain(|v| v.frame < (v.clip.samples.len() / v.clip.channels.max(1)) as f64);
                     if self.listen.as_ref().is_some_and(|v| {
                         v.frame >= (v.clip.samples.len() / v.clip.channels.max(1)) as f64
                     }) {
@@ -1444,7 +1447,11 @@ impl Mixer {
                             self.limiter.process_frame(frame);
                         } else {
                             for value in frame.iter_mut() {
-                                *value = value.clamp(-1.0, 1.0);
+                                *value = if value.is_finite() {
+                                    value.clamp(-1.0, 1.0)
+                                } else {
+                                    0.0
+                                };
                             }
                         }
                     }
@@ -1550,7 +1557,7 @@ impl Mixer {
                                 if self.position_ms >= end {
                                     continue;
                                 }
-                                let len = cue.clip.samples.len() / cue.clip.channels;
+                                let len = cue.clip.samples.len() / cue.clip.channels.max(1);
                                 if len > 0 {
                                     source %= len as f64;
                                 }
@@ -1582,14 +1589,18 @@ impl Mixer {
                     self.limiter.process_frame(frame);
                 } else {
                     for value in frame.iter_mut() {
-                        *value = value.clamp(-1.0, 1.0);
+                        *value = if value.is_finite() {
+                            value.clamp(-1.0, 1.0)
+                        } else {
+                            0.0
+                        };
                     }
                 }
                 for voice in self.voices.iter_mut().chain(&mut self.listen) {
-                    voice.frame += voice.clip.sample_rate as f64 / self.sample_rate as f64;
+                    voice.frame += voice.clip.sample_rate as f64 / self.sample_rate.max(1) as f64;
                 }
                 self.voices
-                    .retain(|v| v.frame < (v.clip.samples.len() / v.clip.channels) as f64);
+                    .retain(|v| v.frame < (v.clip.samples.len() / v.clip.channels.max(1)) as f64);
                 if self.listen.as_ref().is_some_and(|v| {
                     v.frame >= (v.clip.samples.len() / v.clip.channels.max(1)) as f64
                 }) {
@@ -1689,7 +1700,7 @@ fn collect_retired(slots: &mut Vec<Retired>) -> bool {
 
 const CMD_RING_CAPACITY: usize = 256;
 const RETIRE_LIVE_CAPACITY: usize = 64;
-const RETIRE_FX_CAPACITY: usize = 16;
+const RETIRE_FX_CAPACITY: usize = 256;
 const MAX_COMMANDS_PER_BUFFER: usize = 64;
 
 /// Inclusive `[min, max]` requested buffer bounds (in milliseconds) per backend.
@@ -2086,6 +2097,9 @@ impl AudioEngine {
         let supported = device.default_output_config().map_err(|e| e.to_string())?;
         let mut config = supported.config();
         let sample_rate = config.sample_rate;
+        if sample_rate == 0 || config.channels == 0 {
+            return Err("Audio output reported zero sample rate or channel count.".into());
+        }
         let mut fixed_buffer_ms = None;
         if let Some(ms) = buffer_ms {
             let req = buffer_request(backend, ms, sample_rate, supported.buffer_size())?;
@@ -2145,6 +2159,21 @@ impl AudioEngine {
 
     fn send_command(&self, cmd: Command, critical: bool) {
         send_command_with_retry(&self.cmd_tx, &self.retired_live_sources, &self.retired_fx_graphs, cmd, critical);
+    }
+
+    fn send_sequenced_command(
+        &self,
+        build: impl Fn(u64) -> Command,
+        on_commit: impl FnOnce(),
+    ) -> bool {
+        send_sequenced_command_with_retry(
+            &self.cmd_tx,
+            &self.retired_live_sources,
+            &self.retired_fx_graphs,
+            &self.telemetry.command_seq,
+            build,
+            on_commit,
+        )
     }
 
     pub fn devices() -> Vec<String> {
@@ -2229,15 +2258,17 @@ impl AudioEngine {
     }
 
     pub fn play(&self, on: bool) {
-        let seq = self.telemetry.command_seq.fetch_add(1, Ordering::AcqRel) + 1;
-        self.telemetry.playing.store(on, Ordering::Release);
-        self.send_command(Command::Play(on, seq), true);
+        self.send_sequenced_command(
+            |seq| Command::Play(on, seq),
+            || self.telemetry.playing.store(on, Ordering::Release),
+        );
     }
     pub fn seek(&self, ms: f64) {
         let clamped = if ms.is_finite() { ms.max(0.0) } else { 0.0 };
-        let seq = self.telemetry.command_seq.fetch_add(1, Ordering::AcqRel) + 1;
-        self.telemetry.position.store(clamped.to_bits(), Ordering::Release);
-        self.send_command(Command::Seek(clamped, seq), true);
+        self.send_sequenced_command(
+            |seq| Command::Seek(clamped, seq),
+            || self.telemetry.position.store(clamped.to_bits(), Ordering::Release),
+        );
     }
     pub fn audition(&self, clip: Arc<AudioClip>, gain: f32) {
         let mut auditions = self.auditions.lock().unwrap_or_else(|e| e.into_inner());
@@ -2403,6 +2434,54 @@ fn send_command_with_retry(
             }
         }
     }
+}
+
+fn send_sequenced_command_with_retry(
+    cmd_tx: &Mutex<SpscProducer<Command, CMD_RING_CAPACITY>>,
+    retire_live_rx: &Mutex<SpscConsumer<Box<dyn LiveAudioSource>, RETIRE_LIVE_CAPACITY>>,
+    retire_fx_rx: &Mutex<SpscConsumer<Box<MixerFxGraph>, RETIRE_FX_CAPACITY>>,
+    command_seq: &AtomicU64,
+    build: impl Fn(u64) -> Command,
+    on_commit: impl FnOnce(),
+) -> bool {
+    if let Ok(mut live_rx) = retire_live_rx.lock() {
+        while live_rx.try_pop().is_some() {}
+    }
+    if let Ok(mut fx_rx) = retire_fx_rx.lock() {
+        while fx_rx.try_pop().is_some() {}
+    }
+    let mut on_commit = Some(on_commit);
+    for attempt in 0..32 {
+        let pushed = {
+            let mut tx = cmd_tx.lock().unwrap_or_else(|e| e.into_inner());
+            if tx.len() < tx.capacity() {
+                let prev_seq = command_seq.load(Ordering::Acquire);
+                let next_seq = prev_seq + 1;
+                command_seq.store(next_seq, Ordering::Release);
+                if let Some(commit) = on_commit.take() {
+                    commit();
+                }
+                match tx.try_push(build(next_seq)) {
+                    Ok(()) => true,
+                    Err(_) => {
+                        command_seq.store(prev_seq, Ordering::Release);
+                        false
+                    }
+                }
+            } else {
+                false
+            }
+        };
+        if pushed {
+            return true;
+        }
+        if attempt < 8 {
+            std::thread::yield_now();
+        } else {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    false
 }
 
 struct StreamRender {
@@ -3997,5 +4076,51 @@ mod decode_tests {
             fx_mixer.position_ms
         );
         assert!(out.iter().all(|s| s.is_finite()));
+    }
+
+    #[test]
+    fn master_limiter_sanitizes_inf_and_nan_without_nan_output() {
+        let mut limiter = MasterLimiter::new(48_000);
+        let mut frame = [f32::INFINITY, f32::NEG_INFINITY, f32::NAN, 0.5];
+        limiter.process_frame(&mut frame);
+        assert!(frame.iter().all(|s| s.is_finite()), "limiter output must stay finite: {frame:?}");
+        assert_eq!(frame[0], 0.0);
+        assert_eq!(frame[1], 0.0);
+        assert_eq!(frame[2], 0.0);
+        assert!((frame[3] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn send_sequenced_command_does_not_advance_seq_when_ring_is_full() {
+        let (mut cmd_tx, _cmd_rx) = spsc_ring::<Command, CMD_RING_CAPACITY>();
+        let (_retire_live_tx, retire_live_rx) =
+            spsc_ring::<Box<dyn LiveAudioSource>, RETIRE_LIVE_CAPACITY>();
+        let (_retire_fx_tx, retire_fx_rx) =
+            spsc_ring::<Box<MixerFxGraph>, RETIRE_FX_CAPACITY>();
+
+        for _ in 0..CMD_RING_CAPACITY {
+            assert!(cmd_tx.try_push(Command::Gains(1.0, 1.0)).is_ok());
+        }
+        let cmd_tx = Mutex::new(cmd_tx);
+        let retire_live_rx = Mutex::new(retire_live_rx);
+        let retire_fx_rx = Mutex::new(retire_fx_rx);
+        let seq = AtomicU64::new(7);
+
+        let committed = AtomicBool::new(false);
+        let pushed = send_sequenced_command_with_retry(
+            &cmd_tx,
+            &retire_live_rx,
+            &retire_fx_rx,
+            &seq,
+            |s| Command::Play(true, s),
+            || committed.store(true, Ordering::Release),
+        );
+        assert!(!pushed, "full ring must fail to push");
+        assert!(!committed.load(Ordering::Acquire), "full ring must not publish optimistic telemetry");
+        assert_eq!(
+            seq.load(Ordering::Acquire),
+            7,
+            "dropped sequenced command must not advance command_seq"
+        );
     }
 }

@@ -44,6 +44,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -340,7 +341,12 @@ int Scan(const std::string& path)
 }
 
 bool offline = false;
-double configuredSampleRate = 44100.0;
+std::atomic<double> configuredSampleRate{44100.0};
+std::atomic<bool> componentActive{false};
+std::atomic<bool> reconfigPending{false};
+std::atomic<double> pendingSampleRate{0.0};
+std::atomic<double> rejectedSampleRate{0.0};
+float offlineIdleFloor = -1.0f;
 
 bool ConfigureProcessing(double sampleRate, std::string& error)
 {
@@ -348,12 +354,19 @@ bool ConfigureProcessing(double sampleRate, std::string& error)
     ProcessSetup setup{offline ? kOffline : kRealtime, kSample32, MaxFrames, sampleRate};
     if (processor->setupProcessing(setup) != kResultOk)
     {
+        componentActive.store(false, std::memory_order_release);
         error = "The plug-in refused " + std::to_string((int)std::llround(sampleRate)) + " Hz processing.";
         return false;
     }
-    if (component->setActive(true) != kResultOk) { error = "The plug-in couldn't be activated."; return false; }
+    if (component->setActive(true) != kResultOk)
+    {
+        componentActive.store(false, std::memory_order_release);
+        error = "The plug-in couldn't be activated.";
+        return false;
+    }
     processor->setProcessing(true);
-    configuredSampleRate = sampleRate;
+    configuredSampleRate.store(sampleRate, std::memory_order_release);
+    componentActive.store(true, std::memory_order_release);
     RefreshLatencyAndTail();
     return true;
 }
@@ -450,14 +463,18 @@ std::string SetState(const std::string& line, size_t from)
 
     bool singleComp = IsSingleComponent();
     std::lock_guard<std::mutex> g(processLock);
+    componentActive.store(false, std::memory_order_release);
     processor->setProcessing(false);
     component->setActive(false);
 
     MemoryStream comp((void*)parts[0].data(), (TSize)parts[0].size()), ctrl((void*)parts[1].data(), (TSize)parts[1].size());
     if (component->setState(&comp) != kResultOk)
     {
-        component->setActive(true);
-        processor->setProcessing(true);
+        if (component->setActive(true) == kResultOk)
+        {
+            processor->setProcessing(true);
+            componentActive.store(true, std::memory_order_release);
+        }
         return "ERROR\tThe plug-in rejected its saved state.";
     }
     if (controller && !singleComp)
@@ -467,8 +484,14 @@ std::string SetState(const std::string& line, size_t from)
         if (!parts[1].empty()) controller->setState(&ctrl);
     }
 
-    component->setActive(true);
+    if (component->setActive(true) != kResultOk)
+    {
+        return "ERROR\tThe plug-in couldn't be reactivated after loading state.";
+    }
     processor->setProcessing(true);
+    componentActive.store(true, std::memory_order_release);
+    rejectedSampleRate.store(0.0, std::memory_order_release);
+    offlineIdleFloor = -1.0f;
     RefreshLatencyAndTail();
     return "OK";
 }
@@ -610,7 +633,7 @@ std::string Run(const std::string& line)
     return "ERROR\tUnknown command.";
 }
 
-constexpr UINT WM_RUN_COMMAND = WM_APP + 1, WM_STOP_HOST = WM_APP + 2;
+constexpr UINT WM_RUN_COMMAND = WM_APP + 1, WM_STOP_HOST = WM_APP + 2, WM_RECONFIG_AUDIO = WM_APP + 3;
 struct Pending { std::string id, line, reply; HANDLE ready; };
 HWND commandWindow = nullptr;
 
@@ -621,6 +644,47 @@ LRESULT CALLBACK CommandProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         auto* p = reinterpret_cast<Pending*>(wp);
         p->reply = Run(p->line);
         SetEvent(p->ready);
+        return 0;
+    }
+    if (msg == WM_RECONFIG_AUDIO)
+    {
+        // VST3 setActive/setupProcessing must execute on the UI/command thread, never AudioThread.
+        std::lock_guard<std::mutex> g(processLock);
+        double currentRate = configuredSampleRate.load(std::memory_order_acquire);
+        double requestedRate = pendingSampleRate.exchange(0.0, std::memory_order_acq_rel);
+        bool reactivate = pendingLatencyReactivate.exchange(false, std::memory_order_acq_rel);
+        if (processor && component)
+        {
+            if (requestedRate > 0.0 && std::isfinite(requestedRate) && std::fabs(requestedRate - currentRate) > 0.5)
+            {
+                componentActive.store(false, std::memory_order_release);
+                processor->setProcessing(false);
+                component->setActive(false);
+                std::string reconfigErr;
+                if (ConfigureProcessing(requestedRate, reconfigErr))
+                {
+                    rejectedSampleRate.store(0.0, std::memory_order_release);
+                }
+                else
+                {
+                    rejectedSampleRate.store(requestedRate, std::memory_order_release);
+                    ConfigureProcessing(currentRate, reconfigErr);
+                }
+            }
+            else if (reactivate)
+            {
+                componentActive.store(false, std::memory_order_release);
+                processor->setProcessing(false);
+                component->setActive(false);
+                if (component->setActive(true) == kResultOk)
+                {
+                    processor->setProcessing(true);
+                    componentActive.store(true, std::memory_order_release);
+                }
+                RefreshLatencyAndTail();
+            }
+        }
+        reconfigPending.store(false, std::memory_order_release);
         return 0;
     }
     if (msg == WM_STOP_HOST)
@@ -644,7 +708,7 @@ struct Block
     Block()
     {
         data.prepare(*component, MaxFrames, kSample32);
-        context.sampleRate = configuredSampleRate;
+        context.sampleRate = configuredSampleRate.load(std::memory_order_acquire);
         context.tempo = 120;
         context.timeSigNumerator = 4;
         context.timeSigDenominator = 4;
@@ -743,6 +807,13 @@ struct Block
         }
 
         std::lock_guard<std::mutex> g(processLock);
+        if (!componentActive.load(std::memory_order_acquire))
+        {
+            memset(left, 0, frames * sizeof(float));
+            memset(right, 0, frames * sizeof(float));
+            context.projectTimeSamples += frames;
+            return false;
+        }
         data.numSamples = frames;
         for (int32 b = 0; b < data.numInputs; b++)
         {
@@ -815,6 +886,9 @@ struct Block
     }
 };
 
+// Destroyed explicitly in wmain before unloading the VST3 module (never at CRT exit after FreeLibrary).
+std::unique_ptr<Block> offlineBlock;
+
 // ---- Offline rendering of one note (Generate) ----
 std::string Render(const std::string& line)
 {
@@ -829,7 +903,8 @@ std::string Render(const std::string& line)
     if (f.size() != 6 || f[0] != "RENDER") return "ERROR\tusage: RENDER <file> <max> <quiet> <threshold> <events>";
     long long maxFrames = _atoi64(f[2].c_str()), quietFrames = _atoi64(f[3].c_str());
     double threshold = atof(f[4].c_str());
-    long long sr = std::max<long long>(8000, (long long)std::llround(configuredSampleRate));
+    double srDouble = configuredSampleRate.load(std::memory_order_acquire);
+    long long sr = std::max<long long>(8000, (long long)std::llround(srDouble));
     if (maxFrames < 1 || maxFrames > sr * 600 || quietFrames < 1 || !(threshold > 0)) return "ERROR\tBad render limits.";
 
     struct Ev { long long frame; uint8_t s, d1, d2; };
@@ -847,7 +922,9 @@ std::string Render(const std::string& line)
     long long lastEvent = evs.empty() ? 0 : evs.back().frame;
 
     constexpr int Chunk = 512;
-    static Block block;
+    if (!offlineBlock) offlineBlock = std::make_unique<Block>();
+    Block& block = *offlineBlock;
+    block.context.sampleRate = srDouble;
     std::vector<float> l(Chunk), r(Chunk);
     auto Peak = [&](int n) { float p = 0; for (int i = 0; i < n; i++) p = std::max(p, std::max(std::fabs(l[i]), std::fabs(r[i]))); return p; };
 
@@ -870,19 +947,18 @@ std::string Render(const std::string& line)
         block.Begin();
     };
 
-    static float idleFloor = -1;
-    if (idleFloor < 0)
+    if (offlineIdleFloor < 0)
     {
         FlushAll16Channels();
-        idleFloor = 0;
+        offlineIdleFloor = 0;
         for (long long done = 0; done < sr; done += Chunk)
         {
             block.Process(Chunk, nullptr, nullptr, l.data(), r.data(), false);
-            if (done >= sr / 2) idleFloor = std::max(idleFloor, Peak(Chunk));
+            if (done >= sr / 2) offlineIdleFloor = std::max(offlineIdleFloor, Peak(Chunk));
             block.Begin();
         }
     }
-    threshold = std::max(threshold, (double)idleFloor * 2);
+    threshold = std::max(threshold, (double)offlineIdleFloor * 2);
 
     FlushAll16Channels();
     for (long long done = 0, quiet = 0; done < sr * 5 && quiet < quietFrames; done += Chunk)
@@ -951,31 +1027,38 @@ void AudioThread(Shm* shm, HANDLE req, HANDLE done, HANDLE parent)
         if (w != WAIT_OBJECT_0) continue;
 
         uint32_t reqSeq = shm->requestSeq.load(std::memory_order_acquire);
-        if (pendingLatencyReactivate.exchange(false, std::memory_order_acq_rel))
-        {
-            std::lock_guard<std::mutex> g(processLock);
-            processor->setProcessing(false);
-            component->setActive(false);
-            component->setActive(true);
-            processor->setProcessing(true);
-            RefreshLatencyAndTail();
-        }
-
         int frames = shm->frames < 1 ? 0 : shm->frames > MaxFrames ? MaxFrames : shm->frames;
         int count = shm->eventCount < 0 ? 0 : shm->eventCount > MaxEvents ? MaxEvents : shm->eventCount;
+        double currentRate = configuredSampleRate.load(std::memory_order_acquire);
         double requestedRate = (shm->context.sampleRate > 0 && std::isfinite(shm->context.sampleRate))
             ? shm->context.sampleRate
-            : configuredSampleRate;
-        if (std::fabs(requestedRate - configuredSampleRate) > 0.5)
+            : currentRate;
+
+        double rejectedRate = rejectedSampleRate.load(std::memory_order_acquire);
+        bool needRateChange = std::fabs(requestedRate - currentRate) > 0.5
+            && !(rejectedRate > 0.0 && std::fabs(requestedRate - rejectedRate) <= 0.5);
+        bool needLatencyReactivate = pendingLatencyReactivate.load(std::memory_order_acquire);
+        if (needRateChange || needLatencyReactivate)
         {
-            std::lock_guard<std::mutex> g(processLock);
-            processor->setProcessing(false);
-            component->setActive(false);
-            std::string reconfigErr;
-            if (!ConfigureProcessing(requestedRate, reconfigErr))
+            if (needRateChange) pendingSampleRate.store(requestedRate, std::memory_order_release);
+            if (commandWindow && !reconfigPending.exchange(true, std::memory_order_acq_rel))
             {
-                ConfigureProcessing(configuredSampleRate, reconfigErr);
+                if (!PostMessageW(commandWindow, WM_RECONFIG_AUDIO, 0, 0))
+                    reconfigPending.store(false, std::memory_order_release);
             }
+        }
+
+        if (reconfigPending.load(std::memory_order_acquire) || !componentActive.load(std::memory_order_acquire))
+        {
+            if (frames > 0)
+            {
+                memset(shm->left, 0, frames * sizeof(float));
+                memset(shm->right, 0, frames * sizeof(float));
+            }
+            shm->status.store(0, std::memory_order_release);
+            shm->doneSeq.store(reqSeq, std::memory_order_release);
+            SetEvent(done);
+            continue;
         }
 
         uint32_t shmFlags = shm->flags.load(std::memory_order_relaxed);
@@ -983,7 +1066,7 @@ void AudioThread(Shm* shm, HANDLE req, HANDLE done, HANDLE parent)
         bool bypassed = hostBypassed.load(std::memory_order_acquire) || ((shmFlags & ShmFlagBypassed) != 0);
 
         block.SyncContext(shm->context);
-        block.context.sampleRate = configuredSampleRate;
+        block.context.sampleRate = currentRate;
         block.Begin();
         block.ApplyBypass(bypassed);
         for (int i = 0; i < count; i++)
@@ -1099,6 +1182,8 @@ int wmain(int argc, wchar_t** argv)
     audio.join();
     reader.detach();
     globalShm = nullptr;
+    offlineBlock.reset();
+    componentActive.store(false, std::memory_order_release);
     if (view) { view->removed(); view = nullptr; }
     if (processor) processor->setProcessing(false);
     if (component) component->setActive(false);

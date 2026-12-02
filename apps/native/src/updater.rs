@@ -1064,23 +1064,8 @@ pub fn verify_and_write_installer(
     fs::create_dir_all(&target_dir)
         .map_err(|e| format!("Could not create updates folder: {e}"))?;
     let dest = target_dir.join(&clean_name);
-    let seq = PART_COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
-    let tmp = target_dir.join(format!("{clean_name}.{}.{seq}.part", std::process::id()));
-    if let Err(e) = fs::write(&tmp, installer_bytes) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("Could not write downloaded installer: {e}"));
-    }
-    if dest.exists() {
-        fs::remove_file(&dest)
-            .map_err(|e| {
-                let _ = fs::remove_file(&tmp);
-                format!("Could not replace previous installer file: {e}")
-            })?;
-    }
-    if let Err(e) = fs::rename(&tmp, &dest) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("Could not finalize downloaded installer: {e}"));
-    }
+    dawsu_foundation::safe_write::write_new(&dest, installer_bytes)
+        .map_err(|e| format!("Could not write downloaded installer: {e}"))?;
 
     Ok(DownloadedUpdate {
         version: safe_version,
@@ -1165,13 +1150,7 @@ pub fn download_and_verify_release(
     }
     let size_bytes = fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
     let dest = target_dir.join(&filename);
-    if dest.exists() {
-        fs::remove_file(&dest).map_err(|e| {
-            let _ = fs::remove_file(&tmp);
-            format!("Could not replace previous update file: {e}")
-        })?;
-    }
-    if let Err(e) = fs::rename(&tmp, &dest) {
+    if let Err(e) = dawsu_foundation::safe_write::rename_waiting(&tmp, &dest) {
         let _ = fs::remove_file(&tmp);
         return Err(format!("Could not finalize downloaded update: {e}"));
     }

@@ -639,7 +639,10 @@ impl<T: HostTransport> HostSession<T> {
     /// Consumes the session and returns the underlying transport (useful in tests).
     pub fn into_transport(mut self) -> T {
         self.closed = true;
-        // Safety: we mark `closed = true` so `Drop` won't send QUIT; use ManuallyDrop via ptr::read.
+        drop(self.shm.take());
+        drop(std::mem::take(&mut self.plugin_name));
+        // Safety: we mark `closed = true` and drop owned sibling fields first so `Drop` won't
+        // send QUIT and no heap/SHM handles leak before moving `transport` out via `ptr::read`.
         let this = std::mem::ManuallyDrop::new(self);
         // SAFETY: `this` will not be dropped, so moving `transport` out is sound.
         unsafe { std::ptr::read(&this.transport) }

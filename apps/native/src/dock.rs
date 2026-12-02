@@ -111,7 +111,7 @@ fn read_order() -> Vec<Section> {
 /// `writeSavedOrder`: a failed write keeps the order for this run only.
 fn write_order(order: &[Section]) {
     if let Ok(text) = serde_json::to_string(&order.iter().map(|s| s.id()).collect::<Vec<_>>()) {
-        let _ = std::fs::write(order_file(), text);
+        let _ = dawsu_foundation::safe_write::write_new(&order_file(), text.as_bytes());
     }
 }
 

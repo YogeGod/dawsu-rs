@@ -20,9 +20,11 @@ mod imp {
     const INVALID_HANDLE_VALUE: Handle = -1isize as Handle;
     const PAGE_READWRITE: u32 = 0x04;
     const FILE_MAP_ALL_ACCESS: u32 = 0x000F_001F;
+    const ERROR_ALREADY_EXISTS: u32 = 183;
     const DEFAULT_SPIN_US: u64 = 100;
 
     unsafe extern "system" {
+        fn GetLastError() -> u32;
         fn CreateFileMappingW(
             h_file: Handle,
             lp_attributes: *mut c_void,
@@ -31,23 +33,23 @@ mod imp {
             dw_max_size_low: u32,
             lp_name: *const u16,
         ) -> Handle;
-        fn MapViewOfFile(
+        pub(super) fn MapViewOfFile(
             h_file_mapping: Handle,
             dw_desired_access: u32,
             dw_file_offset_high: u32,
             dw_file_offset_low: u32,
             dw_number_of_bytes_to_map: usize,
         ) -> *mut c_void;
-        fn UnmapViewOfFile(lp_base_address: *const c_void) -> i32;
+        pub(super) fn UnmapViewOfFile(lp_base_address: *const c_void) -> i32;
         fn CreateEventW(
             lp_event_attributes: *mut c_void,
             b_manual_reset: i32,
             b_initial_state: i32,
             lp_name: *const u16,
         ) -> Handle;
-        fn SetEvent(h_event: Handle) -> i32;
-        fn WaitForSingleObject(h_handle: Handle, dw_milliseconds: u32) -> u32;
-        fn CloseHandle(h_object: Handle) -> i32;
+        pub(super) fn SetEvent(h_event: Handle) -> i32;
+        pub(super) fn WaitForSingleObject(h_handle: Handle, dw_milliseconds: u32) -> u32;
+        pub(super) fn CloseHandle(h_object: Handle) -> i32;
     }
 
     fn wide(s: &str) -> Vec<u16> {
@@ -92,6 +94,12 @@ mod imp {
                     "CreateFileMappingW failed for {name}"
                 )));
             }
+            if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+                unsafe { CloseHandle(mapping) };
+                return Err(HostError::SpawnFailed(format!(
+                    "Shared memory mapping already exists for {name}"
+                )));
+            }
 
             let view = unsafe { MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, size) };
             if view.is_null() {
@@ -127,12 +135,15 @@ mod imp {
             };
             unsafe {
                 std::ptr::write_bytes(block, 0, 1);
-                (*block).magic = PROTOCOL_MAGIC;
-                (*block).version = PROTOCOL_VERSION;
-                (*block).context = ShmProcessContext {
-                    sample_rate: effective_sr,
-                    ..ShmProcessContext::default()
-                };
+                std::ptr::write(&raw mut (*block).magic, PROTOCOL_MAGIC);
+                std::ptr::write(&raw mut (*block).version, PROTOCOL_VERSION);
+                std::ptr::write(
+                    &raw mut (*block).context,
+                    ShmProcessContext {
+                        sample_rate: effective_sr,
+                        ..ShmProcessContext::default()
+                    },
+                );
             }
             std::sync::atomic::fence(Ordering::Release);
 
@@ -203,12 +214,12 @@ mod imp {
                 return true;
             }
 
+            let p = self.block;
+            let load_done_seq = move || unsafe { (*p).done_seq.load(Ordering::Acquire) };
+
             // Atomic `in_flight_seq` race guard: if a previous request has not yet completed
             // (`done_seq != in_flight_seq`), do NOT touch shared buffers or events!
-            let shm_ref = unsafe { &*self.block };
-            if self.in_flight_seq != 0
-                && shm_ref.done_seq.load(Ordering::Acquire) != self.in_flight_seq
-            {
+            if self.in_flight_seq != 0 && load_done_seq() != self.in_flight_seq {
                 self.late_blocks += 1;
                 out_left[..frames].fill(0.0);
                 out_right[..frames].fill(0.0);
@@ -229,12 +240,13 @@ mod imp {
                 flags |= SHM_FLAG_HAS_AUDIO_IN;
             }
 
+            // Use raw field pointers rather than `&mut ShmBlock` so no exclusive reference ever
+            // aliases memory concurrently mapped and written by `dawsu_vst3_host.exe`.
             unsafe {
-                let shm = &mut *self.block;
-                shm.frames = frames as i32;
-                shm.event_count = event_count as i32;
-                shm.flags.store(flags, Ordering::Relaxed);
-                shm.context = match context {
+                std::ptr::write(&raw mut (*p).frames, frames as i32);
+                std::ptr::write(&raw mut (*p).event_count, event_count as i32);
+                (*p).flags.store(flags, Ordering::Relaxed);
+                let ctx_val = match context {
                     Some(ctx) => {
                         let mut c = *ctx;
                         c.sample_rate = effective_sr;
@@ -245,40 +257,48 @@ mod imp {
                         ..ShmProcessContext::default()
                     },
                 };
-                for (i, ev) in events.iter().take(event_count).enumerate() {
-                    shm.events[i] = *ev;
+                std::ptr::write(&raw mut (*p).context, ctx_val);
+                let events_dst = (&raw mut (*p).events).cast::<ShmEvent>();
+                if event_count > 0 {
+                    std::ptr::copy_nonoverlapping(events.as_ptr(), events_dst, event_count);
                 }
                 if let Some(src_l) = in_left {
+                    let in_l_dst = (&raw mut (*p).in_left).cast::<f32>();
+                    let in_r_dst = (&raw mut (*p).in_right).cast::<f32>();
                     let copy_l = src_l.len().min(frames);
-                    shm.in_left[..copy_l].copy_from_slice(&src_l[..copy_l]);
+                    if copy_l > 0 {
+                        std::ptr::copy_nonoverlapping(src_l.as_ptr(), in_l_dst, copy_l);
+                    }
                     if copy_l < frames {
-                        shm.in_left[copy_l..frames].fill(0.0);
+                        std::ptr::write_bytes(in_l_dst.add(copy_l), 0, frames - copy_l);
                     }
                     if let Some(src_r) = in_right {
                         let copy_r = src_r.len().min(frames);
-                        shm.in_right[..copy_r].copy_from_slice(&src_r[..copy_r]);
+                        if copy_r > 0 {
+                            std::ptr::copy_nonoverlapping(src_r.as_ptr(), in_r_dst, copy_r);
+                        }
                         if copy_r < frames {
-                            shm.in_right[copy_r..frames].fill(0.0);
+                            std::ptr::write_bytes(in_r_dst.add(copy_r), 0, frames - copy_r);
                         }
                     } else {
-                        shm.in_right[..frames].copy_from_slice(&shm.in_left[..frames]);
+                        std::ptr::copy_nonoverlapping(in_l_dst, in_r_dst, frames);
                     }
                 }
 
                 // Drain any stale completion signal from a prior late block before posting `target_seq`.
                 WaitForSingleObject(self.done_event, 0);
-                shm.request_seq.store(target_seq, Ordering::Release);
+                (*p).request_seq.store(target_seq, Ordering::Release);
                 SetEvent(self.req_event);
             }
 
             // Hybrid wait: brief user-space spin (<= 100 us) before bounded OS wait (< buffer duration).
-            let mut completed = shm_ref.done_seq.load(Ordering::Acquire) == target_seq;
+            let mut completed = load_done_seq() == target_seq;
             if completed {
                 unsafe { WaitForSingleObject(self.done_event, 0) };
             } else if self.max_spin_us > 0 {
                 let spin_deadline = Instant::now() + Duration::from_micros(self.max_spin_us);
                 while Instant::now() < spin_deadline {
-                    if shm_ref.done_seq.load(Ordering::Acquire) == target_seq {
+                    if load_done_seq() == target_seq {
                         completed = true;
                         unsafe { WaitForSingleObject(self.done_event, 0) };
                         break;
@@ -300,11 +320,11 @@ mod imp {
                         .as_millis()
                         .min(u128::from(u32::MAX)) as u32;
                     if remaining_ms == 0 {
-                        completed = shm_ref.done_seq.load(Ordering::Acquire) == target_seq;
+                        completed = load_done_seq() == target_seq;
                         break;
                     }
                     let _ = unsafe { WaitForSingleObject(self.done_event, remaining_ms) };
-                    if shm_ref.done_seq.load(Ordering::Acquire) == target_seq {
+                    if load_done_seq() == target_seq {
                         completed = true;
                         break;
                     }
@@ -320,14 +340,15 @@ mod imp {
             }
 
             unsafe {
-                let shm = &*self.block;
-                if shm.status.load(Ordering::Acquire) != 0 {
+                if (*p).status.load(Ordering::Acquire) != 0 {
                     out_left[..frames].fill(0.0);
                     out_right[..frames].fill(0.0);
                     return false;
                 }
-                out_left[..frames].copy_from_slice(&shm.left[..frames]);
-                out_right[..frames].copy_from_slice(&shm.right[..frames]);
+                let out_l_src = (&raw const (*p).left).cast::<f32>();
+                let out_r_src = (&raw const (*p).right).cast::<f32>();
+                std::ptr::copy_nonoverlapping(out_l_src, out_left.as_mut_ptr(), frames);
+                std::ptr::copy_nonoverlapping(out_r_src, out_right.as_mut_ptr(), frames);
             }
             true
         }
@@ -428,20 +449,11 @@ mod tests {
     const SYNCHRONIZE: u32 = 0x0010_0000;
     const WAIT_OBJECT_0: u32 = 0;
 
+    use super::imp::{CloseHandle, MapViewOfFile, SetEvent, UnmapViewOfFile, WaitForSingleObject};
+
     unsafe extern "system" {
         fn OpenFileMappingW(dw_desired_access: u32, b_inherit_handle: i32, lp_name: *const u16) -> Handle;
-        fn MapViewOfFile(
-            h_file_mapping: Handle,
-            dw_desired_access: u32,
-            dw_file_offset_high: u32,
-            dw_file_offset_low: u32,
-            dw_number_of_bytes_to_map: usize,
-        ) -> *mut c_void;
-        fn UnmapViewOfFile(lp_base_address: *const c_void) -> i32;
         fn OpenEventW(dw_desired_access: u32, b_inherit_handle: i32, lp_name: *const u16) -> Handle;
-        fn SetEvent(h_event: Handle) -> i32;
-        fn WaitForSingleObject(h_handle: Handle, dw_milliseconds: u32) -> u32;
-        fn CloseHandle(h_object: Handle) -> i32;
     }
 
     fn wide(s: &str) -> Vec<u16> {
@@ -659,5 +671,14 @@ mod tests {
         assert!(!clobbered.load(Ordering::Relaxed), "SHM must never be overwritten while a seq is in flight");
         assert!(r3);
         assert!((out_l[0] - 0.6).abs() < 1e-6);
+    }
+
+    #[test]
+    fn duplicate_shm_name_is_rejected_without_clobbering() {
+        let name = format!("dawsu_dup_shm_test_{}", std::process::id());
+        let first = ShmChannel::create(&name, 48_000.0).expect("first mapping succeeds");
+        let second = ShmChannel::create(&name, 48_000.0);
+        assert!(second.is_err(), "colliding SHM name must be refused via ERROR_ALREADY_EXISTS");
+        drop(first);
     }
 }

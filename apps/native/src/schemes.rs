@@ -372,7 +372,7 @@ pub fn read() -> ColorConfig {
 /// `updateColorConfig`: saves the choice (a failed write is ignored, as in Tauri) and draws with it.
 pub fn apply(ctx: &egui::Context, config: &ColorConfig) {
     if let Ok(json) = serde_json::to_string(config) {
-        let _ = std::fs::write(path(), json);
+        let _ = dawsu_foundation::safe_write::write_new(&path(), json.as_bytes());
     }
     crate::theme::set_palette(ctx, native_palette(config));
 }

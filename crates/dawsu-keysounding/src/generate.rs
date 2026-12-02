@@ -495,7 +495,7 @@ fn apply_sync_filenames(file: &mut OsuFile, synced: &[SyncedNote]) {
         if let Some(obj) = objects_by_line.get(&line)
             && let Some(slider) = obj.slider()
         {
-            let node_count = (slider.slides - 1).max(0) as usize + 2;
+            let node_count = slider.slides.saturating_sub(1).max(0) as usize + 2;
             let mut entries: Vec<String> = Vec::with_capacity(node_count);
             for node_idx in 0..node_count {
                 let existing = slider
@@ -557,7 +557,7 @@ pub(crate) fn extract_map_slots(file: &OsuFile) -> Vec<MapSlot> {
                 });
             }
             ObjectKind::Slider(slider) => {
-                let node_count = (slider.slides - 1).max(0) as usize + 2;
+                let node_count = slider.slides.saturating_sub(1).max(0) as usize + 2;
                 let span_ms = slider_span_duration_ms(obj.time(), slider.length, slider_multiplier, &timing_points);
                 for node in 0..node_count {
                     slots.push(MapSlot {

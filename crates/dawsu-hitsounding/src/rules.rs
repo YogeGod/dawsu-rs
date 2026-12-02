@@ -264,7 +264,7 @@ fn slider_answer(
     let position = if version >= FIRST_LAZER_VERSION { Vector2::new(x, y) } else { Vector2::new(x.trunc(), y.trunc()) };
     let control_points = slider_path::parse_curve(&fields.curve, position, version).ok()?;
 
-    let mut repeat_count = (fields.slides - 1).max(0) as usize;
+    let mut repeat_count = fields.slides.saturating_sub(1).max(0) as usize;
     let length = fields.length.map(|l| l.max(0.0)).filter(|l| *l != 0.0);
 
     let bank = SampleBankInfo::default().read(o.hit_sample(), true);

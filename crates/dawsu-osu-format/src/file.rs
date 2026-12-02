@@ -478,19 +478,42 @@ impl OsuFile {
             match section {
                 Some("Variables") => {
                     let (key, value) = text.split_once('=').unwrap_or((&text, ""));
+                    if key.is_empty() {
+                        continue;
+                    }
                     match vars.iter_mut().find(|(k, _)| k == key) {
                         Some(v) => v.1 = value.to_string(),
                         None => vars.push((key.to_string(), value.to_string())),
                     }
                 }
                 Some("Events") => {
+                    const MAX_EXPANDED_EVENT_LINE: usize = 64 * 1024;
                     let mut replaced = text.clone();
+                    let mut overflowed = false;
                     if replaced.contains('$') {
                         for (k, v) in &vars {
+                            if k.is_empty() {
+                                continue;
+                            }
+                            let matches = replaced.matches(k.as_str()).count();
+                            if matches == 0 {
+                                continue;
+                            }
+                            let projected = if v.len() >= k.len() {
+                                replaced.len().saturating_add(matches.saturating_mul(v.len() - k.len()))
+                            } else {
+                                replaced.len().saturating_sub(matches.saturating_mul(k.len() - v.len()))
+                            };
+                            if projected > MAX_EXPANDED_EVENT_LINE {
+                                overflowed = true;
+                                break;
+                            }
                             replaced = replaced.replace(k.as_str(), v);
                         }
                     }
-                    out.extend(sample_line(line.id, &replaced, &text));
+                    if !overflowed {
+                        out.extend(sample_line(line.id, &replaced, &text));
+                    }
                 }
                 _ => {}
             }
@@ -591,7 +614,9 @@ impl OsuFile {
                 if kind & KIND_CIRCLE != 0 {
                     (at == 5).then(|| "0:0:0:0:".into())
                 } else if kind & KIND_SLIDER != 0 {
-                    let slides: i32 = fields.get(6)?.trim().parse().ok()?;
+                    let slides = crate::number::parse_int(fields.get(6)?)
+                        .ok()
+                        .filter(|&s| (0..=9000).contains(&s))?;
                     let nodes = records::slider_nodes(slides);
                     let hitsound = fields.get(4)?.trim().to_string();
                     match at {

@@ -49,7 +49,7 @@ impl QuickStart {
     }
 
     fn finish(&mut self) {
-        let _ = std::fs::write(done_marker(), "1");
+        let _ = dawsu_foundation::safe_write::write_new(&done_marker(), b"1");
         self.step = 0;
     }
 }
