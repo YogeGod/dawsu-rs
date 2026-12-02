@@ -9,8 +9,8 @@
 //   3. cargo test --workspace --locked --no-fail-fast (or cargo nextest with --nextest)
 //   4. cargo build -p dawsu-native --locked (the editor binary)
 //      Steps 2-4 are skipped with --ui-only, or with --auto when no Rust/Cargo file changed.
-//   5. --with-everyday: tools/everyday-check.mjs drives the old Tauri WebView2 over CDP and cannot
-//      drive dawsu-native; it is reported as SKIP until a native driver exists.
+//   5. --with-everyday: the Tauri WebView2 everyday harness was retired; reported as SKIP until a
+//      native GUI driver exists (use the manual checklist on a copied map in the meantime).
 //   6. git diff --stat origin/main...HEAD with risk flags for Cargo.toml, Cargo.lock and crates/ count changes
 
 import { spawnSync } from "node:child_process";
@@ -330,12 +330,12 @@ function main() {
     results.push(runCommand(buildLabel, "cargo", ["build", "-p", "dawsu-native", "--locked"], { env: rustEnv }));
   }
 
-  // 5. Built-editor smoke check (--with-everyday): everyday-check.mjs drives the Tauri WebView2
-  // over CDP, which dawsu-native does not have.
+  // 5. Built-editor smoke check (--with-everyday): Tauri WebView2 harness retired; manual
+  // checklist replaces it until a native GUI driver exists.
   if (opts.withEveryday) {
-    const label = "Everyday check (node tools/everyday-check.mjs)";
+    const label = "Everyday check (manual native checklist)";
     section(label);
-    console.log("SKIP: everyday-check.mjs drives the removed Tauri WebView2 over CDP and cannot drive dawsu-native yet. Run the manual checklist on a copied map instead.");
+    console.log("SKIP: Tauri WebView2 everyday harness retired; run the manual checklist on a copied map until a native GUI driver exists.");
     results.push({ label, status: "SKIP", seconds: "0.0" });
   }
 

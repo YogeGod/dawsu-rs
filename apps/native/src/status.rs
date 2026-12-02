@@ -14,26 +14,6 @@ pub const PLAYBACK_SPEEDS: [f64; 6] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5];
 pub const ZOOM_MIN: f64 = -3.301;
 pub const ZOOM_MAX: f64 = 0.477;
 
-/// `splitFileName`: the file name cut so its tail ("[Hard].osu") always shows.
-#[cfg_attr(not(test), expect(dead_code, reason = "Tauri keeps its file name hidden in the status bar; kept with its recorded cases"))]
-pub fn split_file_name(path: &str) -> (String, String) {
-    if path.is_empty() {
-        return (String::new(), String::new());
-    }
-    let name = path.rsplit(['\\', '/']).next().unwrap_or("");
-    // /\[[^\]]*\]\.osu$/i: the leftmost '[' with no ']' between it and the "].osu" ending.
-    let bracket = name.len().checked_sub(5).filter(|_| name.to_lowercase().ends_with("].osu")).and_then(|close| {
-        let inner = &name[..close];
-        let after = inner.rfind(']').map_or(0, |i| i + 1);
-        inner[after..].find('[').map(|open| after + open)
-    });
-    let split = bracket.unwrap_or_else(|| {
-        let count = name.chars().count();
-        name.char_indices().nth(count - count.min(12)).map_or(name.len(), |(i, _)| i)
-    });
-    (name[..split].to_string(), name[split..].to_string())
-}
-
 pub fn cannot_save_label(count: usize) -> String {
     format!("{count} {} can't be saved", if count == 1 { "moment" } else { "moments" })
 }
@@ -279,10 +259,6 @@ mod tests {
     #[test]
     fn the_status_bar_helpers_equal_the_recorded_js() {
         let c: Value = serde_json::from_str(include_str!("cases/status.json")).unwrap();
-        for x in c["split"].as_array().unwrap() {
-            let (head, tail) = split_file_name(x[0].as_str().unwrap());
-            assert_eq!((head.as_str(), tail.as_str()), (x[1]["head"].as_str().unwrap(), x[1]["tail"].as_str().unwrap()), "{x}");
-        }
         for x in c["counts"].as_array().unwrap() {
             let n = x[0].as_u64().unwrap() as usize;
             assert_eq!(cannot_save_label(n), x[1].as_str().unwrap());

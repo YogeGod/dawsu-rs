@@ -124,6 +124,11 @@ pub fn cycle_lane_colour(current: Option<&str>, delta: i32) -> Option<String> {
     cycle[((index as i32 + step + n) % n) as usize].clone()
 }
 
+/// JS `Math.round`: halves go up.
+pub(crate) fn js_round(v: f64) -> f64 {
+    (v + 0.5).floor()
+}
+
 /// A `#rrggbb` hex as an egui colour (grey for anything else), with `alpha`.
 pub fn colour32(hex: &str, alpha: u8) -> Color32 {
     if !is_hex(hex) {

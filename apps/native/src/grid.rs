@@ -76,19 +76,7 @@ pub fn reduced_divisor(tick: i64, divisor: u32) -> u32 {
 
 /// `snapColours` (osu!lazer's divisor colours), red for any other divisor as `snapColour`.
 pub fn snap_colour(reduced: u32) -> Color32 {
-    let rgb = match reduced {
-        1 => 0xffffff,
-        2 => 0xed1121,
-        3 => 0x8866ee,
-        4 => 0x66ccff,
-        5 | 7 | 9 => 0xb3d944,
-        6 => 0xeeaa00,
-        8 => 0xffcc22,
-        12 => 0xcc6600,
-        16 => 0x6644cc,
-        _ => 0xff0000,
-    };
-    Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+    crate::colour::colour32(crate::snap::divisor_colour(reduced), 255)
 }
 
 /// `snapTickHeights`: a snap step's tick height in the ruler.

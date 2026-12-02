@@ -150,10 +150,7 @@ pub fn param_meta(type_id: &str, param: &str) -> (String, &'static str, bool) {
     node_meta(type_id).params.iter().find(|p| p.id == param).map_or((param.to_string(), "auto", false), |p| (p.label.to_string(), p.control, p.advanced))
 }
 
-/// JS `Math.round`: halves go up.
-fn js_round(v: f64) -> f64 {
-    (v + 0.5).floor()
-}
+use crate::colour::js_round;
 
 /// JS `toFixed`: the value's exact decimal digits rounded at `digits`, a half going up (Rust's
 /// formatting sends an exact half to even, and scaling first rounds 7.3499… up).

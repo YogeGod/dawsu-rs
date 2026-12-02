@@ -1,7 +1,7 @@
 use std::{
     any::Any,
     backtrace::Backtrace,
-    cell::{Cell, RefCell},
+    cell::Cell,
     ffi::OsString,
     fs::{self, OpenOptions},
     io::Write,
@@ -23,41 +23,6 @@ static DIALOG_SHOWN: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     static IN_PANIC_HOOK: Cell<bool> = const { Cell::new(false) };
-    /// Above zero while `guarded` runs on this thread: `guard` reports the panic itself.
-    static GUARDED_DEPTH: Cell<u32> = const { Cell::new(0) };
-    /// The crash report the last panic on this thread saved.
-    static LAST_SAVED_LOG_PATH: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
-}
-
-struct GuardedScope;
-
-impl Drop for GuardedScope {
-    fn drop(&mut self) {
-        GUARDED_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
-    }
-}
-
-/// Runs `f` as an operation whose panic the caller catches and shows: the panic hook still
-/// writes `crash.log` and stderr, but shows no native dialog.
-pub(crate) fn guarded<T>(f: impl FnOnce() -> T) -> T {
-    GUARDED_DEPTH.with(|depth| depth.set(depth.get() + 1));
-    let _scope = GuardedScope;
-    f()
-}
-
-fn is_guarded() -> bool {
-    GUARDED_DEPTH.with(|depth| depth.get() > 0)
-}
-
-fn remember_saved_log_path(path: Option<PathBuf>) {
-    LAST_SAVED_LOG_PATH.with(|last| *last.borrow_mut() = path);
-}
-
-/// The crash report of the last panic on this thread, else where reports are written.
-pub(crate) fn crash_log_path() -> PathBuf {
-    LAST_SAVED_LOG_PATH
-        .with(|last| last.borrow().clone())
-        .unwrap_or_else(default_crash_log_path)
 }
 
 struct ReentrancyGuard;
@@ -92,12 +57,10 @@ pub(crate) fn install() {
 
         let message = payload_message(info.payload());
         let saved_path = record_panic(info, message);
-        remember_saved_log_path(saved_path.clone());
 
         // Preserve default stderr panic output for terminal runs and test harnesses.
         previous(info);
 
-        // A guarded panic is shown by the editor page; the one-shot dialog stays for others.
         if should_show_dialog() && !DIALOG_SHOWN.swap(true, Ordering::SeqCst) {
             let _ = panic::catch_unwind(|| {
                 show_crash_dialog(saved_path.as_deref(), message);
@@ -156,18 +119,8 @@ fn payload_message(payload: &(dyn Any + Send)) -> &str {
     }
 }
 
-pub(crate) fn format_utc_timestamp(now: SystemTime) -> String {
-    let Ok(duration) = now.duration_since(UNIX_EPOCH) else {
-        return "1970-01-01T00:00:00Z".to_string();
-    };
-    let secs = duration.as_secs();
-    let days = (secs / 86_400) as i64;
-    let secs_of_day = secs % 86_400;
-    let hour = secs_of_day / 3_600;
-    let minute = (secs_of_day % 3_600) / 60;
-    let second = secs_of_day % 60;
-
-    // Howard Hinnant's civil-from-days algorithm (days since 1970-01-01).
+/// Howard Hinnant's civil-from-days algorithm (days since 1970-01-01) -> `(year, month, day)`.
+pub(crate) fn civil_from_days(days: i64) -> (i64, u64, u64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097) as u64;
@@ -178,6 +131,20 @@ pub(crate) fn format_utc_timestamp(now: SystemTime) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if m <= 2 { y + 1 } else { y };
+    (year, m, d)
+}
+
+pub(crate) fn format_utc_timestamp(now: SystemTime) -> String {
+    let Ok(duration) = now.duration_since(UNIX_EPOCH) else {
+        return "1970-01-01T00:00:00Z".to_string();
+    };
+    let secs = duration.as_secs();
+    let days = (secs / 86_400) as i64;
+    let secs_of_day = secs % 86_400;
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+    let (year, m, d) = civil_from_days(days);
 
     format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
@@ -267,47 +234,27 @@ fn should_show_dialog() -> bool {
     if cfg!(test) {
         return false;
     }
-    should_show_dialog_for(is_guarded(), |key| std::env::var_os(key))
-}
-
-/// Whether a panic shows the native dialog: never inside `guarded`, else as the environment says.
-fn should_show_dialog_for<F>(guarded: bool, get_env: F) -> bool
-where
-    F: Fn(&str) -> Option<OsString>,
-{
-    !guarded && should_show_dialog_from_env(get_env)
+    should_show_dialog_from_env(|key| std::env::var_os(key))
 }
 
 fn should_show_dialog_from_env<F>(get_env: F) -> bool
 where
     F: Fn(&str) -> Option<OsString>,
 {
-    if is_truthy_env(get_env("DAWSU_NO_CRASH_DIALOG"))
+    let suppressed = is_truthy_env(get_env("DAWSU_NO_CRASH_DIALOG"))
         || is_truthy_env(get_env("DAWSU_SMOKE_WINDOW"))
         || is_truthy_env(get_env("CI"))
         || get_env("DAWSU_RECOVERY_SMOKE_DATA").is_some_and(|v| !v.is_empty())
         || get_env("RUST_TEST_THREADS").is_some_and(|v| !v.is_empty())
-        || get_env("NEXTEST").is_some_and(|v| !v.is_empty())
-    {
-        return false;
-    }
-
-    if let Some(args) = get_env("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
-        && args.to_string_lossy().contains("--remote-debugging-port")
-    {
-        return false;
-    }
+        || get_env("NEXTEST").is_some_and(|v| !v.is_empty());
 
     #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let has_display = get_env("DISPLAY").is_some_and(|v| !v.is_empty())
-            || get_env("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
-        if !has_display {
-            return false;
-        }
-    }
+    let has_display = get_env("DISPLAY").is_some_and(|v| !v.is_empty())
+        || get_env("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    let has_display = true;
 
-    true
+    !suppressed && has_display
 }
 
 fn truncate_summary(message: &str) -> String {
@@ -452,41 +399,6 @@ mod tests {
     }
 
     #[test]
-    fn guarded_marks_the_thread_until_it_returns_or_unwinds() {
-        assert!(!is_guarded());
-        let inside = guarded(|| {
-            assert!(guarded(is_guarded), "nested calls stay guarded");
-            is_guarded()
-        });
-        assert!(inside);
-        assert!(!is_guarded(), "cleared after a normal return");
-        let unwound = std::panic::catch_unwind(|| guarded(|| panic!("guarded test panic")));
-        assert!(unwound.is_err());
-        assert!(!is_guarded(), "cleared after an unwind");
-    }
-
-    #[test]
-    fn a_guarded_panic_shows_no_native_dialog() {
-        let interactive = |key: &str| (key == "DISPLAY").then(|| OsString::from(":0"));
-        assert!(should_show_dialog_for(false, interactive));
-        assert!(!should_show_dialog_for(true, interactive));
-        assert!(!should_show_dialog_for(false, |key: &str| (key == "CI").then(|| OsString::from("1"))));
-    }
-
-    #[test]
-    fn crash_log_path_names_the_report_a_panic_on_this_thread_saved() {
-        let saved = std::thread::spawn(|| {
-            assert_eq!(crash_log_path(), default_crash_log_path());
-            remember_saved_log_path(Some(PathBuf::from("E:/elsewhere/crash.log")));
-            crash_log_path()
-        })
-        .join()
-        .unwrap();
-        assert_eq!(saved, PathBuf::from("E:/elsewhere/crash.log"));
-        assert!(crash_log_path().ends_with("crash.log"));
-    }
-
-    #[test]
     fn suppresses_dialog_in_headless_and_automated_envs() {
         let env_from = |pairs: &[(&str, &str)]| {
             let map: HashMap<String, OsString> = pairs
@@ -509,10 +421,6 @@ mod tests {
         assert!(!should_show_dialog_from_env(env_from(&[(
             "DAWSU_RECOVERY_SMOKE_DATA",
             "/tmp/smoke"
-        )])));
-        assert!(!should_show_dialog_from_env(env_from(&[(
-            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            "--remote-debugging-port=9222"
         )])));
 
         // Interactive env (with DISPLAY set so this assertion also holds on Linux).

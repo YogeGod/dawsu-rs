@@ -96,53 +96,34 @@ const MAX_MAPSET_ROWS: usize = 16384;
 pub const MAX_DAWSUDRUM_BYTES: usize = 96 * 1024 * 1024;
 /// Default bundled osu! kit preset name used by Path 2 (`default_12`).
 pub const DEFAULT_OSU_KIT_NAME: &str = "Default osu! kit (12 skin sounds)";
-/// The 11 built-in drum map presets bundled into every release.
-pub const BUILTIN_DRUM_MAPS: &[(&str, &str)] = &[
-    (
-        "Full kit, all 12 samples",
-        include_str!("../drum-map-presets/Full kit, all 12 samples.dawsudrum"),
-    ),
-    (
-        DEFAULT_OSU_KIT_NAME,
-        include_str!("../drum-map-presets/Default osu! kit (12 skin sounds).dawsudrum"),
-    ),
-    (
-        "Drum kit, kick on drum-hitnormal",
-        include_str!("../drum-map-presets/Drum kit, kick on drum-hitnormal.dawsudrum"),
-    ),
-    (
-        "Drum kit, kick on normal-hitnormal",
-        include_str!("../drum-map-presets/Drum kit, kick on normal-hitnormal.dawsudrum"),
-    ),
-    (
-        "Kick and snare on claps",
-        include_str!("../drum-map-presets/Kick and snare on claps.dawsudrum"),
-    ),
-    (
-        "Kick and snare on hitnormals",
-        include_str!("../drum-map-presets/Kick and snare on hitnormals.dawsudrum"),
-    ),
-    (
-        "Kick on drum-hitnormal",
-        include_str!("../drum-map-presets/Kick on drum-hitnormal.dawsudrum"),
-    ),
-    (
-        "Kick on normal-hitnormal",
-        include_str!("../drum-map-presets/Kick on normal-hitnormal.dawsudrum"),
-    ),
-    (
-        "Kick on whistle (older maps)",
-        include_str!("../drum-map-presets/Kick on whistle (older maps).dawsudrum"),
-    ),
-    (
-        "Net0 hitsound kit",
-        include_str!("../drum-map-presets/Net0 hitsound kit.dawsudrum"),
-    ),
-    (
-        "Two kicks",
-        include_str!("../drum-map-presets/Two kicks.dawsudrum"),
-    ),
-];
+
+macro_rules! define_builtin_drum_maps {
+    ($($name:literal),* $(,)?) => {
+        /// The 11 built-in drum map presets bundled into every release (`(display_name, json)`).
+        pub const BUILTIN_DRUM_MAPS: &[(&str, &str)] = &[
+            $(($name, include_str!(concat!("../drum-map-presets/", $name, ".dawsudrum"))),)*
+        ];
+
+        /// The same 11 built-in drum maps as `(filename, json)` pairs (`drum-map-presets/README.md`).
+        pub const BUILT_IN_DRUM_MAPS: &[(&str, &str)] = &[
+            $((concat!($name, ".dawsudrum"), include_str!(concat!("../drum-map-presets/", $name, ".dawsudrum"))),)*
+        ];
+    };
+}
+
+define_builtin_drum_maps!(
+    "Full kit, all 12 samples",
+    "Default osu! kit (12 skin sounds)",
+    "Drum kit, kick on drum-hitnormal",
+    "Drum kit, kick on normal-hitnormal",
+    "Kick and snare on claps",
+    "Kick and snare on hitnormals",
+    "Kick on drum-hitnormal",
+    "Kick on normal-hitnormal",
+    "Kick on whistle (older maps)",
+    "Net0 hitsound kit",
+    "Two kicks",
+);
 
 impl DrumMap {
     /// The old app's `DrumMapPreset.Validate`: a GUID id, a name of 1 to 128 UTF-16 units, at most
@@ -456,26 +437,6 @@ pub fn default_drum_maps(new_id: &mut dyn FnMut() -> String) -> DrumMaps {
     let maps = vec![make("Yoge Expanded Kit", &EXPANDED), make("Yoge Simple Kit", &SIMPLE)];
     DrumMaps { active: Some(maps[0].id.clone()), maps, enabled: false }
 }
-
-/// The drum maps that come with dawsu!, as file names and `.dawsudrum` texts: one for each common
-/// way mappers lay out a hitsound pack's samples, found in ranked maps' files and in the guides
-/// the packs come with (`drum-map-presets/README.md`). Each row names one of the twelve
-/// unnumbered hit samples, such as `BeatmapFile|soft-hitclap.wav`, which also finds the pack saved
-/// as `.ogg` or `.mp3` ([`lane_for_key`]). None carries audio: the pack's samples stay the
-/// mapper's.
-pub const BUILT_IN_DRUM_MAPS: &[(&str, &str)] = &[
-    ("Kick on drum-hitnormal.dawsudrum", include_str!("../drum-map-presets/Kick on drum-hitnormal.dawsudrum")),
-    ("Kick on normal-hitnormal.dawsudrum", include_str!("../drum-map-presets/Kick on normal-hitnormal.dawsudrum")),
-    ("Drum kit, kick on drum-hitnormal.dawsudrum", include_str!("../drum-map-presets/Drum kit, kick on drum-hitnormal.dawsudrum")),
-    ("Drum kit, kick on normal-hitnormal.dawsudrum", include_str!("../drum-map-presets/Drum kit, kick on normal-hitnormal.dawsudrum")),
-    ("Full kit, all 12 samples.dawsudrum", include_str!("../drum-map-presets/Full kit, all 12 samples.dawsudrum")),
-    ("Two kicks.dawsudrum", include_str!("../drum-map-presets/Two kicks.dawsudrum")),
-    ("Kick and snare on hitnormals.dawsudrum", include_str!("../drum-map-presets/Kick and snare on hitnormals.dawsudrum")),
-    ("Kick and snare on claps.dawsudrum", include_str!("../drum-map-presets/Kick and snare on claps.dawsudrum")),
-    ("Kick on whistle (older maps).dawsudrum", include_str!("../drum-map-presets/Kick on whistle (older maps).dawsudrum")),
-    ("Net0 hitsound kit.dawsudrum", include_str!("../drum-map-presets/Net0 hitsound kit.dawsudrum")),
-    ("Default osu! kit (12 skin sounds).dawsudrum", include_str!("../drum-map-presets/Default osu! kit (12 skin sounds).dawsudrum")),
-];
 
 /// The built-in drum maps ([`BUILT_IN_DRUM_MAPS`]), read, in that order.
 pub fn built_in_drum_maps() -> Vec<DrumMap> {

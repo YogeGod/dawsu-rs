@@ -10,9 +10,7 @@ mod add_lane;
 mod announce;
 mod bounce;
 mod chrome;
-#[allow(dead_code)]
 mod crash;
-#[allow(dead_code)]
 mod updater;
 mod grid;
 mod wave;
@@ -199,6 +197,23 @@ struct Native {
     last_zoom: f32,
     /// Where the Browser and Inspector were drawn last frame (the status bar's hover hints).
     panel_rects: (Option<egui::Rect>, Option<egui::Rect>),
+}
+
+impl Native {
+    /// Fits the whole difficulty across the visible timeline width (Browser and Inspector are 252 px).
+    fn fit_timeline(&mut self, ctx: &egui::Context) {
+        let total = ctx.content_rect().width();
+        let prefs = self.app.preferences();
+        let width = f64::from(
+            total
+                - timeline::header_width(total)
+                - if prefs.show_browser { 252.0 } else { 0.0 }
+                - if prefs.show_inspector { 252.0 } else { 0.0 },
+        )
+        .max(200.0);
+        self.view.start_ms = 0.0;
+        self.view.ms_per_px = self.app.duration_ms().max(1000.0) / width;
+    }
 }
 
 /// Keysounds mode's keys (Tauri `KeysoundsModal` `onKeydown`): Ctrl+Z and Ctrl+Y undo and redo the
@@ -780,11 +795,7 @@ impl eframe::App for Native {
                     Some(menus::Ask::Window("clearDrumStem")) => self.app.clear_drum_stem(),
                     Some(menus::Ask::Window("songWaveform")) => self.view.show_waveform = !self.view.show_waveform,
                     Some(menus::Ask::Window("soundFirst")) => self.view.sound_first = !self.view.sound_first,
-                    Some(menus::Ask::Window("fit")) => {
-                        let width = f64::from(ctx.content_rect().width() - timeline::header_width(ctx.content_rect().width()) - if self.app.preferences().show_browser { 252.0 } else { 0.0 } - if self.app.preferences().show_inspector { 252.0 } else { 0.0 }).max(200.0);
-                        self.view.start_ms = 0.0;
-                        self.view.ms_per_px = self.app.duration_ms().max(1000.0) / width;
-                    }
+                    Some(menus::Ask::Window("fit")) => self.fit_timeline(&ctx),
                     Some(menus::Ask::Window("deleteActiveLane")) => {
                         // As Tauri's `deleteActiveLane`: at once without hits, else after a question.
                         // The scene's lane, so a lane the filter, Used only or a fold hides still goes.
@@ -888,11 +899,7 @@ impl eframe::App for Native {
         match asked {
             Some(status::Ask::Zoom(value)) => self.view.ms_per_px = 1.0 / 10f64.powf(value),
             // Fit: the whole difficulty across the timeline's width.
-            Some(status::Ask::Fit) => {
-                let width = f64::from(ctx.content_rect().width() - timeline::header_width(ctx.content_rect().width()) - if self.app.preferences().show_browser { 240.0 } else { 0.0 } - if self.app.preferences().show_inspector { 290.0 } else { 0.0 }).max(200.0);
-                self.view.start_ms = 0.0;
-                self.view.ms_per_px = self.app.duration_ms().max(1000.0) / width;
-            }
+            Some(status::Ask::Fit) => self.fit_timeline(&ctx),
             Some(status::Ask::Audio) => self.prefs.show_tab("audio"),
             None => {}
         }
@@ -1139,11 +1146,7 @@ impl eframe::App for Native {
                         self.app.set_error(Some(error));
                     }
                 }
-                timeline::Action::Fit => {
-                    let width = f64::from(ctx.content_rect().width() - timeline::header_width(ctx.content_rect().width()) - if self.app.preferences().show_browser { 240.0 } else { 0.0 } - if self.app.preferences().show_inspector { 290.0 } else { 0.0 }).max(200.0);
-                    self.view.start_ms = 0.0;
-                    self.view.ms_per_px = self.app.duration_ms().max(1000.0) / width;
-                }
+                timeline::Action::Fit => self.fit_timeline(&ctx),
                 timeline::Action::Toggle(id) => {
                     let on = menus::toggle(&self.app, id).unwrap_or(false);
                     menus::set_toggle(&mut self.app, id, !on);

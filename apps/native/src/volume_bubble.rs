@@ -5,16 +5,13 @@
 //! The bubble reads the bar native draws, each moment's loudest hit; Tauri's picks the hit of the
 //! visible or active lane (`visibleVolumeLanes`), which native's volume lane does not split by.
 
+use crate::colour::js_round;
 use eframe::egui::{self, Align2, Pos2, Rect, RichText};
 
 pub const VOLUME_MIN: i32 = 5;
 pub const VOLUME_MAX: i32 = 100;
 /// Tauri's `hitHalfWidth`: how near, in pixels, the pointer must be to a bar.
 const HIT_HALF_WIDTH: f64 = 10.0;
-
-fn js_round(v: f64) -> f64 {
-    (v + 0.5).floor()
-}
 
 /// `parseVolumeInput`: "65", "65%" or " 3 " as a volume within 5 to 100; none when not a number.
 pub fn parse_volume_input(raw: &str) -> Option<i32> {

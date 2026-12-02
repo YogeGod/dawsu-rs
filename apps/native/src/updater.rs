@@ -187,6 +187,7 @@ impl StagedUpdate {
         Ok(download)
     }
 
+    #[cfg_attr(not(test), expect(dead_code, reason = "unarms staged update when quit-cancel is wired (audit #4)"))]
     pub fn clear(&self) {
         let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
         guard.armed_for_exit = false;

@@ -43,9 +43,7 @@ impl Default for ColorConfig {
 /// A resolved palette: key to `#rrggbb` (or `#rrggbbaa`, or the `rgba(…)` grid lines of Obsidian).
 pub type Resolved = BTreeMap<&'static str, String>;
 
-fn js_round(v: f64) -> f64 {
-    (v + 0.5).floor()
-}
+use crate::colour::js_round;
 
 /// `hexToRgb`: `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa` (the `#` optional); anything else is black.
 pub fn hex_to_rgb(hex: &str) -> (u8, u8, u8) {

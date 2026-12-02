@@ -2,16 +2,12 @@
 //! `lib/inspectorDock.js` and `InspectorHead.svelte`): a section's grip drags it up or down the
 //! Inspector, or out past its edge to float over the editor; the order is kept between runs.
 
+use crate::colour::js_round;
 use eframe::egui;
 
 /// `DRAG_THRESHOLD_PX` and `DETACH_MARGIN_PX`.
 pub const DRAG_THRESHOLD: f32 = 6.0;
 pub const DETACH_MARGIN: f32 = 24.0;
-
-/// JS `Math.round`: halves go up.
-fn js_round(v: f64) -> f64 {
-    (v + 0.5).floor()
-}
 
 /// `normalizeOrder`: the saved ids still known, in their order, without repeats, then the rest.
 pub fn normalize_order(saved: &[String], available: &[&str]) -> Vec<String> {

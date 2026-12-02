@@ -12,9 +12,9 @@ publish.workspace = true
 dawsu-foundation = { path = "../dawsu-foundation" }
 dawsu-editor = { path = "../dawsu-editor" }
 dawsu-graph = { path = "../dawsu-graph" }
-dawsu-hitsounding = { path = "../dawsu-hitsounding" }
 dawsu-editor-composer = { path = "../dawsu-editor-composer" }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+dawsu-hitsounding = { path = "../dawsu-hitsounding" }
 dawsu-osu-format = { path = "../dawsu-osu-format" }
