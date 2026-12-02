@@ -627,6 +627,7 @@ impl Native {
         self.app.poll();
         self.prefs.poll_updates(&ctx);
         self.poll_osu_link(&ctx);
+        self.roll.poll_background(&ctx, &mut self.app);
         let closing = closing::guard(&ctx, &mut self.app, &mut self.closing, &self.update_state, &mut self.prefs.update_armed);
         let path = self.app.document().map(|d| d.path.clone());
         // Edits, undo and mutes change the view state: the lanes are read again when it does.
@@ -730,6 +731,7 @@ impl Native {
         // except while the time readout holds typed text or a modal dialog is open.
         if !other_modal && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {
             self.lane_menu.open = None;
+            self.tool_picker = None;
             self.palette.open();
         }
         // Keysounds mode reads its summary on entry and again for another map.
@@ -739,7 +741,7 @@ impl Native {
                 self.roll.refresh(&mut self.app);
             }
         }
-        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !other_modal && !self.start.home && self.lane_menu.open.is_none() && !ctx.egui_wants_keyboard_input();
+        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !other_modal && !self.start.home && self.lane_menu.open.is_none() && self.tool_picker.is_none() && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
         // Keys over a floating window (the node graph, Export, Drum detection, a menu) belong to it,
         // not the timeline behind it; Space still plays.
@@ -848,13 +850,21 @@ impl Native {
             && !other_modal
             && !ctx.egui_wants_keyboard_input()
         {
-            // Global shortcuts (Ctrl+O, F1, importOsz, etc.) also work from the Start screen.
+            // Only global Start-screen shortcuts run here so pressing Delete/Ctrl+Z/Space on Start
+            // never mutates or plays a hidden open beatmap (`start.home == true`).
             let presses: Vec<_> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
                 egui::Event::Key { key, pressed: true, modifiers, .. } => input::chord(*key, *modifiers),
                 _ => None,
             }).collect());
             for chord in presses {
-                self.app.key(chord);
+                let start_safe = self
+                    .app
+                    .keymap()
+                    .commands_for(chord.combination())
+                    .any(|id| matches!(id, "open" | "help" | "importOsz" | "openHitsoundFolder"));
+                if start_safe {
+                    self.app.key(chord);
+                }
             }
         }
 
@@ -1516,11 +1526,12 @@ impl Native {
         let draw_key = self.app.shortcuts().into_iter().find(|(id, _, _)| *id == draw).and_then(|s| s.2.first().cloned());
         quick_start::show(&ctx, &self.app, self.start.home, draw_key.as_deref(), &mut self.quick);
         bounce::keys_window(&ctx, &mut self.app, &mut self.roll, &mut self.key_bounce);
-        if self.app.take_tool_picker_request() {
+        let just_opened_picker = self.app.take_tool_picker_request();
+        if just_opened_picker {
             self.tool_picker = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())).or_else(|| Some(ctx.content_rect().center()));
         }
         if let Some(at) = self.tool_picker {
-            let mut close = other_modal || self.keys_mode || ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            let mut close = other_modal || showing_start || self.keys_mode || ctx.input(|i| i.key_pressed(egui::Key::Escape));
             let resp = egui::Area::new(egui::Id::unique("tool-picker"))
                 .order(egui::Order::Foreground)
                 .fixed_pos(at)
@@ -1530,8 +1541,7 @@ impl Native {
                     egui::Frame::popup(ui.style()).fill(p.panel).stroke(egui::Stroke::new(1.0, p.border)).show(ui, |ui| {
                         ui.set_min_width(120.0);
                         let current = self.app.tool();
-                        use dawsu_editor::tools::ToolKind as T;
-                        for (tool, label) in [(T::Select, "Select"), (T::Draw, "Draw"), (T::Erase, "Erase"), (T::Range, "Range"), (T::Ramp, "Ramp"), (T::Grab, "Grab")] {
+                        for (tool, label) in tools::pills() {
                             if ui.selectable_label(current == tool, label).clicked() {
                                 self.app.set_tool(tool);
                                 close = true;
@@ -1540,6 +1550,7 @@ impl Native {
                     });
                 });
             if !close
+                && !just_opened_picker
                 && ctx.input(|i| i.pointer.any_pressed())
                 && ctx.input(|i| i.pointer.interact_pos()).is_some_and(|pos| !resp.response.rect.contains(pos))
             {
@@ -1554,7 +1565,7 @@ impl Native {
             roll::chord_window(&ctx, &mut self.app, &mut self.roll);
         }
         palette::show(&ctx, &mut self.app, &mut self.palette);
-        if self.app.is_playing() || self.app.is_busy() {
+        if self.app.is_playing() || self.app.has_active_background_jobs() {
             ctx.request_repaint_after(Duration::from_millis(16));
         } else {
             ctx.request_repaint_after(Duration::from_millis(250));

@@ -282,6 +282,21 @@ fn wave2_shortcuts_and_palette_requests_work_on_start_and_editor() {
     harness.run_steps(2);
     assert!(harness.state().app.requested_edit().is_none(), "openFolder should be consumed");
     assert!(harness.state().app.error().is_none(), "openFolder on open map should succeed");
+
+    // Returning to Start screen with a map still open: global F1 works, but editing shortcuts
+    // (Ctrl+A / Delete) must NOT mutate the hidden open beatmap.
+    harness.state_mut().start.home = true;
+    harness.run_steps(2);
+    let hits_before: usize = harness.state().scene.as_ref().unwrap().lanes.iter().map(|l| l.hit_count).sum();
+    harness.key_press_modifiers(CTRL, egui::Key::A);
+    harness.key_press(egui::Key::Delete);
+    harness.run_steps(2);
+    let hits_after: usize = harness.state().scene.as_ref().unwrap().lanes.iter().map(|l| l.hit_count).sum();
+    assert_eq!(hits_before, hits_after, "Start screen must block beatmap editing shortcuts when start.home is true");
+    assert!(!harness.state().app.is_dirty(), "hidden open map must stay clean after Start screen keys");
+    harness.key_press(egui::Key::F1);
+    harness.run_steps(2);
+    assert!(harness.state().prefs.open, "F1 must still work on Start screen with an open map");
 }
 
 #[test]
@@ -302,8 +317,9 @@ fn wave2_closing_cancel_disarms_update_and_save_finishes_closing() {
     harness.run_steps(2);
     assert!(harness.state().app.is_dirty());
 
-    // Arm a staged update inside the data folder so `arm_verified_download` succeeds.
-    let updates_dir = dawsu_application::data_folder().join("updates");
+    // Arm a staged update inside the isolated scratch data folder (never touch %LOCALAPPDATA%).
+    let data_dir = scratch.path("data");
+    let updates_dir = data_dir.join("updates");
     fs::create_dir_all(&updates_dir).expect("create updates dir");
     let staged_exe = updates_dir.join(format!("dawsu-setup-test-{}.exe", std::process::id()));
     fs::write(&staged_exe, b"test-installer-bytes").expect("write staged exe");
@@ -317,7 +333,7 @@ fn wave2_closing_cancel_disarms_update_and_save_finishes_closing() {
     harness
         .state()
         .update_state
-        .arm_verified_download(&dawsu_application::data_folder())
+        .arm_verified_download(&data_dir)
         .expect("arm verified download");
     harness.state_mut().prefs.update_armed = true;
 
@@ -356,14 +372,27 @@ fn wave2_dropped_folder_resolves_hitsounds_first_and_tool_picker_switches_tool()
     fs::write(&hs, save_pack_bytes("synthetic/custom-samples-and-edges.osu")).unwrap();
     assert_eq!(crate::resolve_dropped_path(std::slice::from_ref(&dir)), Some(hs));
 
-    // Verify tool picker popup opens when requested and switches active tool on click.
+    // Verify tool picker popup opens when requested, Escape closes it without clearing hit selection,
+    // and clicking a tool (including Mute) switches the active tool.
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, normal);
+    harness.state_mut().app.command("selectAll");
+    harness.run_steps(2);
+    let selected_before = harness.state().scene.as_ref().and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
+    assert!(selected_before > 0);
     harness.state_mut().app.set_tool(dawsu_editor::tools::ToolKind::Select);
     harness.state_mut().tool_picker = Some(egui::pos2(300.0, 300.0));
     harness.run_steps(2);
-    harness.get_by_label("Draw").click();
+    harness.key_press(egui::Key::Escape);
     harness.run_steps(2);
-    assert_eq!(harness.state().app.tool(), dawsu_editor::tools::ToolKind::Draw);
+    assert!(harness.state().tool_picker.is_none(), "Escape should close tool picker");
+    let selected_after = harness.state().scene.as_ref().and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
+    assert_eq!(selected_before, selected_after, "Escape on tool picker must not clear beatmap selection");
+
+    harness.state_mut().tool_picker = Some(egui::pos2(300.0, 300.0));
+    harness.run_steps(2);
+    harness.get_by_label("Mute").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().app.tool(), dawsu_editor::tools::ToolKind::Mute);
     assert!(harness.state().tool_picker.is_none());
 }

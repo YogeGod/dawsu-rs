@@ -241,7 +241,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                             }
                             let commit = resp.drag_stopped()
                                 || (resp.lost_focus() && state.placement_gain_draft.is_some())
-                                || (resp.changed() && !resp.dragged());
+                                || (resp.changed() && !resp.dragged() && !resp.has_focus());
                             if commit
                                 && let Some(next_gain) = state.placement_gain_draft.take()
                                 && next_gain != view.gain

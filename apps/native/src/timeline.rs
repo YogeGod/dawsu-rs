@@ -51,7 +51,7 @@ type OverviewBin = (usize, f32);
 pub(crate) struct RenderCache {
     node_radii: Option<(dawsu_application::ViewStateToken, u32, Vec<NodeRadius>)>,
     volume_bars: Option<(dawsu_application::ViewStateToken, usize, Vec<VolumeBar>)>,
-    overview_dots: Option<(dawsu_application::ViewStateToken, usize, Vec<OverviewDot>)>,
+    overview_dots: Option<(dawsu_application::ViewStateToken, usize, u64, Vec<OverviewDot>)>,
     overview_bins: Option<(dawsu_application::ViewStateToken, u64, Vec<OverviewBin>)>,
 }
 
@@ -1917,16 +1917,20 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let band = Rect::from_min_max(Pos2::new(strip.left(), overview.top()), Pos2::new(strip.right(), overview.bottom()));
         let token = app.view_state_token();
         let columns = OVERVIEW_COLUMNS.min((band.width() / 3.0) as usize).max(1);
-        let dots_cached = view
-            .cache
-            .overview_dots
-            .as_ref()
-            .is_some_and(|(t, c, _)| *t == token && *c == columns);
-        if !dots_cached {
-            let computed = if band.height() >= 28.0 { overview_dots(&lanes_data.overview, song.duration_ms, columns) } else { Vec::new() };
-            view.cache.overview_dots = Some((token, columns, computed));
-        }
         let dur_bits = song.duration_ms.to_bits();
+        let dots: &[OverviewDot] = if band.height() >= 28.0 {
+            let dots_cached = view
+                .cache
+                .overview_dots
+                .as_ref()
+                .is_some_and(|(t, c, d, _)| *t == token && *c == columns && *d == dur_bits);
+            if !dots_cached {
+                view.cache.overview_dots = Some((token, columns, dur_bits, overview_dots(&lanes_data.overview, song.duration_ms, columns)));
+            }
+            view.cache.overview_dots.as_ref().expect("populated above").3.as_slice()
+        } else {
+            &[]
+        };
         let bins_cached = view
             .cache
             .overview_bins
@@ -1935,7 +1939,6 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         if !bins_cached {
             view.cache.overview_bins = Some((token, dur_bits, overview_bins(&song.points, song.duration_ms)));
         }
-        let dots = &view.cache.overview_dots.as_ref().expect("populated above").2;
         let bins = &view.cache.overview_bins.as_ref().expect("populated above").2;
         let object_y = if dots.is_empty() { band.center().y } else { band.top() + 7.0 };
         for &(col, strength) in bins {
