@@ -99,8 +99,16 @@ $Libclang = if (-not [string]::IsNullOrWhiteSpace($env:LIBCLANG_PATH)) {
 
 # 2. Propagate gitignored local agent notes from main repo root when missing in this worktree.
 $LocalNotesStatus = @()
-$GitCommonDir = (& git -C $RepoRoot rev-parse --path-format=absolute --git-common-dir 2>$null | Select-Object -First 1)
-if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($GitCommonDir)) {
+$prevPref = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    $gitLines = @(& git -C $RepoRoot rev-parse --path-format=absolute --git-common-dir 2>$null)
+    $gitExit = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = $prevPref
+}
+$GitCommonDir = if ($gitExit -eq 0 -and $gitLines.Count -gt 0) { [string]$gitLines[0] } else { "" }
+if (-not [string]::IsNullOrWhiteSpace($GitCommonDir)) {
     $MainRepoRoot = Split-Path -Parent $GitCommonDir.Trim()
     if (-not [string]::IsNullOrWhiteSpace($MainRepoRoot) -and (Normalize-WinPath $MainRepoRoot) -ne (Normalize-WinPath $RepoRoot)) {
         foreach ($localName in @("AGENTS.local.md", "CLAUDE.local.md")) {

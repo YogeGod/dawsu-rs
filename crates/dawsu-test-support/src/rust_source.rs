@@ -216,6 +216,7 @@ fn match_cfg_test_attr(bytes: &[u8], start: usize) -> Option<usize> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ItemKind {
     BlockOrSemi,
+    IfExpr,
     SemiOnly,
     FieldOrExpr,
 }
@@ -273,8 +274,18 @@ fn find_annotated_item_end(bytes: &[u8], after_attr: usize) -> usize {
                     return i;
                 }
                 brace_depth -= 1;
-                if brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 && kind == ItemKind::BlockOrSemi {
-                    return i + 1;
+                if brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 {
+                    if kind == ItemKind::BlockOrSemi {
+                        return i + 1;
+                    }
+                    if kind == ItemKind::IfExpr {
+                        let after = skip_ws_and_comments(bytes, i + 1);
+                        if let Some(("else", _)) = read_ident(bytes, after) {
+                            i = after;
+                            continue;
+                        }
+                        return i + 1;
+                    }
                 }
             }
             b';' if brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 => {
@@ -297,6 +308,9 @@ fn find_annotated_item_end(bytes: &[u8], after_attr: usize) -> usize {
 }
 
 fn classify_item_kind(bytes: &[u8], start: usize) -> ItemKind {
+    if bytes.get(start) == Some(&b'{') {
+        return ItemKind::BlockOrSemi;
+    }
     let mut pos = start;
     let Some((first, next)) = read_ident(bytes, pos) else {
         return ItemKind::FieldOrExpr;
@@ -329,9 +343,10 @@ fn classify_item_kind(bytes: &[u8], start: usize) -> ItemKind {
     }
 
     match kw {
+        "if" => ItemKind::IfExpr,
         "use" | "type" | "static" => ItemKind::SemiOnly,
         "mod" | "fn" | "async" | "unsafe" | "extern" | "impl" | "struct" | "enum" | "trait"
-        | "union" | "macro_rules" => ItemKind::BlockOrSemi,
+        | "union" | "macro_rules" | "while" | "for" | "loop" | "match" => ItemKind::BlockOrSemi,
         _ => ItemKind::FieldOrExpr,
     }
 }
@@ -509,18 +524,19 @@ fn skip_raw_string(bytes: &[u8], start: usize) -> Option<usize> {
 }
 
 fn skip_char_literal(bytes: &[u8], start: usize) -> Option<usize> {
-    // Distinguish char literals (`'{'`, `'\''`, `'\u{7b}'`) from lifetimes (`'a`, `'static`).
+    // Distinguish char/byte literals (`'{'`, `'\\'`, `'\''`, `'\u{7b}'`) from lifetimes (`'a`).
     let rest = bytes.get(start + 1..)?;
     if rest.is_empty() {
         return None;
     }
     if rest[0] == b'\\' {
-        let mut i = start + 2;
+        if start + 2 >= bytes.len() {
+            return None;
+        }
+        // Skip the backslash and the immediately escaped byte unconditionally so `'\\'` and `'\''`
+        // cannot mis-parse the escaped char or skip past the closing `'`.
+        let mut i = start + 3;
         while i < bytes.len() && bytes[i] != b'\n' {
-            if bytes[i] == b'\\' {
-                i += 2;
-                continue;
-            }
             if bytes[i] == b'\'' {
                 return Some(i + 1);
             }
@@ -537,6 +553,60 @@ fn skip_char_literal(bytes: &[u8], start: usize) -> Option<usize> {
     } else {
         None
     }
+}
+
+/// Extracts all production dependency crate names from a `Cargo.toml` string, covering
+/// `[dependencies]`, `[target.<cfg>.dependencies]`, `[dependencies.<name>]`, and
+/// `[target.<cfg>.dependencies.<name>]` (excluding dev-dependencies and build-dependencies).
+pub fn cargo_production_dependencies(manifest_text: &str) -> Vec<String> {
+    let mut deps = Vec::new();
+    let mut in_prod_deps_table = false;
+
+    for raw_line in manifest_text.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            let header = line[1..line.len() - 1].trim();
+            in_prod_deps_table = false;
+
+            if header == "dependencies" {
+                in_prod_deps_table = true;
+            } else if let Some(rest) = header.strip_prefix("dependencies.") {
+                if let Some(name) = rest.split('.').next().map(str::trim)
+                    && !name.is_empty()
+                {
+                    deps.push(name.trim_matches('"').to_owned());
+                }
+            } else if header.starts_with("target.") {
+                if header.ends_with(".dependencies") {
+                    in_prod_deps_table = true;
+                } else if let Some(idx) = header.find(".dependencies.") {
+                    let rest = &header[idx + ".dependencies.".len()..];
+                    if let Some(name) = rest.split('.').next().map(str::trim)
+                        && !name.is_empty()
+                    {
+                        deps.push(name.trim_matches('"').to_owned());
+                    }
+                }
+            }
+            continue;
+        }
+
+        if in_prod_deps_table
+            && let Some((key, _)) = line.split_once('=')
+        {
+            let name = key.trim().trim_matches('"');
+            if !name.is_empty() {
+                deps.push(name.to_owned());
+            }
+        }
+    }
+
+    deps.sort();
+    deps.dedup();
+    deps
 }
 
 #[cfg(test)]
@@ -623,5 +693,87 @@ pub fn a() {
 }
 ";
         assert_eq!(non_test_loc(src), 4);
+    }
+
+    #[test]
+    fn strips_cfg_test_blocks_and_control_flow_without_swallowing_production_code() {
+        let src = "\
+pub fn run(flag: bool) -> i32 {
+    #[cfg(test)]
+    {
+        let _x = 1;
+    }
+    #[cfg(not(test))]
+    {
+        let _prod = 2;
+    }
+    #[cfg(test)]
+    if flag {
+        let _a = 3;
+    } else {
+        let _b = 4;
+    }
+    #[cfg(test)]
+    while false {
+        break;
+    }
+    42
+}
+";
+        let lines = non_test_lines(src);
+        let texts: Vec<&str> = lines.iter().map(|(_, t)| t.as_str()).collect();
+        assert!(texts.iter().any(|l| l.contains("let _prod = 2;")));
+        assert!(texts.iter().any(|l| l.trim() == "42"));
+        assert!(!texts.iter().any(|l| l.contains("_x") || l.contains("_a") || l.contains("_b") || l.contains("break")));
+    }
+
+    #[test]
+    fn handles_escaped_backslash_and_quote_char_and_byte_literals_before_braces() {
+        let src = "\
+#[cfg(test)]
+fn escaped_chars(c: char, b: u8) -> bool {
+    let a = '\\\\'; let b1 = '}';
+    let q = '\\''; let b2 = '}';
+    let ba = b'\\\\'; let bb1 = b'}';
+    let bq = b'\\''; let bb2 = b'{';
+    matches!(c, '\\'' | '}') || matches!(b, b'\\\\' | b'}') || a == b1 || q == b2 || ba == bb1 || bq == bb2
+}
+
+pub fn after_escaped() {}
+";
+        let lines = non_test_lines(src);
+        assert!(lines.iter().any(|(_, t)| t == "pub fn after_escaped() {}"));
+        assert!(!lines.iter().any(|(_, t)| t.contains("escaped_chars") || t.contains("matches!")));
+    }
+
+    #[test]
+    fn cargo_production_dependencies_parses_tables_targets_and_subtables() {
+        let manifest = r#"
+[package]
+name = "example"
+
+[dependencies]
+serde = "1"
+dawsu-foundation = { path = "../dawsu-foundation" }
+
+[dependencies.foo-bar]
+version = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+windows = "0.62"
+
+[target.'cfg(unix)'.dependencies.libc]
+version = "0.2"
+
+[dev-dependencies]
+dawsu-test-support = { path = "../dawsu-test-support" }
+
+[target.'cfg(windows)'.dev-dependencies]
+ignored-dev = "1"
+"#;
+        assert_eq!(
+            cargo_production_dependencies(manifest),
+            vec!["dawsu-foundation", "foo-bar", "libc", "serde", "windows"]
+        );
     }
 }

@@ -2,7 +2,9 @@
 //! - Allowed `dawsu-*` dependencies only (no direct format/audio/graph/keysounding imports).
 //! - No `thread::sleep` or raw `fs::write(` in non-test production code.
 
-use dawsu_test_support::rust_source::{collect_production_rs_files, non_test_lines};
+use dawsu_test_support::rust_source::{
+    cargo_production_dependencies, collect_production_rs_files, non_test_lines,
+};
 use std::fs;
 use std::path::PathBuf;
 
@@ -15,21 +17,10 @@ fn manifest_dir() -> PathBuf {
 #[test]
 fn crate_references_allowed_dawsu_dependencies_only() {
     let manifest = fs::read_to_string(manifest_dir().join("Cargo.toml")).unwrap();
-    let deps = manifest
-        .split("[dependencies]")
-        .nth(1)
-        .unwrap()
-        .split("\n[")
-        .next()
-        .unwrap();
-    let mut dawsu_deps: Vec<&str> = deps
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(|l| l.split('=').next().unwrap().trim())
+    let dawsu_deps: Vec<String> = cargo_production_dependencies(&manifest)
+        .into_iter()
         .filter(|name| name.starts_with("dawsu-"))
         .collect();
-    dawsu_deps.sort();
     assert_eq!(
         dawsu_deps,
         [

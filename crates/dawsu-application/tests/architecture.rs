@@ -5,9 +5,11 @@
 //! - `Application` raw `pub` field ratchet (no new raw `pub` view fields).
 //! - Single workspace-wide 800 non-test LOC cap + legacy file ratchet (+25 LOC hotfix margin).
 
-use dawsu_test_support::rust_source::{collect_production_rs_files, non_test_lines, non_test_loc};
+use dawsu_test_support::rust_source::{
+    cargo_production_dependencies, collect_production_rs_files, non_test_lines, non_test_loc,
+};
 use dawsu_test_support::workspace_root;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 
@@ -21,17 +23,17 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("apps/native/src/export.rs", 1927),
     ("apps/native/src/graph_window.rs", 1256),
     ("apps/native/src/inspector.rs", 1461),
-    ("apps/native/src/main.rs", 1526),
+    ("apps/native/src/main.rs", 1548),
     ("apps/native/src/mixer.rs", 897),
-    ("apps/native/src/prefs.rs", 1009),
+    ("apps/native/src/prefs.rs", 1013),
     ("apps/native/src/roll.rs", 1140),
     ("apps/native/src/start.rs", 1447),
     ("apps/native/src/timeline.rs", 1980),
     ("apps/native/src/updater.rs", 1305),
-    ("crates/dawsu-application/src/app_drum_vst.rs", 1082),
+    ("crates/dawsu-application/src/app_drum_vst.rs", 1095),
     ("crates/dawsu-application/src/app_editing.rs", 1051),
-    ("crates/dawsu-application/src/app_playback.rs", 853),
-    ("crates/dawsu-application/src/app_save_io.rs", 3295),
+    ("crates/dawsu-application/src/app_playback.rs", 883),
+    ("crates/dawsu-application/src/app_save_io.rs", 3296),
     ("crates/dawsu-application/src/async_jobs.rs", 862),
     ("crates/dawsu-application/src/base_layer.rs", 1488),
     ("crates/dawsu-application/src/commands.rs", 868),
@@ -42,7 +44,7 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("crates/dawsu-application/src/export.rs", 1089),
     ("crates/dawsu-application/src/keysound_session.rs", 2488),
     ("crates/dawsu-application/src/lib.rs", 1362),
-    ("crates/dawsu-application/src/mixer_fx.rs", 1420),
+    ("crates/dawsu-application/src/mixer_fx.rs", 1474),
     ("crates/dawsu-application/src/mixes.rs", 1809),
     ("crates/dawsu-application/src/node_graph.rs", 1611),
     ("crates/dawsu-application/src/output.rs", 2378),
@@ -88,27 +90,7 @@ fn workspace_source_roots() -> Vec<(&'static str, PathBuf)> {
 }
 
 fn dependency_names(manifest_text: &str) -> Vec<String> {
-    let section = manifest_text
-        .split("[dependencies]")
-        .nth(1)
-        .unwrap_or("")
-        .split("\n[")
-        .next()
-        .unwrap_or("");
-    section
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .filter_map(|l| {
-            let (name, _) = l.split_once('=')?;
-            let key = name.trim();
-            if key.is_empty() {
-                None
-            } else {
-                Some(key.to_owned())
-            }
-        })
-        .collect()
+    cargo_production_dependencies(manifest_text)
 }
 
 #[test]
@@ -239,6 +221,7 @@ fn no_oncelock_result_in_production_code() {
     let legacy_allowed = ["crates/dawsu-application/src/stem_separation.rs"];
     let root = workspace_root();
     let mut violations = Vec::new();
+    let mut seen_legacy = BTreeSet::new();
     for (_crate_rel, src_dir) in workspace_source_roots() {
         for path in collect_production_rs_files(&src_dir) {
             let rel = path
@@ -246,20 +229,29 @@ fn no_oncelock_result_in_production_code() {
                 .unwrap()
                 .to_string_lossy()
                 .replace('\\', "/");
-            if legacy_allowed.contains(&rel.as_str()) {
-                continue;
-            }
             let text = fs::read_to_string(&path).unwrap();
             for (line_no, line) in non_test_lines(&text) {
                 if line.trim_start().starts_with("//") {
                     continue;
                 }
                 if line.contains("OnceLock<Result<") {
-                    violations.push(format!("{rel}:{line_no}: {line}"));
+                    if let Some(&allowed) = legacy_allowed.iter().find(|&&p| p == rel) {
+                        seen_legacy.insert(allowed);
+                    } else {
+                        violations.push(format!("{rel}:{line_no}: {line}"));
+                    }
                 }
             }
         }
     }
+    let stale: Vec<&str> = legacy_allowed
+        .into_iter()
+        .filter(|p| !seen_legacy.contains(p))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "stale legacy_allowed entries in no_oncelock_result_in_production_code (remove them): {stale:?}"
+    );
     assert!(
         violations.is_empty(),
         "never cache fallible init in OnceLock<Result<...>>:\n{}",
@@ -287,6 +279,7 @@ fn application_struct_does_not_add_new_raw_pub_fields() {
     let mut in_app_struct = false;
     let mut found_struct = false;
     let mut unexpected = Vec::new();
+    let mut seen_legacy = BTreeSet::new();
 
     for (line_no, line) in lines {
         let trimmed = line.trim();
@@ -302,7 +295,9 @@ fn application_struct_does_not_add_new_raw_pub_fields() {
         }
         if let Some(rest) = trimmed.strip_prefix("pub ") {
             let field = rest.split(':').next().unwrap_or("").trim();
-            if !legacy_pub_fields.contains(&field) {
+            if let Some(&allowed) = legacy_pub_fields.iter().find(|&&f| f == field) {
+                seen_legacy.insert(allowed);
+            } else {
                 unexpected.push(format!(
                     "crates/dawsu-application/src/lib.rs:{line_no}: raw `pub {field}` on Application (use `pub(crate)` + ViewStateToken)"
                 ));
@@ -311,6 +306,14 @@ fn application_struct_does_not_add_new_raw_pub_fields() {
     }
 
     assert!(found_struct, "could not locate `pub struct Application` in lib.rs");
+    let stale: Vec<&str> = legacy_pub_fields
+        .into_iter()
+        .filter(|f| !seen_legacy.contains(f))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "stale legacy_pub_fields entries (ratchet down list now that fields are encapsulated): {stale:?}"
+    );
     assert!(
         unexpected.is_empty(),
         "new raw `pub` field(s) added to Application:\n{}",
