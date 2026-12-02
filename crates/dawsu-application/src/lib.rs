@@ -42,6 +42,7 @@ pub mod node_graph;
 pub mod midi_import;
 pub mod midi_record;
 pub mod vst3;
+mod keysound_ops;
 mod keysound_session;
 pub mod bounce_plan;
 pub mod preview_diff;
@@ -256,6 +257,12 @@ pub struct Preferences {
     /// Seconds between timed recovery copies of a dirty difficulty; `0` is Off (default `30`).
     #[serde(default = "default_autosave_interval_secs")]
     pub autosave_interval_secs: u32,
+    /// Height in logical pixels of the timeline Song audio bar (`44..=220`, default `84`).
+    #[serde(default = "default_song_bar_height")]
+    pub song_bar_height: f32,
+    /// Disable blinking playhead animations for accessibility (default `false`).
+    #[serde(default)]
+    pub reduced_motion: bool,
 }
 
 /// Colour scheme preset and optional per-token HSB overrides stored in preferences.
@@ -288,6 +295,9 @@ fn default_ui_scale_pct() -> u16 {
 }
 fn default_autosave_interval_secs() -> u32 {
     DEFAULT_AUTOSAVE_INTERVAL_SECS
+}
+fn default_song_bar_height() -> f32 {
+    84.0
 }
 
 fn system_audio_backend(backend: &OutputBackend) -> bool {
@@ -353,6 +363,8 @@ impl Default for Preferences {
             practice_tried: false,
             preview_skin: None,
             autosave_interval_secs: DEFAULT_AUTOSAVE_INTERVAL_SECS,
+            song_bar_height: default_song_bar_height(),
+            reduced_motion: false,
         }
     }
 }
@@ -643,6 +655,7 @@ pub struct Application {
     tap_recorded_hits: Vec<midi_record::RecordedTap>,
     pub keysounds: dawsu_keysounding::KeysoundProject,
     pub keysound_history: keysound_session::KeysoundUndoHistory,
+    pub(crate) keysounds_playback: bool,
     pub bounce_cancel: bounce_plan::BounceCancelToken,
     pub vst3: vst3::Vst3Manager,
     pub mixer_fx: mixer_fx::MixerFxManager,
@@ -867,6 +880,7 @@ impl Application {
             tap_recorded_hits: Vec::new(),
             keysounds: dawsu_keysounding::KeysoundProject::new("", "Keysounds"),
             keysound_history: keysound_session::KeysoundUndoHistory::default(),
+            keysounds_playback: false,
             bounce_cancel: bounce_plan::BounceCancelToken::new(),
             view_revision: 0,
             drum_vst: None,

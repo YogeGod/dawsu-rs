@@ -82,13 +82,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             insert_volume_well(ui, app, s.insert_volume);
         }
         ui.add_space(8.0);
-        // Audition and Object lines as Tauri's toggle well (Keysounds mode has its own Object lines pill).
+        // Audition and Object lines stay unified across Hitsounds, Drums, and Keysounds modes.
         crate::chrome::well(ui, 32.0, |ui| {
-            let items: &[(&str, &str, &str, &str)] = if keys {
-                &[("audition", "Audition", "Audition", "Audition when placing hits")]
-            } else {
-                &[("audition", "Audition", "Audition", "Audition when placing hits"), ("objectLines", "Object lines", "ObjectLines", "Show vertical lines at gameplay objects")]
-            };
+            let items: &[(&str, &str, &str, &str)] = &[
+                ("audition", "Audition", "Audition", "Audition when placing hits"),
+                ("objectLines", "Object lines", "ObjectLines", "Show vertical lines at gameplay objects"),
+            ];
             for &(id, label, icon, tip) in items {
                 let on = crate::menus::toggle(app, id).unwrap_or(false);
                 if crate::chrome::pill(ui, crate::chrome::Pill::new(Some(icon), label, on)).on_hover_text(tip).clicked() {

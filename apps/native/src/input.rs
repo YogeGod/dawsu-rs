@@ -60,6 +60,67 @@ pub fn chord(pressed: egui::Key, modifiers: egui::Modifiers) -> Option<KeyChord>
     key(pressed).map(|k| KeyChord::new(k, mods(modifiers)))
 }
 
+/// Converts egui's synthetic clipboard events (`Cut`, `Copy`, `Paste`) emitted by winit/eframe
+/// into their standard editor `KeyChord` equivalents.
+pub fn clipboard_chord(event: &egui::Event) -> Option<KeyChord> {
+    match event {
+        egui::Event::Cut => Some(KeyChord::new(Key::X, Mods::CTRL)),
+        egui::Event::Copy => Some(KeyChord::new(Key::C, Mods::CTRL)),
+        egui::Event::Paste(_) => Some(KeyChord::new(Key::V, Mods::CTRL)),
+        _ => None,
+    }
+}
+
+/// Collects editor `KeyChord` presses for Hitsounds/Drums from the frame's `egui::Event` stream,
+/// handling both `Event::Key` and synthetic `Event::Cut`/`Copy`/`Paste` without double-firing
+/// when a platform emits both in the same frame.
+pub fn collect_editor_chords(
+    events: &[egui::Event],
+    over_graph: bool,
+    browser_keys: bool,
+    mark_keys: bool,
+    over_mixer: bool,
+    taken: &[egui::Key],
+) -> Vec<KeyChord> {
+    let mut out = Vec::new();
+    let mut seen_clipboard = [false; 3]; // Cut, Copy, Paste
+    let clip_slot = |c: KeyChord| -> Option<usize> {
+        if c.mods != Mods::CTRL {
+            return None;
+        }
+        match c.key {
+            Key::X => Some(0),
+            Key::C => Some(1),
+            Key::V => Some(2),
+            _ => None,
+        }
+    };
+    for e in events {
+        let maybe = match e {
+            egui::Event::Key { key, pressed: true, .. } if over_graph && *key != egui::Key::Space => None,
+            // A focused Browser sample row takes Up, Down and Enter (Tauri `sampleKey`).
+            egui::Event::Key { key: egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::Enter, pressed: true, .. } if browser_keys => None,
+            // A focused problem-strip mark takes Left, Right, Home and End (Tauri `problemMarkHandlers`).
+            egui::Event::Key { key: egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::Home | egui::Key::End, pressed: true, .. } if mark_keys => None,
+            egui::Event::Key { key, pressed: true, modifiers, .. } if taken.contains(key) && !(modifiers.ctrl || modifiers.shift || modifiers.alt || modifiers.command) => None,
+            egui::Event::Key { key, pressed: true, modifiers, .. } if over_mixer && !(modifiers.ctrl || modifiers.alt || modifiers.command) && matches!(key, egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::PageUp | egui::Key::PageDown | egui::Key::Home | egui::Key::End) => None,
+            egui::Event::Key { key, pressed: true, modifiers, .. } => chord(*key, *modifiers),
+            egui::Event::Cut | egui::Event::Copy | egui::Event::Paste(_) if !over_graph => clipboard_chord(e),
+            _ => None,
+        };
+        if let Some(c) = maybe {
+            if let Some(slot) = clip_slot(c) {
+                if seen_clipboard[slot] {
+                    continue;
+                }
+                seen_clipboard[slot] = true;
+            }
+            out.push(c);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

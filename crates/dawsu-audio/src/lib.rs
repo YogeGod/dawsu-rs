@@ -1234,6 +1234,10 @@ impl Mixer {
             });
         }
     }
+    /// Immediately silences all ringing one-shot audition voices (e.g. on track mute/solo).
+    pub fn stop_auditions(&mut self) {
+        self.voices.clear();
+    }
     /// Plays `clip` in place of the current Listen clip, or stops Listen with `None`. Lane
     /// auditions keep playing either way.
     pub fn listen(&mut self, clip: Option<Arc<AudioClip>>) {
@@ -1751,6 +1755,7 @@ enum Command {
     Play(bool, u64),
     Seek(f64, u64),
     Audition(Arc<AudioClip>, f32),
+    StopAuditions,
     Listen(Option<Arc<AudioClip>>),
     Gains(f32, f32),
     HitsoundGain(f32),
@@ -2277,6 +2282,9 @@ impl AudioEngine {
         drop(auditions);
         self.send_command(Command::Audition(clip, gain), false);
     }
+    pub fn stop_auditions(&self) {
+        self.send_command(Command::StopAuditions, false);
+    }
     pub fn gains(&self, song: f32, master: f32) {
         self.send_command(
             Command::Gains(song.clamp(0.0, 1.0), master.clamp(0.2, 1.0)),
@@ -2620,6 +2628,7 @@ impl StreamRender {
                     reset_dll = true;
                 }
                 Command::Audition(clip, gain) => self.mixer.audition(clip, gain),
+                Command::StopAuditions => self.mixer.stop_auditions(),
                 Command::Listen(clip) => self.mixer.listen(clip),
                 Command::Gains(song, master) => {
                     self.mixer.song_gain = song;
@@ -2807,6 +2816,10 @@ impl RtBenchHarness {
 
     pub fn audition(&mut self, clip: Arc<AudioClip>, gain: f32) {
         let _ = self.handles.cmd_tx.try_push(Command::Audition(clip, gain));
+    }
+
+    pub fn stop_auditions(&mut self) {
+        let _ = self.handles.cmd_tx.try_push(Command::StopAuditions);
     }
 
     pub fn listen(&mut self, clip: Option<Arc<AudioClip>>) {
@@ -4121,6 +4134,30 @@ mod decode_tests {
             seq.load(Ordering::Acquire),
             7,
             "dropped sequenced command must not advance command_seq"
+        );
+    }
+
+    #[test]
+    fn stop_auditions_immediately_silences_active_preview_voices() {
+        let mut engine = RtBenchHarness::new(48_000, 2);
+        let clip = Arc::new(AudioClip {
+            samples: vec![0.5; 4800],
+            channels: 1,
+            sample_rate: 48_000,
+        });
+        engine.audition(clip, 1.0);
+        let mut before = vec![0.0f32; 128];
+        engine.fill(&mut before);
+        assert!(
+            before.iter().any(|&s| s.abs() > 0.1),
+            "audition voice must emit audio before stop_auditions"
+        );
+        engine.stop_auditions();
+        let mut after = vec![0.0f32; 128];
+        engine.fill(&mut after);
+        assert!(
+            after.iter().all(|&s| s.abs() < 1e-6),
+            "stop_auditions must immediately silence active audition voices"
         );
     }
 }

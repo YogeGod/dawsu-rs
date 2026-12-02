@@ -127,6 +127,99 @@ pub fn header_rows(groups: &[Option<&str>], folder_order: &[&str]) -> Vec<Header
     rows
 }
 
+/// Draws one of Tauri's 7 16×16 lane icons (`lib/lanes.js` `laneIcons`) scaled cleanly to `rect`.
+pub fn draw_lane_icon(
+    painter: &eframe::egui::Painter,
+    rect: eframe::egui::Rect,
+    kind: LaneIcon,
+    colour: eframe::egui::Color32,
+) {
+    use eframe::egui::{Pos2, Shape, Stroke};
+    let side = rect.width().min(rect.height()).max(1.0);
+    let s = side / 16.0;
+    let origin = Pos2::new(rect.center().x - 8.0 * s, rect.center().y - 8.0 * s);
+    let pt = |x: f32, y: f32| Pos2::new(origin.x + x * s, origin.y + y * s);
+    let ink = Stroke::new((1.6 * s).clamp(1.2, 1.8), colour);
+    let arc = |cx: f32, cy: f32, rx: f32, ry: f32, a0: f32, a1: f32, steps: usize| -> Vec<Pos2> {
+        (0..=steps)
+            .map(|i| {
+                let t = i as f32 / steps as f32;
+                let a = a0 + (a1 - a0) * t;
+                pt(cx + rx * a.cos(), cy + ry * a.sin())
+            })
+            .collect()
+    };
+    match kind {
+        LaneIcon::Normal => {
+            painter.circle_stroke(pt(8.0, 8.0), 5.5 * s, ink);
+            painter.circle_filled(pt(8.0, 8.0), 1.4 * s, colour);
+        }
+        LaneIcon::Whistle => {
+            let mut top = vec![pt(2.5, 6.0)];
+            top.extend(arc(10.0, 4.0, 2.0, 2.0, std::f32::consts::FRAC_PI_2, -std::f32::consts::PI, 12));
+            painter.add(Shape::line(top, ink));
+            let mut bot = vec![pt(2.5, 10.0)];
+            bot.extend(arc(12.0, 12.0, 2.0, 2.0, -std::f32::consts::FRAC_PI_2, std::f32::consts::PI, 12));
+            painter.add(Shape::line(bot, ink));
+            painter.line_segment([pt(2.5, 8.0), pt(6.5, 8.0)], ink);
+        }
+        LaneIcon::Finish => {
+            let pts: Vec<Pos2> = (0..24)
+                .map(|i| {
+                    let a = i as f32 * std::f32::consts::TAU / 24.0;
+                    pt(8.0 + 6.0 * a.cos(), 9.5 + 2.2 * a.sin())
+                })
+                .collect();
+            painter.add(Shape::closed_line(pts, ink));
+            painter.line_segment([pt(8.0, 7.3), pt(8.0, 3.0)], ink);
+        }
+        LaneIcon::Clap => {
+            let mut f1 = vec![pt(5.5, 9.0)];
+            f1.extend(arc(6.5, 4.0, 1.0, 1.0, std::f32::consts::PI, std::f32::consts::TAU, 8));
+            f1.push(pt(7.5, 8.0));
+            painter.add(Shape::line(f1, ink));
+            let mut f2 = vec![pt(7.5, 7.5)];
+            f2.extend(arc(8.5, 3.0, 1.0, 1.0, std::f32::consts::PI, std::f32::consts::TAU, 8));
+            f2.push(pt(9.5, 7.5));
+            painter.add(Shape::line(f2, ink));
+            let mut palm = vec![pt(9.5, 7.0)];
+            palm.extend(arc(10.5, 4.5, 1.0, 1.0, std::f32::consts::PI, std::f32::consts::TAU, 8));
+            palm.extend(arc(7.5, 10.0, 4.0, 4.0, 0.0, std::f32::consts::FRAC_PI_2, 8));
+            palm.push(pt(7.0, 14.0));
+            palm.extend(arc(7.0, 10.5, 3.5, 3.5, std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2 + 0.93, 6));
+            palm.push(pt(2.5, 10.3));
+            palm.extend(arc(3.3, 9.7, 1.0, 1.0, 2.5, 5.64, 6));
+            palm.push(pt(5.5, 11.0));
+            painter.add(Shape::line(palm, ink));
+        }
+        LaneIcon::Slide => {
+            let cubic = |p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), steps: usize| -> Vec<Pos2> {
+                (0..=steps)
+                    .map(|i| {
+                        let t = i as f32 / steps as f32;
+                        let u = 1.0 - t;
+                        let x = u * u * u * p0.0 + 3.0 * u * u * t * p1.0 + 3.0 * u * t * t * p2.0 + t * t * t * p3.0;
+                        let y = u * u * u * p0.1 + 3.0 * u * u * t * p1.1 + 3.0 * u * t * t * p2.1 + t * t * t * p3.1;
+                        pt(x, y)
+                    })
+                    .collect()
+            };
+            let mut wave = cubic((2.0, 9.5), (4.0, 6.0), (6.0, 6.0), (8.0, 9.5), 10);
+            wave.extend(cubic((8.0, 9.5), (10.0, 13.0), (12.0, 13.0), (14.0, 9.5), 10).into_iter().skip(1));
+            painter.add(Shape::line(wave, ink));
+        }
+        LaneIcon::Tick => {
+            painter.circle_filled(pt(8.0, 8.0), 2.2 * s, colour);
+        }
+        LaneIcon::File => {
+            painter.add(Shape::closed_line(vec![pt(4.0, 2.5), pt(9.0, 2.5), pt(12.0, 5.5), pt(12.0, 13.5), pt(4.0, 13.5)], ink));
+            for (x, y0, y1) in [(6.5, 11.0, 9.0), (8.5, 11.5, 8.0), (10.5, 11.0, 9.5)] {
+                painter.line_segment([pt(x, y0), pt(x, y1)], ink);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

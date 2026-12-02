@@ -94,16 +94,16 @@ impl Application {
         let canonical = source
             .canonicalize()
             .map_err(|e| format!("Opening {}: {e}", source.display()))?;
-        let extension = canonical
+        let raw_ext = canonical
             .extension()
             .and_then(|ext| ext.to_str())
             .map(str::to_ascii_lowercase)
-            .filter(|ext| matches!(ext.as_str(), "wav" | "ogg" | "mp3"))
-            .ok_or("Choose a WAV, OGG, or MP3 sample.")?;
+            .filter(|ext| matches!(ext.as_str(), "wav" | "ogg" | "mp3" | "flac"))
+            .ok_or("Choose a WAV, OGG, MP3, or FLAC sample.")?;
 
-        // 1. If the file is already inside the mapset folder, reuse its existing lane or register
-        //    the on-disk file directly without duplicating bytes into pending.
-        if canonical.starts_with(&root) {
+        // 1. If an osu!-native file is already inside the mapset folder, reuse its existing lane or
+        //    register the on-disk file directly without duplicating bytes into pending.
+        if raw_ext != "flac" && canonical.starts_with(&root) {
             let hits = doc.composer.hitsounds();
             let existing = hits
                 .lanes()
@@ -155,12 +155,8 @@ impl Application {
             }
         }
 
-        // 2. External file: validate, decode, stage in pending under a safe non-standard name.
-        let bytes = std::fs::read(&canonical).map_err(|e| format!("Reading sample: {e}"))?;
-        let clip = dawsu_audio::decode(&canonical)?;
-        if !std::fs::read(&canonical).is_ok_and(|current| current == bytes) {
-            return Err("The sample changed while it was being read. Choose it again.".into());
-        }
+        // 2. External file (or FLAC transcoded to WAV16): validate, decode, stage in pending under a safe non-standard name.
+        let (extension, bytes, clip) = stage_sample_source(&canonical)?;
         let original_stem = canonical
             .file_stem()
             .and_then(|s| s.to_str())
@@ -227,6 +223,133 @@ impl Application {
             self.bump_view_revision();
         }
         Ok(shown)
+    }
+
+    /// Commits a new saved `lane_order` as a single non-dirty Undo step (`"Reorder lanes"`) and
+    /// persists the updated lane layout to the session.
+    pub fn reorder_lanes(&mut self, order: Vec<String>) -> Result<(), String> {
+        if self.busy || self.is_stroke_open() {
+            return Err("Finish the current edit before reordering lanes".into());
+        }
+        let doc = self.document.as_mut().ok_or("No difficulty is open")?;
+        let mut next = doc.lane_layout.clone().unwrap_or_default();
+        let before = next.lane_order.clone();
+        next.lane_order = order;
+        next.normalise();
+        if next.lane_order == before {
+            return Ok(());
+        }
+        let after = next.lane_order.clone();
+        let old_pos = doc.composer.history.position();
+        doc.lane_order_history.retain(|&step, _| step <= old_pos);
+        if old_pos >= dawsu_editor::history::MAX_HISTORY_STEPS {
+            doc.lane_order_history = doc
+                .lane_order_history
+                .iter()
+                .filter_map(|(&step, pair)| step.checked_sub(1).filter(|&s| s >= 1).map(|s| (s, pair.clone())))
+                .collect();
+        }
+        let _ = doc.composer.history.apply::<(), ()>("Reorder lanes", false, |_| Ok(()));
+        let new_pos = doc.composer.history.position();
+        doc.lane_order_history.insert(new_pos, (before, after));
+        doc.lane_layout = Some(next);
+        let _ = self.save_session();
+        self.bump_view_revision();
+        Ok(())
+    }
+
+    pub(crate) fn undo_with_layout(&mut self) -> Result<(), String> {
+        let slot = self.active_lane_slot();
+        let mut layout_changed = false;
+        {
+            let doc = self.document.as_mut().ok_or("Open a difficulty first")?;
+            let before_pos = doc.composer.history.position();
+            let is_reorder = before_pos > 0
+                && doc.composer.history.steps().get(before_pos - 1).copied()
+                    == Some("Reorder lanes");
+            doc.composer.undo();
+            if doc.composer.history.position() < before_pos
+                && is_reorder
+                && let Some((prev_order, _)) = doc.lane_order_history.get(&before_pos).cloned()
+            {
+                let mut layout = doc.lane_layout.clone().unwrap_or_default();
+                layout.lane_order = prev_order;
+                layout.normalise();
+                doc.lane_layout = Some(layout);
+                layout_changed = true;
+            }
+        }
+        self.restore_active_lane(slot);
+        if layout_changed {
+            let _ = self.save_session();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn redo_with_layout(&mut self) -> Result<(), String> {
+        let slot = self.active_lane_slot();
+        let mut layout_changed = false;
+        {
+            let doc = self.document.as_mut().ok_or("Open a difficulty first")?;
+            let before_pos = doc.composer.history.position();
+            doc.composer.redo();
+            let after_pos = doc.composer.history.position();
+            if after_pos > before_pos {
+                let is_reorder = after_pos > 0
+                    && doc.composer.history.steps().get(after_pos - 1).copied()
+                        == Some("Reorder lanes");
+                if is_reorder
+                    && let Some((_, next_order)) = doc.lane_order_history.get(&after_pos).cloned()
+                {
+                    let mut layout = doc.lane_layout.clone().unwrap_or_default();
+                    layout.lane_order = next_order;
+                    layout.normalise();
+                    doc.lane_layout = Some(layout);
+                    layout_changed = true;
+                }
+            }
+        }
+        self.restore_active_lane(slot);
+        if layout_changed {
+            let _ = self.save_session();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply_lane_order_for_history_jump(&mut self, from_pos: usize, to_pos: usize) {
+        let mut layout_changed = false;
+        if let Some(doc) = self.document.as_mut() {
+            let steps = doc.composer.history.steps();
+            let reorder_steps: Vec<bool> = steps.into_iter().map(|s| s == "Reorder lanes").collect();
+            if to_pos < from_pos {
+                for step in ((to_pos + 1)..=from_pos).rev() {
+                    if reorder_steps.get(step - 1).copied().unwrap_or(false)
+                        && let Some((prev_order, _)) = doc.lane_order_history.get(&step).cloned()
+                    {
+                        let mut layout = doc.lane_layout.clone().unwrap_or_default();
+                        layout.lane_order = prev_order;
+                        layout.normalise();
+                        doc.lane_layout = Some(layout);
+                        layout_changed = true;
+                    }
+                }
+            } else if to_pos > from_pos {
+                for step in (from_pos + 1)..=to_pos {
+                    if reorder_steps.get(step - 1).copied().unwrap_or(false)
+                        && let Some((_, next_order)) = doc.lane_order_history.get(&step).cloned()
+                    {
+                        let mut layout = doc.lane_layout.clone().unwrap_or_default();
+                        layout.lane_order = next_order;
+                        layout.normalise();
+                        doc.lane_layout = Some(layout);
+                        layout_changed = true;
+                    }
+                }
+            }
+        }
+        if layout_changed {
+            let _ = self.save_session();
+        }
     }
 
     pub fn delete_lane(
@@ -482,6 +605,55 @@ fn fresh_lane_files(
         }
     }
     Ok(candidates)
+}
+
+/// Decodes an audio sample file (`.wav`, `.ogg`, `.mp3`, `.flac`) and returns `(extension, bytes, clip)`
+/// suitable for staging into an osu! mapset. `.flac` inputs are transcoded cleanly to 16-bit PCM WAV
+/// because osu! does not play raw `.flac` hitsounds.
+pub(crate) fn stage_sample_source(
+    source: &Path,
+) -> Result<(String, Vec<u8>, std::sync::Arc<dawsu_audio::AudioClip>), String> {
+    let raw_ext = source
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+        .filter(|ext| matches!(ext.as_str(), "wav" | "ogg" | "mp3" | "flac"))
+        .ok_or("Choose a WAV, OGG, MP3, or FLAC sample.")?;
+    let bytes = std::fs::read(source).map_err(|e| format!("Reading sample: {e}"))?;
+    let clip = dawsu_audio::decode(source)?;
+    if !std::fs::read(source).is_ok_and(|current| current == bytes) {
+        return Err("The sample changed while it was being read. Choose it again.".into());
+    }
+    if raw_ext == "flac" {
+        let wav = encode_clip_wav16(&clip)?;
+        return Ok(("wav".into(), wav, clip));
+    }
+    Ok((raw_ext, bytes, clip))
+}
+
+fn encode_clip_wav16(clip: &dawsu_audio::AudioClip) -> Result<Vec<u8>, String> {
+    let channels = u16::try_from(clip.channels.max(1)).map_err(|_| "Unsupported channel count")?;
+    let rate = clip.sample_rate.max(1);
+    let data_bytes = u32::try_from(clip.samples.len().saturating_mul(2))
+        .map_err(|_| "Sample is too long to encode as WAV")?;
+    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36u32.saturating_add(data_bytes)).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&channels.to_le_bytes());
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate.saturating_mul(u32::from(channels) * 2)).to_le_bytes());
+    wav.extend_from_slice(&(channels * 2).to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    for &sample in &clip.samples {
+        let s = if sample.is_finite() { sample.clamp(-1.0, 1.0) } else { 0.0 };
+        wav.extend_from_slice(&((s * 32767.0).round() as i16).to_le_bytes());
+    }
+    Ok(wav)
 }
 
 #[cfg(test)]

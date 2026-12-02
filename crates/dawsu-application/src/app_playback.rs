@@ -70,6 +70,14 @@ impl Application {
             .map(|a| a.position_ms())
             .unwrap_or(self.playback_start)
     }
+    /// Stationary playback-start anchor used by Return-to-Playback on stop.
+    pub fn return_position_ms(&self) -> f64 {
+        if self.is_playing() {
+            self.return_position
+        } else {
+            self.position_ms()
+        }
+    }
     pub fn duration_ms(&self) -> f64 {
         self.song
             .as_ref()
@@ -880,6 +888,10 @@ impl Application {
                     strip_id: self.mixer_fx.strip_id_for_sample(cue.sample()),
                 });
             }
+        }
+        if self.keysounds_playback {
+            sounds.extend(crate::keysound_ops::scheduled_keysound_cues(self));
+            sounds.sort_by(|a, b| a.at_ms.total_cmp(&b.at_ms));
         }
         (sounds, midi_cues)
     }

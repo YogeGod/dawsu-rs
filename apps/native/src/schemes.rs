@@ -45,20 +45,82 @@ pub type Resolved = BTreeMap<&'static str, String>;
 
 use crate::colour::js_round;
 
-/// `hexToRgb`: `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa` (the `#` optional); anything else is black.
-pub fn hex_to_rgb(hex: &str) -> (u8, u8, u8) {
-    let s = hex.trim();
-    let s = s.strip_prefix('#').unwrap_or(s);
-    if !s.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return (0, 0, 0);
+/// Parses CSS hex (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`) and `rgb(...)` / `rgba(...)` strings
+/// into unpremultiplied `(r, g, b, a)` bytes losslessly without rounding through premultiplication.
+pub fn parse_css_rgba(value: &str) -> Option<(u8, u8, u8, u8)> {
+    let s = value.trim();
+    if let Some(inner) = s
+        .strip_prefix("rgba(")
+        .or_else(|| s.strip_prefix("rgb("))
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+        if parts.len() != 3 && parts.len() != 4 {
+            return None;
+        }
+        let r = parts[0].parse::<f64>().ok()?.round().clamp(0.0, 255.0) as u8;
+        let g = parts[1].parse::<f64>().ok()?.round().clamp(0.0, 255.0) as u8;
+        let b = parts[2].parse::<f64>().ok()?.round().clamp(0.0, 255.0) as u8;
+        let a = if let Some(alpha_str) = parts.get(3) {
+            let alpha = alpha_str.parse::<f64>().ok()?;
+            if !alpha.is_finite() {
+                return None;
+            }
+            (alpha.clamp(0.0, 1.0) * 255.0).round() as u8
+        } else {
+            255
+        };
+        return Some((r, g, b, a));
     }
-    let full = match s.len() {
-        3 | 4 => s[..3].chars().flat_map(|c| [c, c]).collect::<String>(),
-        6 | 8 => s[..6].to_string(),
-        _ => return (0, 0, 0),
-    };
-    let n = u32::from_str_radix(&full, 16).unwrap_or(0);
-    ((n >> 16) as u8, (n >> 8) as u8, n as u8)
+    let hex = s.strip_prefix('#').unwrap_or(s);
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let hex_byte = |pair: &str| u8::from_str_radix(pair, 16).ok();
+    match hex.len() {
+        3 => Some((
+            u8::from_str_radix(&hex[0..1], 16).ok()? * 17,
+            u8::from_str_radix(&hex[1..2], 16).ok()? * 17,
+            u8::from_str_radix(&hex[2..3], 16).ok()? * 17,
+            255,
+        )),
+        4 => Some((
+            u8::from_str_radix(&hex[0..1], 16).ok()? * 17,
+            u8::from_str_radix(&hex[1..2], 16).ok()? * 17,
+            u8::from_str_radix(&hex[2..3], 16).ok()? * 17,
+            u8::from_str_radix(&hex[3..4], 16).ok()? * 17,
+        )),
+        6 => Some((hex_byte(&hex[0..2])?, hex_byte(&hex[2..4])?, hex_byte(&hex[4..6])?, 255)),
+        8 => Some((
+            hex_byte(&hex[0..2])?,
+            hex_byte(&hex[2..4])?,
+            hex_byte(&hex[4..6])?,
+            hex_byte(&hex[6..8])?,
+        )),
+        _ => None,
+    }
+}
+
+/// Parses CSS hex / `rgb(...)` / `rgba(...)` strings into an egui `Color32`.
+pub fn parse_css_color(value: &str) -> Option<Color32> {
+    let (r, g, b, a) = parse_css_rgba(value)?;
+    Some(Color32::from_rgba_unmultiplied(r, g, b, a))
+}
+
+/// Serializes a `Color32` back to `#rrggbb` (opaque) or `#rrggbbaa` (translucent) losslessly.
+#[cfg(test)]
+pub fn color_to_css(color: Color32) -> String {
+    let [r, g, b, a] = color.to_srgba_unmultiplied();
+    if a == 255 {
+        format!("#{r:02x}{g:02x}{b:02x}")
+    } else {
+        format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+    }
+}
+
+/// `hexToRgb`: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, or `rgb(...)`/`rgba(...)`; invalid is black.
+pub fn hex_to_rgb(hex: &str) -> (u8, u8, u8) {
+    parse_css_rgba(hex).map_or((0, 0, 0), |(r, g, b, _)| (r, g, b))
 }
 
 /// `rgbToHex`: each channel rounded and kept within 0–255, the alpha byte after when given.
@@ -241,7 +303,7 @@ pub const COLOR_ROWS: [Row; 9] = [
     row("gridBg", "Grid Colors", "Background", "canvas", false, false, true),
     row("gridLines", "Grid Colors", "Grid Lines", "barLine", true, false, true),
     row("gridCycle", "Grid Colors", "Cycle Region", "cycle", false, false, false),
-    row("rulerBg", "Ruler Colors", "Background", "ruler", false, false, false),
+    row("rulerBg", "Ruler Colors", "Background", "ruler", false, false, true),
     row("rulerInactive", "Ruler Colors", "Inactive Cycle", "locator", true, false, false),
     row("rulerActive", "Ruler Colors", "Active Cycle", "cycle", true, false, false),
     row("rulerReverse", "Ruler Colors", "Reverse Cycle", "reverse", true, false, false),
@@ -328,58 +390,93 @@ pub fn resolve_palette(config: &ColorConfig) -> Resolved {
     base
 }
 
-/// The native palette for `config`: the keys Tauri sets on its `--editor-*` variables; the
-/// rest (family colours, play, warning) stay as tokens.css has them.
+/// The native palette for `config`: maps every resolved CSS color (including `rgba(...)` grid
+/// lines, ruler, row stripes, overview, and playhead) losslessly without black fallbacks.
 pub fn native_palette(config: &ColorConfig) -> Palette {
     let r = resolve_palette(config);
-    let c = |key: &str| {
-        let (red, green, blue) = hex_to_rgb(&r[key]);
-        Color32::from_rgb(red, green, blue)
+    let c = |key: &str, fallback: Color32| {
+        r.get(key)
+            .and_then(|value| parse_css_color(value))
+            .unwrap_or(fallback)
     };
     Palette {
-        canvas: c("canvas"),
-        panel: c("panel"),
-        chrome: c("chrome"),
-        control: c("control"),
-        hover: c("hover"),
-        selected: c("selected"),
-        border: c("border"),
-        grid: c("grid"),
-        major: c("major"),
-        text: c("text"),
-        secondary: c("secondary"),
-        muted: c("muted"),
-        accent: c("accent"),
-        focus: c("focus"),
-        error: c("reverse"),
+        canvas: c("canvas", DARK.canvas),
+        panel: c("panel", DARK.panel),
+        chrome: c("chrome", DARK.chrome),
+        control: c("control", DARK.control),
+        hover: c("hover", DARK.hover),
+        selected: c("selected", DARK.selected),
+        border: c("border", DARK.border),
+        grid: c("grid", DARK.grid),
+        major: c("major", DARK.major),
+        ruler: c("ruler", DARK.ruler),
+        ruler_bar: c("rulerBar", DARK.ruler_bar),
+        alternate_row: c("alternateRow", DARK.alternate_row),
+        active_row: c("activeRow", DARK.active_row),
+        group: c("group", DARK.group),
+        volume: c("volume", DARK.volume),
+        overview: c("overview", DARK.overview),
+        grid_sub: c("gridSub", DARK.grid_sub),
+        grid_beat: c("gridBeat", DARK.grid_beat),
+        grid_bar: c("gridBar", DARK.grid_bar),
+        playhead: c("playhead", DARK.playhead),
+        text: c("text", DARK.text),
+        secondary: c("secondary", DARK.secondary),
+        muted: c("muted", DARK.muted),
+        accent: c("accent", DARK.accent),
+        focus: c("focus", DARK.focus),
+        error: c("reverse", DARK.error),
         ..DARK
     }
 }
 
-fn path() -> std::path::PathBuf {
-    dawsu_application::data_folder().join("colour-scheme.json")
-}
-
-/// `readColorConfig`: the saved choice, Obsidian when there is none or it does not read.
-pub fn read() -> ColorConfig {
-    let mut config = std::fs::read_to_string(path()).ok().and_then(|s| serde_json::from_str::<ColorConfig>(&s).ok()).unwrap_or_default();
+fn sanitize_config(mut config: ColorConfig) -> ColorConfig {
     if !SCHEMES.iter().any(|s| s.0 == config.scheme) {
         config.scheme = obsidian();
+    }
+    config.rows.retain(|k, v| {
+        COLOR_ROWS.iter().any(|r| r.id == k) && v.h.is_finite() && v.s.is_finite() && v.b.is_finite()
+    });
+    for hsb in config.rows.values_mut() {
+        hsb.h = hsb.h.rem_euclid(360.0);
+        hsb.s = hsb.s.clamp(0.0, 1.0);
+        hsb.b = hsb.b.clamp(0.0, 1.0);
     }
     config
 }
 
-/// `updateColorConfig`: saves the choice (a failed write is ignored, as in Tauri) and draws with it.
-pub fn apply(ctx: &egui::Context, config: &ColorConfig) {
-    if let Ok(json) = serde_json::to_string(config) {
-        let _ = dawsu_foundation::safe_write::write_new(&path(), json.as_bytes());
-    }
+/// Reads the persisted colour scheme from `<data_root>/colour-scheme.json`, defaulting to Obsidian.
+pub fn read_in(data_root: &std::path::Path) -> ColorConfig {
+    let file = data_root.join("colour-scheme.json");
+    let config = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|s| serde_json::from_str::<ColorConfig>(&s).ok())
+        .unwrap_or_default();
+    sanitize_config(config)
+}
+
+/// Persists `config` atomically to `<data_root>/colour-scheme.json` via `safe_write`.
+pub fn write_in(data_root: &std::path::Path, config: &ColorConfig) -> Result<(), String> {
+    let clean = sanitize_config(config.clone());
+    std::fs::create_dir_all(data_root).map_err(|e| e.to_string())?;
+    let json = serde_json::to_vec_pretty(&clean).map_err(|e| e.to_string())?;
+    dawsu_foundation::safe_write::write_new(&data_root.join("colour-scheme.json"), &json)
+        .map_err(|e| e.to_string())
+}
+
+/// Persists `config` into `data_root` and applies its palette immediately to `ctx`.
+pub fn apply_in(ctx: &egui::Context, data_root: &std::path::Path, config: &ColorConfig) {
+    let _ = write_in(data_root, config);
     crate::theme::set_palette(ctx, native_palette(config));
 }
 
-fn swatch(hex: &str) -> Color32 {
-    let (r, g, b) = hex_to_rgb(hex);
-    Color32::from_rgb(r, g, b)
+/// `readColorConfig`: the saved choice in the default data folder, Obsidian when missing/unreadable.
+pub fn read() -> ColorConfig {
+    read_in(&dawsu_application::data_folder())
+}
+
+fn swatch(css: &str) -> Color32 {
+    parse_css_color(css).unwrap_or(Color32::BLACK)
 }
 
 /// `shownRowHex`: the colour a row's swatch shows, none while the row is off.
@@ -408,6 +505,7 @@ pub fn tab(ui: &mut egui::Ui, config: &ColorConfig, expanded: &mut Option<&'stat
             ui.painter().rect_filled(rect.shrink(3.0), 4.0, swatch(hex));
             let ring = if active { egui::Stroke::new(2.0, p.accent) } else if response.hovered() { egui::Stroke::new(1.0, p.text) } else { egui::Stroke::new(1.0, p.border) };
             ui.painter().rect_stroke(rect.shrink(1.0), 5.0, ring, egui::StrokeKind::Inside);
+            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
             if response.on_hover_text(name).clicked() && !active {
                 next = Some(ColorConfig { scheme: id.into(), ..config.clone() });
             }
@@ -515,5 +613,45 @@ mod tests {
     #[test]
     fn obsidian_is_the_palette_the_app_had() {
         assert_eq!(native_palette(&ColorConfig::default()), DARK);
+    }
+
+    #[test]
+    fn parse_css_color_handles_hex_and_rgba_losslessly() {
+        assert_eq!(parse_css_color("#5ac8fa"), Some(Color32::from_rgb(0x5a, 0xc8, 0xfa)));
+        assert_eq!(parse_css_color("#fff"), Some(Color32::from_rgb(255, 255, 255)));
+        assert_eq!(parse_css_color("#5ac8fa80"), Some(Color32::from_rgba_unmultiplied(0x5a, 0xc8, 0xfa, 0x80)));
+        assert_eq!(parse_css_color("rgba(255,255,255,.04)"), Some(Color32::from_rgba_unmultiplied(255, 255, 255, 10)));
+        assert_eq!(parse_css_color("rgba(255,255,255,.07)"), Some(Color32::from_rgba_unmultiplied(255, 255, 255, 18)));
+        assert_eq!(parse_css_color("rgba(255,255,255,.26)"), Some(Color32::from_rgba_unmultiplied(255, 255, 255, 66)));
+        assert_eq!(parse_css_color("rgb(35, 40, 49)"), Some(Color32::from_rgb(35, 40, 49)));
+        assert_eq!(parse_css_color("not-a-color"), None);
+        // Lossless round-trip for opaque & translucent colors.
+        for c in [
+            Color32::from_rgb(0x23, 0x28, 0x31),
+            Color32::from_rgba_unmultiplied(0x5a, 0xc8, 0xfa, 0x40),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 66),
+        ] {
+            let css = color_to_css(c);
+            assert_eq!(parse_css_color(&css), Some(c), "css={css}");
+        }
+    }
+
+    #[test]
+    fn color_config_persists_losslessly_and_populates_all_schemes() {
+        let scratch = dawsu_test_support::Scratch::new("schemes-roundtrip");
+        let mut cfg = ColorConfig { scheme: "slate".into(), rows: BTreeMap::new() };
+        cfg.rows.insert("accent".into(), Hsb { h: 195.0, s: 0.72, b: 0.91 });
+        cfg.rows.insert("rulerBg".into(), Hsb { h: 210.0, s: 0.35, b: 0.18 });
+        let dir = scratch.path("data");
+        write_in(&dir, &cfg).unwrap();
+        let reloaded = read_in(&dir);
+        assert_eq!(reloaded, cfg);
+
+        for (id, _, _) in SCHEMES {
+            let pal = native_palette(&ColorConfig { scheme: id.into(), rows: BTreeMap::new() });
+            assert_ne!(pal.ruler, Color32::BLACK, "{id} ruler must parse cleanly");
+            assert_ne!(pal.grid_bar, Color32::TRANSPARENT, "{id} grid_bar must parse cleanly");
+            assert_ne!(pal.alternate_row, Color32::BLACK, "{id} alternate_row must parse cleanly");
+        }
     }
 }
