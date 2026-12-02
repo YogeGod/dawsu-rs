@@ -14,7 +14,7 @@ osu! mappers editing hitsounds across difficulties, authoring custom drum kits, 
 
 Edit, audition, share across difficulties, verify, and safely export osu! map audio in a familiar DAW-style arrangement while matching osu!lazer timing, slider, combo, and format semantics.
 
-Shipped in `v1.4.0-alpha.1`:
+Shipped in `v1.5.0-alpha.1`:
 
 - Hitsound timeline editor with 3-path mapset intake, bundled synthetic practice mapset, fast `osu!.db`-cached Songs browser, seven editing tools, Rhythm Gallery presets, live tap recording (`Numpad 1–9` / `A–L`), Volume and Mixer panel, and pitch-preserving playback speed (`25%`–`150%`).
 - Shared Base Layer across difficulties with live `Matched / Empty / Orphaned` counts, non-destructive per-difficulty lane rules, and green-line-only volume curves.
