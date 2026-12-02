@@ -11,7 +11,6 @@ mod announce;
 mod bounce;
 mod chrome;
 mod crash;
-mod updater;
 mod grid;
 mod wave;
 mod header;
@@ -89,6 +88,7 @@ mod workspace_zones;
 mod smoke_tests;
 
 use dawsu_application::Application;
+use dawsu_updater as updater;
 use eframe::egui;
 use std::path::PathBuf;
 use std::time::Duration;

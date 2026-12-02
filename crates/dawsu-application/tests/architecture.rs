@@ -29,7 +29,6 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("apps/native/src/roll.rs", 1140),
     ("apps/native/src/start.rs", 1447),
     ("apps/native/src/timeline.rs", 1980),
-    ("apps/native/src/updater.rs", 1305),
     ("crates/dawsu-application/src/app_drum_vst.rs", 1095),
     ("crates/dawsu-application/src/app_editing.rs", 1051),
     ("crates/dawsu-application/src/app_playback.rs", 883),
@@ -44,7 +43,7 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("crates/dawsu-application/src/keysound_session.rs", 2488),
     ("crates/dawsu-application/src/lib.rs", 1199),
     ("crates/dawsu-application/src/mixer_fx.rs", 1474),
-    ("crates/dawsu-application/src/mixes.rs", 1809),
+    ("crates/dawsu-application/src/mixes.rs", 1763),
     ("crates/dawsu-application/src/node_graph.rs", 1611),
     ("crates/dawsu-application/src/output.rs", 2378),
     ("crates/dawsu-application/src/recovery.rs", 880),
@@ -52,7 +51,7 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("crates/dawsu-application/src/view.rs", 956),
     ("crates/dawsu-application/src/vst3.rs", 1352),
     ("crates/dawsu-audio-instruments/src/sfz.rs", 872),
-    ("crates/dawsu-audio/src/lib.rs", 2875),
+    ("crates/dawsu-audio/src/lib.rs", 2758),
     ("crates/dawsu-editor-composer/src/lib.rs", 1283),
     ("crates/dawsu-editor/src/tools.rs", 899),
     ("crates/dawsu-foundation/src/midi.rs", 925),
@@ -65,6 +64,7 @@ fn workspace_source_roots() -> Vec<(&'static str, PathBuf)> {
     let root = workspace_root();
     let crates = [
         "crates/dawsu-foundation",
+        "crates/dawsu-export",
         "crates/dawsu-osu-format",
         "crates/dawsu-hitsounding",
         "crates/dawsu-keysounding",
@@ -73,6 +73,7 @@ fn workspace_source_roots() -> Vec<(&'static str, PathBuf)> {
         "crates/dawsu-stems",
         "crates/dawsu-songs",
         "crates/dawsu-media-pool",
+        "crates/dawsu-updater",
         "crates/dawsu-graph",
         "crates/dawsu-graph-audio",
         "crates/dawsu-editor",
@@ -110,9 +111,11 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
         ),
         // Layer 4 · Engines
         ("crates/dawsu-audio", &["dawsu-foundation"]),
+        ("crates/dawsu-export", &[]),
         ("crates/dawsu-audio-instruments", &["dawsu-foundation"]),
         ("crates/dawsu-stems", &["dawsu-foundation"]),
         ("crates/dawsu-media-pool", &["dawsu-foundation", "dawsu-audio"]),
+        ("crates/dawsu-updater", &["dawsu-foundation"]),
         ("crates/dawsu-graph", &["dawsu-foundation"]),
         (
             "crates/dawsu-graph-audio",
@@ -150,6 +153,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
                 "dawsu-editor",
                 "dawsu-editor-composer",
                 "dawsu-audio",
+                "dawsu-export",
                 "dawsu-audio-instruments",
                 "dawsu-stems",
                 "dawsu-songs",
@@ -167,6 +171,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
                 "dawsu-editor",
                 "dawsu-application",
                 "dawsu-hitsounding",
+                "dawsu-updater",
             ],
         ),
     ];
@@ -198,7 +203,6 @@ fn dawsu_application_does_not_add_new_external_dependencies() {
     let allowed_external = [
         "serde",
         "serde_json",
-        "vorbis_rs",
     ];
     let text = fs::read_to_string(
         workspace_root()

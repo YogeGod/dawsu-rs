@@ -65,8 +65,8 @@ jobs:
         shell: pwsh
         run: choco install innosetup --no-progress -y
 
-      - name: Run native app tests
-        run: cargo test -p dawsu-native --locked
+      - name: Run native app and updater tests
+        run: cargo test -p dawsu-native -p dawsu-updater --locked
 
       - name: Build release binary
         run: cargo build --release -p dawsu-native --locked

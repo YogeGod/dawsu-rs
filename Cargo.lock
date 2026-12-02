@@ -1136,6 +1136,7 @@ dependencies = [
  "dawsu-editor",
  "dawsu-editor-composer",
  "dawsu-editor-nodal",
+ "dawsu-export",
  "dawsu-foundation",
  "dawsu-graph",
  "dawsu-graph-audio",
@@ -1148,7 +1149,6 @@ dependencies = [
  "dawsu-test-support",
  "serde",
  "serde_json",
- "vorbis_rs",
 ]
 
 [[package]]
@@ -1204,6 +1204,14 @@ dependencies = [
  "dawsu-hitsounding",
  "dawsu-osu-format",
  "serde_json",
+]
+
+[[package]]
+name = "dawsu-export"
+version = "1.5.0-alpha.1"
+dependencies = [
+ "dawsu-test-support",
+ "vorbis_rs",
 ]
 
 [[package]]
@@ -1272,6 +1280,7 @@ dependencies = [
  "dawsu-foundation",
  "dawsu-hitsounding",
  "dawsu-test-support",
+ "dawsu-updater",
  "eframe",
  "egui_kittest",
  "image",
@@ -1317,6 +1326,16 @@ name = "dawsu-test-support"
 version = "1.5.0-alpha.1"
 dependencies = [
  "dawsu-foundation",
+ "serde_json",
+]
+
+[[package]]
+name = "dawsu-updater"
+version = "1.5.0-alpha.1"
+dependencies = [
+ "dawsu-foundation",
+ "dawsu-test-support",
+ "serde",
  "serde_json",
 ]
 

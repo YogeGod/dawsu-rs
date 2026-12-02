@@ -91,7 +91,7 @@ Root: HKA; Subkey: "Software\Classes\dawsu.Mapset\shell\open\command"; ValueType
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
-; Silent auto-update relaunch triggered by apps/native/src/updater.rs when /relaunch=1 is passed.
+; Silent auto-update relaunch triggered by dawsu-updater when /relaunch=1 is passed.
 Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: Relaunch
 
 [InstallDelete]

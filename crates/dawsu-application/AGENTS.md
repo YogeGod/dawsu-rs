@@ -2,7 +2,7 @@
 
 Thin use-case orchestrator (Layer 6): owns `Application` session state, command dispatch, async worker coordination, and O(1) `ViewStateToken` / `SceneSnapshot` projections.
 
-- May reference: workspace Layers 1–5 crates, `serde`, `serde_json`, and stdlib. Do not add new heavy native/ML/HTTP/archive deps (`vorbis_rs` is legacy debt slated for extraction to `dawsu-export`).
+- May reference workspace Layers 1–5 crates, `serde`, `serde_json`, and stdlib. Keep heavy native, ML, HTTP, and archive dependencies in their owning crates. Use `dawsu-export` for OGG encoding.
 - Must never reference: `egui`, `eframe`, `rfd`, `image`, or any UI toolkit.
 - Keep `Application` view fields `pub(crate)` and bump `view_revision` on every UI-visible mutation (ratchet down legacy `pub` fields in `src/lib.rs`, never add new ones).
 - Do not build new self-contained domain engines here — extract cohesive domains (`dawsu-songs`, `dawsu-export`, `dawsu-sound-sets`) into sibling crates with their own `AGENTS.md` and `tests/architecture.rs`.

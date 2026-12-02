@@ -1,0 +1,13 @@
+[package]
+name = "dawsu-export"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vorbis_rs = { workspace = true }
+
+[dev-dependencies]
+dawsu-test-support = { path = "../dawsu-test-support" }

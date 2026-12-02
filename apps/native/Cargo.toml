@@ -12,6 +12,7 @@ dawsu-application = { path = "../../crates/dawsu-application" }
 dawsu-editor = { path = "../../crates/dawsu-editor" }
 dawsu-foundation = { path = "../../crates/dawsu-foundation" }
 dawsu-hitsounding = { path = "../../crates/dawsu-hitsounding" }
+dawsu-updater = { path = "../../crates/dawsu-updater" }
 eframe = "0.37.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 rfd = "=0.17.2"
