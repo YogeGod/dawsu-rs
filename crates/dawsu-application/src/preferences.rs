@@ -214,4 +214,25 @@ mod tests {
             assert_eq!(app.preferences().autosave_interval_secs, expected, "{stored:?}");
         }
     }
+
+    #[test]
+    fn media_pool_preferences_default_autoplay_true_and_normalize_custom_folders() {
+        let fixture = Scratch::new("media-pool-preferences");
+        let root = fixture.path("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut folders = Vec::new();
+        for i in 0..20 {
+            folders.push(format!("custom_{i}"));
+        }
+        folders.push("custom_0".into()); // duplicate
+        folders.push("".into()); // empty
+        let json = serde_json::json!({ "custom_media_folders": folders }).to_string();
+        std::fs::write(root.join("preferences.json"), json).unwrap();
+        let app = crate::Application::with_data_root(root);
+        assert!(app.preferences().media_auto_play, "missing media_auto_play must default true");
+        assert_eq!(
+            app.preferences().custom_media_folders.len(),
+            crate::media_pool::MAX_CUSTOM_MEDIA_FOLDERS
+        );
+    }
 }

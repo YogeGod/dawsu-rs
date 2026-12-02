@@ -7,6 +7,9 @@ pub mod drum_view;
 pub mod export_manifest;
 pub mod folders;
 pub mod library;
+pub mod media_pool;
+pub mod media_pool_query;
+pub mod media_preview;
 pub mod mixer_fx;
 pub mod osu_link;
 pub mod practice;
@@ -256,6 +259,12 @@ pub struct Preferences {
     /// Seconds between timed recovery copies of a dirty difficulty; `0` is Off (default `30`).
     #[serde(default = "default_autosave_interval_secs")]
     pub autosave_interval_secs: u32,
+    /// User-added custom sample folders shown in the Media tab Location selector (max 16).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_media_folders: Vec<PathBuf>,
+    /// Auto-play samples when clicking or arrow-navigating rows in the Media tab (default true).
+    #[serde(default = "default_true")]
+    pub media_auto_play: bool,
 }
 
 /// Colour scheme preset and optional per-token HSB overrides stored in preferences.
@@ -353,6 +362,8 @@ impl Default for Preferences {
             practice_tried: false,
             preview_skin: None,
             autosave_interval_secs: DEFAULT_AUTOSAVE_INTERVAL_SECS,
+            custom_media_folders: Vec::new(),
+            media_auto_play: true,
         }
     }
 }
@@ -656,6 +667,8 @@ pub struct Application {
     drum_vst_state_b64: Option<String>,
     drum_vst_saved: Option<project::DrumVstSession>,
     async_jobs: async_jobs::AsyncJobsState,
+    pub(crate) listen_owner: media_preview::ListenOwner,
+    pub(crate) media_preview: media_preview::MediaPreviewState,
     #[cfg(test)]
     drum_vst_restore_hold: Option<Arc<AtomicBool>>,
 }
@@ -688,6 +701,8 @@ impl Application {
         preferences.master_gain = preferences.master_gain.clamp(0.2, 1.0);
         preferences.autosave_interval_secs =
             normalize_autosave_interval_secs(preferences.autosave_interval_secs);
+        preferences.custom_media_folders =
+            media_pool::normalize_custom_folders(preferences.custom_media_folders);
         let output = open_preferred_audio(&preferences, preferences.audio_buffer_ms);
         let (audio, error) = match output {
             Ok(engine) => (Some(engine), None),
@@ -879,6 +894,8 @@ impl Application {
             drum_vst_state_b64: None,
             drum_vst_saved: None,
             async_jobs: Default::default(),
+            listen_owner: media_preview::ListenOwner::None,
+            media_preview: Default::default(),
             #[cfg(test)]
             drum_vst_restore_hold: None,
         }
@@ -886,6 +903,9 @@ impl Application {
 
     pub fn document(&self) -> Option<&Document> {
         self.document.as_ref()
+    }
+    pub fn data_root(&self) -> &Path {
+        &self.data_root
     }
     pub fn has_dirty_beatmap(&self) -> bool {
         self.document.as_ref().is_some_and(|d| d.composer.dirty())
@@ -976,6 +996,7 @@ impl Application {
             || self.stem_separation.is_running()
             || self.async_jobs.is_active()
             || self.autosave_job.is_some()
+            || self.media_preview_has_active_work()
     }
 
     pub fn keymap(&self) -> &KeyMap {
