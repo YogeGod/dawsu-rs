@@ -149,8 +149,10 @@ fn timeline_tools_draw_select_delete_undo_redo_and_save_on_disk() {
         "Box-selecting the placed hit must select 1 hit"
     );
     assert!(
-        harness.query_by_label_contains("1 hit selected ·").is_some(),
-        "Inspector should display visible '1 hit selected' count"
+        harness
+            .query_by_role_and_label(egui::accesskit::Role::Button, "Selection · 1 hit")
+            .is_some(),
+        "Inspector should display visible 'Selection · 1 hit' count"
     );
 
     // 5. Delete via real Delete key, then Ctrl+Z / Ctrl+Y / Ctrl+Z round-trip.
@@ -210,11 +212,16 @@ fn inspector_editing_volume_additions_undo_and_text_focus_isolation() {
     harness.run_steps(2);
     let sel_count = selection_count(harness.state());
     assert!(sel_count >= 4, "Ctrl+A should select all hits");
+    let want_header = if sel_count == 1 {
+        "Selection · 1 hit".to_string()
+    } else {
+        format!("Selection · {sel_count} hits")
+    };
     assert!(
         harness
-            .query_by_label_contains(&format!("{sel_count} hits selected ·"))
+            .query_by_role_and_label(egui::accesskit::Role::Button, &want_header)
             .is_some(),
-        "Inspector should display selection count"
+        "Inspector should display selection count in Cubase header ({want_header})"
     );
 
     // 1. Change selection volume via real Inspector '−5' button, verify UI + scene update, undo.
@@ -249,16 +256,21 @@ fn inspector_editing_volume_additions_undo_and_text_focus_isolation() {
     );
     assert!(harness.state().app.is_dirty());
 
-    // Also test switching Change mode to Set all -> Apply (100% default).
+    // Also test expanding Batch Volume & Scale and clicking Apply (100% Set all default).
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Batch Volume & Scale")
+        .click();
+    harness.run_steps(2);
     harness.get_by_label("Apply").click();
     harness.run_steps(2);
     let range_set_all = crate::inspector::selected_volume_range(&harness.state().lanes).unwrap();
     assert_eq!(range_set_all, (100, 100), "Set all Apply (100%) must set all selected hits to 100%");
     assert!(
         harness
-            .query_by_role_and_label(egui::accesskit::Role::Label, "100%")
-            .is_some(),
-        "Inspector volume readout must visibly update to '100%'"
+            .query_all_by_role_and_label(egui::accesskit::Role::Label, "100%")
+            .count()
+            >= 2,
+        "Inspector volume readout must visibly update to '100%' alongside Track Header gain readout"
     );
 
     // Undo twice to return to original volumes cleanly.
@@ -601,14 +613,20 @@ fn timeline_inspector_and_edit_dialog_fit_cramped_viewport() {
         assert_label_in_viewport(&harness, tool_label, "1024x640 tool controls");
     }
 
-    // 3. Inspector primary controls must fit inside 1024x640 viewport.
+    // 3. Inspector primary controls must fit inside 1024x640 viewport (empty + selected states).
     let insp_rect = harness
         .state()
         .zones
         .left_inspector
         .expect("Left Inspector panel must render at 1024x640");
     assert_rect_in_viewport(insp_rect, viewport, "1024x640 Inspector panel");
-    assert_label_in_viewport(&harness, "Scale by volume…", "1024x640 Inspector primary control");
+    assert_label_in_viewport(&harness, "Selection", "1024x640 Selection header");
+    assert_label_in_viewport(&harness, "Nothing selected", "1024x640 empty Selection state");
+    assert_label_in_viewport(&harness, "Batch Volume & Scale", "1024x640 Batch Volume header");
+    harness.key_press_modifiers(CTRL, egui::Key::A);
+    harness.run_steps(2);
+    assert_label_in_viewport(&harness, "Start", "1024x640 Selection Start control");
+    assert_label_in_viewport(&harness, "Move", "1024x640 Selection Move button");
 
     // 4. Edit dialog Apply/Cancel buttons must fit inside 1024x640 viewport.
     click_menu_item(&mut harness, "Edit", "Scale by volume…");

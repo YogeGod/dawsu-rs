@@ -5,8 +5,8 @@
 //! right-to-center Media drag-and-drop, and `1024x640` cramped viewport verification.
 
 use super::{
-    CRAMPED_SIZE, DEFAULT_SIZE, assert_rect_in_viewport, build_harness_with_size,
-    copy_synthetic_multi_diff, open_copied_map, total_hits,
+    CRAMPED_SIZE, CTRL, DEFAULT_SIZE, assert_rect_in_viewport, build_harness,
+    build_harness_with_size, copy_synthetic_multi_diff, open_copied_map, total_hits,
 };
 use crate::{Native, theme, updater};
 use dawsu_application::Application;
@@ -336,4 +336,329 @@ fn wave2_q1_media_right_to_center_sample_drag_and_cramped_1024x640() {
         before_sample,
         "Dragging sample from Right Zone Media tab onto timeline lane header must replace its sample"
     );
+}
+
+#[test]
+fn wave2_q2_track_header_mute_solo_gain_and_presets() {
+    let scratch = Scratch::new("kittest-wave2-q2-track-header");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    harness.state_mut().app.reset_fresh_open_for_tests();
+    harness.run_steps(3);
+
+    // 1. Verify vertical ordering: Track Header -> Selection -> Sample & Routing -> Map Preview.
+    let mute_rect = harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Track mute")
+        .rect();
+    let sel_rect = harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Selection")
+        .rect();
+    let sample_routing_rect = harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Sample & Routing")
+        .rect();
+    let map_preview_rect = harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Map Preview")
+        .rect();
+    assert!(
+        mute_rect.bottom() <= sel_rect.top() + 8.0
+            && sel_rect.bottom() <= sample_routing_rect.top()
+            && sample_routing_rect.bottom() <= map_preview_rect.top(),
+        "Left Inspector vertical order mismatch: mute={mute_rect:?}, sel={sel_rect:?}, sample_routing={sample_routing_rect:?}, map_preview={map_preview_rect:?}"
+    );
+
+    // 2. Toggle Track Header Mute / Solo in Hitsounds mode and verify timeline lane state updates.
+    let active = harness.state().app.active_lane();
+    let muted_before = harness.state().scene.as_ref().unwrap().lanes[active].muted;
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Track mute")
+        .click();
+    harness.run_steps(2);
+    assert_ne!(
+        harness.state().scene.as_ref().unwrap().lanes[active].muted,
+        muted_before,
+        "Track mute button must toggle active lane mute state"
+    );
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Track mute")
+        .click();
+    harness.run_steps(2);
+
+    let solo_before = harness.state().scene.as_ref().unwrap().lanes[active].solo;
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Track solo")
+        .click();
+    harness.run_steps(2);
+    assert_ne!(
+        harness.state().scene.as_ref().unwrap().lanes[active].solo,
+        solo_before,
+        "Track solo button must toggle active lane solo state"
+    );
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Track solo")
+        .click();
+    harness.run_steps(2);
+
+    // 3. Apply a Track Preset gain ("Soft (70%)") and confirm scene lane gain updates.
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Track presets")
+        .click();
+    harness.run_steps(2);
+    harness.get_by_label("Soft (70%)").click();
+    harness.run_steps(2);
+    let gain_after = harness.state().scene.as_ref().unwrap().lanes[active].gain;
+    assert!(
+        (gain_after - 0.70).abs() < 0.02,
+        "Soft (70%) Track Preset must set active lane gain to 0.70, got {gain_after}"
+    );
+
+    // 4. Drums mode: Track presets offers "Open Drum Map…" and opens Drum setup modal.
+    harness.get_by_label("Drums").click();
+    harness.run_steps(3);
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Track presets")
+        .click();
+    harness.run_steps(2);
+    harness.get_by_label("Open Drum Map…").click();
+    harness.run_steps(2);
+    assert!(
+        harness.state().drum_ui.setup,
+        "Open Drum Map… inside Track presets must open the Drum Map setup dialog"
+    );
+    harness.state_mut().drum_ui.setup = false;
+    harness.run_steps(2);
+
+    // 5. Keysounds mode: works cleanly with 0 tracks ("No tracks") and with >=1 track (M/S + velocity).
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds")
+        .click();
+    harness.run_steps(3);
+    assert!(harness.state().keys_mode);
+    {
+        let s = harness.state_mut();
+        s.roll.send(&mut s.app, serde_json::json!({ "kind": "add_track", "name": "Lead" }));
+        let tid = s.roll.summary.as_ref().unwrap().tracks[0].id;
+        s.roll.send(&mut s.app, serde_json::json!({ "kind": "select_track", "trackId": tid }));
+    }
+    harness.run_steps(3);
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Track mute")
+        .click();
+    harness.run_steps(2);
+    assert!(
+        harness.state().roll.summary.as_ref().unwrap().active().unwrap().muted,
+        "Track mute in Keysounds mode must mute the active keysound track"
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(egui::accesskit::Role::Slider, "Track velocity")
+            .is_some(),
+        "Keysounds Track Header must expose accessible Track velocity slider"
+    );
+    harness.state_mut().roll.typing.velocity = 127;
+    harness.run_steps(2);
+    let vel_rect = harness
+        .get_by_role_and_label(egui::accesskit::Role::Label, "Vel 127")
+        .rect();
+    assert!(
+        vel_rect.height() <= 22.0,
+        "Keysounds 'Vel 127' readout must remain single-line without wrapping: {vel_rect:?}"
+    );
+    assert!(harness.state().app.error().is_none());
+}
+
+#[test]
+fn wave2_q3_decluttered_selection_subsections_scale_undo_and_no_dupes() {
+    let scratch = Scratch::new("kittest-wave2-q3-selection");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness_with_size(&scratch, CRAMPED_SIZE);
+    open_copied_map(&mut harness, source);
+    harness.state_mut().app.reset_fresh_open_for_tests();
+    harness.run_steps(3);
+
+    let left_insp = harness
+        .state()
+        .zones
+        .left_inspector
+        .expect("Left Inspector must render at 1024x640");
+
+    // 1. Empty selection: "Insert volume" duplicate is gone; Batch Volume & Scale still exposes
+    //    "Scale by volume…" when expanded.
+    assert!(
+        harness.query_by_label("Insert volume").is_none(),
+        "Insert volume duplicate must be removed from Selection Inspector"
+    );
+    assert!(
+        harness.query_by_label("Scale by volume…").is_none(),
+        "Batch Volume & Scale must start collapsed by default"
+    );
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Batch Volume & Scale")
+        .click();
+    harness.run_steps(2);
+    assert!(
+        harness.query_by_label("Scale by volume…").is_some(),
+        "Scale by volume… must remain reachable inside Batch Volume & Scale even with 0 hits selected"
+    );
+    // Collapse Batch Volume & Scale again before checking cramped core fit.
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Batch Volume & Scale")
+        .click();
+    harness.run_steps(2);
+
+    // 2. Select all hits -> verify Selection · N hits core controls + pills fit inside Left Inspector at 1024x640.
+    harness.key_press_modifiers(CTRL, egui::Key::A);
+    harness.run_steps(3);
+    let sel_count = harness
+        .state()
+        .scene
+        .as_ref()
+        .and_then(|s| s.selection.as_ref())
+        .map_or(0, |s| s.count);
+    assert!(sel_count >= 2, "expected multiple hits selected, got {sel_count}");
+    let header_label = format!("Selection · {sel_count} hits");
+    let header_rect = harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, &header_label)
+        .rect();
+    assert_rect_in_viewport(header_rect, left_insp, "1024x640 Selection header");
+    for label in ["Move", "−5", "+5", "Quantize…", "Repeat…", "Duplicate", "Delete"] {
+        let r = harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, label)
+            .rect();
+        assert_rect_in_viewport(r, left_insp, &format!("1024x640 Selection button {label}"));
+    }
+
+    // 3. Multi-step drag on osu! gradient slider must commit release-frame value in exactly ONE undo step.
+    let hist_before = harness.state().scene.as_ref().unwrap().history.len();
+    let vol_before = crate::inspector::selected_volume_range(&harness.state().lanes).unwrap();
+    let slider_rect = harness
+        .get_by_role_and_label(egui::accesskit::Role::Slider, "Selection volume")
+        .rect();
+    let p_start = egui::pos2(slider_rect.left() + slider_rect.width() * 0.25, slider_rect.center().y);
+    let p_mid = egui::pos2(slider_rect.left() + slider_rect.width() * 0.55, slider_rect.center().y);
+    let p_end = egui::pos2(slider_rect.left() + slider_rect.width() * 0.90, slider_rect.center().y);
+    let p_release = egui::pos2(slider_rect.right() - 6.0, slider_rect.center().y);
+    harness.input_mut().events.push(egui::Event::PointerMoved(p_start));
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: p_start,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.step();
+    harness.input_mut().events.push(egui::Event::PointerMoved(p_mid));
+    harness.step();
+    harness.input_mut().events.push(egui::Event::PointerMoved(p_end));
+    harness.step();
+    // Move to 100% on the release frame itself so release-frame position is committed rather than previous draft.
+    harness.input_mut().events.push(egui::Event::PointerMoved(p_release));
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: p_release,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(3);
+    let hist_after_drag = harness.state().scene.as_ref().unwrap().history.len();
+    assert_eq!(
+        hist_after_drag,
+        hist_before + 1,
+        "Multi-step drag on volume gradient slider must create exactly 1 History entry"
+    );
+    let vol_after_drag = crate::inspector::selected_volume_range(&harness.state().lanes).unwrap();
+    let mid = crate::inspector::volume_slider_value(vol_before.0, vol_before.1);
+    let expected_after_drag = if vol_before.0 == vol_before.1 {
+        (100, 100)
+    } else {
+        let delta = 100 - mid;
+        ((vol_before.0 + delta).clamp(5, 100), (vol_before.1 + delta).clamp(5, 100))
+    };
+    assert_eq!(
+        vol_after_drag,
+        expected_after_drag,
+        "Gradient slider release must commit the release-frame position (100%, expected {expected_after_drag:?}), got {vol_after_drag:?}"
+    );
+    harness.key_press_modifiers(CTRL, egui::Key::Z);
+    harness.run_steps(2);
+    assert_eq!(
+        crate::inspector::selected_volume_range(&harness.state().lanes).unwrap(),
+        vol_before,
+        "Single Ctrl+Z must undo the entire gradient slider drag"
+    );
+
+    // 4. Expand Batch Volume & Scale (scroll Left Inspector into view at 1024x640), apply Scale % (50%), verify volume drops, and undo cleanly.
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Batch Volume & Scale")
+        .click();
+    harness.run_steps(2);
+    let scroll_pt = egui::pos2(left_insp.center().x, left_insp.bottom() - 120.0);
+    let combo_rect = harness.get_by_value("Set all").rect();
+    if combo_rect.bottom() > left_insp.bottom() - 16.0 {
+        super::scroll_at(&mut harness, scroll_pt, -(combo_rect.bottom() - left_insp.bottom() + 48.0));
+    }
+    harness.get_by_value("Set all").click();
+    harness.run_steps(2);
+    harness.get_by_label("Scale %").click();
+    harness.run_steps(2);
+    assert_eq!(
+        harness.state().inspector.selection.change_volume.mode,
+        crate::inspector::VolumeChangeMode::Scale,
+        "Clicking Scale % must switch mode to Scale"
+    );
+    let before_scale = crate::inspector::selected_volume_range(&harness.state().lanes).unwrap();
+    harness.state_mut().inspector.selection.change_volume.amount = 50;
+    harness.run_steps(1);
+    let apply_rect = harness.get_by_label("Apply").rect();
+    if apply_rect.bottom() > left_insp.bottom() - 16.0 {
+        super::scroll_at(&mut harness, scroll_pt, -(apply_rect.bottom() - left_insp.bottom() + 96.0));
+        harness.run_steps(8);
+    }
+    let apply_rect_after = harness.get_by_label("Apply").rect();
+    assert_rect_in_viewport(apply_rect_after, left_insp, "Apply button before click");
+    harness.get_by_label("Apply").click();
+    harness.run_steps(2);
+    let after_scale = crate::inspector::selected_volume_range(&harness.state().lanes).unwrap();
+    assert!(
+        after_scale.1 < before_scale.1,
+        "Batch Volume Scale % (50%) must scale selected volumes down: before={before_scale:?}, after={after_scale:?}"
+    );
+    harness.key_press_modifiers(CTRL, egui::Key::Z);
+    harness.run_steps(2);
+    assert_eq!(
+        crate::inspector::selected_volume_range(&harness.state().lanes).unwrap(),
+        before_scale,
+        "Ctrl+Z must undo Batch Volume Scale % cleanly"
+    );
+
+    // 5. Expand Rhythm Gallery -> verify presets + Custom… render.
+    let rg_rect = harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Rhythm Gallery")
+        .rect();
+    if rg_rect.bottom() > left_insp.bottom() - 16.0 {
+        super::scroll_at(&mut harness, scroll_pt, -(rg_rect.bottom() - left_insp.bottom() + 96.0));
+        harness.run_steps(8);
+    }
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Rhythm Gallery")
+        .click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Custom…").is_some());
+    assert!(harness.query_by_label("Bar").is_some());
+
+    // 6. Scroll back to top, collapse Selection core -> deselect (title changes from "Selection · N hits" to "Selection")
+    //    -> confirm section stays collapsed via stable spec.id!
+    super::scroll_at(&mut harness, scroll_pt, 1200.0);
+    harness.run_steps(8);
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, &header_label)
+        .click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Move").is_none());
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert!(
+        harness.query_by_label("Nothing selected").is_none(),
+        "Selection core must remain collapsed even when dynamic title changes from Selection · N hits to Selection"
+    );
+    assert!(harness.state().app.error().is_none());
 }

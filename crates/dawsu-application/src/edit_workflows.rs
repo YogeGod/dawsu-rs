@@ -82,6 +82,28 @@ impl Application {
         self.bump_view_revision();
     }
 
+    pub fn scale_selection_volume(&mut self, percent: f64) {
+        if self.busy || self.is_stroke_open() {
+            return;
+        }
+        let scope = self.selection_volume_scope.clone();
+        let changed = self.document.as_mut().is_some_and(|d| match &scope {
+            crate::SelectionVolumeScope::SelectedHits => {
+                d.composer.scale_volume_for_selected_hits(percent)
+            }
+            crate::SelectionVolumeScope::AllLanes => {
+                d.composer.scale_volume_for_lanes(percent, None)
+            }
+            crate::SelectionVolumeScope::SelectedLanes(lanes) => {
+                d.composer.scale_volume_for_lanes(percent, Some(lanes))
+            }
+        });
+        if changed {
+            self.bump_view_revision();
+            self.refresh_recovery_edit();
+        }
+    }
+
     pub fn pattern_stamp(&mut self, options: PatternStampOptions) -> usize {
         self.cancel_timeline_edit();
         if self.busy || self.is_stroke_open() {

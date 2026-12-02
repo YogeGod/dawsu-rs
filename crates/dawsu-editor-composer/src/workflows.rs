@@ -1,10 +1,10 @@
-use super::{Composer, HitKey, normal};
+use super::{Composer, HitKey, collapse_uniform_moment_volume, normal};
 use dawsu_editor::tools::ToolTarget;
 use dawsu_foundation::{SampleIdentity, SongTime};
 use dawsu_hitsounding::{Hitsounds, MomentId, Place};
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
 };
 
 #[derive(Clone, Copy)]
@@ -385,6 +385,117 @@ impl Composer {
         });
         true
     }
+
+    /// Scales volume by `percent` (`0..=400%`) for ONLY the currently selected hits, leaving
+    /// sibling lanes and unselected timestamps untouched (single undo step).
+    pub fn scale_volume_for_selected_hits(&mut self, percent: f64) -> bool {
+        if !percent.is_finite() || percent < 0.0 {
+            return false;
+        }
+        let scale = |volume: i32| {
+            if volume == 0 {
+                return 0;
+            }
+            let floor = f64::from(volume.min(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR));
+            (f64::from(volume) * percent / 100.0)
+                .round()
+                .clamp(floor, 100.0) as i32
+        };
+        let hits = self.hitsounds();
+        let updates: Vec<(MomentId, SampleIdentity, i32)> = self
+            .selected
+            .items()
+            .iter()
+            .filter_map(|key| {
+                let moment = hits.moments().get(key.moment)?;
+                if !moment.has_hit(&key.lane) {
+                    return None;
+                }
+                let before = moment.hit_volume(&key.lane);
+                let after = scale(before);
+                (after != before).then(|| (MomentId(key.moment), key.lane.clone(), after))
+            })
+            .collect();
+        if updates.is_empty() {
+            return false;
+        }
+        self.apply("Scale volume", |hits| {
+            let mut touched = BTreeSet::new();
+            for (moment, lane, target) in &updates {
+                hits.set_hit_volume(*moment, lane, *target);
+                touched.insert(moment.0);
+            }
+            for idx in touched {
+                collapse_uniform_moment_volume(hits, MomentId(idx));
+            }
+        });
+        true
+    }
+
+    /// Scales volume by `percent` (`0..=400%`) at ONLY the selected timestamps — either across
+    /// all lanes (`lanes == None`) or only lanes in `lanes` (`Some(lanes)`), leaving unselected
+    /// timestamps untouched (single undo step).
+    pub fn scale_volume_for_lanes(
+        &mut self,
+        percent: f64,
+        lanes: Option<&BTreeSet<SampleIdentity>>,
+    ) -> bool {
+        if !percent.is_finite() || percent < 0.0 {
+            return false;
+        }
+        let scale = |volume: i32| {
+            if volume == 0 {
+                return 0;
+            }
+            let floor = f64::from(volume.min(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR));
+            (f64::from(volume) * percent / 100.0)
+                .round()
+                .clamp(floor, 100.0) as i32
+        };
+        let hits = self.hitsounds();
+        let moments: BTreeSet<_> = self
+            .selected
+            .items()
+            .iter()
+            .filter_map(|key| {
+                hits.moments()
+                    .get(key.moment)?
+                    .has_hit(&key.lane)
+                    .then_some(key.moment)
+            })
+            .collect();
+        let mut updates: Vec<(MomentId, SampleIdentity, i32)> = Vec::new();
+        for index in moments {
+            let id = MomentId(index);
+            let moment = hits.moment(id);
+            for lane in moment.hits() {
+                if let Some(allowed) = lanes
+                    && !allowed.contains(hits.lane_slot(lane).unwrap_or(lane))
+                {
+                    continue;
+                }
+                let before = moment.hit_volume(lane);
+                let after = scale(before);
+                if after != before {
+                    updates.push((id, lane.clone(), after));
+                }
+            }
+        }
+        if updates.is_empty() {
+            return false;
+        }
+        self.apply("Scale volume", |hits| {
+            let mut touched = BTreeSet::new();
+            for (moment, lane, target) in &updates {
+                hits.set_hit_volume(*moment, lane, *target);
+                touched.insert(moment.0);
+            }
+            for idx in touched {
+                collapse_uniform_moment_volume(hits, MomentId(idx));
+            }
+        });
+        true
+    }
 }
 
 /// An ordered index lets large repeats reuse nearby objects without rescanning every moment for each hit.
@@ -464,5 +575,81 @@ impl PartialOrd for EditTime {
 impl Ord for EditTime {
     fn cmp(&self, other: &Self) -> Ordering {
         self.0.total_cmp(&other.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+    use dawsu_hitsounding::{Decompiled, decompile};
+    use dawsu_osu_format::OsuFile;
+
+    fn multi_moment_composer() -> (Composer, SampleIdentity, SampleIdentity) {
+        let f = OsuFile::read(
+            b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n"
+                .to_vec(),
+        )
+        .file;
+        let Decompiled::Done(h) = decompile(&f, &[], &|| false, &mut |_, _| {}) else {
+            panic!("empty fixture");
+        };
+        let mut composer = Composer::new(h);
+        let normal = SampleIdentity::Standard {
+            set: SampleSet::Soft,
+            sound: Sound::Hit(Hitsound::Normal),
+            index: CustomIndex::new(0),
+        };
+        let clap = SampleIdentity::Standard {
+            set: SampleSet::Soft,
+            sound: Sound::Hit(Hitsound::Clap),
+            index: CustomIndex::new(0),
+        };
+        // Moment 0 at 1000 ms: normal=80, clap=80.
+        composer.add(1000.0, normal.clone(), 80, 5.0);
+        composer.add(1000.0, clap.clone(), 80, 5.0);
+        // Moment 1 at 2000 ms (unselected): normal=90, clap=90.
+        composer.add(2000.0, normal.clone(), 90, 5.0);
+        composer.add(2000.0, clap.clone(), 90, 5.0);
+        (composer, normal, clap)
+    }
+
+    #[test]
+    fn scale_volume_for_selected_hits_leaves_sibling_lanes_and_other_moments_untouched() {
+        let (mut composer, normal, clap) = multi_moment_composer();
+        composer.selected.replace([HitKey { moment: 0, lane: normal.clone() }]);
+
+        assert!(composer.scale_volume_for_selected_hits(50.0));
+        let m0 = composer.hitsounds().moment(MomentId(0));
+        let m1 = composer.hitsounds().moment(MomentId(1));
+        assert_eq!(m0.hit_volume(&normal), 40);
+        assert_eq!(m0.hit_volume(&clap), 80, "unselected sibling lane must stay untouched");
+        assert_eq!(m1.hit_volume(&normal), 90, "unselected timestamp must stay untouched");
+        assert_eq!(m1.hit_volume(&clap), 90, "unselected timestamp must stay untouched");
+
+        composer.undo();
+        assert_eq!(composer.hitsounds().moment(MomentId(0)).hit_volume(&normal), 80);
+    }
+
+    #[test]
+    fn scale_volume_for_lanes_only_touches_selected_timestamps_and_allowed_lanes() {
+        let (mut composer, normal, clap) = multi_moment_composer();
+        composer.selected.replace([HitKey { moment: 0, lane: normal.clone() }]);
+
+        // SelectedLanes (clap only) at selected timestamp 0.
+        let clap_only = BTreeSet::from([clap.clone()]);
+        assert!(composer.scale_volume_for_lanes(50.0, Some(&clap_only)));
+        assert_eq!(composer.hitsounds().moment(MomentId(0)).hit_volume(&normal), 80);
+        assert_eq!(composer.hitsounds().moment(MomentId(0)).hit_volume(&clap), 40);
+        assert_eq!(composer.hitsounds().moment(MomentId(1)).hit_volume(&normal), 90);
+        assert_eq!(composer.hitsounds().moment(MomentId(1)).hit_volume(&clap), 90);
+        composer.undo();
+
+        // AllLanes at selected timestamp 0 only.
+        assert!(composer.scale_volume_for_lanes(50.0, None));
+        assert_eq!(composer.hitsounds().moment(MomentId(0)).hit_volume(&normal), 40);
+        assert_eq!(composer.hitsounds().moment(MomentId(0)).hit_volume(&clap), 40);
+        assert_eq!(composer.hitsounds().moment(MomentId(1)).hit_volume(&normal), 90);
+        assert_eq!(composer.hitsounds().moment(MomentId(1)).hit_volume(&clap), 90);
     }
 }
