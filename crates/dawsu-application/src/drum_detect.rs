@@ -127,7 +127,7 @@ pub(crate) struct DrumDetect {
     /// Starts so far, for the review stamp.
     runs: u64,
     /// A Listen clip being built off the editor thread.
-    listen_build: Option<mpsc::Receiver<Arc<AudioClip>>>,
+    pub(crate) listen_build: Option<mpsc::Receiver<Arc<AudioClip>>>,
     /// Tests listen into this instead of an audio output: true plays, false stops.
     #[cfg(test)]
     pub(crate) sink: Option<Vec<bool>>,
@@ -536,7 +536,9 @@ impl Application {
 
     pub fn stop_drum_listen(&mut self) {
         self.drum.listen_build = None;
-        self.listen_sink(None);
+        if self.can_stop_drum_listen() || self.has_listen_sink() {
+            self.listen_sink(None);
+        }
     }
 
     fn has_listen_sink(&self) -> bool {
@@ -551,6 +553,7 @@ impl Application {
     }
 
     fn listen_sink(&mut self, clip: Option<Arc<AudioClip>>) {
+        self.update_drum_listen_owner(clip.is_some());
         #[cfg(test)]
         if let Some(sink) = &mut self.drum.sink {
             sink.push(clip.is_some());
@@ -569,7 +572,7 @@ impl Application {
         if let Some(sink) = &self.drum.sink {
             return self.drum.listen_build.is_some() || sink.last() == Some(&true);
         }
-        self.drum.listen_build.is_some() || self.audio.as_ref().is_some_and(dawsu_audio::AudioEngine::is_listening)
+        self.drum.listen_build.is_some() || self.is_drum_listen_active()
     }
 
     pub fn drum_detection(&self) -> DrumDetectView {

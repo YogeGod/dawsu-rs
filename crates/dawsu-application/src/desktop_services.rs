@@ -697,6 +697,18 @@ struct FingerprintCacheState {
     scanning: HashSet<PathBuf>,
 }
 
+struct FingerprintScanGuard {
+    inner: Arc<Mutex<FingerprintCacheState>>,
+    root: PathBuf,
+}
+
+impl Drop for FingerprintScanGuard {
+    fn drop(&mut self) {
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        state.scanning.remove(&self.root);
+    }
+}
+
 impl SampleFingerprintCache {
     pub fn new(cache_dir: PathBuf) -> Self {
         Self {
@@ -718,6 +730,16 @@ impl SampleFingerprintCache {
     }
 
     pub fn ensure_scan(&self, root: PathBuf) -> bool {
+        self.ensure_scan_with(root, |root, cache_dir| {
+            SampleFingerprintIndex::load_or_update(root, cache_dir, MAX_INDEXED_SAMPLES)
+        })
+    }
+
+    fn ensure_scan_with(
+        &self,
+        root: PathBuf,
+        build: impl FnOnce(&Path, &Path) -> SampleFingerprintIndex + Send + 'static,
+    ) -> bool {
         {
             let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if state.scanning.contains(&root) {
@@ -728,21 +750,20 @@ impl SampleFingerprintCache {
             }
             state.scanning.insert(root.clone());
         }
+        let guard = FingerprintScanGuard {
+            inner: Arc::clone(&self.inner),
+            root: root.clone(),
+        };
         let cache = self.clone();
         std::thread::Builder::new()
             .name("dawsu-fp-scan".into())
             .spawn(move || {
-                let idx = Arc::new(SampleFingerprintIndex::load_or_update(
-                    &root,
-                    &cache.cache_dir,
-                    MAX_INDEXED_SAMPLES,
-                ));
+                let _guard = guard;
+                let idx = Arc::new(build(&root, &cache.cache_dir));
                 let mut state = cache.inner.lock().unwrap_or_else(|e| e.into_inner());
-                state.indices.insert(root.clone(), idx);
-                state.scanning.remove(&root);
+                state.indices.insert(root, idx);
             })
-            .ok();
-        true
+            .is_ok()
     }
 }
 
@@ -1279,6 +1300,29 @@ mod songs_index_cache_tests {
             .unwrap_or(0);
         assert_eq!(entries_in_cache_dir, 0);
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fingerprint_scan_guard_clears_in_flight_flag_after_panic_and_allows_retry() {
+        let root = scratch_dir("fp-panic-recover");
+        let cache = SampleFingerprintCache::new(root.join("cache"));
+        let lib = root.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+
+        assert!(cache.ensure_scan_with(lib.clone(), |_, _| panic!("simulated fp scan panic")));
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while cache.snapshot(&lib).1 {
+            assert!(std::time::Instant::now() < deadline, "scanning flag stayed wedged after panic");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(cache.snapshot(&lib).0.is_none());
+
+        assert!(cache.ensure_scan_with(lib.clone(), |_, _| SampleFingerprintIndex::default()));
+        while cache.snapshot(&lib).1 || cache.snapshot(&lib).0.is_none() {
+            assert!(std::time::Instant::now() < deadline, "retry scan did not complete");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 }

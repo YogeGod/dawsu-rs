@@ -388,7 +388,14 @@ fn wave1_item2_os_audio_drop_and_browser_sample_drag_onto_lanes() {
     );
 
     // 3. Browser Library SampleDrag dropped onto a lane HEADER must reliably replace that lane's sample.
-    harness.get_by_label("Library").click();
+    harness.state_mut().browser.location = dawsu_application::media_pool::MediaLocation::HitsoundLibrary;
+    let lib_cache = dawsu_application::media_pool::MediaPoolIndex::cache_file_path(
+        &lib_dir,
+        &scratch.path("data/media-pool"),
+    );
+    super::step_until(&mut harness, std::time::Duration::from_secs(5), |_| {
+        lib_cache.is_file()
+    });
     harness.run_steps(3);
     let sample_pos = harness
         .query_all_by_label_contains("lib_clap.wav")

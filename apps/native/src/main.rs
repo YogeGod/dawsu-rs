@@ -17,6 +17,9 @@ mod wave;
 mod header;
 mod icon_data;
 mod browser;
+mod browser_filters;
+mod browser_preview;
+mod browser_table;
 mod closing;
 mod colour;
 mod copy_dialog;
@@ -706,6 +709,8 @@ impl Native {
         if self.quasimode.is_active() && (!keys_free || !ctx.input(|i| i.focused)) {
             self.quasimode.cancel(&mut quasimode::AppHost { app: &mut self.app, dragging: self.stroke }, true);
         }
+        // Set again by Browser table this frame when a sample row still holds keyboard focus.
+        let browser_keys = std::mem::take(&mut self.browser.row_focused);
         if keys_free && self.keys_mode && !over_graph {
             // Plain 1 to 4 are the tool quasimode here too (Tauri `keysoundsToolKey`); every other key
             // stays with Keysounds mode.
@@ -729,7 +734,7 @@ impl Native {
             if self.quasimode.is_active() {
                 ctx.request_repaint_after(std::time::Duration::from_millis(30));
             }
-            keysound_keys::handle(&ctx, &mut self.app, &mut self.roll);
+            keysound_keys::handle(&ctx, &mut self.app, &mut self.roll, browser_keys);
         } else if keys_free {
             // Escape cancels active handle/marquee/tool strokes before reaching `app.key` (C2);
             // mutating shortcuts are suppressed while any stroke is open, while quasimode key-ups
@@ -774,7 +779,6 @@ impl Native {
                 }
             }
             // Set again by their parts this frame when they still have the keyboard.
-            let browser_keys = std::mem::take(&mut self.browser.row_focused);
             let mark_keys = problems::MARK_FOCUSED.swap(false, std::sync::atomic::Ordering::Relaxed);
             let presses = ctx.input(|i| input::collect_editor_chords(&i.events, over_graph, browser_keys, mark_keys, over_mixer, &taken));
             // Tap record: while armed, A to L tap (and record) the visible lanes 1 to 9 instead of their
@@ -1119,6 +1123,10 @@ impl Native {
                 keys_mode: self.keys_mode,
             },
         );
+        if self.zones.right_zone.is_some() && zone_outcome.rects.right_zone.is_none() {
+            self.app.cancel_media_preview();
+            self.browser.row_focused = false;
+        }
         self.zones = zone_outcome.rects;
         match zone_outcome.inspector_ask {
             Some(inspector::Ask::Generate) => self.generate.open(&self.app),
@@ -1344,8 +1352,7 @@ impl Native {
                         self.app.set_active_lane(row);
                     }
                     let set = match (map, browser::drop_action(&drag, lane.as_ref().map(|(k, c)| (k.as_str(), *c)))) {
-                        (Some(map), Some(browser::SampleDrop::Mapset { lane, path })) => dawsu_application::presentation::assign_sample(&mut self.app, &map, &lane, std::path::PathBuf::from(path), true),
-                        (Some(map), Some(browser::SampleDrop::Library { lane, root, path })) => dawsu_application::library::Location::new(root.clone(), std::path::PathBuf::from(path)).sample(Some(&root)).and_then(|s| dawsu_application::presentation::assign_sample(&mut self.app, &map, &lane, s, false)),
+                        (Some(map), Some(drop)) => browser::apply_drop(&mut self.app, &map, drop),
                         _ => Ok(()),
                     };
                     if let Err(error) = set {

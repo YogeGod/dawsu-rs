@@ -1,25 +1,31 @@
-//! The samples browser (MAP.md W2-4): the map folder's samples (the lanes' sample files) and the
-//! hitsound library, folder by folder. A click auditions a sample; a library sample can be added as
-//! a lane. The same `Application` calls as the Tauri Browser's.
+//! Cubase-style Media/Pool Search & Previewer hosted inside the Right Zone `Media` tab
+//! (`w4-q1-media-search.png` Option A).
 //!
-//! The instrument tags and Find similar sound (Tauri `BrowserHead`, `sampleBrowserAction`) list the
-//! samples the backend's fingerprint index (`SampleFingerprintCache`, scanned on its own thread)
-//! tags so or finds nearest, as Tauri's `sample_library_action` query does.
+//! Coordinates background NTFS-safe metadata indexing (`MediaPoolCache`), acoustic fingerprinting
+//! (`SampleFingerprintCache`), wildcard/Cubase criteria filtering (`browser_filters`), virtualized
+//! sortable results (`browser_table`), and docked waveform preview (`browser_preview`).
 
-use dawsu_application::desktop_services::{PreviewSource, SampleFingerprintCache, SampleOutline, sample_outline};
-use dawsu_application::{Application, library::Location, view::SceneSnapshot};
+use crate::browser_preview::{PreviewAction, PreviewFooterState};
+use crate::browser_table::{TableEvent, TableRow, TableState};
+use dawsu_application::desktop_services::SampleFingerprintCache;
+use dawsu_application::media_pool::{
+    AudioCodec, AudioFileMetadata, MediaLocation, MediaPoolCache, MediaSampleEntry,
+    resolve_importable_sample, resolve_location_root, resolve_media_path,
+};
+use dawsu_application::media_pool_query::{MediaQuery, query_media_pool};
+use dawsu_application::{Application, view::SceneSnapshot};
 use eframe::egui::{self, RichText};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// `BROWSER_TAGS`: the instrument tag chips.
 pub const BROWSER_TAGS: [&str; 7] = ["Kick", "Snare", "Clap", "Hat", "Tom", "Cymbal", "Perc"];
-/// `browserRowLimit`.
-const ROW_LIMIT: usize = 500;
+const PREVIEW_CARD_RESERVE_H: f32 = 132.0;
 
-/// A Browser sample being dragged (Tauri `sampleDragType`): its path in the tab's folder, and the
-/// library folder when it comes from the Library.
+/// A Browser sample being dragged (Tauri `sampleDragType`): its path in the location's folder, and
+/// the folder root when it comes from Hitsound Library or a Custom Folder.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SampleDrag {
     pub path: String,
@@ -27,7 +33,7 @@ pub struct SampleDrag {
     pub root: Option<PathBuf>,
 }
 
-/// What a drop sets: the lane (its source key) and the sample, from the Mapset or the Library.
+/// What a drop sets: the lane (its source key) and the sample, from Mapset or Library/Custom.
 #[derive(Debug, PartialEq)]
 pub enum SampleDrop {
     Mapset { lane: String, path: String },
@@ -35,8 +41,8 @@ pub enum SampleDrop {
 }
 
 /// `sampleDropAction`: a sample dropped on a lane (its source key and whether its sample can be
-/// replaced) becomes that lane's sample, as Use does for the active lane; none for a slider-body
-/// lane, no lane, or a Library sample with no library folder.
+/// replaced) becomes that lane's sample; none for a slider-body lane, no lane, or a Library sample
+/// with no root folder.
 pub fn drop_action(drag: &SampleDrag, lane: Option<(&str, bool)>) -> Option<SampleDrop> {
     let (key, can_replace) = lane?;
     if drag.path.is_empty() || !can_replace {
@@ -44,89 +50,52 @@ pub fn drop_action(drag: &SampleDrag, lane: Option<(&str, bool)>) -> Option<Samp
     }
     let lane = key.to_string();
     if drag.library {
-        return drag.root.clone().map(|root| SampleDrop::Library { lane, root, path: drag.path.clone() });
+        return drag.root.clone().map(|root| SampleDrop::Library {
+            lane,
+            root,
+            path: drag.path.clone(),
+        });
     }
-    Some(SampleDrop::Mapset { lane, path: drag.path.clone() })
-}
-
-/// A sample row: picked by a click, dragged onto a lane, and focused for the arrow keys.
-fn sample_row(ui: &mut egui::Ui, selected: bool, label: &str, drag: SampleDrag, focus: bool) -> egui::Response {
-    let row = list_row(ui, Some("Volume1"), 25.0, label, selected, egui::Sense::click_and_drag());
-    row.dnd_set_drag_payload(drag);
-    if row.dragged()
-        && let Some(pos) = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()))
-    {
-        let p = crate::theme::palette();
-        let painter = ui.ctx().layer_painter(egui::LayerId::new(
-            egui::Order::Tooltip,
-            ui.scope_id().with("sample-drag-chip"),
-        ));
-        let galley = painter.layout_no_wrap(label.to_string(), egui::FontId::proportional(11.5), p.text);
-        let box_rect = egui::Rect::from_min_size(
-            pos + egui::vec2(14.0, 10.0),
-            galley.size() + egui::vec2(14.0, 8.0),
-        );
-        painter.rect(box_rect, 4.0, p.chrome, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
-        painter.galley(box_rect.min + egui::vec2(7.0, 4.0), galley, p.text);
-    }
-    if focus || row.clicked() {
-        row.request_focus();
-    }
-    row
-}
-
-/// One of Tauri's Browser rows (`.browser-row`): 28 px, 6 px corners, the icon, then the name in
-/// 12 px cut with '…'; lit `#3a3a41` when picked.
-fn list_row(ui: &mut egui::Ui, icon: Option<&str>, icon_x: f32, label: &str, selected: bool, sense: egui::Sense) -> egui::Response {
-    let p = crate::theme::palette();
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), sense);
-    let fill = if selected { p.selected } else if response.hovered() { p.hover } else { egui::Color32::TRANSPARENT };
-    ui.painter().rect_filled(rect, 6.0, fill);
-    if let Some(t) = icon.and_then(|n| crate::chrome::icon(ui.ctx(), n)) {
-        let r = egui::Rect::from_center_size(egui::pos2(rect.left() + icon_x, rect.center().y), egui::vec2(13.0, 13.0));
-        ui.painter().image(t.id(), r, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), p.muted);
-    }
-    let left = rect.left() + icon_x + 24.0;
-    let mut job = egui::text::LayoutJob::simple_singleline(label.to_string(), egui::FontId::proportional(12.0), p.text);
-    job.wrap = egui::text::TextWrapping::truncate_at_width((rect.right() - left - 8.0).max(8.0));
-    let galley = ui.fonts_mut(|f| f.layout_job(job));
-    ui.painter().galley(egui::pos2(left, rect.center().y - galley.size().y / 2.0), galley, p.text);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
-    response
-}
-
-/// A 28 px Browser button on the control colour (Tauri's 11.5 px buttons).
-fn foot_button(ui: &mut egui::Ui, enabled: bool, text: &str, width: f32) -> egui::Response {
-    let p = crate::theme::palette();
-    ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(11.5)).fill(p.control).stroke(egui::Stroke::NONE).corner_radius(6).min_size(egui::vec2(width, 28.0)))
-}
-
-/// `sampleKey`: with a sample row focused, Down and Up pick the next or previous sample, Enter
-/// uses the focused one in the active lane. Returns the row to pick and whether to use it.
-fn row_keys(ui: &egui::Ui, count: usize, focused: Option<usize>) -> Option<(usize, bool)> {
-    let at = focused?;
-    let (down, up, enter) = ui.input(|i| {
-        let plain = !(i.modifiers.ctrl || i.modifiers.alt || i.modifiers.shift || i.modifiers.command);
-        (plain && i.key_pressed(egui::Key::ArrowDown), plain && i.key_pressed(egui::Key::ArrowUp), plain && i.key_pressed(egui::Key::Enter))
-    });
-    if enter {
-        return Some((at, true));
-    }
-    let next = if down { at + 1 } else if up { at.checked_sub(1)? } else { return None };
-    (next < count).then_some((next, false))
-}
-
-/// `byFolderThenName` (ui/src/editor/helpers.js): folders first, then names as JS `localeCompare`
-/// orders them, which for ASCII names means case is ignored first and lowercase goes first on a tie.
-/// Differs from ICU on accented letters and some punctuation (`é` sorts after `z` here).
-pub fn compare_entries((a, a_folder): (&str, bool), (b, b_folder): (&str, bool)) -> Ordering {
-    let fold = |s: &str| -> Vec<char> { s.chars().flat_map(char::to_lowercase).collect() };
-    b_folder.cmp(&a_folder).then_with(|| fold(a).cmp(&fold(b))).then_with(|| {
-        a.chars().zip(b.chars()).find(|(x, y)| x != y).map_or(a.len().cmp(&b.len()), |(x, y)| x.is_uppercase().cmp(&y.is_uppercase()))
+    Some(SampleDrop::Mapset {
+        lane,
+        path: drag.path.clone(),
     })
 }
 
-/// The map folder's samples: each lane's sample file once, with the first lane that plays it.
+/// Applies a validated `SampleDrop` onto a target timeline lane, enforcing allowlisted roots,
+/// canonical containment, and osu! format rules (WAV/OGG/MP3) with pending mapset fallback.
+pub fn apply_drop(app: &mut Application, map: &Path, drop: SampleDrop) -> Result<(), String> {
+    match drop {
+        SampleDrop::Mapset { lane, path } => {
+            let canonical = resolve_importable_sample(app, &MediaLocation::Mapset, &path)?;
+            dawsu_application::presentation::assign_sample(app, map, &lane, canonical, false)
+        }
+        SampleDrop::Library { lane, root, path } => {
+            let loc = dawsu_application::media_pool::resolve_library_or_custom_location(app, &root)?;
+            let canonical = resolve_importable_sample(app, &loc, &path)?;
+            dawsu_application::presentation::assign_sample(app, map, &lane, canonical, false)
+        }
+    }
+}
+
+/// `byFolderThenName` (ui/src/editor/helpers.js): folders first, then case-insensitive names with
+/// lowercase first on a tie.
+pub fn compare_entries((a, a_folder): (&str, bool), (b, b_folder): (&str, bool)) -> Ordering {
+    let fold = |s: &str| -> Vec<char> { s.chars().flat_map(char::to_lowercase).collect() };
+    b_folder
+        .cmp(&a_folder)
+        .then_with(|| fold(a).cmp(&fold(b)))
+        .then_with(|| {
+            a.chars()
+                .zip(b.chars())
+                .find(|(x, y)| x != y)
+                .map_or(a.len().cmp(&b.len()), |(x, y)| {
+                    x.is_uppercase().cmp(&y.is_uppercase())
+                })
+        })
+}
+
+/// The map folder's active lane samples: each lane's sample file once, with the first lane row.
 pub fn mapset_samples(scene: &SceneSnapshot) -> Vec<(String, usize)> {
     let mut samples: Vec<(String, usize)> = Vec::new();
     for (row, lane) in scene.lanes.iter().enumerate() {
@@ -140,459 +109,452 @@ pub fn mapset_samples(scene: &SceneSnapshot) -> Vec<(String, usize)> {
     samples
 }
 
-#[derive(Default, PartialEq)]
-enum Tab {
-    #[default]
-    Mapset,
-    Library,
-}
-
-#[derive(Default)]
-pub struct Browser {
-    tab: Tab,
-    search: String,
-    /// The library folder shown, relative to the library root, and what each folder held.
-    folder: PathBuf,
-    listed: HashMap<PathBuf, Result<Vec<(String, bool)>, String>>,
-    selected: Option<PathBuf>,
-    /// The Mapset sample picked: its name and the lane row that plays it.
-    mapset_selected: Option<(String, usize)>,
-    /// The picked sample's preview: its name, and its length and outline once the backend answers.
-    preview: Option<(String, Option<SampleOutline>)>,
-    /// The instrument tag chip that is on, the sample Find similar sound started from (its path in
-    /// the tab's folder) and the fingerprint index both read.
-    tag: Option<&'static str>,
-    similar_to: Option<String>,
-    fingerprints: Option<SampleFingerprintCache>,
-    /// The sample row the arrow keys moved to (focused on the next frame), whether a sample row has
-    /// the keyboard (the timeline then leaves Up, Down and Enter to it), and an Enter to use it.
-    focus_next: Option<String>,
-    pub row_focused: bool,
-    assign: bool,
-}
-
-/// `previewLength`: v3's "0.21 s".
+/// `previewLength`: v3's `"0.21 s"`.
+#[cfg(test)]
 pub fn preview_length(ms: f64) -> String {
     format!("{} s", crate::node_graph::fixed(ms / 1000.0, 2))
 }
 
 /// `outlineBars`: one bar per peak in a box `peaks.len()` wide and 1 high, centred on the middle
-/// line and never thinner than a hairline (x, y, width, height).
+/// line and never thinner than a hairline `(x, y, width, height)`.
 pub fn outline_bars(peaks: &[f64]) -> Vec<(f64, f64, f64, f64)> {
     peaks
         .iter()
         .enumerate()
         .map(|(index, peak)| {
             let height = peak.clamp(0.04, 1.0);
-            (index as f64 + 0.15, ((1.0 - height) / 2.0 * 1000.0 + 0.5).floor() / 1000.0, 0.7, height)
+            (
+                index as f64 + 0.15,
+                ((1.0 - height) / 2.0 * 1000.0 + 0.5).floor() / 1000.0,
+                0.7,
+                height,
+            )
         })
         .collect()
 }
 
-/// A picked sample: a Mapset lane row, or a file under the library root.
-#[derive(Clone)]
-enum Source {
-    Lane(usize),
-    Library(PathBuf, PathBuf),
+#[derive(Default)]
+pub struct Browser {
+    pub location: MediaLocation,
+    pub query: MediaQuery,
+    pub filters_open: bool,
+    selected_key: Option<String>,
+    pool_cache: Option<MediaPoolCache>,
+    fingerprints: Option<SampleFingerprintCache>,
+    last_mapset_stamp: Option<(PathBuf, u64)>,
+    focus_next: Option<String>,
+    scroll_to_row: Option<usize>,
+    scroll_offset_y: f32,
+    table_viewport_h: f32,
+    pub row_focused: bool,
 }
 
-impl Source {
-    fn preview(&self) -> PreviewSource {
-        match self {
-            Source::Lane(row) => PreviewSource::Lane { row: *row },
-            Source::Library(root, path) => PreviewSource::Library { location: Location::new(root.clone(), path.clone()) },
-        }
+impl Browser {
+    pub(crate) fn switch_location(&mut self, next: MediaLocation) {
+        self.location = next;
+        self.selected_key = None;
+        self.query.similar_to = None;
+        self.scroll_offset_y = 0.0;
+    }
+
+    #[cfg(test)]
+    pub fn selected_key(&self) -> Option<&str> {
+        self.selected_key.as_deref()
     }
 }
 
-/// Plays a sample and reads its length and outline for the preview (Tauri's `audition` and
-/// `requestSamplePreview`); without an answer the preview shows the name alone.
-fn pick(app: &mut Application, state: &mut Browser, name: String, source: Source) {
-    match &source {
-        Source::Lane(row) => {
-            if let Some(lane) = app.document().and_then(|d| d.composer.lanes.get(*row).cloned()) {
-                app.audition(&lane);
-            }
-        }
-        Source::Library(root, path) => {
-            if let Err(error) = Location::new(root.clone(), path.clone()).sample(Some(root)).and_then(|s| app.audition_sample_file(&s)) {
-                app.set_error(Some(error));
-            }
-        }
-    }
-    let outline = sample_outline(app, source.preview()).ok();
-    state.preview = Some((name, outline));
-}
-
-/// The preview (name, length, outline, Play) and the actions under the list: + Add as lane and
-/// Use in the active lane (Tauri `BrowserPreview.svelte`).
-fn preview_and_actions(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser) {
-    let p = &crate::theme::palette();
-    let busy = app.is_busy();
-    let library = state.tab == Tab::Library;
-    let root = app.preferences().hitsound_library.clone();
-    // The source the actions use: the library file, or the Mapset sample and its lane row.
-    let picked: Option<Source> = if library {
-        state.selected.clone().zip(root.clone()).map(|(path, root)| Source::Library(root, path))
-    } else {
-        state.mapset_selected.as_ref().map(|(_, row)| Source::Lane(*row))
-    };
-    // The picked sample's path in the tab's folder, for Find similar sound.
-    let picked_path = if library { state.selected.as_ref().map(|p| rel_path(p)) } else { state.mapset_selected.as_ref().map(|s| s.0.clone()) };
-    // Drawn bottom up, so the actions sit at the panel's foot as Tauri's do.
-    ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-    ui.add_space(8.0);
-    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-    let full = ui.available_width();
-    let map = app.document().map(|d| d.path.clone());
-    let active = scene.and_then(|s| s.lanes.get(app.active_lane()));
-    // The lane Use replaces, by the name its header shows (Tauri `laneTitle`: "Soft Normal").
-    let target = active.filter(|l| l.can_replace && !busy).map(|l| {
-        let sound = crate::lanes::lane_sound(&l.name, l.group, l.index, l.family.as_deref());
-        let title = match l.group {
-            Some(group) => format!("{}{} {}", group[..1].to_uppercase(), &group[1..], sound.name),
-            None => sound.name,
-        };
-        (l.source_key.clone(), title)
-    });
-    let label = target.as_ref().map_or_else(|| "Use in active lane".to_string(), |t| format!("Use in {}", t.1));
-    let enter = std::mem::take(&mut state.assign);
-    if (foot_button(ui, target.is_some() && picked.is_some(), &label, full).on_hover_text(&label).clicked() || (enter && target.is_some()))
-        && let (Some((lane_key, _)), Some(map), Some(source)) = (target.clone(), map.clone(), picked.clone())
-    {
-        let assigned = match source {
-            Source::Library(lib, path) => Location::new(lib.clone(), path).sample(Some(&lib)).and_then(|s| dawsu_application::presentation::assign_sample(app, &map, &lane_key, s, false)),
-            Source::Lane(_) => {
-                let sample = state.mapset_selected.as_ref().map(|s| PathBuf::from(&s.0)).unwrap_or_default();
-                dawsu_application::presentation::assign_sample(app, &map, &lane_key, sample, true)
-            }
-        };
-        if let Err(error) = assigned {
-            app.set_error(Some(error));
-        }
-    }
-    ui.horizontal(|ui| {
-        let half = (full - 6.0) / 2.0;
-        // A Mapset sample already has its lane, so Add is for library samples.
-        let can_add = !busy && map.is_some() && library && state.selected.is_some();
-        let add = foot_button(ui, can_add, "+ Add as lane", half);
-        let add = if !library && state.mapset_selected.is_some() { add.on_disabled_hover_text("This sample's lane is already on the timeline") } else { add };
-        if add.clicked()
-            && let (Some(Source::Library(lib, path)), Some(map)) = (picked.clone(), map.clone())
-            && let Err(error) = Location::new(lib.clone(), path).sample(Some(&lib)).and_then(|s| app.add_lane_from_file(&map, &s))
-        {
-            app.set_error(Some(error));
-        }
-        // Browse…: a sample file from disk for the active lane (Tauri `pick_sample`).
-        if foot_button(ui, !busy && map.is_some(), "Browse…", half).on_hover_text("Pick a sample file for the active lane").clicked()
-            && let (Some(map), Some(lane)) = (map.clone(), app.document().and_then(|d| d.composer.lanes.get(app.active_lane()).cloned()))
-            && let Some(file) = rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()
-            && let Err(error) = app.replace_lane_sample(&map, &lane, &file)
-        {
-            app.set_error(Some(error));
-        }
-    });
-    ui.add_space(4.0);
-    if let Some((name, outline)) = state.preview.clone() {
-        ui.vertical(|ui| {
-        ui.label(RichText::new(&name).size(12.0).strong());
-        if let Some(outline) = &outline {
-            ui.label(RichText::new(format!("Sample preview · {}", preview_length(outline.ms))).small().color(p.secondary));
-        }
-        ui.horizontal(|ui| {
-            if ui.add_enabled(!busy && picked.is_some(), egui::Button::new("▶")).on_hover_text(format!("Play {name}")).clicked()
-                && let Some(source) = picked.clone()
-            {
-                pick(app, state, name.clone(), source);
-            }
-            if ui.add_enabled(!busy && picked_path.is_some(), egui::Button::new("Find similar sound")).clicked() {
-                state.similar_to = if state.similar_to == picked_path { None } else { picked_path.clone() };
-            }
-            let peaks: Vec<f64> = outline.as_ref().map(|o| o.peaks.iter().map(|v| f64::from(*v)).collect()).unwrap_or_default();
-            let bars = outline_bars(&peaks);
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::hover());
-            if !bars.is_empty() {
-                let (w, h) = (f64::from(rect.width()) / bars.len() as f64, f64::from(rect.height()));
-                for (x, y, width, height) in bars {
-                    let min = egui::pos2(rect.left() + (x * w) as f32, rect.top() + (y * h) as f32);
-                    ui.painter().rect_filled(egui::Rect::from_min_size(min, egui::vec2(((width * w) as f32).max(1.0), (height * h) as f32)), 0.0, p.teal);
-                }
-            }
-        });
-        });
-    }
-    });
-}
-
-pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser) {
+pub fn show(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    scene: Option<&SceneSnapshot>,
+    state: &mut Browser,
+) {
     let p = crate::theme::palette();
     ui.spacing_mut().item_spacing = egui::vec2(4.0, 6.0);
-    ui.add_space(8.0);
-    // The search field (black, with the search icon) and the mapset's and the library's folders.
-    let search_w = (ui.available_width() - 68.0).clamp(110.0, 220.0);
-    ui.horizontal(|ui| {
-        egui::Frame::new().fill(crate::chrome::WELL).corner_radius(6).inner_margin(egui::Margin { left: 8, right: 4, top: 0, bottom: 0 }).show(ui, |ui| {
-            ui.set_width(search_w);
-            ui.set_height(30.0);
-            ui.horizontal_centered(|ui| {
-                if let Some(img) = crate::chrome::icon(ui.ctx(), "Search") {
-                    ui.add(egui::Image::new((img.id(), egui::vec2(13.0, 13.0))).tint(p.muted));
-                }
-                ui.add(egui::TextEdit::singleline(&mut state.search).hint_text(RichText::new("Search samples").size(12.0)).frame(egui::Frame::NONE).font(egui::FontId::proportional(12.0)).desired_width((search_w - 30.0).max(70.0)));
-            });
-        });
-        for (icon, folder, tip) in [("FolderOpen", dawsu_application::folders::Folder::Map, "Open mapset folder"), ("Folder", dawsu_application::folders::Folder::Library, "Open sample library folder")] {
-            let btn = crate::chrome::icon_button(ui, icon, egui::vec2(28.0, 28.0), 15.0, egui::Color32::TRANSPARENT, p.selected, false, p.secondary);
-            btn.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
-            if btn.on_hover_text(tip).clicked() {
-                let resolved = folder.resolve(app.document().map(|d| d.path.as_path()), app.preferences().hitsound_library.as_deref(), &dawsu_application::data_folder(), app.last_hitsound_only_export());
-                if let Err(error) = resolved.and_then(|path| folder.open(&path)) {
-                    app.set_error(Some(error));
-                }
-            }
-        }
-    });
-    // Mapset and Library as Tauri's segmented control.
-    egui::Frame::new().fill(p.chrome).corner_radius(6).inner_margin(2).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        ui.horizontal(|ui| {
-            let half = (ui.available_width() - 2.0) / 2.0;
-            for (tab, label) in [(Tab::Mapset, "Mapset"), (Tab::Library, "Library")] {
-                let on = state.tab == tab;
-                let text = RichText::new(label).size(12.0).color(if on { p.accent } else { p.secondary });
-                if ui.add(egui::Button::new(text).fill(if on { p.selected } else { egui::Color32::TRANSPARENT }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(half, 24.0))).clicked() && !on {
-                    state.tab = tab;
-                    // A similar search starts from a sample of one tab's folder, so another tab ends it.
-                    state.similar_to = None;
-                }
-            }
-        });
-    });
-    let search = state.search.to_lowercase();
-    let matches = |name: &str| search.is_empty() || name.to_lowercase().contains(&search);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
-        let chip = |ui: &mut egui::Ui, text: &str, on: bool| {
-            let text = RichText::new(text).size(10.5).color(if on { p.accent } else { p.secondary });
-            ui.add(egui::Button::new(text).fill(if on { p.selected } else { p.control }).stroke(egui::Stroke::NONE).corner_radius(3).min_size(egui::vec2(0.0, 20.0)))
-        };
-        for tag in BROWSER_TAGS {
-            if chip(ui, tag, state.tag == Some(tag)).clicked() {
-                state.tag = if state.tag == Some(tag) { None } else { Some(tag) };
-            }
-        }
-        if let Some(similar) = state.similar_to.clone() {
-            let name = similar.rsplit('/').next().unwrap_or(&similar).to_string();
-            if chip(ui, &format!("Similar: {name} ×"), true).clicked() {
-                state.similar_to = None;
-            }
-        }
-    });
-    ui.add_space(4.0);
-    // Tauri's rows touch.
-    ui.spacing_mut().item_spacing.y = 0.0;
-    if state.tag.is_some() || state.similar_to.is_some() {
-        semantic(ui, app, scene, state, &search);
-        preview_and_actions(ui, app, scene, state);
-        return;
-    }
-    match state.tab {
-        Tab::Mapset => {
-            let samples = scene.map(mapset_samples).unwrap_or_default();
-            if samples.is_empty() {
-                ui.label(RichText::new("No samples in this folder.").weak());
-            }
-            list_row(ui, Some("Folder"), 16.0, "Mapset samples", false, egui::Sense::hover());
-            let mut picked = None;
-            let shown: Vec<(String, usize)> = samples.into_iter().filter(|(s, _)| matches(s)).collect();
-            let mut focused = None;
-            egui::ScrollArea::vertical().id_salt("browser-mapset").max_height(ui.available_height() - if state.preview.is_some() { 200.0 } else { 80.0 }).show(ui, |ui| {
-                for (i, (sample, row)) in shown.iter().enumerate() {
-                    let selected = state.mapset_selected.as_ref().is_some_and(|s| s.0 == *sample);
-                    let drag = SampleDrag { path: sample.clone(), library: false, root: None };
-                    let r = sample_row(ui, selected, sample, drag, state.focus_next.as_deref() == Some(sample.as_str())).on_hover_text("Click to audition, or drag onto a lane");
-                    if r.has_focus() {
-                        focused = Some(i);
-                    }
-                    if r.clicked() {
-                        picked = Some((sample.clone(), *row));
-                    }
-                }
-            });
-            state.row_focused = focused.is_some();
-            if let Some((at, assign)) = row_keys(ui, shown.len(), focused) {
-                let (sample, row) = shown[at].clone();
-                state.focus_next = Some(sample.clone());
-                state.assign = assign;
-                if !assign || state.mapset_selected.as_ref().is_none_or(|s| s.0 != sample) {
-                    picked = Some((sample, row));
-                }
-            } else if focused.is_some() {
-                state.focus_next = None;
-            }
-            if let Some((sample, row)) = picked {
-                state.mapset_selected = Some((sample.clone(), row));
-                pick(app, state, sample, Source::Lane(row));
-            }
-        }
-        Tab::Library => library(ui, app, state, &matches),
-    }
-    preview_and_actions(ui, app, scene, state);
-}
+    ui.add_space(6.0);
 
-/// A path in a sample folder as the index keeps it: `/` between folders.
-fn rel_path(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
-}
+    // Ensure caches live under `app.data_root()` so headless tests stay isolated in scratch dirs.
+    let data_root = app.data_root().to_path_buf();
+    let pool_cache = state
+        .pool_cache
+        .get_or_insert_with(|| MediaPoolCache::new(data_root.join("media-pool")))
+        .clone();
+    let fingerprints = state
+        .fingerprints
+        .get_or_insert_with(|| SampleFingerprintCache::new(data_root.join("sample-fingerprints")))
+        .clone();
 
-/// The tagged or similar samples of the tab's folder (Tauri's semantic rows): each with its tag, or
-/// how similar it is in percent; a Mapset tab lists only the samples its lanes play.
-fn semantic(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser, search: &str) {
-    let library = state.tab == Tab::Library;
-    let root = if library { app.preferences().hitsound_library.clone() } else { app.document().and_then(|d| d.path.parent().map(Path::to_path_buf)) };
-    let Some(root) = root else {
-        ui.label(RichText::new("No library folder chosen yet.").weak());
-        return;
-    };
-    let cache = state.fingerprints.get_or_insert_with(|| SampleFingerprintCache::new(dawsu_application::data_folder().join("sample-fingerprints")));
-    cache.ensure_scan(root.clone());
-    let (index, scanning) = cache.snapshot(&root);
-    if scanning {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(180));
-    }
-    let Some(index) = index else {
-        ui.label(RichText::new("Analyzing samples…").weak());
-        return;
-    };
-    let result = index.query(state.tag, state.similar_to.as_deref(), Some(search), ROW_LIMIT);
-    let mapset = scene.map(mapset_samples).unwrap_or_default();
-    let mut picked = None;
-    let mut shown = 0;
-    let mut keys: Vec<(String, String, Option<usize>)> = Vec::new();
-    let mut focused = None;
-    egui::ScrollArea::vertical().id_salt("browser-semantic").max_height(ui.available_height() - if state.preview.is_some() { 200.0 } else { 80.0 }).show(ui, |ui| {
-        for hit in &result.entries {
-            let rel = rel_path(Path::new(&hit.rel_path));
-            let row = mapset.iter().find(|(s, _)| *s == rel).map(|(_, r)| *r);
-            if !library && row.is_none() {
-                continue;
-            }
-            let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
-            if !search.is_empty() && !name.to_lowercase().contains(search) {
-                continue;
-            }
-            shown += 1;
-            let selected = if library { state.selected.as_ref().is_some_and(|p| rel_path(p) == rel) } else { state.mapset_selected.as_ref().is_some_and(|s| s.0 == rel) };
-            // `Math.round(similarity * 100)`.
-            let badge = hit.similarity.map_or_else(|| hit.tag.clone(), |s| format!("{}%", (f64::from(s) * 100.0 + 0.5).floor()));
-            ui.horizontal(|ui| {
-                let drag = SampleDrag { path: rel.clone(), library, root: library.then(|| root.clone()) };
-                let r = sample_row(ui, selected, &name, drag, state.focus_next.as_deref() == Some(rel.as_str())).on_hover_text(&rel);
-                if r.has_focus() {
-                    focused = Some(keys.len());
-                }
-                if r.clicked() {
-                    picked = Some((rel.clone(), name.clone(), row));
-                }
-                ui.label(RichText::new(&badge).small().color(crate::theme::palette().secondary));
-            });
-            keys.push((rel.clone(), name.clone(), row));
-        }
-        if shown == 0 && !scanning {
-            ui.label(RichText::new("No matching samples.").weak());
-        }
-    });
-    state.row_focused = focused.is_some();
-    if let Some((at, assign)) = row_keys(ui, keys.len(), focused) {
-        let (rel, name, row) = keys[at].clone();
-        state.focus_next = Some(rel.clone());
-        state.assign = assign;
-        picked = Some((rel, name, row));
-    } else if focused.is_some() {
-        state.focus_next = None;
-    }
-    if let Some((rel, name, row)) = picked {
-        if let Some(row) = row.filter(|_| !library) {
-            state.mapset_selected = Some((rel, row));
-            pick(app, state, name, Source::Lane(row));
-        } else {
-            state.selected = Some(PathBuf::from(&rel));
-            pick(app, state, name, Source::Library(root, PathBuf::from(rel)));
-        }
-    }
-}
-
-fn library(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, matches: &dyn Fn(&str) -> bool) {
-    let Some(root) = app.preferences().hitsound_library.clone() else {
-        ui.label(RichText::new("No hitsound library folder yet.").weak());
-        if ui.button("Choose a library folder…").clicked()
-            && let Some(folder) = rfd::FileDialog::new().set_title("Hitsound library").pick_folder()
+    // Auto-invalidate mapset folder cache when difficulty opens, reloads, or saves.
+    let current_map_stamp = app
+        .document()
+        .map(|d| (d.path.clone(), app.document_generation()));
+    if state.last_mapset_stamp != current_map_stamp {
+        if let Some((old_path, _)) = &state.last_mapset_stamp
+            && let Some(old_dir) = old_path.parent()
         {
-            app.update_preferences(|p| p.hitsound_library = Some(folder));
-            app.save_preferences();
-            state.listed.clear();
+            pool_cache.invalidate(old_dir);
         }
-        return;
+        if let Some((new_path, _)) = &current_map_stamp
+            && let Some(new_dir) = new_path.parent()
+        {
+            pool_cache.invalidate(new_dir);
+        }
+        state.last_mapset_stamp = current_map_stamp;
+    }
+
+    // 1. Top bar: Location selector | Refresh | Filters toggle
+    crate::browser_filters::show_top_bar(ui, app, state, &pool_cache, &fingerprints);
+
+    // 2. Wildcard Name search input (`*snare*`)
+    crate::browser_filters::show_search_bar(ui, &mut state.query.search);
+
+    // 3. Collapsible Cubase filter drawer
+    if state.filters_open {
+        crate::browser_filters::show(ui, &mut state.query);
+    }
+
+    // 4. Resolve location entries (non-blocking background scan + mapset pending merge)
+    let active_root = resolve_location_root(app, &state.location).ok();
+    let (merged_entries, lane_rows, scanning, scanned_count, scan_error) = match &active_root {
+        Some(root) => {
+            pool_cache.ensure_scan(root.clone());
+            let snap = pool_cache.snapshot(root);
+            if snap.scanning {
+                ui.ctx().request_repaint_after(Duration::from_millis(150));
+            }
+            let (entries, lane_map) = build_location_entries(
+                app,
+                scene,
+                &state.location,
+                snap.index.as_deref().map(|i| i.entries()).unwrap_or(&[]),
+            );
+            (entries, lane_map, snap.scanning, snap.scanned_count, snap.error)
+        }
+        None => (Vec::new(), HashMap::new(), false, 0, None),
     };
-    ui.horizontal(|ui| {
-        if ui.add_enabled(state.folder.parent().is_some(), egui::Button::new("⬆")).on_hover_text("Up a folder").clicked() {
-            state.folder.pop();
+
+    let (fp_index, fp_scanning) = if let Some(root) = &active_root
+        && (state.query.tag.is_some() || state.query.similar_to.is_some())
+    {
+        fingerprints.ensure_scan(root.clone());
+        let (idx, fp_scanning) = fingerprints.snapshot(root);
+        if fp_scanning {
+            ui.ctx().request_repaint_after(Duration::from_millis(150));
         }
-        let full_path = format!("{}", root.join(&state.folder).display());
-        ui.add(egui::Label::new(RichText::new(&full_path).weak().small()).truncate()).on_hover_text(full_path);
-    });
-    let location = Location::new(root.clone(), state.folder.clone());
-    let entries = state.listed.entry(state.folder.clone()).or_insert_with(|| {
-        location.entries(Some(&root)).map(|mut list| {
-            list.sort_by(|a, b| compare_entries((&a.0, a.1), (&b.0, b.1)));
-            list
+        (idx, fp_scanning)
+    } else {
+        (None, false)
+    };
+
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i128);
+    let result = query_media_pool(&merged_entries, &state.query, fp_index.as_deref(), now_ms);
+
+    let is_external = !matches!(state.location, MediaLocation::Mapset);
+    let table_rows: Vec<TableRow<'_>> = result
+        .rows
+        .iter()
+        .map(|row| {
+            let e = &merged_entries[row.entry_index];
+            let drag = SampleDrag {
+                path: e.rel_path.clone(),
+                library: is_external,
+                root: is_external.then(|| active_root.clone()).flatten(),
+            };
+            TableRow {
+                key: &e.rel_path,
+                name: &e.file_name,
+                duration_ms: e.duration_ms,
+                sample_rate: e.sample_rate,
+                bit_depth: e.bit_depth,
+                channels: e.channels,
+                codec: e.codec,
+                lane_row: lane_rows.get(&e.rel_path).copied(),
+                drag,
+                similarity: row.similarity,
+            }
         })
-    });
-    let mut open = None;
-    let mut picked: Option<(String, PathBuf)> = None;
-    let mut files: Vec<(String, PathBuf)> = Vec::new();
-    let mut focused = None;
-    egui::ScrollArea::vertical().id_salt("browser-library").max_height(ui.available_height() - if state.preview.is_some() { 200.0 } else { 80.0 }).show(ui, |ui| match entries {
-        Err(error) => {
-            ui.label(RichText::new(error.as_str()).color(crate::theme::palette().error));
+        .collect();
+
+    // 5. Sortable virtualized result list (leaves space for docked bottom Previewer)
+    let list_budget = (ui.available_height() - PREVIEW_CARD_RESERVE_H).max(92.0);
+    let mut table_event = None;
+    if active_root.is_none() {
+        state.row_focused = false;
+        crate::browser_filters::show_empty_location(ui, app, &state.location, list_budget);
+    } else if let Some(err) = scan_error {
+        state.row_focused = false;
+        ui.allocate_ui(egui::vec2(ui.available_width(), list_budget), |ui| {
+            ui.label(RichText::new(err).size(11.5).color(p.error));
+        });
+    } else if table_rows.is_empty() {
+        state.row_focused = false;
+        ui.allocate_ui(egui::vec2(ui.available_width(), list_budget), |ui| {
+            let msg = if scanning {
+                format!("Indexing samples… ({scanned_count})")
+            } else if fp_scanning {
+                "Analyzing audio similarity…".into()
+            } else if merged_entries.is_empty() {
+                "No audio samples in this folder.".into()
+            } else {
+                "No matching samples.".into()
+            };
+            ui.label(RichText::new(msg).size(11.5).color(p.muted));
+            if !scanning
+                && !fp_scanning
+                && !merged_entries.is_empty()
+                && (state.query.active_filter_count() > 0 || !state.query.search.trim().is_empty())
+                && ui.button("Clear filters").clicked()
+            {
+                state.query.reset_filters();
+                state.query.search.clear();
+            }
+        });
+    } else {
+        table_event = crate::browser_table::show(
+            ui,
+            &table_rows,
+            &mut state.query,
+            list_budget,
+            TableState {
+                selected_key: state.selected_key.as_deref(),
+                focus_next: &mut state.focus_next,
+                scroll_to_row: &mut state.scroll_to_row,
+                scroll_offset_y: &mut state.scroll_offset_y,
+                viewport_h: &mut state.table_viewport_h,
+                row_focused: &mut state.row_focused,
+            },
+        );
+        if scanning {
+            ui.label(
+                RichText::new(format!("Indexing… ({scanned_count})"))
+                    .size(10.0)
+                    .color(p.muted),
+            );
         }
-        Ok(list) => {
-            for (name, folder) in list.iter().filter(|(n, f)| *f || matches(n)) {
-                let path = state.folder.join(name);
-                if *folder {
-                    if list_row(ui, Some("Folder"), 16.0, name, false, egui::Sense::click()).clicked() {
-                        open = Some(path);
+    }
+
+    // Handle table events (Pick, MoveFocus, TogglePlay, Assign)
+    let auto_play = app.preferences().media_auto_play;
+    if let Some(ev) = table_event {
+        match ev {
+            TableEvent::Pick(idx) | TableEvent::MoveFocus(idx) => {
+                if let Some(row) = table_rows.get(idx) {
+                    state.selected_key = Some(row.key.to_string());
+                    trigger_preview(app, &active_root, row, auto_play);
+                }
+            }
+            TableEvent::TogglePlay => app.toggle_media_preview_playback(),
+            TableEvent::Assign(idx) => {
+                if let Some(row) = table_rows.get(idx) {
+                    state.selected_key = Some(row.key.to_string());
+                    assign_selected_to_active_lane(app, scene, &state.location, row.key);
+                }
+            }
+        }
+    }
+
+    // 6. Docked bottom Previewer card
+    let selected_entry = state
+        .selected_key
+        .as_deref()
+        .and_then(|k| merged_entries.iter().find(|e| e.rel_path == k));
+    let selected_is_flac = selected_entry.is_some_and(|e| e.codec == AudioCodec::Flac);
+    let busy = app.is_busy();
+    let has_map = app.document().is_some();
+    let active_lane = scene.and_then(|s| s.lanes.get(app.active_lane()));
+    let target_title = active_lane.filter(|l| l.can_replace && !busy).map(|l| {
+        let sound = crate::lanes::lane_sound(&l.name, l.group, l.index, l.family.as_deref());
+        match l.group {
+            Some(group) => format!("{}{} {}", group[..1].to_uppercase(), &group[1..], sound.name),
+            None => sound.name,
+        }
+    });
+    let select_tooltip = target_title
+        .as_ref()
+        .map_or_else(|| "Select a replaceable lane first".to_string(), |t| format!("Assign to {t}"));
+    let can_select = has_map
+        && target_title.is_some()
+        && state.selected_key.is_some()
+        && !selected_is_flac;
+    let can_import = !busy && has_map && state.selected_key.is_some() && !selected_is_flac;
+    let preview_snap = state
+        .selected_key
+        .as_deref()
+        .and_then(|sel| app.media_preview_snapshot().filter(|s| s.key == sel));
+
+    ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+        ui.add_space(6.0);
+        if let Some(action) = crate::browser_preview::show(
+            ui,
+            preview_snap.as_ref(),
+            PreviewFooterState {
+                auto_play,
+                similar_active: state.query.similar_to.is_some(),
+                has_selection: state.selected_key.is_some(),
+                selected_is_flac,
+                can_select,
+                select_tooltip: &select_tooltip,
+                can_import,
+                import_tooltip: "Import as a new timeline lane",
+            },
+        ) {
+            match action {
+                PreviewAction::TogglePlay => app.toggle_media_preview_playback(),
+                PreviewAction::PlayOrRestart => app.play_media_preview(),
+                PreviewAction::ToggleAutoPlay => {
+                    app.update_preferences(|pr| pr.media_auto_play = !pr.media_auto_play);
+                    app.save_preferences();
+                }
+                PreviewAction::ToggleSimilar => {
+                    if let Some(key) = state.selected_key.clone() {
+                        state.query.similar_to = if state.query.similar_to.as_deref() == Some(&key)
+                        {
+                            None
+                        } else {
+                            Some(key)
+                        };
                     }
-                    continue;
                 }
-                let rel = rel_path(&path);
-                let drag = SampleDrag { path: rel.clone(), library: true, root: Some(root.clone()) };
-                let r = sample_row(ui, state.selected.as_deref() == Some(path.as_path()), name, drag, state.focus_next.as_deref() == Some(rel.as_str()));
-                if r.has_focus() {
-                    focused = Some(files.len());
+                PreviewAction::Select => {
+                    if let Some(key) = state.selected_key.clone() {
+                        assign_selected_to_active_lane(app, scene, &state.location, &key);
+                    }
                 }
-                if r.clicked() {
-                    picked = Some((name.clone(), path.clone()));
+                PreviewAction::Import => {
+                    if let (Some(key), Some(map)) =
+                        (state.selected_key.clone(), app.document().map(|d| d.path.clone()))
+                        && let Err(err) = resolve_importable_sample(app, &state.location, &key)
+                            .and_then(|path| app.add_lane_from_file(&map, &path).map(|_| ()))
+                    {
+                        app.set_error(Some(err));
+                    }
                 }
-                files.push((name.clone(), path));
             }
         }
     });
-    if let Some(folder) = open {
-        state.folder = folder;
+}
+
+fn build_location_entries(
+    app: &Application,
+    scene: Option<&SceneSnapshot>,
+    location: &MediaLocation,
+    disk_entries: &[MediaSampleEntry],
+) -> (Vec<MediaSampleEntry>, HashMap<String, usize>) {
+    let mut lane_rows = HashMap::new();
+    if !matches!(location, MediaLocation::Mapset) {
+        return (disk_entries.to_vec(), lane_rows);
     }
-    state.row_focused = focused.is_some();
-    if let Some((at, assign)) = row_keys(ui, files.len(), focused) {
-        let (name, path) = files[at].clone();
-        state.focus_next = Some(rel_path(&path));
-        state.assign = assign;
-        picked = Some((name, path));
-    } else if focused.is_some() {
-        state.focus_next = None;
+
+    let song_audio = app
+        .document()
+        .and_then(|d| d.file.general("AudioFilename"))
+        .map(|s| s.replace('\\', "/"));
+
+    let mut entries: Vec<MediaSampleEntry> = disk_entries
+        .iter()
+        .filter(|e| {
+            !song_audio
+                .as_deref()
+                .is_some_and(|song| e.rel_path.eq_ignore_ascii_case(song))
+        })
+        .cloned()
+        .collect();
+
+    if let Some(scene) = scene {
+        for (sample, row) in mapset_samples(scene) {
+            lane_rows.insert(sample.clone(), row);
+            if !entries.iter().any(|e| e.rel_path == sample) {
+                // Merge unsaved `document.pending` samples staged in RAM before Save.
+                let clip = app
+                    .document()
+                    .and_then(|d| d.composer.lanes.get(row))
+                    .and_then(|id| app.lane_clip(id));
+                let file_name = sample.rsplit('/').next().unwrap_or(&sample).to_string();
+                let codec = AudioCodec::from_path(Path::new(&sample)).unwrap_or(AudioCodec::Wav);
+                let (duration_ms, sample_rate, channels) = clip.map_or((0.0, 0, 0), |c| {
+                    (
+                        c.duration_ms(),
+                        c.sample_rate,
+                        u16::try_from(c.channels).unwrap_or(u16::MAX),
+                    )
+                });
+                entries.push(MediaSampleEntry {
+                    rel_path: sample,
+                    file_name,
+                    size_bytes: 0,
+                    mtime_ms: 0,
+                    duration_ms,
+                    sample_rate,
+                    bit_depth: None,
+                    channels,
+                    codec,
+                });
+            }
+        }
     }
-    if let Some((name, path)) = picked {
-        state.selected = Some(path.clone());
-        pick(app, state, name, Source::Library(root, path));
+    (entries, lane_rows)
+}
+
+fn trigger_preview(
+    app: &mut Application,
+    active_root: &Option<PathBuf>,
+    row: &TableRow<'_>,
+    auto_play: bool,
+) {
+    let meta = Some(AudioFileMetadata {
+        duration_ms: row.duration_ms,
+        sample_rate: row.sample_rate,
+        channels: row.channels,
+        bit_depth: row.bit_depth,
+        codec: row.codec,
+    });
+    if let Some(lane_row) = row.lane_row {
+        app.request_media_preview_lane(
+            row.key.to_string(),
+            row.name.to_string(),
+            lane_row,
+            meta,
+            auto_play,
+        );
+        return;
+    }
+    if let Some(root) = active_root {
+        match resolve_media_path(root, row.key) {
+            Ok(path) => app.request_media_preview_file(
+                row.key.to_string(),
+                row.name.to_string(),
+                path,
+                meta,
+                auto_play,
+            ),
+            Err(err) => app.set_error(Some(err)),
+        }
+    }
+}
+
+fn assign_selected_to_active_lane(
+    app: &mut Application,
+    scene: Option<&SceneSnapshot>,
+    location: &MediaLocation,
+    rel_key: &str,
+) {
+    let Some(map) = app.document().map(|d| d.path.clone()) else {
+        return;
+    };
+    let Some(lane_key) = scene
+        .and_then(|s| s.lanes.get(app.active_lane()))
+        .filter(|l| l.can_replace)
+        .map(|l| l.source_key.clone())
+    else {
+        return;
+    };
+    let assigned = resolve_importable_sample(app, location, rel_key).and_then(|canonical| {
+        dawsu_application::presentation::assign_sample(app, &map, &lane_key, canonical, false)
+    });
+    if let Err(err) = assigned {
+        app.set_error(Some(err));
     }
 }
 
@@ -608,7 +570,19 @@ mod tests {
         }
         for x in c["bars"].as_array().unwrap() {
             let peaks: Vec<f64> = x[0].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
-            let want: Vec<(f64, f64, f64, f64)> = x[1].as_array().unwrap().iter().map(|b| (b["x"].as_f64().unwrap(), b["y"].as_f64().unwrap(), b["width"].as_f64().unwrap(), b["height"].as_f64().unwrap())).collect();
+            let want: Vec<(f64, f64, f64, f64)> = x[1]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|b| {
+                    (
+                        b["x"].as_f64().unwrap(),
+                        b["y"].as_f64().unwrap(),
+                        b["width"].as_f64().unwrap(),
+                        b["height"].as_f64().unwrap(),
+                    )
+                })
+                .collect();
             assert_eq!(outline_bars(&peaks), want, "{x}");
         }
     }
@@ -618,11 +592,32 @@ mod tests {
     fn a_dropped_sample_replaces_the_lane_s_sample() {
         let lane = Some(("file:kick.wav", true));
         let mapset = SampleDrag { path: "drums/snare.wav".into(), library: false, root: None };
-        assert_eq!(drop_action(&mapset, lane), Some(SampleDrop::Mapset { lane: "file:kick.wav".into(), path: "drums/snare.wav".into() }));
-        let library = SampleDrag { path: "kits/clap.wav".into(), library: true, root: Some("E:/lib".into()) };
-        assert_eq!(drop_action(&library, lane), Some(SampleDrop::Library { lane: "file:kick.wav".into(), root: "E:/lib".into(), path: "kits/clap.wav".into() }));
+        assert_eq!(
+            drop_action(&mapset, lane),
+            Some(SampleDrop::Mapset {
+                lane: "file:kick.wav".into(),
+                path: "drums/snare.wav".into()
+            })
+        );
+        let library = SampleDrag {
+            path: "kits/clap.wav".into(),
+            library: true,
+            root: Some("E:/lib".into()),
+        };
+        assert_eq!(
+            drop_action(&library, lane),
+            Some(SampleDrop::Library {
+                lane: "file:kick.wav".into(),
+                root: "E:/lib".into(),
+                path: "kits/clap.wav".into()
+            })
+        );
         let a = SampleDrag { path: "a.wav".into(), library: false, root: None };
-        assert_eq!(drop_action(&a, Some(("file:kick.wav", false))), None, "a slider-body lane keeps its sample");
+        assert_eq!(
+            drop_action(&a, Some(("file:kick.wav", false))),
+            None,
+            "a slider-body lane keeps its sample"
+        );
         assert_eq!(drop_action(&a, None), None, "no lane under the drop");
         assert_eq!(drop_action(&SampleDrag { library: true, ..a }, lane), None);
     }
@@ -631,7 +626,12 @@ mod tests {
     /// entries with Node (2026-11-30). Folders are the names without an extension here.
     #[test]
     fn entries_sort_as_the_js_does() {
-        let want = ["Drums", "hats", "sfx", "(old) clap.wav", "808 kick.wav", "a.wav", "B.wav", "drum-hitnormal10.wav", "drum-hitnormal2.wav", "kick 2.wav", "kick.wav", "Kick.wav", "normal-hitwhistle.wav", "Normal-hitwhistle.wav", "sfx/boom.wav", "Snare.ogg", "snare.wav", "soft-hitclap.wav", "soft-hitclap2.wav", "zz.mp3"];
+        let want = [
+            "Drums", "hats", "sfx", "(old) clap.wav", "808 kick.wav", "a.wav", "B.wav",
+            "drum-hitnormal10.wav", "drum-hitnormal2.wav", "kick 2.wav", "kick.wav", "Kick.wav",
+            "normal-hitwhistle.wav", "Normal-hitwhistle.wav", "sfx/boom.wav", "Snare.ogg",
+            "snare.wav", "soft-hitclap.wav", "soft-hitclap2.wav", "zz.mp3",
+        ];
         let folder = |n: &str| ["Drums", "hats", "sfx"].contains(&n);
         let mut got: Vec<&str> = want.to_vec();
         got.reverse();

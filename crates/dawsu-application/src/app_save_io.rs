@@ -206,6 +206,7 @@ impl Application {
     /// Closes the difficulty: its pending files no record still lists are forgotten and their
     /// names released, so the numbers free up. Call after `save_session`.
     pub fn close_document(&mut self) {
+        self.cancel_media_preview();
         self.song_cancel.store(true, Ordering::Relaxed);
         self.song_job = None;
         self.song_loading = false;
@@ -259,6 +260,7 @@ impl Application {
     /// Closes the difficulty without waiting synchronously for the unused-sample cleanup sweep;
     /// any started sweep runs detached in the background and finishes in [`Self::poll`].
     pub fn close_document_nonblocking(&mut self) {
+        self.cancel_media_preview();
         self.song_cancel.store(true, Ordering::Relaxed);
         self.song_job = None;
         self.song_loading = false;
@@ -1108,6 +1110,7 @@ impl Application {
         }
     }
     pub(crate) fn open_now(&mut self, source: OpenSource) {
+        self.cancel_media_preview();
         self.start_open(source, true);
     }
 
@@ -1354,6 +1357,7 @@ impl Application {
         self.poll_sweep(false);
         self.check_set_versions_when_read();
         self.poll_drum_detection();
+        self.poll_media_preview();
         self.poll_node_graph();
         self.poll_stem_separation();
         self.poll_async_jobs();

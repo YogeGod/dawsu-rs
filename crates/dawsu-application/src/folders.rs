@@ -46,23 +46,29 @@ impl Folder {
             std::fs::create_dir_all(folder)
                 .map_err(|error| format!("Creating {label} {}: {error}", folder.display()))?;
         }
-        if !folder.is_dir() {
-            return Err(format!("Folder is unavailable: {}", folder.display()));
-        }
-
-        #[cfg(target_os = "windows")]
-        let (program, argument) = ("explorer.exe", explorer_path(folder));
-        #[cfg(target_os = "macos")]
-        let (program, argument): (&str, PathBuf) = ("open", folder.into());
-        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-        let (program, argument): (&str, PathBuf) = ("xdg-open", folder.into());
-
-        Command::new(program)
-            .arg(argument)
-            .spawn()
-            .map(|_| ())
-            .map_err(|error| format!("Opening folder {}: {error}", folder.display()))
+        open_directory(folder)
     }
+}
+
+/// Opens an existing directory in the OS file manager without creating it.
+/// Strips Windows `\\?\` verbatim prefixes so `explorer.exe` accepts canonical paths.
+pub fn open_directory(folder: &Path) -> Result<(), String> {
+    if !folder.is_dir() {
+        return Err(format!("Folder is unavailable: {}", folder.display()));
+    }
+
+    #[cfg(target_os = "windows")]
+    let (program, argument) = ("explorer.exe", explorer_path(folder));
+    #[cfg(target_os = "macos")]
+    let (program, argument): (&str, PathBuf) = ("open", folder.into());
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let (program, argument): (&str, PathBuf) = ("xdg-open", folder.into());
+
+    Command::new(program)
+        .arg(argument)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Opening folder {}: {error}", folder.display()))
 }
 
 #[cfg(target_os = "windows")]

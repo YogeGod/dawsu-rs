@@ -224,6 +224,10 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
             if let Some(tab) = next_tab
                 && tab != active_tab
             {
+                if active_tab == RightZoneTab::Media {
+                    app.cancel_media_preview();
+                    browser.row_focused = false;
+                }
                 active_tab = tab;
                 app.update_preferences(|pr| pr.right_zone_tab = tab.id().into());
                 app.save_preferences();
@@ -247,6 +251,8 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
     }
     if fold_right {
         show_browser = false;
+        app.cancel_media_preview();
+        browser.row_focused = false;
     }
     if (show_browser, show_inspector) != (app.preferences().show_browser, app.preferences().show_inspector) {
         app.update_preferences(|pr| {

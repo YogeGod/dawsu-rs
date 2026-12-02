@@ -99,6 +99,12 @@ pub struct Preferences {
     /// Active tab in the Right Zone (`"media"`, `"history"`, `"bookmarks"`, `"difficulty"`).
     #[serde(default = "default_right_zone_tab")]
     pub right_zone_tab: String,
+    /// User-added custom sample folders shown in the Media tab Location selector (max 16).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_media_folders: Vec<PathBuf>,
+    /// Auto-play samples when clicking or arrow-navigating rows in the Media tab (default true).
+    #[serde(default = "default_true")]
+    pub media_auto_play: bool,
 }
 
 /// Colour scheme preset and optional per-token HSB overrides stored in preferences.
@@ -156,6 +162,8 @@ impl Preferences {
         self.master_gain = self.master_gain.clamp(0.2, 1.0);
         self.autosave_interval_secs = normalize_autosave_interval_secs(self.autosave_interval_secs);
         self.right_zone_tab = normalize_right_zone_tab(&self.right_zone_tab).into();
+        self.custom_media_folders =
+            crate::media_pool::normalize_custom_folders(std::mem::take(&mut self.custom_media_folders));
     }
 }
 
@@ -205,6 +213,8 @@ impl Default for Preferences {
             song_bar_height: default_song_bar_height(),
             reduced_motion: false,
             right_zone_tab: default_right_zone_tab(),
+            custom_media_folders: Vec::new(),
+            media_auto_play: true,
         }
     }
 }
@@ -437,6 +447,27 @@ mod tests {
             let app = crate::Application::with_data_root(root);
             assert_eq!(app.preferences().autosave_interval_secs, expected, "{stored:?}");
         }
+    }
+
+    #[test]
+    fn media_pool_preferences_default_autoplay_true_and_normalize_custom_folders() {
+        let fixture = Scratch::new("media-pool-preferences");
+        let root = fixture.path("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut folders = Vec::new();
+        for i in 0..20 {
+            folders.push(format!("custom_{i}"));
+        }
+        folders.push("custom_0".into()); // duplicate
+        folders.push("".into()); // empty
+        let json = serde_json::json!({ "custom_media_folders": folders }).to_string();
+        std::fs::write(root.join("preferences.json"), json).unwrap();
+        let app = crate::Application::with_data_root(root);
+        assert!(app.preferences().media_auto_play, "missing media_auto_play must default true");
+        assert_eq!(
+            app.preferences().custom_media_folders.len(),
+            crate::media_pool::MAX_CUSTOM_MEDIA_FOLDERS
+        );
     }
 
     #[test]

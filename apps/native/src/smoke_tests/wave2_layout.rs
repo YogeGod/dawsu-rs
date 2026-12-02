@@ -190,14 +190,14 @@ fn wave2_q1_three_zone_layout_panel_toggles_and_right_zone_tabs() {
         "Selected Right Zone tab must persist across restart"
     );
 
-    // Switch back to Media tab -> verify Mapset / Library browser controls render.
+    // Switch back to Media tab -> verify Wave 4 Media search & filter controls render.
     harness
         .get_by_role_and_label(egui::accesskit::Role::Tab, "Media")
         .click();
     harness.run_steps(3);
     assert_eq!(harness.state().app.preferences().right_zone_tab, "media");
-    assert!(harness.query_by_label("Mapset").is_some());
-    assert!(harness.query_by_label("Library").is_some());
+    assert!(harness.query_by_label("Filters").is_some());
+    assert!(harness.query_by_label("Refresh media folder").is_some());
     assert!(harness.state().app.error().is_none());
 }
 
@@ -260,28 +260,35 @@ fn wave2_q1_media_right_to_center_sample_drag_and_cramped_1024x640() {
         "Last tab must sit left of Hide Right Zone button"
     );
 
-    // Media search bar + folder action buttons must fit cleanly inside Right Zone without clipping.
-    let map_btn = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Open mapset folder")
+    // Media top bar controls (Refresh + Filters) must fit cleanly inside Right Zone without clipping.
+    let refresh_btn = harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Refresh media folder")
         .rect();
-    let lib_btn = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Open sample library folder")
+    let filters_btn = harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Filters")
         .rect();
     assert!(
         (right_zone.width() - crate::workspace_zones::RIGHT_ZONE_W).abs() <= 2.0
-            && lib_btn.right() <= right_zone.right() - 4.0,
-        "Right Zone width/buttons overflow: right_zone={right_zone:?}, map_btn={map_btn:?}, lib_btn={lib_btn:?}"
+            && filters_btn.right() <= right_zone.right() - 2.0,
+        "Right Zone width/buttons overflow: right_zone={right_zone:?}, refresh_btn={refresh_btn:?}, filters_btn={filters_btn:?}"
     );
-    assert_rect_in_viewport(map_btn, right_zone, "1024x640 Media button Open mapset folder");
-    assert_rect_in_viewport(lib_btn, right_zone, "1024x640 Media button Open sample library folder");
+    assert_rect_in_viewport(refresh_btn, right_zone, "1024x640 Media button Refresh media folder");
+    assert_rect_in_viewport(filters_btn, right_zone, "1024x640 Media button Filters");
 
     // Drag a library sample right-to-center from Right Zone Media tab onto a timeline lane header.
-    harness.get_by_label("Library").click();
+    harness.state_mut().browser.location = dawsu_application::media_pool::MediaLocation::HitsoundLibrary;
+    let lib_cache = dawsu_application::media_pool::MediaPoolIndex::cache_file_path(
+        &lib_dir,
+        &scratch.path("data/media-pool"),
+    );
+    super::step_until(&mut harness, std::time::Duration::from_secs(5), |_| {
+        lib_cache.is_file()
+    });
     harness.run_steps(3);
     let sample_pos = harness
         .query_all_by_label_contains("right_zone_snare.wav")
         .next()
-        .expect("right_zone_snare.wav must appear in Right Zone Media -> Library")
+        .expect("right_zone_snare.wav must appear in Right Zone Media -> Hitsound Library")
         .rect()
         .center();
     assert!(
