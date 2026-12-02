@@ -3,11 +3,11 @@
 //! shared by Drums VST3 Bounce (D4) and Keysounding Bounce (K4).
 
 use serde::{Deserialize, Serialize};
-use std::num::{NonZeroU8, NonZeroU32};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use vorbis_rs::{VorbisBitrateManagementStrategy, VorbisEncoderBuilder};
+
+pub use dawsu_export::encode_vorbis_ogg;
 
 /// osu! ranked `.osz` size ceiling in bytes (10.0 MiB).
 pub const OSZ_RANKING_LIMIT_BYTES: u64 = 10 * 1024 * 1024;
@@ -177,41 +177,6 @@ pub fn extract_waveform_peaks(interleaved_stereo: &[f32], bars: usize) -> Vec<f3
             }
         })
         .collect()
-}
-
-/// Encodes interleaved stereo f32 PCM into Ogg Vorbis bytes reusing `vorbis_rs`.
-pub fn encode_vorbis_ogg(interleaved_stereo: &[f32], sample_rate: u32) -> Result<Vec<u8>, String> {
-    if !(8_000..=192_000).contains(&sample_rate) {
-        return Err(format!("Unsupported Ogg Vorbis sample rate: {sample_rate} Hz (expected 8000–192000 Hz)"));
-    }
-    let frames = interleaved_stereo.len() / 2;
-    if frames == 0 {
-        return Err("Cannot encode empty audio clip to Ogg Vorbis".to_string());
-    }
-    let mut left = Vec::with_capacity(frames);
-    let mut right = Vec::with_capacity(frames);
-    for pair in interleaved_stereo.as_chunks::<2>().0 {
-        let l = if pair[0].is_finite() { pair[0].clamp(-1.0, 1.0) } else { 0.0 };
-        let r = if pair[1].is_finite() { pair[1].clamp(-1.0, 1.0) } else { 0.0 };
-        left.push(l);
-        right.push(r);
-    }
-    let mut out = Vec::new();
-    let sr = NonZeroU32::new(sample_rate).ok_or("Invalid sample rate")?;
-    let ch = NonZeroU8::new(2).ok_or("Invalid channel count")?;
-    let mut encoder = VorbisEncoderBuilder::new_with_serial(sr, ch, &mut out, 0)
-        .bitrate_management_strategy(VorbisBitrateManagementStrategy::QualityVbr {
-            target_quality: 0.5,
-        })
-        .build()
-        .map_err(|e| format!("Vorbis encoder build failed: {e}"))?;
-    encoder
-        .encode_audio_block([left.as_slice(), right.as_slice()])
-        .map_err(|e| format!("Vorbis encode failed: {e}"))?;
-    encoder
-        .finish()
-        .map_err(|e| format!("Vorbis finish failed: {e}"))?;
-    Ok(out)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

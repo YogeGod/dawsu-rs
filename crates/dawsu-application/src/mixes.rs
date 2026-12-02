@@ -13,10 +13,8 @@ use dawsu_hitsounding::{
 use dawsu_osu_format::OsuFile;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
-use std::num::{NonZeroU8, NonZeroU32};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use vorbis_rs::{VorbisBitrateManagementStrategy, VorbisEncoderBuilder};
 
 const SAMPLE_RATE: u32 = 48_000;
 const CHANNELS: usize = 2;
@@ -1745,7 +1743,7 @@ fn encode_format(samples: &[f32], format: MixFormat) -> Result<Vec<u8>, String> 
     match format {
         MixFormat::Wav16 => encode_wav16(samples),
         MixFormat::Wav32f => encode_wav32f(samples),
-        MixFormat::OggVorbis => encode_ogg_vorbis(samples),
+        MixFormat::OggVorbis => dawsu_export::encode_mix_ogg(samples, SAMPLE_RATE),
     }
 }
 
@@ -1800,50 +1798,6 @@ fn encode_wav32f(samples: &[f32]) -> Result<Vec<u8>, String> {
         wav.extend(value.to_le_bytes());
     }
     Ok(wav)
-}
-
-/// An Ogg Vorbis stream of interleaved samples at the mix sample rate.
-/// Uses a fixed stream serial so identical mixes produce byte-identical files for reuse.
-fn encode_ogg_vorbis(samples: &[f32]) -> Result<Vec<u8>, String> {
-    const STREAM_SERIAL: i32 = 1;
-    const QUALITY: f32 = 0.6;
-    const BLOCK_FRAMES: usize = 1024;
-
-    let sample_rate = NonZeroU32::new(SAMPLE_RATE).expect("SAMPLE_RATE > 0");
-    let channels = NonZeroU8::new(CHANNELS as u8).expect("CHANNELS > 0");
-    let mut encoder =
-        VorbisEncoderBuilder::new_with_serial(sample_rate, channels, Vec::new(), STREAM_SERIAL)
-            .bitrate_management_strategy(VorbisBitrateManagementStrategy::QualityVbr {
-                target_quality: QUALITY,
-            })
-            .build()
-            .map_err(|error| format!("Could not initialize Ogg Vorbis encoder: {error}"))?;
-
-    if samples.is_empty() {
-        encoder
-            .encode_audio_block([&[0.0_f32][..], &[0.0_f32][..]])
-            .map_err(|error| format!("Could not encode Ogg Vorbis audio: {error}"))?;
-    } else {
-        let mut left = Vec::with_capacity(BLOCK_FRAMES);
-        let mut right = Vec::with_capacity(BLOCK_FRAMES);
-        for chunk in samples.chunks(BLOCK_FRAMES * CHANNELS) {
-            left.clear();
-            right.clear();
-            for frame in chunk.as_chunks::<CHANNELS>().0 {
-                left.push(frame[0]);
-                right.push(frame[1]);
-            }
-            if !left.is_empty() {
-                encoder
-                    .encode_audio_block([left.as_slice(), right.as_slice()])
-                    .map_err(|error| format!("Could not encode Ogg Vorbis audio: {error}"))?;
-            }
-        }
-    }
-
-    encoder
-        .finish()
-        .map_err(|error| format!("Could not finish Ogg Vorbis stream: {error}"))
 }
 
 #[cfg(test)]

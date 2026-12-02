@@ -1,0 +1,34 @@
+name: Application source size
+
+on:
+  pull_request:
+    paths:
+      - "crates/dawsu-application/src/**"
+      - "crates/dawsu-test-support/src/rust_source.rs"
+      - "tools/report-application-loc.rs"
+      - ".github/workflows/application-size.yml"
+      - "rust-toolchain.toml"
+  push:
+    branches: [main]
+    paths:
+      - "crates/dawsu-application/src/**"
+      - "crates/dawsu-test-support/src/rust_source.rs"
+      - "tools/report-application-loc.rs"
+      - ".github/workflows/application-size.yml"
+      - "rust-toolchain.toml"
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Report Application source size
+        continue-on-error: true
+        run: |
+          $reporter = Join-Path $env:RUNNER_TEMP "report-application-loc.exe"
+          rustc --edition 2024 tools/report-application-loc.rs -o $reporter
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $reporter | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append

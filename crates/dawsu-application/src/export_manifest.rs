@@ -1,5 +1,5 @@
 //! Export ownership manifest, automatic stale-file clean-up, opt-in `take_over_samples`,
-//! `SingleSampleFormat` pass-through, and isolated `HitsoundOnly` folder export.
+//! and `SingleSampleFormat` pass-through.
 //!
 //! All manifest state is stored under `<data_root>/export-manifests/` (never inside the osu!
 //! mapset folder, keeping the mapset 100% clean of non-gameplay files per Ranking Criteria).
@@ -8,7 +8,6 @@ use crate::project::path_digest;
 use dawsu_foundation::digest::sha256_hex;
 use dawsu_hitsounding::index_packing::CustomIndexPool;
 use dawsu_hitsounding::tick_render::SliderEditHistory;
-use dawsu_osu_format::{OsuFile, check_map_path};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -64,15 +63,7 @@ pub struct StaleCleanupReport {
     pub skipped_retained: Vec<String>,
 }
 
-/// Result of an isolated `HitsoundOnly` folder export.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HitsoundOnlyExportResult {
-    pub output_dir: PathBuf,
-    pub osu_files: Vec<String>,
-    pub sample_files: Vec<String>,
-    pub copied_song: Option<String>,
-}
+pub use dawsu_export::HitsoundOnlyExportResult;
 
 pub fn manifest_path(data_root: &Path, mapset_root: &Path) -> PathBuf {
     let canonical = mapset_root
@@ -229,82 +220,6 @@ pub fn passthrough_single_sample(path: &Path, single_format: SingleSampleFormat)
     Some((ext, bytes))
 }
 
-/// Writes an isolated Hitsound-only folder outside the mapset containing:
-/// - one hitsound-only `.osu` per planned difficulty (gameplay sliders/spinners simplified to
-///   passive circles at their hitsounded moments if requested, or planned `.osu` copies),
-/// - every staged sample file,
-/// - a copy of the mapset's song audio when present.
-///
-/// The original mapset folder is NEVER written to.
-pub fn write_hitsound_only_directory(
-    mapset_root: &Path,
-    output_dir: &Path,
-    osu_files: &[(String, Vec<u8>)],
-    samples: &[(String, Vec<u8>)],
-) -> Result<HitsoundOnlyExportResult, String> {
-    if output_dir == mapset_root
-        || output_dir
-            .canonicalize()
-            .ok()
-            .zip(mapset_root.canonicalize().ok())
-            .is_some_and(|(a, b)| a == b)
-    {
-        return Err("Hitsound-only export directory must be separate from the mapset folder.".into());
-    }
-    fs::create_dir_all(output_dir)
-        .map_err(|e| format!("Could not create hitsound-only export directory: {e}"))?;
-
-    let mut written_osu = Vec::with_capacity(osu_files.len());
-    let mut audio_filename: Option<String> = None;
-
-    for (name, bytes) in osu_files {
-        check_map_path(name).map_err(|e| format!("Unsafe output filename {name}: {e:?}"))?;
-        if audio_filename.is_none() {
-            let parsed = OsuFile::read(bytes.clone()).file;
-            if let Some(af) = parsed.general("AudioFilename") {
-                let trimmed = af.trim().trim_matches('"');
-                if !trimmed.is_empty() && check_map_path(trimmed).is_ok() {
-                    audio_filename = Some(trimmed.to_owned());
-                }
-            }
-        }
-        let dest = output_dir.join(name);
-        fs::write(&dest, bytes)
-            .map_err(|e| format!("Could not write hitsound-only file {name}: {e}"))?;
-        written_osu.push(name.clone());
-    }
-
-    let mut written_samples = Vec::with_capacity(samples.len());
-    for (name, bytes) in samples {
-        check_map_path(name).map_err(|e| format!("Unsafe sample filename {name}: {e:?}"))?;
-        let dest = output_dir.join(name);
-        fs::write(&dest, bytes)
-            .map_err(|e| format!("Could not write sample file {name}: {e}"))?;
-        written_samples.push(name.clone());
-    }
-
-    let mut copied_song = None;
-    if let Some(ref song_name) = audio_filename {
-        let src_song = mapset_root.join(song_name);
-        if src_song.is_file() {
-            let dst_song = output_dir.join(song_name);
-            if let Some(parent) = dst_song.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            fs::copy(&src_song, &dst_song)
-                .map_err(|e| format!("Could not copy song audio {song_name}: {e}"))?;
-            copied_song = Some(song_name.clone());
-        }
-    }
-
-    Ok(HitsoundOnlyExportResult {
-        output_dir: output_dir.to_path_buf(),
-        osu_files: written_osu,
-        sample_files: written_samples,
-        copied_song,
-    })
-}
-
 fn find_case_insensitive_file(dir: &Path, target_lower: &str) -> Option<PathBuf> {
     let entries = fs::read_dir(dir).ok()?;
     for entry in entries.flatten() {
@@ -406,30 +321,6 @@ mod tests {
         assert!(mapset.join("dawsu-mix-kept.wav").exists());
         assert!(mapset.join("dawsu-mix-edited.wav").exists());
         assert!(mapset.join("dawsu-mix-undo.wav").exists());
-    }
-
-    #[test]
-    fn hitsound_only_export_leaves_mapset_untouched_and_copies_song() {
-        let scratch = Scratch::new("hitsound-only-dir");
-        let mapset = scratch.path("mapset");
-        let out_dir = scratch.path("hitsound-only");
-        fs::create_dir_all(&mapset).unwrap();
-        fs::write(mapset.join("song.mp3"), b"fake-mp3").unwrap();
-        let osu = b"osu file format v14\r\n\r\n[General]\r\nAudioFilename: song.mp3\r\nMode: 0\r\n".to_vec();
-
-        let res = write_hitsound_only_directory(
-            &mapset,
-            &out_dir,
-            &[("Map [Hard].osu".into(), osu)],
-            &[("drum-hitclap2.wav".into(), b"RIFF".to_vec())],
-        )
-        .unwrap();
-
-        assert_eq!(res.copied_song.as_deref(), Some("song.mp3"));
-        assert!(out_dir.join("song.mp3").is_file());
-        assert!(out_dir.join("Map [Hard].osu").is_file());
-        assert!(out_dir.join("drum-hitclap2.wav").is_file());
-        assert!(!mapset.join("drum-hitclap2.wav").exists());
     }
 
     #[test]

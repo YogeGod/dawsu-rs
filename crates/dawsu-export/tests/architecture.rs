@@ -1,0 +1,9 @@
+use dawsu_test_support::rust_source::cargo_production_dependencies;
+
+#[test]
+fn export_dependencies_stay_in_the_output_layer() {
+    assert_eq!(
+        cargo_production_dependencies(include_str!("../Cargo.toml")),
+        ["dawsu-foundation", "dawsu-osu-format", "serde", "vorbis_rs"]
+    );
+}

@@ -79,14 +79,26 @@ pub fn rename_waiting(from: &Path, to: &Path) -> Result<(), Error> {
 /// Publishes a new file atomically without replacing an existing destination.
 /// Falls back to `create_new` when the filesystem (e.g. FAT32/exFAT) does not support hard links.
 pub fn create(target: &Path, bytes: &[u8]) -> Result<(), Error> {
-    let temp = write_temporary(target, bytes)?;
+    create_with(target, |file| file.write_all(bytes))
+}
+
+/// Copies a file to a new destination without buffering it in memory or replacing an existing file.
+pub fn copy_new(source: &Path, target: &Path) -> Result<(), Error> {
+    create_with(target, |file| {
+        std::io::copy(&mut File::open(source)?, file).map(|_| ())
+    })
+}
+
+fn create_with(target: &Path, write: impl Fn(&mut File) -> std::io::Result<()>) -> Result<(), Error> {
+    let temp = write_temporary_with(target, &write)?;
     let result = fs::hard_link(&temp, target);
     let _ = fs::remove_file(&temp);
     match result {
         Ok(()) => Ok(()),
         Err(e) if hard_link_unsupported(&e) && !target.exists() => {
             match OpenOptions::new().write(true).create_new(true).open(target) {
-                Ok(file) => write_and_sync(file, bytes).map_err(|err| {
+                Ok(mut file) => write(&mut file).and_then(|()| file.sync_all()).map_err(|err| {
+                    drop(file);
                     let _ = fs::remove_file(target);
                     Error::io("creating the file", target, err)
                 }),
@@ -284,14 +296,23 @@ fn prune(dir: &Path, name: &str, keep: usize) -> Vec<Warning> {
 }
 
 fn write_temporary(target: &Path, bytes: &[u8]) -> Result<PathBuf, Error> {
+    write_temporary_with(target, |file| file.write_all(bytes))
+}
+
+fn write_temporary_with(
+    target: &Path,
+    write: impl Fn(&mut File) -> std::io::Result<()>,
+) -> Result<PathBuf, Error> {
     let dir = target.parent().unwrap_or(Path::new("."));
     let name = file_name(target);
     let pid = std::process::id();
     for attempt in 0u32.. {
         let temp = dir.join(format!(".{name}.{pid}.{attempt}.tmp"));
         match OpenOptions::new().write(true).create_new(true).open(&temp) {
-            Ok(file) => {
-                return match write_and_sync(file, bytes) {
+            Ok(mut file) => {
+                let result = write(&mut file).and_then(|()| file.sync_all());
+                drop(file);
+                return match result {
                     Ok(()) => Ok(temp),
                     Err(e) => {
                         let _ = fs::remove_file(&temp);

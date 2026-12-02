@@ -28,6 +28,7 @@ fn crate_references_allowed_dawsu_dependencies_only() {
             "dawsu-editor",
             "dawsu-foundation",
             "dawsu-hitsounding",
+            "dawsu-updater",
         ]
     );
 }
