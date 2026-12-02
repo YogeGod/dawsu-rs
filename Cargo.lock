@@ -1210,7 +1210,10 @@ dependencies = [
 name = "dawsu-export"
 version = "1.5.0-alpha.1"
 dependencies = [
+ "dawsu-foundation",
+ "dawsu-osu-format",
  "dawsu-test-support",
+ "serde",
  "vorbis_rs",
 ]
 

@@ -22,6 +22,9 @@ pub const BASE_NAME: &str = "Hitsounds";
 pub const PREVIEW_DEBOUNCE_MS: u64 = 300;
 const COVERAGE_BIN_COUNT: usize = 36;
 
+mod write_feedback;
+use write_feedback::{completed_write, write_mode_label, write_success_text};
+
 /// The window's choices, as `defaultChoices` in `lib/export.js` sets them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choices {
@@ -498,13 +501,6 @@ fn tick_policy_label(policy: TickPolicy) -> &'static str {
     }
 }
 
-fn write_mode_label(mode: ExportWriteMode) -> &'static str {
-    match mode {
-        ExportWriteMode::Direct => "Into the mapset",
-        ExportWriteMode::HitsoundOnly => "Hitsound-only folder",
-    }
-}
-
 /// Everything a preview depends on (`optionsKey` in `lib/export.js`).
 #[derive(Clone, Debug, PartialEq)]
 struct PreviewKey {
@@ -530,8 +526,8 @@ pub struct Export {
     /// Debounce tracking for automatic preview on open / option / target changes.
     debounce_key: Option<PreviewKey>,
     debounce_at: Option<Instant>,
-    /// Write id started by this window, and any immediate action error.
-    last_write_id: Option<u64>,
+    /// Write id and mode submitted by this window.
+    last_write: Option<(u64, ExportWriteMode)>,
     action_error: Option<String>,
     cache: ExportCache,
     listening_target: Option<PathBuf>,
@@ -703,7 +699,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
         export.sent = None;
         export.debounce_key = None;
         export.debounce_at = None;
-        export.last_write_id = None;
+        export.last_write = None;
         export.action_error = None;
         export.dry_run = None;
         export.dry_run_files = None;
@@ -832,12 +828,10 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
             let summary = export_summary(active_plan, &targets, c);
             let diff_totals = export_diff_totals(active_plan, &targets, c);
 
-            let own_write_error = export.last_write_id.and_then(|wid| {
+            let own_write_error = export.last_write.and_then(|(wid, _)| {
                 (status.write_id == Some(wid) && !status.writing).then_some(status.write_error).flatten()
             });
-            let own_written = export.last_write_id.and_then(|wid| {
-                (status.write_id == Some(wid) && !status.writing && status.write_error.is_none()).then_some(status.written).flatten()
-            });
+            let own_written = completed_write(export.last_write, &status);
             let problems: Vec<String> = if active_preview.is_some() {
                 status.problems.iter().map(|pr| format!("{} · {}", name_of(&pr.target), pr.message)).collect()
             } else {
@@ -847,7 +841,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
             let (status_tone, status_text, show_refresh_link, refresh_label) = if let Some(err) = export.action_error.as_deref() {
                 ("error", err.to_string(), true, "Preview again")
             } else if let Some(err) = own_write_error {
-                ("error", err.to_string(), true, "Preview again")
+                ("error", err.to_string(), active_preview.is_none(), "Preview again")
             } else if status.writing {
                 ("busy", "Writing…".to_string(), false, "Refresh")
             } else if status.running || status.waiting {
@@ -868,10 +862,10 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                 ("stale", text.to_string(), true, "Refresh")
             } else if let Some(err) = verify_err.as_deref() {
                 ("error", err.to_string(), true, "Preview again")
-            } else if let Some(written) = own_written {
+            } else if let Some((written, mode)) = own_written {
                 (
                     "ok",
-                    format!("Wrote {written} {}. Backups in {backups_display}.", if written == 1 { "file" } else { "files" }),
+                    write_success_text(written, mode, &backups_display),
                     false,
                     "Refresh",
                 )
@@ -1139,7 +1133,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
     {
         match app.run_export(id) {
             Ok(write_id) => {
-                export.last_write_id = Some(write_id);
+                export.last_write = Some((write_id, export.choices.write_mode));
                 export.action_error = None;
                 ctx.request_repaint_after(Duration::from_millis(100));
             }

@@ -111,7 +111,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
         ),
         // Layer 4 · Engines
         ("crates/dawsu-audio", &["dawsu-foundation"]),
-        ("crates/dawsu-export", &[]),
+        ("crates/dawsu-export", &["dawsu-foundation", "dawsu-osu-format"]),
         ("crates/dawsu-audio-instruments", &["dawsu-foundation"]),
         ("crates/dawsu-stems", &["dawsu-foundation"]),
         ("crates/dawsu-media-pool", &["dawsu-foundation", "dawsu-audio"]),

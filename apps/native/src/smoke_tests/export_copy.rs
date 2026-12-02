@@ -12,6 +12,52 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 #[test]
+fn hitsound_only_export_conflict_keeps_the_export_button_ready_to_retry() {
+    let scratch = Scratch::new("kittest-hitsound-only-retry");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    let original = fs::read(&target).unwrap();
+    let output = scratch.path("data/exports/mapset-hitsound-only");
+    fs::create_dir_all(&output).unwrap();
+    let conflict = output.join(target.file_name().unwrap());
+    fs::write(&conflict, b"user file").unwrap();
+
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    click_menu_item(&mut harness, "File", "Export…");
+    harness.get_by_label("Into the mapset").click();
+    harness.run_steps(1);
+    harness.get_by_label("Hitsound-only folder").click();
+    step_until(&mut harness, Duration::from_secs(10), |native| {
+        native.app.export_status().preview.is_some_and(|preview| {
+            preview.options.write_mode == dawsu_application::ExportWriteMode::HitsoundOnly
+        })
+    });
+    harness.run_steps(2);
+    let preview_id = harness.state().app.export_status().preview.unwrap().id;
+
+    harness.get_by_label("Export 1 difficulty").click();
+    step_until(&mut harness, Duration::from_secs(10), |native| {
+        native.app.export_status().write_error.is_some()
+    });
+    harness.run_steps(2);
+    assert!(harness.query_by_label_contains("Hitsound-only export conflicts").is_some());
+    let retry = harness.get_by_label("Export 1 difficulty");
+    assert!(!retry.accesskit_node().is_disabled());
+    assert_eq!(harness.state().app.export_status().preview.unwrap().id, preview_id);
+    assert_eq!(fs::read(&conflict).unwrap(), b"user file");
+
+    fs::remove_file(&conflict).unwrap();
+    harness.get_by_label("Export 1 difficulty").click();
+    step_until(&mut harness, Duration::from_secs(10), |native| {
+        native.app.export_status().written == Some(1)
+    });
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Exported 1 hitsound-only file.").is_some());
+    assert!(conflict.is_file());
+    assert_eq!(fs::read(&target).unwrap(), original);
+}
+
+#[test]
 fn export_full_journey_preview_toggle_disable_write_and_cancel_hygiene() {
     let t0 = Instant::now();
     let scratch = Scratch::new("kittest-export-journey");

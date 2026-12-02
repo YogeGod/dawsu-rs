@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
+mod hitsound_only;
+
 fn default_true() -> bool {
     true
 }
@@ -212,8 +214,9 @@ pub(crate) struct Slot {
     preview: Option<ExportPreview>,
     problems: Vec<OutputProblem>,
     error: Option<String>,
-    /// An Export write is running on main's job.
+    /// The Export window is waiting for a write result.
     pub(crate) writing: bool,
+    hitsound_write: Option<mpsc::Receiver<hitsound_only::WriteResult>>,
     /// Manifest & stale-cleanup metadata deferred until the background Direct write succeeds.
     pub(crate) pending_manifest: Option<PendingManifestCommit>,
     /// The id of the last Export write started; `written` and `write_error` belong to it.
@@ -230,6 +233,7 @@ impl Slot {
         self.running.is_some()
             || self.waiting.is_some()
             || self.writing
+            || self.hitsound_write.is_some()
             || self.ending.iter().any(|handle| !handle.is_finished())
     }
 
@@ -327,6 +331,15 @@ impl Slot {
             Err(error) => self.write_error = Some(error.clone()),
         }
         true
+    }
+
+    fn begin_write(&mut self) -> u64 {
+        self.writing = true;
+        self.written = None;
+        self.write_error = None;
+        let id = self.write_id.map_or(1, |last| last + 1);
+        self.write_id = Some(id);
+        id
     }
 }
 
@@ -589,72 +602,11 @@ impl Application {
                 .unwrap_or_else(|| "Read-back verification failed.".into());
             return Err(format!("Read-back check failed before writing: {reason}"));
         }
-        let is_hitsound_only = self
-            .export
-            .preview
-            .as_ref()
-            .is_some_and(|p| p.options.write_mode == ExportWriteMode::HitsoundOnly);
-        if is_hitsound_only {
-            self.export
-                .preview
-                .as_ref()
-                .expect("checked above")
-                .plan
-                .verify_planned_files_for_export(true)?;
-        }
         let mut preview = self.export.preview.take().expect("checked above");
-        let export_options = preview.options.clone();
-        if export_options.write_mode == ExportWriteMode::HitsoundOnly {
-            let mapset_root = preview
-                .plan
-                .source
-                .parent()
-                .ok_or("Missing mapset folder.")?
-                .to_path_buf();
-            let folder_label = mapset_root
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "mapset".into());
-            let out_dir = export_options.hitsound_only_dir.clone().unwrap_or_else(|| {
-                self.data_root
-                    .join("exports")
-                    .join(format!("{folder_label}-hitsound-only"))
-            });
-            let osu_files: Vec<(String, Vec<u8>)> = preview
-                .plan
-                .files
-                .iter()
-                .filter_map(|f| {
-                    let name = f.path.file_name()?.to_string_lossy().into_owned();
-                    Some((name, f.file.to_bytes()))
-                })
-                .collect();
-            let mut sample_files: Vec<(String, Vec<u8>)> = Vec::new();
-            for mix in preview.plan.mixes.iter().chain(preview.plan.pending.iter()) {
-                if let Some(name) = mix.path.file_name().and_then(|n| n.to_str()) {
-                    sample_files.push((name.to_owned(), mix.wav_bytes().to_vec()));
-                }
-            }
-            let result = export_manifest::write_hitsound_only_directory(
-                &mapset_root,
-                &out_dir,
-                &osu_files,
-                &sample_files,
-            )?;
-            let count = result.osu_files.len();
-            self.export.writing = false;
-            self.export.written = Some(count);
-            self.export.write_error = None;
-            let id = self.export.write_id.map_or(1, |last| last + 1);
-            self.export.write_id = Some(id);
-            self.export.last_hitsound_only_dir = Some(result.output_dir.clone());
-            self.status = format!(
-                "Exported {count} hitsound-only file(s) to {} (mapset untouched).",
-                result.output_dir.display()
-            );
-            self.bump_view_revision();
-            return Ok(id);
+        if preview.options.write_mode == ExportWriteMode::HitsoundOnly {
+            return Ok(self.start_hitsound_only_write(preview));
         }
+        let export_options = preview.options.clone();
 
         // Direct write: defer ownership manifest commit & stale cleanup until the write succeeds.
         let mapset_root = preview.plan.source.parent().map(PathBuf::from);
@@ -702,16 +654,12 @@ impl Application {
             take_over_samples: export_options.take_over_samples,
         });
         self.write_reviewed(preview.plan, backups);
-        self.export.writing = true;
-        self.export.written = None;
-        self.export.write_error = None;
-        let id = self.export.write_id.map_or(1, |last| last + 1);
-        self.export.write_id = Some(id);
-        Ok(id)
+        Ok(self.export.begin_write())
     }
 
     /// Collects a finished preview and starts waiting options once main is free.
     pub(crate) fn poll_export(&mut self) {
+        self.poll_hitsound_only_write();
         let mut changed = false;
         if let Some(running) = &self.export.running {
             match running.receive.try_recv() {
@@ -2155,7 +2103,8 @@ mod tests {
             .replace("[General]\nMode:0", "[General]\nAudioFilename: song.mp3\nMode:0");
         std::fs::write(&map.target, &tgt_with_audio).unwrap();
 
-        let out_dir = map.scratch.path("standalone-hs-only");
+        let destination = Scratch::new("standalone-hs-only");
+        let out_dir = destination.path("export");
         let mut app = opened(&map.source);
         let opts = ExportOptions {
             targets: vec![map.target.clone()],
@@ -2167,6 +2116,8 @@ mod tests {
         wait_preview(&mut app);
         assert_eq!(app.export_status().error, None);
         app.run_export(id).unwrap();
+        assert!(app.export_status().writing);
+        wait_main(&mut app);
 
         // Isolated folder has target .osu and copied song; real mapset target is untouched.
         assert!(out_dir.join("Target.osu").is_file());
@@ -2181,7 +2132,8 @@ mod tests {
     #[test]
     fn hitsound_only_export_is_the_last_export_open_folders_shows() {
         let map = mapset("export-last-export-folder");
-        let out_dir = map.scratch.path("last-hs-only");
+        let destination = Scratch::new("last-hs-only");
+        let out_dir = destination.path("export");
         let mut app = opened(&map.source);
         assert_eq!(app.last_hitsound_only_export(), None, "nothing exported yet");
         let opts = ExportOptions {
@@ -2193,6 +2145,9 @@ mod tests {
         let id = app.request_export_preview(opts.clone()).unwrap();
         wait_preview(&mut app);
         app.run_export(id).unwrap();
+        app.cancel_export_preview();
+        assert!(app.has_active_background_jobs());
+        wait_main(&mut app);
         assert_eq!(app.last_hitsound_only_export(), Some(out_dir.as_path()));
         // Closing Export (ExportClose) forgets the preview, never where the files went.
         app.cancel_export_preview();
@@ -2200,6 +2155,60 @@ mod tests {
         // A Direct preview afterwards keeps it too.
         app.request_export_preview(ExportOptions { write_mode: ExportWriteMode::Direct, ..opts }).unwrap();
         assert_eq!(app.last_hitsound_only_export(), Some(out_dir.as_path()));
+    }
+
+    #[test]
+    fn hitsound_only_export_retries_an_unchanged_preview_after_a_conflict() {
+        let map = mapset("export-hitsound-retry");
+        let destination = Scratch::new("hitsound-retry-destination");
+        let out_file = destination.path("Target.osu");
+        std::fs::write(&out_file, b"other contents").unwrap();
+        let mut app = opened(&map.source);
+        let options = ExportOptions {
+            targets: vec![map.target.clone()],
+            write_mode: ExportWriteMode::HitsoundOnly,
+            hitsound_only_dir: Some(destination.dir().to_path_buf()),
+            ..ExportOptions::default()
+        };
+        let id = app.request_export_preview(options.clone()).unwrap();
+        wait_preview(&mut app);
+
+        let first = app.run_export(id).unwrap();
+        assert!(app.is_busy());
+        assert!(app.run_export(id).is_err());
+        wait_main(&mut app);
+        let status = app.export_status();
+        assert_eq!(status.write_id, Some(first));
+        assert!(status.write_error.unwrap().contains("Target.osu"));
+        assert_eq!(status.preview.unwrap().id, id);
+        assert!(!status.stale);
+        assert_eq!(std::fs::read(&out_file).unwrap(), b"other contents");
+        assert_eq!(app.last_hitsound_only_export(), None);
+
+        std::fs::remove_file(&out_file).unwrap();
+        let second = app.run_export(id).unwrap();
+        wait_main(&mut app);
+        let status = app.export_status();
+        assert_ne!(first, second);
+        assert_eq!(status.write_id, Some(second));
+        assert_eq!(status.written, Some(1));
+        assert_eq!(status.write_error, None);
+        assert!(out_file.is_file());
+        assert_eq!(std::fs::read_to_string(&map.target).unwrap(), map.target_bytes);
+
+        // A newer options request during a failed write must win over the worker's old preview.
+        std::fs::write(&out_file, b"other contents again").unwrap();
+        let before_change = app.request_export_preview(options.clone()).unwrap();
+        wait_preview(&mut app);
+        app.run_export(before_change).unwrap();
+        let after_change = app.request_export_preview(ExportOptions {
+            hitsound_only_dir: Some(destination.path("other")),
+            ..options
+        }).unwrap();
+        wait_main(&mut app);
+        wait_preview(&mut app);
+        assert_eq!(app.export_status().preview.unwrap().id, after_change);
+        assert!(app.run_export(before_change).is_err());
     }
 
     #[test]
@@ -2558,7 +2567,8 @@ mod tests {
         let source_canon = source_path.canonicalize().unwrap();
         let target_canon = target_path.canonicalize().unwrap();
 
-        let out_dir = scratch.path("isolated-out");
+        let destination = Scratch::new("isolated-out");
+        let out_dir = destination.path("export");
         let mut app = opened(&source_canon);
         let id = app
             .request_export_preview(ExportOptions {
@@ -2582,10 +2592,11 @@ mod tests {
             .unwrap();
         assert!(samples_check.detail.contains("hitsound-only"));
         app.run_export_in(id, scratch.path("backups")).unwrap();
+        wait_main(&mut app);
         assert!(out_dir.join("Target.osu").is_file());
 
         // Also confirm HitsoundOnly blocks run_export_in if read-back verification fails.
-        let blocked_dir = scratch.path("blocked-out");
+        let blocked_dir = destination.path("blocked-out");
         let blocked_id = app
             .request_export_preview(ExportOptions {
                 targets: vec![target_canon.clone()],
@@ -2619,7 +2630,7 @@ mod tests {
 
         // Post-preview tampering of HitsoundOnly PlannedFile (valid header, wrong hitsound)
         // must be caught by run_export_in even if cached plan.verification.passed is true.
-        let tampered_dir = scratch.path("tampered-out");
+        let tampered_dir = destination.path("tampered-out");
         let tampered_id = app
             .request_export_preview(ExportOptions {
                 targets: vec![target_canon.clone()],
@@ -2633,9 +2644,10 @@ mod tests {
             let tampered_osu = b"osu file format v14\n\n[General]\nMode:0\nAudioFilename:a.mp3\n\n[Metadata]\nVersion:Target\n\n[Events]\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
             preview.plan.files[0].replace_file(dawsu_osu_format::OsuFile::read(tampered_osu.to_vec()).file);
         }
-        let err = app
-            .run_export_in(tampered_id, scratch.path("backups"))
-            .expect_err("HitsoundOnly must block post-preview hitsound tampering");
+        app.run_export_in(tampered_id, scratch.path("backups")).unwrap();
+        wait_main(&mut app);
+        let err = app.export_status().write_error
+            .expect("HitsoundOnly must block post-preview hitsound tampering");
         assert!(err.contains("Save verification stopped"), "unexpected error: {err}");
         assert!(!tampered_dir.exists(), "tampered HitsoundOnly must not write directory");
         assert!(app.export.preview.is_some(), "tampered HitsoundOnly must preserve preview");
