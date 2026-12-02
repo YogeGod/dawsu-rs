@@ -538,8 +538,10 @@ fn keysounds_velocity_marquee_handle_drag_and_undo() {
     assert_eq!(vels(harness.state()), vec![40, 80, 120]);
 
     // Ctrl+click toggles selection in the velocity lane and updates handle visibility on the same frame.
+    // Click near the top of bar 2 (inside the TopRight pill hit zone) to verify Ctrl+click neither
+    // triggers a phantom handle drag on reveal nor gets swallowed when deselecting under a live pill.
     let bar0 = egui::pos2(tl + harness.state().view.x_of(1000.0), mid_y);
-    let bar2 = egui::pos2(tl + harness.state().view.x_of(2000.0), mid_y);
+    let bar2_top = egui::pos2(tl + harness.state().view.x_of(2000.0), mid_y - 65.0);
     harness.key_press(egui::Key::Escape);
     harness.run_steps(2);
     assert!(harness.state().roll.selected_notes.is_empty());
@@ -548,7 +550,7 @@ fn keysounds_velocity_marquee_handle_drag_and_undo() {
             .query_by_role_and_label(egui::accesskit::Role::Button, "Tilt Left")
             .is_none()
     );
-    // Ctrl+click bar 0 (1 selected -> still hidden), then Ctrl+click bar 2 (2 selected -> immediate reveal!).
+    // Ctrl+click bar 0 (1 selected -> still hidden), then Ctrl+click bar 2 near its top (2 selected -> immediate reveal, no drag!).
     drag_with_mods(&mut harness, bar0, bar0, CTRL);
     assert_eq!(harness.state().roll.selected_notes.len(), 1);
     assert!(
@@ -557,11 +559,11 @@ fn keysounds_velocity_marquee_handle_drag_and_undo() {
             .is_none()
     );
     set_mods(&mut harness, CTRL);
-    harness.input_mut().events.push(egui::Event::PointerMoved(bar2));
+    harness.input_mut().events.push(egui::Event::PointerMoved(bar2_top));
     harness.step();
     set_mods(&mut harness, CTRL);
     harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: bar2,
+        pos: bar2_top,
         button: egui::PointerButton::Primary,
         pressed: true,
         modifiers: CTRL,
@@ -574,14 +576,34 @@ fn keysounds_velocity_marquee_handle_drag_and_undo() {
             .is_some(),
         "Ctrl+clicking 2nd bar must reveal smart handles on the same frame"
     );
+    assert!(
+        !harness.state().roll.vel_handles.is_dragging(),
+        "Ctrl+clicking 2nd bar in a handle hit zone must not start a phantom transform drag"
+    );
+    // Slight pointer drift before button release must not mutate any velocity.
+    let drifted = egui::pos2(bar2_top.x, bar2_top.y + 18.0);
+    set_mods(&mut harness, CTRL);
+    harness.input_mut().events.push(egui::Event::PointerMoved(drifted));
+    harness.step();
     harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: bar2,
+        pos: drifted,
         button: egui::PointerButton::Primary,
         pressed: false,
         modifiers: CTRL,
     });
     set_mods(&mut harness, egui::Modifiers::NONE);
     harness.run_steps(2);
+    assert_eq!(vels(harness.state()), vec![40, 80, 120]);
+
+    // Ctrl+clicking bar 2 again directly underneath the live TopRight pill must deselect it without dragging.
+    drag_with_mods(&mut harness, bar2_top, bar2_top, CTRL);
+    assert_eq!(
+        harness.state().roll.selected_notes.len(),
+        1,
+        "Ctrl+clicking a bar under a live smart-handle pill must toggle it off"
+    );
+    assert!(!harness.state().roll.vel_handles.is_dragging());
+    assert_eq!(vels(harness.state()), vec![40, 80, 120]);
 
     assert!(harness.state().app.error().is_none());
 }

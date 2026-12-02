@@ -683,18 +683,20 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
     } else if let Some(q) = pos {
         let velocity = ks::velocity_at_y(f64::from(q.y - lane.top()), f64::from(lane.height()));
         let ms = (frame.start_ms + f64::from(q.x - lane.left()) * frame.ms_per_px).max(0.0);
-        let vh_owned = roll.ramp.is_none() && roll.velocity.is_none() && roll.vel_handles.owns_pointer(lane, &vbars, x_of, q, m.alt, m.shift, pressed, BAR_REACH_PX);
-        let ramp_hover = hovered || (m.shift && !egui::Popup::is_any_open(ui.ctx()) && ui.ctx().layer_id_at(q).is_none_or(|l| l.order == egui::Order::Background) && roll.vel_handles.contains_handle(q));
+        let ctrl = m.ctrl || m.command;
+        let vh_owned = roll.ramp.is_none() && roll.velocity.is_none() && roll.vel_handles.owns_pointer(lane, &vbars, x_of, q, m, m.shift, pressed, BAR_REACH_PX);
+        let over_handle = !egui::Popup::is_any_open(ui.ctx()) && ui.ctx().layer_id_at(q).is_none_or(|l| l.order == egui::Order::Background) && roll.vel_handles.contains_handle(q);
+        let (ramp_hover, bar_hover) = (hovered || (m.shift && over_handle), hovered || (ctrl && over_handle));
         if ramp_hover && pressed && lane.contains(q) && m.shift && roll.ramp.is_none() && !roll.vel_handles.is_active() {
             let curve = ks::ramp_curve(m.alt, m.ctrl, 0.0);
             roll.ramp = Some(Ramp { start_ms: ms, end_ms: ms, start_vel: velocity, end_vel: velocity, curve, keys: curve });
         } else if let Some(ramp) = roll.ramp.as_mut() {
             (ramp.curve, ramp.keys) = ks::ramp_move(ramp.curve, ramp.keys, m.alt, m.ctrl);
             (ramp.end_ms, ramp.end_vel) = (ms, velocity);
-        } else if hovered && !vh_owned && pressed && lane.contains(q) && roll.velocity.is_none() {
+        } else if bar_hover && !vh_owned && pressed && lane.contains(q) && roll.velocity.is_none() {
             let (reach, at) = (f64::from(BAR_REACH_PX) * frame.ms_per_px, frame.start_ms + f64::from(q.x - lane.left()) * frame.ms_per_px);
             if let Some(note) = notes.iter().filter(|n| (n.start_ms - at).abs() <= reach).min_by(|a, b| (a.start_ms - at).abs().total_cmp(&(b.start_ms - at).abs())) {
-                if m.ctrl || m.command { roll.toggle_selection(note.index); } else { roll.set_single_selection(Some(note.index)); roll.velocity = Some((note.index, velocity)); }
+                if ctrl { roll.toggle_selection(note.index); } else { roll.set_single_selection(Some(note.index)); roll.velocity = Some((note.index, velocity)); }
             }
         } else if let Some((index, _)) = roll.velocity {
             roll.velocity = Some((index, velocity));

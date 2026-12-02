@@ -238,7 +238,7 @@ impl State {
         bars: &[Bar],
         x_of: impl Fn(f64) -> f32,
         pos: Pos2,
-        alt: bool,
+        mods: egui::Modifiers,
         ramp: bool,
         pressed_left: bool,
         bar_reach_px: f32,
@@ -249,11 +249,12 @@ impl State {
         if ramp || lane.height() < MIN_LANE_H || !lane.contains(pos) {
             return false;
         }
-        if OverlayGeometry::compute(lane, bars, &x_of).is_some_and(|g| g.hit_test(pos).is_some()) {
+        let ctrl = mods.ctrl || mods.command;
+        if !ctrl && OverlayGeometry::compute(lane, bars, &x_of).is_some_and(|g| g.hit_test(pos).is_some()) {
             return true;
         }
         pressed_left
-            && !alt
+            && !mods.alt
             && !bars.iter().any(|b| (x_of(b.ms) - pos.x).abs() <= bar_reach_px)
     }
 }
@@ -407,7 +408,8 @@ pub fn show_overlay(
         }
 
         let mut any_hovered = false;
-        if !cfg.ramp_active {
+        let suppressed = (cfg.ramp_active || ctrl) && !state.is_dragging();
+        if !cfg.ramp_active && !ctrl {
             for (s_idx, strip) in g.border_strips.into_iter().enumerate() {
                 let Some(rect) = strip else { continue };
                 let resp = ui.interact(rect, ui.scope_id().with((cfg.id_salt, "vol-border", s_idx)), Sense::click_and_drag());
@@ -420,7 +422,7 @@ pub fn show_overlay(
             }
         }
 
-        let sense = if cfg.ramp_active && !state.is_dragging() { Sense::hover() } else { Sense::click_and_drag() };
+        let sense = if suppressed { Sense::hover() } else { Sense::click_and_drag() };
         for (idx, slot) in HandleSlot::ALL.into_iter().enumerate() {
             let mode = slot.mode(alt);
             let hit_rect = g.pill_hit_rect(idx);
@@ -428,13 +430,13 @@ pub fn show_overlay(
             let resp = ui.interact(hit_rect, ui.scope_id().with((cfg.id_salt, "vol-handle", slot)), sense);
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, mode.label()));
             let active_slot = state.active_drag.as_ref().is_some_and(|d| d.slot == slot && !d.is_border);
-            let hovered_pill = !cfg.ramp_active
+            let hovered_pill = !suppressed
                 && (resp.hovered() || hover.is_some_and(|p| hit_rect.contains(p) && !pointer_occluded(p)));
             any_hovered |= hovered_pill;
             if !state.is_dragging() {
                 resp.on_hover_text(mode.tooltip());
             }
-            if !started_drag && !state.is_active() && cfg.allow_marquee && !cfg.ramp_active && pressed_left
+            if !started_drag && !state.is_active() && cfg.allow_marquee && !suppressed && pressed_left
                 && let Some(p) = pos.filter(|p| hit_rect.contains(*p) && !pointer_occluded(*p))
             {
                 started_drag = begin_drag(state, bars, slot, false, p.y, alt, cfg.bounds, released_left, &mut events);
@@ -463,7 +465,7 @@ pub fn show_overlay(
     // 4. Empty-background Volume/Velocity marquee selection.
     if !started_drag && !state.is_active() && cfg.allow_marquee && !cfg.ramp_active && !alt && pressed_left
         && let Some(p) = pos.filter(|p| lane.contains(*p) && !pointer_occluded(*p))
-        && !geom.is_some_and(|g| g.hit_test(p).is_some())
+        && (ctrl || !geom.is_some_and(|g| g.hit_test(p).is_some()))
         && !bars.iter().any(|b| (x_of(b.ms) - p.x).abs() <= cfg.bar_reach_px)
     {
         if released_left {

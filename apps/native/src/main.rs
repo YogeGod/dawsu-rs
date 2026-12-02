@@ -1051,6 +1051,7 @@ impl Native {
         } else {
         // The ribbon as Tauri's (`#editor-ribbon`): 43 px on the chrome colour, groups in black wells.
         egui::Panel::top("transport").exact_size(43.0).frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0))).show(ui, |ui| {
+            ui.style_mut().spacing.scroll.bar_width = 5.0;
             egui::ScrollArea::horizontal().id_salt("editor-ribbon").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded).show(ui, |ui| {
                 ui.set_min_height(43.0);
                 ui.horizontal_centered(|ui| {

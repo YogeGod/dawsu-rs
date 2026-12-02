@@ -1070,7 +1070,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         // Select and Range can start a box anywhere on the lanes; the other tools need a lane.
         let boxes = !pressed_right && matches!(app.tool(), dawsu_editor::tools::ToolKind::Select | dawsu_editor::tools::ToolKind::Range);
         let ramp = app.tool() == dawsu_editor::tools::ToolKind::Ramp || ui.input(|i| i.modifiers.shift);
-        let vol_owned = !view.mixer && !view.pressing && view.vol_handles.owns_pointer(volume_lane, &vol_handle_bars, |t| time_left + view.x_of(t), pos, ui.input(|i| i.modifiers.alt), ramp, pressed_left, 10.0);
+        let vol_owned = !view.mixer && !view.pressing && view.vol_handles.owns_pointer(volume_lane, &vol_handle_bars, |t| time_left + view.x_of(t), pos, ui.input(|i| i.modifiers), ramp, pressed_left, 10.0);
         let on_lanes = !vol_owned && lanes.contains(pos) && !(max_scroll > 0.0 && scrollbar.contains(pos)) && response.hovered() && (boxes || lane_at(pos.y, false).is_some());
         let vol_hover = response.hovered() || (ramp && !egui::Popup::is_any_open(ui.ctx()) && ui.ctx().layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background) && view.vol_handles.contains_handle(pos));
         let on_volume = !view.mixer && !vol_owned && volume_lane.contains(pos) && vol_hover;
