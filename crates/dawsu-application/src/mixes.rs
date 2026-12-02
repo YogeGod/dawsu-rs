@@ -168,31 +168,6 @@ impl StagedMix {
     }
 
     pub(super) fn clip(&self) -> AudioClip {
-        if self.wav.len() >= 44 && &self.wav[0..4] == b"RIFF" && &self.wav[8..12] == b"WAVE" {
-            let format_tag = u16::from_le_bytes([self.wav[20], self.wav[21]]);
-            if format_tag == 1 {
-                let samples = self.wav[44..]
-                    .as_chunks::<2>().0.iter()
-                    .map(|frame| f32::from(i16::from_le_bytes([frame[0], frame[1]])) / 32768.0)
-                    .collect();
-                return AudioClip {
-                    samples,
-                    channels: CHANNELS,
-                    sample_rate: SAMPLE_RATE,
-                };
-            }
-            if format_tag == 3 {
-                let samples = self.wav[44..]
-                    .as_chunks::<4>().0.iter()
-                    .map(|frame| f32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]))
-                    .collect();
-                return AudioClip {
-                    samples,
-                    channels: CHANNELS,
-                    sample_rate: SAMPLE_RATE,
-                };
-            }
-        }
         let ext = self.path.extension().and_then(|e| e.to_str()).or_else(|| {
             self.wav.starts_with(b"OggS").then_some("ogg")
         });
@@ -2250,5 +2225,42 @@ mod tests {
         let (old_idx_2, _) = exp2.allocate_export(&root, &pending, &waves_old, MixFormat::Wav16, &BTreeSet::new()).unwrap();
         assert_eq!(new_idx_2, 3);
         assert_eq!(old_idx_2, 2);
+    }
+
+    #[test]
+    fn staged_mix_clip_decodes_44100_mono_wav_accurately() {
+        // Minimal valid 44.1 kHz mono 16-bit PCM WAV (4 samples).
+        let sample_rate: u32 = 44_100;
+        let channels: u16 = 1;
+        let samples: [i16; 4] = [0, 16384, -16384, 8192];
+        let data_bytes = (samples.len() * 2) as u32;
+        let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&channels.to_le_bytes());
+        wav.extend_from_slice(&sample_rate.to_le_bytes());
+        wav.extend_from_slice(&(sample_rate * u32::from(channels) * 2).to_le_bytes());
+        wav.extend_from_slice(&(channels * 2).to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_bytes.to_le_bytes());
+        for s in samples {
+            wav.extend_from_slice(&s.to_le_bytes());
+        }
+
+        let staged = StagedMix {
+            path: PathBuf::from("mono-44k.wav"),
+            wav,
+            reuse: false,
+            index: None,
+            trimmed_leading_silence_ms: 0.0,
+        };
+        let clip = staged.clip();
+        assert_eq!(clip.sample_rate, 44_100, "must preserve 44.1 kHz sample rate instead of assuming 48 kHz");
+        assert_eq!(clip.channels, 1, "must preserve mono channel count instead of assuming stereo");
+        assert_eq!(clip.samples.len(), 4);
     }
 }

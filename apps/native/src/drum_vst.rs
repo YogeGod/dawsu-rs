@@ -164,7 +164,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
                 if crate::chrome::secondary_button(ui, "Save state…", loaded).clicked()
                     && let Some(path) = rfd::FileDialog::new().set_title("Save Drum VST3 state").set_file_name("drums-state.bin").add_filter("VST3 state", &["bin", "vststate"]).save_file()
                 {
-                    state.status = match app.save_drum_vst_session_state().map_err(|e| e.to_string()).and_then(|b64| std::fs::write(&path, b64.as_bytes()).map_err(|e| e.to_string())) {
+                    state.status = match app.save_drum_vst_session_state().map_err(|e| e.to_string()).and_then(|b64| dawsu_foundation::safe_write::write_new(&path, b64.as_bytes()).map_err(|e| e.to_string())) {
                         Ok(()) => format!("Saved state to {}", path.display()),
                         Err(error) => error,
                     };

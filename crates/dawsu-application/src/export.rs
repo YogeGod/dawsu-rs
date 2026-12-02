@@ -242,13 +242,14 @@ impl Slot {
     }
 
     /// Stops the preview and forgets the finished one, its problems and its error.
+    /// Leaves `pending_manifest` intact so an in-flight background Direct export write
+    /// still commits sample ownership when `JobResult::Output` completes.
     pub(crate) fn clear(&mut self) {
         self.stop();
         self.preview = None;
         self.problems.clear();
         self.error = None;
         self.writing = false;
-        self.pending_manifest = None;
         self.written = None;
         self.write_error = None;
     }
@@ -268,22 +269,29 @@ impl Slot {
             manifest.slider_history.record_ticks(&diff_name, &writes);
         }
         let mut retained = commit.retained_names;
-        if let Ok(files) = dawsu_osu_format::list_folder(&commit.mapset_root)
-            && let Ok((used_indexes, used_names)) =
+        let reservations_ok = match dawsu_osu_format::list_folder(&commit.mapset_root)
+            .ok()
+            .and_then(|files| {
                 crate::layers::reservations(&commit.mapset_root, &files)
-        {
-            retained.extend(used_names);
-            for file in &files {
-                let base = file.rsplit(['/', '\\']).next().unwrap_or(file);
-                if let Some(dawsu_foundation::SampleIdentity::Standard { index, .. }) =
-                    dawsu_hitsounding::rules::read_sample_file_name(base)
-                    && used_indexes.contains(&index.get())
-                {
-                    retained.insert(base.to_ascii_lowercase());
+                    .ok()
+                    .map(|res| (files, res))
+            }) {
+            Some((files, (used_indexes, used_names))) => {
+                retained.extend(used_names);
+                for file in &files {
+                    let base = file.rsplit(['/', '\\']).next().unwrap_or(file);
+                    if let Some(dawsu_foundation::SampleIdentity::Standard { index, .. }) =
+                        dawsu_hitsounding::rules::read_sample_file_name(base)
+                        && used_indexes.contains(&index.get())
+                    {
+                        retained.insert(base.to_ascii_lowercase());
+                    }
                 }
+                true
             }
-        }
-        if commit.auto_cleanup_stale {
+            None => false,
+        };
+        if commit.auto_cleanup_stale && reservations_ok {
             let _ = export_manifest::cleanup_stale_samples(
                 &export_manifest::CleanupRoots {
                     mapset_root: &commit.mapset_root,
@@ -2614,5 +2622,41 @@ mod tests {
         assert!(err.contains("Save verification stopped"), "unexpected error: {err}");
         assert!(!tampered_dir.exists(), "tampered HitsoundOnly must not write directory");
         assert!(app.export.preview.is_some(), "tampered HitsoundOnly must preserve preview");
+    }
+
+    #[test]
+    fn clear_keeps_pending_manifest_while_writing_and_missing_folder_aborts_stale_cleanup() {
+        let scratch = Scratch::new("export-pending-manifest-guard");
+        let missing_root = scratch.path("missing-mapset");
+        let data_root = scratch.path("data");
+
+        let mut state = Slot {
+            writing: true,
+            pending_manifest: Some(PendingManifestCommit {
+                mapset_root: missing_root.clone(),
+                backups: scratch.path("backups"),
+                staged_manifest_entries: vec![("soft-hitclap2.wav".into(), "abc123".into())],
+                active_sample_names: BTreeSet::new(),
+                retained_names: BTreeSet::new(),
+                auto_cleanup_stale: true,
+                take_over_samples: false,
+                tick_writes: BTreeMap::new(),
+            }),
+            ..Default::default()
+        };
+
+        // Closing the Export window while writing detaches the window (`writing = false`)
+        // without discarding `pending_manifest` for the still-running background write.
+        state.clear();
+        assert!(!state.writing, "clear() must detach the closed Export window from write status");
+        assert!(state.pending_manifest.is_some(), "clear() while writing must preserve pending_manifest");
+
+        // Committing when list_folder/reservations fails must still save ownership entries cleanly.
+        state.commit_pending_manifest(&data_root);
+        let manifest = export_manifest::load_manifest(&data_root, &missing_root);
+        assert_eq!(
+            manifest.owned_samples.get("soft-hitclap2.wav").map(String::as_str),
+            Some("abc123")
+        );
     }
 }

@@ -122,3 +122,30 @@ fn a_variable_applies_only_after_it_and_the_osu_s_variables_carry_into_the_osb()
     let osb = OsuFile::read(b"[Variables]\r\n$var=34\r\n[Events]\r\nSample,1000,0,\"$var56.wav\"\r\n".to_vec()).file;
     assert_eq!(osb.storyboard_samples()[0].path, "3456.wav");
 }
+
+#[test]
+fn chained_variables_expansion_is_bounded_and_empty_key_is_ignored() {
+    let mut bomb = String::from("[Variables]\n=EMPTY_KEY_NOISE\n");
+    for i in 0..24 {
+        bomb.push_str(&format!("$v{i}=$v{next}$v{next}\n", next = i + 1));
+    }
+    bomb.push_str("$v24=AAAAAAAAAAAAAAAA\n[Events]\nSample,1000,0,\"$v0.wav\"\nSample,2000,0,\"ok.wav\"\n");
+    let osb = OsuFile::read(bomb.into_bytes()).file;
+    let samples = osb.storyboard_samples();
+    assert_eq!(samples.len(), 1, "overflowing expanded line must be skipped without OOM");
+    assert_eq!(samples[0].path, "ok.wav");
+}
+
+#[test]
+fn slider_fill_value_rejects_overflowing_and_excessive_slides() {
+    for bad_slides in ["-2147483648", "999999999"] {
+        let raw = b"osu file format v14\n\n[HitObjects]\n100,100,0,2,0,L|200:100,1,100\n".to_vec();
+        let mut file = OsuFile::read(raw).file;
+        let slider = file.hit_objects()[0].line();
+        file.set_field(slider, 6, bad_slides).unwrap();
+        assert!(
+            file.set_field(slider, 9, "0:0|0:0").is_err(),
+            "bad slides={bad_slides} must be refused without overflow or huge allocation"
+        );
+    }
+}

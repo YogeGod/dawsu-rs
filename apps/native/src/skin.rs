@@ -23,7 +23,7 @@ fn pick_of(text: Option<String>) -> String {
 
 /// `writePreviewSkin`: a failed write only loses the pick on the next start.
 fn write_pick(id: &str) {
-    let _ = std::fs::write(pick_file(), id);
+    let _ = dawsu_foundation::safe_write::write_new(&pick_file(), id.as_bytes());
 }
 
 /// A sprite and its size in pixels.

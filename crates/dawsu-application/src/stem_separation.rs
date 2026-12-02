@@ -361,13 +361,8 @@ mod enabled {
     }
 
     fn atomic_rename(tmp: &Path, dest: &Path) -> io::Result<()> {
-        #[cfg(target_os = "windows")]
-        {
-            if dest.exists() {
-                let _ = fs::remove_file(dest);
-            }
-        }
-        fs::rename(tmp, dest)
+        dawsu_foundation::safe_write::rename_waiting(tmp, dest)
+            .map_err(|e| io::Error::other(e.to_string()))
     }
 
     /// Downloads `url` to `dest` through a temporary file. The bytes are hashed as they arrive, and

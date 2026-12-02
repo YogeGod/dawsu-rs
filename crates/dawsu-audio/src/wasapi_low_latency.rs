@@ -309,6 +309,16 @@ fn run_on_worker<T: Send + 'static>(
     let canonical_id = cpal::DeviceId::new(cpal::HostId::Wasapi, &ep_id).to_string();
     let name = friendly_name(&device).unwrap_or_else(|| "Audio output".into());
 
+    // Declare `event` *before* `audio_client` so Rust drops `audio_client` (`IAudioClient3::Release`)
+    // before closing the Win32 event handle (`CloseHandle`).
+    let event = match EventHandle::create() {
+        Ok(ev) => ev,
+        Err(e) => {
+            let _ = ready_tx.send(Err(e));
+            return;
+        }
+    };
+
     // SAFETY: Activating `IAudioClient3` on a verified active render endpoint.
     let audio_client: IAudioClient3 = match unsafe { device.Activate(CLSCTX_ALL, None) } {
         Ok(c) => c,
@@ -387,13 +397,6 @@ fn run_on_worker<T: Send + 'static>(
         return;
     }
 
-    let event = match EventHandle::create() {
-        Ok(ev) => ev,
-        Err(e) => {
-            let _ = ready_tx.send(Err(e));
-            return;
-        }
-    };
     if let Err(e) = unsafe { audio_client.SetEventHandle(event.0) } {
         let _ = ready_tx.send(Err(format!("SetEventHandle failed: {e}")));
         return;

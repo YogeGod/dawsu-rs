@@ -292,7 +292,7 @@ pub(crate) fn parse_hit_object(line: LineId, text: &str) -> Result<HitObject, St
 
 /// The number of nodes a slider with `slides` has: one per repeat plus the head and the tail.
 pub(crate) fn slider_nodes(slides: i32) -> usize {
-    (slides - 1).max(0) as usize + 2
+    slides.saturating_sub(1).max(0) as usize + 2
 }
 
 /// What a hit-object line's type is, from its type field alone (for filling fields).

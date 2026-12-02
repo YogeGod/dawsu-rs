@@ -12,7 +12,6 @@ use dawsu_osu_format::{OsuFile, check_map_path};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 pub const MANIFEST_VERSION: u32 = 1;
@@ -336,17 +335,18 @@ fn move_to_removed(src: &Path, removed_dir: &Path) -> Result<(), String> {
         .file_name()
         .ok_or("Missing filename for stale sample removal.")?;
     let dest = removed_dir.join(file_name);
-    if dest.exists() {
-        let _ = fs::remove_file(&dest);
-    }
-    match fs::rename(src, &dest) {
+    match dawsu_foundation::safe_write::rename_waiting(src, &dest) {
         Ok(()) => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::CrossesDevices || cfg!(windows) => {
-            fs::copy(src, &dest).map_err(|e| format!("Could not archive stale sample: {e}"))?;
+        Err(err) => {
+            // Cross-device move (e.g. mapset on D: -> %LOCALAPPDATA% on C:): write atomically, then remove source.
+            let bytes = fs::read(src).map_err(|e| {
+                format!("Could not move stale sample ({err}) or read it for copy: {e}")
+            })?;
+            dawsu_foundation::safe_write::write_new(&dest, &bytes)
+                .map_err(|e| format!("Could not archive stale sample: {e}"))?;
             fs::remove_file(src).map_err(|e| format!("Could not remove stale sample: {e}"))?;
             Ok(())
         }
-        Err(err) => Err(format!("Could not move stale sample to removed-samples: {err}")),
     }
 }
 
