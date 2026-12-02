@@ -170,6 +170,7 @@ pub fn glue_notes(notes: &[KeysoundNote], indices: &[usize]) -> Vec<KeysoundNote
             velocity: first.velocity,
             muted: first.muted,
             split_group: None,
+            color: first.color.clone(),
         });
         consumed.extend(group);
     }
@@ -739,5 +740,21 @@ mod tests {
 
         let clamped_low = set_velocities(&notes, &[(1, 0)]);
         assert_eq!(clamped_low[1].velocity, 1, "clamped to MIDI min 1");
+    }
+
+    #[test]
+    fn split_and_glue_preserve_note_color() {
+        let mut colored = note(100.0, 500.0, 60, 100);
+        colored.color = Some("#f59e0b".into());
+        let split = split_note_at(&[colored], 0, 250.0, 7);
+        assert_eq!(split.len(), 2);
+        assert_eq!(split[0].color.as_deref(), Some("#f59e0b"));
+        assert_eq!(split[1].color.as_deref(), Some("#f59e0b"));
+
+        let mut second = note(600.0, 800.0, 60, 80);
+        second.color = Some("#06b6d4".into());
+        let glued = glue_notes(&[split[0].clone(), second], &[0, 1]);
+        assert_eq!(glued.len(), 1);
+        assert_eq!(glued[0].color.as_deref(), Some("#f59e0b"));
     }
 }

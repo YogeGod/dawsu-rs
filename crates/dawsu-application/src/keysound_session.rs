@@ -1076,6 +1076,7 @@ pub(crate) fn summary(app: &mut Application) -> Value {
                 "isDrumSync": t.is_drum_sync,
                 "muted": t.muted,
                 "solo": t.solo,
+                "color": t.color,
                 "noteCount": t.notes.len(),
                 "instrument": t.instrument.name,
                 "vst3Path": t.instrument.soundfont_path,
@@ -1094,6 +1095,7 @@ pub(crate) fn summary(app: &mut Application) -> Value {
                         "pitch": n.pitch,
                         "velocity": n.velocity,
                         "muted": n.muted,
+                        "color": n.color,
                         // true or false; null when Generate never considers the note.
                         "synced": synced.get(&(t.id, index)),
                     })).collect::<Vec<_>>()
@@ -1142,6 +1144,8 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             | "sync_to_objects"
             | "toggle_mute"
             | "toggle_solo"
+            | "set_track_color"
+            | "set_note_colors"
             | "resolve_chord"
             | "resolve_all_chords"
             | "load_vst3"
@@ -1656,28 +1660,10 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 .ok_or("Keysound track not found")?;
             track.notes = editing::transpose_notes(&track.notes, None, semitones);
         }
-        "toggle_mute" => {
-            let id = track_id.ok_or("Missing trackId")?;
-            let track = app
-                .keysounds
-                .document
-                .tracks
-                .iter_mut()
-                .find(|t| t.id == id)
-                .ok_or("Keysound track not found")?;
-            track.muted = !track.muted;
-        }
-        "toggle_solo" => {
-            let id = track_id.ok_or("Missing trackId")?;
-            let track = app
-                .keysounds
-                .document
-                .tracks
-                .iter_mut()
-                .find(|t| t.id == id)
-                .ok_or("Keysound track not found")?;
-            track.solo = !track.solo;
-        }
+        "toggle_mute" => crate::keysound_color::toggle_track_flag(app, track_id, false)?,
+        "toggle_solo" => crate::keysound_color::toggle_track_flag(app, track_id, true)?,
+        "set_track_color" => crate::keysound_color::set_track_color(app, track_id, payload)?,
+        "set_note_colors" => crate::keysound_color::set_note_colors(app, track_id, payload)?,
         "trim_overlaps" => {
             let id = track_id.ok_or("Missing trackId")?;
             let track = app

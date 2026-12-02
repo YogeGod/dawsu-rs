@@ -17,12 +17,18 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// What the Inspector asks `main.rs` to run or open (Tauri `InspectorDifficulty` buttons).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
     Generate,
     NewDifficulty,
     Copy,
     MergeSettings,
+    TrackColor {
+        keys: Vec<String>,
+        label: String,
+        current: Option<String>,
+        at: egui::Pos2,
+    },
 }
 
 /// How the Selection's "Change volume" block applies its amount (Tauri `InspectorSelection`).
@@ -613,60 +619,6 @@ fn save_merge_preset_file(value: &ExportSettings) -> Result<bool, String> {
     Ok(true)
 }
 
-/// The lane colour picker (Tauri's swatches): the palette, a custom colour and Clear colour. A custom
-/// colour applies live and is saved later (`unsaved`); true once a swatch or Clear is picked.
-pub fn swatches(ui: &mut egui::Ui, app: &mut Application, colour_key: &str, colour: Option<&str>, unsaved: &mut bool) -> bool {
-    let shown = colour.map_or_else(crate::colour::lane_grey, str::to_string);
-    let mut done = false;
-    egui::Grid::new(("lane-swatches", colour_key)).spacing(egui::vec2(2.0, 2.0)).min_col_width(14.0).show(ui, |ui| {
-        for (i, hex) in crate::colour::palette().into_iter().enumerate() {
-            let (cell, response) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
-            ui.painter().rect_filled(cell, 2.0, crate::colour::colour32(&hex, 255));
-            if colour == Some(hex.as_str()) {
-                ui.painter().rect_stroke(cell, 2.0, egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Inside);
-            }
-            if response.on_hover_text(&hex).clicked() {
-                set_lane_colour(app, colour_key, Some(hex), true);
-                *unsaved = false;
-                done = true;
-            }
-            if i % 18 == 17 {
-                ui.end_row();
-            }
-        }
-    });
-    ui.horizontal(|ui| {
-        let mut rgb = crate::colour::colour32(&shown, 255);
-        if ui.color_edit_button_srgba(&mut rgb).changed() {
-            set_lane_colour(app, colour_key, Some(format!("#{:02x}{:02x}{:02x}", rgb.r(), rgb.g(), rgb.b())), false);
-            *unsaved = true;
-        }
-        ui.label("Custom colour");
-    });
-    if colour.is_some() && ui.button("Clear colour").clicked() {
-        set_lane_colour(app, colour_key, None, true);
-        *unsaved = false;
-        done = true;
-    }
-    done
-}
-
-/// Gives the lane with layout key `colour_key` a colour (or none) and, with `persist`, saves the
-/// layout with the session, as the Tauri lane colour dialog does (`set_lane_layout`, `save_session`).
-pub fn set_lane_colour(app: &mut Application, colour_key: &str, colour: Option<String>, persist: bool) {
-    if colour_key.is_empty() {
-        return;
-    }
-    let mut layout = app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
-    match colour {
-        Some(colour) => layout.lane_colours.insert(colour_key.to_string(), colour),
-        None => layout.lane_colours.remove(colour_key),
-    };
-    if let Err(error) = app.set_lane_layout(layout).and_then(|()| if persist { app.save_session() } else { Ok(()) }) {
-        app.set_error(Some(error));
-    }
-}
-
 /// The volume range of the selected hits ("60–80%", or "80%" when they agree), from the lanes.
 pub fn selected_volume_range(lanes: &Lanes) -> Option<(i32, i32)> {
     let volumes = lanes.rows.iter().flat_map(|row| row.volumes.iter().zip(&row.selected).filter(|(_, s)| **s).filter_map(|(v, _)| *v));
@@ -782,7 +734,7 @@ pub fn show_left(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
                 if ui.small_button("Dock").on_hover_text("Put this section back in the Inspector").clicked() {
                     state.dock.dock_back(which);
                 }
-                asked = asked.or(section(ui, app, scene, lanes, state, keys, &path, which));
+                asked = asked.take().or(section(ui, app, scene, lanes, state, keys, &path, which));
             });
     }
     asked
@@ -847,7 +799,7 @@ pub fn button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
 /// One Inspector section.
 #[expect(clippy::too_many_arguments, reason = "the Inspector's state, each owned elsewhere")]
 fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lanes: &Lanes, state: &mut Inspector, keys: bool, path: &Option<std::path::PathBuf>, which: Section) -> Option<Ask> {
-    let asked = None;
+    let mut asked = None;
     let busy = app.is_busy() || app.is_stroke_open();
     match which {
     Section::Selection => if !keys {
@@ -1149,28 +1101,33 @@ fn section(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lane
         let p = crate::theme::palette();
         let folder = row.group.map(crate::lanes::folder_name);
         ui.add_space(4.0);
-        summary(ui, RichText::new(folder.map_or(row.name.clone(), |f| format!("{} · {f}", row.name))).size(12.0).family(crate::theme::semi_family()).color(p.text));
+        let title_text = folder.map_or(row.name.clone(), |f| format!("{} · {f}", row.name));
+        let title_resp = ui
+            .add(egui::Label::new(RichText::new(title_text).size(12.0).family(crate::theme::semi_family()).color(p.text)).sense(egui::Sense::click()))
+            .on_hover_text("Alt-click to choose track color");
+        if title_resp.clicked() && ui.input(|i| i.modifiers.alt) {
+            asked = Some(Ask::TrackColor {
+                keys: row.member_colour_keys.clone(),
+                label: row.name.clone(),
+                current: row.colour.clone(),
+                at: title_resp.rect.left_bottom(),
+            });
+        }
         if let Some(file) = scene.lanes.get(active).and_then(|l| l.sample.clone()) {
             summary(ui, RichText::new(file).size(12.0).color(p.muted));
         }
         ui.add_space(4.0);
-        // Lane colour as Tauri's row: a round swatch and the colour's name; a click opens the
-        // swatches, a custom colour, or clears it.
-        let shown = row.colour.clone().unwrap_or_else(crate::colour::lane_grey);
         field_row(ui, "Lane colour", 32.0, |ui| {
-            let name = row.colour.as_deref().map_or("None", crate::colour::tint_name);
-            let g = ui.painter().layout_no_wrap(name.to_string(), egui::FontId::proportional(12.0), p.text);
-            let (rect, response) = ui.allocate_exact_size(egui::vec2(g.size().x + 36.0, 26.0), egui::Sense::click());
-            if response.hovered() {
-                ui.painter().rect_filled(rect, 4.0, p.hover);
+            let pill_resp = crate::color_popover::inspector_track_color_pill(ui, row.colour.as_deref(), &row.name)
+                .on_hover_text("Click or Alt-click to choose track color");
+            if pill_resp.clicked() {
+                asked = Some(Ask::TrackColor {
+                    keys: row.member_colour_keys.clone(),
+                    label: row.name.clone(),
+                    current: row.colour.clone(),
+                    at: pill_resp.rect.left_bottom(),
+                });
             }
-            ui.painter().circle_filled(egui::pos2(rect.left() + 15.0, rect.center().y), 9.0, crate::colour::colour32(&shown, 255));
-            ui.painter().galley(egui::pos2(rect.left() + 30.0, rect.center().y - g.size().y / 2.0), g, p.text);
-            egui::Popup::menu(&response).show(|ui| {
-                if swatches(ui, app, &row.colour_key, row.colour.as_deref(), &mut state.colour_unsaved) {
-                    ui.close();
-                }
-            });
         });
         ui.add_space(4.0);
         let lane = app.document().and_then(|d| d.composer.lanes.get(active).cloned());
@@ -1511,6 +1468,7 @@ mod tests {
             members: vec![0],
             keys: Vec::new(),
             colour_key: String::new(),
+            member_colour_keys: Vec::new(),
             colour: None,
             name: name.into(),
             caption: None,
@@ -1534,6 +1492,7 @@ mod tests {
             hits_ms: vec![0.0; volumes.len()],
             volumes: volumes.to_vec(),
             selected: selected.to_vec(),
+            hit_colors: vec![None; volumes.len()],
         }
     }
 

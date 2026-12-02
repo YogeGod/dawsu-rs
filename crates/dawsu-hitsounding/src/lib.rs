@@ -2,6 +2,7 @@
 //! decompile, compile and the cue list.
 
 pub mod cleanup;
+pub mod colors;
 pub mod compile;
 pub mod copy;
 pub mod cues;

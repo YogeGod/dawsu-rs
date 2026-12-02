@@ -116,9 +116,11 @@ impl Composer {
         let moved_count = to_move.len();
         self.apply("Alternate variants", |hits| {
             for key in &to_move {
-                let vol = hits.moment(MomentId(key.moment)).hit_volume(from_lane);
-                hits.remove_hit(MomentId(key.moment), from_lane);
-                hits.add_hit_with_volume(MomentId(key.moment), to_lane.clone(), vol);
+                let id = MomentId(key.moment);
+                let vol = hits.moment(id).hit_volume(from_lane);
+                let color = hits.hit_color(id, from_lane).map(str::to_owned);
+                hits.remove_hit(id, from_lane);
+                hits.add_hit_with_volume_and_color(id, to_lane.clone(), vol, color.as_deref());
             }
         });
         if !self.lanes.contains(to_lane) {

@@ -258,6 +258,7 @@ impl Application {
 
     pub(crate) fn undo_with_layout(&mut self) -> Result<(), String> {
         let slot = self.active_lane_slot();
+        let colors_before = self.snapshot_colors_for_history();
         let mut layout_changed = false;
         {
             let doc = self.document.as_mut().ok_or("Open a difficulty first")?;
@@ -278,6 +279,7 @@ impl Application {
                 layout_changed = true;
             }
         }
+        self.sync_colors_after_history_step(colors_before);
         self.restore_active_lane(slot);
         if layout_changed {
             let _ = self.save_session();
@@ -287,6 +289,7 @@ impl Application {
 
     pub(crate) fn redo_with_layout(&mut self) -> Result<(), String> {
         let slot = self.active_lane_slot();
+        let colors_before = self.snapshot_colors_for_history();
         let mut layout_changed = false;
         {
             let doc = self.document.as_mut().ok_or("Open a difficulty first")?;
@@ -309,6 +312,7 @@ impl Application {
                 }
             }
         }
+        self.sync_colors_after_history_step(colors_before);
         self.restore_active_lane(slot);
         if layout_changed {
             let _ = self.save_session();

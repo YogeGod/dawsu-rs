@@ -16,6 +16,7 @@ pub struct ClipboardNote {
     pub duration_ms: f64,
     pub pitch: u8,
     pub velocity: u8,
+    pub color: Option<String>,
 }
 
 /// Smooth freehand Keysounds velocity paint stroke (Draw tool or Alt+drag), committing one
@@ -229,6 +230,7 @@ fn copy_selected_notes(roll: &mut roll::Roll) -> Vec<usize> {
             duration_ms: (n.end_ms - n.start_ms).max(20.0),
             pitch: n.pitch,
             velocity: n.velocity,
+            color: n.color.clone(),
         })
         .collect();
     indices
@@ -272,7 +274,8 @@ fn paste_clipboard_notes(app: &mut Application, roll: &mut roll::Roll) {
                 "startMs": start,
                 "endMs": (start + n.duration_ms).round(),
                 "pitch": n.pitch,
-                "velocity": n.velocity
+                "velocity": n.velocity,
+                "color": n.color
             })
         })
         .collect();
@@ -314,7 +317,8 @@ fn duplicate_selected_notes(app: &mut Application, roll: &mut roll::Roll) {
                 "startMs": start,
                 "endMs": (start + dur).round(),
                 "pitch": n.pitch,
-                "velocity": n.velocity
+                "velocity": n.velocity,
+                "color": n.color
             })
         })
         .collect();

@@ -176,7 +176,7 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
                     if keys_mode {
                         roll::inspector(ui, app, roll, scene.is_some_and(|s| s.snap));
                     }
-                    inspector_ask = inspector_ask.or(inspector::show_left(ui, app, scene, lanes, inspector, keys_mode));
+                    inspector_ask = inspector_ask.take().or(inspector::show_left(ui, app, scene, lanes, inspector, keys_mode));
                     if map_preview {
                         let top = ui.cursor().top();
                         inspector::collapsing(ui, "Map preview", true, |ui| {
@@ -223,7 +223,7 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
                 RightZoneTab::History => inspector::show_history_body(ui, app, scene, inspector, keys_mode),
                 RightZoneTab::Bookmarks => inspector::show_bookmarks_body(ui, app, inspector, keys_mode),
                 RightZoneTab::Difficulty => {
-                    inspector_ask = inspector_ask.or(inspector::show_difficulty_body(ui, app, scene, inspector, keys_mode));
+                    inspector_ask = inspector_ask.take().or(inspector::show_difficulty_body(ui, app, scene, inspector, keys_mode));
                 }
             }
         });

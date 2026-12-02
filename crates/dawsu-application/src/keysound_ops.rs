@@ -156,7 +156,12 @@ pub(crate) fn add_notes(app: &mut Application, track_id: Option<u64>, payload: &
             .and_then(|v| v.as_u64())
             .unwrap_or(100)
             .clamp(1, 127) as u8;
-        track.notes.push(KeysoundNote::new(start_ms, end_ms, pitch, velocity));
+        let mut note = KeysoundNote::new(start_ms, end_ms, pitch, velocity);
+        note.color = item
+            .get("color")
+            .and_then(|v| v.as_str())
+            .and_then(dawsu_hitsounding::colors::normalize_hex_color);
+        track.notes.push(note);
     }
     track.sort_notes();
     Ok(())

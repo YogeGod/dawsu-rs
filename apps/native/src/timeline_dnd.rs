@@ -357,7 +357,7 @@ pub fn handle_lane_reorder(
         *drag_state = None;
         return false;
     }
-    let (pos, pressed, released, right_pressed, any_down, esc) = ui.input(|i| {
+    let (pos, pressed, released, right_pressed, any_down, esc, alt) = ui.input(|i| {
         (
             i.pointer.interact_pos().or(i.pointer.hover_pos()),
             i.pointer.primary_pressed(),
@@ -365,6 +365,7 @@ pub fn handle_lane_reorder(
             i.pointer.secondary_pressed(),
             i.pointer.any_down(),
             i.key_pressed(egui::Key::Escape),
+            i.modifiers.alt,
         )
     });
 
@@ -375,8 +376,10 @@ pub fn handle_lane_reorder(
 
     // Begin pending reorder when primary-pressing on a movable lane header's drag zone
     // (number/tile strip left of M/S, or the lane name zone clear of M/S, fold arrow, VST, pads, +/-).
+    // Alt+click is reserved for opening the Track Color popover and never starts a reorder drag.
     if drag_state.is_none()
         && pressed
+        && !alt
         && !egui::DragAndDrop::has_any_payload(ui.ctx())
         && let Some(p) = pos
         && geom.outer.contains(p)
@@ -544,6 +547,7 @@ mod tests {
             members: vec![0],
             keys: vec!["k".into()],
             colour_key: "Skin|normal-hitnormal".into(),
+            member_colour_keys: vec!["Skin|normal-hitnormal".into()],
             colour: None,
             name: "Hit".into(),
             caption: None,
@@ -567,6 +571,7 @@ mod tests {
             gains: Vec::new(),
             on_object: Vec::new(),
             selected: Vec::new(),
+            hit_colors: Vec::new(),
         }
     }
 
