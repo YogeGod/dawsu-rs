@@ -345,10 +345,16 @@ pub fn modal_frame(
     let mut keep_open = *open;
     let modal_id = egui::Id::unique(spec.id);
     let frame_nr = ctx.cumulative_frame_nr();
-    let seen_key = modal_id.with("last_open_frame");
-    let prev_frame = ctx.data(|d| d.get_temp::<u64>(seen_key));
-    let opened_this_frame = prev_frame.is_none_or(|prev| prev + 1 != frame_nr);
-    ctx.data_mut(|d| d.insert_temp(seen_key, frame_nr));
+    let seen_key = modal_id.with("open_frames");
+    let (opened_on, opened_this_frame) = match ctx.data(|d| d.get_temp::<(u64, u64)>(seen_key)) {
+        // Multi-pass frame (`request_discard`): preserve whether this frame opened the modal.
+        Some((last_seen, opened_on)) if last_seen == frame_nr => (opened_on, opened_on == frame_nr),
+        // Consecutive frame while remaining open: already visible before this frame.
+        Some((last_seen, opened_on)) if last_seen.saturating_add(1) == frame_nr => (opened_on, false),
+        // Newly opened on this frame (first open or reopened after closing).
+        _ => (frame_nr, true),
+    };
+    ctx.data_mut(|d| d.insert_temp(seen_key, (frame_nr, opened_on)));
     let modal = egui::Modal::new(modal_id)
         .backdrop_color(Color32::from_rgba_unmultiplied(6, 8, 13, spec.backdrop_alpha))
         .frame(
@@ -382,6 +388,7 @@ pub fn modal_frame(
     let backdrop = !opened_this_frame && spec.close_on_backdrop && !list_open && modal.backdrop_response.clicked();
     if !keep_open || esc || backdrop {
         *open = false;
+        ctx.data_mut(|d| d.remove_temp::<(u64, u64)>(seen_key));
     }
     modal.response.rect
 }
@@ -534,4 +541,93 @@ pub fn switch_row(ui: &mut egui::Ui, on: &mut bool, label: &str, enabled: bool) 
         *on = !*on;
     }
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key_escape_input() -> egui::RawInput {
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn modal_frame_same_frame_guard_survives_multipass_and_consecutive_reopen() {
+        let ctx = egui::Context::default();
+        let mut open = true;
+
+        // Frame 0 (opening frame): same-frame Escape must NOT dismiss the modal.
+        let mut out = ctx.run_ui(key_escape_input(), |ui| {
+            modal_frame(ui.ctx(), ModalSpec::new("test-modal", "Test", 320.0), &mut open, |m| {
+                m.body(|ui| {
+                    ui.label("body");
+                });
+            });
+        });
+        out.textures_delta.clear();
+        assert!(open, "Escape on the opening frame must not dismiss modal_frame");
+
+        // Frame 1 (steady-state multi-pass frame via request_discard): must preserve opened_on
+        // from Frame 0 across both passes (never re-arm opened_this_frame on pass 2).
+        let mut pass = 0u32;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            pass += 1;
+            if pass == 1 {
+                ui.ctx().request_discard("simulate layout sizing pass");
+            }
+            modal_frame(ui.ctx(), ModalSpec::new("test-modal", "Test", 320.0), &mut open, |m| {
+                m.body(|ui| {
+                    ui.label("body");
+                });
+            });
+        });
+        out.textures_delta.clear();
+        assert_eq!(pass, 2, "test must exercise a 2-pass frame");
+        assert!(open, "multi-pass steady-state frame without Escape keeps modal open");
+        let seen_key = egui::Id::unique("test-modal").with("open_frames");
+        let recorded = ctx.data(|d| d.get_temp::<(u64, u64)>(seen_key));
+        assert_eq!(
+            recorded,
+            Some((1, 0)),
+            "pass 2 of Frame 1 must preserve opened_on=0 rather than re-arming opened_this_frame"
+        );
+
+        // Frame 2 (steady-state Escape): MUST dismiss the modal and clear open_frames state.
+        let mut out = ctx.run_ui(key_escape_input(), |ui| {
+            modal_frame(ui.ctx(), ModalSpec::new("test-modal", "Test", 320.0), &mut open, |m| {
+                m.body(|ui| {
+                    ui.label("body");
+                });
+            });
+        });
+        out.textures_delta.clear();
+        assert!(!open, "Escape on a steady-state frame must dismiss modal_frame");
+        assert_eq!(
+            ctx.data(|d| d.get_temp::<(u64, u64)>(seen_key)),
+            None,
+            "closing modal_frame must clear open_frames state"
+        );
+
+        // Frame 3 (immediately reopened on the consecutive frame after closing):
+        // same-frame Escape must again be suppressed.
+        open = true;
+        let mut out = ctx.run_ui(key_escape_input(), |ui| {
+            modal_frame(ui.ctx(), ModalSpec::new("test-modal", "Test", 320.0), &mut open, |m| {
+                m.body(|ui| {
+                    ui.label("body");
+                });
+            });
+        });
+        out.textures_delta.clear();
+        assert!(open, "Reopening on the very next frame after closing must suppress same-frame Escape");
+    }
 }

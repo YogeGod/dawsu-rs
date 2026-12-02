@@ -102,16 +102,9 @@ fn export_full_journey_preview_toggle_disable_write_and_cancel_hygiene() {
     harness.run_steps(1);
     harness.get_by_label("Include Hard").click();
     harness.run_steps(1);
-    // Click Refresh or wait for debounced live preview to produce a fresh preview for current options.
-    step_until(&mut harness, Duration::from_secs(10), |n| {
-        let st = n.app.export_status();
-        !st.running && !st.waiting && st.preview.is_some() && !st.stale
-    });
-    harness.run_steps(2);
-
-    // Wait until the Export button is enabled for the new preview key (handles debounce window).
-    step_until(&mut harness, Duration::from_secs(10), |_| true);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    // Wait for the debounced live preview to finish and re-enable 'Export 1 difficulty'.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut spins = 0u32;
     loop {
         if let Some(btn) = harness.query_by_label("Export 1 difficulty")
             && !btn.accesskit_node().is_disabled()
@@ -121,7 +114,12 @@ fn export_full_journey_preview_toggle_disable_write_and_cancel_hygiene() {
         }
         assert!(Instant::now() < deadline, "timed out waiting for 'Export 1 difficulty' to enable");
         harness.step();
-        std::thread::sleep(Duration::from_millis(1));
+        if spins < 32 {
+            spins += 1;
+            std::thread::yield_now();
+        } else {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     // Wait for Export write to finish on disk.

@@ -247,11 +247,7 @@ fn stage_referenced_samples(src_root: &Path, dst_root: &Path, osu_path: &Path) {
     }
     for rel in refs {
         let rel_path = Path::new(&rel);
-        if rel_path.is_absolute()
-            || rel_path
-                .components()
-                .any(|c| matches!(c, std::path::Component::ParentDir))
-        {
+        if !is_safe_relative_sample_path(rel_path) {
             continue;
         }
         let src = src_root.join(rel_path);
@@ -263,6 +259,20 @@ fn stage_referenced_samples(src_root: &Path, dst_root: &Path, osu_path: &Path) {
             let _ = fs::copy(&src, &dst);
         }
     }
+}
+
+fn is_safe_relative_sample_path(path: &Path) -> bool {
+    let mut has_normal = false;
+    for comp in path.components() {
+        match comp {
+            std::path::Component::Normal(_) => has_normal = true,
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => return false,
+        }
+    }
+    has_normal
 }
 
 fn is_audio_sample_ref(name: &str) -> bool {
@@ -326,5 +336,15 @@ mod tests {
         assert!(!staged.dir.join("video.mp4").exists(), "never copy videos");
         assert!(!staged.dir.join("bg.jpg").exists(), "never copy backgrounds");
         assert!(!staged.dir.join("Artist - Song A.osb").exists(), "skip .osb by default");
+
+        assert!(is_safe_relative_sample_path(Path::new("kick.wav")));
+        assert!(is_safe_relative_sample_path(Path::new("samples/kick.wav")));
+        assert!(!is_safe_relative_sample_path(Path::new("../escape.wav")));
+        assert!(!is_safe_relative_sample_path(Path::new("/rooted.wav")));
+        #[cfg(windows)]
+        {
+            assert!(!is_safe_relative_sample_path(Path::new(r"\rooted.wav")));
+            assert!(!is_safe_relative_sample_path(Path::new(r"C:drive.wav")));
+        }
     }
 }

@@ -366,6 +366,76 @@ fn open_copied_fixture_edit_undo_redo_and_save_on_disk() {
 }
 
 #[test]
+fn wave2_shortcuts_and_palette_requests_work_on_start_and_editor() {
+    let scratch = Scratch::new("kittest-wave2-shortcuts");
+    let map_path = copy_fixture_map(
+        &scratch,
+        "synthetic/custom-samples-and-edges.osu",
+        "dawsu! - Save Pack (dawsu! tests) [Test].osu",
+    );
+
+    let mut harness = build_harness(&scratch);
+    harness.run_steps(2);
+
+    // On Start screen: F1 opens Preferences -> Shortcuts, Ctrl+O triggers open-map dialog request.
+    harness.key_press(egui::Key::F1);
+    harness.run_steps(2);
+    assert!(harness.state().prefs.open, "F1 on Start should open Preferences");
+    assert_eq!(harness.state().prefs.tab, "shortcuts");
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert!(!harness.state().prefs.open);
+
+    harness.key_press_modifiers(CTRL, egui::Key::O);
+    harness.run_steps(2);
+    assert_eq!(
+        harness.state().open_map_dialog_requests,
+        1,
+        "Ctrl+O on Start should drain shortcut open request"
+    );
+    assert!(!harness.state_mut().app.take_shortcut_open_request());
+
+    // In Editor: reviewOutput, importOsz, and openFolder must dispatch before edit_dialog cancels them.
+    open_copied_map(&mut harness, map_path);
+    harness.state_mut().app.command("reviewOutput");
+    harness.run_steps(2);
+    assert!(harness.state().export.open, "reviewOutput command should open Export window");
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert!(!harness.state().export.open);
+
+    harness.state_mut().app.command("importOsz");
+    harness.run_steps(2);
+    assert_eq!(
+        harness.state().import_osz_dialog_requests,
+        1,
+        "importOsz command should open .osz picker"
+    );
+
+    harness.state_mut().app.command("openFolder");
+    harness.run_steps(2);
+    assert!(harness.state().app.requested_edit().is_none(), "openFolder should be consumed");
+    assert!(harness.state().app.error().is_none(), "openFolder on open map should succeed");
+
+    // Returning to Start screen with a map still open: global F1 still works while editing keys stay blocked.
+    click_menu_item(&mut harness, "File", "Start screen");
+    assert!(harness.state().start.home);
+    let hits_before = total_hits(harness.state());
+    harness.key_press_modifiers(CTRL, egui::Key::A);
+    harness.key_press(egui::Key::Delete);
+    harness.run_steps(2);
+    assert_eq!(
+        total_hits(harness.state()),
+        hits_before,
+        "Start screen must block beatmap editing shortcuts when start.home is true"
+    );
+    assert!(!harness.state().app.is_dirty(), "hidden open map must stay clean after Start screen keys");
+    harness.key_press(egui::Key::F1);
+    harness.run_steps(2);
+    assert!(harness.state().prefs.open, "F1 must still work on Start screen with an open map");
+}
+
+#[test]
 fn wave2_closing_cancel_disarms_update_and_save_finishes_closing() {
     let scratch = Scratch::new("kittest-wave2-closing");
     let map_path = copy_fixture_map(
