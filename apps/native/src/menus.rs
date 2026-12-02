@@ -102,12 +102,7 @@ pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
             }
         }
         "browser" => {
-            app.update_preferences(|p| {
-                p.show_browser = on;
-                if on && p.classic_browser {
-                    p.show_inspector = true;
-                }
-            });
+            app.update_preferences(|p| p.show_browser = on);
             app.save_preferences();
         }
         "inspector" => {

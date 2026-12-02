@@ -91,6 +91,12 @@ impl Section {
         }
     }
 
+    /// True for sections hosted inside the Left Inspector (History, Bookmarks, and Difficulty
+    /// live as top-level tabs in the Right Zone).
+    pub fn is_left_inspector(self) -> bool {
+        matches!(self, Section::Selection | Section::Lane)
+    }
+
     fn of(id: &str) -> Option<Section> {
         Section::ALL.into_iter().find(|s| s.id() == id)
     }
@@ -140,8 +146,14 @@ impl Dock {
         self.order.get_or_insert_with(read_order).iter().copied().filter(|s| !floating.contains(s)).collect()
     }
 
-    pub fn floating(&self) -> Vec<(Section, egui::Pos2)> {
-        self.floating.clone()
+    /// Docked sections that belong in the Left Inspector, preserving saved relative order.
+    pub fn docked_left(&mut self) -> Vec<Section> {
+        self.docked().into_iter().filter(|s| s.is_left_inspector()).collect()
+    }
+
+    /// Floating sections that belong in the Left Inspector.
+    pub fn floating_left(&self) -> Vec<(Section, egui::Pos2)> {
+        self.floating.iter().copied().filter(|(s, _)| s.is_left_inspector()).collect()
     }
 
     pub fn begin_frame(&mut self) {
@@ -243,5 +255,21 @@ mod tests {
             assert_eq!(got, (x[1]["left"].as_f64().unwrap(), x[1]["top"].as_f64().unwrap()), "{x}");
         }
         assert_eq!((c["margin"].as_f64().unwrap() as f32, c["threshold"].as_f64().unwrap() as f32), (DETACH_MARGIN, DRAG_THRESHOLD));
+    }
+
+    #[test]
+    fn legacy_five_section_order_filters_cleanly_to_left_inspector_sections() {
+        let legacy_saved = [
+            "inspector-difficulty",
+            "inspector-bookmarks",
+            "inspector-history",
+            "inspector-lane",
+            "inspector-selection",
+        ]
+        .map(String::from);
+        let ids: Vec<&str> = Section::ALL.iter().map(|s| s.id()).collect();
+        let order: Vec<Section> = normalize_order(&legacy_saved, &ids).iter().filter_map(|id| Section::of(id)).collect();
+        let mut dock = Dock { order: Some(order), ..Dock::default() };
+        assert_eq!(dock.docked_left(), vec![Section::Lane, Section::Selection]);
     }
 }

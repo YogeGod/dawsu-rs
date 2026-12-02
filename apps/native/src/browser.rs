@@ -329,15 +329,16 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     ui.spacing_mut().item_spacing = egui::vec2(4.0, 6.0);
     ui.add_space(8.0);
     // The search field (black, with the search icon) and the mapset's and the library's folders.
+    let search_w = (ui.available_width() - 68.0).clamp(110.0, 220.0);
     ui.horizontal(|ui| {
         egui::Frame::new().fill(crate::chrome::WELL).corner_radius(6).inner_margin(egui::Margin { left: 8, right: 4, top: 0, bottom: 0 }).show(ui, |ui| {
-            ui.set_width(154.0);
+            ui.set_width(search_w);
             ui.set_height(30.0);
             ui.horizontal_centered(|ui| {
                 if let Some(img) = crate::chrome::icon(ui.ctx(), "Search") {
                     ui.add(egui::Image::new((img.id(), egui::vec2(13.0, 13.0))).tint(p.muted));
                 }
-                ui.add(egui::TextEdit::singleline(&mut state.search).hint_text(RichText::new("Search samples").size(12.0)).frame(egui::Frame::NONE).font(egui::FontId::proportional(12.0)).desired_width(120.0));
+                ui.add(egui::TextEdit::singleline(&mut state.search).hint_text(RichText::new("Search samples").size(12.0)).frame(egui::Frame::NONE).font(egui::FontId::proportional(12.0)).desired_width((search_w - 30.0).max(70.0)));
             });
         });
         for (icon, folder, tip) in [("FolderOpen", dawsu_application::folders::Folder::Map, "Open mapset folder"), ("Folder", dawsu_application::folders::Folder::Library, "Open sample library folder")] {
@@ -535,7 +536,8 @@ fn library(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, matche
         if ui.add_enabled(state.folder.parent().is_some(), egui::Button::new("⬆")).on_hover_text("Up a folder").clicked() {
             state.folder.pop();
         }
-        ui.label(RichText::new(format!("{}", root.join(&state.folder).display())).weak().small());
+        let full_path = format!("{}", root.join(&state.folder).display());
+        ui.add(egui::Label::new(RichText::new(&full_path).weak().small()).truncate()).on_hover_text(full_path);
     });
     let location = Location::new(root.clone(), state.folder.clone());
     let entries = state.listed.entry(state.folder.clone()).or_insert_with(|| {
