@@ -13,7 +13,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
-fn write_tempo_shift_map(scratch: &Scratch, first_hit_ms: u32) -> PathBuf {
+pub(super) fn write_tempo_shift_map(scratch: &Scratch, first_hit_ms: u32) -> PathBuf {
     let mapset = scratch.path("mapset");
     fs::create_dir_all(&mapset).expect("create temp mapset dir");
     let map = mapset.join("dawsu! - Fix04 (Tests) [Insane].osu");

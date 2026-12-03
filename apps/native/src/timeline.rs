@@ -29,6 +29,8 @@ pub struct View {
     pub snap_group: Option<crate::snap::Group>,
     /// How far the lanes are scrolled down, in px (Tauri's lane column scrolls).
     pub row_scroll: f32,
+    /// A middle-button drag that started on the timeline's time area is panning the view.
+    pub middle_panning: bool,
     /// When the hit card shows (`hit_card::show`).
     pub card: crate::hit_card::Timing,
     /// View › Song waveform (and the Song row's waveform button): true by default.
@@ -78,11 +80,15 @@ pub(crate) struct RenderCache {
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false, volume_stroke: false, vol_handles: Default::default(), last_lane_click: None, drop_geom: Default::default(), lane_reorder: None, song_height: crate::timeline_ux::SONG_H_DEFAULT, song_resizing: false, ruler_scrubbing: false, last_scrub_ms: None, zero_rect_retried: false, cache: RenderCache::default() }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, middle_panning: false, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false, volume_stroke: false, vol_handles: Default::default(), last_lane_click: None, drop_geom: Default::default(), lane_reorder: None, song_height: crate::timeline_ux::SONG_H_DEFAULT, song_resizing: false, ruler_scrubbing: false, last_scrub_ms: None, zero_rect_retried: false, cache: RenderCache::default() }
     }
 }
 
 impl View {
+    /// The widest zoom: the lead-in from `MIN_START_MS` to the song end fills `width_px`.
+    pub fn zoom_out_cap(duration_ms: f64, width_px: f32) -> f64 {
+        (duration_ms.max(1000.0) - MIN_START_MS) / f64::from(width_px.max(1.0))
+    }
     pub fn clear_cache(&mut self) {
         let wave_mipmap = self.cache.wave_mipmap.take();
         self.cache = RenderCache { wave_mipmap, ..RenderCache::default() };
@@ -93,10 +99,11 @@ impl View {
     pub fn ms_of(&self, x: f32) -> f64 {
         self.start_ms + f64::from(x) * self.ms_per_px
     }
-    /// Zooms by `factor` (above 1 zooms out) keeping the time under `anchor_x` where it is.
-    pub fn zoom_at(&mut self, anchor_x: f32, factor: f64) {
+    /// Zooms by `factor` (above 1 zooms out) keeping the time under `anchor_x` where it is,
+    /// zooming out no further than `max_ms_per_px` (`zoom_out_cap`).
+    pub fn zoom_at(&mut self, anchor_x: f32, factor: f64, max_ms_per_px: f64) {
         let anchor = self.ms_of(anchor_x);
-        self.ms_per_px = (self.ms_per_px * factor).clamp(0.05, 200.0);
+        self.ms_per_px = (self.ms_per_px * factor).clamp(0.05, max_ms_per_px.clamp(0.05, 200.0));
         self.start_ms = anchor - f64::from(anchor_x) * self.ms_per_px;
     }
 }
@@ -779,6 +786,8 @@ pub fn header_width(window_width: f32) -> f32 {
 const RULER_H: f32 = 40.0;
 const OVERVIEW_H: f32 = 45.0;
 const VOLUME_H: f32 = 160.0;
+/// How much of the view one wheel notch pans (FIX-05: 15-20%).
+const PAN_PER_NOTCH: f32 = 0.175;
 /// How far left of the song start the view may scroll.
 pub(crate) const MIN_START_MS: f64 = -1000.0;
 
@@ -833,6 +842,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let song_row = Rect::from_min_max(Pos2::new(time_left, song_top), Pos2::new(main.right(), song_top + song_h));
     let lanes = Rect::from_min_max(Pos2::new(time_left, song_row.bottom()), main.max);
     let width = main.right() - time_left;
+    let zoom_cap = View::zoom_out_cap(song.duration_ms, width);
 
     // Ctrl+wheel over the lane headers cycles that lane's colour (down: the next swatch), as the
     // Tauri lane number does; over the timeline it zooms.
@@ -863,20 +873,22 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             // The preset's wheel gestures (Tauri `wheelIntent`): DAW zooms with Ctrl, steps the
             // snap with Alt and pans with Shift; osu! seeks with the plain wheel, zooms with Alt and
             // steps the snap with Ctrl.
+            // Panning takes its own step: a wheel notch (a line) pans 17.5% of the view, as DAWs page
+            // by a share of the view; trackpad points pan 1:1.
             let wheel = ui.input(|i| {
-                i.events.iter().fold((0.0f32, 0.0f32, egui::Modifiers::NONE), |(dx, dy, m), e| match e {
+                i.events.iter().fold((0.0f32, 0.0f32, egui::Vec2::ZERO, egui::Modifiers::NONE), |(dx, dy, pan_px, m), e| match e {
                     egui::Event::MouseWheel { unit, delta, modifiers, .. } => {
-                        let per = match unit {
-                            egui::MouseWheelUnit::Point => 1.0,
-                            egui::MouseWheelUnit::Line => 40.0,
-                            egui::MouseWheelUnit::Page => width,
+                        let (per, pan_per) = match unit {
+                            egui::MouseWheelUnit::Point => (1.0, 1.0),
+                            egui::MouseWheelUnit::Line => (40.0, width * PAN_PER_NOTCH),
+                            egui::MouseWheelUnit::Page => (width, width),
                         };
-                        (dx + delta.x * per, dy + delta.y * per, *modifiers)
+                        (dx + delta.x * per, dy + delta.y * per, pan_px + *delta * pan_per, *modifiers)
                     }
-                    _ => (dx, dy, m),
+                    _ => (dx, dy, pan_px, m),
                 })
             });
-            let (dx, dy, mods) = wheel;
+            let (dx, dy, pan_px, mods) = wheel;
             let ctrl = mods.ctrl || mods.command;
             // Over the keysound roll the plain wheel and Ctrl+Shift+wheel are the roll's.
             let roll_owns = keys.is_some() && ((!ctrl && !mods.shift && !mods.alt) || (ctrl && mods.shift));
@@ -901,9 +913,9 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 } else if zoom_time {
                     let x = ui.input(|i| i.pointer.hover_pos()).map_or(0.0, |p| p.x - time_left);
                     // Tauri: zoom *= exp(-deltaY * 0.003), a notch being ~100 px there and 40 here.
-                    view.zoom_at(x, (-f64::from(dy) * 0.0075).exp());
+                    view.zoom_at(x, (-f64::from(dy) * 0.0075).exp(), zoom_cap);
                 } else if pan {
-                    view.start_ms -= f64::from(if dx != 0.0 { dx } else { dy }) * view.ms_per_px;
+                    view.start_ms -= f64::from(if pan_px.x != 0.0 { pan_px.x } else { pan_px.y }) * view.ms_per_px;
                 } else if seek {
                     actions.push(Action::Command(match (up, mods.shift) {
                         (true, false) => "seekBack",
@@ -917,6 +929,17 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 }
             }
         }
+    }
+    // A middle-button drag that starts over the time area pans the view (time and lanes).
+    let (middle_pressed, middle_down, press_at, delta) = ui.input(|i| (i.pointer.button_pressed(egui::PointerButton::Middle), i.pointer.middle_down(), i.pointer.press_origin(), i.pointer.delta()));
+    if middle_pressed && response.hovered() && press_at.is_some_and(|p| p.x >= time_left && main.contains(p)) {
+        view.middle_panning = true;
+    }
+    if !middle_down {
+        view.middle_panning = false;
+    } else if view.middle_panning && delta != egui::Vec2::ZERO {
+        view.start_ms -= f64::from(delta.x) * view.ms_per_px;
+        view.row_scroll -= delta.y;
     }
     crate::follow_ui::detect_timeline_canvas_press(ui, response.hovered(), rect, time_left, &mut actions);
     let roll_dragging = keys.as_ref().is_some_and(|k| k.roll.has_active_stroke());
@@ -1209,10 +1232,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         response.on_hover_text(tip).clicked()
     };
     if tool(ui, 6.0, 28.0, "ZoomOut", "", "Zoom out (G)") {
-        view.zoom_at(width / 2.0, 1.25);
+        view.zoom_at(width / 2.0, 1.25, zoom_cap);
     }
     if tool(ui, 36.0, 28.0, "ZoomIn", "", "Zoom in (H)") {
-        view.zoom_at(width / 2.0, 0.8);
+        view.zoom_at(width / 2.0, 0.8, zoom_cap);
     }
     if tool(ui, 66.0, 65.0, "MoveHorizontal", "Fit all", "Fit the difficulty in the timeline") {
         actions.push(Action::Fit);
@@ -2181,11 +2204,13 @@ mod tests {
         let mut view = View { start_ms: 1000.0, ms_per_px: 4.0, ..View::default() };
         assert_eq!(view.x_of(1400.0), 100.0);
         assert_eq!(view.ms_of(100.0), 1400.0);
-        view.zoom_at(100.0, 0.5);
+        view.zoom_at(100.0, 0.5, 200.0);
         assert_eq!(view.ms_per_px, 2.0);
         assert_eq!(view.ms_of(100.0), 1400.0, "the time under the pointer stays put");
-        view.zoom_at(0.0, 1e9);
+        view.zoom_at(0.0, 1e9, 200.0);
         assert_eq!(view.ms_per_px, 200.0, "zoom is clamped");
+        view.zoom_at(0.0, 1e9, View::zoom_out_cap(9000.0, 1000.0));
+        assert_eq!(view.ms_per_px, 10.0, "zoom out stops once -1000 ms..9000 ms fills 1000 px");
     }
 
     #[test]
