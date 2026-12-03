@@ -210,4 +210,5 @@ fn diagonal_trackpad_swipe_pans_on_its_dominant_axis() {
     harness.run_steps(1);
     wheel(&mut harness, pt, MouseWheelUnit::Point, vec2(2.0, 30.0), Modifiers::NONE);
     assert_eq!(harness.state().view.start_ms, start_before, "a mostly-vertical scroll must not pan the time");
+    assert!(harness.state().view.row_scroll < 40.0, "a mostly-vertical scroll must scroll the lanes, row_scroll={}", harness.state().view.row_scroll);
 }
