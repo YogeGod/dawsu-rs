@@ -136,3 +136,21 @@ fn lane_slider_stays_inside_the_lanes_at_small_sizes() {
         }
     }
 }
+
+/// G/H and View › Zoom in/out zoom the timeline by the corner strip's steps (×1.25 / ×0.8).
+/// Before, they changed a zoom value the timeline never read.
+#[test]
+fn zoom_keys_and_menu_zoom_the_timeline() {
+    let scratch = Scratch::new("p2-02-gh-zoom");
+    let (_, mut harness) = opened(&scratch);
+    let before = harness.state().view.ms_per_px;
+    harness.key_press(eframe::egui::Key::H);
+    harness.run_steps(2);
+    let zoomed_in = harness.state().view.ms_per_px;
+    assert!((zoomed_in / before - 0.8).abs() < 1e-6, "H zooms in x0.8: {before} -> {zoomed_in}");
+    harness.key_press(eframe::egui::Key::G);
+    harness.run_steps(2);
+    assert!((harness.state().view.ms_per_px / before - 1.0).abs() < 1e-6, "G zooms back out x1.25");
+    super::click_menu_item(&mut harness, "View", "Zoom in");
+    assert!((harness.state().view.ms_per_px / before - 0.8).abs() < 1e-6, "View > Zoom in zooms in");
+}
