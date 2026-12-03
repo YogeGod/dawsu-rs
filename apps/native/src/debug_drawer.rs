@@ -103,7 +103,15 @@ impl DebugDrawer {
                     if ui.button("Save theme.ron").clicked() {
                         let path = theme_ron_path();
                         let text = serialize_theme_ron(&pal);
-                        self.status = match dawsu_foundation::safe_write::write_new(&path, text.as_bytes()) {
+                        self.status = match path
+                            .parent()
+                            .map(std::fs::create_dir_all)
+                            .transpose()
+                            .map_err(|err| err.to_string())
+                            .and_then(|_| {
+                                dawsu_foundation::safe_write::write_new(&path, text.as_bytes())
+                                    .map_err(|err| err.to_string())
+                            }) {
                             Ok(()) => format!("Saved {}", dawsu_foundation::display_path(&path)),
                             Err(err) => format!("Save failed: {err}"),
                         };
@@ -149,7 +157,7 @@ fn hex_of(c: Color32) -> String {
 
 fn parse_hex(raw: &str) -> Option<Color32> {
     let hex = raw.trim().trim_matches('"').trim_start_matches('#');
-    if hex.len() != 6 {
+    if hex.len() != 6 || !hex.is_ascii() {
         return None;
     }
     let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
@@ -238,5 +246,13 @@ mod tests {
         assert_eq!(parsed.accent, custom.accent);
         assert_eq!(parsed.border, custom.border);
         assert_eq!(parsed.text, custom.text);
+    }
+
+    #[test]
+    fn parse_theme_ron_ignores_non_ascii_six_byte_values_without_panicking() {
+        let malformed = "(\n  canvas: \"音楽\",\n  accent: \"#123456\",\n)\n";
+        let parsed = parse_theme_ron(malformed, theme::DARK);
+        assert_eq!(parsed.canvas, theme::DARK.canvas);
+        assert_eq!(parsed.accent, Color32::from_rgb(0x12, 0x34, 0x56));
     }
 }

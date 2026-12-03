@@ -788,7 +788,7 @@ pub(crate) fn last_written(compiled: &Hitsounds, hs: bool) -> Hitsounds {
 pub(crate) fn sample_digest(path: &Path) -> Result<String, String> {
     std::fs::read(path)
         .map(|bytes| dawsu_foundation::digest::sha256_hex(&bytes))
-        .map_err(|error| format!("Reading {}: {error}", path.display()))
+        .map_err(|error| format!("Reading {}: {error}", dawsu_foundation::display_path(path)))
 }
 
 pub(crate) struct PreparedSave {
