@@ -1638,13 +1638,13 @@ impl Application {
                         self.set_view_start(keep_view.view_start.clamp(0.0, duration));
                         self.playback_speed = keep_view.playback_speed;
                         if !keep_view.was_playing {
-                            self.seek(keep_view.position_ms.clamp(0.0, duration));
+                            self.set_playback_position(keep_view.position_ms.clamp(0.0, duration));
                         }
                     } else {
                         self.zoom = settings.zoom.unwrap_or(0.12).clamp(MIN_ZOOM, 3.0);
                         self.row_height = settings.row_height.unwrap_or(30.0).clamp(20.0, 65.0);
                         self.set_view_start(settings.view_start.clamp(0.0, duration));
-                        self.seek(0.0);
+                        self.set_playback_position(0.0);
                     }
                     self.cycle_changed();
                     let base_status = if let Some(keep_view) = &preserve {

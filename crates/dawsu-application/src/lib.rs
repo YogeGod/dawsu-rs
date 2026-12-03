@@ -42,6 +42,7 @@ mod layers;
 mod mixes;
 mod original_snapshot;
 mod pending;
+mod playhead_snap;
 mod sweep;
 pub mod output;
 pub mod node_graph;
@@ -156,7 +157,7 @@ pub use recovery::{
 };
 pub use sample_checks::{FixedWav, SampleHealthIssue, SampleHealthReport};
 pub use sound_sets::{LibrarySet, PlacementView, SaveSetError, SetUpdatePrompt, SoundSetLibrary};
-pub use app_playback::{MusicalSample, MusicalTimingSnapshot};
+pub use playhead_snap::{MusicalSample, MusicalTimingSnapshot};
 pub use dawsu_audio::{AudioTelemetryHandle, SpectrumTap};
 pub use waveform::{WaveBin, build_pyramid_levels, pool_wave_bins_r4};
 pub use edit_workflows::{PatternStampOptions, RangeOperation, TimelineEdit, VolumeScope};
@@ -446,6 +447,8 @@ pub struct Application {
     pub(crate) active_lane: usize,
     selection_volume_scope: SelectionVolumeScope,
     playback_start: f64,
+    playhead_seek_revision: u64,
+    simulated_playing: Option<bool>,
     return_position: f64,
     last_endpoint_jump: Option<(bool, std::time::Instant)>,
     key_lane_view: Option<(PathBuf, Vec<usize>, f64)>,
@@ -678,6 +681,8 @@ impl Application {
             active_lane: 0,
             selection_volume_scope: SelectionVolumeScope::SelectedHits,
             playback_start: 0.0,
+            playhead_seek_revision: 0,
+            simulated_playing: None,
             return_position: 0.0,
             last_endpoint_jump: None,
             key_lane_view: None,

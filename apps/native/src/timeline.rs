@@ -54,6 +54,9 @@ pub struct View {
     pub song_height: f32,
     /// True while dragging the bottom splitter of the Song audio bar.
     pub song_resizing: bool,
+    /// True while primary pointer is scrubbing across the ruler or song row (`FIX-04`).
+    pub ruler_scrubbing: bool,
+    pub(crate) last_scrub_ms: Option<f64>,
     /// Latches after one retry repaint on a degenerate (`<= 1 px`) viewport rect to avoid a spin loop.
     pub(crate) zero_rect_retried: bool,
     /// Per-revision derived render caches (volume bars, overview bins/dots, object radii).
@@ -75,7 +78,7 @@ pub(crate) struct RenderCache {
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false, volume_stroke: false, vol_handles: Default::default(), last_lane_click: None, drop_geom: Default::default(), lane_reorder: None, song_height: crate::timeline_ux::SONG_H_DEFAULT, song_resizing: false, zero_rect_retried: false, cache: RenderCache::default() }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false, volume_stroke: false, vol_handles: Default::default(), last_lane_click: None, drop_geom: Default::default(), lane_reorder: None, song_height: crate::timeline_ux::SONG_H_DEFAULT, song_resizing: false, ruler_scrubbing: false, last_scrub_ms: None, zero_rect_retried: false, cache: RenderCache::default() }
     }
 }
 
@@ -580,6 +583,8 @@ pub struct Keys<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Seek(f64),
+    /// Primary or secondary pointer pressed inside the timeline canvas (suspends `FollowMode` while playing).
+    TimelineInteract,
     /// The wheel stepped the snap to 1/x.
     Snap(u32),
     /// The wheel ran an editor command (seekBack, seekForward and their Far forms).
@@ -911,18 +916,15 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             }
         }
     }
-    if !song_splitter_active && !view.pressing && !view.vol_handles.is_active()
+    crate::follow_ui::detect_timeline_canvas_press(ui, response.hovered(), rect, time_left, &mut actions);
+    let roll_dragging = keys.as_ref().is_some_and(|k| k.roll.has_active_stroke());
+    crate::follow_ui::update_ruler_scrub(ui, app, view, response.hovered(), song_splitter_active || view.pressing || view.vol_handles.is_active() || roll_dragging, time_left, main.right(), main.top(), lanes.top(), &mut actions);
+    if !song_splitter_active && !view.ruler_scrubbing && !view.pressing && !view.vol_handles.is_active() && !roll_dragging
         && let Some(pos) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged())
+        && overview.contains(pos)
+        && let Some(at) = overview_time(pos.x, time_left, overview.right() - 8.0 - time_left, song.duration_ms)
     {
-        if overview.contains(pos) {
-            // Centre the view on the clicked part of the song; the header cell (Diffs) is not the strip.
-            if let Some(at) = overview_time(pos.x, time_left, overview.right() - 8.0 - time_left, song.duration_ms) {
-                view.start_ms = at - f64::from(width) * view.ms_per_px / 2.0;
-            }
-        } else if response.clicked() && pos.x >= time_left && pos.y < lanes.top() {
-            // The ruler and the song row move the playhead; the lanes belong to the tools.
-            actions.push(Action::Seek(view.ms_of(pos.x - time_left).max(0.0)));
-        }
+        view.start_ms = at - f64::from(width) * view.ms_per_px / 2.0;
     }
 
     // The lanes scroll when they are taller than their space; rows are laid out from `rows_top`.
@@ -1043,10 +1045,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let draw_tool = app.tool() == dawsu_editor::tools::ToolKind::Draw;
         let ramp = app.tool() == dawsu_editor::tools::ToolKind::Ramp || ui.input(|i| i.modifiers.shift);
         let vh_suppressed = ramp || draw_tool;
-        let vol_owned = !view.mixer && !view.pressing && view.vol_handles.owns_pointer(volume_lane, &vol_handle_bars, |t| time_left + view.x_of(t), pos, ui.input(|i| i.modifiers), vh_suppressed, pressed_left, 10.0);
-        let on_lanes = !song_splitter_active && !vol_owned && lanes.contains(pos) && !(max_scroll > 0.0 && scrollbar.contains(pos)) && response.hovered() && (boxes || lane_at(pos.y, false).is_some());
+        let vol_owned = !view.mixer && !view.ruler_scrubbing && !view.pressing && view.vol_handles.owns_pointer(volume_lane, &vol_handle_bars, |t| time_left + view.x_of(t), pos, ui.input(|i| i.modifiers), vh_suppressed, pressed_left, 10.0);
+        let on_lanes = !song_splitter_active && !view.ruler_scrubbing && !vol_owned && lanes.contains(pos) && !(max_scroll > 0.0 && scrollbar.contains(pos)) && response.hovered() && (boxes || lane_at(pos.y, false).is_some());
         let vol_hover = response.hovered() || ((vh_suppressed || ui.input(|i| i.modifiers.ctrl || i.modifiers.command)) && !egui::Popup::is_any_open(ui.ctx()) && ui.ctx().layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background) && view.vol_handles.contains_handle(pos));
-        let on_volume = !view.mixer && !vol_owned && volume_lane.contains(pos) && vol_hover;
+        let on_volume = !view.mixer && !view.ruler_scrubbing && !vol_owned && volume_lane.contains(pos) && vol_hover;
         let value = volume_at(pos.y, volume_lane.top(), volume_lane.height());
         let pressed_at = if on_volume_press(pressed_left || pressed_right, ui.input(|i| i.modifiers.alt)) { nearest_hit_ms(lanes_data, ms, &volume_scope, 10.0 * view.ms_per_px).unwrap_or(ms) } else { ms };
         if !view.pressing && on_volume && (pressed_left || (ramp && pressed_right)) {
@@ -1376,7 +1378,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             draw_key: keys.draw_key,
             tool: app.tool(),
         };
-        actions.extend(crate::roll::show(ui, keys.roll, &frame, response.hovered()).into_iter().map(Action::Keys));
+        actions.extend(crate::roll::show(ui, keys.roll, &frame, response.hovered() && !view.ruler_scrubbing).into_iter().map(Action::Keys));
     }
     // Object lines (View › Object lines): a teal line at each hit object, across the lanes, as the
     // Tauri canvas draws them (`#62d6cf65`); Keysounds mode has its own in the roll.

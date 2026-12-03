@@ -42,7 +42,7 @@ pub struct RibbonCtx<'a> {
     pub snap_group: Option<snap::Group>,
     pub lanes: &'a timeline::Lanes,
     pub lane_options: &'a mut popovers::LaneOptions,
-    pub centre: &'a mut bool,
+    pub follow: &'a mut crate::follow_ui::FollowState,
     pub roll: &'a mut roll::Roll,
     pub color_popover: &'a mut color_popover::ColorPopoverState,
     pub mixer_active: bool,
@@ -151,7 +151,7 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk 
                             ctx.snap_group,
                             ctx.lanes,
                             ctx.lane_options,
-                            ctx.centre,
+                            ctx.follow,
                             compact,
                         ) {
                             ask.lanes_changed = true;
@@ -378,7 +378,7 @@ mod tests {
         let mut drums = DrumView::for_editor();
         let mut drum_ui = drums::DrumUi::default();
         let mut lane_options = popovers::LaneOptions::default();
-        let mut centre = false;
+        let mut follow = crate::follow_ui::FollowState::default();
         let mut roll = roll::Roll::default();
         let mut color_popover = color_popover::ColorPopoverState::default();
         let mut keys_mode = false;
@@ -405,7 +405,7 @@ mod tests {
                         snap_group: None,
                         lanes: &lanes,
                         lane_options: &mut lane_options,
-                        centre: &mut centre,
+                        follow: &mut follow,
                         roll: &mut roll,
                         color_popover: &mut color_popover,
                         mixer_active: false,
@@ -512,7 +512,7 @@ mod tests {
         let mut drums = DrumView::for_editor();
         let mut drum_ui = drums::DrumUi::default();
         let mut lane_options = popovers::LaneOptions::default();
-        let mut centre = false;
+        let mut follow = crate::follow_ui::FollowState::default();
         let mut roll = roll::Roll::default();
         let mut color_popover = color_popover::ColorPopoverState::default();
         let mut keys_mode = false;
@@ -541,7 +541,7 @@ mod tests {
                         snap_group: None,
                         lanes: &lanes,
                         lane_options: &mut lane_options,
-                        centre: &mut centre,
+                        follow: &mut follow,
                         roll: &mut roll,
                         color_popover: &mut color_popover,
                         mixer_active: false,
