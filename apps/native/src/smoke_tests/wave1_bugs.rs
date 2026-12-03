@@ -17,6 +17,7 @@ fn wave1_item1_note_shortcuts_cut_copy_paste_duplicate_across_modes() {
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
+    harness.state_mut().app.update_preferences(|p| p.show_browser = true);
     harness.state_mut().app.reset_fresh_open_for_tests();
     harness.run_steps(2);
 
@@ -318,7 +319,10 @@ fn wave1_item2_os_audio_drop_and_browser_sample_drag_onto_lanes() {
     harness
         .state_mut()
         .app
-        .update_preferences(|p| p.hitsound_library = Some(lib_dir.clone()));
+        .update_preferences(|p| {
+            p.hitsound_library = Some(lib_dir.clone());
+            p.show_browser = true;
+        });
     open_copied_map(&mut harness, source);
     harness.state_mut().app.reset_fresh_open_for_tests();
     harness.run_steps(2);

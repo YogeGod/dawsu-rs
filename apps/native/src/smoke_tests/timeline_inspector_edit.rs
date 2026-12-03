@@ -622,9 +622,9 @@ fn timeline_inspector_and_edit_dialog_fit_cramped_viewport() {
     assert_rect_in_viewport(insp_rect, viewport, "1024x640 Inspector panel");
     assert_label_in_viewport(&harness, "Selection", "1024x640 Selection header");
     assert_label_in_viewport(&harness, "Nothing selected", "1024x640 empty Selection state");
-    assert_label_in_viewport(&harness, "Batch Volume & Scale", "1024x640 Batch Volume header");
     harness.key_press_modifiers(CTRL, egui::Key::A);
     harness.run_steps(2);
+    assert_label_in_viewport(&harness, "Batch Volume & Scale", "1024x640 Batch Volume header");
     assert_label_in_viewport(&harness, "Start", "1024x640 Selection Start control");
     assert_label_in_viewport(&harness, "Move", "1024x640 Selection Move button");
 
@@ -673,4 +673,51 @@ fn keysounds_zero_tracks_inspector_isolates_hitsound_cards() {
     harness.run_steps(3);
     assert_eq!(harness.state().inspector.mode, crate::inspector::InspectorMode::Hitsounds);
     assert!(harness.query_by_label("Sample & Routing").is_some());
+}
+
+/// P2-02 (owner decision 2026-12-03): Batch Volume & Scale shows only when hits are selected or a
+/// range is marked. Edit range… stays usable with a range and no selected hits.
+#[test]
+fn batch_volume_shows_only_with_selection_or_range() {
+    use dawsu_application::PointerPhase;
+    use dawsu_editor::tools::PointerInput;
+    let scratch = Scratch::new("kittest-batch-volume-visibility");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    harness.state_mut().app.reset_fresh_open_for_tests();
+    harness.run_steps(3);
+    let range = |h: &Harness<'_, crate::Native>| h.state().scene.as_ref().and_then(|s| s.range);
+
+    // Neither: hidden.
+    assert_eq!(selection_count(harness.state()), 0);
+    assert!(range(&harness).is_none());
+    assert!(harness.query_by_label("Batch Volume & Scale").is_none(), "hidden with no selection and no range");
+
+    // Selection only: shown.
+    harness.key_press_modifiers(CTRL, egui::Key::A);
+    harness.run_steps(2);
+    assert!(selection_count(harness.state()) > 0);
+    assert!(range(&harness).is_none());
+    assert!(harness.query_by_label("Batch Volume & Scale").is_some(), "shown with selected hits");
+
+    // Range only: shown, and Edit range… is enabled.
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert_eq!(selection_count(harness.state()), 0, "Escape clears the selection");
+    assert!(harness.query_by_label("Batch Volume & Scale").is_none());
+    let app = &mut harness.state_mut().app;
+    app.set_tool(ToolKind::Range);
+    app.pointer(PointerPhase::Down, PointerInput::at(1000.0, 0));
+    app.pointer(PointerPhase::Move, PointerInput::at(3000.0, 0));
+    app.pointer(PointerPhase::Up, PointerInput::at(3000.0, 0));
+    harness.run_steps(3);
+    assert!(range(&harness).is_some(), "the Range tool marks a range");
+    assert_eq!(selection_count(harness.state()), 0, "range only, no selected hits");
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Batch Volume & Scale")
+        .click();
+    harness.run_steps(2);
+    let edit_range = harness.get_by_label("Edit range…");
+    assert!(!edit_range.accesskit_node().is_disabled(), "Edit range… is enabled with a marked range");
 }

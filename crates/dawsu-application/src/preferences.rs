@@ -192,7 +192,8 @@ impl Default for Preferences {
             audition: true,
             follow: false,
             return_on_stop: true,
-            show_browser: true,
+            // P2-02: the Side Panel starts closed so the timeline gets the width (owner decision 2026-12-03).
+            show_browser: false,
             show_inspector: true,
             show_controller: true,
             used_only: false,
@@ -383,6 +384,15 @@ mod tests {
     use super::*;
     use dawsu_test_support::Scratch;
     use std::path::PathBuf;
+
+    #[test]
+    fn default_preferences_start_with_side_panel_closed() {
+        let prefs = Preferences::default();
+        assert!(!prefs.show_browser, "Side Panel must start closed");
+        assert!(prefs.show_inspector, "Inspector stays open by default");
+        let saved: Preferences = serde_json::from_str(r#"{"show_browser":true}"#).unwrap();
+        assert!(saved.show_browser, "a saved open Side Panel stays open");
+    }
 
     #[test]
     fn recent_dedupes_unc_and_plain_forms() {
