@@ -576,6 +576,7 @@ impl eframe::App for Native {
 
 impl Native {
     pub fn draw_ui(&mut self, ui: &mut egui::Ui) {
+        let prev_mode = self.mode_tuple();
         let ctx = ui.ctx().clone();
         self.app.poll();
         self.prefs.poll_updates(&ctx);
@@ -652,6 +653,7 @@ impl Native {
                 self.lane_options = popovers::LaneOptions::default();
                 self.token = None;
             }
+            ctx.request_repaint();
             self.inspector.objects = self.song.points.iter().map(|p| p.1).collect();
         }
         // PR #174: auto-open drum instrument picker once when opening a `vst3_kit` starter map with no VST3 loaded.
@@ -1521,11 +1523,6 @@ impl Native {
         color_popover::show_popover(&ctx, &mut self.color_popover, &mut self.app, &mut self.roll, showing_start || other_modal || self.palette.is_open(), self.keys_mode);
         palette::show(&ctx, &mut self.app, &mut self.palette);
         self.debug_drawer.show(&ctx);
-        let peaks = self.view.mixer && { let (m, s, h) = self.app.audio_peaks(); m > 0.001 || s > 0.001 || h > 0.001 };
-        if self.app.is_playing() || self.app.has_active_background_jobs() || self.app.is_listening() || self.stroke || self.osu_link_rx.is_some() || self.app.midi_recorder.armed || self.app.midi_recorder.listener.is_connected() || peaks {
-            ctx.request_repaint_after(Duration::from_millis(16));
-        } else if self.app.document().is_some() {
-            ctx.request_repaint_after(Duration::from_secs(1));
-        }
+        self.finish_frame(&ctx, prev_mode);
     }
 }

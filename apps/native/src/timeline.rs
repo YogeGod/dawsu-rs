@@ -54,6 +54,8 @@ pub struct View {
     pub song_height: f32,
     /// True while dragging the bottom splitter of the Song audio bar.
     pub song_resizing: bool,
+    /// Latches after one retry repaint on a degenerate (`<= 1 px`) viewport rect to avoid a spin loop.
+    pub(crate) zero_rect_retried: bool,
     /// Per-revision derived render caches (volume bars, overview bins/dots, object radii).
     pub(crate) cache: RenderCache,
 }
@@ -73,7 +75,7 @@ pub(crate) struct RenderCache {
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false, volume_stroke: false, vol_handles: Default::default(), last_lane_click: None, drop_geom: Default::default(), lane_reorder: None, song_height: crate::timeline_ux::SONG_H_DEFAULT, song_resizing: false, cache: RenderCache::default() }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false, volume_stroke: false, vol_handles: Default::default(), last_lane_click: None, drop_geom: Default::default(), lane_reorder: None, song_height: crate::timeline_ux::SONG_H_DEFAULT, song_resizing: false, zero_rect_retried: false, cache: RenderCache::default() }
     }
 }
 
@@ -782,6 +784,15 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let p = &crate::theme::palette();
     view.mixer_rect = None;
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+    if rect.width() <= 1.0 || rect.height() <= 1.0 {
+        let minimized = ui.ctx().input(|i| i.viewport().minimized == Some(true));
+        if !minimized && !view.zero_rect_retried {
+            view.zero_rect_retried = true;
+            ui.ctx().request_repaint();
+        }
+        return Vec::new();
+    }
+    view.zero_rect_retried = false;
     #[expect(non_snake_case, reason = "was a constant; the column now follows the window as Tauri's does")]
     let HEADER_W = header_width(ui.ctx().content_rect().width());
     #[expect(non_snake_case, reason = "was a constant; the lanes now take the editor's lane height")]
