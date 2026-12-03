@@ -519,7 +519,7 @@ impl Native {
             }
             Item::MoveUp | Item::MoveDown => {
                 let dir = if item == Item::MoveUp { -1 } else { 1 };
-                if let Some(adjacent) = lane_menu::adjacent_for_move(&self.lanes, row, dir, self.inspector.drums).map(|a| self.lanes.rows[a].colour_key.clone()) {
+                if let Some(adjacent) = lane_menu::adjacent_for_move(&self.lanes, row, dir, self.inspector.mode.is_drums()).map(|a| self.lanes.rows[a].colour_key.clone()) {
                     timeline_dnd::commit_lane_reorder(&mut self.app, self.scene.as_ref(), &lane.colour_key, &adjacent, dir > 0);
                 }
                 Ok(())
@@ -665,7 +665,7 @@ impl Native {
             self.auto_opened_drum_picker_for = Some(scene.path.clone());
             self.drum_ui.force_open_picker = true;
         }
-        self.inspector.drums = self.drum_view.as_ref().is_some_and(|v| v.enabled);
+        self.inspector.mode = inspector::InspectorMode::from_flags(self.keys_mode, self.drum_view.as_ref().is_some_and(|v| v.enabled));
         // The waveform arrives after the map opens: refresh the song row when it does.
         if self.song.peaks.len() != self.app.active_waveform().len() {
             self.song = timeline::song(&self.app);
@@ -1123,7 +1123,7 @@ impl Native {
                 preview: &mut self.preview,
                 map_preview: self.map_preview,
                 preview_window: &mut self.preview_window,
-                keys_mode: self.keys_mode,
+                mode: inspector::InspectorMode::from_flags(self.keys_mode, self.drum_view.as_ref().is_some_and(|v| v.enabled)),
             },
         );
         if self.zones.right_zone.is_some() && zone_outcome.rects.right_zone.is_none() {
@@ -1386,7 +1386,7 @@ impl Native {
         }
         let rules = lane_menu::Ctx {
             busy: self.app.is_busy() || self.app.is_stroke_open(),
-            drum_view: self.inspector.drums,
+            drum_view: self.inspector.mode.is_drums(),
             selection: self.scene.as_ref().and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count),
             lane_count: self.scene.as_ref().map_or(0, |s| s.lanes.len()),
         };

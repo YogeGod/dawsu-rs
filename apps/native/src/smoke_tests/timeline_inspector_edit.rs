@@ -639,3 +639,38 @@ fn timeline_inspector_and_edit_dialog_fit_cramped_viewport() {
     assert!(harness.state().app.error().is_none());
     eprintln!("[timing] phase2_cramped: {} ms", t0.elapsed().as_millis());
 }
+
+#[test]
+fn keysounds_zero_tracks_inspector_isolates_hitsound_cards() {
+    let scratch = Scratch::new("kittest-fix12-inspector-isolation");
+    let (source, _target) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+
+    // Hitsounds mode renders Hitsounds cards (Selection + Sample & Routing).
+    assert_eq!(harness.state().inspector.mode, crate::inspector::InspectorMode::Hitsounds);
+    assert!(harness.query_by_label("Sample & Routing").is_some(), "Hitsounds mode should show Sample & Routing");
+
+    // Switch to Keysounds mode with 0 tracks: Hitsounds/Drums cards must NOT leak.
+    harness.state_mut().keys_mode = true;
+    harness.run_steps(3);
+    assert_eq!(harness.state().inspector.mode, crate::inspector::InspectorMode::Keysounds);
+    assert!(
+        harness.query_by_label("Keysounds section").is_some(),
+        "Keysounds mode should render its Keysounds section"
+    );
+    assert!(
+        harness.query_by_label("Sample & Routing").is_none(),
+        "0-track Keysounds mode must never leak Sample & Routing card"
+    );
+    assert!(
+        harness.query_by_label("Nothing selected").is_none(),
+        "0-track Keysounds mode must never leak Hitsounds Selection card"
+    );
+
+    // Switching back to Hitsounds restores Hitsounds mode and Sample & Routing.
+    harness.state_mut().keys_mode = false;
+    harness.run_steps(3);
+    assert_eq!(harness.state().inspector.mode, crate::inspector::InspectorMode::Hitsounds);
+    assert!(harness.query_by_label("Sample & Routing").is_some());
+}

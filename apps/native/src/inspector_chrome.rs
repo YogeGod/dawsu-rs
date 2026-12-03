@@ -9,6 +9,36 @@ use crate::dock::{Dock, Section};
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, CornerRadius, Key, Modifiers, Pos2, Rect, Sense, Stroke, vec2};
 
+/// Strict per-mode identity for the Left Inspector so Hitsounds, Drums, and Keysounds
+/// never share or leak cards across modes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InspectorMode {
+    #[default]
+    Hitsounds,
+    Drums,
+    Keysounds,
+}
+
+impl InspectorMode {
+    pub fn from_flags(keys_mode: bool, drums_mode: bool) -> Self {
+        if keys_mode {
+            Self::Keysounds
+        } else if drums_mode {
+            Self::Drums
+        } else {
+            Self::Hitsounds
+        }
+    }
+
+    pub fn is_drums(self) -> bool {
+        matches!(self, Self::Drums)
+    }
+
+    pub fn is_keysounds(self) -> bool {
+        matches!(self, Self::Keysounds)
+    }
+}
+
 /// Configuration for one Cubase-style collapsible Inspector section bar.
 pub struct SectionHeaderSpec<'a> {
     /// Stable persistence ID (never embed dynamic hit counts here).

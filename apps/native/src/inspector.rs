@@ -4,6 +4,7 @@
 //! Inspector's actions make.
 
 use crate::dock::{Dock, Section};
+pub use crate::inspector_chrome::InspectorMode;
 use crate::inspector_chrome::{SectionHeaderSpec, cubase_section};
 use crate::inspector_selection::SelectionState;
 #[cfg(test)]
@@ -114,8 +115,8 @@ pub struct Inspector {
     dock: crate::dock::Dock,
     /// The objects' times and the timeline's start and width (ms), for the problem strip.
     pub objects: Vec<f64>,
-    /// Whether Drums mode is on: the Volume row then also gives the drum VST3's MIDI velocity.
-    pub drums: bool,
+    /// Strict per-mode state (`Hitsounds | Drums | Keysounds`) so cards never leak across modes.
+    pub mode: InspectorMode,
     pub view: (f64, f64),
 }
 
@@ -440,19 +441,23 @@ impl Inspector {
     }
 }
 
-/// The Left Inspector's sections (`Selection` and `Sample & Routing`); in Keysounds mode
-/// `Keysounds` takes Selection's place.
-pub fn show_left(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, lanes: &Lanes, state: &mut Inspector, keys: bool) -> Option<Ask> {
+/// The Left Inspector's Hitsounds/Drums sections (`Selection` and `Sample & Routing`).
+/// Keysounds mode renders its own Inspector exclusively and never calls into these cards.
+pub fn show_left(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, lanes: &Lanes, state: &mut Inspector) -> Option<Ask> {
+    if state.mode.is_keysounds() {
+        return None;
+    }
     let Some(scene) = scene else {
         ui.label(RichText::new("Open a difficulty to start").weak());
         return None;
     };
     let path = app.document().map(|d| d.path.clone());
+    let drums = state.mode.is_drums();
 
     let mut asked = None;
     state.dock.begin_frame();
     for which in state.dock.docked_left() {
-        asked = asked.take().or(section(ui, app, scene, lanes, &mut state.selection, state.drums, keys, &path, which, Some(&mut state.dock)));
+        asked = asked.take().or(section(ui, app, scene, lanes, &mut state.selection, drums, &path, which, Some(&mut state.dock)));
     }
     state.dock.follow(ui);
     for (which, at) in state.dock.floating_left() {
@@ -467,7 +472,7 @@ pub fn show_left(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
                 if ui.small_button("Dock").on_hover_text("Put this section back in the Inspector").clicked() {
                     state.dock.dock_back(which);
                 }
-                asked = asked.take().or(section(ui, app, scene, lanes, &mut state.selection, state.drums, keys, &path, which, None));
+                asked = asked.take().or(section(ui, app, scene, lanes, &mut state.selection, drums, &path, which, None));
             });
     }
     asked
@@ -527,7 +532,6 @@ fn section(
     lanes: &Lanes,
     selection: &mut SelectionState,
     drums: bool,
-    keys: bool,
     path: &Option<PathBuf>,
     which: Section,
     dock: Option<&mut Dock>,
@@ -535,9 +539,7 @@ fn section(
     let mut asked = None;
     match which {
         Section::Selection => {
-            if !keys {
-                crate::inspector_selection::show(ui, app, scene, lanes, selection, drums, path, dock);
-            }
+            crate::inspector_selection::show(ui, app, scene, lanes, selection, drums, path, dock);
         }
         Section::Lane => {
             cubase_section(
