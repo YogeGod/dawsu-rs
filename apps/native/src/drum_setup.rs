@@ -102,6 +102,8 @@ pub struct SetupState {
     pub row_rects: Vec<Rect>,
     /// Last-painted leading grip handle rects (in screen coordinates) for `egui_kittest`.
     pub grip_rects: Vec<Rect>,
+    /// "Show MIDI columns" (P2-02 S5): In note, Out note and Channel. Off by default, session only.
+    pub show_midi_columns: bool,
 }
 
 impl SetupState {

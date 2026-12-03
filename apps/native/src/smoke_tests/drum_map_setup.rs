@@ -39,7 +39,7 @@ fn drum_map_setup_two_pane_lifecycle_and_no_legacy_arrows() {
     assert!(harness.state().drum_ui.setup, "second click on Drums pill should open Drum Map Setup");
     assert!(harness.state().app.error().is_none());
 
-    // Verify 2-pane headings, sidebar controls, and all 11-column table headers render.
+    // Verify 2-pane headings, sidebar controls, and the plain table headers (MIDI columns hidden).
     for label in [
         "Drum maps",
         "+ New Map",
@@ -50,13 +50,11 @@ fn drum_map_setup_two_pane_lifecycle_and_no_legacy_arrows() {
         "Pitch",
         "Instrument",
         "Snap",
-        "M",
-        "I-Note",
-        "O-Note",
-        "Ch",
-        "Aud",
-        "Sample / Output",
-        "osu! Lane",
+        "Mute",
+        "Listen",
+        "Sample",
+        "osu! lane",
+        "Show MIDI columns",
         "+ Add Sound",
         "Done",
     ] {
@@ -271,7 +269,57 @@ fn drum_map_setup_opens_from_hitsounds_mode_and_fits_cramped_viewport() {
     assert!(harness.state().drum_ui.setup, "modal should stay open after lazy ensure_initialized");
     assert!(harness.state().app.error().is_none());
 
-    for label in ["Drum maps", "+ New Map", "Instrument", "osu! Lane", "Done"] {
+    for label in ["Drum maps", "+ New Map", "Instrument", "osu! lane", "Done"] {
         assert_label_in_viewport(&harness, label, "Drum Map Setup @ 1024x640");
+    }
+}
+
+/// P2-02 S5: In note, Out note and Channel hide behind "Show MIDI columns" (off by default) and
+/// come back, header and cells together, when it is ticked.
+#[test]
+fn drum_map_midi_columns_toggle() {
+    let scratch = Scratch::new("kittest-drum-map-midi-columns");
+    let map_path = copy_fixture_map(
+        &scratch,
+        "synthetic/custom-samples-and-edges.osu",
+        "dawsu! - Drum Setup (Tests) [Test].osu",
+    );
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map_path);
+    harness.state_mut().drum_ui.setup = true;
+    harness.run_steps(3);
+
+    for label in ["In note", "Out note", "Channel"] {
+        assert!(harness.query_by_label(label).is_none(), "{label:?} is hidden by default");
+    }
+    assert_cells_under_headers(&harness);
+    let rows = harness.state().drum_ui.setup_ui.row_rects.len();
+    assert!(rows > 0, "the table has rows");
+    let narrow = harness.state().drum_ui.setup_ui.row_rects[0].width();
+
+    harness.get_by_label("Show MIDI columns").click();
+    harness.run_steps(3);
+    for label in ["In note", "Out note", "Channel"] {
+        assert!(harness.query_by_label(label).is_some(), "{label:?} shows after ticking the box");
+    }
+    let wide = harness.state().drum_ui.setup_ui.row_rects[0].width();
+    assert!(wide > narrow + 100.0, "the rows gain the three MIDI cells too ({narrow} -> {wide})");
+    assert_cells_under_headers(&harness);
+}
+
+/// The Mute and Listen cells sit centred under their headers, so the header and the row cells
+/// stay in step (Listen comes after the optional MIDI columns).
+fn assert_cells_under_headers(harness: &egui_kittest::Harness<'_, crate::Native>) {
+    use egui_kittest::kittest::By;
+    for (header, cell) in [("Mute", "Mute "), ("Listen", "Audition ")] {
+        let head = harness.get_by_label(header).rect().center().x;
+        let row = harness.state().drum_ui.setup_ui.row_rects[0];
+        let first = harness
+            .query_all(By::new().label_contains(cell))
+            .map(|n| n.rect().center())
+            .find(|c| row.contains(*c))
+            .unwrap_or_else(|| panic!("no {cell:?} cell in the first table row"))
+            .x;
+        assert!((head - first).abs() <= 2.0, "{header:?} header at x={head}, cell at x={first}");
     }
 }

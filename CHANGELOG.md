@@ -14,6 +14,9 @@
 - The Media table's columns are now **Name | Folder | Length**. **Folder** shows each sample's top folder
   in the library (`—` for files at its root) and sorts by it. The Rate column is gone; the **Rate** filter
   is still in **Filters**.
+- **Drum Map Setup** uses plain headers: **Mute**, **Listen**, **Sample** and **osu! lane** (hover for the
+  Cubase term, e.g. "Mute (M)"). **In note**, **Out note** and **Channel** are hidden until you tick
+  **Show MIDI columns**. The cells now line up under their headers.
 
 ### Removed
 - **Drum hit detection** (`Map › Drum hit detection…`) and the **Node graph** (`Map › Node graph…`, Simple Flow,

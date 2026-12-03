@@ -1,4 +1,4 @@
-//! Right-pane 11-column Cubase drum sound table and vertical-grip drag-to-reorder logic
+//! Right-pane Cubase-style drum sound table (plain headers; MIDI columns optional) and vertical-grip drag-to-reorder logic
 //! for the Drum Map Setup modal (`apps/native/src/drum_setup.rs`).
 
 use crate::drum_setup::{
@@ -51,7 +51,7 @@ pub(crate) fn right_sound_table(
             .id_salt("drum-setup-table-h")
             .show(ui, |ui| {
                 ui.set_min_width(table_w.min(720.0));
-                table_header_row(ui);
+                table_header_row(ui, state.setup_ui.show_midi_columns);
                 ui.separator();
 
                 state.setup_ui.row_rects.clear();
@@ -114,6 +114,8 @@ pub(crate) fn right_sound_table(
             if ui.checkbox(&mut auto, "Auto-detect on open").changed() {
                 act(app, drums, DrumMapAction::SetAutoDetect { on: auto });
             }
+            ui.checkbox(&mut state.setup_ui.show_midi_columns, "Show MIDI columns")
+                .on_hover_text("Show In note, Out note and Channel, for playing the map from a MIDI drum kit or a drum VST");
             let mut hide = view.hide_unassigned;
             if ui.checkbox(&mut hide, "Hide unassigned rows").changed() {
                 act(app, drums, DrumMapAction::SetHideUnassigned { on: hide });
@@ -129,33 +131,55 @@ pub(crate) fn right_sound_table(
     });
 }
 
-fn table_header_row(ui: &mut egui::Ui) {
+/// The table's columns in cell order: header, width, hover text (the Cubase term), and whether it
+/// is a MIDI column shown only with "Show MIDI columns". `sound_row` draws its cells in this order
+/// and skips the same MIDI ones.
+const COLUMNS: [(&str, f32, &str, bool); 11] = [
+    ("", 18.0, "Drag to reorder", false),
+    ("Pitch", 34.0, "Drum pitch", false),
+    ("Instrument", 122.0, "Double-click a name to rename it", false),
+    ("Snap", 44.0, "Snap for this drum (Map = the map's snap)", false),
+    ("Mute", 46.0, "Mute (M)", false),
+    ("In note", 50.0, "Input MIDI note (I-Note)", true),
+    ("Out note", 50.0, "Output MIDI note (O-Note)", true),
+    ("Channel", 50.0, "MIDI channel (Ch)", true),
+    ("Listen", 40.0, "Listen to this drum (Aud)", false),
+    ("Sample", 118.0, "Sample, or the drum VST output (Sample / Output)", false),
+    ("osu! lane", 128.0, "The osu! hitsound lane this drum writes to", false),
+];
+
+/// Lays `add` out in a slot that takes exactly `w` px of the row. A `ComboBox` draws about 54 px
+/// wide whatever its `.width(..)`; drawn in a child that is not allocated back into the row, the
+/// extra spills into the gap after it instead of pushing the later cells off their headers.
+fn fixed_cell(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui)) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 22.0), Sense::hover());
+    add(&mut ui.new_child(
+        egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
+    ));
+}
+
+fn table_header_row(ui: &mut egui::Ui, show_midi: bool) {
     let p = crate::theme::palette();
-    let cols: [(&str, f32); 11] = [
-        ("", 18.0),
-        ("Pitch", 34.0),
-        ("Instrument", 122.0),
-        ("Snap", 44.0),
-        ("M", 24.0),
-        ("I-Note", 42.0),
-        ("O-Note", 42.0),
-        ("Ch", 38.0),
-        ("Aud", 26.0),
-        ("Sample / Output", 118.0),
-        ("osu! Lane", 128.0),
-    ];
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
-        for (title, w) in cols {
-            ui.add_sized(
+        // The rows sit in a frame with a 2 px inner margin; start the headers at the same x.
+        ui.add_space(2.0);
+        for (title, w, tip, midi) in COLUMNS {
+            if midi && !show_midi {
+                continue;
+            }
+            let label = ui.add_sized(
                 egui::vec2(w, 20.0),
                 egui::Label::new(RichText::new(title).size(11.0).color(p.muted)),
             );
+            if !title.is_empty() {
+                label.on_hover_text(tip);
+            }
         }
     });
 }
 
-#[expect(clippy::too_many_arguments, reason = "one row renderer for the 11-column Cubase drum setup table")]
+#[expect(clippy::too_many_arguments, reason = "one row renderer for the Drum Map Setup table, cells in `COLUMNS` order")]
 fn sound_row(
     ui: &mut egui::Ui,
     app: &mut Application,
@@ -227,6 +251,7 @@ fn sound_row(
 
                 // 4. Snap divisor.
                 let snap_text = row.snap_divisor.map_or_else(|| "Map".to_string(), |d| format!("1/{d}"));
+                fixed_cell(ui, 44.0, |ui| {
                 egui::ComboBox::from_id_salt(("drum-snap", row.index))
                     .selected_text(RichText::new(snap_text).size(11.0).monospace())
                     .width(44.0)
@@ -242,11 +267,15 @@ fn sound_row(
                             }
                         }
                     });
+                });
 
-                // 5. M (inline Mute toggle synced with mapped lane(s)).
+                // 5. Mute (inline toggle synced with mapped lane(s)), centred in its column.
+                ui.add_space(11.0);
                 mute_cell(ui, app, drums, row);
+                ui.add_space(11.0);
 
-                // 6. I-Note (input MIDI note).
+                if state.setup_ui.show_midi_columns {
+                // 6. In note (input MIDI note).
                 note_cell(
                     ui,
                     app,
@@ -259,7 +288,7 @@ fn sound_row(
                     false,
                 );
 
-                // 7. O-Note (output MIDI note).
+                // 7. Out note (output MIDI note).
                 note_cell(
                     ui,
                     app,
@@ -272,11 +301,12 @@ fn sound_row(
                     true,
                 );
 
-                // 8. Ch (MIDI Channel 1..=16, default 10).
+                // 8. Channel (MIDI Channel 1..=16, default 10).
                 let ch_shown = row.midi_channel.unwrap_or(10);
+                fixed_cell(ui, 50.0, |ui| {
                 egui::ComboBox::from_id_salt(("drum-ch", row.index))
                     .selected_text(RichText::new(ch_shown.to_string()).size(11.0).monospace())
-                    .width(38.0)
+                    .width(50.0)
                     .show_ui(ui, |ui| {
                         for ch in 1..=16u8 {
                             if ui.selectable_label(ch_shown == ch, ch.to_string()).clicked()
@@ -286,14 +316,18 @@ fn sound_row(
                             }
                         }
                     });
+                });
+                }
 
-                // 9. Aud (audition on VST3 when live, else mapped hitsound lane).
+                // 9. Listen (audition on VST3 when live, else mapped hitsound lane), centred.
+                ui.add_space(7.0);
                 audition_cell(ui, app, drums, row, vst_live);
+                ui.add_space(7.0);
 
-                // 10. Sample / Output.
+                // 10. Sample (or VST output).
                 sample_cell(ui, row, vst_live, vst_name);
 
-                // 11. osu! Lane (color-coded set pill ComboBox).
+                // 11. osu! lane (color-coded set ComboBox).
                 lane_cell(ui, app, drums, row, choices);
             });
         });
@@ -388,7 +422,7 @@ fn note_cell(
     let text = edits.entry(row_index).or_insert_with(|| format_pitch_short(display_note));
     let field = ui
         .add_sized(
-            egui::vec2(42.0, 22.0),
+            egui::vec2(50.0, 22.0),
             egui::TextEdit::singleline(text)
                 .font(FontId::monospace(11.0))
                 .align(egui::Align2::CENTER_CENTER),
