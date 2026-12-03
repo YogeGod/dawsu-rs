@@ -32,6 +32,7 @@ mod drum_vst;
 mod drums;
 mod edit_dialogs;
 mod event_color;
+mod follow_ui;
 mod hit_card;
 mod graph_window;
 mod export;
@@ -48,6 +49,7 @@ mod menus;
 mod midi_import;
 mod mixer;
 mod node_graph;
+mod osu_link_ui;
 mod menus_data;
 mod palette;
 mod popovers;
@@ -91,7 +93,9 @@ use dawsu_application::Application;
 use dawsu_updater as updater;
 use eframe::egui;
 use std::path::PathBuf;
-use std::time::Duration;
+
+#[cfg(test)]
+pub(crate) use osu_link_ui::resolve_dropped_path;
 
 pub fn run_app() -> eframe::Result {
     crash::install();
@@ -126,7 +130,7 @@ pub struct Native {
     song: timeline::Song,
     rows_for: Option<PathBuf>,
     transport: transport::Transport,
-    last_playhead: f64,
+    pub(crate) follow: follow_ui::FollowState,
     token: Option<dawsu_application::ViewStateToken>,
     inspector: inspector::Inspector,
     scene: Option<dawsu_application::view::SceneSnapshot>,
@@ -187,8 +191,6 @@ pub struct Native {
     preview: preview::Preview,
     /// File › Import MIDI….
     midi_import: midi_import::MidiImport,
-    /// The Playhead group's Centre.
-    centre: bool,
     /// Which lanes show (Lane options: Used only, the filter).
     lane_options: popovers::LaneOptions,
     /// Map › Shared Base layer….
@@ -224,7 +226,7 @@ pub struct Native {
     /// Where the Left Inspector and Right Zone were drawn last frame (status bar hover hints + tests).
     zones: workspace_zones::ZoneRects,
     /// Background osu! link worker (`find_open_osu_map` / `reload_osu_editor`).
-    osu_link_rx: Option<std::sync::mpsc::Receiver<OsuLinkDone>>,
+    osu_link_rx: Option<std::sync::mpsc::Receiver<osu_link_ui::OsuLinkDone>>,
     /// `F12` runtime debug drawer (`DebugOptions` + live theme tokens).
     debug_drawer: debug_drawer::DebugDrawer,
     #[cfg(test)]
@@ -233,37 +235,6 @@ pub struct Native {
     pub(crate) import_osz_dialog_requests: usize,
     #[cfg(test)]
     pub(crate) open_keysound_dialog_requests: usize,
-}
-
-enum OsuLinkDone {
-    Open(Result<PathBuf, String>),
-    Reload(dawsu_application::osu_link::OsuReloadResult),
-}
-
-fn resolve_dropped_path(paths: &[PathBuf]) -> Option<PathBuf> {
-    if let Some(file) = paths.iter().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu") || e.eq_ignore_ascii_case("osz"))) {
-        return Some(file.clone());
-    }
-    for dir in paths.iter().filter(|p| p.is_dir()) {
-        let Ok(entries) = std::fs::read_dir(dir) else { continue };
-        let mut osu_files: Vec<PathBuf> = entries
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")))
-            .collect();
-        osu_files.sort();
-        if let Some(hs) = osu_files.iter().find(|p| {
-            p.file_stem()
-                .and_then(|s| s.to_str())
-                .is_some_and(|s| s.to_ascii_lowercase().contains("[hitsounds"))
-        }) {
-            return Some(hs.clone());
-        }
-        if let Some(first) = osu_files.into_iter().next() {
-            return Some(first);
-        }
-    }
-    None
 }
 
 impl Native {
@@ -282,7 +253,7 @@ impl Native {
             song: timeline::Song::default(),
             rows_for: None,
             transport: transport::Transport::default(),
-            last_playhead: 0.0,
+            follow: follow_ui::FollowState::default(),
             token: None,
             inspector: inspector::Inspector::default(),
             scene: None,
@@ -321,7 +292,6 @@ impl Native {
             preview_window: false,
             preview: preview::Preview::default(),
             midi_import: midi_import::MidiImport::default(),
-            centre: false,
             lane_options: popovers::LaneOptions::default(),
             shared_base: shared_base::SharedBase::default(),
             toasts: toasts::Stack::default(),
@@ -390,64 +360,6 @@ impl Native {
                 &mut self.app,
                 roll::Ask::Send(serde_json::json!({ "kind": "load_dawsuks", "path": path.to_string_lossy() })),
             );
-        }
-    }
-
-    fn spawn_open_from_osu(&mut self) {
-        if self.osu_link_rx.is_some() {
-            return;
-        }
-        let songs = Some(self.app.preferences().songs_folder.clone()).filter(|s| !s.as_os_str().is_empty());
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.osu_link_rx = Some(rx);
-        std::thread::spawn(move || {
-            let _ = tx.send(OsuLinkDone::Open(dawsu_application::osu_link::find_open_osu_map(songs.as_deref())));
-        });
-    }
-
-    fn spawn_osu_reload(&mut self) {
-        if self.osu_link_rx.is_some() {
-            return;
-        }
-        let Some(doc) = self.app.document() else { return };
-        let path = doc.path.clone();
-        let id = dawsu_application::osu_link::SavedMapIdentity::from_document(doc);
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.osu_link_rx = Some(rx);
-        std::thread::spawn(move || {
-            let _ = tx.send(OsuLinkDone::Reload(dawsu_application::osu_link::reload_osu_editor(&path, &id)));
-        });
-    }
-
-    fn poll_osu_link(&mut self, ctx: &egui::Context) {
-        let Some(rx) = &self.osu_link_rx else { return };
-        match rx.try_recv() {
-            Ok(OsuLinkDone::Open(Ok(map))) => {
-                self.osu_link_rx = None;
-                self.app.request_open(map);
-                self.start.home = false;
-            }
-            Ok(OsuLinkDone::Open(Err(error))) => {
-                self.osu_link_rx = None;
-                self.app.set_status(format!("Open from osu!: {error}"));
-            }
-            Ok(OsuLinkDone::Reload(res)) => {
-                self.osu_link_rx = None;
-                let tone = if res.status.starts_with("reloaded") {
-                    "success"
-                } else if res.status == "lazer_external_edit" {
-                    "info"
-                } else {
-                    "warning"
-                };
-                toasts::show(toasts::Input { tone, title: "Reload in osu!".into(), body: res.message, ..Default::default() });
-            }
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                self.osu_link_rx = None;
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {
-                ctx.request_repaint_after(Duration::from_millis(50));
-            }
         }
     }
 
@@ -623,7 +535,7 @@ impl Native {
         // Handle .osu, .osz, or mapset folders dropped onto the native window (OS audio drops run below once modal state is known).
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         let mut pending_audio_drop = Vec::new();
-        if let Some(file) = resolve_dropped_path(&dropped) {
+        if let Some(file) = osu_link_ui::resolve_dropped_path(&dropped) {
             self.app.request_open(file);
             self.start.home = false;
         } else if !dropped.is_empty() && !self.start.home && !self.keys_mode && !self.app.is_busy() {
@@ -645,6 +557,7 @@ impl Native {
                 song_height: timeline_ux::clamp_song_height(self.app.preferences().song_bar_height),
                 ..timeline::View::default()
             };
+            self.follow.reset_for_map(self.app.playhead_seek_revision());
             self.roll.clear_selection();
             self.roll.cancel_active_stroke();
             self.color_popover.close();
@@ -1074,7 +987,7 @@ impl Native {
                 snap_group: self.view.snap_group,
                 lanes: &self.lanes,
                 lane_options: &mut self.lane_options,
-                centre: &mut self.centre,
+                follow: &mut self.follow,
                 roll: &mut self.roll,
                 color_popover: &mut self.color_popover,
                 mixer_active,
@@ -1178,20 +1091,13 @@ impl Native {
                 }
             }
             let playhead = self.app.visual_position_ms();
-            // Follow the playhead while playing, and after a jump (go to time, first, last): page when
-            // it leaves the visible part.
-            let jumped = (playhead - self.last_playhead).abs() > 1.0;
-            self.last_playhead = playhead;
-            // Follow playhead (Playback › Follow playhead) pages while playing; a jump always shows.
+            let prev_follow = self.follow.mode;
             let width = f64::from(ui.available_width() - timeline::header_width(ctx.content_rect().width())) * self.view.ms_per_px;
-            if self.centre && self.app.preferences().follow {
-                // Centre (Tauri `centredStart`): the playhead stays in the middle; the view does not pan.
-                self.view.start_ms = playhead - width / 2.0;
-            } else if ((self.app.is_playing() && self.app.preferences().follow) || jumped)
-                && (playhead > self.view.start_ms + width * 0.9 || playhead < self.view.start_ms)
-            {
-                self.view.start_ms = playhead - width * 0.1;
+            if let Some(scroll) = self.follow.sync_and_scroll(self.app.preferences().follow, self.app.is_playing(), self.app.playhead_seek_revision(), self.view.start_ms, width, playhead) {
+                // Clamp as `timeline::show` does, so its clamp never reads as a user pan that suspends Follow.
+                self.view.start_ms = scroll.max(timeline::MIN_START_MS);
             }
+            let prev_start_ms = self.view.start_ms;
             let snap = self.scene.as_ref().map(keysounds::SnapScene::of).unwrap_or_default();
             let draw_key = if self.keys_mode {
                 let draw = dawsu_editor::tools::ToolKind::Draw.command().id;
@@ -1204,6 +1110,9 @@ impl Native {
             let keys = self.keys_mode.then_some(timeline::Keys { roll: &mut self.roll, snap: &snap, draw_key: draw_key.as_deref() });
             let area = ui.available_rect_before_wrap();
             let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, self.graph.viewer(), &mut self.preview.skin);
+            if (self.view.start_ms - prev_start_ms).abs() > 1e-6 {
+                self.follow.suspend_if_playing(self.app.is_playing());
+            }
             self.mixer_rect = self.view.mixer_rect;
             if let Some(mr) = self.mixer_rect {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(mr), |ui| {
@@ -1229,7 +1138,8 @@ impl Native {
                 }
                 timeline::Action::CloseMixer => self.mixer.open = false,
                 timeline::Action::RampShape(shape) => self.app.set_ramp_shape(shape),
-                timeline::Action::Seek(ms) => self.app.seek(ms),
+                timeline::Action::TimelineInteract => self.follow.suspend_if_playing(self.app.is_playing()),
+                timeline::Action::Seek(ms) => self.app.seek_timeline(ms),
                 timeline::Action::Snap(divisor) => {
                     // The wheel keeps snap on or off and its mode, as the Tauri `stepWheelSnap` does.
                     if let Some((on, mode)) = self.app.document().map(|d| (d.composer.snap_enabled, d.composer.snap_mode)) {
@@ -1334,7 +1244,10 @@ impl Native {
                         self.app.set_error(Some(error));
                     }
                 }
-                timeline::Action::Fit => self.fit_timeline(&ctx),
+                timeline::Action::Fit => {
+                    self.follow.suspend_if_playing(self.app.is_playing());
+                    self.fit_timeline(&ctx);
+                }
                 timeline::Action::Toggle(id) => {
                     let on = menus::toggle(&self.app, id).unwrap_or(false);
                     menus::set_toggle(&mut self.app, id, !on);
@@ -1379,6 +1292,9 @@ impl Native {
                     timeline_dnd::commit_lane_reorder(&mut self.app, self.scene.as_ref(), &moving_key, &target_key, after);
                 }
             } }
+            if self.follow.mode != prev_follow {
+                ctx.request_repaint();
+            }
         });
         }
 

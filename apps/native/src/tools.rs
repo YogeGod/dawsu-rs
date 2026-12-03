@@ -32,7 +32,7 @@ pub fn pills() -> [(ToolKind, &'static str); 7] {
 /// Playhead while keeping `Vol` (`insert_volume_well`, immediately after Tools per `M2`) and `Snap`
 /// full. In Keysounds mode only Select, Draw and Erase appear. Returns whether lane options changed.
 #[expect(clippy::too_many_arguments, reason = "the ribbon's groups, each owned elsewhere")]
-pub fn show_compact(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, keys: bool, group: Option<crate::snap::Group>, lanes: &crate::timeline::Lanes, lane_options: &mut crate::popovers::LaneOptions, centre: &mut bool, compact: bool) -> bool {
+pub fn show_compact(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, keys: bool, group: Option<crate::snap::Group>, lanes: &crate::timeline::Lanes, lane_options: &mut crate::popovers::LaneOptions, follow: &mut crate::follow_ui::FollowState, compact: bool) -> bool {
     let mut lanes_changed = false;
     let gap = if compact { 4.0 } else { 6.0 };
     ui.add_enabled_ui(app.document().is_some(), |ui| {
@@ -103,7 +103,7 @@ pub fn show_compact(ui: &mut egui::Ui, app: &mut Application, scene: Option<&Sce
             }
         });
         ui.add_space(gap);
-        crate::transport::playhead_group_compact(ui, app, centre, compact);
+        crate::transport::playhead_group_compact(ui, app, follow, compact);
         ui.add_space(gap);
         let Some(scene) = scene else { return };
         let mode = match scene.snap_mode {

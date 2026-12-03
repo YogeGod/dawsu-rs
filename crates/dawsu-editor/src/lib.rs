@@ -25,3 +25,4 @@ pub use clipboard::Clipboard;
 pub use editor_state::{EditorState, ItemDocument};
 pub use history::{EditError, EditHistory};
 pub use selection::Selection;
+pub use transport::{FollowMode, FollowStyle};

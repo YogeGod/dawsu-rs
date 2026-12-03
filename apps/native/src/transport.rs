@@ -5,43 +5,61 @@
 use dawsu_application::{Application, presentation::musical_position_text};
 use eframe::egui::{self, RichText};
 
-/// The Playhead group (Tauri `PlayheadGroup`): Follow keeps the playhead in view, Centre keeps it
-/// in the middle while following (this window only, as Tauri keeps it), Return goes back to the
-/// playback start on stop. Omits the `"Playhead"` label and glyph in compact icon-only mode while
-/// keeping all 3 toggles accessible with hover tooltips and AccessKit labels.
-pub fn playhead_group_compact(ui: &mut egui::Ui, app: &mut Application, centre: &mut bool, compact: bool) {
+/// The Playhead group (Tauri `PlayheadGroup`): Follow keeps the playhead in view (3-state
+/// `FollowMode`: `Off | Active(PageScroll | StationaryCursor) | Suspended` with amber indicator),
+/// Centre keeps it in the middle while following, Return goes back to the playback start on stop.
+pub fn playhead_group_compact(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    follow: &mut crate::follow_ui::FollowState,
+    compact: bool,
+) {
     let ready = app.document().is_some() && !app.is_busy();
-    let follow = crate::menus::toggle(app, "follow").unwrap_or(false);
+    let follow_pref = crate::menus::toggle(app, "follow").unwrap_or(false);
+    let style = follow.style();
+    follow.mode = follow
+        .mode
+        .sync(follow_pref, style)
+        .on_playback_state(app.is_playing(), style);
+    let suspended = follow.mode.is_suspended();
+    let follow_lit = !follow.mode.is_off();
     let returns = crate::menus::toggle(app, "returnOnStop").unwrap_or(false);
     let p = crate::theme::palette();
-    // Tauri's Playhead well: the label (omitted in compact mode or below 1680 px so Snap stays
-    // reachable without scrolling on 1280–1600 px viewports with the pinned right zone switches),
-    // then Follow, Centre and Return as 26 px icon toggles, lit in the accent with black ink when on.
     let show_label = !compact && ui.ctx().content_rect().width() >= 1680.0;
     crate::chrome::well(ui, 32.0, |ui| {
         if show_label {
             ui.add_space(7.0);
-            // Tauri's glyph: a 1 px focus-coloured line under a 9 × 5 accent triangle.
             let (glyph, _) = ui.allocate_exact_size(egui::vec2(9.0, 16.0), egui::Sense::hover());
             ui.painter().vline(glyph.left() + 4.5, glyph.y_range(), egui::Stroke::new(1.0, p.focus));
-            ui.painter().add(egui::Shape::convex_polygon(vec![glyph.left_top(), glyph.right_top(), egui::pos2(glyph.left() + 4.5, glyph.top() + 5.0)], p.accent, egui::Stroke::NONE));
+            let cap = if suspended { p.warning } else { p.accent };
+            ui.painter().add(egui::Shape::convex_polygon(
+                vec![glyph.left_top(), glyph.right_top(), egui::pos2(glyph.left() + 4.5, glyph.top() + 5.0)],
+                cap,
+                egui::Stroke::NONE,
+            ));
             ui.label(RichText::new("Playhead").font(crate::theme::medium(13.0)).color(p.secondary));
             ui.add_space(4.0);
         }
-        let toggle = |ui: &mut egui::Ui, enabled: bool, name: &str, label: &str, on: bool, tip: &str| {
+        let toggle = |ui: &mut egui::Ui, enabled: bool, name: &str, label: &str, on: bool, on_fill: egui::Color32, tip: &str| {
             ui.add_enabled_ui(enabled, |ui| {
-                let btn = crate::chrome::icon_button(ui, name, egui::vec2(26.0, 26.0), 15.0, egui::Color32::TRANSPARENT, p.accent, on, if on { egui::Color32::BLACK } else { p.secondary });
+                let btn = crate::chrome::icon_button(ui, name, egui::vec2(26.0, 26.0), 15.0, egui::Color32::TRANSPARENT, on_fill, on, if on { p.accent_ink } else { p.secondary });
                 btn.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, label));
                 btn.on_hover_text(tip).on_disabled_hover_text(tip).clicked()
             }).inner
         };
-        if toggle(ui, ready, "LocateFixed", "Follow", follow, "Follow: scroll the timeline to keep the playhead visible") {
-            crate::menus::set_toggle(app, "follow", !follow);
+        let follow_fill = if suspended { p.warning } else { p.accent };
+        let follow_tip = if suspended {
+            "Follow suspended during timeline interaction — click to resume following (stopping also resumes)"
+        } else {
+            "Follow: scroll the timeline to keep the playhead visible"
+        };
+        if toggle(ui, ready, "LocateFixed", "Follow", follow_lit, follow_fill, follow_tip) {
+            follow.on_follow_clicked(app);
         }
-        if toggle(ui, ready && follow, "Crosshair", "Centre", *centre, "Centre: keep the playhead in the middle while following") {
-            *centre = !*centre;
+        if toggle(ui, ready && follow_lit, "Crosshair", "Centre", follow.centre, p.accent, "Centre: keep the playhead in the middle while following") {
+            follow.on_centre_clicked();
         }
-        if toggle(ui, ready, "UndoDot", "Return on stop", returns, "Return to the playback start when stopping") {
+        if toggle(ui, ready, "UndoDot", "Return on stop", returns, p.accent, "Return to the playback start when stopping") {
             crate::menus::set_toggle(app, "returnOnStop", !returns);
         }
     });

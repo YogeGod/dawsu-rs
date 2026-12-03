@@ -5,64 +5,16 @@ use crate::{
     open_preferred_audio, sample_watch, toggle, waveform,
 };
 use dawsu_audio::{AudioClip, AudioEngine, AudioTelemetryHandle, ScheduledSound};
-use dawsu_editor::tempo::{SnapMode, TempoMap};
-use dawsu_foundation::{SampleIdentity, SongTime};
+use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::cue_list_filtered;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
-/// Musical position/tempo/meter snapshot evaluated at a given song timestamp (ms).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MusicalSample {
-    pub bpm_centi: u32,
-    pub meter_num: u16,
-    pub meter_den: u16,
-    pub bar: i64,
-    pub beat: u32,
-    pub tick: u16,
-}
-
-/// Lock-free snapshot of document timing so push telemetry computes live red-line transitions
-/// identically to `Document::editor_bar_at` without touching `Application`.
-#[derive(Clone, Debug)]
-pub struct MusicalTimingSnapshot {
-    tempo: TempoMap,
-    editor_bars: Vec<crate::editor_meter::EditorBarSection>,
-    pub snap_label: String,
-}
-
-impl MusicalTimingSnapshot {
-    pub fn at(&self, position_ms: f64) -> MusicalSample {
-        let time = SongTime::from_ms(position_ms);
-        let section = self.tempo.section_at(time);
-        let bpm = if section.beat_length_ms > 0.0 && section.beat_length_ms.is_finite() {
-            (60_000.0 / section.beat_length_ms).clamp(0.0, 4_000_000.0)
-        } else {
-            0.0
-        };
-        let bpm_centi = (bpm * 100.0).round() as u32;
-        let index = self.editor_bars.partition_point(|bar| bar.start <= time.ms());
-        let (bar_beat, (num, den)) = if let Some(bar_sec) = self.editor_bars.get(index.saturating_sub(1)) {
-            (bar_sec.position(time.ms()), (bar_sec.numerator, bar_sec.denominator))
-        } else {
-            (self.tempo.bar_beat_at(time), (section.beats_per_bar, 4))
-        };
-        let tick = ((bar_beat.beat_fraction * 480.0 + 1e-9).floor() as u32).min(479) as u16;
-        MusicalSample {
-            bpm_centi,
-            meter_num: num.min(u16::MAX as u32) as u16,
-            meter_den: den.min(u16::MAX as u32) as u16,
-            bar: bar_beat.bar,
-            beat: bar_beat.beat,
-            tick,
-        }
-    }
-}
-
 impl Application {
     pub fn is_playing(&self) -> bool {
-        self.audio.as_ref().is_some_and(|a| a.is_playing())
+        self.simulated_playing
+            .unwrap_or_else(|| self.audio.as_ref().is_some_and(AudioEngine::is_playing))
     }
     pub fn position_ms(&self) -> f64 {
         self.audio.as_ref().map_or(self.playback_start, AudioEngine::position_ms)
@@ -188,7 +140,7 @@ impl Application {
         self.error = None;
         self.sync_audio();
         self.push_mixer_fx_graph();
-        self.seek(cursor);
+        self.set_playback_position(cursor);
         self.cycle_changed();
         self.gains_changed();
         self.save_preferences();
@@ -274,8 +226,11 @@ impl Application {
         self.sync_audio();
         if std::mem::take(&mut self.pending_play_on_song) {
             let start = self.playback_start;
-            self.seek(start);
+            self.set_playback_position(start);
             self.return_position = self.playback_start;
+            if let Some(sim) = &mut self.simulated_playing {
+                *sim = true;
+            }
             if let Some(a) = &self.audio {
                 a.play(true);
             }
@@ -521,6 +476,9 @@ impl Application {
             self.playback_start = self.position_ms();
         }
         self.return_position = self.playback_start;
+        if let Some(sim) = &mut self.simulated_playing {
+            *sim = true;
+        }
         if let Some(a) = &self.audio {
             a.play(true);
         }
@@ -542,6 +500,9 @@ impl Application {
             self.bump_view_revision();
             return;
         }
+        if let Some(sim) = &mut self.simulated_playing {
+            *sim = true;
+        }
         if let Some(a) = &self.audio {
             a.play(true);
         }
@@ -552,20 +513,29 @@ impl Application {
     }
     pub fn stop(&mut self) {
         self.pending_play_on_song = false;
+        let mut returned = false;
+        if let Some(sim) = &mut self.simulated_playing {
+            *sim = false;
+            if self.preferences.return_on_stop {
+                self.playback_start = self.return_position;
+                returned = true;
+            }
+        }
         if let Some(a) = &self.audio {
             a.play(false);
             if self.preferences.return_on_stop {
                 self.playback_start = self.return_position;
                 a.seek(self.return_position);
+                returned = true;
             }
+        }
+        if returned {
+            self.playhead_seek_revision = self.playhead_seek_revision.wrapping_add(1);
         }
     }
     pub fn seek(&mut self, ms: f64) {
-        let ms = ms.clamp(0.0, self.duration_ms());
-        self.playback_start = ms;
-        if let Some(a) = &self.audio {
-            a.seek(ms);
-        }
+        self.set_playback_position(ms);
+        self.playhead_seek_revision = self.playhead_seek_revision.wrapping_add(1);
     }
     pub(crate) fn playback_song_gain(&self) -> f32 {
         if crate::keysound_ops::song_muted_by_solo(self) {
@@ -723,25 +693,6 @@ impl Application {
         self.bump_view_revision();
     }
 
-    pub fn musical_timing_snapshot(&self) -> Option<MusicalTimingSnapshot> {
-        self.document.as_ref().map(|document| {
-            let composer = &document.composer;
-            let snap_label = if composer.snap_enabled {
-                if composer.snap_mode == SnapMode::Objects {
-                    "Objects".into()
-                } else {
-                    format!("{}/{}", composer.spacing.beats(), composer.spacing.divisions())
-                }
-            } else {
-                "Snap off".into()
-            };
-            MusicalTimingSnapshot {
-                tempo: composer.tempo.clone(),
-                editor_bars: document.editor_bars.clone(),
-                snap_label,
-            }
-        })
-    }
     pub fn set_hitsounds_solo(&mut self, on: bool) {
         if self.document.is_some() && self.hitsounds_solo != on {
             self.hitsounds_solo = on;
@@ -799,39 +750,6 @@ impl Application {
             "Keep pitch during speed changes: Off".into()
         };
         self.bump_view_revision();
-    }
-
-
-    pub fn grid_seek(&mut self, direction: i32) {
-        self.grid_seek_steps(direction, 1);
-    }
-    pub(crate) fn grid_seek_steps(&mut self, direction: i32, count: u8) {
-        let time = SongTime::from_ms(self.position_ms());
-        let playing = self.is_playing();
-        if let Some(d) = self.document.as_ref() {
-            let composer = &d.composer;
-            let target_ms = if playing {
-                // Match osu!lazer (Editor.cs:1329 + EditorClock.cs:116-136): unsnapped continuous
-                // seek while playing, scaled by BPM and running multiplier.
-                let section = composer.tempo.section_at(time);
-                let beat_len = if section.beat_length_ms > 0.0 {
-                    section.beat_length_ms
-                } else {
-                    500.0
-                };
-                let bpm = 60_000.0 / beat_len;
-                let running_mult = 1.0 + (250.0 / beat_len).floor();
-                let delta = beat_len * f64::from(count) * (bpm / 120.0) * running_mult;
-                time.ms() + delta * f64::from(direction.signum())
-            } else {
-                (0..count)
-                    .fold(time, |at, _| {
-                        composer.tempo.grid_step(at, direction, composer.spacing)
-                    })
-                    .ms()
-            };
-            self.seek(target_ms);
-        }
     }
 
     #[cfg(test)]

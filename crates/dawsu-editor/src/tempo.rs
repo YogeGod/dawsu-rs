@@ -366,6 +366,26 @@ impl Snap {
         }
     }
 
+    /// Snaps a playhead click or scrub timestamp (`FIX-04`), returning raw non-negative `time`
+    /// when `bypass` (`Ctrl`/`Cmd`) is held or snapping is off.
+    pub fn playhead_time(
+        &self,
+        tempo: &TempoMap,
+        objects: &[SongTime],
+        time: SongTime,
+        bypass: bool,
+    ) -> SongTime {
+        let clamped = SongTime::from_ms(if time.ms().is_finite() {
+            time.ms().max(0.0)
+        } else {
+            0.0
+        });
+        if bypass {
+            return clamped;
+        }
+        SongTime::from_ms(self.time(tempo, objects, clamped).ms().max(0.0))
+    }
+
     /// The snapped offset for dragging an item at `from` by `raw_ms`: with Grid relative by whole
     /// grid steps (the item keeps its offset from its line), otherwise to where `from + raw` snaps.
     pub fn offset(
@@ -439,5 +459,73 @@ mod tests {
         let rel_snap = Snap { on: true, mode: SnapMode::GridRelative, spacing };
         assert_eq!(rel_snap.offset_with_relative_flip(&tempo, &[], off_grid, 125.0, false), 125.0);
         assert_eq!(rel_snap.offset_with_relative_flip(&tempo, &[], off_grid, 125.0, true), 110.0);
+    }
+
+    #[test]
+    fn playhead_time_snaps_across_tempo_changes_unless_ctrl_bypassed_or_off() {
+        let tempo = TempoMap::new(vec![
+            TimingSection {
+                start: SongTime::from_ms(0.0),
+                beat_length_ms: 500.0, // 120 BPM -> 1/4 = 125 ms
+                beats_per_bar: 4,
+            },
+            TimingSection {
+                start: SongTime::from_ms(2000.0),
+                beat_length_ms: 300.0, // 200 BPM -> 1/4 = 75 ms
+                beats_per_bar: 4,
+            },
+        ]);
+        let snap_q = Snap {
+            on: true,
+            mode: SnapMode::Grid,
+            spacing: SnapSpacing::fraction(4).unwrap(),
+        };
+
+        // Section 1 (125 ms steps): 1148 ms -> 1125 ms; bypass returns exact 1148 ms.
+        assert_eq!(
+            snap_q.playhead_time(&tempo, &[], SongTime::from_ms(1148.0), false),
+            SongTime::from_ms(1125.0)
+        );
+        assert_eq!(
+            snap_q.playhead_time(&tempo, &[], SongTime::from_ms(1148.0), true),
+            SongTime::from_ms(1148.0)
+        );
+
+        // Section 2 after tempo change at 2000 ms (75 ms steps): 2162 ms -> 2150 ms; bypass -> 2162 ms.
+        assert_eq!(
+            snap_q.playhead_time(&tempo, &[], SongTime::from_ms(2162.0), false),
+            SongTime::from_ms(2150.0)
+        );
+        assert_eq!(
+            snap_q.playhead_time(&tempo, &[], SongTime::from_ms(2162.0), true),
+            SongTime::from_ms(2162.0)
+        );
+
+        // Snap disabled returns exact unsnapped non-negative time.
+        let snap_off = Snap { on: false, ..snap_q };
+        assert_eq!(
+            snap_off.playhead_time(&tempo, &[], SongTime::from_ms(2162.0), false),
+            SongTime::from_ms(2162.0)
+        );
+        assert_eq!(
+            snap_q.playhead_time(&tempo, &[], SongTime::from_ms(-40.0), true),
+            SongTime::from_ms(0.0)
+        );
+
+        // Objects mode snaps to nearest object unless bypassed.
+        let objects = [SongTime::from_ms(1000.0), SongTime::from_ms(1500.0)];
+        let obj_snap = Snap {
+            on: true,
+            mode: SnapMode::Objects,
+            spacing: SnapSpacing::fraction(4).unwrap(),
+        };
+        assert_eq!(
+            obj_snap.playhead_time(&tempo, &objects, SongTime::from_ms(1320.0), false),
+            SongTime::from_ms(1500.0)
+        );
+        assert_eq!(
+            obj_snap.playhead_time(&tempo, &objects, SongTime::from_ms(1320.0), true),
+            SongTime::from_ms(1320.0)
+        );
     }
 }
