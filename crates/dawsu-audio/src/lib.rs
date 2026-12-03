@@ -287,8 +287,13 @@ struct MasterLimiter {
     release_coeff: f32,
 }
 
+/// Peak ceiling for the master bus limiter (`~ -1.01 dBFS`), keeping default song + hitsounds
+/// mixes safely below the `-0.18 dBFS` (`0.98`) mixer red-clip indicator while remaining
+/// transparent for normal unity signals.
+pub const MASTER_LIMITER_CEILING: f32 = 0.89;
+
 impl MasterLimiter {
-    const CEILING: f32 = 0.98;
+    const CEILING: f32 = MASTER_LIMITER_CEILING;
     const RELEASE_SECS: f64 = 0.05;
 
     fn new(sample_rate: u32) -> Self {
@@ -333,7 +338,7 @@ impl MasterLimiter {
             for sample in frame.iter_mut() {
                 let scaled = *sample * self.gain;
                 *sample = if scaled.is_finite() {
-                    scaled.clamp(-1.0, 1.0)
+                    scaled.clamp(-Self::CEILING, Self::CEILING)
                 } else {
                     0.0
                 };
@@ -3280,6 +3285,44 @@ mod limiter_tests {
         assert!(seek_mixer.limiter.gain < 0.7);
         seek_mixer.seek(0.0);
         assert_eq!(seek_mixer.limiter.gain, 1.0);
+    }
+
+    #[test]
+    fn default_song_and_hitsounds_never_clip_red_through_master_limiter() {
+        const MIXER_RED_CLIP_THRESHOLD: f32 = 0.98;
+        let mut mixer = Mixer::new(48_000);
+        mixer.playing = true;
+        mixer.song_gain = 0.7;
+        mixer.hitsound_gain = 1.0;
+        mixer.master_gain = 1.0;
+        mixer.song = Some(Arc::new(AudioClip {
+            samples: [0.98_f32, -0.98].repeat(128),
+            channels: 2,
+            sample_rate: 48_000,
+        }));
+        mixer.cues = vec![ScheduledSound {
+            at_ms: 0.0,
+            end_ms: None,
+            clip: Arc::new(AudioClip {
+                samples: [0.95_f32, -0.95].repeat(64),
+                channels: 2,
+                sample_rate: 48_000,
+            }),
+            gain: 1.0,
+            strip_id: 0,
+        }];
+        let mut out = vec![0.0_f32; 256];
+        mixer.render(&mut out, 2);
+        let peak = out.iter().fold(0.0_f32, |acc, &s| acc.max(s.abs()));
+        assert!(peak.is_finite() && peak > 0.5, "expected audible output, got {peak}");
+        assert!(
+            peak <= MASTER_LIMITER_CEILING + 1e-6,
+            "peak {peak} exceeded MASTER_LIMITER_CEILING ({MASTER_LIMITER_CEILING})"
+        );
+        assert!(
+            peak < MIXER_RED_CLIP_THRESHOLD,
+            "default song + hitsounds must stay below red-clip threshold {MIXER_RED_CLIP_THRESHOLD}, got {peak}"
+        );
     }
 }
 

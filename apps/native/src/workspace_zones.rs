@@ -72,7 +72,7 @@ pub struct ZoneContext<'a> {
     pub preview: &'a mut preview::Preview,
     pub map_preview: bool,
     pub preview_window: &'a mut bool,
-    pub keys_mode: bool,
+    pub mode: inspector::InspectorMode,
 }
 
 /// Result returned by [`show`] back to `main.rs`.
@@ -116,8 +116,11 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
         preview,
         map_preview,
         preview_window,
-        keys_mode,
+        mode,
     } = ctx;
+
+    inspector.mode = mode;
+    let keys_mode = mode.is_keysounds();
 
     let path = app.document().map(|d| d.path.clone());
     // Always sync bookmark steps and flush any pending lane-colour drag even when panels are folded.
@@ -152,9 +155,9 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
                 grip_colour,
             );
             fold_left = left_header(ui, "Inspector", "PanelLeft", "Hide Left Inspector");
-            track_ask = inspector_track_header::show(ui, app, scene, lanes, roll, keys_mode, inspector.drums);
+            track_ask = inspector_track_header::show(ui, app, scene, lanes, roll, mode);
 
-            if keys_mode {
+            if mode.is_keysounds() {
                 egui::Panel::bottom("inspector-ks-foot").frame(egui::Frame::NONE).show(ui, |ui| {
                     roll::inspector_footer(ui, app, roll);
                 });
@@ -176,10 +179,14 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
                 .show(ui, |ui| {
                     ui.set_style(inner_style);
-                    if keys_mode {
-                        roll::inspector(ui, app, roll, scene.is_some_and(|s| s.snap));
+                    match mode {
+                        inspector::InspectorMode::Keysounds => {
+                            roll::inspector(ui, app, roll, scene.is_some_and(|s| s.snap));
+                        }
+                        inspector::InspectorMode::Hitsounds | inspector::InspectorMode::Drums => {
+                            inspector_ask = inspector_ask.take().or(inspector::show_left(ui, app, scene, lanes, inspector));
+                        }
                     }
-                    inspector_ask = inspector_ask.take().or(inspector::show_left(ui, app, scene, lanes, inspector, keys_mode));
                     if map_preview {
                         inspector_chrome::cubase_section(
                             ui,

@@ -3,7 +3,7 @@
 //! Pinned above the Inspector's vertical `ScrollArea` so active-lane / active-track M/S/Aud,
 //! gain or MIDI velocity slider, and quick Track Presets stay visible while scrolling.
 
-use crate::inspector_chrome::{compact_toggle_chip, cyan_slider_f32, cyan_slider_u8};
+use crate::inspector_chrome::{InspectorMode, compact_toggle_chip, cyan_slider_f32, cyan_slider_u8};
 use crate::roll::{self, Roll};
 use crate::theme;
 use crate::timeline::Lanes;
@@ -84,8 +84,7 @@ pub fn show(
     scene: Option<&SceneSnapshot>,
     lanes: &Lanes,
     roll: &mut Roll,
-    keys_mode: bool,
-    drums_mode: bool,
+    mode: InspectorMode,
 ) -> Option<TrackHeaderAsk> {
     let p = theme::palette();
     let mut ask = None;
@@ -98,10 +97,14 @@ pub fn show(
         .show(ui, |ui| {
             ui.set_width((ui.available_width()).max(120.0));
             ui.spacing_mut().item_spacing.y = 5.0;
-            if keys_mode {
-                show_keysounds_header(ui, app, roll);
-            } else {
-                ask = show_hitsounds_header(ui, app, scene, lanes, drums_mode);
+            match mode {
+                InspectorMode::Keysounds => show_keysounds_header(ui, app, roll),
+                InspectorMode::Hitsounds => {
+                    ask = show_hitsounds_header(ui, app, scene, lanes, false);
+                }
+                InspectorMode::Drums => {
+                    ask = show_hitsounds_header(ui, app, scene, lanes, true);
+                }
             }
         });
     ui.add_space(6.0);

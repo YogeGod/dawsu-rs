@@ -1000,4 +1000,12 @@ mod tests {
         assert!(mid > 0.25 && mid < 0.35, "expected ~0.294 decay, got {mid}");
         assert_eq!(estimate_lane_peak(&hits, &gains, 1250.0, 1.0, 1.0), 0.0);
     }
+
+    #[test]
+    fn master_limiter_ceiling_stays_below_red_clip_colour() {
+        assert_eq!(meter_colour(0.25), METER_GREEN);
+        assert_eq!(meter_colour(0.89), METER_HOT);
+        assert_ne!(meter_colour(0.89), METER_CLIP);
+        assert_eq!(meter_colour(0.98), METER_CLIP);
+    }
 }
