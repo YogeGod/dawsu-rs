@@ -2313,12 +2313,20 @@ fn fit_zoom_of_a_30_minute_song_survives_zoom_out_and_reopening() {
     std::fs::write(&other, data).unwrap();
     let mut app = Application::headless();
     app.project_root = Some(fixture.path("application-data"));
+    // With no map (the palette on the start screen) zoom steps are not kept for the next map's timeline.
+    app.command("zoomIn");
+    assert_eq!(app.take_zoom_steps(), 0, "no map, no zoom step");
     open(&mut app, map.clone());
     // Fit shows a 30-minute song in a 1000 px timeline.
     let fit = 1000.0 / (30.0 * 60_000.0);
     app.zoom = fit;
     app.command("zoomOut");
     assert!(app.zoom <= fit, "Zoom out zoomed in to {}", app.zoom);
+    assert_eq!(app.take_zoom_steps(), -1, "Zoom out asks the timeline for one step out");
+    app.command("zoomIn");
+    app.command("zoomIn");
+    assert_eq!(app.take_zoom_steps(), 2);
+    assert_eq!(app.take_zoom_steps(), 0, "taken steps are gone");
     app.zoom = fit;
     open(&mut app, other);
     open(&mut app, map);
