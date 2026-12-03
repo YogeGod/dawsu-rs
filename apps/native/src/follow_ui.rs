@@ -156,6 +156,12 @@ pub fn update_ruler_scrub(
         && p.y < lanes_top
         && pointer_on_background(ui.ctx(), p)
     {
+        // FIX-08: a press on a bookmark pin seeks to the bookmark's exact time, without snapping.
+        let marks = app.document().map_or(&[][..], |d| d.bookmarks());
+        if let Some(ms) = crate::bookmark_pins::pin_at(marks, p.x, |ms| time_left + view.x_of(ms)).filter(|_| p.y >= top + crate::timeline::RULER_H - 16.0 && p.y < top + crate::timeline::RULER_H) {
+            actions.push(Action::Seek(ms));
+            return;
+        }
         view.ruler_scrubbing = true;
         view.last_scrub_ms = None;
     }
