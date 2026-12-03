@@ -1,0 +1,11 @@
+---
+paths:
+  - "crates/dawsu-osu-format/**"
+  - "crates/dawsu-hitsounding/**"
+---
+- Untouched `.osu` lines remain byte-identical on Save; run 4-part pre-write read-back check.
+- Zero stacked uninherited or inherited timing points at the same timestamp; no inherited point before first uninherited point; no kiai toggle on first uninherited point.
+- Strictly preserve 5% SV muted slider/spinner ends unless explicitly overridden.
+- Emit explicit slider-end samplesets and custom-filename addition banks for stable/lazer parity.
+- Single-index co-occurrence packing with explicit storyboard/conflict fallback.
+- Active hitsounds: WAV/OGG only (never MP3), >=25 ms, <=5 ms peak delay, <=48 kHz, exact 44-byte `blank.wav`, zero 0-byte or unused files.

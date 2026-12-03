@@ -1,0 +1,58 @@
+{
+  "enabledPlugins": {
+    "rust-analyzer-lsp@claude-plugins-official": true
+  },
+  "permissions": {
+    "denyInsteadOfPrompting": true,
+    "deny": [
+      "Read(./target/**/*)",
+      "Read(./.claude/worktrees/**/*)",
+      "Read(./assets/osu-defaults-cc-by-nc/**/*)",
+      "Edit(./assets/osu-defaults-cc-by-nc/**/*)",
+      "Write(./assets/osu-defaults-cc-by-nc/**/*)",
+      "Bash(rm -rf /*)",
+      "Bash(git push --force*)",
+      "Bash(git reset --hard origin/*)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/reinject-state.mjs"],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/filter-cargo-output.mjs"],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/stop-verify-gate.mjs"],
+            "timeout": 180
+          }
+        ]
+      }
+    ]
+  }
+}

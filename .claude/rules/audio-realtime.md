@@ -1,0 +1,11 @@
+---
+paths:
+  - "crates/dawsu-audio/**"
+  - "crates/dawsu-audio-instruments/**"
+---
+- Single monotonic `AtomicU64` device sample clock at 0 ms relative mix offset; never use wall-clock timers on audio threads.
+- Subtract output latency + MP3 priming offset ONLY for visual playhead display.
+- Exclusive single-diff audition: `Soloed -> MasterExclusive -> HighestStarRating`.
+- VST3 Note Length Adjustment: pull `prev.end` back 1-2 ms on consecutive same-channel/same-pitch overlaps; emit CC 123 (All-Notes-Off) + CC 64=0 (Sustain-Off) on stop, seek, and loop wrap.
+- Skin/default fallback samples ALWAYS route dry; FX inserts/sends/prints apply strictly to mapset custom samples.
+- Pre-sample CC/volume curves off the audio thread; zero heap allocations, locks, or disk I/O in audio callbacks.
