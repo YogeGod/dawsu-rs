@@ -48,7 +48,7 @@ impl Application {
                 self.export.take_write(&Ok(count));
                 self.status = format!(
                     "Exported {count} hitsound-only file(s) to {} (mapset untouched).",
-                    files.output_dir.display(),
+                    dawsu_foundation::display_path(&files.output_dir),
                 );
                 self.export.last_hitsound_only_dir = Some(files.output_dir);
             }

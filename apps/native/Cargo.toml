@@ -7,6 +7,10 @@ license.workspace = true
 publish.workspace = true
 description = "dawsu! with a native egui UI: the Rust frontend that replaces the Tauri/Svelte one (rust/DECISIONS.md ADR-002, ADR-003)."
 
+[features]
+default = []
+inspection = ["eframe/inspection"]
+
 [dependencies]
 dawsu-application = { path = "../../crates/dawsu-application" }
 dawsu-editor = { path = "../../crates/dawsu-editor" }

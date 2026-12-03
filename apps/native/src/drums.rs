@@ -567,7 +567,7 @@ fn export(app: &Application, drums: &DrumView, suggested_name: &str) -> Result<(
     };
     drums.export_active_to_path(app, Path::new(&path))?;
     // Tauri `DrumStudioHost`'s toast for a saved map.
-    crate::toasts::show(crate::toasts::Input { tone: "success", title: "Saved drum map".into(), body: path.display().to_string(), ..Default::default() });
+    crate::toasts::show(crate::toasts::Input { tone: "success", title: "Saved drum map".into(), body: dawsu_foundation::display_path(&path), ..Default::default() });
     Ok(())
 }
 

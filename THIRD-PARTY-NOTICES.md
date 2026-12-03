@@ -13,7 +13,7 @@ Ported at commit `131fe72a15581049401a588a13684938d4d0e0c7` (release 2026.1026.0
 - `crates/dawsu-hitsounding/src/rules.rs` follows osu.Game.Rulesets.Osu/Objects/Slider.cs, osu.Game.Rulesets.Osu/Beatmaps/OsuBeatmapConverter.cs, osu.Game/Rulesets/Objects/Legacy/ConvertSlider.cs and osu.Game/Rulesets/Objects/Legacy/LegacyRulesetExtensions.cs
 - `crates/dawsu-osu-format/src/number.rs` and `records.rs` follow osu.Game/Beatmaps/Formats/Parsing.cs and ConvertHitObjectParser.cs
 - `crates/dawsu-editor/src/tempo.rs` (section lookup and snapping) follows osu.Game/Beatmaps/ControlPoints/ControlPointInfo.cs
-- `apps/tauri/dist/app.js` (snap colours) follows osu.Game/Screens/Edit/BindableBeatDivisor.cs and osu.Game/Graphics/OsuColour.cs
+- `apps/native/src/theme.rs` (snap colours) follows osu.Game/Screens/Edit/BindableBeatDivisor.cs and osu.Game/Graphics/OsuColour.cs
 
 ```
 Copyright (c) 2025 ppy Pty Ltd <contact@ppy.sh>.
@@ -94,23 +94,34 @@ Used to read and write `.osz` archives (ADR 0048). Each is used under its MIT Li
 - constant_time_eq 0.6.1: used under MIT-0, which asks for no notice; listed for completeness
 - zlib-rs 0.6.8: (C) 2024 Trifecta Tech Foundation, under the zlib licence, which asks only that its origin is not misrepresented and that its notice stays in its source
 
-## Svelte (sveltejs/svelte)
+## Native UI, audio, and workspace Rust crates
 
-The editor's Svelte parts in `apps/tauri/dist/ui/ui.js` include the Svelte 5.57.3 runtime, compiled in by Vite. It is used under the MIT Licence; the text below is Svelte's `LICENSE.md`. Vite and the Svelte compiler run only at build time and ship nothing.
+`dawsu-native` (`apps/native`) and the workspace crates under `crates/` use the following direct third-party crates under their permissive licences (MIT, Apache-2.0, Zlib, ISC, BSD, or MPL-2.0, all compatible with `GPL-3.0-or-later`; full transitive licence metadata is recorded in `Cargo.lock`):
 
-```
-Copyright (c) 2016-2025 [Svelte Contributors](https://github.com/sveltejs/svelte/graphs/contributors)
+- `eframe` / `egui` 0.37 (Emil Ernerfeldt and egui contributors, MIT OR Apache-2.0) — native UI and `wgpu` rendering
+- `rfd` 0.17.2 (PolyMeilex, MIT) — native OS file dialogs
+- `image` 0.25.10 (image-rs contributors, MIT OR Apache-2.0) — PNG/JPEG decoding
+- `cpal` 0.18.2 (RustAudio contributors, Apache-2.0) — cross-platform audio output
+- `midir` 0.11 (Boddlnagg, MIT) — MIDI device I/O
+- `symphonia` 0.6.0 (Project Symphonia contributors, MPL-2.0) — MP3/OGG/WAV/FLAC audio decoding
+- `signalsmith-stretch` 0.1.3 (Geraint Luff / Signalsmith Audio, MIT) — time-stretching DSP
+- `vorbis_rs` 0.5.6 (aoTuV / libvorbis bindings, BSD-3-Clause) — Ogg Vorbis encoding
+- `reqwest` 0.13 (Sean McArthur, MIT OR Apache-2.0) — HTTPS client for update checks and optional stem model downloads
+- `sha2` 0.10 (RustCrypto Developers, MIT OR Apache-2.0) — SHA-256 verification
+- `ort` 2.0.0-rc (pyke.io, MIT OR Apache-2.0) — dynamic ONNX Runtime bindings for optional stem separation
 
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+## Steinberg VST 3 SDK (`native/vst3-host/`)
 
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+The isolated VST3 host executable (`dawsu_vst3_host.exe`, built from `native/vst3-host/CMakeLists.txt` and `native/vst3-host/host.cpp`) links against the Steinberg VST 3 SDK (3.8+), which is licensed under the MIT License (Copyright (c) Steinberg Media Technologies GmbH). VST is a trademark of Steinberg Media Technologies GmbH, registered in Europe and other countries.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
+## Bundled fonts (`apps/native/assets/fonts/`)
+
+- **Inter** (`Inter-Variable.ttf`, Copyright 2020 The Inter Project Authors) — SIL Open Font License 1.1; full licence text in `apps/native/assets/fonts/OFL-Inter.txt`.
+- **Roboto Mono** (`RobotoMono-Regular.ttf`, Copyright 2015 The Roboto Mono Project Authors) — SIL Open Font License 1.1; full licence text in `apps/native/assets/fonts/OFL-RobotoMono.txt`.
 
 ## Lucide (lucide-icons/lucide)
 
-The transport icons in `apps/tauri/ui/src/icons/` (compiled into `apps/tauri/dist/ui/ui.js`) are Lucide icons, as the v3 design uses: skip-back, skip-forward, repeat-2, square, play, chevron-left, chevron-right, copy, check, locate-fixed, crosshair, undo-dot, folder and folder-open. The menus keep the matching icons in `apps/tauri/dist/studio-assets/icons/`, drawn as images, with the menu rows' own Lucide icons from the v3 design: align-horizontal-justify-center, align-horizontal-space-around, arrow-left-to-line, arrow-right-to-line, audio-waveform, bookmark-plus, chart-no-axes-column, chevrons-down-up, chevrons-up-down, clipboard, copy-plus, drum, ear, file-plus, keyboard, layers, layout-panel-left, list-collapse, list-filter, move-horizontal, music, package, package-open, plus, repeat, rotate-ccw, scissors, search, shield, square-dashed, square-dashed-mouse-pointer, tag, trash-2, volume-2, zoom-in and zoom-out. Lucide is used under the ISC Licence; the text below is Lucide's `LICENSE`.
+The UI icons in `apps/native/assets/icons/` (compiled into `dawsu-native`) are Lucide icons. Lucide is used under the ISC Licence; the text below is Lucide's `LICENSE`.
 
 ```
 ISC License

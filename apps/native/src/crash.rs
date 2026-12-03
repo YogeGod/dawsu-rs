@@ -98,7 +98,7 @@ fn record_panic(info: &PanicHookInfo<'_>, message: &str) -> Option<PathBuf> {
             let _ = writeln!(
                 std::io::stderr(),
                 "dawsu!: failed to write crash log at {}: {error}",
-                log_path.display()
+                dawsu_foundation::display_path(&log_path)
             );
             None
         }
@@ -274,7 +274,7 @@ fn show_crash_dialog(saved_path: Option<&Path>, message: &str) {
             "dawsu! ran into an unexpected error and needs to close.\n\n\
              A crash report was saved to:\n{}\n\n\
              Error: {}",
-            path.display(),
+            dawsu_foundation::display_path(path),
             summary
         ),
         None => format!(

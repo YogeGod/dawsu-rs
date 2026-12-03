@@ -1,7 +1,8 @@
-# How native looks next to Tauri: the main editor at 1600 × 900
+# Visual Parity Log (Historical, 2026-12-01)
 
-Captured 2026-12-01 from this branch's own builds (`dawsu-tauri.exe` with the UI built from
-`apps/tauri/ui`, and `dawsu-native.exe`). Both opened the scratch [Dignity] with the same data
+> **Status (2026-12-03):** Historical side-by-side visual parity log from the completed native `egui 0.37` cutover (`apps/native`). Active visual standards and polish work live in [docs/MASTER_ROADMAP.md](../docs/MASTER_ROADMAP.md).
+
+Captured 2026-12-01 during the cutover. Both builds opened the scratch [Dignity] with the same data
 folder. Each window's client area was sized to 1600 × 900 and grabbed with PrintWindow; no key or
 click was sent. Picture: [screens/w5-1-side-by-side-editor.png](screens/w5-1-side-by-side-editor.png)
 (Tauri on top).

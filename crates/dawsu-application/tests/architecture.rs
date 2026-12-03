@@ -23,7 +23,7 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("apps/native/src/export.rs", 1927),
     ("apps/native/src/graph_window.rs", 1256),
     ("apps/native/src/inspector.rs", 919),
-    ("apps/native/src/main.rs", 1480),
+    ("apps/native/src/lib.rs", 1480),
     ("apps/native/src/mixer.rs", 897),
     ("apps/native/src/prefs.rs", 1013),
     ("apps/native/src/roll.rs", 1140),
@@ -81,6 +81,7 @@ fn workspace_source_roots() -> Vec<(&'static str, PathBuf)> {
         "crates/dawsu-editor-nodal",
         "crates/dawsu-application",
         "apps/native",
+        "apps/ui-workbench",
     ];
     crates
         .into_iter()
@@ -172,6 +173,14 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
                 "dawsu-application",
                 "dawsu-hitsounding",
                 "dawsu-updater",
+            ],
+        ),
+        (
+            "apps/ui-workbench",
+            &[
+                "dawsu-foundation",
+                "dawsu-application",
+                "dawsu-native",
             ],
         ),
     ];

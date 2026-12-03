@@ -1187,7 +1187,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             let saved = save_dawsuks_to(app, explicit_path, allow_overwrite)?;
-            app.status = format!("Saved Keysound project ({}).", saved.display());
+            app.status = format!("Saved Keysound project ({}).", dawsu_foundation::display_path(&saved));
             app.bump_view_revision();
         }
         "load_dawsuks" => {
@@ -1197,7 +1197,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 .map(PathBuf::from)
                 .ok_or("Missing .dawsuks path")?;
             let loaded_path = load_dawsuks_from(app, path)?;
-            app.status = format!("Opened Keysound project ({}).", loaded_path.display());
+            app.status = format!("Opened Keysound project ({}).", dawsu_foundation::display_path(&loaded_path));
             app.keysound_history.revision = app.keysound_history.revision.saturating_add(1);
             crate::keysound_ops::on_document_changed(app, true);
             app.bump_view_revision();

@@ -9,6 +9,7 @@ pub mod digest;
 pub mod error;
 pub mod fft;
 pub mod midi;
+pub mod path;
 pub mod safe_write;
 pub mod samples;
 pub mod time;
@@ -21,6 +22,7 @@ pub use midi::{
     TempoMap, TimeDivision, TimeSignature, TimedMidi, TimedProgramChange, TimedSustainEvent,
     TimedTimeSignature, TimedTrack,
 };
+pub use path::display_path;
 pub use samples::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
 pub use time::{NoteTicks, SongTime};
 pub use time_list::{Timed, TimeOrderedList};

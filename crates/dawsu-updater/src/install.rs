@@ -350,14 +350,7 @@ fn spawn_installer(installer_path: &Path) -> Result<(), String> {
 /// Win32 `ShellExecuteW` or external shell helpers like PowerShell `Expand-Archive`.
 #[cfg(any(target_os = "windows", test))]
 pub(super) fn strip_unc_prefix(path: &Path) -> String {
-    let raw = path.to_string_lossy();
-    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
-        rest.to_string()
-    } else {
-        raw.into_owned()
-    }
+    dawsu_foundation::display_path(path)
 }
 
 /// Relaunch step of the portable helper. Packages may ship the exe as `dawsu.exe` while the

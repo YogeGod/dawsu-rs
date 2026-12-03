@@ -479,11 +479,11 @@ impl Application {
                 {
                     return Err("The shortcut file changed while exporting. Nothing was written.".into());
                 }
-                format!("Exported shortcuts to {} and kept a backup of the old file", path.display())
+                format!("Exported shortcuts to {} and kept a backup of the old file", dawsu_foundation::display_path(path))
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 safe_write::create(path, &bytes).map_err(exporting)?;
-                format!("Exported shortcuts to {}", path.display())
+                format!("Exported shortcuts to {}", dawsu_foundation::display_path(path))
             }
             Err(error) => return Err(format!("Exporting shortcuts: {error}")),
         };

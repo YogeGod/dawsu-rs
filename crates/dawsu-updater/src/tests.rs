@@ -177,6 +177,57 @@ fn semver_comparison_handles_stable_prerelease_and_equal() {
         sanitize_semver_dir("v0.2.0-alpha.1").unwrap(),
         "0.2.0-alpha.1"
     );
+
+    // Full roadmap prerelease ladder: alpha.1 < alpha.2 < beta.1 < beta.2 < rc.1 < release.
+    let ladder = [
+        "1.6.0-alpha.1",
+        "1.6.0-alpha.2",
+        "1.6.0-alpha.10",
+        "1.6.0-beta.1",
+        "1.6.0-beta.2",
+        "1.6.0-rc.1",
+        "1.6.0",
+    ];
+    for pair in ladder.windows(2) {
+        assert!(
+            is_newer_version(pair[0], pair[1]),
+            "expected {} < {}",
+            pair[0],
+            pair[1]
+        );
+        assert!(
+            !is_newer_version(pair[1], pair[0]),
+            "expected {} not < {}",
+            pair[1],
+            pair[0]
+        );
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn semver_pe_script_orders_prereleases_monotonically() {
+    let script = include_str!("../../../tools/semver-pe.ps1");
+    let check = format!(
+        "{script}\n\
+         $versions = @('1.6.0-alpha.1', '1.6.0-alpha.2', '1.6.0-alpha.10', '1.6.0-beta.1', '1.6.0-beta.2', '1.6.0-rc.1', '1.6.0')\n\
+         $nums = $versions | ForEach-Object {{ ConvertTo-WindowsNumericVersion $_ }}\n\
+         $nums -join ','"
+    );
+    let output = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &check])
+        .output()
+        .expect("run powershell for semver-pe.ps1");
+    assert!(
+        output.status.success(),
+        "semver-pe.ps1 failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let actual = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    assert_eq!(
+        actual,
+        "1.6.0.1,1.6.0.2,1.6.0.10,1.6.0.10001,1.6.0.10002,1.6.0.20001,1.6.0.30000"
+    );
 }
 
 #[test]
@@ -694,10 +745,7 @@ fn installer_launch_args_trigger_inno_silent_relaunch_without_restart_manager() 
     assert!(args.is_empty(), "{args:?}");
 
     // The installer script must keep the matching switches.
-    let iss = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../installer/dawsu.iss"),
-    )
-    .unwrap();
+    let iss = include_str!("../../../installer/dawsu.iss");
     assert!(iss.contains("RestartApplications=no"));
     assert!(iss.contains("{param:relaunch|0}"));
 }

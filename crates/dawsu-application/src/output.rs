@@ -1535,7 +1535,7 @@ impl WritePlan {
             moments_checked += report.moments_checked;
             bodies_checked += report.bodies_checked;
             let entry = ExportFileVerificationEntry {
-                path: target.path.display().to_string(),
+                path: dawsu_foundation::display_path(&target.path),
                 file_name: display_file_name(&target.path),
                 is_base: target.is_generated_base,
                 passed: report.passed,
@@ -1570,7 +1570,7 @@ impl WritePlan {
                 if current != target.expected {
                     return Err(format!(
                         "{} changed since this review. Nothing was written.",
-                        target.path.display()
+                        dawsu_foundation::display_path(&target.path)
                     ));
                 }
             }
@@ -1586,7 +1586,7 @@ impl WritePlan {
                     .unwrap_or_else(|| "unknown verification failure".into());
                 return Err(format!(
                     "Save verification stopped before writing {}: {reason}",
-                    target.path.display()
+                    dawsu_foundation::display_path(&target.path)
                 ));
             }
         }
@@ -1602,7 +1602,7 @@ impl WritePlan {
                     .unwrap_or_else(|| "unknown verification failure".into());
                 return Err(format!(
                     "Save verification stopped before writing {}: {reason}",
-                    target.path.display()
+                    dawsu_foundation::display_path(&target.path)
                 ));
             }
         }
@@ -1664,7 +1664,11 @@ impl WritePlan {
                     .map_err(|e| e.to_string())
                     .and_then(|outcome| match outcome {
                         SaveOutcome::Saved { .. } | SaveOutcome::NothingToSave => Ok(()),
-                        other => Err(format!("{}: {}", target.path.display(), crate::refusals::write(&other))),
+                        other => Err(format!(
+                            "{}: {}",
+                            dawsu_foundation::display_path(&target.path),
+                            crate::refusals::write(&other)
+                        )),
                     })
             };
             if let Err(error) = outcome {
@@ -1672,7 +1676,7 @@ impl WritePlan {
                 for previous in written.into_iter().rev() {
                     let now = std::fs::read(&previous.path).ok();
                     if now.as_deref() != Some(previous.file.to_bytes().as_slice()) {
-                        kept.push(previous.path.display().to_string());
+                        kept.push(dawsu_foundation::display_path(&previous.path));
                         continue;
                     }
                     if let Some(original) = &previous.expected {
@@ -1685,10 +1689,10 @@ impl WritePlan {
                             restore,
                             Ok(SaveOutcome::Saved { .. } | SaveOutcome::NothingToSave)
                         ) {
-                            kept.push(previous.path.display().to_string());
+                            kept.push(dawsu_foundation::display_path(&previous.path));
                         }
                     } else if std::fs::remove_file(&previous.path).is_err() {
-                        kept.push(previous.path.display().to_string());
+                        kept.push(dawsu_foundation::display_path(&previous.path));
                     }
                 }
                 // A target that could not be restored may still reference these files.
@@ -1710,7 +1714,7 @@ impl WritePlan {
 fn display_file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string())
+        .unwrap_or_else(|| dawsu_foundation::display_path(path))
 }
 fn folder(source: &Source) -> Result<Vec<(String, Option<String>)>, String> {
     let root = source.path.parent().ok_or("Missing mapset folder")?;

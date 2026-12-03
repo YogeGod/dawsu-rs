@@ -1,11 +1,8 @@
-# W5-1: the Tauri UI tests and the native app
+# Ported UI Test Matrix (Historical, W5-1)
 
-The Tauri UI has 61 test files (about 490 tests, `apps/tauri/ui/tests`). They test two kinds of
-thing: the pure helpers in `ui/src/lib/*.js`, and the Svelte parts that draw the UI. The native
-app proves the first kind by **recorded cases**: the JS helper's own answers, recorded in Node and
-replayed against the Rust port (`apps/native/src/cases/*.json`). The second kind has no direct
-Rust form: an egui window is checked by its own native test where the logic sits in Rust, and by
-a live check with a screenshot beside Tauri's (MAP.md).
+> **Status (2026-12-03):** Historical test-porting ledger from the completed native `egui 0.37` cutover. Current workspace test suites cover all 19 crates in root `Cargo.toml` (`cargo test --workspace --locked`, including `egui_kittest` smoke tests in `apps/native/src/smoke_tests.rs`).
+
+Historical ledger of the 61 ported UI test files and their recorded case JSONs (`apps/native/src/cases/*.json`):
 
 Status of each file (2026-11-30, a first pass by file: each test name has not yet been checked against native, so a file marked Ported can still hold a test native does not pass):
 

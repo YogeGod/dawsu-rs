@@ -20,6 +20,7 @@ members = [
     "crates/dawsu-editor-nodal",
     "crates/dawsu-application",
     "apps/native",
+    "apps/ui-workbench",
 ]
 default-members = ["apps/native"]
 

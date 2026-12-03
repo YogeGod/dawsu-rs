@@ -662,7 +662,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
 
                 // Ready checklist card (.home-setup): until all done or dismissed.
                 let prefs = app.preferences();
-                let songs_folder = prefs.songs_folder.display().to_string();
+                let songs_folder = dawsu_foundation::display_path(&prefs.songs_folder);
                 let setup = Setup {
                     output_device: app.device_name(),
                     songs_folder: &songs_folder,
@@ -1414,7 +1414,7 @@ fn recent(ui: &mut egui::Ui, app: &mut Application, start_home: &mut bool, items
                 if *hs {
                     draw_hs_badge(painter, rect.right() - 34.0, rect.center().y);
                 }
-                if enabled && resp.on_hover_text(path.display().to_string()).clicked() {
+                if enabled && resp.on_hover_text(dawsu_foundation::display_path(path)).clicked() {
                     app.request_open(path.clone());
                     *start_home = false;
                 }
