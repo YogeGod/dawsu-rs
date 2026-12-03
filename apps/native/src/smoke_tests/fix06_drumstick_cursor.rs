@@ -6,14 +6,22 @@ use super::{DEFAULT_SIZE, build_harness, copy_fixture_map, open_copied_map};
 use dawsu_editor::tools::ToolKind;
 use dawsu_test_support::Scratch;
 use eframe::egui::{self, Event, Modifiers, Pos2};
+use egui_kittest::kittest::Queryable as _;
 
-/// Hovers the lanes with `tool` (and `alt` held) and returns the frame's cursor icon and the
-/// drumstick sprite meshes' rects.
-fn hover_lanes(tool: ToolKind, alt: bool) -> (Pos2, egui::CursorIcon, Vec<egui::Rect>) {
+/// Hovers the lanes (the keysound roll when `keys`) with `tool` (and `alt` held) and returns the
+/// frame's cursor icon and the drumstick sprite meshes' rects.
+fn hover_lanes(tool: ToolKind, alt: bool, keys: bool) -> (Pos2, egui::CursorIcon, Vec<egui::Rect>) {
     let scratch = Scratch::new("fix06-drumstick");
     let map = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Fix06 (Tests) [Test].osu");
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, map);
+    if keys {
+        harness.get_by_label("Keysounds").click();
+        harness.run_steps(3);
+        let native = harness.state_mut();
+        native.roll.run(&mut native.app, crate::roll::Ask::AddTrack);
+        assert!(native.keys_mode && native.roll.track_id().is_some(), "Keysounds mode with a track");
+    }
     harness.state_mut().app.set_tool(tool);
     harness.run_steps(2);
     let geom = harness.state().view.drop_geom;
@@ -49,8 +57,8 @@ fn hover_lanes(tool: ToolKind, alt: bool) -> (Pos2, egui::CursorIcon, Vec<egui::
     (pt, out.platform_output.cursor_icon, sprites)
 }
 
-fn assert_single_drumstick_at_tip(tool: ToolKind, alt: bool) {
-    let (pt, cursor, sprites) = hover_lanes(tool, alt);
+fn assert_single_drumstick_at_tip(tool: ToolKind, alt: bool, keys: bool) {
+    let (pt, cursor, sprites) = hover_lanes(tool, alt, keys);
     assert_eq!(cursor, egui::CursorIcon::None, "{tool:?} alt={alt}: the OS cursor must hide under the drumstick");
     // The sprite may paint twice (shadow + ink) but at one place: every copy's tip is on the pointer.
     assert!(!sprites.is_empty(), "{tool:?} alt={alt}: a drumstick sprite must paint");
@@ -62,17 +70,30 @@ fn assert_single_drumstick_at_tip(tool: ToolKind, alt: bool) {
 
 #[test]
 fn draw_tool_hides_os_cursor_and_paints_one_drumstick_at_the_tip() {
-    assert_single_drumstick_at_tip(ToolKind::Draw, false);
+    assert_single_drumstick_at_tip(ToolKind::Draw, false, false);
 }
 
 #[test]
 fn alt_draw_override_hides_os_cursor_and_paints_one_drumstick_at_the_tip() {
-    assert_single_drumstick_at_tip(ToolKind::Select, true);
+    assert_single_drumstick_at_tip(ToolKind::Select, true, false);
 }
 
 #[test]
 fn select_tool_keeps_the_os_cursor() {
-    let (_, cursor, sprites) = hover_lanes(ToolKind::Select, false);
+    let (_, cursor, sprites) = hover_lanes(ToolKind::Select, false, false);
     assert_eq!(cursor, egui::CursorIcon::Default);
     assert!(sprites.is_empty(), "Select shows no drumstick");
+}
+
+#[test]
+fn keysound_roll_draw_and_alt_hide_os_cursor_and_paint_one_drumstick_at_the_tip() {
+    assert_single_drumstick_at_tip(ToolKind::Draw, false, true);
+    assert_single_drumstick_at_tip(ToolKind::Select, true, true);
+}
+
+#[test]
+fn keysound_roll_erase_keeps_the_crosshair() {
+    let (_, cursor, sprites) = hover_lanes(ToolKind::Erase, false, true);
+    assert_eq!(cursor, egui::CursorIcon::Crosshair);
+    assert!(sprites.is_empty(), "Erase shows no drumstick");
 }
