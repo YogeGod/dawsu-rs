@@ -11,6 +11,7 @@ mod export_copy;
 mod fix04_follow_and_snap;
 mod fix05_scroll_zoom;
 mod fix06_drumstick_cursor;
+mod fix09_transport_center;
 mod media_browser;
 mod palette_menus_prefs_modes;
 mod timeline_inspector_edit;

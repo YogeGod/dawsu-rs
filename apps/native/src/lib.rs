@@ -8,6 +8,7 @@ mod add_lane;
 mod announce;
 mod bookmark_pins;
 mod bounce;
+mod top_bar;
 mod chrome;
 mod crash;
 pub mod debug_drawer;
@@ -807,23 +808,16 @@ impl Native {
                 }).inner;
                 if !showing_start {
                     ui.add_space(12.0);
-                    // Reserve ~208 px for right-side controls (Export/Save; panel toggles live on
-                    // the pinned far-right ribbon edge) + ~560 px for transport + 24 px gaps.
-                    let chip_max = (ui.available_width() - 208.0 - 560.0 - 24.0).clamp(120.0, 290.0);
+                    let chip_max = top_bar::chip_max(ui, bar_rect.center().x);
                     header::map_chip(ui, &mut self.app, self.scene.as_ref(), chip_max);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         header_right = header::right(ui, &mut self.app);
                         ui.add_space(8.0);
-                        // Transport sits centered in the remaining space between map_chip and Export…,
-                        // strictly clipped to that rect so it can never overlap Export….
+                        // Transport centred on the window, clipped to the gap between map_chip and Export….
                         let transport_slot = ui.available_rect_before_wrap();
                         if transport_slot.width() > 40.0 {
-                            ui.scope_builder(egui::UiBuilder::new().max_rect(transport_slot), |ui| {
-                                ui.set_clip_rect(transport_slot);
-                                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                    ui.add_space(((transport_slot.width() - 528.0) / 2.0).max(0.0));
-                                    transport::show(ui, &mut self.app, &mut self.transport, selection_time.as_deref(), self.playback_start);
-                                });
+                            top_bar::centered_in_slot(ui, transport_slot, bar_rect.center().x, |ui| {
+                                transport::show(ui, &mut self.app, &mut self.transport, selection_time.as_deref(), self.playback_start);
                             });
                         }
                     });
