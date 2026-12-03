@@ -603,7 +603,7 @@ pub enum Action {
     AddLane,
     /// 'Show N default lanes' above it.
     ShowDefaultLanes,
-    /// The ruler's Fit all: the whole difficulty across the timeline.
+    /// The time-zoom strip's Fit: the whole difficulty across the timeline.
     Fit,
     /// A menu toggle flipped from the timeline (the song row's M: `muteSong`).
     Toggle(&'static str),
@@ -826,7 +826,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         &mut actions,
     );
     let song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, OVERVIEW_H);
-    let overview = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), rect.max);
+    // The overview row's right end holds the time-zoom strip (P2-02 S3).
+    let overview = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), Pos2::new(rect.right() - crate::zoom_sliders::STRIP_W, rect.bottom()));
     let max_lower = (rect.height() - RULER_H - song_h - OVERVIEW_H - 40.0).max(0.0);
     let lower_h = if !app.preferences().show_controller {
         0.0
@@ -966,11 +967,15 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let first_slot = ((view.row_scroll - 0.5) / ROW_H).ceil().max(0.0) as usize;
     let last_slot = (((lanes.bottom() - rows_top + 0.5) / ROW_H).floor() as usize).saturating_sub(1);
     // The scroll bar at the lanes' right edge (drag its thumb).
-    let scrollbar = Rect::from_min_max(Pos2::new(main.right() - 8.0, lanes.top()), Pos2::new(main.right(), lanes.bottom()));
+    // It shrinks to leave the scroll bar 28 px on short lanes, and hides below 32 px.
+    let slider_h = crate::zoom_sliders::LANE_SLIDER.y.min(lanes.height() - 28.0);
+    let lane_slider = (keys.is_none() && slider_h >= 32.0).then(|| Rect::from_min_max(Pos2::new(main.right() - crate::zoom_sliders::LANE_SLIDER.x, lanes.bottom() - slider_h), lanes.right_bottom()));
+    let bar_bottom = lane_slider.map_or(lanes.bottom(), |r| (r.top() - 2.0).max(lanes.top()));
+    let scrollbar = Rect::from_min_max(Pos2::new(main.right() - 8.0, lanes.top()), Pos2::new(main.right(), bar_bottom));
     let mut thumb = None;
     if max_scroll > 0.0 && keys.is_none() {
-        let thumb_h = (lanes.height() * lanes.height() / (lanes.height() + max_scroll)).max(24.0);
-        let travel = (lanes.height() - thumb_h).max(1.0);
+        let thumb_h = (scrollbar.height() * lanes.height() / (lanes.height() + max_scroll)).max(24.0).min(scrollbar.height());
+        let travel = (scrollbar.height() - thumb_h).max(1.0);
         let bar = ui.interact(scrollbar, ui.scope_id().with("lane-scroll"), Sense::drag());
         if bar.dragged() {
             view.row_scroll = (view.row_scroll + bar.drag_delta().y * max_scroll / travel).clamp(0.0, max_scroll);
@@ -1075,7 +1080,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let ramp = app.tool() == dawsu_editor::tools::ToolKind::Ramp || ui.input(|i| i.modifiers.shift);
         let vh_suppressed = ramp || draw_tool;
         let vol_owned = !view.mixer && !view.ruler_scrubbing && !view.pressing && view.vol_handles.owns_pointer(volume_lane, &vol_handle_bars, |t| time_left + view.x_of(t), pos, ui.input(|i| i.modifiers), vh_suppressed, pressed_left, 10.0);
-        let on_lanes = !song_splitter_active && !view.ruler_scrubbing && !vol_owned && lanes.contains(pos) && !(max_scroll > 0.0 && scrollbar.contains(pos)) && response.hovered() && (boxes || lane_at(pos.y, false).is_some());
+        let on_lanes = !song_splitter_active && !view.ruler_scrubbing && !vol_owned && lanes.contains(pos) && !(max_scroll > 0.0 && scrollbar.contains(pos)) && !lane_slider.is_some_and(|r| r.contains(pos)) && response.hovered() && (boxes || lane_at(pos.y, false).is_some());
         let vol_hover = response.hovered() || ((vh_suppressed || ui.input(|i| i.modifiers.ctrl || i.modifiers.command)) && !egui::Popup::is_any_open(ui.ctx()) && ui.ctx().layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background) && view.vol_handles.contains_handle(pos));
         let on_volume = !view.mixer && !view.ruler_scrubbing && !vol_owned && volume_lane.contains(pos) && vol_hover;
         let value = volume_at(pos.y, volume_lane.top(), volume_lane.height());
@@ -1218,52 +1223,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     crate::bookmark_pins::paint_pins(&painter.with_clip_rect(ruler_band), ruler_band, shown_marks, |ms| time_left + view.x_of(ms), p.accent);
 
     // The song row: the waveform, slider bodies and spinners as bands, circles and slider heads.
-    // The ruler's tool row in the lane column (Tauri `.lane-title-controls`): zoom out and in, Fit
-    // all, then shorter and taller lanes, on the active ruler colour.
+    // The ruler's corner in the lane column, on the active ruler colour. Its zoom and lane-height
+    // buttons moved to the corner sliders (P2-02 S3).
     let tools = Rect::from_min_max(Pos2::new(rect.left(), main.top()), Pos2::new(time_left, main.top() + RULER_H));
     painter.rect_filled(tools, 0.0, p.ruler);
-    let tool = |ui: &mut egui::Ui, x: f32, w: f32, icon: &str, label: &str, tip: &str| {
-        let r = Rect::from_min_size(Pos2::new(rect.left() + x, tools.top() + 7.0), egui::vec2(w, 26.0));
-        let response = ui.interact(r, ui.scope_id().with(("ruler-tool", icon)), Sense::click());
-        if response.hovered() {
-            ui.painter().rect_filled(r, 4.0, p.hover);
-        }
-        if let Some(t) = crate::chrome::icon(ui.ctx(), icon) {
-            let at = if label.is_empty() { r.center() } else { Pos2::new(r.left() + 13.0, r.center().y) };
-            ui.painter().image(t.id(), Rect::from_center_size(at, egui::vec2(15.0, 15.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), p.text);
-        }
-        if !label.is_empty() {
-            ui.painter().text(Pos2::new(r.left() + 26.0, r.center().y), Align2::LEFT_CENTER, label, crate::theme::medium(13.0), p.text);
-        }
-        response.on_hover_text(tip).clicked()
-    };
-    if tool(ui, 6.0, 28.0, "ZoomOut", "", "Zoom out (G)") {
-        view.zoom_at(width / 2.0, 1.25, zoom_cap);
-    }
-    if tool(ui, 36.0, 28.0, "ZoomIn", "", "Zoom in (H)") {
-        view.zoom_at(width / 2.0, 0.8, zoom_cap);
-    }
-    if tool(ui, 66.0, 65.0, "MoveHorizontal", "Fit all", "Fit the difficulty in the timeline") {
-        actions.push(Action::Fit);
-    }
-    painter.vline(rect.left() + 137.0, (tools.top() + 12.0)..=(tools.top() + 28.0), Stroke::new(1.0, p.border));
-    // Tauri's `lane-tool-glyph`: a muted up-and-down arrow that names the two lane-height buttons.
-    {
-        let (x, y) = (rect.left() + 153.0, tools.top() + 20.0);
-        let ink = Stroke::new(1.0, p.disabled);
-        painter.vline(x, (y - 7.5)..=(y + 7.5), ink);
-        for dir in [-1.0, 1.0] {
-            let tip = Pos2::new(x, y + dir * 7.5);
-            painter.line_segment([tip, Pos2::new(x - 3.5, tip.y - dir * 3.5)], ink);
-            painter.line_segment([tip, Pos2::new(x + 3.5, tip.y - dir * 3.5)], ink);
-        }
-    }
-    if tool(ui, 166.0, 28.0, "ChevronsDownUp", "", "Shorter lanes") {
-        actions.push(Action::Command("rowsOut"));
-    }
-    if tool(ui, 196.0, 28.0, "ChevronsUpDown", "", "Taller lanes") {
-        actions.push(Action::Command("rowsIn"));
-    }
     // The song row's header (Tauri `.song-row`), adapting cleanly from 44..=220 px.
     let song_head = Rect::from_min_max(Pos2::new(rect.left(), song_row.top()), Pos2::new(time_left, song_row.bottom() - 1.0));
     crate::timeline_ux::paint_song_header(ui, &painter, app, view, song_head, &mut actions);
@@ -1923,6 +1886,20 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         columns,
         p,
     );
+    // The Cubase-style corner sliders (P2-02 S3): time zoom beside the overview, lane height on the
+    // lanes' right edge. The time zoom keeps the playhead where it is when it is on screen.
+    let strip = Rect::from_min_max(Pos2::new(overview.right(), overview.top()), rect.max);
+    match crate::zoom_sliders::time_strip(ui, strip, view.ms_per_px, zoom_cap) {
+        Some(crate::zoom_sliders::TimeAsk::Factor(factor)) => {
+            let at = view.x_of(playhead_ms);
+            crate::zoom_sliders::zoom_view(view, if (0.0..=width).contains(&at) { at } else { width / 2.0 }, factor, zoom_cap);
+        }
+        Some(crate::zoom_sliders::TimeAsk::Fit) => actions.push(Action::Fit),
+        None => {}
+    }
+    if let Some(height) = lane_slider.and_then(|r| crate::zoom_sliders::lane_slider(ui, r, ROW_H)) {
+        actions.push(Action::RowHeight(height));
+    }
 
     // The box-select (and Range) rectangle while the editor's tool draws one, from the press to the
     // pointer, as the Tauri canvas draws it.

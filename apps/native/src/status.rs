@@ -11,8 +11,6 @@ use dawsu_application::view::SceneSnapshot;
 use eframe::egui::{self, RichText};
 
 pub const PLAYBACK_SPEEDS: [f64; 6] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5];
-pub const ZOOM_MIN: f64 = -3.301;
-pub const ZOOM_MAX: f64 = 0.477;
 
 pub fn cannot_save_label(count: usize) -> String {
     format!("{count} {} can't be saved", if count == 1 { "moment" } else { "moments" })
@@ -40,11 +38,6 @@ pub fn hit_lane_counts(hits: usize, lanes: usize) -> String {
 /// `audioLabel`: the device's name, or "Audio output".
 pub fn audio_label(device: &str) -> (String, String) {
     if device.is_empty() { ("Audio output".into(), "Audio output".into()) } else { (device.into(), format!("Audio output: {device}")) }
-}
-
-/// `zoomSliderValue`: the slider is the zoom's log10.
-pub fn zoom_slider_value(zoom: f64) -> f64 {
-    if zoom.is_finite() && zoom > 0.0 { zoom.log10() } else { 0.0 }
 }
 
 /// The keys of each wheel gesture over the grid in a preset (`WHEEL_HINTS`): rows, snap, zoom,
@@ -117,16 +110,14 @@ pub fn hints_for(zone: &str, tool: &str, preset: &str) -> Vec<(String, &'static 
     }
 }
 
-/// What the bar asks of the app's view (the timeline's zoom and Fit) and windows.
+/// What the bar asks of the app's windows. The timeline zoom moved to the timeline's corner
+/// sliders (P2-02 S3, `zoom_sliders.rs`).
 pub enum Ask {
-    /// The timeline's zoom as the slider's log10 value.
-    Zoom(f64),
-    Fit,
     Audio,
 }
 
-/// Draws the bar. `zone` is where the pointer is (for the hints), `zoom` the timeline's px per ms.
-pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, zone: &str, zoom: f64, next_problem: &mut usize) -> Option<Ask> {
+/// Draws the bar. `zone` is where the pointer is (for the hints).
+pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, zone: &str, next_problem: &mut usize) -> Option<Ask> {
     let p = &crate::theme::palette();
     let mut ask = None;
     let has_map = scene.is_some() && app.document().is_some();
@@ -141,30 +132,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 ask = Some(Ask::Audio);
             }
             if let Some(scene) = scene.filter(|_| has_map) {
-                // Sleek Tauri `#zoom` range slider: 90 px wide, 4 px track, `#5ac8fa` fill + round `#5ac8fa` thumb.
-                let value = zoom_slider_value(zoom).clamp(ZOOM_MIN, ZOOM_MAX);
-                let (zr, zresp) = ui.allocate_exact_size(egui::vec2(96.0, 20.0), egui::Sense::click_and_drag());
-                let pad = 6.0;
-                let track_w = (zr.width() - pad * 2.0).max(1.0);
-                let frac = ((value - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN)).clamp(0.0, 1.0) as f32;
-                let track = egui::Rect::from_min_max(egui::pos2(zr.left() + pad, zr.center().y - 2.0), egui::pos2(zr.right() - pad, zr.center().y + 2.0));
-                let knob_x = track.left() + frac * track_w;
-                let zp = ui.painter_at(zr.expand(2.0));
-                zp.rect_filled(track, 2.0, p.chrome);
-                zp.rect_filled(egui::Rect::from_min_max(track.min, egui::pos2(knob_x, track.bottom())), 2.0, p.accent);
-                let knob_r = if zresp.hovered() || zresp.dragged() { 6.5 } else { 5.5 };
-                zp.circle_filled(egui::pos2(knob_x, zr.center().y), knob_r, if zresp.hovered() || zresp.dragged() { p.focus } else { p.accent });
-                let zresp = zresp.on_hover_text("Timeline zoom");
-                if let Some(pos) = zresp.interact_pointer_pos().filter(|_| zresp.clicked() || zresp.dragged()) {
-                    let next = ZOOM_MIN + f64::from(((pos.x - track.left()) / track_w).clamp(0.0, 1.0)) * (ZOOM_MAX - ZOOM_MIN);
-                    if (next - value).abs() > 1e-4 {
-                        ask = Some(Ask::Zoom(next));
-                    }
-                }
                 let bar_button = |text: &str, on: bool| egui::Button::new(RichText::new(text).size(12.0).color(if on { p.accent } else { p.secondary })).fill(if on { p.selected } else { p.control }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0));
-                if ui.add_enabled(!busy, bar_button("Fit", false)).on_hover_text("Fit the difficulty in the timeline").clicked() {
-                    ask = Some(Ask::Fit);
-                }
                 // Beat step pads on the lane headers (Tauri's Pads toggle, kept in the preferences).
                 let pads = app.preferences().step_pads_mode;
                 if ui.add_enabled(!busy, bar_button("Pads", pads)).on_hover_text("Show compact beat step pads on lane rows").clicked() {
@@ -273,7 +241,7 @@ mod tests {
             assert_eq!((text.as_str(), aria.as_str()), (x[1]["text"].as_str().unwrap(), x[1]["ariaLabel"].as_str().unwrap()));
         }
         for x in c["zoom"].as_array().unwrap() {
-            assert_eq!(zoom_slider_value(x[0].as_f64().unwrap_or(f64::NAN)), x[1].as_f64().unwrap(), "{x}");
+            assert_eq!(crate::zoom_sliders::zoom_slider_value(x[0].as_f64().unwrap_or(f64::NAN)), x[1].as_f64().unwrap(), "{x}");
         }
         for x in c["hints"].as_array().unwrap() {
             let got = hints_for(x[0].as_str().unwrap_or(""), x[1].as_str().unwrap(), x[2].as_str().unwrap());

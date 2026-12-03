@@ -84,6 +84,7 @@ mod volume_bubble;
 mod volume_handles;
 mod volume_handles_paint;
 mod workspace_zones;
+mod zoom_sliders;
 #[cfg(test)]
 mod smoke_tests;
 
@@ -1003,21 +1004,10 @@ impl Native {
         let pointer = ctx.input(|i| i.pointer.hover_pos());
         let right_tab = workspace_zones::RightZoneTab::from_pref(&self.app.preferences().right_zone_tab);
         let zone = workspace_zones::hover_zone(pointer, self.mixer_rect, self.zones, right_tab);
-        let zoom = 1.0 / self.view.ms_per_px;
         // The status bar follows the active colour scheme (`#303036` in Obsidian).
-        let asked = egui::Panel::bottom("status").exact_size(32.0).frame(egui::Frame::new().fill(theme::palette().hover).inner_margin(egui::Margin::symmetric(12, 0))).show(ui, |ui| status::show(ui, &mut self.app, self.scene.as_ref(), zone, zoom, &mut self.next_problem)).inner;
-        match asked {
-            Some(status::Ask::Zoom(value)) => {
-                // The slider zooms out no further than the timeline's song-end cap (FIX-05).
-                let geom = &self.view.drop_geom;
-                let width = geom.timeline.right() - geom.time_left;
-                let cap = if width > 0.0 { timeline::View::zoom_out_cap(self.song.duration_ms, width) } else { f64::INFINITY };
-                self.view.ms_per_px = (1.0 / 10f64.powf(value)).min(cap);
-            }
-            // Fit: the whole difficulty across the timeline's width.
-            Some(status::Ask::Fit) => self.fit_timeline(&ctx),
-            Some(status::Ask::Audio) => self.prefs.show_tab("audio"),
-            None => {}
+        let asked = egui::Panel::bottom("status").exact_size(32.0).frame(egui::Frame::new().fill(theme::palette().hover).inner_margin(egui::Margin::symmetric(12, 0))).show(ui, |ui| status::show(ui, &mut self.app, self.scene.as_ref(), zone, &mut self.next_problem)).inner;
+        if let Some(status::Ask::Audio) = asked {
+            self.prefs.show_tab("audio");
         }
         // Cubase 3-Zone side panels: Left Inspector + tabbed Right Zone (Media | History | Bookmarks | Difficulty).
         let zone_outcome = workspace_zones::show(
