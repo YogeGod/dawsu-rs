@@ -1173,7 +1173,7 @@ impl Native {
                     None => {}
                 }
             }
-            let playhead = self.app.position_ms();
+            let playhead = self.app.visual_position_ms();
             // Follow the playhead while playing, and after a jump (go to time, first, last): page when
             // it leaves the visible part.
             let jumped = (playhead - self.last_playhead).abs() > 1.0;

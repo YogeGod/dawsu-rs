@@ -2206,6 +2206,15 @@ impl AudioEngine {
     pub fn position_ms(&self) -> f64 {
         f64::from_bits(self.telemetry.position.load(Ordering::Relaxed))
     }
+    pub fn visual_position_ms(&self) -> f64 {
+        AudioTelemetryHandle(Arc::clone(&self.telemetry)).visual_position_ms()
+    }
+    pub fn output_latency_ms(&self) -> f64 {
+        AudioTelemetryHandle(Arc::clone(&self.telemetry)).output_latency_ms()
+    }
+    pub fn callback_samples(&self) -> u64 {
+        self.telemetry.callback_samples.load(Ordering::Relaxed)
+    }
     pub fn is_playing(&self) -> bool {
         #[cfg(windows)]
         if let OutputStream::Native { _stream: stream } = &self._stream
@@ -2350,6 +2359,7 @@ impl StreamRender {
         clock_slot: Arc<ClockSnapshotSlot>,
     ) -> Self {
         let channels = channels.max(1);
+        telemetry.sample_rate.store(rate.max(1), Ordering::Relaxed);
         // Reused, frame-aligned scratch space. Callbacks never allocate sample buffers.
         let samples = (262144 / channels).max(1) * channels;
         Self {
@@ -2574,6 +2584,12 @@ impl StreamRender {
         self.telemetry
             .pdc_latency_samples
             .store(self.mixer.pdc_latency_samples(), Ordering::Relaxed);
+        self.telemetry
+            .callback_samples
+            .fetch_add(rendered_frames as u64, Ordering::Relaxed);
+        self.telemetry
+            .speed_bits
+            .store(speed_for_dll.to_bits(), Ordering::Relaxed);
 
         let synced = self.applied_seq >= self.telemetry.command_seq.load(Ordering::Acquire);
         if synced {
@@ -3958,5 +3974,55 @@ mod playback_tests {
             after.iter().all(|&s| s.abs() < 1e-6),
             "stop_auditions must immediately silence active audition voices"
         );
+    }
+
+    #[test]
+    fn song_and_hitsound_impulses_align_to_exact_zero_sample_offset_and_monotonic_counter() {
+        let rate = 48_000u32;
+        let impulse_frame = 480usize; // 10.0 ms at 48 kHz
+        let mut song_samples = vec![0.0f32; 2400];
+        song_samples[impulse_frame] = 0.4;
+        let song = Arc::new(AudioClip {
+            samples: song_samples,
+            channels: 1,
+            sample_rate: rate,
+        });
+        let hit = Arc::new(AudioClip {
+            samples: vec![0.3, 0.0, 0.0, 0.0],
+            channels: 1,
+            sample_rate: rate,
+        });
+        let cue = ScheduledSound {
+            at_ms: 10.0,
+            end_ms: None,
+            clip: hit,
+            gain: 1.0,
+            strip_id: 0,
+        };
+
+        let mut engine = RtBenchHarness::new(rate, 2);
+        let load = engine.prepare_load(Some(song), vec![cue], 1.0);
+        engine.push_prepared_load(load);
+        engine.seek(0.0);
+        engine.play(true);
+
+        let mut buf = vec![0.0f32; 960 * 2]; // 20 ms stereo
+        engine.fill(&mut buf);
+
+        let left_at_10ms = buf[impulse_frame * 2];
+        assert!(
+            (left_at_10ms - 0.7).abs() < 0.02,
+            "song (0.4) + hitsound (0.3) must sum at exact 0-sample offset (got {left_at_10ms})"
+        );
+        let handle = AudioTelemetryHandle(Arc::clone(&engine.handles.telemetry));
+        assert_eq!(handle.callback_samples(), 960);
+        // Visual playhead subtracts the 20 ms hardware buffer (960 frames) while playing.
+        assert!((handle.position_ms() - 20.0).abs() < 1e-3);
+        assert!(handle.visual_position_ms() < 1e-3);
+
+        engine.fill(&mut buf);
+        assert_eq!(handle.callback_samples(), 1920);
+        assert!((handle.position_ms() - 40.0).abs() < 1e-3);
+        assert!((handle.visual_position_ms() - 20.0).abs() < 1e-3);
     }
 }
