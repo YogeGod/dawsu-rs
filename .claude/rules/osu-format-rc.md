@@ -2,6 +2,7 @@
 paths:
   - "crates/dawsu-osu-format/**"
   - "crates/dawsu-hitsounding/**"
+  - "crates/dawsu-export/**"
 ---
 - Untouched `.osu` lines remain byte-identical on Save; run 4-part pre-write read-back check.
 - Zero stacked uninherited or inherited timing points at the same timestamp; no inherited point before first uninherited point; no kiai toggle on first uninherited point.

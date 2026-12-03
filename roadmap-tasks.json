@@ -22,13 +22,13 @@
         "cargo check --workspace --tests --message-format=short",
         "cargo check --workspace --no-default-features --message-format=short"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-01",
       "phase": 1,
       "title": "Remove Drum Detection & Node Graph; retain + Stem strictly as RC-safe listening aid",
-      "crates": ["dawsu-native", "dawsu-application", "dawsu-hitsounding", "dawsu-stems"],
+      "crates": ["dawsu-native", "dawsu-application", "dawsu-hitsounding", "dawsu-stems", "dawsu-graph", "dawsu-graph-audio", "dawsu-editor-nodal", "dawsu-editor-composer"],
       "model": "opus",
       "effort": "medium",
       "verify_cmds": [

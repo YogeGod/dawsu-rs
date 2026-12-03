@@ -1,1 +1,36 @@
 # dawsu-rs Autonomous Execution Progress Ledger
+
+## 2026-12-03 — P0-01 Pre-flight reconciliation (PASS)
+Base: chore/roadmap-harness @ 8ab3067 (git describe: v1.6.0-alpha.1-13-g8ab3067).
+
+Version drift (recorded, not changed): roadmap says v1.6.0-alpha.2, but Cargo.toml
+workspace version, README.md and newest local + origin tag are all v1.6.0-alpha.1.
+No v1.6.0-alpha.2 tag exists. Version bump left to release work.
+
+verify_cmds (P0-01):
+- cargo check --workspace --tests --message-format=short -> exit 0 ("Finished `dev` profile ... in 12.01s")
+- cargo check --workspace --no-default-features --message-format=short -> exit 0 ("Finished `dev` profile ... in 7.49s")
+
+Alignment changes:
+- .claude/rules/osu-format-rc.md: added `crates/dawsu-export/**` (export owns Hitsound-only
+  file writes, so RC file rules apply). Other globs resolve; dawsu-keysounding is pure
+  domain (no audio thread), so audio-realtime.md unchanged.
+- roadmap-tasks.json P1-01 crates: added dawsu-graph, dawsu-graph-audio (DrumOnsets),
+  dawsu-editor-nodal, dawsu-editor-composer (batch step used by drum detection).
+  Authorized by Phase 0 "align roadmap-tasks.json crate names". No titles/verify_cmds edited.
+  All other crate names match workspace packages.
+
+Nextest config: .config/nextest.toml gpu group filter matches 2 dawsu-native tests;
+egui_kittest is used without the wgpu feature, so no GPU tests exist yet. Config valid, unchanged.
+
+Evidence for already-true slices (re-run on this HEAD):
+- P1-02: nextest -p dawsu-audio -> 60 passed, 3 skipped; clippy -p dawsu-audio -D warnings -> exit 0
+- P1-03: nextest -p dawsu-audio-instruments -p dawsu-audio -p dawsu-keysounding -> 138 passed, 3 skipped;
+  clippy -p dawsu-audio-instruments -p dawsu-audio -D warnings -> exit 0
+- P1-04: cargo check --workspace --tests -> exit 0; nextest -p dawsu-native -> 278 passed, 2 skipped
+
+Partially landed, left passes:false (operator: flip P0-01 only):
+- P2-01: FIX-03 (#212) and FIX-06 (#217) merged; FIX-07/08/09 not done.
+- P2-05: FIX-11 culling (#210) merged; decoupled playhead/meters + Phase 2 gate not done.
+
+spec-auditor: VERDICT: PASS (no blocking defects).
