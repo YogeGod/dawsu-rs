@@ -959,7 +959,9 @@ fn a_ledger_that_cant_be_read_stops_the_cleanup_and_says_so() {
 #[test]
 fn a_second_corrupt_ledger_is_kept_aside_beside_the_first() {
     let scratch = Scratch::new("ledger-corrupt-twice");
-    let (app, _, _) = two_layers(&scratch, true);
+    // Its own data folder: the shared headless one is per process id, which Windows reuses, so an
+    // aside copy an earlier run left there would be counted too.
+    let (app, _, _) = two_layers_in(&scratch, true, Some(scratch.path("data")));
     let ledger = app.document().unwrap().pending.ledger().unwrap();
     let path = app.data_root.join("created-samples").join(format!("{}.json", pending::mapset_key(app.document().unwrap().path.parent().unwrap())));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1346,7 +1348,9 @@ fn a_save_with_nothing_to_save_and_a_save_of_an_earlier_revision_both_clean_up()
 #[test]
 fn a_corrupt_ledger_is_kept_aside_and_a_new_one_started() {
     let scratch = Scratch::new("ledger-corrupt");
-    let (mut app, _, _) = two_layers(&scratch, true);
+    // Its own data folder: the shared headless one is per process id, which Windows reuses, so an
+    // aside copy an earlier run left there would be counted too.
+    let (mut app, _, _) = two_layers_in(&scratch, true, Some(scratch.path("data")));
     let path = app.data_root.join("created-samples").join(format!("{}.json", pending::mapset_key(app.document().unwrap().path.parent().unwrap())));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, b"{ not json").unwrap();
