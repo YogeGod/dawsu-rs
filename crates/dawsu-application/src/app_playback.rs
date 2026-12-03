@@ -552,14 +552,14 @@ impl Application {
         if let Some(a) = &self.audio {
             a.play(false);
             if self.preferences.return_on_stop {
-                self.playback_start = self.return_position;
-                a.seek(self.return_position);
+                self.seek(self.return_position);
             }
         }
     }
     pub fn seek(&mut self, ms: f64) {
         let ms = ms.clamp(0.0, self.duration_ms());
         self.playback_start = ms;
+        self.playhead_seek_revision = self.playhead_seek_revision.wrapping_add(1);
         if let Some(a) = &self.audio {
             a.seek(ms);
         }

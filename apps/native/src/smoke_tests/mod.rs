@@ -13,6 +13,7 @@ mod palette_menus_prefs_modes;
 mod timeline_inspector_edit;
 mod track_event_colors;
 mod volume_handles;
+mod timeline_navigation;
 mod wave1_bugs;
 mod wave2_layout;
 

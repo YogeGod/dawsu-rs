@@ -446,6 +446,7 @@ pub struct Application {
     pub(crate) active_lane: usize,
     selection_volume_scope: SelectionVolumeScope,
     playback_start: f64,
+    playhead_seek_revision: u64,
     return_position: f64,
     last_endpoint_jump: Option<(bool, std::time::Instant)>,
     key_lane_view: Option<(PathBuf, Vec<usize>, f64)>,
@@ -677,6 +678,7 @@ impl Application {
             active_lane: 0,
             selection_volume_scope: SelectionVolumeScope::SelectedHits,
             playback_start: 0.0,
+            playhead_seek_revision: 0,
             return_position: 0.0,
             last_endpoint_jump: None,
             key_lane_view: None,
@@ -757,6 +759,11 @@ impl Application {
     /// Counts background song/waveform completions for the open difficulty.
     pub fn waveform_revision(&self) -> u64 {
         self.waveform_revision
+    }
+
+    /// Changes on deliberate seeks and return-on-stop, independent of the playback clock.
+    pub fn playhead_seek_revision(&self) -> u64 {
+        self.playhead_seek_revision
     }
 
     pub(crate) fn bump_view_revision(&mut self) {
