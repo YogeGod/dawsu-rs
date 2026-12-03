@@ -888,8 +888,7 @@ fn wave1_item7_active_tool_cursor_indicator_and_alt_override() {
     let lane_rect = harness.state().view.header_rects[0].1;
     let hover_pt = egui::pos2(lane_rect.right() + 120.0, lane_rect.center().y);
 
-    // 1. Select tool with Alt held over lanes must switch effective cursor to Draw (Crosshair)
-    //    and paint a floating cursor tool badge on the Tooltip layer.
+    // Alt temporarily makes the drumstick the only cursor over the lanes.
     harness.state_mut().app.set_tool(dawsu_editor::tools::ToolKind::Select);
     let inspect_hover = |harness: &mut egui_kittest::Harness<'_, crate::Native>, mods: egui::Modifiers| {
         let ctx = harness.ctx.clone();
@@ -916,8 +915,8 @@ fn wave1_item7_active_tool_cursor_indicator_and_alt_override() {
     let out_alt = inspect_hover(&mut harness, egui::Modifiers::ALT);
     assert_eq!(
         out_alt.platform_output.cursor_icon,
-        egui::CursorIcon::Crosshair,
-        "holding Alt with Select tool over lanes must resolve effective tool to Draw (Crosshair)"
+        egui::CursorIcon::None,
+        "holding Alt must replace the platform cursor"
     );
     let has_badge = |out: &egui::FullOutput| {
         out.shapes.iter().any(|cs| {
@@ -931,18 +930,22 @@ fn wave1_item7_active_tool_cursor_indicator_and_alt_override() {
         })
     };
     assert!(
-        has_badge(&out_alt),
-        "holding Alt over lanes must paint a floating cursor tool badge beside {hover_pt:?}"
+        !has_badge(&out_alt),
+        "the drumstick must replace the floating badge"
     );
     assert!(
         has_badge(&out_select),
         "hovering lanes with Select tool must also render a cursor tool badge"
     );
 
-    // 2. Every editor tool renders its badge and platform cursor icon.
+    harness.state_mut().app.set_tool(dawsu_editor::tools::ToolKind::Draw);
+    let out_draw = inspect_hover(&mut harness, egui::Modifiers::NONE);
+    assert_eq!(out_draw.platform_output.cursor_icon, egui::CursorIcon::None);
+    assert!(!has_badge(&out_draw));
+
+    // Other tools keep their badges and platform cursors.
     for (tool, expected_cursor) in [
         (dawsu_editor::tools::ToolKind::Grab, egui::CursorIcon::PointingHand),
-        (dawsu_editor::tools::ToolKind::Draw, egui::CursorIcon::Crosshair),
         (dawsu_editor::tools::ToolKind::Erase, egui::CursorIcon::Crosshair),
         (dawsu_editor::tools::ToolKind::Range, egui::CursorIcon::Crosshair),
         (dawsu_editor::tools::ToolKind::Mute, egui::CursorIcon::Crosshair),

@@ -336,8 +336,34 @@ pub fn tool_icon_name(tool: ToolKind) -> &'static str {
     }
 }
 
-/// Paints a crisp non-interactive floating tool icon badge beside the mouse pointer on the Tooltip
-/// layer for the effective active tool (including live `Alt` Draw/Drumstick override).
+/// Draw replaces the platform cursor. Other tools keep their cursor and floating badge.
+pub fn paint_tool_cursor(
+    ctx: &egui::Context,
+    pointer: Pos2,
+    tool: ToolKind,
+    alt_override: bool,
+    p: &Palette,
+) {
+    if tool == ToolKind::Draw
+        && let Some(texture) = crate::chrome::icon(ctx, tool_icon_name(tool))
+    {
+        ctx.set_cursor_icon(egui::CursorIcon::None);
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            egui::Id::unique("dawsu-draw-cursor"),
+        ));
+        // The rounded tip of the 24 px drumstick is the click point.
+        let rect = Rect::from_min_size(pointer - egui::vec2(4.0, 4.0), egui::vec2(24.0, 24.0));
+        let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        painter.image(texture.id(), rect.translate(egui::vec2(1.0, 1.0)), uv, Color32::BLACK);
+        painter.image(texture.id(), rect, uv, p.text);
+        return;
+    }
+    ctx.set_cursor_icon(tool_cursor_icon(tool));
+    paint_tool_cursor_badge(ctx, pointer, tool, alt_override, p);
+}
+
+/// Paints a non-interactive badge beside the platform cursor.
 pub fn paint_tool_cursor_badge(
     ctx: &egui::Context,
     pointer: Pos2,
@@ -345,6 +371,10 @@ pub fn paint_tool_cursor_badge(
     alt_override: bool,
     p: &Palette,
 ) {
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::unique("dawsu-tool-cursor-badge"),
+    ));
     let badge_size = egui::vec2(22.0, 22.0);
     let screen = ctx.content_rect().shrink(4.0);
     let desired = pointer + egui::vec2(14.0, 16.0);
@@ -353,10 +383,6 @@ pub fn paint_tool_cursor_badge(
         desired.y.clamp(screen.top(), (screen.bottom() - badge_size.y).max(screen.top())),
     );
     let rect = Rect::from_min_size(min, badge_size);
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Tooltip,
-        egui::Id::unique("dawsu-tool-cursor-badge"),
-    ));
     let highlight = alt_override || tool != ToolKind::Select;
     let stroke = if highlight {
         Stroke::new(1.5, p.accent)

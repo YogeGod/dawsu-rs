@@ -503,11 +503,12 @@ pub fn nearest_hit_ms(lanes: &Lanes, ms: f64, scope: &[usize], tolerance: f64) -
     best.map(|b| b.1)
 }
 
-/// Tauri's `hitHalfWidth`: a hit is this many pixels wide either side, at every zoom.
-const HIT_HALF_WIDTH: f64 = 10.0;
+fn hit_diamond_radius(ms_per_px: f64) -> f64 {
+    (8.0 * (5.0 / ms_per_px).sqrt()).clamp(8.0, 14.0)
+}
 
 /// Tauri `timeline.js`'s grid pointer: on a lane (`scope`, its scene rows), a right press or a
-/// Select, Erase, Mute or Ramp press lands on the lane's nearest hit within 10 px, and so do the
+/// Select, Erase, Mute or Ramp press lands on the lane's nearest visible hit, as do the
 /// right button's, Erase's and Mute's drags; otherwise the time stays where the pointer is.
 pub fn grid_hit_ms(lanes: &Lanes, ms: f64, scope: &[usize], ms_per_px: f64, phase: dawsu_application::PointerPhase, tool: dawsu_editor::tools::ToolKind, right: bool) -> f64 {
     use dawsu_application::PointerPhase;
@@ -520,7 +521,7 @@ pub fn grid_hit_ms(lanes: &Lanes, ms: f64, scope: &[usize], ms_per_px: f64, phas
     if !snaps || scope.is_empty() {
         return ms;
     }
-    nearest_hit_ms(lanes, ms, scope, HIT_HALF_WIDTH * ms_per_px).unwrap_or(ms)
+    nearest_hit_ms(lanes, ms, scope, (hit_diamond_radius(ms_per_px) + 2.0) * ms_per_px).unwrap_or(ms)
 }
 
 /// One bar of the volume panel: the moment's time, the volume it shows, whether a shown hit there
@@ -843,20 +844,20 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             // The preset's wheel gestures (Tauri `wheelIntent`): DAW zooms with Ctrl, steps the
             // snap with Alt and pans with Shift; osu! seeks with the plain wheel, zooms with Alt and
             // steps the snap with Ctrl.
-            let wheel = ui.input(|i| {
-                i.events.iter().fold((0.0f32, 0.0f32, egui::Modifiers::NONE), |(dx, dy, m), e| match e {
+            let (wheel, pan_distance, mods) = ui.input(|i| {
+                i.events.iter().fold((egui::Vec2::ZERO, egui::Vec2::ZERO, egui::Modifiers::NONE), |(wheel, pan, mods), e| match e {
                     egui::Event::MouseWheel { unit, delta, modifiers, .. } => {
-                        let per = match unit {
-                            egui::MouseWheelUnit::Point => 1.0,
-                            egui::MouseWheelUnit::Line => 40.0,
-                            egui::MouseWheelUnit::Page => width,
+                        let (distance, pan_distance) = match unit {
+                            egui::MouseWheelUnit::Point => (1.0, 1.0),
+                            egui::MouseWheelUnit::Line => (40.0, width / 8.0),
+                            egui::MouseWheelUnit::Page => (width, width),
                         };
-                        (dx + delta.x * per, dy + delta.y * per, *modifiers)
+                        (wheel + *delta * distance, pan + *delta * pan_distance, *modifiers)
                     }
-                    _ => (dx, dy, m),
+                    _ => (wheel, pan, mods),
                 })
             });
-            let (dx, dy, mods) = wheel;
+            let (dx, dy) = (wheel.x, wheel.y);
             let ctrl = mods.ctrl || mods.command;
             // Over the keysound roll the plain wheel and Ctrl+Shift+wheel are the roll's.
             let roll_owns = keys.is_some() && ((!ctrl && !mods.shift && !mods.alt) || (ctrl && mods.shift));
@@ -883,7 +884,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                     // Tauri: zoom *= exp(-deltaY * 0.003), a notch being ~100 px there and 40 here.
                     view.zoom_at(x, (-f64::from(dy) * 0.0075).exp());
                 } else if pan {
-                    view.start_ms -= f64::from(if dx != 0.0 { dx } else { dy }) * view.ms_per_px;
+                    view.start_ms -= f64::from(if dx != 0.0 { pan_distance.x } else { pan_distance.y }) * view.ms_per_px;
                 } else if seek {
                     actions.push(Action::Command(match (up, mods.shift) {
                         (true, false) => "seekBack",
@@ -1398,9 +1399,9 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     } else {
         std::collections::HashSet::new()
     };
+    let lane_painter = painter.with_clip_rect(lanes);
     if !problem_times.is_empty() {
         let band_fill = egui::Color32::from_rgba_unmultiplied(245, 158, 11, 31);
-        let lane_painter = painter.with_clip_rect(lanes);
         for &t in &problem_times {
             let px = time_left + view.x_of(t as f64);
             if px >= time_left - 8.0 && px <= main.right() + 8.0 {
@@ -1623,8 +1624,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 name_painter.galley(Pos2::new(name_left + 4.0, mid - galley.size().y / 2.0), galley, ink);
             }
         }
-        let vis_min_ms = view.ms_of(-6.0);
-        let vis_max_ms = view.ms_of(main.right() - time_left + 6.0);
+        let radius = hit_diamond_radius(view.ms_per_px) as f32;
+        let height = radius.min(ROW_H / 2.0 - 1.0);
+        let vis_min_ms = view.ms_of(-radius);
+        let vis_max_ms = view.ms_of(main.right() - time_left + radius);
         let lo = row.hits_ms.partition_point(|&ms| ms < vis_min_ms);
         let hi = row.hits_ms.partition_point(|&ms| ms <= vis_max_ms);
         for hit_index in lo..hi {
@@ -1642,14 +1645,13 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             } else {
                 Stroke::NONE
             };
-            let r = 8.0;
-            painter.add(Shape::convex_polygon(
-                vec![Pos2::new(x, mid - r), Pos2::new(x + r, mid), Pos2::new(x, mid + r), Pos2::new(x - r, mid)],
+            lane_painter.add(Shape::convex_polygon(
+                vec![Pos2::new(x, mid - height), Pos2::new(x + radius, mid), Pos2::new(x, mid + height), Pos2::new(x - radius, mid)],
                 colour,
                 stroke,
             ));
             if custom_fill && let Some(vol) = volume {
-                crate::event_color::paint_hit_volume_bar(&painter, x, mid, top, ROW_H, vol);
+                crate::event_color::paint_hit_volume_bar(&lane_painter, x, mid, top, ROW_H, vol);
             }
         }
     }
@@ -1686,8 +1688,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         painter.rect_filled(rect, 3.0, colour);
     }
 
-    // The hit card: the hit nearest the pointer on its lane, within 10 px (Tauri `hitCardAt`), while
-    // nothing is being pressed or dragged.
+    // Show the hit card for the nearest hit under the pointer when no edit is in progress.
     let hovered_hit = ui.input(|i| i.pointer.hover_pos())
         .filter(|pos| response.hovered() && !view.pressing && keys.is_none() && lanes.contains(*pos))
         .and_then(|pos| {
@@ -1698,7 +1699,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             let HeaderRow::Lane(lane) = lanes_data.header.get(index)? else { return None };
             let row = &lanes_data.rows[*lane];
             let ms = view.ms_of(pos.x - time_left);
-            let reach = 10.0 * view.ms_per_px;
+            let reach = (hit_diamond_radius(view.ms_per_px) + 2.0) * view.ms_per_px;
             let lo = row.hits_ms.partition_point(|&t| t < ms - reach);
             let hi = row.hits_ms.partition_point(|&t| t <= ms + reach);
             let (hit, time) = (lo..hi)
@@ -1916,8 +1917,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     {
         let alt = ui.input(|i| i.modifiers.alt);
         let eff = crate::timeline_ux::effective_tool(app.tool(), alt);
-        ui.ctx().set_cursor_icon(crate::timeline_ux::tool_cursor_icon(eff));
-        crate::timeline_ux::paint_tool_cursor_badge(ui.ctx(), hover, eff, alt && app.tool() != dawsu_editor::tools::ToolKind::Draw, p);
+        crate::timeline_ux::paint_tool_cursor(ui.ctx(), hover, eff, alt && app.tool() != dawsu_editor::tools::ToolKind::Draw, p);
     }
 
     crate::timeline_ux::paint_song_bar_splitter(&painter, song_row.bottom(), rect.left(), rect.right(), song_splitter_active, p);
@@ -2118,6 +2118,28 @@ mod tests {
         assert!(!app.is_stroke_open());
     }
 
+    #[test]
+    fn issue_205_zoomed_hit_diamonds_are_clipped_at_the_lane_header() {
+        let (_scratch, app) = opened("native-zoomed-hit-clip", "256,192,1000,1,0,0:0:0:0:\n");
+        let ctx = egui::Context::default();
+        let mut view = View { start_ms: 1000.0, ms_per_px: 1.0, ..View::default() };
+        let mut skin = crate::skin::Skin::default();
+        let mut output = ctx.run_ui(egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+            ..Default::default()
+        }, |ui| {
+            show(ui, &app, &lanes(&app), &song(&app), &mut view, 0.0, None, None, &mut skin);
+        });
+        output.textures_delta.clear();
+        let lane = view.header_rects[0].1;
+        let center = Pos2::new(view.drop_geom.time_left, lane.center().y);
+        let diamond = output.shapes.iter().find(|clipped| {
+            let egui::Shape::Path(path) = &clipped.shape else { return false };
+            path.closed && path.points.len() == 4 && clipped.shape.visual_bounding_rect().center().distance(center) < 1.0
+        }).expect("zoomed diamond on the left lane edge");
+        assert_eq!(diamond.clip_rect.left(), view.drop_geom.time_left, "the diamond must stay out of the lane header");
+    }
+
     /// Tauri `timeline.js` grid pointer: a right press, or a Select/Erase/Mute/Ramp press, lands on
     /// the lane's nearest hit within 10 px; drags snap only for the right button, Erase and Mute.
     #[test]
@@ -2127,6 +2149,8 @@ mod tests {
         let (_scratch, app) = opened("native-grid-snap", "256,192,1000,1,0,0:0:0:0:\n");
         let lanes = super::lanes(&app);
         let scope = [lanes.rows[0].scene_row];
+        // At high zoom a hit extends past the original 10 px target.
+        assert_eq!(grid_hit_ms(&lanes, 1012.0, &scope, 1.0, Down, Select, false), 1000.0);
         // 5 ms/px: 10 px is 50 ms.
         assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Down, Select, false), 1000.0);
         assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Down, Draw, true), 1000.0, "right press");

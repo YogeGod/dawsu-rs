@@ -125,7 +125,7 @@ struct Native {
     song: timeline::Song,
     rows_for: Option<PathBuf>,
     transport: transport::Transport,
-    last_playhead: f64,
+    last_playhead_seek_revision: u64,
     token: Option<dawsu_application::ViewStateToken>,
     inspector: inspector::Inspector,
     scene: Option<dawsu_application::view::SceneSnapshot>,
@@ -279,7 +279,7 @@ impl Native {
             song: timeline::Song::default(),
             rows_for: None,
             transport: transport::Transport::default(),
-            last_playhead: 0.0,
+            last_playhead_seek_revision: 0,
             token: None,
             inspector: inspector::Inspector::default(),
             scene: None,
@@ -572,6 +572,20 @@ impl eframe::App for Native {
 }
 
 impl Native {
+    fn update_playhead_view(&mut self, playhead: f64, playing: bool, width: f64) {
+        let seek_revision = self.app.playhead_seek_revision();
+        let jumped = seek_revision != self.last_playhead_seek_revision;
+        self.last_playhead_seek_revision = seek_revision;
+        let follow = self.app.preferences().follow;
+        if self.centre && follow {
+            self.view.start_ms = playhead - width / 2.0;
+        } else if ((playing && follow) || jumped)
+            && (playhead > self.view.start_ms + width * 0.9 || playhead < self.view.start_ms)
+        {
+            self.view.start_ms = playhead - width * 0.1;
+        }
+    }
+
     fn draw_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.app.poll();
@@ -1172,20 +1186,8 @@ impl Native {
                 }
             }
             let playhead = self.app.position_ms();
-            // Follow the playhead while playing, and after a jump (go to time, first, last): page when
-            // it leaves the visible part.
-            let jumped = (playhead - self.last_playhead).abs() > 1.0;
-            self.last_playhead = playhead;
-            // Follow playhead (Playback › Follow playhead) pages while playing; a jump always shows.
             let width = f64::from(ui.available_width() - timeline::header_width(ctx.content_rect().width())) * self.view.ms_per_px;
-            if self.centre && self.app.preferences().follow {
-                // Centre (Tauri `centredStart`): the playhead stays in the middle; the view does not pan.
-                self.view.start_ms = playhead - width / 2.0;
-            } else if ((self.app.is_playing() && self.app.preferences().follow) || jumped)
-                && (playhead > self.view.start_ms + width * 0.9 || playhead < self.view.start_ms)
-            {
-                self.view.start_ms = playhead - width * 0.1;
-            }
+            self.update_playhead_view(playhead, self.app.is_playing(), width);
             let snap = self.scene.as_ref().map(keysounds::SnapScene::of).unwrap_or_default();
             let draw_key = if self.keys_mode {
                 let draw = dawsu_editor::tools::ToolKind::Draw.command().id;
