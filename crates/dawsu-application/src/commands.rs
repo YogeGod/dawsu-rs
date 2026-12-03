@@ -448,6 +448,8 @@ pub fn catalogue() -> CommandCatalog<Application> {
         areas::HS_TIMELINE,
         |a| {
             let old_zoom = a.zoom;
+            // No map, no timeline: a step kept now would zoom the next map's first frame.
+            a.zoom_steps += i32::from(a.document().is_some());
             a.zoom = (a.zoom * 1.3).min(3.0);
             if let Some(d) = a.document() {
                 let view_start = d.composer.view_start;
@@ -465,6 +467,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         areas::HS_TIMELINE,
         |a| {
             let old_zoom = a.zoom;
+            a.zoom_steps -= i32::from(a.document().is_some());
             a.zoom = (a.zoom / 1.3).max(crate::MIN_ZOOM);
             if let Some(d) = a.document() {
                 let view_start = d.composer.view_start;

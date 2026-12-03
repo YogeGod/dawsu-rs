@@ -20,6 +20,10 @@
 - The top bar's transport now sits on the window's centre line. On narrower windows (about 1700 px and
   less) the six menus fold into one **Menus** button that holds File, Edit, Playback, Map, View and Help.
 
+### Fixed
+- **G** / **H**, **View › Zoom out / Zoom in** and their command-palette entries zoom the timeline again, by
+  the same steps as the corner **−** / **+** buttons, keeping the playhead in place when it is on screen.
+
 ### Removed
 - **Drum hit detection** (`Map › Drum hit detection…`) and the **Node graph** (`Map › Node graph…`, Simple Flow,
   Raw Blocks) are gone. The osu! Ranking Criteria forbid automated hitsound placement, so dawsu! no longer

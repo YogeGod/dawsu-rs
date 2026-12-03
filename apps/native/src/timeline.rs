@@ -61,6 +61,8 @@ pub struct View {
     pub(crate) last_scrub_ms: Option<f64>,
     /// Latches after one retry repaint on a degenerate (`<= 1 px`) viewport rect to avoid a spin loop.
     pub(crate) zero_rect_retried: bool,
+    /// Zoom in/out steps (G/H, View menu, palette) still to apply, like the corner − / + buttons.
+    pub(crate) zoom_steps: i32,
     /// Per-revision derived render caches (volume bars, overview bins/dots, object radii).
     pub(crate) cache: RenderCache,
 }
@@ -80,7 +82,7 @@ pub(crate) struct RenderCache {
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, middle_panning: false, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false, volume_stroke: false, vol_handles: Default::default(), last_lane_click: None, drop_geom: Default::default(), lane_reorder: None, song_height: crate::timeline_ux::SONG_H_DEFAULT, song_resizing: false, ruler_scrubbing: false, last_scrub_ms: None, zero_rect_retried: false, cache: RenderCache::default() }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, middle_panning: false, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false, volume_stroke: false, vol_handles: Default::default(), last_lane_click: None, drop_geom: Default::default(), lane_reorder: None, song_height: crate::timeline_ux::SONG_H_DEFAULT, song_resizing: false, ruler_scrubbing: false, last_scrub_ms: None, zero_rect_retried: false, zoom_steps: 0, cache: RenderCache::default() }
     }
 }
 
@@ -1889,7 +1891,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     // The Cubase-style corner sliders (P2-02 S3): time zoom beside the overview, lane height on the
     // lanes' right edge. The time zoom keeps the playhead where it is when it is on screen.
     let strip = Rect::from_min_max(Pos2::new(overview.right(), overview.top()), rect.max);
-    match crate::zoom_sliders::time_strip(ui, strip, view.ms_per_px, zoom_cap) {
+    let steps = std::mem::take(&mut view.zoom_steps);
+    let asked = crate::zoom_sliders::time_strip(ui, strip, view.ms_per_px, zoom_cap)
+        .or_else(|| (steps != 0).then(|| crate::zoom_sliders::TimeAsk::Factor(crate::zoom_sliders::STEP_IN.powi(steps))));
+    match asked {
         Some(crate::zoom_sliders::TimeAsk::Factor(factor)) => {
             let at = view.x_of(playhead_ms);
             crate::zoom_sliders::zoom_view(view, if (0.0..=width).contains(&at) { at } else { width / 2.0 }, factor, zoom_cap);

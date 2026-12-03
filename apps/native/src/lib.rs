@@ -1068,6 +1068,7 @@ impl Native {
             self.roll.object_lines = self.app.preferences().object_lines;
             let keys = self.keys_mode.then_some(timeline::Keys { roll: &mut self.roll, snap: &snap, draw_key: draw_key.as_deref() });
             let area = ui.available_rect_before_wrap();
+            self.view.zoom_steps += self.app.take_zoom_steps();
             let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, &mut self.preview.skin);
             if (self.view.start_ms - prev_start_ms).abs() > 1e-6 {
                 self.follow.suspend_if_playing(self.app.is_playing());

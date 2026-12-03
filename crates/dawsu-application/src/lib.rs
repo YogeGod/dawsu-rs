@@ -431,6 +431,8 @@ pub struct Application {
     cached_version: u64,
     cached_listen_version: u64,
     pub(crate) zoom: f64,
+    /// Zoom steps asked by Zoom in/out (+1 in, -1 out) for the native timeline to take.
+    zoom_steps: i32,
     pub(crate) row_height: f32,
     project_root: Option<PathBuf>,
     project: Option<project::Project>,
@@ -666,6 +668,7 @@ impl Application {
             cached_version: 0,
             cached_listen_version: 0,
             zoom: 0.12,
+            zoom_steps: 0,
             row_height: 30.0,
             locator_left: 0.0,
             locator_right: 10000.0,
@@ -870,6 +873,10 @@ impl Application {
     }
     pub fn zoom(&self) -> f64 {
         self.zoom
+    }
+    /// Takes the Zoom in/out steps asked since the last call (+1 per zoom in, -1 per zoom out).
+    pub fn take_zoom_steps(&mut self) -> i32 {
+        std::mem::take(&mut self.zoom_steps)
     }
     pub fn row_height(&self) -> f32 {
         self.row_height
