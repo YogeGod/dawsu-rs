@@ -7,7 +7,7 @@ use dawsu_media_pool::query::{compare_media_entries, compare_names, matching_med
 
 pub use dawsu_media_pool::query::{
     BitDepthFilter, ChannelFilter, DateFilter, MediaQuery, SampleRateFilter, SizeFilter, SortColumn,
-    SortDirection, wildcard_match,
+    SortDirection, top_folder, wildcard_match,
 };
 
 #[derive(Clone, Debug, PartialEq)]

@@ -212,8 +212,9 @@ impl DateFilter {
 pub enum SortColumn {
     #[default]
     Name,
+    /// The top folder under the library (P2-02 S4), then the name.
+    Folder,
     Length,
-    Rate,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -378,13 +379,20 @@ pub fn compare_media_entries(query: &MediaQuery, a: &MediaSampleEntry, b: &Media
             .then_with(|| a.rel_path.cmp(&b.rel_path)),
         SortColumn::Length => a.duration_ms.total_cmp(&b.duration_ms)
             .then_with(|| compare_names(&a.file_name, &b.file_name)),
-        SortColumn::Rate => a.sample_rate.cmp(&b.sample_rate)
-            .then_with(|| compare_names(&a.file_name, &b.file_name)),
+        SortColumn::Folder => compare_names(top_folder(&a.rel_path), top_folder(&b.rel_path))
+            .then_with(|| compare_names(&a.file_name, &b.file_name))
+            .then_with(|| a.rel_path.cmp(&b.rel_path)),
     };
     match query.sort_direction {
         SortDirection::Asc => order,
         SortDirection::Desc => order.reverse(),
     }
+}
+
+/// The top folder of a library-relative path: `Drums` for `Drums/Kicks/kick.wav`, empty for a file
+/// directly in the library. Splits on `/` (what the index writes) and on `\`.
+pub fn top_folder(rel_path: &str) -> &str {
+    rel_path.find(['/', '\\']).map_or("", |i| &rel_path[..i])
 }
 
 /// Case-insensitive file name order, also used to break similarity score ties.
@@ -405,6 +413,24 @@ pub fn compare_names(a: &str, b: &str) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn top_folder_is_the_first_path_component() {
+        assert_eq!(top_folder("Drums/Kicks/kick.wav"), "Drums");
+        assert_eq!(top_folder("Drums\\Kicks\\kick.wav"), "Drums");
+        assert_eq!(top_folder("snare.wav"), "");
+        assert_eq!(top_folder("Ü-Pack/ä.wav"), "Ü-Pack");
+    }
+
+    #[test]
+    fn folder_sort_orders_by_top_folder_then_name() {
+        let entry = |rel: &str| MediaSampleEntry { rel_path: rel.into(), file_name: rel.rsplit('/').next().unwrap().into(), size_bytes: 0, mtime_ms: 0, duration_ms: 0.0, sample_rate: 44_100, bit_depth: None, channels: 1, codec: crate::AudioCodec::Wav };
+        let mut entries = [entry("b-pack/a.wav"), entry("root.wav"), entry("A-pack/z.wav"), entry("A-pack/sub/b.wav")];
+        let query = MediaQuery { sort_column: SortColumn::Folder, ..MediaQuery::default() };
+        entries.sort_by(|a, b| compare_media_entries(&query, a, b));
+        let order: Vec<&str> = entries.iter().map(|e| e.rel_path.as_str()).collect();
+        assert_eq!(order, ["root.wav", "A-pack/sub/b.wav", "A-pack/z.wav", "b-pack/a.wav"]);
+    }
 
     #[test]
     fn wildcard_glob_handles_stars_questions_plain_substrings_and_adversarial_input() {
