@@ -276,6 +276,30 @@ impl WaveMipmap {
     }
 }
 
+/// Fast O(1) content fingerprint over `WaveBin`s (length + up to 16 evenly-spaced bins)
+/// to prevent stale `WaveMipmap` reuse if a new `Vec<WaveBin>` is allocated at the same address.
+pub fn wave_fingerprint(bins: &[WaveBin]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ (bins.len() as u64);
+    let mix = |h: &mut u64, v: u32| {
+        *h ^= u64::from(v);
+        *h = h.wrapping_mul(0x0100_0000_01b3);
+    };
+    if !bins.is_empty() {
+        let samples = bins.len().min(16);
+        let last = bins.len() - 1;
+        for i in 0..samples {
+            let idx = if samples <= 1 { 0 } else { i * last / (samples - 1) };
+            let b = &bins[idx];
+            mix(&mut h, b.amp_l.to_bits());
+            mix(&mut h, b.amp_r.to_bits());
+            mix(&mut h, b.low.to_bits());
+            mix(&mut h, b.mid.to_bits());
+            mix(&mut h, b.high.to_bits());
+        }
+    }
+    h
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,5 +335,41 @@ mod tests {
     fn slider_nodes_take_their_radii() {
         let points = [("circle", 0.0, 0), ("slider", 100.0, 1), ("slider", 200.0, 1), ("slider", 300.0, 1)];
         assert_eq!(node_radii(&points, 34.0), vec![(17.0, true), (17.0, true), (34.0 * 0.66 / 2.0, false), (17.0, false)]);
+    }
+
+    #[test]
+    fn wave_mipmap_handles_empty_tiny_and_odd_bin_counts() {
+        assert_eq!(WaveMipmap::build(&[]).column_range(&[], 0, 0, 40.0), None);
+        for len in [1usize, 2, 3, 5, 7, 17, 1023] {
+            let bins: Vec<WaveBin> = (0..len)
+                .map(|i| {
+                    let t = (i as f32 + 1.0) / (len as f32 + 1.0);
+                    bin(t * 0.9, t, 1.0 - t, 0.25)
+                })
+                .collect();
+            let mip = WaveMipmap::build(&bins);
+            for (a, b) in [(0, len), (0, 1), (len.saturating_sub(1), len), (1, len), (0, len + 5)] {
+                let expected = column(&bins[a.min(len)..b.min(len)], 40.0);
+                let actual = mip.column_range(&bins, a, b, 40.0);
+                match (expected, actual) {
+                    (None, None) => {}
+                    (Some(e), Some(g)) => {
+                        assert!((e.peak_l - g.peak_l).abs() < 1e-4, "len={len} {a}..{b}");
+                        assert!((e.rms_l - g.rms_l).abs() < 1e-3, "len={len} {a}..{b}");
+                        assert_eq!(e.colour, g.colour, "len={len} {a}..{b}");
+                        assert_eq!(e.clipped, g.clipped, "len={len} {a}..{b}");
+                    }
+                    (e, g) => panic!("mismatch for len={len} {a}..{b}: {e:?} vs {g:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wave_fingerprint_distinguishes_same_length_waveforms() {
+        let a = vec![bin(0.2, 1.0, 0.0, 0.0); 128];
+        let b = vec![bin(0.8, 0.0, 1.0, 0.0); 128];
+        assert_ne!(wave_fingerprint(&a), wave_fingerprint(&b));
+        assert_eq!(wave_fingerprint(&a), wave_fingerprint(&a));
     }
 }

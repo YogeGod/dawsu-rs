@@ -11,7 +11,10 @@ use eframe::egui::{self, Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, epai
 /// Appends an axis-aligned solid rectangle (4 vertices, 6 indices) to `mesh`.
 #[inline]
 pub fn push_quad(mesh: &mut Mesh, rect: Rect, color: Color32) {
-    let base = mesh.vertices.len() as u32;
+    let Ok(base) = u32::try_from(mesh.vertices.len()) else { return };
+    if base > u32::MAX - 4 {
+        return;
+    }
     let uv = Pos2::ZERO;
     mesh.vertices.push(Vertex { pos: rect.left_top(), uv, color });
     mesh.vertices.push(Vertex { pos: rect.right_top(), uv, color });
@@ -42,7 +45,10 @@ impl DiamondBatch {
         let right = Pos2::new(cx + r, cy);
         let bottom = Pos2::new(cx, cy + r);
         let left = Pos2::new(cx - r, cy);
-        let base = self.fills.vertices.len() as u32;
+        let Ok(base) = u32::try_from(self.fills.vertices.len()) else { return };
+        if base > u32::MAX - 4 {
+            return;
+        }
         let uv = Pos2::ZERO;
         self.fills.vertices.push(Vertex { pos: top, uv, color: fill });
         self.fills.vertices.push(Vertex { pos: right, uv, color: fill });

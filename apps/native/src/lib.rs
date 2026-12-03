@@ -1521,8 +1521,11 @@ impl Native {
         color_popover::show_popover(&ctx, &mut self.color_popover, &mut self.app, &mut self.roll, showing_start || other_modal || self.palette.is_open(), self.keys_mode);
         palette::show(&ctx, &mut self.app, &mut self.palette);
         self.debug_drawer.show(&ctx);
-        if self.app.is_playing() || self.app.has_active_background_jobs() || self.app.is_listening() || self.stroke || self.osu_link_rx.is_some() {
+        let peaks = self.view.mixer && { let (m, s, h) = self.app.audio_peaks(); m > 0.001 || s > 0.001 || h > 0.001 };
+        if self.app.is_playing() || self.app.has_active_background_jobs() || self.app.is_listening() || self.stroke || self.osu_link_rx.is_some() || self.app.midi_recorder.armed || self.app.midi_recorder.listener.is_connected() || peaks {
             ctx.request_repaint_after(Duration::from_millis(16));
+        } else if self.app.document().is_some() {
+            ctx.request_repaint_after(Duration::from_secs(1));
         }
     }
 }
