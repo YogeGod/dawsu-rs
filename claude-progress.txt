@@ -94,3 +94,26 @@ verify_cmds (P1-05):
 - cargo nextest run --workspace -> "1645 tests run: 1645 passed, 10 skipped"
 - cargo check --workspace --no-default-features --message-format=short -> "Finished `dev` profile"
 spec-auditor: VERDICT: PASS.
+
+## 2026-12-03 — P2-01 Diamond scaling + bookmark pins (PASS; FIX-09 split to P2-01b)
+Base: main @ e2032d3 (PR #218 merged). FIX-03 (#212, test fix03_hitsound_mode_draws_on_initial_open_and_survives_zero_size_and_mode_switch)
+and FIX-06 (#217, smoke_tests/fix06_drumstick_cursor.rs) were already on main.
+
+- FIX-07 (hand-ported hit sizing from stale PR #206; its follow/pan/cursor parts duplicate #215-#217):
+  timeline_paint::hit_diamond_radius (8..14 px, grows with zoom) + hit_reach_ms (radius + 2 px), used for
+  drawing, culling, grid press, hover card and volume press. DiamondBatch::push takes half-width/half-height
+  (height capped by row). Tests: hit_diamonds_grow_with_zoom_within_bounds,
+  zoomed_hit_diamonds_grow_and_stay_clipped_at_the_lane_header, extra 1 ms/px assert in grid-press test.
+- FIX-08: new apps/native/src/bookmark_pins.rs: partition_point-culled ruler pins + faint guides behind hits;
+  a press on a pin (ruler's bottom 16 px) seeks to the exact bookmark ms, unsnapped, no scrub (follow_ui.rs).
+  Tests: bookmark_pin_click_seeks, no_bookmarks_draws_no_pins, visible_culls_to_the_window,
+  pin_at_picks_the_nearest_pin_within_its_flag.
+- FIX-09 split (user decision, vault DECISIONS.md): 1280 px cannot centre with full menus (menus end ~418 px,
+  transport ~567 px). New ledger slice P2-01b. Prototype saved in E:/dawsu-build/patches/.
+- Follow-up: volume_bubble.rs:14 keeps its own 10 px HIT_HALF_WIDTH (volume bars, not diamonds).
+
+verify_cmds (P2-01):
+- cargo nextest run -p dawsu-osu-format -p dawsu-native -> "343 tests run: 343 passed, 2 skipped"
+- cargo clippy -p dawsu-native -p dawsu-osu-format --all-targets -- -D warnings -> clean
+- architecture ratchet -> 5 passed; node tools/verify-handoff.mjs --auto -> ALL CHECKS PASSED (before the FIX-09 removal)
+spec-auditor: first pass FAIL (FIX-09 1280 px assertion weakened); after split VERDICT: PASS.

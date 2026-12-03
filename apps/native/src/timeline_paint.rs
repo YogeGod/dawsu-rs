@@ -23,6 +23,16 @@ pub fn push_quad(mesh: &mut Mesh, rect: Rect, color: Color32) {
     mesh.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 }
 
+/// A hit diamond's half-width in px: 8 px when zoomed out, growing with zoom up to 14 px (FIX-07).
+pub fn hit_diamond_radius(ms_per_px: f64) -> f32 {
+    (8.0 * (5.0 / ms_per_px.max(f64::EPSILON)).sqrt()).clamp(8.0, 14.0) as f32
+}
+
+/// How far from a hit, in ms, a press or hover still lands on it: the diamond plus 2 px.
+pub fn hit_reach_ms(ms_per_px: f64) -> f64 {
+    (f64::from(hit_diamond_radius(ms_per_px)) + 2.0) * ms_per_px
+}
+
 /// Batches all visible hit diamond fills across lanes into one `egui::Mesh` while
 /// deferring stroked outlines (selected / problem hits) to minimal closed lines.
 pub struct DiamondBatch {
@@ -38,13 +48,13 @@ impl DiamondBatch {
         Self { fills, strokes: Vec::new() }
     }
 
-    /// Pushes one diamond centered at `(cx, cy)` with half-radius `r`.
+    /// Pushes one diamond centered at `(cx, cy)` with half-width `rx` and half-height `ry`.
     #[inline]
-    pub fn push(&mut self, cx: f32, cy: f32, r: f32, fill: Color32, stroke: Stroke) {
-        let top = Pos2::new(cx, cy - r);
-        let right = Pos2::new(cx + r, cy);
-        let bottom = Pos2::new(cx, cy + r);
-        let left = Pos2::new(cx - r, cy);
+    pub fn push(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, fill: Color32, stroke: Stroke) {
+        let top = Pos2::new(cx, cy - ry);
+        let right = Pos2::new(cx + rx, cy);
+        let bottom = Pos2::new(cx, cy + ry);
+        let left = Pos2::new(cx - rx, cy);
         let Ok(base) = u32::try_from(self.fills.vertices.len()) else { return };
         if base > u32::MAX - 4 {
             return;
@@ -152,11 +162,20 @@ mod tests {
     #[test]
     fn diamond_batch_packs_four_vertices_and_six_indices_per_hit() {
         let mut batch = DiamondBatch::with_capacity(4);
-        batch.push(10.0, 20.0, 8.0, Color32::RED, Stroke::NONE);
-        batch.push(30.0, 20.0, 8.0, Color32::GREEN, Stroke::new(2.0, Color32::WHITE));
+        batch.push(10.0, 20.0, 8.0, 8.0, Color32::RED, Stroke::NONE);
+        batch.push(30.0, 20.0, 8.0, 8.0, Color32::GREEN, Stroke::new(2.0, Color32::WHITE));
         assert_eq!(batch.fills.vertices.len(), 8);
         assert_eq!(batch.fills.indices.len(), 12);
         assert_eq!(batch.strokes.len(), 1);
+    }
+
+    #[test]
+    fn hit_diamonds_grow_with_zoom_within_bounds() {
+        assert_eq!(hit_diamond_radius(5.0), 8.0, "default zoom keeps the 8 px diamond");
+        assert_eq!(hit_diamond_radius(50.0), 8.0, "zoomed out never shrinks below 8 px");
+        assert!(hit_diamond_radius(2.0) > 10.0, "zoomed in grows");
+        assert_eq!(hit_diamond_radius(0.1), 14.0, "capped at 14 px");
+        assert_eq!(hit_reach_ms(5.0), 50.0, "8 px + 2 px at 5 ms/px");
     }
 
     #[test]

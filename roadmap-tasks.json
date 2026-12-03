@@ -96,13 +96,26 @@
     {
       "id": "P2-01",
       "phase": 2,
-      "title": "FIX-03/06/07/08/09: First-frame draw, drumstick cursor, diamond scaling, bookmarks, centered transport",
+      "title": "FIX-03/06/07/08: First-frame draw, drumstick cursor, diamond scaling, bookmarks (FIX-09 split to P2-01b, user decision 2026-12-03)",
       "crates": ["dawsu-native", "dawsu-osu-format"],
       "model": "opus",
       "effort": "medium",
       "verify_cmds": [
         "cargo nextest run -p dawsu-osu-format -p dawsu-native",
         "cargo clippy -p dawsu-native -p dawsu-osu-format --all-targets -- -D warnings"
+      ],
+      "passes": true
+    },
+    {
+      "id": "P2-01b",
+      "phase": 2,
+      "title": "FIX-09: Centered transport; narrow-window layout needs a user decision (menus end ~418 px, transport ~567 px: 1280 px cannot centre with full menus)",
+      "crates": ["dawsu-native"],
+      "model": "opus",
+      "effort": "medium",
+      "verify_cmds": [
+        "cargo nextest run -p dawsu-native",
+        "cargo clippy -p dawsu-native --all-targets -- -D warnings"
       ],
       "passes": false
     },

@@ -517,11 +517,9 @@ pub fn nearest_hit_ms(lanes: &Lanes, ms: f64, scope: &[usize], tolerance: f64) -
     best.map(|b| b.1)
 }
 
-/// Tauri's `hitHalfWidth`: a hit is this many pixels wide either side, at every zoom.
-const HIT_HALF_WIDTH: f64 = 10.0;
 
 /// Tauri `timeline.js`'s grid pointer: on a lane (`scope`, its scene rows), a right press or a
-/// Select, Erase, Mute or Ramp press lands on the lane's nearest hit within 10 px, and so do the
+/// Select, Erase, Mute or Ramp press lands on the lane's nearest visible hit, and so do the
 /// right button's, Erase's and Mute's drags; otherwise the time stays where the pointer is.
 pub fn grid_hit_ms(lanes: &Lanes, ms: f64, scope: &[usize], ms_per_px: f64, phase: dawsu_application::PointerPhase, tool: dawsu_editor::tools::ToolKind, right: bool) -> f64 {
     use dawsu_application::PointerPhase;
@@ -534,7 +532,7 @@ pub fn grid_hit_ms(lanes: &Lanes, ms: f64, scope: &[usize], ms_per_px: f64, phas
     if !snaps || scope.is_empty() {
         return ms;
     }
-    nearest_hit_ms(lanes, ms, scope, HIT_HALF_WIDTH * ms_per_px).unwrap_or(ms)
+    nearest_hit_ms(lanes, ms, scope, crate::timeline_paint::hit_reach_ms(ms_per_px)).unwrap_or(ms)
 }
 
 /// One bar of the volume panel: the moment's time, the volume it shows, whether a shown hit there
@@ -783,7 +781,7 @@ pub fn overview_colour(volume: i32) -> egui::Color32 {
 pub fn header_width(window_width: f32) -> f32 {
     (window_width * 0.18).clamp(170.0, 250.0)
 }
-const RULER_H: f32 = 40.0;
+pub(crate) const RULER_H: f32 = 40.0;
 const OVERVIEW_H: f32 = 45.0;
 const VOLUME_H: f32 = 160.0;
 /// How much of the view one wheel notch pans (FIX-05: 15-20%).
@@ -1081,7 +1079,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let vol_hover = response.hovered() || ((vh_suppressed || ui.input(|i| i.modifiers.ctrl || i.modifiers.command)) && !egui::Popup::is_any_open(ui.ctx()) && ui.ctx().layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background) && view.vol_handles.contains_handle(pos));
         let on_volume = !view.mixer && !view.ruler_scrubbing && !vol_owned && volume_lane.contains(pos) && vol_hover;
         let value = volume_at(pos.y, volume_lane.top(), volume_lane.height());
-        let pressed_at = if on_volume_press(pressed_left || pressed_right, ui.input(|i| i.modifiers.alt)) { nearest_hit_ms(lanes_data, ms, &volume_scope, 10.0 * view.ms_per_px).unwrap_or(ms) } else { ms };
+        let pressed_at = if on_volume_press(pressed_left || pressed_right, ui.input(|i| i.modifiers.alt)) { nearest_hit_ms(lanes_data, ms, &volume_scope, crate::timeline_paint::hit_reach_ms(view.ms_per_px)).unwrap_or(ms) } else { ms };
         if !view.pressing && on_volume && (pressed_left || (ramp && pressed_right)) {
             let vol_action = |phase| {
                 let mut act = pointer(phase, 1, right);
@@ -1216,6 +1214,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
     }
     painter.hline(time_left..=main.right(), main.top() + RULER_H - 0.5, Stroke::new(1.0, p.border));
+    let shown_marks = app.document().map_or(&[][..], |d| crate::bookmark_pins::visible(d.bookmarks(), view.ms_of(-8.0), view.ms_of(main.right() - time_left + 8.0)));
+    crate::bookmark_pins::paint_pins(&painter.with_clip_rect(ruler_band), ruler_band, shown_marks, |ms| time_left + view.x_of(ms), p.accent);
 
     // The song row: the waveform, slider bodies and spinners as bands, circles and slider heads.
     // The ruler's tool row in the lane column (Tauri `.lane-title-controls`): zoom out and in, Fit
@@ -1438,6 +1438,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
     }
     object_lines(lanes.top(), lanes.bottom());
+    crate::bookmark_pins::paint_guides(&painter.with_clip_rect(lanes), lanes, shown_marks, |ms| time_left + view.x_of(ms), p.accent);
     view.header_rects.clear();
     let mut diamond_batch = crate::timeline_paint::DiamondBatch::with_capacity(256);
     let mut custom_vol_bars: Vec<(f32, f32, f32, i32)> = Vec::new();
@@ -1654,8 +1655,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 name_painter.galley(Pos2::new(name_left + 4.0, mid - galley.size().y / 2.0), galley, ink);
             }
         }
-        let vis_min_ms = view.ms_of(-6.0);
-        let vis_max_ms = view.ms_of(main.right() - time_left + 6.0);
+        let radius = crate::timeline_paint::hit_diamond_radius(view.ms_per_px);
+        let height = radius.min(ROW_H / 2.0 - 1.0);
+        let vis_min_ms = view.ms_of(-radius);
+        let vis_max_ms = view.ms_of(main.right() - time_left + radius);
         let lo = row.hits_ms.partition_point(|&ms| ms < vis_min_ms);
         let hi = row.hits_ms.partition_point(|&ms| ms <= vis_max_ms);
         for hit_index in lo..hi {
@@ -1673,8 +1676,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             } else {
                 Stroke::NONE
             };
-            let r = 8.0;
-            diamond_batch.push(x, mid, r, colour, stroke);
+            diamond_batch.push(x, mid, radius, height, colour, stroke);
             if custom_fill && let Some(vol) = volume {
                 custom_vol_bars.push((x, mid, top, vol));
             }
@@ -1718,7 +1720,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         painter.rect_filled(rect, 3.0, colour);
     }
 
-    // The hit card: the hit nearest the pointer on its lane, within 10 px (Tauri `hitCardAt`), while
+    // The hit card: the hit nearest the pointer on its lane, within the diamond's reach (Tauri `hitCardAt`), while
     // nothing is being pressed or dragged.
     let hovered_hit = ui.input(|i| i.pointer.hover_pos())
         .filter(|pos| response.hovered() && !view.pressing && keys.is_none() && lanes.contains(*pos))
@@ -1730,7 +1732,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             let HeaderRow::Lane(lane) = lanes_data.header.get(index)? else { return None };
             let row = &lanes_data.rows[*lane];
             let ms = view.ms_of(pos.x - time_left);
-            let reach = 10.0 * view.ms_per_px;
+            let reach = crate::timeline_paint::hit_reach_ms(view.ms_per_px);
             let lo = row.hits_ms.partition_point(|&t| t < ms - reach);
             let hi = row.hits_ms.partition_point(|&t| t <= ms + reach);
             let (hit, time) = (lo..hi)
@@ -2150,6 +2152,73 @@ mod tests {
         assert!(!app.is_stroke_open());
     }
 
+    /// Renders one frame and returns its actions plus every bookmark pin (5-point accent flag) drawn.
+    fn pins_frame(app: &Application, view: &mut View, ctx: &egui::Context, events: Vec<egui::Event>) -> (Vec<Action>, Vec<Rect>) {
+        let mut skin = crate::skin::Skin::default();
+        let frame = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 720.0))), events, ..Default::default() };
+        let mut actions = Vec::new();
+        let mut output = ctx.run_ui(frame, |ui| actions = show(ui, app, &lanes(app), &song(app), view, 0.0, None, &mut skin));
+        output.textures_delta.clear();
+        let accent = crate::theme::palette().accent;
+        let pins = output.shapes.iter().filter_map(|c| match &c.shape {
+            egui::Shape::Path(path) if path.closed && path.points.len() == 5 && path.fill == accent => Some(c.shape.visual_bounding_rect()),
+            _ => None,
+        }).collect();
+        (actions, pins)
+    }
+
+    /// FIX-08: a press on a bookmark's ruler pin seeks to the bookmark's exact time, unsnapped.
+    #[test]
+    fn bookmark_pin_click_seeks() {
+        let (_scratch, mut app) = opened("native-bookmark-pin-seek", "256,192,1000,1,0,0:0:0:0:\n256,192,3000,1,0,0:0:0:0:\n");
+        app.add_bookmark_at(1037.0, None).expect("bookmark inside the map");
+        let ctx = egui::Context::default();
+        let mut view = View { start_ms: 0.0, ms_per_px: 5.0, ..View::default() };
+        let (_, pins) = pins_frame(&app, &mut view, &ctx, vec![egui::Event::PointerMoved(Pos2::new(400.0, 300.0))]);
+        assert_eq!(pins.len(), 1, "one pin for one bookmark");
+        let at = pins[0].center();
+        assert!((at.x - (view.drop_geom.time_left + view.x_of(1037.0))).abs() <= 1.0, "pin sits on the bookmark's time");
+        let press = egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE };
+        let _ = pins_frame(&app, &mut view, &ctx, vec![egui::Event::PointerMoved(at)]);
+        let (actions, _) = pins_frame(&app, &mut view, &ctx, vec![press]);
+        let seeks: Vec<f64> = actions.iter().filter_map(|a| if let Action::Seek(ms) = a { Some(*ms) } else { None }).collect();
+        assert_eq!(seeks, [1037.0], "exactly one seek, to the bookmark, not snapped to the grid");
+        assert!(!view.ruler_scrubbing, "a pin press does not start a ruler scrub");
+        app.seek_timeline(seeks[0]);
+        assert_eq!(app.position_ms(), 1037.0);
+    }
+
+    /// FIX-08: a map without bookmarks draws no pins.
+    #[test]
+    fn no_bookmarks_draws_no_pins() {
+        let (_scratch, app) = opened("native-bookmark-none", "256,192,1000,1,0,0:0:0:0:\n");
+        let mut view = View { start_ms: 0.0, ms_per_px: 5.0, ..View::default() };
+        let (_, pins) = pins_frame(&app, &mut view, &egui::Context::default(), Vec::new());
+        assert!(pins.is_empty());
+    }
+
+    /// FIX-07: zoomed in, the diamond grows to 14 px each side yet stays clipped out of the lane header.
+    #[test]
+    fn zoomed_hit_diamonds_grow_and_stay_clipped_at_the_lane_header() {
+        let (_scratch, app) = opened("native-zoomed-hit-clip", "256,192,1000,1,0,0:0:0:0:\n");
+        let ctx = egui::Context::default();
+        let mut view = View { start_ms: 1000.0, ms_per_px: 1.0, ..View::default() };
+        let mut skin = crate::skin::Skin::default();
+        let frame = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 720.0))), ..Default::default() };
+        let mut output = ctx.run_ui(frame, |ui| {
+            show(ui, &app, &lanes(&app), &song(&app), &mut view, 0.0, None, &mut skin);
+        });
+        output.textures_delta.clear();
+        let time_left = view.drop_geom.time_left;
+        let fills = output.shapes.iter().find(|clipped| {
+            let egui::Shape::Mesh(mesh) = &clipped.shape else { return false };
+            mesh.vertices.len() == 4 && (mesh.vertices[0].pos.x - time_left).abs() < 0.5
+        }).expect("the hit's diamond fill at the lane's left edge");
+        let egui::Shape::Mesh(mesh) = &fills.shape else { unreachable!() };
+        assert_eq!(mesh.vertices[1].pos.x - mesh.vertices[0].pos.x, 14.0, "zoomed-in diamond is 14 px wide each side");
+        assert_eq!(fills.clip_rect.left(), time_left, "the diamond must stay out of the lane header");
+    }
+
     /// Tauri `timeline.js` grid pointer: a right press, or a Select/Erase/Mute/Ramp press, lands on
     /// the lane's nearest hit within 10 px; drags snap only for the right button, Erase and Mute.
     #[test]
@@ -2159,6 +2228,8 @@ mod tests {
         let (_scratch, app) = opened("native-grid-snap", "256,192,1000,1,0,0:0:0:0:\n");
         let lanes = super::lanes(&app);
         let scope = [lanes.rows[0].scene_row];
+        // FIX-07: at 1 ms/px the 14 px diamond reaches past the old 10 px target.
+        assert_eq!(grid_hit_ms(&lanes, 1012.0, &scope, 1.0, Down, Select, false), 1000.0);
         // 5 ms/px: 10 px is 50 ms.
         assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Down, Select, false), 1000.0);
         assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Down, Draw, true), 1000.0, "right press");

@@ -6,6 +6,7 @@
 
 mod add_lane;
 mod announce;
+mod bookmark_pins;
 mod bounce;
 mod chrome;
 mod crash;
