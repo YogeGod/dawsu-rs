@@ -23,9 +23,18 @@ pub fn zoom_slider_value(zoom: f64) -> f64 {
     if zoom.is_finite() && zoom > 0.0 { zoom.log10() } else { 0.0 }
 }
 
-/// The slider's left end: the widest zoom, which is the song-end cap (FIX-05).
+/// The slider's left end: the widest zoom, which is the song-end cap (FIX-05), however long the song.
 fn zoom_low(cap: f64) -> f64 {
-    zoom_slider_value(1.0 / cap.clamp(0.05, 200.0)).min(ZOOM_MAX - 1e-3)
+    zoom_slider_value(1.0 / cap.max(0.05)).min(ZOOM_MAX - 1e-3)
+}
+
+/// Zooms `view` by `factor` keeping the time under `anchor_x` in place, from 0.05 ms/px out to the
+/// cap. Unlike `View::zoom_at` it has no 200 ms/px limit, so a long song still fits, as the old
+/// status-bar slider allowed.
+pub fn zoom_view(view: &mut crate::timeline::View, anchor_x: f32, factor: f64, cap: f64) {
+    let anchor = view.ms_of(anchor_x);
+    view.ms_per_px = (view.ms_per_px * factor).clamp(0.05, cap.max(0.05));
+    view.start_ms = anchor - f64::from(anchor_x) * view.ms_per_px;
 }
 
 /// Where the knob sits (0 = widest, 1 = closest) for `ms_per_px` under the cap.
@@ -140,6 +149,15 @@ mod tests {
             assert!((time_fraction(ms_per_px_at(frac, cap), cap) - frac).abs() < 1e-4);
         }
         assert!(ms_per_px_at(-1.0, cap) <= cap, "never wider than the cap");
+    }
+
+    /// A long song's cap is wider than 200 ms/px; the slider's left end still reaches it, as the
+    /// old status-bar slider did (ready-review #222 issue 1).
+    #[test]
+    fn the_left_end_reaches_a_long_songs_cap() {
+        let cap = 600.0;
+        assert!((ms_per_px_at(0.0, cap) - cap).abs() < 1e-6);
+        assert_eq!(time_fraction(cap, cap), 0.0);
     }
 
     #[test]

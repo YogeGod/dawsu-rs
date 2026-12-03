@@ -1892,7 +1892,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     match crate::zoom_sliders::time_strip(ui, strip, view.ms_per_px, zoom_cap) {
         Some(crate::zoom_sliders::TimeAsk::Factor(factor)) => {
             let at = view.x_of(playhead_ms);
-            view.zoom_at(if (0.0..=width).contains(&at) { at } else { width / 2.0 }, factor, zoom_cap);
+            crate::zoom_sliders::zoom_view(view, if (0.0..=width).contains(&at) { at } else { width / 2.0 }, factor, zoom_cap);
         }
         Some(crate::zoom_sliders::TimeAsk::Fit) => actions.push(Action::Fit),
         None => {}
