@@ -576,7 +576,7 @@ fn section(
                     if let Some(file) = scene.lanes.get(row.scene_row).and_then(|l| l.sample.clone()) {
                         summary(ui, RichText::new(file).size(12.0).color(p.muted));
                     }
-                    field_row(ui, "Lane colour", 32.0, |ui| {
+                    field_row(ui, "Lane color", 32.0, |ui| {
                         let pill_resp = crate::color_popover::inspector_track_color_pill(ui, row.colour.as_deref(), &row.name)
                             .on_hover_text("Click or Alt-click to choose track color");
                         if pill_resp.clicked() {

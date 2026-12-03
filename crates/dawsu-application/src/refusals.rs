@@ -46,7 +46,7 @@ pub(crate) fn new_difficulty(outcome: &NewDiff) -> String {
 pub(crate) fn generate(outcome: &GenerateOutcome) -> String {
     match outcome {
         GenerateOutcome::Planned { .. } => unreachable!("a planned Generate is not a refusal"),
-        GenerateOutcome::NameTaken => "A difficulty in this mapset already has the hitsound difficulty's file name, and dawsu! did not make it. Rename that difficulty, then generate again.".into(),
+        GenerateOutcome::NameTaken => "This mapset already has a [Hitsounds] difficulty that dawsu! did not make, so Generate will not overwrite it. Rename or delete that difficulty in osu!, then generate again.".into(),
         GenerateOutcome::VersionTaken => "A difficulty in this mapset is already called \"Hitsounds\". Rename it, then generate again.".into(),
         GenerateOutcome::Cancelled => "Generate was cancelled.".into(),
     }

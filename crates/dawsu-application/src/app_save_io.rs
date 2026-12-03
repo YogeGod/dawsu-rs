@@ -1602,9 +1602,7 @@ impl Application {
                         self.unload_all_mixer_fx();
                     }
                     if !is_practice {
-                        self.preferences.recent.retain(|p| p != &path);
-                        self.preferences.recent.insert(0, path);
-                        self.preferences.recent.truncate(20);
+                        crate::preferences::remember_recent(&mut self.preferences.recent, path);
                     }
                     self.project = loaded.project;
                     let settings = self

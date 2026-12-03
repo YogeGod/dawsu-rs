@@ -91,7 +91,7 @@
         "cargo nextest run --workspace",
         "cargo check --workspace --no-default-features --message-format=short"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-01",

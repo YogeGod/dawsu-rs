@@ -28,7 +28,7 @@ impl Item {
             Item::MoveUp => "Move up",
             Item::MoveDown => "Move down",
             Item::ReplaceSample => "Replace sample…",
-            Item::Colour => "Lane colour…",
+            Item::Colour => "Lane color…",
             Item::AddLayer => "Add numbered layer",
             Item::Clone => "Clone as next numbered variant",
             Item::Alternate => "Alternate selected hits with next lane",
@@ -224,7 +224,7 @@ impl LaneMenu {
                 colour_keys.iter().find_map(|k| l.lane_colours.get(k).cloned())
             });
             let (keys, name) = (colour_keys.clone(), name.clone());
-            let title = format!("Lane colour · {name}");
+            let title = format!("Lane color · {name}");
             let popup_open = egui::Popup::is_any_open(ctx);
             let (mut done, mut open) = (false, true);
             let mut spec = crate::chrome::ModalSpec::new("lane-colour", &title, 340.0);
@@ -352,7 +352,7 @@ mod tests {
     #[test]
     fn the_menu_has_tauri_s_ten_items_in_order() {
         let labels: Vec<&str> = items(&sample(), 0, &Ctx { lane_count: 4, ..Default::default() }).iter().map(|(i, _)| i.label()).collect();
-        assert_eq!(labels, ["Rename…", "Move up", "Move down", "Replace sample…", "Lane colour…", "Add numbered layer", "Clone as next numbered variant", "Alternate selected hits with next lane", "Add lane…", "Delete lane…"]);
+        assert_eq!(labels, ["Rename…", "Move up", "Move down", "Replace sample…", "Lane color…", "Add numbered layer", "Clone as next numbered variant", "Alternate selected hits with next lane", "Add lane…", "Delete lane…"]);
     }
 
     #[test]

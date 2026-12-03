@@ -229,7 +229,7 @@ fn zone_switches_well(ui: &mut egui::Ui, app: &mut Application, mixer_active: bo
         let zones = [
             ("PanelLeft", show_inspector, "Left Inspector", "Toggle Left Inspector panel", 0u8),
             ("Sliders", mixer_active, "Volume and Mixer", "Toggle Volume and Mixer drawer", 1u8),
-            ("PanelRight", show_browser, "Right Zone", "Toggle Right Zone panel (Media, History, Bookmarks, Difficulty)", 2u8),
+            ("PanelRight", show_browser, "Side Panel", "Toggle Side Panel (Media, History, Bookmarks, Difficulty)", 2u8),
         ];
         for (icon, on, label, tip, which) in zones {
             let ink = if on { p.accent } else { p.muted };
@@ -437,7 +437,7 @@ mod tests {
         let _ = render_at(&mut app, 1024.0, &mut keys_mode);
         let compact_btns = render_at(&mut app, 1024.0, &mut keys_mode);
         let compact_btn = find_btn(&compact_btns, "Compact toolbar");
-        let right_zone_btn = find_btn(&compact_btns, "Right Zone");
+        let right_zone_btn = find_btn(&compact_btns, "Side Panel");
         assert!(right_zone_btn.right() <= 1024.0, "Right Zone must stay inside 1024 px: {right_zone_btn:?}");
 
         for label in [
@@ -481,7 +481,7 @@ mod tests {
         // Verify zero horizontal overflow in the ScrollArea: Grid options "▾" (rightmost item in Snap) fits!
         let rightmost_center = compact_btns
             .iter()
-            .filter(|(l, _)| !matches!(l.as_str(), "Compact toolbar" | "Left Inspector" | "Volume and Mixer" | "Right Zone"))
+            .filter(|(l, _)| !matches!(l.as_str(), "Compact toolbar" | "Left Inspector" | "Volume and Mixer" | "Side Panel"))
             .map(|(_, r)| r.right())
             .fold(0.0f32, f32::max);
         assert!(
@@ -590,7 +590,7 @@ mod tests {
         assert!(mixer_ask.toggle_mixer, "Volume and Mixer button must set RibbonAsk::toggle_mixer");
 
         let before_rz = app.preferences().show_browser;
-        let _ = step(&mut app, click(center_of("Right Zone")));
+        let _ = step(&mut app, click(center_of("Side Panel")));
         assert_eq!(app.preferences().show_browser, !before_rz, "Right Zone button must toggle show_browser");
     }
 }

@@ -73,3 +73,24 @@ agents/context-proposals/2026-12-03-p1-01-graph-crates-removed.md. palette.rs te
 label (re-recording 360 cases needed). MASTER_ROADMAP.md:95 historical `dawsu-graph-stems` mention.
 
 spec-auditor: first pass FAIL (leftovers), fixed; second pass VERDICT: PASS.
+
+## 2026-12-03 — P1-05 Path display, Recent dedupe, wording (PASS; Quick Start part deferred)
+Base: worktree-p1-01-remove-drum-detection @ ed1622c. Maps to plan P1-12 + P1-13.
+
+- P1-12: dawsu_foundation::display_path already strips \\?\ and \\?\UNC\ (tests in foundation; updater
+  delegates). prefs.rs paths already use it; start.rs:534 / skin.rs:103 are internal keys, not display.
+  New preferences::remember_recent + recent_key (prefix-stripped, case-folded only on Windows), used on open
+  (app_save_io.rs) and legacy prefs load. Test: recent_dedupes_unc_and_plain_forms.
+- P1-13: "Right Zone" -> "Side Panel" (menu, ribbon switch + tooltip, fold button, prefs switch);
+  "colour" -> "color" in labels (Lane color…, Reset lane color, Colors tab label, schemes hover text,
+  lane mouse-action text). osu! [Colours] section and internal ids unchanged. Generate NameTaken refusal
+  rewritten in plain English. Test: user_facing_strings_have_no_jargon (menus, prefs tabs, lane menu).
+- Deferred: plan P1-16 (Quick Start wrong arrows/labels, Keysounds Inspector leak) is needs_user — no repro
+  in code. Follow-up candidate: dawsu-application error strings still use path.display() (app_editing.rs,
+  app_save_io.rs, pending.rs, practice.rs).
+
+verify_cmds (P1-05):
+- cargo clippy --workspace --all-targets -- -D warnings -> clean ("Finished `dev` profile")
+- cargo nextest run --workspace -> "1645 tests run: 1645 passed, 10 skipped"
+- cargo check --workspace --no-default-features --message-format=short -> "Finished `dev` profile"
+spec-auditor: VERDICT: PASS.

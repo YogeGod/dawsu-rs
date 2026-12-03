@@ -304,6 +304,20 @@ fn default_songs_candidates() -> Vec<PathBuf> {
     candidates
 }
 
+/// How two Recent entries are compared: the `\\?\` prefix stripped, case folded only on Windows.
+fn recent_key(path: &Path) -> String {
+    let shown = dawsu_foundation::display_path(path);
+    if cfg!(windows) { shown.to_lowercase() } else { shown }
+}
+
+/// Puts `path` first in Recent, dropping any other spelling of the same file, and keeps 20.
+pub(crate) fn remember_recent(recent: &mut Vec<PathBuf>, path: PathBuf) {
+    let key = recent_key(&path);
+    recent.retain(|p| recent_key(p) != key);
+    recent.insert(0, path);
+    recent.truncate(20);
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 struct LegacyPreferences {
@@ -342,7 +356,7 @@ impl LegacyPreferences {
                     ext.eq_ignore_ascii_case("osu") || ext.eq_ignore_ascii_case("osz")
                 })
             })
-            .filter(|path| seen.insert(path.to_string_lossy().to_lowercase()))
+            .filter(|path| seen.insert(recent_key(path)))
             .take(20)
             .collect();
         if self.key_preset == Some(1) {
@@ -369,6 +383,23 @@ mod tests {
     use super::*;
     use dawsu_test_support::Scratch;
     use std::path::PathBuf;
+
+    #[test]
+    fn recent_dedupes_unc_and_plain_forms() {
+        let mut recent = vec![PathBuf::from(r"E:\Maps\a.osu"), PathBuf::from(r"\\srv\share\b.osu")];
+        remember_recent(&mut recent, PathBuf::from(r"\\?\E:\Maps\a.osu"));
+        assert_eq!(recent, [PathBuf::from(r"\\?\E:\Maps\a.osu"), PathBuf::from(r"\\srv\share\b.osu")]);
+        remember_recent(&mut recent, PathBuf::from(r"\\?\UNC\srv\share\b.osu"));
+        assert_eq!(recent.len(), 2);
+        assert_eq!(recent[0], PathBuf::from(r"\\?\UNC\srv\share\b.osu"));
+        // Case only folds on Windows, where the file system ignores it.
+        remember_recent(&mut recent, PathBuf::from(r"e:\maps\A.osu"));
+        assert_eq!(recent.len(), if cfg!(windows) { 2 } else { 3 });
+        for n in 0..30 {
+            remember_recent(&mut recent, PathBuf::from(format!("{n}.osu")));
+        }
+        assert_eq!(recent.len(), 20);
+    }
 
     #[test]
     fn first_launch_reads_a_copied_csharp_file_without_changing_it() {

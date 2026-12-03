@@ -535,7 +535,7 @@ pub fn tab(ui: &mut egui::Ui, config: &ColorConfig, expanded: &mut Option<&'stat
             ui.add_enabled_ui(row.native, |ui| {
                 ui.horizontal(|ui| {
                     let check = ui.checkbox(&mut enabled, row.label);
-                    let check = if row.native { check } else { check.on_disabled_hover_text("The native timeline draws no cycle region or ruler colours yet.") };
+                    let check = if row.native { check } else { check.on_disabled_hover_text("The native timeline draws no cycle region or ruler colors yet.") };
                     if check.changed() {
                         let mut rows = config.rows.clone();
                         if enabled {

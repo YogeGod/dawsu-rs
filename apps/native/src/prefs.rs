@@ -32,12 +32,12 @@ pub fn write_scale(zoom: f32) {
     let clamped = zoom.clamp(0.9, 2.0);
     let _ = dawsu_foundation::safe_write::write_new(&scale_file(), format!("{clamped:.2}").as_bytes());
 }
-const TABS: [(&str, &str); 8] = [
+pub(crate) const TABS: [(&str, &str); 8] = [
     ("general", "General"),
     ("folders", "Folders"),
     ("audio", "Audio output"),
     ("view", "Editor view"),
-    ("colours", "Colours"),
+    ("colours", "Colors"),
     ("shortcuts", "Shortcuts"),
     ("midi", "MIDI Input & VST3"),
     ("updates", "Updates"),
@@ -765,7 +765,7 @@ fn editor_view(ui: &mut egui::Ui, app: &mut Application) {
     ui.label(RichText::new("Panels").strong());
     let mut show_browser = app.preferences().show_browser;
     let was_browser = show_browser;
-    crate::chrome::switch_row(ui, &mut show_browser, "Show Right Zone panel", true);
+    crate::chrome::switch_row(ui, &mut show_browser, "Show Side Panel", true);
     if show_browser != was_browser {
         app.update_preferences(|p| p.show_browser = show_browser);
         app.save_preferences();

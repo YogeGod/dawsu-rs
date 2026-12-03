@@ -177,7 +177,7 @@ fn show_hitsounds_header(
             ui.close();
         }
         let has_colour = info.as_ref().is_some_and(|i| i.colour.is_some());
-        if ui.add_enabled(!busy && has_colour, egui::Button::new("Reset lane colour")).clicked() {
+        if ui.add_enabled(!busy && has_colour, egui::Button::new("Reset lane color")).clicked() {
             if let Some(ref i) = info
                 && let Err(error) = app.set_lanes_color(&i.member_colour_keys, None)
             {
