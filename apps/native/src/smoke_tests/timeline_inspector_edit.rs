@@ -413,8 +413,7 @@ fn edit_dialogs_quantize_repeat_scale_cancel_apply_and_undo() {
 
     // 0. With no selection, Edit -> Quantize… and Repeat… must be gated (disabled) in the menu.
     assert_eq!(selection_count(harness.state()), 0);
-    harness.get_by_label("Edit").click();
-    harness.run_steps(2);
+    super::open_menu(&mut harness, "Edit");
     for gated in ["Quantize…", "Repeat…"] {
         let item = harness
             .query_all_by_label_contains(gated)

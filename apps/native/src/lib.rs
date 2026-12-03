@@ -8,6 +8,7 @@ mod add_lane;
 mod announce;
 mod bookmark_pins;
 mod bounce;
+mod top_bar;
 mod chrome;
 mod crash;
 pub mod debug_drawer;
@@ -784,46 +785,19 @@ impl Native {
                 ui.add_space(12.0);
                 chrome::divider(ui);
                 ui.add_space(12.0);
-                let asked = egui::Frame::new().fill(theme::palette().panel).corner_radius(6).inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| {
-                    ui.set_height(32.0);
-                    let w = menus::bar_width(ui);
-                    ui.set_max_width(w);
-                    ui.horizontal_centered(|ui| {
-                        egui::MenuBar::new().ui(ui, |ui| {
-                            let p = theme::palette();
-                            ui.spacing_mut().item_spacing.x = 14.0;
-                            ui.spacing_mut().button_padding = egui::vec2(0.0, 4.0);
-                            ui.visuals_mut().button_frame = false;
-                            ui.visuals_mut().widgets.inactive.fg_stroke.color = p.text;
-                            ui.visuals_mut().widgets.hovered.bg_fill = egui::Color32::TRANSPARENT;
-                            ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
-                            ui.visuals_mut().widgets.open.bg_fill = egui::Color32::TRANSPARENT;
-                            ui.visuals_mut().widgets.open.weak_bg_fill = egui::Color32::TRANSPARENT;
-                            ui.visuals_mut().widgets.hovered.fg_stroke.color = p.focus;
-                            ui.visuals_mut().widgets.open.fg_stroke.color = p.focus;
-                            menus::show(ui, &mut self.app, menu_checks)
-                        }).inner
-                    }).inner
-                }).inner;
+                let asked = top_bar::menus_row(ui, &mut self.app, menu_checks, (!showing_start).then(|| bar_rect.center().x));
                 if !showing_start {
                     ui.add_space(12.0);
-                    // Reserve ~208 px for right-side controls (Export/Save; panel toggles live on
-                    // the pinned far-right ribbon edge) + ~560 px for transport + 24 px gaps.
-                    let chip_max = (ui.available_width() - 208.0 - 560.0 - 24.0).clamp(120.0, 290.0);
+                    let chip_max = top_bar::chip_max(ui, bar_rect.center().x);
                     header::map_chip(ui, &mut self.app, self.scene.as_ref(), chip_max);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         header_right = header::right(ui, &mut self.app);
                         ui.add_space(8.0);
-                        // Transport sits centered in the remaining space between map_chip and Export…,
-                        // strictly clipped to that rect so it can never overlap Export….
+                        // Transport centred on the window, clipped to the gap between map_chip and Export….
                         let transport_slot = ui.available_rect_before_wrap();
                         if transport_slot.width() > 40.0 {
-                            ui.scope_builder(egui::UiBuilder::new().max_rect(transport_slot), |ui| {
-                                ui.set_clip_rect(transport_slot);
-                                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                    ui.add_space(((transport_slot.width() - 528.0) / 2.0).max(0.0));
-                                    transport::show(ui, &mut self.app, &mut self.transport, selection_time.as_deref(), self.playback_start);
-                                });
+                            top_bar::centered_in_slot(ui, transport_slot, bar_rect.center().x, |ui| {
+                                transport::show(ui, &mut self.app, &mut self.transport, selection_time.as_deref(), self.playback_start);
                             });
                         }
                     });

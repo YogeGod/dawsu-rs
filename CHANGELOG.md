@@ -17,6 +17,8 @@
 - **Drum Map Setup** uses plain headers: **Mute**, **Listen**, **Sample** and **osu! lane** (hover for the
   Cubase term, e.g. "Mute (M)"). **In note**, **Out note** and **Channel** are hidden until you tick
   **Show MIDI columns**. The cells now line up under their headers.
+- The top bar's transport now sits on the window's centre line. On narrower windows (about 1700 px and
+  less) the six menus fold into one **Menus** button that holds File, Edit, Playback, Map, View and Help.
 
 ### Removed
 - **Drum hit detection** (`Map › Drum hit detection…`) and the **Node graph** (`Map › Node graph…`, Simple Flow,
