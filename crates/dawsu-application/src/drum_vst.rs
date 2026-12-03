@@ -384,21 +384,16 @@ impl LiveAudioSource for DrumVstLiveSource {
                 }
             }
         } else {
+            if self.last_block_end_ms.is_some() {
+                self.active_releases.clear();
+                self.midi_state.flush_channel(9, 0, &mut self.events, MAX_EVENTS);
+            }
             self.last_block_end_ms = None;
         }
 
-        // Keep events ordered by sample offset for the VST3 host without allocating.
-        // Insertion sort is stable (preserving Note Off before Note On at equal offsets)
-        // and performs zero heap allocations even above `slice::sort`'s merge threshold.
-        for idx in 1..self.events.len() {
-            let event = self.events[idx];
-            let mut j = idx;
-            while j > 0 && self.events[j - 1].offset > event.offset {
-                self.events[j] = self.events[j - 1];
-                j -= 1;
-            }
-            self.events[j] = event;
-        }
+        // Enforce 1.5 ms same-pitch Note-Off before Note-On gap and stable offset ordering
+        // without allocating on the audio thread.
+        dawsu_audio_instruments::enforce_same_pitch_note_off_gap(&mut self.events, sample_rate, frames);
         let _ = self
             .processor
             .process_block(rate, &self.events, &mut left[..frames], &mut right[..frames]);

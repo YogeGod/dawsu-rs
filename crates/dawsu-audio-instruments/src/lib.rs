@@ -34,7 +34,10 @@ pub use host::{
 pub use midi_in::{
     MidiInputEvent, MidiInputRouter, TimestampedMidiEvent, decode_midi_bytes, list_midi_input_ports,
 };
-pub use midi_state::MidiStateTracker;
+pub use midi_state::{
+    MidiStateTracker, SAME_PITCH_NOTE_OFF_GAP_MS, enforce_same_pitch_note_off_gap,
+    enforce_same_pitch_note_off_gap_frames, same_pitch_gap_samples,
+};
 pub use scanner::{
     BlacklistEntry, ScanError, Vst3Blacklist, Vst3PluginInfo, binary_fingerprint,
     canonical_hex_to_com_guid_hex, canonicalize_vst3_uid, com_guid_hex_to_canonical_hex,

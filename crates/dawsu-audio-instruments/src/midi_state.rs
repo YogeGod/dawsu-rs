@@ -136,9 +136,10 @@ impl MidiStateTracker {
             }
         };
 
-        if self.sustain_pedal[ch] {
-            self.sustain_pedal[ch] = false;
-            self.cc_values[ch][64] = 0;
+        let had_sustain = self.sustain_pedal[ch];
+        self.sustain_pedal[ch] = false;
+        self.cc_values[ch][64] = 0;
+        if had_sustain {
             push(out, 0xB0 | ch_u8, 64, 0);
         }
         if self.sostenuto_pedal[ch] {
@@ -159,6 +160,9 @@ impl MidiStateTracker {
             }
         }
 
+        if !had_sustain {
+            push(out, 0xB0 | ch_u8, 64, 0);
+        }
         push(out, 0xB0 | ch_u8, 123, 0);
         push(out, 0xB0 | ch_u8, 120, 0);
     }
@@ -237,6 +241,164 @@ impl MidiStateTracker {
         }
         tracker.emit_chase_at_offset(0, out, max_events);
     }
+}
+
+/// Minimum Note-Off before Note-On separation (ms) on consecutive same-pitch notes so
+/// VST3 synths/samplers never swallow retriggered attacks.
+pub const SAME_PITCH_NOTE_OFF_GAP_MS: f64 = 1.5;
+
+/// Converts [`SAME_PITCH_NOTE_OFF_GAP_MS`] into sample frames (`>= 1`).
+#[inline]
+pub fn same_pitch_gap_samples(sample_rate: u32) -> i32 {
+    ((f64::from(sample_rate.max(1)) * SAME_PITCH_NOTE_OFF_GAP_MS / 1000.0).round() as i32).max(1)
+}
+
+#[inline]
+fn is_note_on(status: u8, data2: u8) -> bool {
+    (status & 0xF0) == 0x90 && data2 > 0
+}
+
+#[inline]
+fn is_note_off(status: u8, data2: u8) -> bool {
+    (status & 0xF0) == 0x80 || ((status & 0xF0) == 0x90 && data2 == 0)
+}
+
+#[inline]
+fn sort_key_shm(e: &ShmEvent) -> (i32, u8) {
+    // At equal offsets: Note-Off (0) < CC/other (1) < Note-On (2).
+    let rank = if is_note_off(e.status, e.data2) {
+        0
+    } else if is_note_on(e.status, e.data2) {
+        2
+    } else {
+        1
+    };
+    (e.offset, rank)
+}
+
+fn stable_insertion_sort_shm(events: &mut [ShmEvent]) {
+    for idx in 1..events.len() {
+        let ev = events[idx];
+        let key = sort_key_shm(&ev);
+        let mut j = idx;
+        while j > 0 && sort_key_shm(&events[j - 1]) > key {
+            events[j] = events[j - 1];
+            j -= 1;
+        }
+        events[j] = ev;
+    }
+}
+
+/// Zero-allocation in-place pass ensuring consecutive same-pitch `NoteOff -> NoteOn`
+/// pairs in a real-time VST3 block maintain a 1.5 ms separation (clamped to block bounds)
+/// and remain stably sorted by sample offset with Note-Off before Note-On.
+pub fn enforce_same_pitch_note_off_gap(
+    events: &mut [ShmEvent],
+    sample_rate: u32,
+    block_frames: usize,
+) {
+    if events.len() < 2 {
+        return;
+    }
+    stable_insertion_sort_shm(events);
+    let gap = same_pitch_gap_samples(sample_rate);
+    let max_offset = (block_frames.saturating_sub(1)) as i32;
+
+    for i in 0..events.len() {
+        if !is_note_on(events[i].status, events[i].data2) {
+            continue;
+        }
+        let ch = events[i].status & 0x0F;
+        let pitch = events[i].data1 & 0x7F;
+        let on_off = events[i].offset;
+
+        // Find the most recent Note-Off for the same (channel, pitch) before `i`.
+        let mut off_idx = None;
+        let mut prev_on_offset: Option<i32> = None;
+        for j in (0..i).rev() {
+            if (events[j].status & 0x0F) != ch || (events[j].data1 & 0x7F) != pitch {
+                continue;
+            }
+            if off_idx.is_none() && is_note_off(events[j].status, events[j].data2) {
+                off_idx = Some(j);
+            } else if is_note_on(events[j].status, events[j].data2) {
+                prev_on_offset = Some(events[j].offset);
+                break;
+            }
+        }
+        let Some(off_i) = off_idx else {
+            continue;
+        };
+        let cur_off = events[off_i].offset;
+        if on_off.saturating_sub(cur_off) >= gap {
+            continue;
+        }
+        let min_off = prev_on_offset.map_or(0, |p| p.saturating_add(1));
+        let desired_off = on_off.saturating_sub(gap).max(min_off);
+        if desired_off < on_off {
+            events[off_i].offset = desired_off;
+        } else if on_off < max_offset {
+            // Both sit at the earliest possible sample (e.g. offset 0): defer Note-On by 1 sample.
+            events[i].offset = on_off.saturating_add(1);
+        }
+    }
+    stable_insertion_sort_shm(events);
+}
+
+/// Enforces the 1.5 ms same-pitch `NoteOff -> NoteOn` gap on an offline/bounce [`crate::MidiEvent`] list.
+pub fn enforce_same_pitch_note_off_gap_frames(events: &mut [crate::MidiEvent], sample_rate: u32) {
+    if events.len() < 2 {
+        return;
+    }
+    let key = |e: &crate::MidiEvent| {
+        let rank = if is_note_off(e.status, e.data2) {
+            0u8
+        } else if is_note_on(e.status, e.data2) {
+            2u8
+        } else {
+            1u8
+        };
+        (e.frame, rank)
+    };
+    events.sort_by_key(key);
+    let gap = same_pitch_gap_samples(sample_rate) as u64;
+
+    for i in 0..events.len() {
+        if !is_note_on(events[i].status, events[i].data2) {
+            continue;
+        }
+        let ch = events[i].status & 0x0F;
+        let pitch = events[i].data1 & 0x7F;
+        let on_frame = events[i].frame;
+
+        let mut off_idx = None;
+        let mut prev_on_frame: Option<u64> = None;
+        for j in (0..i).rev() {
+            if (events[j].status & 0x0F) != ch || (events[j].data1 & 0x7F) != pitch {
+                continue;
+            }
+            if off_idx.is_none() && is_note_off(events[j].status, events[j].data2) {
+                off_idx = Some(j);
+            } else if is_note_on(events[j].status, events[j].data2) {
+                prev_on_frame = Some(events[j].frame);
+                break;
+            }
+        }
+        let Some(off_i) = off_idx else {
+            continue;
+        };
+        if on_frame.saturating_sub(events[off_i].frame) >= gap {
+            continue;
+        }
+        let min_off = prev_on_frame.map_or(0, |p| p.saturating_add(1));
+        let desired_off = on_frame.saturating_sub(gap).max(min_off);
+        if desired_off < on_frame {
+            events[off_i].frame = desired_off;
+        } else {
+            events[i].frame = on_frame.saturating_add(1);
+        }
+    }
+    events.sort_by_key(key);
 }
 
 #[cfg(test)]

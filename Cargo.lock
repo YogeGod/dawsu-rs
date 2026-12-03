@@ -1171,6 +1171,7 @@ version = "1.6.0-alpha.1"
 dependencies = [
  "dawsu-audio",
  "dawsu-foundation",
+ "dawsu-test-support",
  "midir",
  "serde",
  "serde_json",
