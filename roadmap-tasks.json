@@ -122,7 +122,7 @@
     {
       "id": "P2-02",
       "phase": 2,
-      "title": "Normal editor protruding bottom tabs, Playhead Behavior Cluster & workspace declutter",
+      "title": "Workspace declutter: Pattern Stamp removed, Side Panel closed by default, contextual Batch Volume, zoom sliders, Media Folder column, Drum Map headers (bottom mode tabs and Playhead Behavior Cluster stay in Phase 4, plan 2026-12-03-p2-02)",
       "crates": ["dawsu-native", "dawsu-application"],
       "model": "opus",
       "effort": "medium",

@@ -124,3 +124,10 @@ Removed Pattern Stamp end to end (composer, application command/method/scene fie
 verify: node tools/verify-handoff.mjs --auto -> clippy PASS, cargo test --workspace PASS; editor build PASS with CARGO_TARGET_DIR=<worktree>/target (shared target exe was locked by a running app).
 nextest -p dawsu-editor-composer -p dawsu-application -p dawsu-native -> 957 passed, 5 skipped.
 New test: menus_have_no_pattern_stamp. spec-auditor: VERDICT: PASS.
+
+## 2026-12-03 — P2-02 S2 Side Panel closed by default + contextual Batch Volume (sub-slice; P2-02 stays passes:false)
+Branch p2-02-s2-panels-batch-volume, stacked on S1 (698f30e).
+show_browser default false; Batch Volume & Scale only with selection or range (owner decisions 2026-12-03). Owner-approved test inversions in wave2_layout q1/q3 and timeline_inspector_edit; panel-dependent tests open it in setup. New tests: default_preferences_start_with_side_panel_closed, batch_volume_shows_only_with_selection_or_range. P2-02 ledger title narrowed.
+verify: node tools/verify-handoff.mjs --auto (CARGO_TARGET_DIR=<worktree>/target) -> ALL CHECKS PASSED.
+Flaky (unrelated): dawsu-application tests::project_workflow_b::a_corrupt_ledger_is_kept_aside_and_a_new_one_started failed once under full nextest, passes alone.
+spec-auditor: VERDICT: PASS.

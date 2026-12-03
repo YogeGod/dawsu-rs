@@ -3,9 +3,8 @@
 //!    Start + Move, Volume + inline Audition + `−5`/`+5` + osu! gradient slider, Soft/Normal/Drum
 //!    and W/F/C pills, action row (`Quantize… | Repeat… | Dup | Delete`), and conditional Slider
 //!    body sounds editor (`"Apply body"`).
-//! 2. **`Batch Volume & Scale`** (`id: "selection-batch-volume"`, collapsed by default) — always
-//!    rendered (so `Scale by volume…` and `Edit range…` stay reachable with 0 hits selected);
-//!    supports `Set all`, `Scale %` (`TimelineEdit::Scale`), and `Relative`.
+//! 2. **`Batch Volume & Scale`** (`id: "selection-batch-volume"`, collapsed by default) — shown
+//!    only when hits are selected or a range is marked (P2-02); supports `Set all`, `Scale %` (`TimelineEdit::Scale`), and `Relative`.
 //!
 //! Drops toolbar duplicates (`Insert volume` and `Audition`).
 
@@ -534,86 +533,88 @@ pub fn show(
         },
     );
 
-    // 2. Batch Volume & Scale (always rendered so Scale by volume… & Edit range… remain reachable when empty).
-    cubase_section(
-        ui,
-        SectionHeaderSpec {
-            id: "selection-batch-volume",
-            title: "Batch Volume & Scale",
-            a11y_label: None,
-            icon: Some("Volume2"),
-            default_open: false,
-            dock: None,
-        },
-        None,
-        |ui| {
-            let has_sel = selection.is_some();
-            let can_batch = !busy && has_sel;
-            let mut mode = state.change_volume.mode;
-            field_row(ui, "Change", 28.0, |ui| {
-                ui.add_enabled_ui(can_batch, |ui| {
-                    egui::ComboBox::from_id_salt("insp-volume-mode").width(102.0).selected_text(mode.label()).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut mode, VolumeChangeMode::Absolute, VolumeChangeMode::Absolute.label());
-                        ui.selectable_value(&mut mode, VolumeChangeMode::Scale, VolumeChangeMode::Scale.label());
-                        ui.selectable_value(&mut mode, VolumeChangeMode::Relative, VolumeChangeMode::Relative.label());
+    // 2. Batch Volume & Scale: shown only when hits are selected or a range is marked (P2-02, owner
+    //    decision 2026-12-03). Edit range… and Scale by volume… stay in the Edit menu either way.
+    if selection.is_some() || scene.range.is_some() {
+        cubase_section(
+            ui,
+            SectionHeaderSpec {
+                id: "selection-batch-volume",
+                title: "Batch Volume & Scale",
+                a11y_label: None,
+                icon: Some("Volume2"),
+                default_open: false,
+                dock: None,
+            },
+            None,
+            |ui| {
+                let has_sel = selection.is_some();
+                let can_batch = !busy && has_sel;
+                let mut mode = state.change_volume.mode;
+                field_row(ui, "Change", 28.0, |ui| {
+                    ui.add_enabled_ui(can_batch, |ui| {
+                        egui::ComboBox::from_id_salt("insp-volume-mode").width(102.0).selected_text(mode.label()).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut mode, VolumeChangeMode::Absolute, VolumeChangeMode::Absolute.label());
+                            ui.selectable_value(&mut mode, VolumeChangeMode::Scale, VolumeChangeMode::Scale.label());
+                            ui.selectable_value(&mut mode, VolumeChangeMode::Relative, VolumeChangeMode::Relative.label());
+                        });
                     });
                 });
-            });
-            if mode != state.change_volume.mode {
-                state.change_volume.mode = mode;
-                state.change_volume.amount = mode.starting_amount();
-            }
-            let amount_range = state.change_volume.mode.range();
-            let mut amount = state.change_volume.amount;
-            field_row(ui, state.change_volume.mode.amount_label(), 28.0, |ui| {
-                ui.label(RichText::new("%").size(11.0));
-                if ui.add_enabled(can_batch, egui::DragValue::new(&mut amount).range(amount_range)).changed() {
-                    state.change_volume.amount = state.change_volume.mode.clamp_amount(amount);
+                if mode != state.change_volume.mode {
+                    state.change_volume.mode = mode;
+                    state.change_volume.amount = mode.starting_amount();
                 }
-            });
-            let mut picked_scope = scope_mode;
-            field_row(ui, "Applies to", 28.0, |ui| {
-                ui.add_enabled_ui(can_batch, |ui| {
-                    egui::ComboBox::from_id_salt("insp-volume-scope").width(108.0).selected_text(picked_scope.label()).show_ui(ui, |ui| {
-                        for choice in VolumeScopeMode::ALL {
-                            ui.selectable_value(&mut picked_scope, choice, choice.label());
-                        }
+                let amount_range = state.change_volume.mode.range();
+                let mut amount = state.change_volume.amount;
+                field_row(ui, state.change_volume.mode.amount_label(), 28.0, |ui| {
+                    ui.label(RichText::new("%").size(11.0));
+                    if ui.add_enabled(can_batch, egui::DragValue::new(&mut amount).range(amount_range)).changed() {
+                        state.change_volume.amount = state.change_volume.mode.clamp_amount(amount);
+                    }
+                });
+                let mut picked_scope = scope_mode;
+                field_row(ui, "Applies to", 28.0, |ui| {
+                    ui.add_enabled_ui(can_batch, |ui| {
+                        egui::ComboBox::from_id_salt("insp-volume-scope").width(108.0).selected_text(picked_scope.label()).show_ui(ui, |ui| {
+                            for choice in VolumeScopeMode::ALL {
+                                ui.selectable_value(&mut picked_scope, choice, choice.label());
+                            }
+                        });
                     });
                 });
-            });
-            if picked_scope != scope_mode {
-                apply_volume_scope(app, lanes, picked_scope);
-            }
-            let active_scope = VolumeScopeMode::from_backend(app.selection_volume_scope_str());
-            let has_selected_lanes = !selected_lane_identities(app, lanes).is_empty();
-            if button(ui, can_batch, "Apply").clicked() {
-                if active_scope == VolumeScopeMode::SelectedLanes {
-                    apply_volume_scope(app, lanes, active_scope);
+                if picked_scope != scope_mode {
+                    apply_volume_scope(app, lanes, picked_scope);
                 }
-                let val = state.change_volume.mode.clamp_amount(state.change_volume.amount);
-                match state.change_volume.mode {
-                    VolumeChangeMode::Absolute => app.selection_volume(val, false),
-                    VolumeChangeMode::Relative => app.selection_volume(val, true),
-                    VolumeChangeMode::Scale => app.scale_selection_volume(f64::from(val)),
+                let active_scope = VolumeScopeMode::from_backend(app.selection_volume_scope_str());
+                let has_selected_lanes = !selected_lane_identities(app, lanes).is_empty();
+                if button(ui, can_batch, "Apply").clicked() {
+                    if active_scope == VolumeScopeMode::SelectedLanes {
+                        apply_volume_scope(app, lanes, active_scope);
+                    }
+                    let val = state.change_volume.mode.clamp_amount(state.change_volume.amount);
+                    match state.change_volume.mode {
+                        VolumeChangeMode::Absolute => app.selection_volume(val, false),
+                        VolumeChangeMode::Relative => app.selection_volume(val, true),
+                        VolumeChangeMode::Scale => app.scale_selection_volume(f64::from(val)),
+                    }
                 }
-            }
-            ui.label(RichText::new(active_scope.hint(has_selected_lanes)).size(11.0).color(p.muted));
+                ui.label(RichText::new(active_scope.hint(has_selected_lanes)).size(11.0).color(p.muted));
 
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                if button(ui, !busy && scene.range.is_some(), "Edit range…")
-                    .on_disabled_hover_text("Mark a range with the Range tool first")
-                    .clicked()
-                {
-                    app.command("editRange");
-                }
-                if button(ui, !busy, "Scale by volume…").clicked() {
-                    app.command("scaleByVolume");
-                }
-            });
-        },
-    );
-
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                    if button(ui, !busy && scene.range.is_some(), "Edit range…")
+                        .on_disabled_hover_text("Mark a range with the Range tool first")
+                        .clicked()
+                    {
+                        app.command("editRange");
+                    }
+                    if button(ui, !busy, "Scale by volume…").clicked() {
+                        app.command("scaleByVolume");
+                    }
+                });
+            },
+        );
+    }
     if let Some(dock_ref) = dock {
         dock_ref.extend_section_span(Section::Selection, ui.cursor().top());
     }

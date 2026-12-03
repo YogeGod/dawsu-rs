@@ -74,11 +74,18 @@ fn wave2_q1_three_zone_layout_panel_toggles_and_right_zone_tabs() {
         .zones
         .left_inspector
         .expect("Left Inspector must render by default");
+    // P2-02: the Side Panel starts closed; the header "Side Panel" toggle opens it.
+    assert!(harness.state().zones.right_zone.is_none(), "Side Panel must start closed by default");
+    assert!(!harness.state().app.preferences().show_browser);
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Side Panel")
+        .click();
+    harness.run_steps(3);
     let right_zone = harness
         .state()
         .zones
         .right_zone
-        .expect("Right Zone must render by default");
+        .expect("Right Zone must render once the Side Panel is opened");
     let (_, first_lane_header) = harness.state().view.header_rects[0];
     assert!(
         left_insp.right() <= first_lane_header.left() + 2.0,
@@ -215,7 +222,10 @@ fn wave2_q1_media_right_to_center_sample_drag_and_cramped_1024x640() {
     harness
         .state_mut()
         .app
-        .update_preferences(|p| p.hitsound_library = Some(lib_dir.clone()));
+        .update_preferences(|p| {
+            p.hitsound_library = Some(lib_dir.clone());
+            p.show_browser = true;
+        });
     harness.run_steps(3);
 
     let viewport = harness.ctx.content_rect();
@@ -489,29 +499,18 @@ fn wave2_q3_decluttered_selection_subsections_scale_undo_and_no_dupes() {
         .left_inspector
         .expect("Left Inspector must render at 1024x640");
 
-    // 1. Empty selection: "Insert volume" duplicate is gone; Batch Volume & Scale still exposes
-    //    "Scale by volume…" when expanded.
+    // 1. Empty selection: "Insert volume" duplicate is gone; with no selection and no range the
+    //    Batch Volume & Scale section is hidden (P2-02, owner decision 2026-12-03; Edit range… and
+    //    Scale by volume… stay in the Edit menu).
     assert!(
         harness.query_by_label("Insert volume").is_none(),
         "Insert volume duplicate must be removed from Selection Inspector"
     );
     assert!(
-        harness.query_by_label("Scale by volume…").is_none(),
-        "Batch Volume & Scale must start collapsed by default"
+        harness.query_by_label("Batch Volume & Scale").is_none(),
+        "Batch Volume & Scale must be hidden with no selection and no range"
     );
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Batch Volume & Scale")
-        .click();
-    harness.run_steps(2);
-    assert!(
-        harness.query_by_label("Scale by volume…").is_some(),
-        "Scale by volume… must remain reachable inside Batch Volume & Scale even with 0 hits selected"
-    );
-    // Collapse Batch Volume & Scale again before checking cramped core fit.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Batch Volume & Scale")
-        .click();
-    harness.run_steps(2);
+    assert!(harness.query_by_label("Scale by volume…").is_none());
 
     // 2. Select all hits -> verify Selection · N hits core controls + pills fit inside Left Inspector at 1024x640.
     harness.key_press_modifiers(CTRL, egui::Key::A);

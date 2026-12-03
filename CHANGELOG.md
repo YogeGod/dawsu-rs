@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed
+- The Side Panel (Media, Mixer and the other right-hand tabs) now starts closed, so the timeline gets the
+  width. Open it from the **Side Panel** button in the top bar. If you had it open before, it stays open.
+- The Inspector's **Batch Volume & Scale** section shows only when hits are selected or a range is marked.
+  **Edit range…** and **Scale by volume…** are still in the **Edit** menu.
+
 ### Removed
 - **Drum hit detection** (`Map › Drum hit detection…`) and the **Node graph** (`Map › Node graph…`, Simple Flow,
   Raw Blocks) are gone. The osu! Ranking Criteria forbid automated hitsound placement, so dawsu! no longer
