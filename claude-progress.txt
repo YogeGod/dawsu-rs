@@ -131,3 +131,11 @@ show_browser default false; Batch Volume & Scale only with selection or range (o
 verify: node tools/verify-handoff.mjs --auto (CARGO_TARGET_DIR=<worktree>/target) -> ALL CHECKS PASSED.
 Flaky (unrelated): dawsu-application tests::project_workflow_b::a_corrupt_ledger_is_kept_aside_and_a_new_one_started failed once under full nextest, passes alone.
 spec-auditor: VERDICT: PASS.
+
+## 2026-12-03 — P2-02 S3 Cubase-style zoom sliders (sub-slice; P2-02 stays passes:false)
+Branch p2-02-s3-zoom-sliders, stacked on p2-02-s2-side-panel (50741d5, PR #221).
+New zoom_sliders.rs: time-zoom strip (Zoom out / Time zoom / Zoom in / Fit) in the overview row's right end, slider left end = FIX-05 cap; Lane height slider at the lanes' bottom-right (shrinks to fit, hides on lanes < 60 px). Status-bar zoom + Fit and the ruler row's zoom/Fit all/lane buttons removed (owner decision 2026-12-03). timeline.rs shrank 2502 -> 2479 lines.
+Tests: time_zoom_slider_zooms_and_fit_fits, lane_height_slider_sets_row_height (save_session + reopen), status_bar_and_ruler_row_have_no_zoom_controls, lane_slider_stays_inside_the_lanes_at_small_sizes (mutation-checked); fix05 cap test rewritten against the corner slider.
+verify: node tools/verify-handoff.mjs --auto -> ALL CHECKS PASSED; nextest -p dawsu-native 286 passed.
+spec-auditor: FAIL (slider overflow on short lanes, missing overlap test, weak Fit check) -> fixed -> VERDICT: PASS.
+Found, not fixed (pre-existing): G/H keys and View > Zoom in/out change Application.zoom, which the native view never reads, so they do not zoom.
