@@ -478,3 +478,18 @@ fn menus_have_no_detection_or_graph_items() {
         assert!(crate::menus::WINDOWS.contains(&id), "{id} must open its window");
     }
 }
+
+/// P2-02 S1: Pattern Stamp is removed: no menu item, no command in the catalogue.
+#[test]
+fn menus_have_no_pattern_stamp() {
+    for (_, rows) in crate::menus_data::MENUS.iter() {
+        for row in rows.iter() {
+            if let crate::menus_data::Row::Item { id, label, .. } = row {
+                assert!(*id != "patternStamp" && !label.to_lowercase().contains("stamp"), "Pattern Stamp still in a menu: {label}");
+            }
+        }
+    }
+    let scratch = dawsu_test_support::Scratch::new("no-pattern-stamp");
+    let app = dawsu_application::Application::with_data_root(scratch.path("data"));
+    assert!(!app.shortcuts().into_iter().any(|(id, _, _)| id == "patternStamp"), "patternStamp command must be gone");
+}

@@ -168,7 +168,7 @@ pub fn enabled(id: &str, has_map: bool, r: &Rules) -> bool {
     let edit = !busy_any;
     let edit_hits = edit && !r.keys_mode;
     match id {
-        "cut" | "copy" | "delete" | "duplicate" | "quantize" | "repeat" | "patternStamp" | "saveSoundSet" => edit_hits && r.selection > 0,
+        "cut" | "copy" | "delete" | "duplicate" | "quantize" | "repeat" | "saveSoundSet" => edit_hits && r.selection > 0,
         "editRange" => edit_hits && r.range,
         "soundSetPlacement" => edit_hits && r.placement,
         "undo" => if r.keys_mode { !r.busy_job && r.keys_can_undo } else { edit && r.history_position != 0 },

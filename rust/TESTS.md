@@ -55,7 +55,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | problem-map | Ported: `problemStrip`, `signedClock`, `consolidateDiagnostics`, `stepDiagnostic` (cases recorded), Inspector › Difficulty's strip (marks go to their time), and the Objects overview's badge, ◀ ▶ and Fix; the strip's Left, Right, Home and End between marks (`problemMarkHandlers().key`, Native test). F8 is only in Tauri's tooltips; nothing binds it | `problems.rs`, `diagnostics.rs`, `inspector.rs` |
 | quick-start | Ported | `quick_start.rs` |
 | review | Ported: `reviewMixSections` (new and reused .wav files apart, each mix's audition index, the volume lines shown once) and `reviewSampleWarnings` (Native test from Tauri's cases) in the write review; not checked live | `prompts.rs` |
-| rhythm-gallery | Ported: `activeBarMs`, `rhythmPresets`, `rhythmStampAction` (Native test from Tauri's cases) and the chips with Custom… in the Selection section | `inspector.rs` |
+| rhythm-gallery | Removed 2026-12-03 (P2-02 S1): Pattern Stamp and the Rhythm Gallery are gone | — |
 | roll-paint | Ported | `keysounds.rs`, `roll.rs` |
 | roll-snap | Ported | `keysounds.rs` |
 | shared-base | Ported: `clampLeniency`, `formatStatusLine`, `formatApplySummary`, `formatApplyAllSummary`, `uniqueLaneOptions` and the confirms (Native test from Tauri's cases), and Map › Shared Base layer…'s Overview, Rules and Volume tabs; the volume curve is a list of points, not Tauri's drawn curve | `shared_base.rs` |
@@ -77,7 +77,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | wheel-guard | Tauri only (browser focus and wheel) | — |
 
 Gaps no Tauri test file covers, found while porting:
-- The edit dialogs (Tauri `dialogs-edit.js`): done (batch 37, `edit_dialogs.rs`): Quantize…, Repeat…, Pattern stamp… (and the rhythm gallery's Custom…), Edit range…, Scale by volume…, opened by the editor's `requested_edit`. Not checked live.
+- The edit dialogs (Tauri `dialogs-edit.js`): done (batch 37, `edit_dialogs.rs`): Quantize…, Repeat…, Edit range…, Scale by volume…, opened by the editor's `requested_edit`. Not checked live.
 - View › Used lanes only and Collapse sample layers: done (batch 34), as Lanes ▾ does them.
 
 The native menus mark the same gaps: a row Tauri runs that native cannot yet is greyed out with

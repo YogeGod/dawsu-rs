@@ -13,6 +13,9 @@
 - Existing `.dawsugraph` recipe files are no longer read. dawsu! does not delete them; remove them by hand if
   you want.
 
+- **Pattern stamp…** (`Edit` menu) and the Inspector's **Rhythm Gallery** are gone. Use **Repeat…** or
+  copy and paste to repeat a groove.
+
 ### Kept
 - **Separate drums (AI)…**, **Attach drum stem…**, **Clear drum stem** and the `T` Song/Drums toggle stay as a
   listening and waveform aid. They never place hits.

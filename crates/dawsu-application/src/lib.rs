@@ -155,7 +155,7 @@ pub use sound_sets::{LibrarySet, PlacementView, SaveSetError, SetUpdatePrompt, S
 pub use playhead_snap::{MusicalSample, MusicalTimingSnapshot};
 pub use dawsu_audio::{AudioTelemetryHandle, SpectrumTap};
 pub use waveform::{WaveBin, build_pyramid_levels, pool_wave_bins_r4};
-pub use edit_workflows::{PatternStampOptions, RangeOperation, TimelineEdit, VolumeScope};
+pub use edit_workflows::{RangeOperation, TimelineEdit, VolumeScope};
 pub use sweep::{SweepDryRunSnapshot, UnusedSampleCandidate, run_plan_sweep};
 
 use dawsu_audio::{AudioClip, AudioEngine};

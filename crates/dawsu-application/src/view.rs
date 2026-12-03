@@ -307,7 +307,6 @@ pub struct SceneSnapshot {
     pub moments: SceneMoments,
     pub orphaned_hits: Vec<f64>,
     pub path: PathBuf,
-    pub pattern_stamp_step: Option<f64>,
     pub placement: Option<u64>,
     pub preview_key: u64,
     pub protect: bool,
@@ -708,7 +707,6 @@ pub fn snapshot_with_static(app: &Application, include_scene: bool, include_stat
                 moments,
                 orphaned_hits: crate::orphaned_hit_times(model, d.hs_mode),
                 path: d.path.clone(),
-                pattern_stamp_step: app.requested_edit().filter(|&id| id == "pattern_stamp").and_then(|_| c.pattern_stamp_step()),
                 placement: c.selected_placement(),
                 // The map preview asks for its objects again when this changes (map_preview).
                 preview_key: app.document_generation(),
