@@ -291,7 +291,7 @@ impl SharedBase {
                                     painter.hline(inner.x_range(), y, egui::Stroke::new(1.0, p.grid));
                                     painter.text(egui::pos2(rect.left() + 4.0, y), egui::Align2::LEFT_CENTER, format!("{pct:.0}"), egui::FontId::proportional(9.0), p.muted);
                                 }
-                                let play_x = x_of(app.position_ms());
+                                let play_x = x_of(app.visual_position_ms());
                                 painter.vline(play_x, inner.y_range(), egui::Stroke::new(1.0, p.play));
                                 let mut sorted = points.clone();
                                 sorted.sort_by_key(|pt| pt.time_ms);

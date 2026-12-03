@@ -154,7 +154,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Transport, sel
                 ui.set_height(34.0);
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.horizontal_centered(|ui| {
-                    let position = app.position_ms();
+                    let position = app.visual_position_ms();
                     match &mut state.typing {
                         None => {
                             let label = egui::Button::new(RichText::new(clock(position)).size(18.0).family(crate::theme::semi_family())).frame(false).min_size(egui::vec2(113.0, 34.0));

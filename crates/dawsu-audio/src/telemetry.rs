@@ -13,6 +13,7 @@ pub(crate) struct AudioTelemetry {
     pub(crate) position: CachePadded<AtomicU64>,
     pub(crate) playing: CachePadded<AtomicBool>,
     pub(crate) command_seq: CachePadded<AtomicU64>,
+    pub(crate) applied_seq: CachePadded<AtomicU64>,
     pub(crate) listen_seq: CachePadded<AtomicU64>,
     pub(crate) listen_progress: CachePadded<AtomicU64>,
     pub(crate) peak: CachePadded<AtomicU32>,
@@ -37,6 +38,7 @@ impl Default for AudioTelemetry {
             position: CachePadded::default(),
             playing: CachePadded::default(),
             command_seq: CachePadded::default(),
+            applied_seq: CachePadded::default(),
             listen_seq: CachePadded::default(),
             listen_progress: CachePadded::new(AtomicU64::new(LISTEN_PROGRESS_IDLE)),
             peak: CachePadded::default(),
@@ -51,6 +53,47 @@ impl Default for AudioTelemetry {
             sample_rate: CachePadded::new(AtomicU32::new(48_000)),
             speed_bits: CachePadded::new(AtomicU64::new(1.0_f64.to_bits())),
         }
+    }
+}
+
+impl AudioTelemetry {
+    pub(crate) fn position_ms(&self) -> f64 {
+        f64::from_bits(self.position.load(Ordering::Relaxed))
+    }
+
+    pub(crate) fn output_latency_samples(&self) -> u32 {
+        self.observed_buffer_frames
+            .load(Ordering::Relaxed)
+            .saturating_add(self.pdc_latency_samples.load(Ordering::Relaxed))
+    }
+
+    pub(crate) fn output_latency_ms(&self) -> f64 {
+        let rate = self.sample_rate.load(Ordering::Relaxed).max(1);
+        f64::from(self.output_latency_samples()) * 1000.0 / f64::from(rate)
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn set_observed_buffer_ms(&self, buffer_ms: u32, sample_rate: u32) {
+        let frames =
+            ((u64::from(buffer_ms) * u64::from(sample_rate.max(1)) + 500) / 1000).max(1) as u32;
+        self.observed_buffer_frames
+            .store(frames, Ordering::Release);
+    }
+
+    pub(crate) fn visual_position_ms(&self, playing: bool) -> f64 {
+        let cmd_seq = self.command_seq.load(Ordering::Acquire);
+        let app_seq = self.applied_seq.load(Ordering::Acquire);
+        let pos = self.position_ms();
+        if !playing || app_seq < cmd_seq {
+            return pos;
+        }
+        let speed = f64::from_bits(self.speed_bits.load(Ordering::Relaxed));
+        let speed = if speed.is_finite() && speed > 0.0 {
+            speed
+        } else {
+            1.0
+        };
+        (pos - self.output_latency_ms() * speed).max(0.0)
     }
 }
 
@@ -104,27 +147,17 @@ impl AudioTelemetryHandle {
     }
 
     pub fn output_latency_samples(&self) -> u32 {
-        self.0
-            .observed_buffer_frames
-            .load(Ordering::Relaxed)
-            .saturating_add(self.0.pdc_latency_samples.load(Ordering::Relaxed))
+        self.0.output_latency_samples()
     }
 
     pub fn output_latency_ms(&self) -> f64 {
-        let rate = self.0.sample_rate.load(Ordering::Relaxed).max(1);
-        f64::from(self.output_latency_samples()) * 1000.0 / f64::from(rate)
+        self.0.output_latency_ms()
     }
 
     /// Visual-only playhead position (ms): subtracts hardware buffer + PDC latency while
     /// playing so the drawn playhead aligns with audible output without shifting the audio mix.
     pub fn visual_position_ms(&self) -> f64 {
-        let pos = self.position_ms();
-        if !self.is_playing() {
-            return pos;
-        }
-        let speed = f64::from_bits(self.0.speed_bits.load(Ordering::Relaxed));
-        let speed = if speed.is_finite() && speed > 0.0 { speed } else { 1.0 };
-        (pos - self.output_latency_ms() * speed).max(0.0)
+        self.0.visual_position_ms(self.is_playing())
     }
 }
 
@@ -195,5 +228,43 @@ mod tests {
         // Clamped at 0.0 near song start.
         t.position.store(5.0_f64.to_bits(), Ordering::Relaxed);
         assert_eq!(handle.visual_position_ms(), 0.0);
+    }
+
+    #[test]
+    fn visual_position_skips_latency_subtraction_while_play_or_seek_is_pending_and_guards_edge_values() {
+        let t = Arc::new(AudioTelemetry::default());
+        t.sample_rate.store(48_000, Ordering::Relaxed);
+        t.observed_buffer_frames.store(960, Ordering::Relaxed); // 20 ms
+        t.position.store(500.0_f64.to_bits(), Ordering::Relaxed);
+        t.playing.store(true, Ordering::Relaxed);
+        // Simulate Play/Seek queued on UI thread before callback has rendered a buffer.
+        t.command_seq.store(2, Ordering::Release);
+        t.applied_seq.store(1, Ordering::Release);
+        let handle = AudioTelemetryHandle(Arc::clone(&t));
+        assert!((handle.visual_position_ms() - 500.0).abs() < 1e-6);
+
+        // Once callback applies seq 2, latency compensation resumes.
+        t.applied_seq.store(2, Ordering::Release);
+        assert!((handle.visual_position_ms() - 480.0).abs() < 1e-6);
+
+        // NaN / zero / negative speed falls back to 1.0x.
+        for bad_speed in [f64::NAN, 0.0, -1.5, f64::INFINITY] {
+            t.speed_bits.store(bad_speed.to_bits(), Ordering::Relaxed);
+            assert!((handle.visual_position_ms() - 480.0).abs() < 1e-6);
+        }
+
+        // set_observed_buffer_ms stores rounded frame count for native Windows backends.
+        t.sample_rate.store(48_000, Ordering::Relaxed);
+        t.pdc_latency_samples.store(0, Ordering::Relaxed);
+        t.set_observed_buffer_ms(60, 48_000);
+        assert_eq!(handle.output_latency_samples(), 2880);
+        assert!((handle.output_latency_ms() - 60.0).abs() < 1e-6);
+
+        // Zero sample rate and saturating sample addition do not divide by zero or wrap.
+        t.sample_rate.store(0, Ordering::Relaxed);
+        t.observed_buffer_frames.store(u32::MAX, Ordering::Relaxed);
+        t.pdc_latency_samples.store(100, Ordering::Relaxed);
+        assert_eq!(handle.output_latency_samples(), u32::MAX);
+        assert!(handle.output_latency_ms().is_finite());
     }
 }

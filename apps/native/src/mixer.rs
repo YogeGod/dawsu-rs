@@ -612,7 +612,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                 }
                             }
                             let any_solo = lanes.rows.iter().any(|r| r.solo);
-                            let playhead_ms = app.position_ms();
+                            let playhead_ms = app.visual_position_ms();
                             let bus_gain = if prefs.hitsounds_muted { 0.0 } else { f64::from(prefs.hitsound_gain) };
                             let mut number = 0;
                             for header in &lanes.header {

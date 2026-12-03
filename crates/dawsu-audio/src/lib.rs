@@ -1803,6 +1803,7 @@ impl AudioEngine {
                 OutputBackend::DirectSound => directsound::open(device_id, buffer_ms, render, errors.clone()),
                 OutputBackend::System | OutputBackend::Asio => unreachable!("CPAL output opened above"),
             }?;
+            handles.telemetry.set_observed_buffer_ms(stream.buffer_ms, NATIVE_SAMPLE_RATE);
             Ok(Self {
                 backend,
                 sample_rate: NATIVE_SAMPLE_RATE,
@@ -2207,10 +2208,10 @@ impl AudioEngine {
         f64::from_bits(self.telemetry.position.load(Ordering::Relaxed))
     }
     pub fn visual_position_ms(&self) -> f64 {
-        AudioTelemetryHandle(Arc::clone(&self.telemetry)).visual_position_ms()
+        self.telemetry.visual_position_ms(self.is_playing())
     }
     pub fn output_latency_ms(&self) -> f64 {
-        AudioTelemetryHandle(Arc::clone(&self.telemetry)).output_latency_ms()
+        self.telemetry.output_latency_ms()
     }
     pub fn callback_samples(&self) -> u64 {
         self.telemetry.callback_samples.load(Ordering::Relaxed)
@@ -2599,6 +2600,7 @@ impl StreamRender {
             self.telemetry
                 .playing
                 .store(self.mixer.playing, Ordering::Relaxed);
+            self.telemetry.applied_seq.store(self.applied_seq, Ordering::Release);
         }
         if self.applied_listen_seq >= self.telemetry.listen_seq.load(Ordering::Acquire) {
             let packed = self.mixer.listen.as_ref().map_or(LISTEN_PROGRESS_IDLE, |v| {
@@ -4024,5 +4026,17 @@ mod playback_tests {
         assert_eq!(handle.callback_samples(), 1920);
         assert!((handle.position_ms() - 40.0).abs() < 1e-3);
         assert!((handle.visual_position_ms() - 20.0).abs() < 1e-3);
+
+        // Seeking while playing must not jump the visual playhead backwards before the next callback.
+        engine.seek(500.0);
+        engine
+            .handles
+            .telemetry
+            .position
+            .store(500.0_f64.to_bits(), Ordering::Release);
+        assert!((handle.visual_position_ms() - 500.0).abs() < 1e-3);
+        engine.fill(&mut buf);
+        assert!((handle.position_ms() - 520.0).abs() < 1e-3);
+        assert!((handle.visual_position_ms() - 500.0).abs() < 1e-3);
     }
 }
