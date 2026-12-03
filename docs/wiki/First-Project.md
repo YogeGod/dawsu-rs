@@ -46,7 +46,7 @@ Every sample file in your mapset appears as a timeline lane grouped under `Norma
 - **Volume lane:** Drag bars up or down in the **Volume** tab below the timeline to adjust hit volumes, or switch the **Ramp** shape dropdown (**Linear**, **Ease in**, **Ease out**, **S-curve**) and drag a smooth volume ramp across hits.
 - **Mixer:** Switch the bottom panel tab from **Volume** to **Mixer** for per-lane **M** (Mute), **S** (Solo), gain faders, and live peak meters alongside the **Song**, **Hitsounds**, and **Master output** buses.
 - **Selection Inspector:** Select one or more hits to adjust **Start** time, **Volume** slider, sample set (`Normal | Soft | Drum`), additions (`W | F | C`), and **Slider body sounds** (slide/tick sample set, whistle on slide, whistle sample set, body/head volume).
-- **Rhythm gallery & Edit tools:** Click one of the **Rhythm gallery** chips in the Selection Inspector to stamp common rhythmic patterns (`Custom…` opens **Pattern stamp…**), or use **Edit → Quantize…**, **Repeat…**, **Edit range…**, and **Scale by volume…**. Keep **Protect hitnormals from deletion** on when you want to prevent accidentally erasing base hitnormals.
+- **Edit tools:** Use **Edit → Quantize…**, **Repeat…**, **Edit range…**, and **Scale by volume…**. Keep **Protect hitnormals from deletion** on when you want to prevent accidentally erasing base hitnormals.
 
 ## 5. Save Safely & Move Across Difficulties
 

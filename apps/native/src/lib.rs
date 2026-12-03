@@ -201,7 +201,7 @@ pub struct Native {
     generate: prompts::GenerateDialog,
     /// View › Time signatures….
     time_sig: time_sig::TimeSignatures,
-    /// Quantize…, Repeat…, Pattern stamp…, Edit range… and Scale by volume….
+    /// Quantize…, Repeat…, Edit range… and Scale by volume….
     edit_dialog: edit_dialogs::EditDialog,
     /// The hold-key tool quasimode, and whether a pointer stroke on the timeline is under way.
     quasimode: quasimode::Quasimode,

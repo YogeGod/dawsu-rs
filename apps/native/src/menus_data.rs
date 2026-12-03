@@ -45,7 +45,6 @@ pub const MENUS: [(&str, &[Row]); 6] = [
         Row::Separator,
         Row::Item { id: "quantize", label: "Quantize…", command: Some("quantizeDialog") },
         Row::Item { id: "repeat", label: "Repeat…", command: Some("repeat") },
-        Row::Item { id: "patternStamp", label: "Pattern stamp…", command: Some("patternStamp") },
         Row::Item { id: "editRange", label: "Edit range…", command: Some("editRange") },
         Row::Item { id: "scaleByVolume", label: "Scale by volume…", command: Some("scaleByVolume") },
         Row::Item { id: "placeSoundSet", label: "Place sound set…", command: None },

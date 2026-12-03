@@ -637,20 +637,8 @@ fn wave2_q3_decluttered_selection_subsections_scale_undo_and_no_dupes() {
         "Ctrl+Z must undo Batch Volume Scale % cleanly"
     );
 
-    // 5. Expand Rhythm Gallery -> verify presets + Custom… render.
-    let rg_rect = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Rhythm Gallery")
-        .rect();
-    if rg_rect.bottom() > left_insp.bottom() - 16.0 {
-        super::scroll_at(&mut harness, scroll_pt, -(rg_rect.bottom() - left_insp.bottom() + 96.0));
-        harness.run_steps(8);
-    }
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Rhythm Gallery")
-        .click();
-    harness.run_steps(2);
-    assert!(harness.query_by_label("Custom…").is_some());
-    assert!(harness.query_by_label("Bar").is_some());
+    // 5. Pattern Stamp is removed (P2-02 S1): no Rhythm Gallery section.
+    assert!(harness.query_by_label("Rhythm Gallery").is_none(), "Rhythm Gallery must be gone");
 
     // 6. Scroll back to top, collapse Selection core -> deselect (title changes from "Selection · N hits" to "Selection")
     //    -> confirm section stays collapsed via stable spec.id!

@@ -1,4 +1,4 @@
-//! Decluttered Selection Inspector split into 3 Cubase collapsible sub-sections (Wave 2, `W2-Q3`):
+//! Decluttered Selection Inspector split into 2 Cubase collapsible sub-sections (Wave 2, `W2-Q3`):
 //! 1. **`Selection · N hits`** (`id: "selection-core"`, open by default) — core hit metadata,
 //!    Start + Move, Volume + inline Audition + `−5`/`+5` + osu! gradient slider, Soft/Normal/Drum
 //!    and W/F/C pills, action row (`Quantize… | Repeat… | Dup | Delete`), and conditional Slider
@@ -6,13 +6,11 @@
 //! 2. **`Batch Volume & Scale`** (`id: "selection-batch-volume"`, collapsed by default) — always
 //!    rendered (so `Scale by volume…` and `Edit range…` stay reachable with 0 hits selected);
 //!    supports `Set all`, `Scale %` (`TimelineEdit::Scale`), and `Relative`.
-//! 3. **`Rhythm Gallery`** (`id: "selection-rhythm-gallery"`, collapsed by default) — quick musical
-//!    stamp presets + `Custom…`.
 //!
 //! Drops toolbar duplicates (`Insert volume` and `Audition`).
 
 use crate::dock::{Dock, Section};
-use crate::inspector::{active_bar_ms, button, field_row, osu_volume_to_midi_velocity, rhythm_presets, sample_set_pills, summary, velocity_tier, volume_slider_value};
+use crate::inspector::{button, field_row, osu_volume_to_midi_velocity, sample_set_pills, summary, velocity_tier, volume_slider_value};
 use crate::inspector_chrome::{SectionHeaderSpec, cubase_section, volume_gradient_slider};
 use crate::theme;
 use crate::timeline::Lanes;
@@ -616,46 +614,6 @@ pub fn show(
         },
     );
 
-    // 3. Rhythm Gallery (collapsed by default).
-    cubase_section(
-        ui,
-        SectionHeaderSpec {
-            id: "selection-rhythm-gallery",
-            title: "Rhythm Gallery",
-            a11y_label: None,
-            icon: Some("Music"),
-            default_open: false,
-            dock: None,
-        },
-        None,
-        |ui| {
-            let can_stamp = !busy && selection.is_some();
-            if selection.is_none() {
-                ui.label(RichText::new("Select hits to stamp a rhythm pattern.").size(11.5).color(p.muted));
-            }
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                for preset in rhythm_presets(active_bar_ms(scene.pattern_stamp_step, None, None), 4.0) {
-                    if ui
-                        .add_enabled(can_stamp, egui::Button::new(RichText::new(preset.label).size(11.5)).fill(p.control).corner_radius(4))
-                        .on_hover_text(preset.title)
-                        .clicked()
-                    {
-                        app.pattern_stamp(dawsu_application::PatternStampOptions {
-                            repeat_count: preset.count,
-                            step_ms: preset.step_ms,
-                            snap_to_objects: true,
-                            quantize_volumes: false,
-                            ..Default::default()
-                        });
-                    }
-                }
-                if button(ui, can_stamp, "Custom…").on_hover_text("Pattern stamp…").clicked() {
-                    app.command("patternStamp");
-                }
-            });
-        },
-    );
     if let Some(dock_ref) = dock {
         dock_ref.extend_section_span(Section::Selection, ui.cursor().top());
     }

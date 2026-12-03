@@ -117,3 +117,10 @@ verify_cmds (P2-01):
 - cargo clippy -p dawsu-native -p dawsu-osu-format --all-targets -- -D warnings -> clean
 - architecture ratchet -> 5 passed; node tools/verify-handoff.mjs --auto -> ALL CHECKS PASSED (before the FIX-09 removal)
 spec-auditor: first pass FAIL (FIX-09 1280 px assertion weakened); after split VERDICT: PASS.
+
+## 2026-12-03 — P2-02 S1 Remove Pattern Stamp (sub-slice; P2-02 stays passes:false)
+Base: origin/main @ 924782c. Branch p2-02-s1-remove-pattern-stamp.
+Removed Pattern Stamp end to end (composer, application command/method/scene field, Edit menu, dialog, Inspector Rhythm Gallery, docs; CHANGELOG Removed entry). Owner decision 2026-12-03.
+verify: node tools/verify-handoff.mjs --auto -> clippy PASS, cargo test --workspace PASS; editor build PASS with CARGO_TARGET_DIR=<worktree>/target (shared target exe was locked by a running app).
+nextest -p dawsu-editor-composer -p dawsu-application -p dawsu-native -> 957 passed, 5 skipped.
+New test: menus_have_no_pattern_stamp. spec-auditor: VERDICT: PASS.
