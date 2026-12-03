@@ -455,6 +455,8 @@ pub struct Vst3Manager {
     instances: BTreeMap<String, LoadedInstance>,
     next_instance_id: u64,
     next_shm_seq: u64,
+    owner_hwnd: Option<u64>,
+    always_on_top: bool,
 }
 
 impl Default for Vst3Manager {
@@ -491,6 +493,8 @@ impl Vst3Manager {
             instances: BTreeMap::new(),
             next_instance_id: 1,
             next_shm_seq: 1,
+            owner_hwnd: None,
+            always_on_top: false,
         }
     }
 
@@ -507,6 +511,10 @@ impl Vst3Manager {
         self.blacklist_path = Some(p);
         self
     }
+
+    /// Initializes the always-on-top preference before any editor opens.
+    pub fn with_always_on_top(mut self, enabled: bool) -> Self { self.always_on_top = enabled; self }
+    pub fn always_on_top(&self) -> bool { self.always_on_top }
 
     /// Updates the persistent blacklist path and reloads its entries.
     pub fn set_blacklist_path(&mut self, path: PathBuf) {
@@ -750,13 +758,26 @@ impl Vst3Manager {
 
     /// Opens the plug-in's native VST3 editor window via the sidecar.
     pub fn open_editor(&mut self, instance_id: &str) -> Result<(), Vst3Error> {
-        let instance = self
-            .instances
-            .get_mut(instance_id)
-            .ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
+        let (owner, top) = (self.owner_hwnd, self.always_on_top);
+        let instance = self.instances.get_mut(instance_id).ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
+        if let Some(hwnd) = owner { let _ = instance.session.set_owner(hwnd); }
+        let _ = instance.session.set_topmost(top);
         instance.session.show()?;
         instance.editor_open = true;
         Ok(())
+    }
+    pub fn set_owner_hwnd(&mut self, hwnd: u64) {
+        self.owner_hwnd = (hwnd != 0).then_some(hwnd);
+        for inst in self.instances.values_mut() { if !inst.session.is_crashed() { let _ = inst.session.set_owner(hwnd); } }
+    }
+    pub fn set_always_on_top(&mut self, enabled: bool) {
+        self.always_on_top = enabled;
+        for inst in self.instances.values_mut() { if !inst.session.is_crashed() { let _ = inst.session.set_topmost(enabled); } }
+    }
+    pub fn on_app_focus_changed(&mut self, focused: bool) {
+        if !focused && !self.always_on_top {
+            for inst in self.instances.values_mut() { if inst.editor_open && !inst.session.is_crashed() { let _ = inst.session.lower_editor(); } }
+        }
     }
 
     /// Hides the plug-in's native VST3 editor window via the sidecar.

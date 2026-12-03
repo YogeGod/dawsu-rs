@@ -213,3 +213,12 @@ fn flush_channel_does_not_crowd_out_cc123_when_buffer_nearly_full() {
     assert_eq!((out2[2].status, out2[2].data1, out2[2].data2), (0xB0, 64, 0));
     assert_eq!((out2[3].status, out2[3].data1, out2[3].data2), (0xB0, 123, 0));
 }
+
+#[test]
+fn host_window_focus_commands_format_expected_protocol_lines() {
+    use dawsu_audio_instruments::HostCommand;
+    assert_eq!(HostCommand::SetOwner(0x1234).format_tagged(7), "7\tOWNER\t4660");
+    assert_eq!(HostCommand::SetTopmost(true).format_tagged(8), "8\tTOPMOST\t1");
+    assert_eq!(HostCommand::SetTopmost(false).format_tagged(9), "9\tTOPMOST\t0");
+    assert_eq!(HostCommand::Lower.format_tagged(10), "10\tLOWER");
+}

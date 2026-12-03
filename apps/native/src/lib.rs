@@ -113,6 +113,7 @@ pub fn run_app() -> eframe::Result {
         // egui quits on Ctrl+Q by default, with no question about unsaved edits; the Tauri app
         // has no quit key.
         cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
+        debug_drawer::bind_main_window_hwnd(cc, &mut app);
         Ok(Box::new(Native::new(app, update_state, initial_zoom)))
     }))
 }

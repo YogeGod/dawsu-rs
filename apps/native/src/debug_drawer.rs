@@ -9,6 +9,29 @@ use std::path::PathBuf;
 pub struct DebugDrawer {
     pub open: bool,
     status: String,
+    was_focused: Option<bool>,
+}
+
+/// Captures the Win32 main-window `HWND` from `eframe::CreationContext` so floating VST3
+/// plugin editors are owner-parented via `GWLP_HWNDPARENT` (`FIX-10`).
+#[cfg(target_os = "windows")]
+pub(crate) fn bind_main_window_hwnd(
+    cc: &eframe::CreationContext<'_>,
+    app: &mut dawsu_application::Application,
+) {
+    use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
+    if let Ok(handle) = cc.window_handle()
+        && let RawWindowHandle::Win32(win32) = handle.as_raw()
+    {
+        app.set_main_window_hwnd(win32.hwnd.get() as usize as u64);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn bind_main_window_hwnd(
+    _cc: &eframe::CreationContext<'_>,
+    _app: &mut dawsu_application::Application,
+) {
 }
 
 impl crate::Native {
@@ -47,6 +70,11 @@ impl crate::Native {
     /// Rebuilds lane buffers & requests an immediate repaint on mode switch (`FIX-03`),
     /// then schedules active vs. idle repaints (`FIX-11`).
     pub(crate) fn finish_frame(&mut self, ctx: &egui::Context, prev_mode: (bool, bool)) {
+        let focused = ctx.input(|i| i.viewport().focused);
+        if focused == Some(false) && self.debug_drawer.was_focused != Some(false) {
+            self.app.on_window_focus_changed(false);
+        }
+        self.debug_drawer.was_focused = focused;
         if self.mode_tuple() != prev_mode || self.drum_rev != self.drums.revision() {
             self.token = None;
             self.view.clear_cache();

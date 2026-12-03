@@ -108,6 +108,9 @@ pub struct Preferences {
     /// Auto-play samples when clicking or arrow-navigating rows in the Media tab (default true).
     #[serde(default = "default_true")]
     pub media_auto_play: bool,
+    /// Keep floating VST3 plugin editor windows always on top (`FIX-10`, default `false`).
+    #[serde(default)]
+    pub vst3_always_on_top: bool,
 }
 
 /// Colour scheme preset and optional per-token HSB overrides stored in preferences.
@@ -219,6 +222,7 @@ impl Default for Preferences {
             compact_toolbar: false,
             custom_media_folders: Vec::new(),
             media_auto_play: true,
+            vst3_always_on_top: false,
         }
     }
 }
@@ -521,5 +525,24 @@ mod tests {
         app.save_preferences();
         let reloaded = crate::Application::headless_persistent(save_root);
         assert_eq!(reloaded.preferences().right_zone_tab, "bookmarks");
+    }
+
+    #[test]
+    fn vst3_always_on_top_persists_and_initializes_vst3_manager_on_boot() {
+        let fixture = Scratch::new("prefs_vst3_topmost");
+        let root = fixture.path("data");
+        std::fs::create_dir_all(&root).unwrap();
+
+        let mut app = crate::Application::headless_persistent(root.clone());
+        assert!(!app.preferences().vst3_always_on_top);
+        assert!(!app.vst3.always_on_top());
+
+        app.set_vst3_always_on_top(true);
+        assert!(app.preferences().vst3_always_on_top);
+        assert!(app.vst3.always_on_top());
+
+        let reloaded = crate::Application::headless_persistent(root);
+        assert!(reloaded.preferences().vst3_always_on_top);
+        assert!(reloaded.vst3.always_on_top());
     }
 }

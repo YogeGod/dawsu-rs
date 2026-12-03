@@ -600,6 +600,7 @@ impl Application {
     ) -> Self {
         let catalogue = Arc::new(commands::catalogue());
         let keymap = shortcuts::keymap(catalogue.definitions(), &preferences);
+        let vst3_always_on_top = preferences.vst3_always_on_top;
         Self {
             document: None,
             sample_watch: sample_watch::Watch::default(),
@@ -687,7 +688,9 @@ impl Application {
             bookmark_step: None,
             persist_preferences,
             project_root: persist_preferences.then(|| data_root.join("projects")),
-            vst3: vst3::Vst3Manager::new().with_blacklist_path(data_root.join("vst3-blacklist.json")),
+            vst3: vst3::Vst3Manager::new()
+                .with_blacklist_path(data_root.join("vst3-blacklist.json"))
+                .with_always_on_top(vst3_always_on_top),
             mixer_fx: mixer_fx::MixerFxManager::default(),
             data_root,
             project: None,
