@@ -185,7 +185,7 @@ impl Application {
         self.error = None;
         self.sync_audio();
         self.push_mixer_fx_graph();
-        self.seek(cursor);
+        self.set_playback_position(cursor);
         self.cycle_changed();
         self.gains_changed();
         self.save_preferences();
@@ -270,8 +270,7 @@ impl Application {
         }
         self.sync_audio();
         if std::mem::take(&mut self.pending_play_on_song) {
-            let start = self.playback_start;
-            self.seek(start);
+            self.set_playback_position(self.playback_start);
             self.return_position = self.playback_start;
             if let Some(a) = &self.audio {
                 a.play(true);
@@ -557,9 +556,13 @@ impl Application {
         }
     }
     pub fn seek(&mut self, ms: f64) {
+        self.set_playback_position(ms);
+        self.playhead_seek_revision = self.playhead_seek_revision.wrapping_add(1);
+    }
+
+    fn set_playback_position(&mut self, ms: f64) {
         let ms = ms.clamp(0.0, self.duration_ms());
         self.playback_start = ms;
-        self.playhead_seek_revision = self.playhead_seek_revision.wrapping_add(1);
         if let Some(a) = &self.audio {
             a.seek(ms);
         }

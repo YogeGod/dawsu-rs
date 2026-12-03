@@ -79,7 +79,10 @@ fn document_is_open_and_editable_before_song_ready_and_pending_play_starts_on_ar
     );
 
     // Pressing Play while song_loading queues playback rather than starting out of sync.
+    let before_seek = app.playhead_seek_revision();
     app.play_pause_from(Some(250.0));
+    let after_seek = app.playhead_seek_revision();
+    assert_eq!(after_seek, before_seek + 1, "an explicit start is a seek");
     assert!(app.pending_play_on_song);
     assert_eq!(app.started_play_count, 0);
     assert_eq!(app.status, "Loading song…");
@@ -95,6 +98,8 @@ fn document_is_open_and_editable_before_song_ready_and_pending_play_starts_on_ar
     assert!(app.waveform_revision() > rev_before);
     assert!(!app.pending_play_on_song);
     assert_eq!(app.started_play_count, 1);
+    assert_eq!(app.position_ms(), 250.0);
+    assert_eq!(app.playhead_seek_revision(), after_seek, "finishing decode only restores the cursor");
     assert!((app.duration_ms() - 4000.0).abs() < 1.0);
     assert!((app.locator_right - 4000.0).abs() < 1.0);
     assert!(app.is_dirty());
