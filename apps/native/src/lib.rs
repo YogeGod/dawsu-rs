@@ -1018,7 +1018,13 @@ impl Native {
         // The status bar follows the active colour scheme (`#303036` in Obsidian).
         let asked = egui::Panel::bottom("status").exact_size(32.0).frame(egui::Frame::new().fill(theme::palette().hover).inner_margin(egui::Margin::symmetric(12, 0))).show(ui, |ui| status::show(ui, &mut self.app, self.scene.as_ref(), zone, zoom, &mut self.next_problem)).inner;
         match asked {
-            Some(status::Ask::Zoom(value)) => self.view.ms_per_px = 1.0 / 10f64.powf(value),
+            Some(status::Ask::Zoom(value)) => {
+                // The slider zooms out no further than the timeline's song-end cap (FIX-05).
+                let geom = &self.view.drop_geom;
+                let width = geom.timeline.right() - geom.time_left;
+                let cap = if width > 0.0 { timeline::View::zoom_out_cap(self.song.duration_ms, width) } else { f64::INFINITY };
+                self.view.ms_per_px = (1.0 / 10f64.powf(value)).min(cap);
+            }
             // Fit: the whole difficulty across the timeline's width.
             Some(status::Ask::Fit) => self.fit_timeline(&ctx),
             Some(status::Ask::Audio) => self.prefs.show_tab("audio"),
