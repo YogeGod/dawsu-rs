@@ -5,7 +5,7 @@
 pub use crate::lanes::{LaneIcon, draw_lane_icon};
 use crate::lanes::{HeaderRow, header_rows, lane_caption, lane_sound};
 use dawsu_application::{Application, drum_view::DrumRowSnapshot, view::SceneSnapshot};
-use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Shape, Stroke};
+use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke};
 
 /// What part of the song the timeline shows: its left edge and its zoom, and whether a press that
 /// started on the lanes is still held (its moves and release go to the editor's tools).
@@ -68,6 +68,7 @@ pub(crate) struct RenderCache {
     volume_bars: Option<(dawsu_application::ViewStateToken, usize, Vec<VolumeBar>)>,
     overview_dots: Option<(dawsu_application::ViewStateToken, usize, u64, Vec<OverviewDot>)>,
     overview_bins: Option<(dawsu_application::ViewStateToken, u64, Vec<OverviewBin>)>,
+    wave_mipmap: Option<(usize, usize, u64, crate::wave::WaveMipmap)>,
 }
 
 impl Default for View {
@@ -78,7 +79,8 @@ impl Default for View {
 
 impl View {
     pub fn clear_cache(&mut self) {
-        self.cache = RenderCache::default();
+        let wave_mipmap = self.cache.wave_mipmap.take();
+        self.cache = RenderCache { wave_mipmap, ..RenderCache::default() };
     }
     pub fn x_of(&self, ms: f64) -> f32 {
         ((ms - self.start_ms) / self.ms_per_px) as f32
@@ -1226,31 +1228,27 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let bins = app.active_waveform();
     let offset_ms = app.song_offset();
     if view.show_waveform && song.duration_ms > 0.0 && !bins.is_empty() {
-        let bins_per_ms = bins.len() as f64 / song.duration_ms;
-        let (mid, height) = (song_row.center().y, song_row.height() / 2.0);
-        let wave_painter = painter.with_clip_rect(song_row);
-        let clip_red = p.error;
-        for column in 0..width.ceil() as usize {
-            let t0 = view.ms_of(column as f32) - offset_ms;
-            if t0 + view.ms_per_px < 0.0 {
-                continue;
-            }
-            let a = (t0 * bins_per_ms).floor().max(0.0) as usize;
-            if a >= bins.len() {
-                break;
-            }
-            let b = (((t0 + view.ms_per_px) * bins_per_ms).ceil() as usize).max(a + 1).min(bins.len());
-            let Some(c) = crate::wave::column(&bins[a..b], height) else { continue };
-            let x = time_left + column as f32;
-            wave_painter.rect_filled(Rect::from_min_size(Pos2::new(x, mid - c.peak_l), egui::vec2(1.0, (c.peak_l + c.peak_r).max(1.0))), 0.0, c.colour);
-            if c.rms_l + c.rms_r >= 1.5 {
-                wave_painter.rect_filled(Rect::from_min_size(Pos2::new(x, mid - c.rms_l), egui::vec2(1.0, c.rms_l + c.rms_r)), 0.0, egui::Color32::from_white_alpha(51));
-            }
-            if c.clipped {
-                wave_painter.rect_filled(Rect::from_min_size(Pos2::new(x, (mid - c.peak_l).max(song_row.top())), egui::vec2(1.0, 2.0)), 0.0, clip_red);
-                wave_painter.rect_filled(Rect::from_min_size(Pos2::new(x, (mid + c.peak_r - 2.0).min(song_row.bottom() - 2.0)), egui::vec2(1.0, 2.0)), 0.0, clip_red);
-            }
+        let wave_key = (bins.as_ptr() as usize, bins.len(), crate::wave::wave_fingerprint(bins));
+        if view.cache.wave_mipmap.as_ref().is_none_or(|(p, l, fp, _)| (*p, *l, *fp) != wave_key) {
+            view.cache.wave_mipmap = Some((wave_key.0, wave_key.1, wave_key.2, crate::wave::WaveMipmap::build(bins)));
         }
+        if let Some((_, _, _, mipmap)) = view.cache.wave_mipmap.as_ref() {
+            crate::timeline_paint::paint_waveform_lod(
+                &painter,
+                song_row,
+                time_left,
+                width,
+                view.start_ms,
+                view.ms_per_px,
+                song.duration_ms,
+                offset_ms,
+                bins,
+                mipmap,
+                p.error,
+            );
+        }
+    } else if bins.is_empty() {
+        view.cache.wave_mipmap = None;
     }
     // The grid over the song row, on the waveform and under the objects (Tauri's order).
     if let Some(spec) = app.document().map(crate::grid::Spec::of) {
@@ -1372,8 +1370,12 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     // Object lines (View › Object lines): a teal line at each hit object, across the lanes, as the
     // Tauri canvas draws them (`#62d6cf65`); Keysounds mode has its own in the roll.
     let mut object_xs: Vec<f32> = Vec::new();
-    if keys.is_none() && app.preferences().object_lines {
-        for &(_, time) in &song.objects {
+    if keys.is_none() && app.preferences().object_lines && width > 0.0 {
+        let vis_lo_ms = view.ms_of(-0.5);
+        let vis_hi_ms = view.ms_of(width + 0.5);
+        let lo = song.objects.partition_point(|o| o.1 < vis_lo_ms);
+        let hi = song.objects.partition_point(|o| o.1 <= vis_hi_ms).max(lo);
+        for &(_, time) in &song.objects[lo..hi] {
             let x = (time_left + view.x_of(time)).round();
             if x >= time_left && x <= main.right() && object_xs.last() != Some(&x) {
                 object_xs.push(x);
@@ -1410,6 +1412,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     }
     object_lines(lanes.top(), lanes.bottom());
     view.header_rects.clear();
+    let mut diamond_batch = crate::timeline_paint::DiamondBatch::with_capacity(256);
+    let mut custom_vol_bars: Vec<(f32, f32, f32, i32)> = Vec::new();
     for (i, header_row) in lanes_data.header.iter().enumerate().filter(|_| keys.is_none()) {
         let top = rows_top + i as f32 * ROW_H;
         // Only whole rows show: one partly scrolled off is not drawn over the song row or the volume lane.
@@ -1643,15 +1647,16 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 Stroke::NONE
             };
             let r = 8.0;
-            painter.add(Shape::convex_polygon(
-                vec![Pos2::new(x, mid - r), Pos2::new(x + r, mid), Pos2::new(x, mid + r), Pos2::new(x - r, mid)],
-                colour,
-                stroke,
-            ));
+            diamond_batch.push(x, mid, r, colour, stroke);
             if custom_fill && let Some(vol) = volume {
-                crate::event_color::paint_hit_volume_bar(&painter, x, mid, top, ROW_H, vol);
+                custom_vol_bars.push((x, mid, top, vol));
             }
         }
+    }
+    let lanes_painter = painter.with_clip_rect(lanes);
+    diamond_batch.finish(&lanes_painter);
+    for (x, mid, top, vol) in custom_vol_bars {
+        crate::event_color::paint_hit_volume_bar(&lanes_painter, x, mid, top, ROW_H, vol);
     }
 
     // 'Show N default lanes' (Tauri `show-default-skin-lanes`) when the map hides some of osu!'s
