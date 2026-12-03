@@ -2,7 +2,7 @@
 //! - `Shift + Wheel` (DAW preset) pans a viewport-proportional step per wheel notch.
 //! - Trackpad `delta.x` pans 1:1 in points; middle-mouse drag pans the timeline.
 //! - The timeline takes the wheel even over its own child widgets (the lane scroll bar).
-//! - The status-bar zoom slider honours the same zoom-out cap; a middle-drag over the overview does not re-centre.
+//! - The time-zoom slider (now in the timeline's corner, P2-02 S3) honours the same zoom-out cap; a middle-drag over the overview does not re-centre.
 //! - Zooming out stops once the whole song (from the -1000 ms lead-in) fits.
 
 use super::fix04_follow_and_snap::write_tempo_shift_map;
@@ -178,11 +178,11 @@ fn wheel_over_the_docked_mixer_stays_the_mixers() {
 }
 
 #[test]
-fn status_bar_zoom_slider_stops_at_the_song_end_cap() {
+fn time_zoom_slider_stops_at_the_song_end_cap() {
     let (_s, mut harness) = opened("fix05-slider-cap");
-    let fit = harness.query_all_by_label("Fit").map(|n| n.rect()).max_by(|a, b| a.top().total_cmp(&b.top())).expect("status bar Fit button");
-    // The zoom slider sits right of Fit (right-to-left layout, 8 px spacing); its left end is the widest zoom.
-    let pt = Pos2::new(fit.right() + 8.0 + 2.0, fit.center().y);
+    // The corner time-zoom slider's left end is the widest zoom.
+    let slider = harness.get_by_label("Time zoom").rect();
+    let pt = Pos2::new(slider.left() + 2.0, slider.center().y);
     harness.input_mut().events.push(Event::PointerMoved(pt));
     harness.step();
     harness.input_mut().events.push(Event::PointerButton { pos: pt, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });

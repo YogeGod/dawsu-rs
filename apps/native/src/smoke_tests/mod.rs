@@ -18,6 +18,7 @@ mod track_event_colors;
 mod volume_handles;
 mod wave1_bugs;
 mod wave2_layout;
+mod zoom_sliders;
 
 use crate::{Native, theme, updater};
 use dawsu_application::Application;

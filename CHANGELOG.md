@@ -7,6 +7,10 @@
   width. Open it from the **Side Panel** button in the top bar. If you had it open before, it stays open.
 - The Inspector's **Batch Volume & Scale** section shows only when hits are selected or a range is marked.
   **Edit range…** and **Scale by volume…** are still in the **Edit** menu.
+- Zoom moved to the timeline's corners, as in Cubase: the time zoom (**−**, slider, **+**, **Fit**) sits at
+  the bottom right beside the overview strip, and a **Lane height** slider sits on the lanes' right edge.
+  The status bar's zoom slider and Fit, and the ruler corner's zoom, Fit all and lane-height buttons are
+  gone. Ctrl+wheel and **View › Fit difficulty** still work.
 
 ### Removed
 - **Drum hit detection** (`Map › Drum hit detection…`) and the **Node graph** (`Map › Node graph…`, Simple Flow,
