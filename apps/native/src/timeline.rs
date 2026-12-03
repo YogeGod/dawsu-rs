@@ -779,6 +779,8 @@ pub fn header_width(window_width: f32) -> f32 {
 const RULER_H: f32 = 40.0;
 const OVERVIEW_H: f32 = 45.0;
 const VOLUME_H: f32 = 160.0;
+/// How far left of the song start the view may scroll.
+pub(crate) const MIN_START_MS: f64 = -1000.0;
 
 /// Draws the timeline into the rest of `ui`: the bar ruler, the song row (waveform and objects),
 /// the lanes, and the overview strip of the whole song. The wheel follows the key preset
@@ -1125,7 +1127,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     } else {
         view.lane_reorder = None;
     }
-    view.start_ms = view.start_ms.max(-1000.0);
+    view.start_ms = view.start_ms.max(MIN_START_MS);
 
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, p.canvas);

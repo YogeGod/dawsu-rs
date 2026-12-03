@@ -416,3 +416,47 @@ fn late_first_hit_and_reload_keep_viewport_while_bookmark_reveals_and_idle_repai
         ctx.repaint_causes()
     );
 }
+
+#[test]
+fn centre_follow_near_song_start_stays_active_when_view_clamps() {
+    // The timeline clamps `view.start_ms` to -1000 ms. A centred playhead near 0 ms asks for a
+    // scroll left of that clamp; the clamp must not count as a user pan that suspends Follow.
+    let scratch = Scratch::new("fix04-centre-clamp");
+    let map = write_tempo_shift_map(&scratch, 1000);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map);
+    harness.run_steps(2);
+
+    {
+        let native = harness.state_mut();
+        native.view.start_ms = 0.0;
+        native.view.ms_per_px = 4.0;
+        native.app.seek_timeline(0.0);
+        native.app.set_simulated_playing_for_tests(Some(false));
+    }
+    harness.run_steps(1);
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Follow")
+        .click();
+    harness.run_steps(1);
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Centre")
+        .click();
+    harness.run_steps(1);
+    assert_eq!(
+        harness.state().follow.mode,
+        FollowMode::Active(FollowStyle::StationaryCursor)
+    );
+
+    harness.key_press(egui::Key::Space);
+    harness.step();
+    assert!(harness.state().app.is_playing());
+    harness.state_mut().app.advance_simulated_playback_for_tests(100.0);
+    harness.run_steps(3);
+    assert_eq!(
+        harness.state().follow.mode,
+        FollowMode::Active(FollowStyle::StationaryCursor),
+        "the view clamp near the song start must not suspend Follow"
+    );
+    assert!(harness.state().view.start_ms >= -1000.0);
+}
