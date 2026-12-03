@@ -847,7 +847,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     // Ctrl+wheel over the lane headers cycles that lane's colour (down: the next swatch), as the
     // Tauri lane number does; over the timeline it zooms.
     let mut header_wheel = None;
-    if response.hovered() {
+    // The timeline takes the wheel anywhere over its rect, also over its own child widgets (the
+    // lane scroll bar, volume handles) that would otherwise un-hover `response` (FIX-05).
+    let over_timeline = ui.rect_contains_pointer(rect);
+    if over_timeline {
         let hover = ui.input(|i| i.pointer.hover_pos());
         let on_mixer = view.mixer && hover.is_some_and(|p| volume_lane.contains(p));
         // One wheel notch is one step: read the raw wheel events, not the (possibly smoothed) zoom.
@@ -894,7 +897,9 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             let roll_owns = keys.is_some() && ((!ctrl && !mods.shift && !mods.alt) || (ctrl && mods.shift));
             if (dx != 0.0 || dy != 0.0) && !roll_owns {
                 let osu = app.preferences().key_preset == "osu!";
-                let [rows, snap, zoom_time, pan, seek] = crate::status::wheel_intent(osu, ctrl, mods.shift, mods.alt, dx != 0.0 && dy == 0.0, true);
+                // A trackpad swipe is never purely horizontal: its dominant axis decides.
+                let horizontal = dx.abs() > dy.abs();
+                let [rows, snap, zoom_time, pan, seek] = crate::status::wheel_intent(osu, ctrl, mods.shift, mods.alt, horizontal, true);
                 // egui's wheel is positive turning up, the browser's deltaY negative.
                 let up = dy > 0.0;
                 if rows {
@@ -915,7 +920,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                     // Tauri: zoom *= exp(-deltaY * 0.003), a notch being ~100 px there and 40 here.
                     view.zoom_at(x, (-f64::from(dy) * 0.0075).exp(), zoom_cap);
                 } else if pan {
-                    view.start_ms -= f64::from(if pan_px.x != 0.0 { pan_px.x } else { pan_px.y }) * view.ms_per_px;
+                    view.start_ms -= f64::from(if horizontal { pan_px.x } else { pan_px.y }) * view.ms_per_px;
                 } else if seek {
                     actions.push(Action::Command(match (up, mods.shift) {
                         (true, false) => "seekBack",
@@ -923,7 +928,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                         (false, false) => "seekForward",
                         (false, true) => "seekForwardFar",
                     }));
-                } else if keys.is_none() && dx == 0.0 {
+                } else if keys.is_none() && !horizontal {
                     // No gesture of the preset's: the wheel scrolls the lanes (the DAW preset's plain wheel).
                     view.row_scroll -= dy;
                 }
@@ -932,7 +937,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     }
     // A middle-button drag that starts over the time area pans the view (time and lanes).
     let (middle_pressed, middle_down, press_at, delta) = ui.input(|i| (i.pointer.button_pressed(egui::PointerButton::Middle), i.pointer.middle_down(), i.pointer.press_origin(), i.pointer.delta()));
-    if middle_pressed && response.hovered() && press_at.is_some_and(|p| p.x >= time_left && main.contains(p)) {
+    if middle_pressed && over_timeline && press_at.is_some_and(|p| p.x >= time_left && main.contains(p)) {
         view.middle_panning = true;
     }
     if !middle_down {
@@ -944,7 +949,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     crate::follow_ui::detect_timeline_canvas_press(ui, response.hovered(), rect, time_left, &mut actions);
     let roll_dragging = keys.as_ref().is_some_and(|k| k.roll.has_active_stroke());
     crate::follow_ui::update_ruler_scrub(ui, app, view, response.hovered(), song_splitter_active || view.pressing || view.vol_handles.is_active() || roll_dragging, time_left, main.right(), main.top(), lanes.top(), &mut actions);
-    if !song_splitter_active && !view.ruler_scrubbing && !view.pressing && !view.vol_handles.is_active() && !roll_dragging
+    // A middle-drag pan that crosses the overview keeps panning rather than re-centring the view.
+    if !song_splitter_active && !view.ruler_scrubbing && !view.pressing && !view.vol_handles.is_active() && !roll_dragging && !view.middle_panning
         && let Some(pos) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged())
         && overview.contains(pos)
         && let Some(at) = overview_time(pos.x, time_left, overview.right() - 8.0 - time_left, song.duration_ms)
