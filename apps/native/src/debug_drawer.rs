@@ -9,6 +9,7 @@ use std::path::PathBuf;
 pub struct DebugDrawer {
     pub open: bool,
     status: String,
+    was_focused: Option<bool>,
 }
 
 impl crate::Native {
@@ -47,6 +48,11 @@ impl crate::Native {
     /// Rebuilds lane buffers & requests an immediate repaint on mode switch (`FIX-03`),
     /// then schedules active vs. idle repaints (`FIX-11`).
     pub(crate) fn finish_frame(&mut self, ctx: &egui::Context, prev_mode: (bool, bool)) {
+        let focused = ctx.input(|i| i.viewport().focused);
+        if focused == Some(false) && self.debug_drawer.was_focused != Some(false) {
+            self.app.on_window_focus_changed(false);
+        }
+        self.debug_drawer.was_focused = focused;
         if self.mode_tuple() != prev_mode || self.drum_rev != self.drums.revision() {
             self.token = None;
             self.view.clear_cache();

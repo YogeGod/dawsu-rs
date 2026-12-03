@@ -576,6 +576,11 @@ fn general(ui: &mut egui::Ui, app: &mut Application) {
         app.set_reload_osu_after_save(reload);
     }
     caption(ui, "On Windows, brings osu!stable forward and sends Ctrl+L when the open difficulty matches. For osu!lazer external edits, reminds you to click Finish.");
+    let mut top = app.preferences().vst3_always_on_top;
+    if crate::chrome::switch_row(ui, &mut top, "Keep plugin windows always on top", true).changed() {
+        app.set_vst3_always_on_top(top);
+    }
+    caption(ui, "Off by default so VST3 plugin windows lower cleanly when you Alt+Tab to osu!.");
     let secs = app.preferences().autosave_interval_secs;
     ui.horizontal(|ui| {
         ui.label("Recovery copy interval");

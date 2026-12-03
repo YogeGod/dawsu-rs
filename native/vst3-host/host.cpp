@@ -292,6 +292,17 @@ public:
 };
 
 HWND editorWindow = nullptr;
+HWND ownerWindow = nullptr;
+bool alwaysOnTop = false;
+
+void ApplyWindowZOrder(HWND hwnd)
+{
+    if (!hwnd) return;
+    HWND validOwner = (ownerWindow && IsWindow(ownerWindow)) ? ownerWindow : nullptr;
+    SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(validOwner));
+    SetWindowPos(hwnd, alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
 IPtr<IPlugView> view;
 
 class PlugFrame : public IPlugFrame
@@ -547,6 +558,11 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
     }
+    if (msg == WM_ACTIVATEAPP && wp == FALSE && !alwaysOnTop)
+    {
+        SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        return 0;
+    }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
@@ -580,6 +596,7 @@ std::string ShowEditor()
             return "ERROR\tThe plug-in's editor didn't open.";
         }
     }
+    ApplyWindowZOrder(editorWindow);
     ShowWindow(editorWindow, SW_SHOW);
     SetForegroundWindow(editorWindow);
     return "OK";
@@ -621,6 +638,26 @@ std::string Run(const std::string& line)
 {
     if (line == "SHOW") return ShowEditor();
     if (line == "HIDE") { if (editorWindow) ShowWindow(editorWindow, SW_HIDE); return "OK"; }
+    if (line == "LOWER") {
+        if (editorWindow && !alwaysOnTop)
+            SetWindowPos(editorWindow, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        return "OK";
+    }
+    if (line.rfind("OWNER\t", 0) == 0) {
+        try {
+            unsigned long long raw = std::stoull(line.substr(6));
+            ownerWindow = reinterpret_cast<HWND>(static_cast<uintptr_t>(raw));
+        } catch (...) {
+            ownerWindow = nullptr;
+        }
+        ApplyWindowZOrder(editorWindow);
+        return "OK";
+    }
+    if (line.rfind("TOPMOST\t", 0) == 0) {
+        alwaysOnTop = (line.substr(8) == "1");
+        ApplyWindowZOrder(editorWindow);
+        return "OK";
+    }
     if (line == "GETSTATE") return GetState();
     if (line == "NOTENAMES") return NoteNames();
     if (line.rfind("SETSTATE\t", 0) == 0) return SetState(line, 9);

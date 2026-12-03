@@ -198,6 +198,9 @@ pub struct RenderResult {
 pub enum HostCommand {
     Show,
     Hide,
+    SetOwner(u64),
+    SetTopmost(bool),
+    Lower,
     GetState,
     SetState(String),
     SetBypass(bool),
@@ -212,6 +215,9 @@ impl HostCommand {
         match self {
             Self::Show => format!("{id}\tSHOW"),
             Self::Hide => format!("{id}\tHIDE"),
+            Self::SetOwner(hwnd) => format!("{id}\tOWNER\t{hwnd}"),
+            Self::SetTopmost(on) => format!("{id}\tTOPMOST\t{}", u8::from(*on)),
+            Self::Lower => format!("{id}\tLOWER"),
             Self::GetState => format!("{id}\tGETSTATE"),
             Self::SetState(b64) => format!("{id}\tSETSTATE\t{}", sanitize_field(b64)),
             Self::SetBypass(on) => format!("{id}\tSET_BYPASS\t{}", u8::from(*on)),
@@ -598,6 +604,18 @@ impl<T: HostTransport> HostSession<T> {
 
     pub fn hide(&mut self) -> Result<(), HostError> {
         expect_ok(self.send(&HostCommand::Hide)?)
+    }
+
+    pub fn set_owner(&mut self, hwnd: u64) -> Result<(), HostError> {
+        expect_ok(self.send(&HostCommand::SetOwner(hwnd))?)
+    }
+
+    pub fn set_topmost(&mut self, enabled: bool) -> Result<(), HostError> {
+        expect_ok(self.send(&HostCommand::SetTopmost(enabled))?)
+    }
+
+    pub fn lower_editor(&mut self) -> Result<(), HostError> {
+        expect_ok(self.send(&HostCommand::Lower)?)
     }
 
     pub fn get_state(&mut self) -> Result<String, HostError> {

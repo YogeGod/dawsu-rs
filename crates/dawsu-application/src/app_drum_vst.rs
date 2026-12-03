@@ -1,4 +1,15 @@
 use crate::drum_vst;
+
+impl Application {
+    pub fn set_vst3_always_on_top(&mut self, enabled: bool) {
+        self.preferences.vst3_always_on_top = enabled;
+        self.vst3.set_always_on_top(enabled);
+        self.save_preferences();
+        self.bump_view_revision();
+    }
+    pub fn set_main_window_hwnd(&mut self, hwnd: u64) { self.vst3.set_owner_hwnd(hwnd); }
+    pub fn on_window_focus_changed(&mut self, focused: bool) { self.vst3.on_app_focus_changed(focused); }
+}
 use crate::vst3::{
     self, BounceOutput, LoadedPluginSummary, PluginRole, VelocityExportMode, Vst3DrumExportPlan,
     Vst3DrumHit, Vst3Error, Vst3Manager, plan_vst3_drum_export,
