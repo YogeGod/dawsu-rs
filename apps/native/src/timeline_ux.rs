@@ -308,18 +308,24 @@ pub fn paint_playheads(
     }
 }
 
+/// Where the drumstick sprite's bead tip sits, as a fraction of the sprite's size (the Lucide
+/// `Drumstick` icon's bead is at its top-left); the sprite paints with this point on the pointer.
+pub const DRUMSTICK_HOTSPOT: egui::Vec2 = egui::vec2(0.1, 0.1);
+
 /// Resolves the effective active tool including live modifier overrides (e.g. holding `Alt`
 /// switches temporarily to `ToolKind::Draw` / Drumstick).
 pub fn effective_tool(base: ToolKind, alt_held: bool) -> ToolKind {
     if alt_held { ToolKind::Draw } else { base }
 }
 
-/// Platform cursor icon matching the effective active tool.
+/// Platform cursor icon matching the effective active tool. Draw hides it: the drumstick sprite
+/// (`paint_tool_cursor_badge`) is the cursor, so the pointer never shows twice (FIX-06).
 pub fn tool_cursor_icon(tool: ToolKind) -> egui::CursorIcon {
     match tool {
         ToolKind::Select => egui::CursorIcon::Default,
         ToolKind::Grab => egui::CursorIcon::PointingHand,
-        ToolKind::Draw | ToolKind::Erase | ToolKind::Range | ToolKind::Mute | ToolKind::Ramp => egui::CursorIcon::Crosshair,
+        ToolKind::Draw => egui::CursorIcon::None,
+        ToolKind::Erase | ToolKind::Range | ToolKind::Mute | ToolKind::Ramp => egui::CursorIcon::Crosshair,
     }
 }
 
@@ -345,6 +351,10 @@ pub fn paint_tool_cursor_badge(
     alt_override: bool,
     p: &Palette,
 ) {
+    if tool == ToolKind::Draw {
+        paint_drumstick_cursor(ctx, pointer, if alt_override { p.accent } else { p.text });
+        return;
+    }
     let badge_size = egui::vec2(22.0, 22.0);
     let screen = ctx.content_rect().shrink(4.0);
     let desired = pointer + egui::vec2(14.0, 16.0);
@@ -385,6 +395,18 @@ pub fn paint_tool_cursor_badge(
         };
         painter.text(rect.center(), Align2::CENTER_CENTER, glyph, crate::theme::semibold(11.0), ink);
     }
+}
+
+/// Paints the drumstick as the pointer itself (the OS cursor is hidden, `tool_cursor_icon`): a
+/// dark shadow then the `ink` sprite, with the bead tip (`DRUMSTICK_HOTSPOT`) on `pointer`.
+fn paint_drumstick_cursor(ctx: &egui::Context, pointer: Pos2, ink: Color32) {
+    let Some(tex) = crate::chrome::icon(ctx, "Drumstick") else { return };
+    let size = egui::vec2(24.0, 24.0);
+    let rect = Rect::from_min_size(pointer - size * DRUMSTICK_HOTSPOT, size);
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("dawsu-drumstick-cursor")));
+    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    painter.image(tex.id(), rect.translate(egui::vec2(1.0, 1.0)), uv, Color32::from_black_alpha(160));
+    painter.image(tex.id(), rect, uv, ink);
 }
 
 /// Computes the clamped viewport rectangle inside the overview `strip` so negative `start_ms` or

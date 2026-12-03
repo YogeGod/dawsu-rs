@@ -888,8 +888,8 @@ fn wave1_item7_active_tool_cursor_indicator_and_alt_override() {
     let lane_rect = harness.state().view.header_rects[0].1;
     let hover_pt = egui::pos2(lane_rect.right() + 120.0, lane_rect.center().y);
 
-    // 1. Select tool with Alt held over lanes must switch effective cursor to Draw (Crosshair)
-    //    and paint a floating cursor tool badge on the Tooltip layer.
+    // 1. Select tool with Alt held over lanes must switch the effective tool to Draw: the OS cursor
+    //    hides and the drumstick sprite paints with its tip on the pointer (FIX-06).
     harness.state_mut().app.set_tool(dawsu_editor::tools::ToolKind::Select);
     let inspect_hover = |harness: &mut egui_kittest::Harness<'_, crate::Native>, mods: egui::Modifiers| {
         let ctx = harness.ctx.clone();
@@ -916,8 +916,8 @@ fn wave1_item7_active_tool_cursor_indicator_and_alt_override() {
     let out_alt = inspect_hover(&mut harness, egui::Modifiers::ALT);
     assert_eq!(
         out_alt.platform_output.cursor_icon,
-        egui::CursorIcon::Crosshair,
-        "holding Alt with Select tool over lanes must resolve effective tool to Draw (Crosshair)"
+        egui::CursorIcon::None,
+        "holding Alt with Select tool over lanes must resolve effective tool to Draw (drumstick, OS cursor hidden)"
     );
     let has_badge = |out: &egui::FullOutput| {
         out.shapes.iter().any(|cs| {
@@ -930,9 +930,18 @@ fn wave1_item7_active_tool_cursor_indicator_and_alt_override() {
                 && bb.center().distance(hover_pt + egui::vec2(25.0, 27.0)) <= 6.0
         })
     };
+    // The drumstick sprite: a ~24 px image whose bead tip (`DRUMSTICK_HOTSPOT`) is on the pointer.
+    let has_drumstick = |out: &egui::FullOutput| {
+        out.shapes.iter().any(|cs| {
+            let bb = cs.shape.visual_bounding_rect();
+            bb.is_finite()
+                && (bb.width() - 24.0).abs() <= 1.0
+                && (bb.min + bb.size() * crate::timeline_ux::DRUMSTICK_HOTSPOT).distance(hover_pt) <= 1.5
+        })
+    };
     assert!(
-        has_badge(&out_alt),
-        "holding Alt over lanes must paint a floating cursor tool badge beside {hover_pt:?}"
+        has_drumstick(&out_alt) && !has_badge(&out_alt),
+        "holding Alt over lanes must paint the drumstick at {hover_pt:?}, not a badge beside it"
     );
     assert!(
         has_badge(&out_select),
@@ -942,7 +951,7 @@ fn wave1_item7_active_tool_cursor_indicator_and_alt_override() {
     // 2. Every editor tool renders its badge and platform cursor icon.
     for (tool, expected_cursor) in [
         (dawsu_editor::tools::ToolKind::Grab, egui::CursorIcon::PointingHand),
-        (dawsu_editor::tools::ToolKind::Draw, egui::CursorIcon::Crosshair),
+        (dawsu_editor::tools::ToolKind::Draw, egui::CursorIcon::None),
         (dawsu_editor::tools::ToolKind::Erase, egui::CursorIcon::Crosshair),
         (dawsu_editor::tools::ToolKind::Range, egui::CursorIcon::Crosshair),
         (dawsu_editor::tools::ToolKind::Mute, egui::CursorIcon::Crosshair),
@@ -951,7 +960,11 @@ fn wave1_item7_active_tool_cursor_indicator_and_alt_override() {
         harness.state_mut().app.set_tool(tool);
         let out = inspect_hover(&mut harness, egui::Modifiers::NONE);
         assert_eq!(out.platform_output.cursor_icon, expected_cursor, "tool {tool:?} cursor");
-        assert!(has_badge(&out), "tool {tool:?} must paint a floating cursor tool badge");
+        if tool == dawsu_editor::tools::ToolKind::Draw {
+            assert!(has_drumstick(&out) && !has_badge(&out), "Draw must paint the drumstick at the pointer, not a badge");
+        } else {
+            assert!(has_badge(&out), "tool {tool:?} must paint a floating cursor tool badge");
+        }
     }
 }
 
