@@ -526,4 +526,23 @@ mod tests {
         let reloaded = crate::Application::headless_persistent(save_root);
         assert_eq!(reloaded.preferences().right_zone_tab, "bookmarks");
     }
+
+    #[test]
+    fn vst3_always_on_top_persists_and_initializes_vst3_manager_on_boot() {
+        let fixture = Scratch::new("prefs_vst3_topmost");
+        let root = fixture.path("data");
+        std::fs::create_dir_all(&root).unwrap();
+
+        let mut app = crate::Application::headless_persistent(root.clone());
+        assert!(!app.preferences().vst3_always_on_top);
+        assert!(!app.vst3.always_on_top());
+
+        app.set_vst3_always_on_top(true);
+        assert!(app.preferences().vst3_always_on_top);
+        assert!(app.vst3.always_on_top());
+
+        let reloaded = crate::Application::headless_persistent(root);
+        assert!(reloaded.preferences().vst3_always_on_top);
+        assert!(reloaded.vst3.always_on_top());
+    }
 }

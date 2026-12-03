@@ -12,6 +12,28 @@ pub struct DebugDrawer {
     was_focused: Option<bool>,
 }
 
+/// Captures the Win32 main-window `HWND` from `eframe::CreationContext` so floating VST3
+/// plugin editors are owner-parented via `GWLP_HWNDPARENT` (`FIX-10`).
+#[cfg(target_os = "windows")]
+pub(crate) fn bind_main_window_hwnd(
+    cc: &eframe::CreationContext<'_>,
+    app: &mut dawsu_application::Application,
+) {
+    use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
+    if let Ok(handle) = cc.window_handle()
+        && let RawWindowHandle::Win32(win32) = handle.as_raw()
+    {
+        app.set_main_window_hwnd(win32.hwnd.get() as usize as u64);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn bind_main_window_hwnd(
+    _cc: &eframe::CreationContext<'_>,
+    _app: &mut dawsu_application::Application,
+) {
+}
+
 impl crate::Native {
     /// Creates a `Native` shell for `apps/ui-workbench` with zero network/audio overhead.
     pub fn new_workbench(mut app: dawsu_application::Application) -> Self {

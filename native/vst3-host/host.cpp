@@ -561,7 +561,6 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     if (msg == WM_ACTIVATEAPP && wp == FALSE && !alwaysOnTop)
     {
         SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }

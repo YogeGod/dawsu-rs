@@ -512,6 +512,10 @@ impl Vst3Manager {
         self
     }
 
+    /// Initializes the always-on-top preference before any editor opens.
+    pub fn with_always_on_top(mut self, enabled: bool) -> Self { self.always_on_top = enabled; self }
+    pub fn always_on_top(&self) -> bool { self.always_on_top }
+
     /// Updates the persistent blacklist path and reloads its entries.
     pub fn set_blacklist_path(&mut self, path: PathBuf) {
         self.blacklist = Vst3Blacklist::load(&path);
