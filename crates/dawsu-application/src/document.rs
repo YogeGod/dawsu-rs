@@ -87,10 +87,10 @@ impl Document {
             if recovery.is_some() && e.kind() == std::io::ErrorKind::NotFound {
                 format!(
                     "The difficulty is missing or moved. Put it back at {} and retry. Use Discard to remove this card.",
-                    path.display()
+                    dawsu_foundation::display_path(path)
                 )
             } else {
-                format!("Opening {}: {e}", path.display())
+                format!("Opening {}: {e}", dawsu_foundation::display_path(path))
             }
         })?;
         let bytes = std::fs::read(&canonical).map_err(|e| e.to_string())?;
@@ -842,7 +842,7 @@ impl PreparedSave {
                 return Err("Save cancelled before writing".into());
             }
             if sample_digest(path).as_ref() != Ok(expected) {
-                return Err(format!("{} changed since the Save review. Review Save again.", path.display()));
+                return Err(format!("{} changed since the Save review. Review Save again.", dawsu_foundation::display_path(path)));
             }
         }
         if cancel() {

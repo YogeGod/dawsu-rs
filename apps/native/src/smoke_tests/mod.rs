@@ -31,6 +31,29 @@ pub(crate) const CTRL: egui::Modifiers = egui::Modifiers::CTRL.plus(egui::Modifi
 pub(crate) const DEFAULT_SIZE: egui::Vec2 = egui::vec2(1600.0, 900.0);
 pub(crate) const CRAMPED_SIZE: egui::Vec2 = egui::vec2(1024.0, 640.0);
 
+/// Serializes Windows 11 WARP `wgpu` snapshot runs to avoid parallel adapter races
+/// (`emilk/egui#8918`). Callers running `egui_kittest` snapshot tests hold this guard.
+#[allow(dead_code)]
+pub(crate) fn warp_snapshot_guard() -> std::sync::MutexGuard<'static, ()> {
+    static WARP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    WARP_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[test]
+fn f12_toggles_debug_drawer_under_warp_guard() {
+    let _guard = warp_snapshot_guard();
+    let scratch = Scratch::new("f12-debug-drawer");
+    let mut harness = build_harness(&scratch);
+    harness.step();
+    assert!(!harness.state().debug_drawer.open);
+    harness.key_press(egui::Key::F12);
+    harness.step();
+    assert!(harness.state().debug_drawer.open);
+    harness.key_press(egui::Key::F12);
+    harness.step();
+    assert!(!harness.state().debug_drawer.open);
+}
+
 /// Builds a headless `egui_kittest` harness at an explicit viewport size in an isolated scratch
 /// data directory (no audio device, no `%LOCALAPPDATA%` writes).
 pub(crate) fn build_harness_with_size(scratch: &Scratch, size: egui::Vec2) -> Harness<'static, Native> {

@@ -1535,7 +1535,7 @@ impl WritePlan {
             moments_checked += report.moments_checked;
             bodies_checked += report.bodies_checked;
             let entry = ExportFileVerificationEntry {
-                path: target.path.display().to_string(),
+                path: dawsu_foundation::display_path(&target.path),
                 file_name: display_file_name(&target.path),
                 is_base: target.is_generated_base,
                 passed: report.passed,
@@ -1570,7 +1570,7 @@ impl WritePlan {
                 if current != target.expected {
                     return Err(format!(
                         "{} changed since this review. Nothing was written.",
-                        target.path.display()
+                        dawsu_foundation::display_path(&target.path)
                     ));
                 }
             }
@@ -1586,7 +1586,7 @@ impl WritePlan {
                     .unwrap_or_else(|| "unknown verification failure".into());
                 return Err(format!(
                     "Save verification stopped before writing {}: {reason}",
-                    target.path.display()
+                    dawsu_foundation::display_path(&target.path)
                 ));
             }
         }
@@ -1602,7 +1602,7 @@ impl WritePlan {
                     .unwrap_or_else(|| "unknown verification failure".into());
                 return Err(format!(
                     "Save verification stopped before writing {}: {reason}",
-                    target.path.display()
+                    dawsu_foundation::display_path(&target.path)
                 ));
             }
         }

@@ -84,7 +84,7 @@ fn parse_u32_digits(text: &str) -> Option<u32> {
 }
 
 fn file_name(path: &std::path::Path) -> String {
-    path.file_name().map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned())
+    path.file_name().map_or_else(|| dawsu_foundation::display_path(path), |n| n.to_string_lossy().into_owned())
 }
 
 fn display_label(path: &std::path::Path, all: &[&std::path::Path]) -> String {

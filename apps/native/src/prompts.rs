@@ -13,13 +13,7 @@ fn name_of(path: &Path) -> String {
 
 /// Strips Windows extended-length path prefixes (`\\?\` and `\\?\UNC\`) for UI display.
 pub fn display_path(raw: &str) -> String {
-    if let Some(rest) = raw.strip_prefix(r"\\?\") {
-        if rest.as_bytes().get(..4).is_some_and(|b| b.eq_ignore_ascii_case(br"UNC\")) {
-            return format!(r"\\{}", &rest[4..]);
-        }
-        return rest.to_string();
-    }
-    raw.to_string()
+    dawsu_foundation::display_path(raw)
 }
 
 /// Map › Generate hitsound difficulty… options modal (Tauri `openGenerate` in `editor/dialogs-copy.js`):

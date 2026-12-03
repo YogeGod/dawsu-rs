@@ -19,7 +19,9 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Io { step, path, source } => write!(f, "{step} failed for {}: {source}", path.display()),
+            Error::Io { step, path, source } => {
+                write!(f, "{step} failed for {}: {source}", crate::display_path(path))
+            }
         }
     }
 }

@@ -44,7 +44,7 @@ impl Folder {
             Self::Map | Self::Library | Self::LastExport => None,
         } {
             std::fs::create_dir_all(folder)
-                .map_err(|error| format!("Creating {label} {}: {error}", folder.display()))?;
+                .map_err(|error| format!("Creating {label} {}: {error}", dawsu_foundation::display_path(folder)))?;
         }
         open_directory(folder)
     }
@@ -54,7 +54,7 @@ impl Folder {
 /// Strips Windows `\\?\` verbatim prefixes so `explorer.exe` accepts canonical paths.
 pub fn open_directory(folder: &Path) -> Result<(), String> {
     if !folder.is_dir() {
-        return Err(format!("Folder is unavailable: {}", folder.display()));
+        return Err(format!("Folder is unavailable: {}", dawsu_foundation::display_path(folder)));
     }
 
     #[cfg(target_os = "windows")]
@@ -68,7 +68,7 @@ pub fn open_directory(folder: &Path) -> Result<(), String> {
         .arg(argument)
         .spawn()
         .map(|_| ())
-        .map_err(|error| format!("Opening folder {}: {error}", folder.display()))
+        .map_err(|error| format!("Opening folder {}: {error}", dawsu_foundation::display_path(folder)))
 }
 
 #[cfg(target_os = "windows")]

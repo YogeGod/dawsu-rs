@@ -432,7 +432,7 @@ fn export_active(app: &Application, drums: &DrumView, suggested_name: &str) -> R
     crate::toasts::show(crate::toasts::Input {
         tone: "success",
         title: "Saved drum map".into(),
-        body: path.display().to_string(),
+        body: dawsu_foundation::display_path(&path),
         ..Default::default()
     });
     Ok(())

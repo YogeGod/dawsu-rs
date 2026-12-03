@@ -1,0 +1,18 @@
+[package]
+name = "dawsu-ui-workbench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Lightweight zero-audio UI workbench for deterministic dawsu-native fixtures, viewport/DPI toggles, and visual inspection."
+
+[features]
+default = []
+inspection = ["dawsu-native/inspection", "eframe/inspection"]
+
+[dependencies]
+dawsu-application = { path = "../../crates/dawsu-application" }
+dawsu-foundation = { path = "../../crates/dawsu-foundation" }
+dawsu-native = { path = "../native" }
+eframe = "0.37.0"

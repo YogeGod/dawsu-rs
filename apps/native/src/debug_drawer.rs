@@ -1,0 +1,242 @@
+//! `F12` runtime debug drawer (`UI-INFRA-01`): egui `DebugOptions` toggles and
+//! live `theme::Palette` token editor with `theme.ron` save/reload.
+
+use crate::theme::{self, Palette};
+use eframe::egui::{self, Color32};
+use std::path::PathBuf;
+
+#[derive(Default)]
+pub struct DebugDrawer {
+    pub open: bool,
+    status: String,
+}
+
+impl crate::Native {
+    /// Creates a `Native` shell for `apps/ui-workbench` with zero network/audio overhead.
+    pub fn new_workbench(mut app: dawsu_application::Application) -> Self {
+        app.update_preferences(|p| p.auto_check_updates = false);
+        let mut native = Self::new(app, std::sync::Arc::new(dawsu_updater::StagedUpdate::default()), 1.0);
+        native.start.home = false;
+        native
+    }
+
+    /// Switches the shell into Keysounds mode (used by `apps/ui-workbench` fixtures).
+    pub fn open_keysounds_mode(&mut self) {
+        self.keys_mode = true;
+        self.start.home = false;
+    }
+
+    /// Opens the docked Mixer strip panel (used by `apps/ui-workbench` fixtures).
+    pub fn open_mixer(&mut self) {
+        self.app.update_preferences(|pr| pr.show_controller = true);
+        self.mixer.open = true;
+        self.view.mixer = true;
+        self.start.home = false;
+    }
+
+    /// Toggles the `F12` debug drawer programmatically.
+    pub fn toggle_debug_drawer(&mut self) {
+        self.debug_drawer.toggle();
+    }
+}
+
+impl DebugDrawer {
+    pub fn toggle(&mut self) {
+        self.open = !self.open;
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.key_pressed(egui::Key::F12)) {
+            self.open = !self.open;
+        }
+        if !self.open {
+            return;
+        }
+
+        let mut open = self.open;
+        egui::Window::new("Debug & Theme Tokens (F12)")
+            .id(egui::Id::unique("dawsu-debug-drawer"))
+            .open(&mut open)
+            .default_width(340.0)
+            .resizable(true)
+            .show(ctx, |ui| {
+                ui.heading("egui DebugOptions");
+                let mut debug = ui.style().debug;
+                let mut changed = false;
+                changed |= ui.checkbox(&mut debug.debug_on_hover, "Debug on hover").changed();
+                changed |= ui.checkbox(&mut debug.show_expand_width, "Show expand width").changed();
+                changed |= ui.checkbox(&mut debug.show_expand_height, "Show expand height").changed();
+                changed |= ui.checkbox(&mut debug.show_resize, "Show resize").changed();
+                changed |= ui
+                    .checkbox(&mut debug.show_interactive_widgets, "Show interactive widgets")
+                    .changed();
+                changed |= ui.checkbox(&mut debug.show_widget_hits, "Show widget hits").changed();
+                if changed {
+                    ctx.all_styles_mut(|s| s.debug = debug);
+                }
+
+                ui.separator();
+                ui.heading("Theme Tokens (live)");
+                let mut pal = theme::palette();
+                let mut pal_changed = false;
+                egui::Grid::new("debug-palette-grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
+                    pal_changed |= color_row(ui, "canvas", &mut pal.canvas);
+                    pal_changed |= color_row(ui, "panel", &mut pal.panel);
+                    pal_changed |= color_row(ui, "chrome", &mut pal.chrome);
+                    pal_changed |= color_row(ui, "control", &mut pal.control);
+                    pal_changed |= color_row(ui, "border", &mut pal.border);
+                    pal_changed |= color_row(ui, "text", &mut pal.text);
+                    pal_changed |= color_row(ui, "secondary", &mut pal.secondary);
+                    pal_changed |= color_row(ui, "muted", &mut pal.muted);
+                    pal_changed |= color_row(ui, "disabled", &mut pal.disabled);
+                    pal_changed |= color_row(ui, "accent", &mut pal.accent);
+                    pal_changed |= color_row(ui, "accent_ink", &mut pal.accent_ink);
+                    pal_changed |= color_row(ui, "error", &mut pal.error);
+                    pal_changed |= color_row(ui, "warning", &mut pal.warning);
+                });
+                if pal_changed {
+                    theme::set_palette(ctx, pal);
+                }
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Save theme.ron").clicked() {
+                        let path = theme_ron_path();
+                        let text = serialize_theme_ron(&pal);
+                        self.status = match dawsu_foundation::safe_write::write_new(&path, text.as_bytes()) {
+                            Ok(()) => format!("Saved {}", dawsu_foundation::display_path(&path)),
+                            Err(err) => format!("Save failed: {err}"),
+                        };
+                    }
+                    if ui.button("Load theme.ron").clicked() {
+                        let path = theme_ron_path();
+                        self.status = match std::fs::read_to_string(&path) {
+                            Ok(text) => {
+                                let loaded = parse_theme_ron(&text, pal);
+                                theme::set_palette(ctx, loaded);
+                                format!("Loaded {}", dawsu_foundation::display_path(&path))
+                            }
+                            Err(err) => format!("Load failed: {err}"),
+                        };
+                    }
+                    if ui.button("Reset").clicked() {
+                        theme::set_palette(ctx, theme::DARK);
+                        self.status = "Reset palette to DARK.".into();
+                    }
+                });
+                if !self.status.is_empty() {
+                    ui.label(egui::RichText::new(&self.status).small().color(theme::palette().muted));
+                }
+            });
+        self.open = open;
+    }
+}
+
+fn color_row(ui: &mut egui::Ui, label: &str, color: &mut Color32) -> bool {
+    ui.label(label);
+    let changed = ui.color_edit_button_srgba(color).changed();
+    ui.end_row();
+    changed
+}
+
+fn theme_ron_path() -> PathBuf {
+    dawsu_application::data_folder().join("theme.ron")
+}
+
+fn hex_of(c: Color32) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+}
+
+fn parse_hex(raw: &str) -> Option<Color32> {
+    let hex = raw.trim().trim_matches('"').trim_start_matches('#');
+    if hex.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some(Color32::from_rgb(r, g, b))
+}
+
+pub fn serialize_theme_ron(p: &Palette) -> String {
+    format!(
+        "(\n\
+         \x20\x20canvas: \"{}\",\n\
+         \x20\x20panel: \"{}\",\n\
+         \x20\x20chrome: \"{}\",\n\
+         \x20\x20control: \"{}\",\n\
+         \x20\x20border: \"{}\",\n\
+         \x20\x20text: \"{}\",\n\
+         \x20\x20secondary: \"{}\",\n\
+         \x20\x20muted: \"{}\",\n\
+         \x20\x20disabled: \"{}\",\n\
+         \x20\x20accent: \"{}\",\n\
+         \x20\x20accent_ink: \"{}\",\n\
+         \x20\x20error: \"{}\",\n\
+         \x20\x20warning: \"{}\",\n\
+         )\n",
+        hex_of(p.canvas),
+        hex_of(p.panel),
+        hex_of(p.chrome),
+        hex_of(p.control),
+        hex_of(p.border),
+        hex_of(p.text),
+        hex_of(p.secondary),
+        hex_of(p.muted),
+        hex_of(p.disabled),
+        hex_of(p.accent),
+        hex_of(p.accent_ink),
+        hex_of(p.error),
+        hex_of(p.warning),
+    )
+}
+
+pub fn parse_theme_ron(text: &str, base: Palette) -> Palette {
+    let mut out = base;
+    for line in text.lines() {
+        let Some((key, val)) = line.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        let val = val.trim().trim_end_matches(',');
+        let Some(c) = parse_hex(val) else {
+            continue;
+        };
+        match key {
+            "canvas" => out.canvas = c,
+            "panel" => out.panel = c,
+            "chrome" => out.chrome = c,
+            "control" => out.control = c,
+            "border" => out.border = c,
+            "text" => out.text = c,
+            "secondary" => out.secondary = c,
+            "muted" => out.muted = c,
+            "disabled" => out.disabled = c,
+            "accent" => out.accent = c,
+            "accent_ink" => out.accent_ink = c,
+            "error" => out.error = c,
+            "warning" => out.warning = c,
+            _ => {}
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn theme_ron_roundtrips_edited_palette_tokens() {
+        let mut custom = theme::DARK;
+        custom.canvas = Color32::from_rgb(0x11, 0x12, 0x13);
+        custom.accent = Color32::from_rgb(0xaa, 0xbb, 0xcc);
+        custom.border = Color32::from_rgb(0x3f, 0x3f, 0x48);
+        let ron = serialize_theme_ron(&custom);
+        let parsed = parse_theme_ron(&ron, theme::DARK);
+        assert_eq!(parsed.canvas, custom.canvas);
+        assert_eq!(parsed.accent, custom.accent);
+        assert_eq!(parsed.border, custom.border);
+        assert_eq!(parsed.text, custom.text);
+    }
+}

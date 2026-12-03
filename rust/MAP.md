@@ -1,7 +1,8 @@
-# MAP: dawsu! to a pure Rust app
+# MAP: dawsu! Pure-Rust Migration Log (Completed)
 
-Goal: `apps/native` (egui) does everything the Tauri app does; then Yoge decides the cutover and
-the Svelte/JS frontend is deleted. Decisions: [DECISIONS.md](DECISIONS.md) (ADR-001 to ADR-007).
+> **Status (2026-12-03):** Migration completed and shipped in `v1.6.0-alpha.1` (19 workspace crates in root `Cargo.toml`, `apps/native` sole frontend). For active roadmap and current crate map, see [docs/MASTER_ROADMAP.md](../docs/MASTER_ROADMAP.md) and [HANDOFF.md](HANDOFF.md). The wave table below is preserved as historical record.
+
+Goal (historical): `apps/native` (egui) replaces the legacy frontend. Decisions: [DECISIONS.md](DECISIONS.md) (ADR-001 to ADR-007).
 Inventory and risks from `rust-anything analyze`: [research/analyze-2026-11-29.md](research/analyze-2026-11-29.md).
 
 A session claims one unit before it starts (`claimed by <session> <date>`), and marks it `done`

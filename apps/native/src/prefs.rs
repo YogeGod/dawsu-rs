@@ -500,7 +500,7 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
 
 fn this_map(ui: &mut egui::Ui, app: &mut Application) {
     ui.label(RichText::new("This map").strong());
-    caption(ui, &app.document().map(|d| d.path.display().to_string()).unwrap_or_default());
+    caption(ui, &app.document().map(|d| dawsu_foundation::display_path(&d.path)).unwrap_or_default());
     ui.horizontal(|ui| {
         ui.label("Song offset (ms)");
         let mut offset = app.song_offset();
@@ -550,12 +550,12 @@ fn general(ui: &mut egui::Ui, app: &mut Application) {
     ui.separator();
     ui.label(RichText::new("osu! Songs folder").strong());
     caption(ui, "Used to browse mapsets and resolve default hitsounds.");
-    let songs = app.preferences().songs_folder.display().to_string();
+    let songs = dawsu_foundation::display_path(&app.preferences().songs_folder);
     if path_row(ui, if songs.is_empty() { "Not configured" } else { &songs }, "Change…") {
         pick_songs(app);
     }
     ui.label(RichText::new("Sample library folder").strong());
-    let library = app.preferences().hitsound_library.as_ref().map(|p| p.display().to_string());
+    let library = app.preferences().hitsound_library.as_ref().map(dawsu_foundation::display_path);
     if path_row(ui, library.as_deref().unwrap_or("No library folder selected"), "Add folder…") {
         pick_library(app);
     }
@@ -593,12 +593,12 @@ fn general(ui: &mut egui::Ui, app: &mut Application) {
 
 fn folders(ui: &mut egui::Ui, app: &mut Application) {
     ui.label(RichText::new("Songs folder").strong());
-    let songs = app.preferences().songs_folder.display().to_string();
+    let songs = dawsu_foundation::display_path(&app.preferences().songs_folder);
     if path_row(ui, if songs.is_empty() { "Not configured" } else { &songs }, "Choose…") {
         pick_songs(app);
     }
     ui.label(RichText::new("Hitsound library").strong());
-    let library = app.preferences().hitsound_library.as_ref().map(|p| p.display().to_string());
+    let library = app.preferences().hitsound_library.as_ref().map(dawsu_foundation::display_path);
     ui.horizontal(|ui| {
         if path_row(ui, library.as_deref().unwrap_or("Not configured"), "Choose…") {
             pick_library(app);

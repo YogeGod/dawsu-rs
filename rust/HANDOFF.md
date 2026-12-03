@@ -1,39 +1,33 @@
-# Handoff: dawsu! to a pure Rust app
+# Handoff: dawsu! Pure-Rust Workspace
 
-Where it stands (2026-12-01): **all waves (0 to 5, including W5-3 cutover and Looks 12–15 visual parity pass) are DONE.** `apps/tauri` and the Svelte/JS UI are deleted; `dawsu-native` (`v0.2.0-alpha.1`) is the sole app in the workspace (`default-members = ["apps/native"]`). Start screen, shared modals/Node Graph/Command Palette/Quick Start, docked timeline Mixer, Keysounds mode + sticky Generate footer, and main editor polish (selected-lane highlight, red problem-hit rings, Map preview grip, header anti-overlap) are all verified visually and tested. Ready for push + fresh independent `/ready-review` on PR #171 and merge to `main`.
-- W0: dawsu-native opens a map and plays; the view snapshot is shared (`dawsu_application::view`); dawsu!'s theme.
-- W1: bar ruler, song row and overview; transport and go-to-time; lane headers with mute and solo.
-- W2: editing through the editor's own tools, snap and keymap; the Inspector; the menu bar and the Ctrl+K palette; the samples browser.
+**Status (2026-12-03, `v1.6.0-alpha.1`):** The pure-Rust desktop app (`apps/native`, package `dawsu-native`, `egui 0.37` / `eframe` / `winit` / `wgpu`) is the sole frontend in the workspace (`default-members = ["apps/native"]`). Active engineering execution follows [docs/MASTER_ROADMAP.md](../docs/MASTER_ROADMAP.md).
 
-- W3-1: the Drums view from the backend's `drum_view` (native keeps a `DrumView` as the Tauri app does), the drum instrument slot with its Edit icon, Drum Map Setup and the Drum Map Editor.
+## Workspace layout (19 `Cargo.toml` members)
 
-- W3-2: Keysounds mode, the piano roll on the timeline (`roll.rs`) through the backend's `keysounds_action` JSON (`keysounds.rs` holds the summary model and the ported helpers; recorded cases in `apps/native/src/cases/keysounds.json`).
+- `apps/native` (`dawsu-native`) — `egui 0.37` UI, timeline canvas, pointer FSMs, texture caches, native windowing.
+- `crates/dawsu-foundation` — stdlib-only core primitives, atomic `safe_write`, `display_path`, MIDI, FFT, time types.
+- `crates/dawsu-editor` — viewport/timeline abstractions and editing primitives decoupled from rendering.
+- `crates/dawsu-editor-composer` — multi-lane timeline composition and MIDI/drum editing mechanics.
+- `crates/dawsu-editor-nodal` — node-graph editor model and presentation state.
+- `crates/dawsu-application` — thin orchestrator (session state, async jobs, `ViewStateToken`, command dispatch).
+- `crates/dawsu-hitsounding` — domain rules, cross-diff hit matching, copy planning, volume envelopes, diagnostics.
+- `crates/dawsu-keysounding` — piano roll domain, MIDI alignment, polyphony/overlap trimming, keysound export.
+- `crates/dawsu-audio` — lock-free real-time DSP, sample-accurate scheduling, device streaming.
+- `crates/dawsu-audio-instruments` — VST3 / SF2 / SFZ hosting, SHM audio (`native/vst3-host`), offline bouncing.
+- `crates/dawsu-osu-format` — byte-faithful `.osu` AST parser/serializer (v3–v14 & v128) and `.osz` I/O.
+- `crates/dawsu-stems` — local stem separation listening aid (`+ Stem` / `T` flip).
+- `crates/dawsu-graph` / `crates/dawsu-graph-audio` — graph runtime and offline audio/detection recipes.
+- `crates/dawsu-songs` / `crates/dawsu-media-pool` — Songs indexing and sample library metadata cache.
+- `crates/dawsu-export` / `crates/dawsu-updater` — export packaging and SemVer self-updater.
+- `crates/dawsu-test-support` — shared test fixtures and deterministic test helpers.
 
-- W3-3: the Mixer tab (`mixer.rs`): buses, lane strips, master, faders and meters, a strip's VST3 inserts.
+## Build and verification
 
-- W4-1: the editor's questions as dialogs (`prompts.rs`) and the Export window (`export.rs`).
+```powershell
+cargo test --workspace --locked
+cargo check --workspace --no-default-features
+cargo clippy --workspace --all-targets -- -D warnings
+node --test tools/verify-handoff.test.mjs tools/mv-oracle/oracle.test.mjs
+```
 
-- W4-2: the drum hit detection window (`drum_detect.rs`) and Separate drums (AI) (`stems.rs`); menu rows the native app answers itself are listed in `menus::WINDOWS`.
-
-- W4-3: the node graph window (`graph_window.rs`) over the ported `node-graph.js` helpers (`node_graph.rs`).
-
-- W4-4: the bounce dialogs and Generate [Keysounds] (`bounce.rs`), Preferences (`prefs.rs`), the start screen (`start.rs`), the Quick start tour (`quick_start.rs`).
-
-Next: wave 5 (MAP.md); each unit's Left column lists what wave 4 left out.
-
-Live checks: the VST3 host sidecar is not in this worktree; point `DAWSU_VST3_HOST` at
-`E:\dawsu-build\vst3-host-build\bin\dawsu_vst3_host.exe`. A recent Tauri build for side-by-sides is
-`E:\dawsu-build\wt\capture-v5\target\debug\dawsu-tauri.exe` (read-only; it opens maps through its
-file dialog). Run both with `LOCALAPPDATA` set to a scratch folder, and kill `dawsu_vst3_host.exe` with
-the apps, or the next build of the exe fails with "Access is denied". The VST3 scan is not kept between runs: Scan VST3 launches every installed plug-in (about 2.5 minutes here), so a live VST3 check costs one scan per launch.
-Draft PR: https://github.com/YogeGod/dawsu-rs/pull/171 (not for merging until the native app covers every feature).
-
-Build and run (own target dir; never share it with another worktree):
-
-    CARGO_TARGET_DIR=<worktree>/target cargo run -p dawsu-native -- "<path to a .osu>"
-
-Screenshots of an egui window: capture the desktop region (`gdigrab -i desktop` with the window's
-client rect), not `gdigrab -i title=...`, which can return stale frames for GPU-drawn windows.
-
-Load the `rust-anything` skill for logic modules (it ports `ui/src/lib` code inside the wave that
-needs it) and read MAP.md before claiming a unit.
+One-command handoff gate: `node tools/verify-handoff.mjs --auto`.

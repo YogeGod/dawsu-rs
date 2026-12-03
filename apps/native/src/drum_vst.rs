@@ -132,7 +132,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
                             "Choose VST3 drum instrument…".to_string()
                         }
                     },
-                    |path| installed.iter().find(|i| &i.1 == path).map_or_else(|| path.display().to_string(), |i| i.0.clone()),
+                    |path| installed.iter().find(|i| &i.1 == path).map_or_else(|| dawsu_foundation::display_path(path), |i| i.0.clone()),
                 );
                 ui.add_enabled_ui(!scanning, |ui| {
                     egui::ComboBox::from_id_salt("drum-vst-pick").selected_text(shown).width(260.0).show_ui(ui, |ui| {
@@ -165,7 +165,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
                     && let Some(path) = rfd::FileDialog::new().set_title("Save Drum VST3 state").set_file_name("drums-state.bin").add_filter("VST3 state", &["bin", "vststate"]).save_file()
                 {
                     state.status = match app.save_drum_vst_session_state().map_err(|e| e.to_string()).and_then(|b64| dawsu_foundation::safe_write::write_new(&path, b64.as_bytes()).map_err(|e| e.to_string())) {
-                        Ok(()) => format!("Saved state to {}", path.display()),
+                        Ok(()) => format!("Saved state to {}", dawsu_foundation::display_path(&path)),
                         Err(error) => error,
                     };
                 }
@@ -173,7 +173,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
                     && let Some(path) = rfd::FileDialog::new().set_title("Load Drum VST3 state").add_filter("VST3 state", &["bin", "vststate"]).pick_file()
                 {
                     state.status = match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|raw| app.restore_drum_vst_state_b64(raw.trim()).map_err(|e| e.to_string())) {
-                        Ok(()) => format!("Loaded state from {}", path.display()),
+                        Ok(()) => format!("Loaded state from {}", dawsu_foundation::display_path(&path)),
                         Err(error) => error,
                     };
                 }
