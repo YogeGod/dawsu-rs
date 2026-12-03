@@ -1,5 +1,5 @@
-//! FIX-09: the top bar's transport sits on the window's centre line where the menus leave room,
-//! the map name shrinks to make that room, and nothing overlaps.
+//! FIX-09 / P2-01b: the top bar's transport sits on the window's centre line at every common
+//! width (the six menus fold into one button when they would stop it), and nothing overlaps.
 
 use super::{build_harness_with_size, copy_synthetic_multi_diff, open_copied_map};
 use dawsu_test_support::Scratch;
@@ -10,8 +10,7 @@ fn transport_rect(harness: &egui_kittest::Harness<'_, crate::Native>) -> egui::R
     crate::top_bar::last_transport_rect(&harness.ctx).expect("transport drawn")
 }
 
-/// 1920 px: centred on the window to 1 px. 1600 and 1280 px: the menus stop the transport short
-/// of the centre, so the map name shrinks to its 120 px floor and the transport sits right after it.
+/// Centred on the window to 1 px at 1920, 1600 and 1280 px, menus folded or not.
 #[test]
 fn transport_centered_at_1280_and_1920() {
     for width in [1920.0, 1600.0, 1280.0] {
@@ -24,18 +23,15 @@ fn transport_centered_at_1280_and_1920() {
         let window_center = harness.ctx.content_rect().center().x;
         let chip = harness.get_by_label_contains("[Hitsounds]").rect();
         assert!(chip.right() <= transport.left(), "{width} px: map name {chip:?} overlaps transport {transport:?}");
-        if width >= 1920.0 {
-            assert!(
-                (transport.center().x - window_center).abs() <= 1.0,
-                "{width} px window: transport centre {} vs window centre {window_center}",
-                transport.center().x
-            );
-            let export = harness.get_by_label("Export…").rect();
-            assert!(transport.right() <= export.left(), "{width} px: transport overlaps Export…");
-        } else {
-            assert!(chip.width() <= 121.0, "{width} px: map name shrinks to make room, got {}", chip.width());
-            assert!(transport.center().x > window_center, "{width} px: transport sits right of centre, nearest the menus allow");
-        }
+        assert!(
+            (transport.center().x - window_center).abs() <= 1.0,
+            "{width} px window: transport centre {} vs window centre {window_center}",
+            transport.center().x
+        );
+        let export = harness.get_by_label("Export…").rect();
+        assert!(transport.right() <= export.left(), "{width} px: transport overlaps Export…");
+        let menus_end = harness.query_by_label("Menus").or_else(|| harness.query_by_label("Help")).expect("menus drawn").rect().right();
+        assert!(menus_end <= chip.left(), "{width} px: menus overlap the map name");
     }
 }
 
@@ -57,4 +53,33 @@ fn long_diff_name_truncates_without_overlap() {
     assert!(chip.right() <= transport.left(), "map name {chip:?} overlaps transport {transport:?}");
     let export = harness.get_by_label("Export…").rect();
     assert!(transport.right() <= export.left(), "transport overlaps Export…");
+}
+
+/// P2-01b: on a narrow window the six menus fold into one "Menus" button whose popup holds the
+/// same menus as submenus; on a wide window the six menus show as before.
+#[test]
+fn narrow_window_menus_fold_into_one_button() {
+    let scratch = Scratch::new("kittest-p2-01b-fold");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness_with_size(&scratch, egui::vec2(1280.0, 900.0));
+    open_copied_map(&mut harness, source.clone());
+    harness.run_steps(3);
+    assert!(harness.query_by_label("File").is_none(), "1280 px: File is not a top-level menu");
+    harness.get_by_label("Menus").click();
+    harness.run_steps(2);
+    harness.get_by_label("File").hover();
+    harness.run_steps(2);
+    harness.get_by_label("File").click();
+    harness.run_steps(2);
+    assert!(harness.query_all_by_label_contains("Open map").next().is_some(), "File > Open map… is reachable from the folded menu");
+
+    let scratch = Scratch::new("kittest-p2-01b-wide");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness_with_size(&scratch, egui::vec2(1920.0, 900.0));
+    open_copied_map(&mut harness, source);
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Menus").is_none(), "1920 px: no fold button");
+    for menu in ["File", "Edit", "Playback", "Map", "View", "Help"] {
+        assert!(harness.query_all_by_label(menu).next().is_some(), "1920 px: {menu} menu shows");
+    }
 }

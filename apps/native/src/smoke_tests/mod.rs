@@ -297,14 +297,31 @@ pub(crate) fn selection_count(native: &Native) -> usize {
         .map_or(0, |s| s.count)
 }
 
-/// Opens a top-level menu (`File`, `Edit`, `Map`, `View`, etc.) and clicks an item by label.
-/// Matches either exact `item` or `"{item} <shortcut>"` (when egui appends shortcut text in AccessKit),
-/// and picks the dropdown item horizontally aligned with the opened top-level menu below the bar.
-pub(crate) fn click_menu_item(harness: &mut Harness<'_, Native>, menu: &str, item: &str) {
+/// Opens a top-level menu (`File`, `Edit`, `Map`, `View`, etc.). When the menus are folded into
+/// the "Menus" button (narrow windows, P2-01b) it opens that first, then the menu's submenu.
+/// Returns the menu's rect and whether it was folded.
+pub(crate) fn open_menu(harness: &mut Harness<'_, Native>, menu: &str) -> (egui::Rect, bool) {
+    let folded = harness.query_by_label(menu).is_none() && harness.query_by_label("Menus").is_some();
+    if folded {
+        harness.get_by_label("Menus").click();
+        harness.run_steps(2);
+        harness.get_by_label(menu).hover();
+        harness.run_steps(2);
+    }
     let menu_btn = harness.get_by_label(menu);
     let menu_rect = menu_btn.rect();
     menu_btn.click();
     harness.run_steps(2);
+    (menu_rect, folded)
+}
+
+/// Opens a top-level menu (`File`, `Edit`, `Map`, `View`, etc.) and clicks an item by label.
+/// Matches either exact `item` or `"{item} <shortcut>"` (when egui appends shortcut text in AccessKit),
+/// and picks the dropdown item horizontally aligned with the opened top-level menu below the bar.
+/// When the menus are folded into the "Menus" button (narrow windows, P2-01b), it opens that first
+/// and picks the item from the submenu that opens to the right of `menu`.
+pub(crate) fn click_menu_item(harness: &mut Harness<'_, Native>, menu: &str, item: &str) {
+    let (menu_rect, folded) = open_menu(harness, menu);
     let matches: Vec<_> = harness
         .query_all_by_label_contains(item)
         .filter(|n| {
@@ -327,8 +344,13 @@ pub(crate) fn click_menu_item(harness: &mut Harness<'_, Native>, menu: &str, ite
     let dropdown: Vec<_> = matches
         .into_iter()
         .filter(|n| {
-            n.rect().top() >= menu_rect.bottom() - 2.0
-                && (n.rect().left() - menu_rect.left()).abs() < 120.0
+            if folded {
+                // The submenu opens just right of its row (egui may shift it up to fit the window).
+                (n.rect().left() - menu_rect.right()).abs() < 40.0
+            } else {
+                n.rect().top() >= menu_rect.bottom() - 2.0
+                    && (n.rect().left() - menu_rect.left()).abs() < 120.0
+            }
         })
         .collect();
     assert!(

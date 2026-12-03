@@ -109,7 +109,7 @@
     {
       "id": "P2-01b",
       "phase": 2,
-      "title": "FIX-09: Centered transport; narrow-window layout needs a user decision (menus end ~418 px, transport ~567 px: 1280 px cannot centre with full menus)",
+      "title": "FIX-09: Centered transport; menus fold into one Menus button when they would push it off centre (user decision 2026-12-03, P2-02 S6)",
       "crates": ["dawsu-native"],
       "model": "opus",
       "effort": "medium",
