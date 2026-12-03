@@ -425,7 +425,10 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
             _ => dawsu_editor::tools::ToolKind::Select,
         };
         let eff = crate::timeline_ux::effective_tool(roll_base, alt && roll_base == dawsu_editor::tools::ToolKind::Select);
-        let cursor = if eff == dawsu_editor::tools::ToolKind::Erase || eff == dawsu_editor::tools::ToolKind::Draw || landing.is_some() {
+        // Draw: the drumstick sprite is the cursor (FIX-06), so the OS cursor hides.
+        let cursor = if eff == dawsu_editor::tools::ToolKind::Draw {
+            egui::CursorIcon::None
+        } else if eff == dawsu_editor::tools::ToolKind::Erase || landing.is_some() {
             egui::CursorIcon::Crosshair
         } else if let Some((_, edge)) = hit {
             if edge { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::Grab }
