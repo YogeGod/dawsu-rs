@@ -397,7 +397,7 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
     let (scale, left, top) = fit(f64::from(rect.width()), f64::from(rect.height()));
     let at = |(x, y): (f64, f64)| Pos2::new(rect.left() + (left + x * scale) as f32, rect.top() + (top + y * scale) as f32);
     painter.rect_stroke(egui::Rect::from_min_max(at((0.0, 0.0)), at(PLAYFIELD)), 0.0, Stroke::new(1.0, Color32::from_gray(0x30)), egui::StrokeKind::Inside);
-    let time = app.position_ms();
+    let time = app.visual_position_ms();
     let r = (model.radius * scale) as f32;
 
     // Follow points between consecutive objects of a combo, from one's end to the next's start.

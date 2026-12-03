@@ -65,10 +65,13 @@ impl Application {
         self.audio.as_ref().is_some_and(|a| a.is_playing())
     }
     pub fn position_ms(&self) -> f64 {
-        self.audio
-            .as_ref()
-            .map(|a| a.position_ms())
-            .unwrap_or(self.playback_start)
+        self.audio.as_ref().map_or(self.playback_start, AudioEngine::position_ms)
+    }
+    pub fn visual_position_ms(&self) -> f64 {
+        self.audio.as_ref().map_or(self.playback_start, AudioEngine::visual_position_ms)
+    }
+    pub fn output_latency_ms(&self) -> f64 {
+        self.audio.as_ref().map_or(0.0, AudioEngine::output_latency_ms)
     }
     /// Stationary playback-start anchor used by Return-to-Playback on stop.
     pub fn return_position_ms(&self) -> f64 {
