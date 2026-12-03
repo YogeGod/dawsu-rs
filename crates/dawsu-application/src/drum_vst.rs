@@ -330,7 +330,7 @@ impl LiveAudioSource for DrumVstLiveSource {
         self.events.clear();
         let release_frames = ((sample_rate / 10) as usize).max(1); // 100 ms like v3.1.4
 
-        if self.needs_reset {
+        if self.needs_reset || (!is_playing && self.last_block_end_ms.is_some()) {
             self.needs_reset = false;
             self.active_releases.clear();
             self.last_block_end_ms = None;
@@ -384,10 +384,6 @@ impl LiveAudioSource for DrumVstLiveSource {
                 }
             }
         } else {
-            if self.last_block_end_ms.is_some() {
-                self.active_releases.clear();
-                self.midi_state.flush_channel(9, 0, &mut self.events, MAX_EVENTS);
-            }
             self.last_block_end_ms = None;
         }
 
@@ -758,5 +754,61 @@ mod tests {
         assert_eq!(recorded[0][0].status, NOTE_ON_CH10);
         assert_eq!(recorded[0][0].data1, 24);
         assert_eq!(recorded[0][0].offset, 0);
+    }
+
+    #[test]
+    fn stop_transition_flushes_timeline_and_preserves_live_preview_note_and_release() {
+        let (proc, calls) = RecordingProcessor::new(0.25);
+        let (handle, mut source) = DrumVstLiveHandle::new(
+            "vst3-stop-preview".into(),
+            "Test Kit".into(),
+            "kit.vst3".into(),
+            None,
+            true,
+            Box::new(proc),
+        );
+        handle.set_schedule(vec![DrumMidiCue { at_ms: 0.0, note: 36, velocity: 110 }]);
+        let mut l = [0.0f32; 512];
+        let mut r = [0.0f32; 512];
+
+        // Block 0: playing triggers timeline kick 36.
+        source.process_timeline_block(&mut l, &mut r, 48_000, true, 0.0, 1.0);
+
+        // Block 1: stop playback while simultaneously previewing snare 38.
+        handle.preview(38, 105);
+        source.process_timeline_block(&mut l, &mut r, 48_000, false, 0.0, 1.0);
+
+        // Advance > 100 ms (4800 frames = 10 blocks of 512 frames) while stopped so preview 38 releases.
+        for _ in 0..10 {
+            source.process_timeline_block(&mut l, &mut r, 48_000, false, 0.0, 1.0);
+        }
+
+        let recorded = calls.lock().unwrap();
+        let stop_block = &recorded[1];
+        assert!(
+            stop_block.iter().any(|e| e.status == NOTE_OFF_CH10 && e.data1 == 36),
+            "stop block must flush active timeline note 36: {stop_block:?}"
+        );
+        assert!(
+            stop_block.iter().any(|e| e.status == CC_CH10 && e.data1 == 64 && e.data2 == 0),
+            "stop block must emit CC 64 = 0: {stop_block:?}"
+        );
+        assert!(
+            stop_block.iter().any(|e| e.status == CC_CH10 && e.data1 == CC_ALL_NOTES_OFF),
+            "stop block must emit CC 123 = 0: {stop_block:?}"
+        );
+        assert_eq!(
+            stop_block.last().map(|e| (e.status, e.data1)),
+            Some((NOTE_ON_CH10, 38)),
+            "preview NoteOn(38) must arrive after stop-flush CCs: {stop_block:?}"
+        );
+        assert!(
+            !stop_block.iter().any(|e| e.status == NOTE_OFF_CH10 && e.data1 == 38),
+            "stop flush must not emit NoteOff for the new preview note 38: {stop_block:?}"
+        );
+        assert!(
+            recorded[2..].iter().any(|blk| blk.iter().any(|e| e.status == NOTE_OFF_CH10 && e.data1 == 38)),
+            "preview note 38 must retain its active_releases entry and release after ~100 ms"
+        );
     }
 }
