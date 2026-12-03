@@ -18,7 +18,7 @@ pub const OSZ_LIMIT_BYTES: f64 = 10.0 * 1024.0 * 1024.0;
 
 /// `formatMegabytes`: binary megabytes, two places.
 pub fn format_megabytes(bytes: f64) -> String {
-    format!("{} MB", crate::node_graph::fixed(bytes.max(0.0) / (1024.0 * 1024.0), 2))
+    format!("{} MB", crate::colour::fixed(bytes.max(0.0) / (1024.0 * 1024.0), 2))
 }
 
 /// `budgetTone`: `over` past the limit, `caution` from 85 % of it, else `safe`.
@@ -72,7 +72,7 @@ fn sample_bank<'a>(ui: &mut egui::Ui, samples: &'a [Value]) -> Option<&'a Value>
                 }
                 ui.vertical(|ui| {
                     ui.label(RichText::new(name).strong());
-                    let peak = sample["peakDbfs"].as_f64().map_or_else(|| "—".into(), |d| format!("{} dBFS", crate::node_graph::fixed(d, 1)));
+                    let peak = sample["peakDbfs"].as_f64().map_or_else(|| "—".into(), |d| format!("{} dBFS", crate::colour::fixed(d, 1)));
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(format!("{} ms · {peak}", sample["durationMs"].as_u64().unwrap_or(0))).small().color(p.secondary));
                         if sample["silent"].as_bool() == Some(true) {

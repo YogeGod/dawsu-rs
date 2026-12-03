@@ -112,7 +112,7 @@ pub fn mapset_samples(scene: &SceneSnapshot) -> Vec<(String, usize)> {
 /// `previewLength`: v3's `"0.21 s"`.
 #[cfg(test)]
 pub fn preview_length(ms: f64) -> String {
-    format!("{} s", crate::node_graph::fixed(ms / 1000.0, 2))
+    format!("{} s", crate::colour::fixed(ms / 1000.0, 2))
 }
 
 /// `outlineBars`: one bar per peak in a box `peaks.len()` wide and 1 high, centred on the middle

@@ -34,3 +34,42 @@ Partially landed, left passes:false (operator: flip P0-01 only):
 - P2-05: FIX-11 culling (#210) merged; decoupled playhead/meters + Phase 2 gate not done.
 
 spec-auditor: VERDICT: PASS (no blocking defects).
+
+## 2026-12-03 — P1-01 Remove Drum Detection & Node Graph; keep + Stem (PASS)
+Base: chore/roadmap-harness @ 1013780. Branch: worktree-p1-01-remove-drum-detection.
+Plan: docs/plans/2026-12-03-roadmap-v2-autonomous-harness.md Phase R (R-01..R-05).
+
+Removed:
+- Crates dawsu-graph, dawsu-graph-audio, dawsu-editor-nodal (workspace members, deps, Cargo.lock).
+- dawsu-application drum_detect.rs, node_graph.rs, tests node_graph_app.rs + node_graph_e2e.rs; Application
+  fields drum/node_graph, is_listening(), ListenOwner::DrumDetect, keysound `sync_drum_track` action.
+- dawsu-native drum_detect.rs, node_graph.rs, graph_window.rs, cases/{drum-detect,node-graph}.json, menu rows
+  drumDetection/nodeGraph, timeline viewer overlay, chrome::teal_button (dead), Prefs "Use VST3 sounds for drum
+  map" switch (only reader was detection routing; deviation from R-01's "move").
+- EditorScope::Nodal. Project fields drum_lanes / node_graph_bindings (old files still load).
+- docs/screenshots/node-graph.png; docs, wiki, issue templates, rust/*.md, MASTER_ROADMAP updated; CHANGELOG.md added.
+
+Kept / moved:
+- + Stem: separateDrumsAi, attachDrumStem, clearDrumStem, T toggle (toggle_monitor_stem) unchanged.
+- drum_classify (drum-map sample classification), composer batch API, KeysoundTrack.is_drum_sync (saved files).
+- fixed/js_number/js_number_text -> apps/native/src/colour.rs (+ test js_number_helpers_match_js).
+- classic-3.1.4/create.json -> crates/dawsu-editor-composer/tests/fixtures; grid_shift/on_grid inlined in batch.rs.
+
+Tests removed with removed code: graph crates' suites, node_graph_app/e2e, native drum_detect/node_graph/graph_window
+tests, keysound sync_drum_track test, 3.1.4 FFT/Hann/curve bit-parity (FFT still covered by foundation tests/fft.rs).
+Tests added/adapted: project removed_feature_tests (old keys load, drop on save; drum_vst/drum_map_json/drum_stem_path
+survive), menus_have_no_detection_or_graph_items, media_preview owner test, async_jobs background-jobs test,
+editor NotInScope via hitsound-only catalog.
+
+verify_cmds (P1-01):
+- cargo check --workspace --tests --message-format=short -> exit 0 ("Finished `dev` profile ... in 5.71s")
+- cargo nextest run --workspace -> "1643 tests run: 1643 passed, 10 skipped"
+Also: clippy --workspace --all-targets -D warnings clean; cargo check --workspace --no-default-features clean;
+node tools/verify-handoff.mjs --auto -> ALL CHECKS PASSED (run before audit fixes); node --test verify-handoff.test.mjs 7/7.
+
+Open (not blocking): crate AGENTS.md lines (apps/native, dawsu-audio, dawsu-editor, dawsu-stems) still list
+dawsu-graph* as forbidden — rule-file edit was denied by the permission system; vault proposal
+agents/context-proposals/2026-12-03-p1-01-graph-crates-removed.md. palette.rs test data keeps a "Drum hit detection…"
+label (re-recording 360 cases needed). MASTER_ROADMAP.md:95 historical `dawsu-graph-stems` mention.
+
+spec-auditor: first pass FAIL (leftovers), fixed; second pass VERDICT: PASS.

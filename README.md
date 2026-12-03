@@ -23,7 +23,6 @@ New to dawsu!? Read [Setting Up](docs/wiki/Setting-Up.md) and walk through [Firs
 - **Shared Base Layer across difficulties:** Capture a difficulty as the mapset's **Shared Base** and project it across your spread with live `matched`, `empty`, and `orphaned` counts, non-destructive per-difficulty **Lane rules**, and green-line-only **Volume curves** that create zero extra sample mixes.
 - **Drums, AI Drum Stems & Keysounding:**
   - Switch to **Drums** mode with 11 built-in drum map presets, host Drum VST3 instruments, and bounce kits with a `.osz` 10 MB ranking-size gauge.
-  - Detect kicks and snares with **Drum hit detection…** or customize detection stages visually in **Node graph…**.
   - Optionally isolate drums locally on your CPU with **Separate drums (AI)…** (`T` flips between Song and Drums; no audio is ever uploaded).
   - Compose melodic keysounds in the inline **Keysounding Piano Roll** using the built-in `.sf2` / `.sfz` sampler, VST3 instruments, musical typing (`Alt+K`), live MIDI recording, MIDI import/export, mania hitsound import, and deduplicated bouncing.
 - **Verified Save & Export Review:** Untouched `.osu` lines stay byte-identical on **Save** (`Ctrl+S`), backups are saved outside your mapset folder (with **Revert mapset to original…** and **Undo revert**), and **Export…** gives you target coverage bars, **▶ Listen** auditioning, line-by-line `.osu` diffs, Ranking Criteria sample auto-fix, and a 4-part pre-write read-back check.
@@ -39,7 +38,7 @@ New to dawsu!? Read [Setting Up](docs/wiki/Setting-Up.md) and walk through [Firs
 | [Setting Up](docs/wiki/Setting-Up.md) | Installing on Windows, audio output, Songs folder, shortcuts, and connecting with osu! |
 | [First Project](docs/wiki/First-Project.md) | Using the built-in practice mapset, navigating the timeline, placing hits, and saving |
 | [Shared Base & Export](docs/wiki/Shared-Base-and-Export.md) | Multi-difficulty Shared Base, Lane rules, green-line Volume curves, and Export Review |
-| [Drums, Stems & Keysounds](docs/wiki/Drums-Stems-and-Keysounds.md) | Drum VST3 kits, AI drum stems, Drum Hit Detection, Node Graph, Piano Roll, and MIDI |
+| [Drums, Stems & Keysounds](docs/wiki/Drums-Stems-and-Keysounds.md) | Drum VST3 kits, AI drum stems, Piano Roll, and MIDI |
 | [FAQ](docs/wiki/FAQ.md) | File safety, backups, osu!lazer/osu!stable rules, updates, and common questions |
 | [Reporting Bugs](docs/wiki/Reporting-Bugs.md) | Finding crash logs, writing clear bug reports, and requesting features |
 

@@ -38,7 +38,7 @@ body:
         - Timeline editing / Selection / Tools / Snap
         - Audio playback / Output device / Waveform
         - Shared Base layer / Export / Read-back check
-        - Drums / Drum detection / Node Graph / AI Stem separation
+        - Drums / AI Stem separation
         - Keysounds / Piano roll / VST3 / SF2-SFZ / MIDI
         - osu! connection (Open from osu! / Reload in osu!)
         - Crash / Installer / Auto-updater

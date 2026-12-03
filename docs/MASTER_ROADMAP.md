@@ -27,7 +27,6 @@
   * `crates/dawsu-foundation` — Shared core primitives, types, and low-level workspace utilities.
   * `crates/dawsu-editor` — Core editor state, viewport/timeline abstractions, and editing primitives decoupled from rendering.
   * `crates/dawsu-editor-composer` — Multi-lane/timeline composition and Cubase-grade MIDI/drum editing mechanics.
-  * `crates/dawsu-editor-nodal` — Node-graph editor model and presentation state for audio/detection pipelines.
   * `crates/dawsu-application` — Project orchestration, undo/redo transactions, active diff selection, pre-apply snapshots, bookmarks, save/export coordination.
   * `crates/dawsu-hitsounding` — Domain rules, cross-diff hit matching, copy planning, volume envelopes, conflict resolution, Ranking Criteria diagnostics.
   * `crates/dawsu-keysounding` — Piano roll domain, MIDI alignment, polyphony/overlap trimming, keysound export.
@@ -35,7 +34,6 @@
   * `crates/dawsu-audio-instruments` — VST3 / SF2 / SFZ hosting, SHM audio (`native/vst3-host`), MIDI event scheduling, offline drum bouncing.
   * `crates/dawsu-osu-format` — Byte-faithful `.osu` AST parser/serializer (v3–v14 & v128), minimal green-line rasterization.
   * `crates/dawsu-stems` — Local stem separation listening aid (`+ Stem` / `T` flip).
-  * `crates/dawsu-graph` / `crates/dawsu-graph-audio` — Graph runtime and unified offline audio/detection recipes.
   * `crates/dawsu-songs` / `crates/dawsu-media-pool` / `crates/dawsu-export` / `crates/dawsu-updater` — Songs indexing, sample library, export packaging, SemVer self-updates.
   * `crates/dawsu-test-support` — Shared test fixtures, harnesses, and deterministic testing helpers.
 
@@ -45,7 +43,7 @@
 3. **Byte-Identical Untouched `.osu` Lines:** Never reformat, reorder, or corrupt untouched lines, breaks, comments, line endings, or BOMs.
 4. **5% Slider-End & Spinner-End Mute Immunity:** Bulk volume edits, group automation, and multi-diff copies must preserve intentional 5% silent slider/spinner ends unless explicitly overridden.
 5. **Skin-Fallback & Canonical Naming Safety:** Keep default skin sounds dry and untouched; target custom mapset samples for FX prints; map canonical VST3 bounces to legal osu! sample slots (`drum-hitnormal`, `soft-hitclap`, `normal-hitclap`).
-6. **2026 Ranking Criteria AI-Policy Boundary:** Frame `dawsu-stems` (`+ Stem`, `T` flip) strictly as an RC-safe human listening aid. Quarantine all automated onset-to-hitsound detection inside one place (`dawsu-graph-audio` / `dawsu-editor-nodal`) behind an explicit unranked/reference warning.
+6. **2026 Ranking Criteria AI-Policy Boundary:** Frame `dawsu-stems` (`+ Stem`, `T` flip) strictly as an RC-safe human listening aid. Automated onset-to-hitsound detection was removed (P1-01, 2026-12-03); it must not return.
 7. **Paranoid Non-Destructive Safety:** Auto-backup `.osu` files outside the mapset directory before every write, keep full undo history, run pre-commit read-back checks, and never delete samples without dry-run auditioning + Backup Trash.
 8. **Zero Idle CPU Spin:** Call `ctx.request_repaint()` only while playing, dragging, animating meters, or immediately after async loads/mode switches.
 9. **Plain osu! Vocabulary in UI & Docs:** Use concrete osu! mapper language (lanes, diffs, green lines, samplesets, buttons, panels, tabs). Avoid corporate SaaS filler and frontend jargon ("pill", "chip", "popover", "modal").
@@ -61,7 +59,6 @@ Stay pinned to **`egui 0.37`** until companion crates migrate to `egui 0.38.0` (
   * `egui_taffy` `0.16.0` (Flexbox/Grid for Start filters, centered transport, Mixer footer; set `max_passes = NonZeroUsize::new(2)` and explicit `TextWrapMode::Truncate` / `Extend`)
   * `egui_table` `0.11.0` (virtualized resizable tables for Media browser Folder/Pack column, Drum Map Editor, and Bounce VST3 modal)
   * `egui_dnd` `0.18.0` (drag-and-drop lane/section/FX reordering)
-  * `egui-snarl` `0.13.0` (typed node graph backing `dawsu-editor-nodal`)
   * `egui-notify` `0.24.0` (thread-safe toasts for background stem/bounce workers)
   * `rfd` `0.17.2` — switch synchronous `FileDialog` calls to **`rfd::AsyncFileDialog`** so playhead keeps redrawing
   * *Optional as needed:* `egui_tiles` `0.18.0` (N-way Cubase multi-zone splits) or `egui_dock` `0.22.0`; `shadcn-egui` `0.8.0` (`oetiker/shadcn-egui`, not `egui-shadcn`); `egui_knob` `0.6.4` (`egui ^0.37`); `egui-pop-phosphor` (standalone Phosphor fork for `egui 0.37`); `egui_colors` `0.14.0`; `egui-file-dialog` `0.16.0` (disable Windows canonicalization); `egui_component` (use GitHub `dev` branch only if wanting `0.4.0` on `egui 0.37`).
@@ -133,10 +130,8 @@ Stay pinned to **`egui 0.37`** until companion crates migrate to `egui 0.38.0` (
 * **`WF-01` — Unify the 4 Multi-Diff Entry Points (`dawsu-hitsounding/copy.rs`, `dawsu-export`, `dawsu-application/export.rs`, `base_layer.rs`, `apps/native`):**
   * One pure projection pipeline (`Master/Base State -> Per-Diff Planner -> Diff Preview & A/B Audition -> Minimal Green-Line Writer`) backing both `Export...` and secondary `Copy...` with identical option labels.
   * Copy Review Transparency (Slices A–C): exact match distance & miss reasons (`missed outside tolerance`, `missing sample`, `suppressed by override`), unmatched-first list with jump-to-timestamp & A/B downbeat loop, honest warning when 0 matched (never green *"Read-back check passed"* alongside `0 matched`), explicit slider-part editing with 5% mute immunity and explicit slider-end samplesets, and mathematically minimal green-line compilation (zero barcoding).
-* **`WF-02` — 2026 RC AI-Policy Compliance & Detection Consolidation (`dawsu-application/drum_detect.rs`, `drum_classify.rs`, `dawsu-stems`, `dawsu-graph-audio`, `dawsu-editor-nodal`, `apps/native`):**
+* **`WF-02` — 2026 RC AI-Policy Compliance (`dawsu-stems`, `apps/native`):** Done 2026-12-03 (P1-01): drum hit detection and its graph editor were removed, since osu! RC forbids automated hitsound placement.
   * Keep `dawsu-stems` (`+ Stem` / `T` flip) prominent as an RC-safe human listening aid.
-  * Retire duplicated `drum_detect.rs` / `drum_classify.rs` into **Node Graph → Simple Flow** (`dawsu-graph-audio` + `dawsu-editor-nodal`).
-  * Gate automated hit placement behind an explicit unranked/reference Ranking Criteria warning and require manual confirmation.
 * **`RC-01` — Live Inline RC Guardrails & 1-Click Conflict Resolver (`dawsu-hitsounding`, `apps/native`, `tools/mv-oracle`):** Live checks for >5 ms peak delay, <25 ms duration, banned MP3 hitsounds, stereo imbalance, 0-byte / non-44-byte `blank.wav`, active hits ≤10%–20% (excluding 5% slider/spinner ends), long unhitsounded stretches, leftover `[Hitsounds]` diff, `.osz` upload size budget (5 MB + 10 MB/min; 10 MB drumkit gauge), mania chord duplicates, taiko finisher snap bans, single-index conflict `F8` jump + 1-click Auto-Fix, and *"Verify with MV"* (`POST localhost:5005/beatmap/runChecks`).
 * **`RC-02` — Unused Files Dry-Run Cleanup, Backup Timeline & Panic Recovery (`dawsu-application/app_save_io.rs`, `apps/native`):** Dry-run auditioning + Backup Trash for unused `.wav`/`.ogg` (respecting slider reverses/custom indices); pre-apply snapshots + pinned Original restore point; external `recovery/` crash-restore banner on Start Screen.
 * **`LAZER-01` — Stable ↔ Lazer Round-Trip & Ephemeral Folder Resilience (`dawsu-osu-format`, `dawsu-application/osu_link.rs`, `osu_watch.rs`, `tools/lazer-oracle`):** Bump `tools/lazer-oracle` `osu.Game` NuGet packages to latest late-2026 release; guarantee Soft/Drum green lines and custom-filename addition banks round-trip identically in stable and lazer; keep sample references resilient when `osu!lazer` closes `Edit externally` temp folders.

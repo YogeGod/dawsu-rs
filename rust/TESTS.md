@@ -27,7 +27,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | drum-instrument | Ported | `drums.rs` |
 | drum-map-editor | Ported | `drums.rs` |
 | drum-vst3 | Ported (GM notes, per-lane VST tag lit / dim / none; Native test) | `drums.rs`, `drum_vst.rs`, `timeline.rs` |
-| drum-window | Ported | `drum_detect.rs` |
+| drum-window | Removed 2026-12-03 (P1-01, osu! RC) | — |
 | editor-menu | Native test | `menus.rs` (every command in the catalogue; toggles read back) |
 | export-review-pane | Tauri only (CSS wrapping) | — |
 | export-window | Ported (choices, preview, the export rule); Missing: what MAP.md W4-1 lists as left | `export.rs` |
@@ -47,7 +47,7 @@ Status of each file (2026-11-30, a first pass by file: each test name has not ye
 | micro-hud | Not ported: nothing in Tauri calls `showMicroHud`, so the toolbar never shows there either (only the test sets it) | — |
 | midi | Ported (helpers, `importArgs`, `importToast`'s text; Native test) and File › Import MIDI…'s modal: tracks, tempo, offset, snap, velocity | `keysounds.rs`, `midi_import.rs` |
 | mixer-fx | Ported (`stripFxKey`, `wetDryPercent`, `latencyLabel`) and the wrapper bar (`fx_bar`: power, order, A/B, Copy, mix, window, Pin, Undo/Redo, Add FX, PDC; W3-3) | `mixer.rs` |
-| node-graph | Ported | `node_graph.rs` (391 view cases) |
+| node-graph | Removed 2026-12-03 (P1-01, osu! RC) | — |
 | piano-roll | Ported | `keysounds.rs` |
 | playhead-group | Ported: the Playhead group (Follow and Return as the menu toggles, Centre for this window, waiting without a map, while busy, and Centre for Follow) | `transport.rs`, `main.rs` |
 | popovers | Ported: `clampSnapPart`, `tripletSnapAction`, `stepLaneHeight`, the lane filter (Native test from Tauri's cases), Grid options and Lane options, and the Time signatures dialog behind it and View › Time signatures… (`time_sig.rs`, a Native test of Tauri's Apply rules) | `popovers.rs`, `tools.rs` |

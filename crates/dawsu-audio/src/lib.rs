@@ -1019,7 +1019,7 @@ pub struct Mixer {
     pub limiter_enabled: bool,
     sample_rate: u32,
     voices: Vec<Voice>,
-    /// The one Listen clip (drum hit detection's review): a new one replaces it.
+    /// The one Listen clip (Media Preview): a new one replaces it.
     listen: Option<Voice>,
     active_cues: Vec<usize>,
     cue_index: CueIndex,

@@ -1,5 +1,4 @@
-//! The radix-2 FFT (3.1.4's `DrumOnsets.Fft`). Bit equality with 3.1.4 is checked in
-//! `dawsu-graph-audio`'s parity tests, which hold the fixture.
+//! The radix-2 FFT (3.1.4's `DrumOnsets.Fft`), checked against known spectra and a naive DFT.
 
 use dawsu_foundation::fft::{fft, twiddles};
 use std::f64::consts::PI;

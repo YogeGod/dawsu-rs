@@ -129,6 +129,72 @@ pub(crate) fn js_round(v: f64) -> f64 {
     (v + 0.5).floor()
 }
 
+/// JS `toFixed`: the value's exact decimal digits rounded at `digits`, a half going up (Rust's
+/// formatting sends an exact half to even, and scaling first rounds 7.3499… up).
+pub fn fixed(v: f64, digits: usize) -> String {
+    if !v.is_finite() {
+        return js_number_text(v);
+    }
+    // 60 places hold every digit of an f64 below 1e21 (JS writes larger ones in exponent form).
+    let exact = format!("{:.60}", v.abs());
+    let (int, frac) = exact.split_once('.').unwrap_or((&exact, ""));
+    let mut kept: Vec<u8> = int.bytes().chain(frac.bytes().take(digits)).collect();
+    if frac.as_bytes().get(digits).is_some_and(|d| *d >= b'5') {
+        let mut i = kept.len();
+        loop {
+            if i == 0 {
+                kept.insert(0, b'1');
+                break;
+            }
+            i -= 1;
+            if kept[i] == b'9' {
+                kept[i] = b'0';
+            } else {
+                kept[i] += 1;
+                break;
+            }
+        }
+    }
+    let int_len = kept.len() - digits;
+    let mut out = String::from(if v < 0.0 { "-" } else { "" });
+    out.push_str(std::str::from_utf8(&kept[..int_len]).unwrap_or("0"));
+    if digits > 0 {
+        out.push('.');
+        out.push_str(std::str::from_utf8(&kept[int_len..]).unwrap_or(""));
+    }
+    out
+}
+
+/// A number as JS writes it (no `.0` on a whole number).
+pub fn js_number_text(v: f64) -> String {
+    if v.is_nan() {
+        "NaN".into()
+    } else if v.fract() == 0.0 && v.abs() < 1e21 {
+        format!("{}", v as i64)
+    } else {
+        format!("{v}")
+    }
+}
+
+/// JS `Number(text)`: trimmed, empty is 0, `0x`/`0o`/`0b` and `Infinity` read, anything else NaN.
+pub fn js_number(text: &str) -> f64 {
+    let t = text.trim();
+    if t.is_empty() {
+        return 0.0;
+    }
+    for (prefix, radix) in [("0x", 16), ("0X", 16), ("0o", 8), ("0O", 8), ("0b", 2), ("0B", 2)] {
+        if let Some(digits) = t.strip_prefix(prefix) {
+            return u64::from_str_radix(digits, radix).map_or(f64::NAN, |n| n as f64);
+        }
+    }
+    match t.trim_start_matches(['+', '-']) {
+        "Infinity" => return if t.starts_with('-') { f64::NEG_INFINITY } else { f64::INFINITY },
+        rest if rest.chars().any(|c| c.is_alphabetic() && c != 'e' && c != 'E') => return f64::NAN,
+        _ => {}
+    }
+    t.parse().unwrap_or(f64::NAN)
+}
+
 /// A `#rrggbb` hex as an egui colour (grey for anything else), with `alpha`.
 pub fn colour32(hex: &str, alpha: u8) -> Color32 {
     if !is_hex(hex) {
@@ -141,6 +207,22 @@ pub fn colour32(hex: &str, alpha: u8) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn js_number_helpers_match_js() {
+        assert_eq!(fixed(1.005, 2), "1.00");
+        assert_eq!(fixed(2.5, 0), "3");
+        assert_eq!(fixed(9.995, 2), "9.99");
+        assert_eq!(fixed(9.96, 1), "10.0");
+        assert_eq!(fixed(-0.25, 1), "-0.3");
+        assert_eq!(fixed(f64::INFINITY, 2), "inf");
+        assert_eq!(js_number_text(3.0), "3");
+        assert_eq!(js_number_text(f64::NAN), "NaN");
+        assert_eq!(js_number(" 0x1f "), 31.0);
+        assert_eq!(js_number(""), 0.0);
+        assert_eq!(js_number("-Infinity"), f64::NEG_INFINITY);
+        assert!(js_number("12px").is_nan());
+    }
 
     // Recorded from the original: ui/src/lib/colour.js run in Node (2026-11-30).
     const SHADES: [(Option<&str>, [&str; 5]); 84] = [

@@ -1,5 +1,5 @@
-//! The batch step (composer TDD R23): many detected hits as one undo step. The 3.1.4 parity cases
-//! come from `dawsu-graph-audio`'s classic fixture (`create.json`).
+//! The batch step (composer TDD R23): many hits as one undo step. The 3.1.4 parity cases come from
+//! the classic fixture (`tests/fixtures/classic-3.1.4/create.json`).
 
 use dawsu_editor::tempo::{TempoMap, TimingSection};
 use dawsu_editor_composer::{
@@ -7,7 +7,6 @@ use dawsu_editor_composer::{
     quantize_stamp_volume,
 };
 use dawsu_foundation::{SampleIdentity, SongTime};
-use dawsu_graph_audio::classic::{grid_shift, on_grid};
 use dawsu_hitsounding::{Decompiled, Place, decompile};
 use dawsu_osu_format::OsuFile;
 use serde_json::Value;
@@ -38,6 +37,50 @@ fn grid(time: f64, divisor: u32) -> (f64, f64) {
     ((time / step).round_ties_even() * step, step)
 }
 
+/// The map's beat grid: the nearest line for a beat divisor and that division's length in ms.
+type GridSnap<'a> = &'a dyn Fn(f64, u32) -> (f64, f64);
+
+fn median_f64(mut values: Vec<f64>) -> f64 {
+    values.sort_by(f64::total_cmp);
+    let n = values.len();
+    if n % 2 == 1 { values[n / 2] } else { (values[n / 2 - 1] + values[n / 2]) / 2.0 }
+}
+
+/// 3.1.4's constant lag of hits behind the grid: the median delta, refined twice over deltas within
+/// 25 ms; 0 with fewer than 8 deltas or a lag beyond 50 ms.
+fn grid_shift(times: impl IntoIterator<Item = f64>, snap: GridSnap, divisor: u32) -> f64 {
+    let deltas: Vec<f64> = times.into_iter().filter_map(|t| {
+        let (snapped, step) = snap(t, divisor);
+        (step.is_finite() && step > 0.0).then_some(t - snapped)
+    }).collect();
+    if deltas.len() < 8 {
+        return 0.0;
+    }
+    let mut shift = median_f64(deltas.clone());
+    for _ in 0..2 {
+        let near: Vec<f64> = deltas.iter().copied().filter(|x| (x - shift).abs() <= 25.0).collect();
+        if near.len() < 8 {
+            break;
+        }
+        shift = median_f64(near);
+    }
+    if shift.abs() <= 50.0 { shift } else { 0.0 }
+}
+
+/// 3.1.4's nearest line of any allowed division within `min(20 ms, step / 3)` of `time - shift`.
+fn on_grid(time: f64, snap: GridSnap, divisors: &[u32], shift: f64) -> Option<f64> {
+    let time = time - shift;
+    let mut best: Option<f64> = None;
+    for &divisor in divisors {
+        let (snapped, step) = snap(time, divisor);
+        let tolerance = if step.is_finite() && step > 0.0 { 20.0_f64.min(step / 3.0) } else { f64::INFINITY };
+        if (snapped - time).abs() <= tolerance && best.is_none_or(|b| (snapped - time).abs() < (b - time).abs()) {
+            best = Some(snapped);
+        }
+    }
+    best
+}
+
 fn hit(name: &str, time: f64, strength: f64) -> BatchHit {
     BatchHit { time, lane: lane(name), strength, grid: on_grid(time, &grid, &[4], 0.0) }
 }
@@ -65,7 +108,7 @@ fn classic_options_reproduce_3_1_4_auto_fill() {
     let path = std::env::var_os("CARGO_MANIFEST_DIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")))
-        .join("../dawsu-graph-audio/tests/fixtures/classic-3.1.4/create.json");
+        .join("tests/fixtures/classic-3.1.4/create.json");
     let fixture: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     for case in fixture["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
@@ -128,7 +171,7 @@ fn classic_options_reproduce_3_1_4_auto_fill() {
             assert_eq!(ours, theirs, "{label} hits");
             if step["apply"].as_bool().unwrap() {
                 let steps = undo_steps(&mut c);
-                c.add_batch("Drum hit detection", &hits, &options).unwrap();
+                c.add_batch("Batch hits", &hits, &options).unwrap();
                 assert_eq!(undo_steps(&mut c) - steps, step["undo_steps_added"].as_u64().unwrap() as usize, "{label} undo");
             }
         }
@@ -153,7 +196,7 @@ fn undo_steps(c: &mut Composer) -> usize {
 fn applying_is_one_undo_step_and_selects_the_added_hits() {
     let mut c = composer();
     let before = c.hitsounds().clone();
-    let report = c.add_batch("Drum hit detection", &[hit("kick", 1010.0, 0.9), hit("snare", 1490.0, 0.8),
+    let report = c.add_batch("Batch hits", &[hit("kick", 1010.0, 0.9), hit("snare", 1490.0, 0.8),
         hit("kick", 1260.0, 0.7)], &BatchOptions::default()).unwrap();
     assert_eq!((report.counts.added, report.counts.on_objects, report.counts.loose), (3, 2, 1));
     assert_eq!(hits_on(&c, "kick"), vec![(1000.0, true), (1250.0, false)]);
@@ -167,12 +210,12 @@ fn applying_is_one_undo_step_and_selects_the_added_hits() {
 #[test]
 fn a_batch_that_adds_nothing_adds_no_undo_step() {
     let mut c = composer();
-    let report = c.add_batch("Drum hit detection", &[], &BatchOptions::default()).unwrap();
+    let report = c.add_batch("Batch hits", &[], &BatchOptions::default()).unwrap();
     assert_eq!(report.counts.added, 0);
     assert!(!c.history.can_undo());
-    c.add_batch("Drum hit detection", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default()).unwrap();
+    c.add_batch("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default()).unwrap();
     let version = c.history.version();
-    let again = c.add_batch("Drum hit detection", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default()).unwrap();
+    let again = c.add_batch("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default()).unwrap();
     assert_eq!((again.counts.added, again.counts.duplicates), (0, 1));
     assert_eq!(c.history.version(), version);
     assert_eq!(undo_steps(&mut c), 1);
@@ -183,7 +226,7 @@ fn refused_while_an_undo_step_is_open() {
     let mut c = composer();
     c.history.begin("Drag");
     let version = c.history.version();
-    assert_eq!(c.add_batch("Drum hit detection", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default()).err(),
+    assert_eq!(c.add_batch("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default()).err(),
         Some(BatchRefusal::StepOpen));
     assert_eq!(c.history.version(), version);
     assert!(hits_on(&c, "kick").is_empty());
@@ -193,7 +236,7 @@ fn refused_while_an_undo_step_is_open() {
 fn refused_when_a_target_lane_no_longer_exists() {
     let mut c = composer();
     let gone = BatchHit { lane: SampleIdentity::File("gone.wav".into()), ..hit("kick", 1000.0, 1.0) };
-    assert_eq!(c.add_batch("Drum hit detection", &[hit("kick", 1000.0, 1.0), gone.clone()], &BatchOptions::default()).err(),
+    assert_eq!(c.add_batch("Batch hits", &[hit("kick", 1000.0, 1.0), gone.clone()], &BatchOptions::default()).err(),
         Some(BatchRefusal::MissingLane(gone.lane.clone())));
     assert!(c.hitsounds().lane(&gone.lane).is_none());
     assert!(hits_on(&c, "kick").is_empty());
@@ -204,7 +247,7 @@ fn refused_when_a_target_lane_no_longer_exists() {
 fn hits_attach_only_to_object_moments() {
     let mut c = composer();
     // A tom hit with no object at 1200 makes a no-object moment there.
-    c.add_batch("Drum hit detection", &[hit("tom", 1250.0, 1.0)], &BatchOptions::default()).unwrap();
+    c.add_batch("Batch hits", &[hit("tom", 1250.0, 1.0)], &BatchOptions::default()).unwrap();
     // A kick 10 ms from that moment is within the object distance but must not attach to it as an object.
     let plan = c.plan_batch(&[hit("kick", 1240.0, 1.0)], &BatchOptions::default());
     assert!(matches!(plan.rows[0].lands, Lands::Loose));
@@ -214,14 +257,14 @@ fn hits_attach_only_to_object_moments() {
 #[test]
 fn loose_hits_share_no_object_moments() {
     let mut c = composer();
-    c.add_batch("Drum hit detection", &[hit("kick", 1252.0, 0.9), hit("snare", 1248.0, 0.8)], &BatchOptions::default())
+    c.add_batch("Batch hits", &[hit("kick", 1252.0, 0.9), hit("snare", 1248.0, 0.8)], &BatchOptions::default())
         .unwrap();
     let loose: Vec<_> = c.hitsounds().moments().iter().filter(|m| m.place() == Place::NoObject).collect();
     assert_eq!(loose.len(), 1);
     assert_eq!(loose[0].time().ms(), 1250.0);
     assert_eq!(loose[0].volume(), c.insert_volume);
     // A later batch reuses the moment made earlier.
-    c.add_batch("Drum hit detection", &[hit("tom", 1251.0, 1.0)], &BatchOptions::default()).unwrap();
+    c.add_batch("Batch hits", &[hit("tom", 1251.0, 1.0)], &BatchOptions::default()).unwrap();
     assert_eq!(c.hitsounds().moments().iter().filter(|m| m.place() == Place::NoObject).count(), 1);
 }
 
@@ -298,7 +341,7 @@ fn the_range_includes_its_start_and_excludes_its_end() {
     assert!(matches!(plan.rows[3].lands, Lands::Flagged));
     assert_eq!(plan.rows[3].time, 1010.0);
     let before = c.hitsounds().moments().len();
-    c.add_batch("Drum hit detection", &[hit("kick", 1010.0, 0.5), hit("snare", 1260.0, 1.0)], &options).unwrap();
+    c.add_batch("Batch hits", &[hit("kick", 1010.0, 0.5), hit("snare", 1260.0, 1.0)], &options).unwrap();
     let added: Vec<f64> = c.hitsounds().moments()[before..].iter().map(|m| m.time().ms()).collect();
     assert_eq!(added, vec![1250.0]);
     assert!(c.hitsounds().moments().iter().filter(|m| m.has_hit(&lane("kick")) || m.has_hit(&lane("snare")))
@@ -309,7 +352,7 @@ fn the_range_includes_its_start_and_excludes_its_end() {
 fn a_loose_hit_reuses_the_nearest_no_object_moment() {
     let mut c = composer();
     let at = |time: f64, line: f64| BatchHit { grid: Some(line), ..hit("tom", time, 1.0) };
-    c.add_batch("Drum hit detection", &[at(1248.9, 1248.9), at(1251.1, 1251.1)], &BatchOptions::default()).unwrap();
+    c.add_batch("Batch hits", &[at(1248.9, 1248.9), at(1251.1, 1251.1)], &BatchOptions::default()).unwrap();
     let plan = c.plan_batch(&[BatchHit { grid: Some(1250.5), ..hit("kick", 1250.5, 1.0) }], &BatchOptions::default());
     assert!(matches!(plan.rows[0].lands, Lands::Loose));
     assert_eq!(plan.rows[0].time, 1251.1);
@@ -319,7 +362,7 @@ fn a_loose_hit_reuses_the_nearest_no_object_moment() {
 fn applying_shows_a_hidden_target_lane() {
     let mut c = composer();
     c.history.apply("Hide", false, |h| { h.set_lane_hidden(&lane("kick"), true); Ok::<_, ()>(()) }).unwrap();
-    c.add_batch("Drum hit detection", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default()).unwrap();
+    c.add_batch("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default()).unwrap();
     assert!(!c.hitsounds().is_lane_hidden(&lane("kick")));
 }
 

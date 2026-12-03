@@ -2,7 +2,7 @@
 
 [Setting Up](Setting-Up.md) · [First Project](First-Project.md) · [Shared Base & Export](Shared-Base-and-Export.md) · [Drums, Stems & Keysounds](Drums-Stems-and-Keysounds.md) · [FAQ](FAQ.md) · [Reporting Bugs](Reporting-Bugs.md)
 
-Beyond sample-lane editing, **dawsu!** includes drum kit mapping and VST3 hosting, optional local AI drum stem separation, visual drum detection via the Node Graph, and an inline Keysounding Piano Roll.
+Beyond sample-lane editing, **dawsu!** includes drum kit mapping and VST3 hosting, optional local AI drum stem separation, and an inline Keysounding Piano Roll.
 
 ## 1. Drums Mode & Drum VST3 Kits
 
@@ -25,23 +25,9 @@ To make dense tracks easier to hear when mapping drums or percussion:
 - Press `T` anytime in the editor to flip playback between the full **Song** and the isolated **Drum stem**.
 - Already have a drum stem `.wav`/`.mp3`/`.ogg`? Use **Playback → Attach drum stem…** to load your own file, or **Playback → Clear drum stem** / **Remove downloaded model** inside the dialog to free disk space.
 
-## 3. Drum Hit Detection & Node Graph
+The drum stem is a listening and waveform aid only. dawsu! never detects or places hits for you: the osu! Ranking Criteria forbid automated hitsound placement, so Drum hit detection and the Node graph were removed.
 
-dawsu! offers two ways to detect kicks, snares, and drum rhythms from either the song or a drum stem:
-
-- **Quick review (`Map → Drum hit detection…`):** Pick **Song** or **Drum stem**, assign target lanes for **Kicks** and **Snares**, adjust **Sensitivity**, **Snap to objects within (ms)**, and **Beat grid**, audition/uncheck proposed hits in the review list, and apply them as one Undo step.
-- **Visual pipeline (`Map → Node graph…`):** Open the dedicated Node Graph window to inspect and tune the detection chain in **Simple Flow** or **Raw Blocks** view:
-
-![dawsu! Node Graph window](../screenshots/node-graph.png)
-
-- **4-stage Simple Flow:**
-  1. **Source Audio:** Switch between **Song Audio** and **Stem File…**, pick **Whole Song** or **L–R Loop** (synced to your main editor locators), and toggle **Isolate Drums** (harmonic-percussive separation).
-  2. **Detectors:** Choose frequency band presets, drag the golden sensitivity threshold line directly on the onset curve, and toggle **Bleed guard** or **Preview** to stream that stage's curve/events into the bottom **Timeline Preview** strip.
-  3. **Beat Snap:** Pick allowed beat divisions (`1/1`–`1/16`), adjust **Snap window (±ms)**, and toggle **Auto lag align** or **Drop off-grid noise**.
-  4. **Hitsound Lanes:** Remap kick/snare/hat slots to any hitsound lane immediately without re-analysing audio.
-- Click **Test L–R Loop** or **Run Whole Song**, inspect proposals in **Review Hits**, and click **Apply N Hits** (undoable in the main editor with `Ctrl+Z`). Save or load custom `.dawsugraph` recipes anytime from the top bar.
-
-## 4. Keysounding Piano Roll, SoundFont / SFZ & MIDI
+## 3. Keysounding Piano Roll, SoundFont / SFZ & MIDI
 
 Click **Keysounds** on the ribbon (or **Map → Keysounds & VST3…**) to swap the main timeline area into the inline **Keysounding Piano Roll** (click **Hitsounds** on the ribbon to return):
 

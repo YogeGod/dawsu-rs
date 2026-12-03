@@ -22,7 +22,7 @@ pub fn format_bytes(bytes: f64) -> String {
     }
     // `toFixed` rounds the value's exact digits (1.15, stored as 1.1499…, gives 1.1).
     let digits = if unit == 0 || value >= 100.0 { 0 } else { 1 };
-    format!("{} {}", crate::node_graph::fixed(value, digits), UNITS[unit])
+    format!("{} {}", crate::colour::fixed(value, digits), UNITS[unit])
 }
 
 pub fn is_job_running(job: Option<&Job>) -> bool {

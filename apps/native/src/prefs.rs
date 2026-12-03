@@ -5,7 +5,7 @@
 //!
 //! Colours lives in `schemes.rs`.
 
-use crate::node_graph::js_number;
+use crate::colour::js_number;
 use dawsu_application::desktop_services::{AudioOutputSettingsSnapshot, audio_output_settings};
 use dawsu_application::folders::Folder;
 use dawsu_application::{Application, OutputBackend};
@@ -110,8 +110,6 @@ pub struct Prefs {
     /// MIDI input ports read when opening the MIDI Input & VST3 tab or pressing Refresh.
     midi_ports: Option<Vec<String>>,
     midi_error: String,
-    /// Shared Drum Map VST3 toggle (same config file as `drum_detect.rs`).
-    drum_vst3: crate::drum_detect::DrumVst3Config,
     /// The colour choice and the Colours row whose sliders are open.
     colours: crate::schemes::ColorConfig,
     colours_loaded: bool,
@@ -127,7 +125,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None, scanning: false, scan: None, soundfont: None, midi_ports: None, midi_error: String::new(), drum_vst3: crate::drum_detect::DrumVst3Config::default(), colours: crate::schemes::ColorConfig::default(), colours_loaded: false, colour_row: None, update_check_rx: None, update_check: None, update_check_silent: false, update_dl_rx: None, update_dl: None, update_armed: false }
+        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None, scanning: false, scan: None, soundfont: None, midi_ports: None, midi_error: String::new(), colours: crate::schemes::ColorConfig::default(), colours_loaded: false, colour_row: None, update_check_rx: None, update_check: None, update_check_silent: false, update_dl_rx: None, update_dl: None, update_armed: false }
     }
 }
 
@@ -142,7 +140,6 @@ impl Prefs {
         *self = Prefs {
             open: true,
             colours_loaded: false,
-            drum_vst3: crate::drum_detect::read_drum_vst3(),
             update_check_rx,
             update_check,
             update_check_silent,
@@ -908,19 +905,6 @@ fn midi_and_vst3(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
         }
         None => {}
     }
-    let mut use_drum_vst3 = state.drum_vst3.enabled;
-    let was_drum_vst3 = use_drum_vst3;
-    crate::chrome::switch_row(ui, &mut use_drum_vst3, "Use VST3 sounds for drum map", true);
-    if use_drum_vst3 != was_drum_vst3 {
-        state.drum_vst3.enabled = use_drum_vst3;
-        crate::drum_detect::write_drum_vst3(&state.drum_vst3);
-    }
-    let target_name = if state.drum_vst3.plugin_name.is_empty() {
-        "the instrument picked in Keysounds mode or Drum Map Setup"
-    } else {
-        state.drum_vst3.plugin_name.as_str()
-    };
-    caption(ui, &format!("Drum map rows play through {target_name}."));
     ui.separator();
     ui.horizontal(|ui| {
         ui.label(RichText::new("SoundFont / SFZ sampler").strong());

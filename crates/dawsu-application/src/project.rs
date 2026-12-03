@@ -108,15 +108,9 @@ pub(crate) struct SessionSettings {
     pub time_signatures: Option<Vec<super::EditorTimeSignature>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub export_settings: Option<super::ExportSettings>,
-    /// The kick and snare lanes drum hit detection last used. Older builds ignore the field.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub drum_lanes: Option<super::DrumLanes>,
     /// What the Export window last chose for this map. Older builds ignore the field.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub export_choices: Option<super::ExportChoices>,
-    /// Output slot -> hitsound lane bindings for the M4 node graph. Older builds ignore the field.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub node_graph_bindings: Option<BTreeMap<String, String>>,
     /// Per-map Drum VST3 instrument selection, toggle, and saved preset state. Older builds ignore it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drum_vst: Option<DrumVstSession>,
@@ -185,9 +179,7 @@ impl Default for SessionSettings {
             pending_samples: None,
             time_signatures: None,
             export_settings: None,
-            drum_lanes: None,
             export_choices: None,
-            node_graph_bindings: None,
             drum_vst: None,
             drum_map_json: None,
             drum_view_enabled: None,
@@ -813,5 +805,26 @@ mod lane_layout_tests {
         let result = serde_json::to_value(layout).unwrap();
         assert_eq!(result["lane_names"], json!({"Skin|normal-hitclap": "Snare"}));
         assert_eq!(result["lane_order"], json!(["Skin|normal-hitclap", "Skin|normal-hitnormal"]));
+    }
+}
+
+#[cfg(test)]
+mod removed_feature_tests {
+    use super::SessionSettings;
+
+    /// Projects saved before drum hit detection and the node graph were removed still load.
+    #[test]
+    fn session_with_removed_drum_detection_and_node_graph_keys_still_loads() {
+        let settings: SessionSettings = serde_json::from_str(
+            r#"{"song_offset":-3.5,"drum_lanes":{"kick":"Skin|normal-hitnormal","snare":"Skin|normal-hitclap"},"node_graph_bindings":{"out1":"Skin|normal-hitclap"},"drum_stem_path":"stems/drums.ogg","drum_vst":{"plugin_path":"C:/VST3/Kit.vst3","enabled":true},"drum_map_json":"{\"rows\":[]}"}"#,
+        )
+        .unwrap();
+        assert_eq!(settings.song_offset, -3.5);
+        assert_eq!(settings.drum_stem_path.as_deref(), Some("stems/drums.ogg"));
+        let saved = serde_json::to_value(&settings).unwrap();
+        assert!(saved.get("drum_lanes").is_none() && saved.get("node_graph_bindings").is_none());
+        assert_eq!(saved["drum_vst"]["plugin_path"], "C:/VST3/Kit.vst3");
+        assert_eq!(saved["drum_map_json"], r#"{"rows":[]}"#);
+        assert_eq!(saved["drum_stem_path"], "stems/drums.ogg");
     }
 }

@@ -16,7 +16,7 @@ and proves them with recorded cases (ADR-006).
 ## ADR-002: Native egui UI, no WebView
 Status: accepted (2026-11-29)
 Context: options were Leptos in Tauri's WebView, Dioxus, or a native toolkit (Slint or egui).
-dawsu! is mostly custom-drawn: timeline, piano roll, meters, overview, node graph.
+dawsu! is mostly custom-drawn: timeline, piano roll, meters, overview.
 Decision: egui (eframe), with egui_dock for panels.
 Consequences: no CSS; the look is rebuilt with egui's theming. Text layout, menus, file dialogs
 (rfd stays) and window handling change. The timeline and roll are drawn with egui's painter.

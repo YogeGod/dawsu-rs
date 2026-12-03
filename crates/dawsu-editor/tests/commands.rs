@@ -451,12 +451,6 @@ fn i10_a_key_no_command_handles_goes_back_to_the_ui() {
         catalog.handle_key(&mut app, &keys, q, EditorScope::Hitsound),
         KeyOutcome::Unhandled(q)
     );
-    // Bound only in editors, so the node editor does not take Ctrl+Z.
-    let ctrl_z = press(Key::Z, Mods::CTRL);
-    assert_eq!(
-        catalog.handle_key(&mut app, &keys, ctrl_z, EditorScope::Nodal),
-        KeyOutcome::Unhandled(ctrl_z)
-    );
 }
 
 #[test]
@@ -677,8 +671,12 @@ fn unknown_and_out_of_scope_commands_are_told_apart() {
         catalog.run(&mut app, "no.such", EditorScope::Hitsound),
         RunOutcome::Unknown
     );
+    // Bound only in the hitsound editor, so the keysound editor cannot run it.
+    let mut r = CommandRegistry::<App>::new();
+    r.bind(&ec::undo(), areas::HS_HIT_EDITING, nothing, None);
+    let hitsound_only = CommandCatalog::build(r).unwrap_or_else(|_| panic!("catalog"));
     assert_eq!(
-        catalog.run(&mut app, "undo", EditorScope::Nodal),
+        hitsound_only.run(&mut app, "undo", EditorScope::Keysound),
         RunOutcome::NotInScope
     );
 }

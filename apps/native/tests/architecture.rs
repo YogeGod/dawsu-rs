@@ -39,10 +39,8 @@ fn no_forbidden_low_level_crate_imports_in_production_sources() {
         "dawsu_osu_format",
         "dawsu_audio",
         "dawsu_audio_instruments",
-        "dawsu_graph",
         "dawsu_keysounding",
         "dawsu_editor_composer",
-        "dawsu_editor_nodal",
     ];
     let src_dir = manifest_dir().join("src");
     for path in collect_production_rs_files(&src_dir) {

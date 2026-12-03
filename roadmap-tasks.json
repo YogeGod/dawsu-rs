@@ -35,7 +35,7 @@
         "cargo check --workspace --tests --message-format=short",
         "cargo nextest run --workspace"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-02",

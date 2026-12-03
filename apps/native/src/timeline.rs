@@ -796,7 +796,7 @@ pub(crate) const MIN_START_MS: f64 = -1000.0;
 /// (`status::wheel_intent`); a click on the overview moves the view there. Returns the time a click on the ruler, the song row or the lanes asks
 /// the playhead to move to.
 #[expect(clippy::too_many_arguments, reason = "the editor's state the timeline draws, each owned elsewhere")]
-pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Song, view: &mut View, playhead_ms: f64, mut keys: Option<Keys<'_>>, viewer: Option<&dawsu_application::ViewerOverlay>, skin: &mut crate::skin::Skin) -> Vec<Action> {
+pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Song, view: &mut View, playhead_ms: f64, mut keys: Option<Keys<'_>>, skin: &mut crate::skin::Skin) -> Vec<Action> {
     let p = &crate::theme::palette();
     view.mixer_rect = None;
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
@@ -1305,23 +1305,6 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             };
             row_painter.vline(time_left + mark.x.round() + 0.5, song_row.y_range(), Stroke::new(1.0, grid_col));
         }
-    }
-    // The node graph's preview: its curve or its hits over the waveform.
-    let x_of = |ms: f64| f64::from(time_left + view.x_of(ms));
-    match crate::node_graph::visible_viewer_overlay(viewer, view.start_ms, view.ms_of(width), x_of, f64::from(song_row.top() + 2.0), f64::from(song_row.height() - 4.0)) {
-        Some(crate::node_graph::Overlay::Curve(points)) if !points.is_empty() => {
-            // Clipped to the time area: the first point sits one step before the view.
-            let clip = Rect::from_min_max(Pos2::new(time_left, song_row.top()), Pos2::new(main.right(), song_row.bottom()));
-            painter.with_clip_rect(clip).add(egui::Shape::line(points.iter().map(|(x, y)| Pos2::new(*x as f32, *y as f32)).collect(), Stroke::new(1.5, egui::Color32::from_rgb(0xf0, 0xaa, 0x70))));
-        }
-        Some(crate::node_graph::Overlay::Events(marks)) => {
-            let teal = egui::Color32::from_rgb(0x62, 0xd6, 0xcf);
-            for (x, _) in marks {
-                painter.vline(x as f32, song_row.top() + 2.0..=song_row.bottom() - 2.0, Stroke::new(1.0, teal));
-                painter.rect_filled(Rect::from_min_size(Pos2::new(x as f32 - 2.0, song_row.top() + 2.0), egui::vec2(4.0, 4.0)), 0.0, teal);
-            }
-        }
-        _ => {}
     }
     // The objects (Tauri `drawGameplay` without a skin): slider tracks in their combo colour's shade
     // with a white edge, spinners as a white bar, then each circle and slider node in its combo
@@ -2112,7 +2095,7 @@ mod tests {
             let song_data = song(app);
             let mut actions = Vec::new();
             ctx.run_ui(frame(events), |ui| {
-                actions = show(ui, app, &lanes_data, &song_data, view, 0.0, None, None, skin);
+                actions = show(ui, app, &lanes_data, &song_data, view, 0.0, None, skin);
             }).textures_delta.clear();
             actions
         };

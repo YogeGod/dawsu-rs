@@ -25,7 +25,6 @@ mod copy_dialog;
 mod coverage;
 mod diagnostics;
 mod dock;
-mod drum_detect;
 mod drum_setup;
 mod drum_setup_table;
 mod drum_vst;
@@ -34,7 +33,6 @@ mod edit_dialogs;
 mod event_color;
 mod follow_ui;
 mod hit_card;
-mod graph_window;
 mod export;
 mod input;
 mod keysound_keys;
@@ -48,7 +46,6 @@ mod lanes;
 mod menus;
 mod midi_import;
 mod mixer;
-mod node_graph;
 mod osu_link_ui;
 mod menus_data;
 mod palette;
@@ -158,13 +155,10 @@ pub struct Native {
     tool_picker: Option<egui::Pos2>,
     /// Floating Cubase 8x2 Track/Event color swatch popover.
     color_popover: color_popover::ColorPopoverState,
-    /// The Export window, and the drum hit detection window.
+    /// The Export window.
     export: export::Export,
-    drum_window: drum_detect::DrumWindow,
     /// Playback › Separate drums (AI)….
     stem_window: stems::StemWindow,
-    /// Map › Node graph….
-    graph: graph_window::GraphWindow,
     /// The bounce dialogs.
     kit_bounce: bounce::KitBounce,
     key_bounce: bounce::KeyBounce,
@@ -274,9 +268,7 @@ impl Native {
             tool_picker: None,
             color_popover: color_popover::ColorPopoverState::default(),
             export: export::Export::default(),
-            drum_window: drum_detect::DrumWindow::default(),
             stem_window: stems::StemWindow::default(),
-            graph: graph_window::GraphWindow::default(),
             kit_bounce: bounce::KitBounce::default(),
             key_bounce: bounce::KeyBounce::default(),
             prefs,
@@ -586,7 +578,6 @@ impl Native {
         }
         let other_modal = self.drum_ui.modal()
             || stems::modal(&self.stem_window)
-            || self.graph.modal()
             || bounce::modal(&self.kit_bounce, &self.key_bounce)
             || self.prefs.open
             || self.revert.modal()
@@ -600,7 +591,6 @@ impl Native {
             || self.edit_dialog.is_open()
             || self.sound_sets.modal()
             || self.export.open
-            || self.drum_window.open
             || self.drum_vst.open
             || self.shared_base.modal()
             || !self.app.sound_set_prompts().is_empty()
@@ -628,7 +618,7 @@ impl Native {
         }
         let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !other_modal && !self.start.home && self.lane_menu.open.is_none() && self.tool_picker.is_none() && !self.color_popover.is_open() && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
-        // Keys over a floating window (the node graph, Export, Drum detection, a menu) belong to it,
+        // Keys over a floating window (Export, a menu) belong to it,
         // not the timeline behind it; Space still plays.
         let over_graph = ctx.input(|i| i.pointer.hover_pos()).and_then(|p| ctx.layer_id_at(p)).is_some_and(|layer| layer.order != egui::Order::Background);
         let over_mixer = self.mixer.open && ctx.input(|i| i.pointer.hover_pos()).zip(self.mixer_rect).is_some_and(|(p, r)| r.contains(p));
@@ -857,9 +847,7 @@ impl Native {
                     Some(menus::Ask::KeysHistory(undo)) => {
                         self.roll.send(&mut self.app, serde_json::json!({ "kind": if undo { "undo" } else { "redo" } }));
                     }
-                    Some(menus::Ask::Window("drumDetection")) => self.drum_window.open = true,
                     Some(menus::Ask::Window("separateDrumsAi")) => self.stem_window.show(),
-                    Some(menus::Ask::Window("nodeGraph")) => self.graph.show(),
                     // View › Map preview: on or off for this window only, as Tauri keeps it.
                     Some(menus::Ask::Window("mapPreview")) => self.map_preview = !self.map_preview,
                     Some(menus::Ask::Window("preferences")) => self.prefs.show(),
@@ -1115,7 +1103,7 @@ impl Native {
             self.roll.object_lines = self.app.preferences().object_lines;
             let keys = self.keys_mode.then_some(timeline::Keys { roll: &mut self.roll, snap: &snap, draw_key: draw_key.as_deref() });
             let area = ui.available_rect_before_wrap();
-            let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, self.graph.viewer(), &mut self.preview.skin);
+            let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, &mut self.preview.skin);
             if (self.view.start_ms - prev_start_ms).abs() > 1e-6 {
                 self.follow.suspend_if_playing(self.app.is_playing());
             }
@@ -1328,9 +1316,7 @@ impl Native {
         }
         drums::windows(&ctx, &mut self.app, &mut self.drums, self.drum_view.as_ref(), self.scene.as_ref(), &mut self.drum_ui);
         export::window(&ctx, &mut self.app, &mut self.export);
-        drum_detect::window(&ctx, &mut self.app, &mut self.drum_window);
         stems::window(&ctx, &mut self.app, &mut self.stem_window);
-        graph_window::window(&ctx, &mut self.app, &mut self.graph);
         if std::mem::take(&mut self.drum_ui.bounce) {
             self.kit_bounce.show();
         }

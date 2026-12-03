@@ -386,10 +386,8 @@ impl Application {
             pending_samples: self.project.as_ref().and_then(|p| p.settings.pending_samples.clone()),
             time_signatures: Some(document.time_signatures.clone()),
             export_settings: document.export_settings.clone(),
-            drum_lanes: document.drum_lanes.clone(),
             export_choices: document.export_choices.clone(),
             export_index_schema: document.export_index_schema.clone(),
-            node_graph_bindings: document.node_graph_bindings.clone(),
             lane_slots: saved_slots.or_else(|| self.project.as_ref().and_then(|p| p.settings.lane_slots.clone())),
             drum_vst: saved_drum_vst.unwrap_or_else(|| {
                 self.drum_vst
@@ -1183,8 +1181,6 @@ impl Application {
             self.stop();
         }
         self.cancel_controller_stroke();
-        self.clear_drum_detection();
-        self.clear_node_graph_run();
         if let Some(d) = self.document.as_mut() {
             self.tools.cancel(&mut d.composer);
         }
@@ -1357,9 +1353,7 @@ impl Application {
         self.autosave_recovery(std::time::Instant::now());
         self.poll_sweep(false);
         self.check_set_versions_when_read();
-        self.poll_drum_detection();
         self.poll_media_preview();
-        self.poll_node_graph();
         self.poll_stem_separation();
         self.poll_async_jobs();
         let clock_snap = self.clock_snapshot();
@@ -1586,8 +1580,6 @@ impl Application {
                         self.drum_vst_saved = None;
                         self.clear_live_drum_vst();
                     }
-                    self.drum.song_loaded();
-                    self.node_graph_song_loaded();
                     if preserve.is_none() {
                         keysound_session::reset_for_map(self, Some(&path));
                     }
@@ -2970,10 +2962,8 @@ pub(crate) fn load(
         document.update_time_signatures(signatures);
     }
     document.export_settings = project.as_ref().and_then(|p| p.settings.export_settings.clone());
-    document.drum_lanes = project.as_ref().and_then(|p| p.settings.drum_lanes.clone());
     document.export_choices = project.as_ref().and_then(|p| p.settings.export_choices.clone());
     document.export_index_schema = project.as_ref().map(|p| p.settings.export_index_schema.clone()).unwrap_or_default();
-    document.node_graph_bindings = project.as_ref().and_then(|p| p.settings.node_graph_bindings.clone());
     if let Some(layout) = &mut document.lane_layout {
         layout.normalise();
     }

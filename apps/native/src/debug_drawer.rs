@@ -86,7 +86,6 @@ impl crate::Native {
         };
         if self.app.is_playing()
             || self.app.has_active_background_jobs()
-            || self.app.is_listening()
             || self.stroke
             || self.osu_link_rx.is_some()
             || self.app.midi_recorder.armed

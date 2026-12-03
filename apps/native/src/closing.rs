@@ -21,7 +21,6 @@ fn tidy(app: &mut Application) {
     if let Err(error) = app.save_session() {
         app.set_status(format!("Session not saved: {error}"));
     }
-    app.cancel_drum_detection();
     app.cancel_export_preview();
     app.close_document();
     if !app.first_launch() {

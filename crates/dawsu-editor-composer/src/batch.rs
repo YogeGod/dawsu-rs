@@ -1,5 +1,4 @@
-//! The batch step (composer TDD R23): many generated hits added as one undo step. Drum hit
-//! detection uses it today; Record and the node graph can reuse it.
+//! The batch step (composer TDD R23): many hits added as one undo step (MIDI import, recording).
 //!
 //! [`Composer::plan_batch`] and [`Composer::add_batch`] share one planner, so the counts a review
 //! shows are the counts Apply gives. Grid lines arrive with each hit ([`BatchHit::grid`]): the
