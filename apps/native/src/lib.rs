@@ -76,6 +76,7 @@ pub mod theme;
 mod time_sig;
 mod timeline;
 mod timeline_dnd;
+mod timeline_paint;
 mod timeline_ux;
 mod toasts;
 mod transport;
@@ -1520,10 +1521,8 @@ impl Native {
         color_popover::show_popover(&ctx, &mut self.color_popover, &mut self.app, &mut self.roll, showing_start || other_modal || self.palette.is_open(), self.keys_mode);
         palette::show(&ctx, &mut self.app, &mut self.palette);
         self.debug_drawer.show(&ctx);
-        if self.app.is_playing() || self.app.has_active_background_jobs() {
+        if self.app.is_playing() || self.app.has_active_background_jobs() || self.app.is_listening() || self.stroke || self.osu_link_rx.is_some() {
             ctx.request_repaint_after(Duration::from_millis(16));
-        } else {
-            ctx.request_repaint_after(Duration::from_millis(250));
         }
     }
 }

@@ -107,6 +107,175 @@ pub fn node_radii(points: &[(&'static str, f64, usize)], diameter: f32) -> Vec<(
         .collect()
 }
 
+/// Power-of-2 waveform LOD bucket preserving exact peak, RMS, and band-weighted sums.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MipBin {
+    max_l: f32,
+    max_r: f32,
+    sq_l: f32,
+    sq_r: f32,
+    w_low: f32,
+    w_mid: f32,
+    w_high: f32,
+    w_amp: f32,
+    sum_low: f32,
+    sum_mid: f32,
+    sum_high: f32,
+    count: u32,
+}
+
+impl MipBin {
+    const ZERO: Self = Self {
+        max_l: 0.0,
+        max_r: 0.0,
+        sq_l: 0.0,
+        sq_r: 0.0,
+        w_low: 0.0,
+        w_mid: 0.0,
+        w_high: 0.0,
+        w_amp: 0.0,
+        sum_low: 0.0,
+        sum_mid: 0.0,
+        sum_high: 0.0,
+        count: 0,
+    };
+
+    fn from_bin(bin: &WaveBin) -> Self {
+        let (l, r) = (bin.amp_l, bin.amp_r);
+        let amp = l.max(r);
+        Self {
+            max_l: l,
+            max_r: r,
+            sq_l: l * l,
+            sq_r: r * r,
+            w_low: bin.low * amp,
+            w_mid: bin.mid * amp,
+            w_high: bin.high * amp,
+            w_amp: amp,
+            sum_low: bin.low,
+            sum_mid: bin.mid,
+            sum_high: bin.high,
+            count: 1,
+        }
+    }
+
+    fn merge(&mut self, other: &Self) {
+        self.max_l = self.max_l.max(other.max_l);
+        self.max_r = self.max_r.max(other.max_r);
+        self.sq_l += other.sq_l;
+        self.sq_r += other.sq_r;
+        self.w_low += other.w_low;
+        self.w_mid += other.w_mid;
+        self.w_high += other.w_high;
+        self.w_amp += other.w_amp;
+        self.sum_low += other.sum_low;
+        self.sum_mid += other.sum_mid;
+        self.sum_high += other.sum_high;
+        self.count += other.count;
+    }
+
+    fn into_column(self, height: f32) -> Option<Column> {
+        if self.count == 0 {
+            return None;
+        }
+        let count = self.count as f32;
+        let band = |weighted: f32, sum: f32| if self.w_amp > 1e-4 { weighted / self.w_amp } else { sum / count };
+        Some(Column {
+            peak_l: self.max_l.clamp(0.0, 1.0) * height + 0.5,
+            peak_r: self.max_r.clamp(0.0, 1.0) * height + 0.5,
+            rms_l: (self.sq_l / count).sqrt().clamp(0.0, 1.0) * height * 0.72,
+            rms_r: (self.sq_r / count).sqrt().clamp(0.0, 1.0) * height * 0.72,
+            colour: wave_colour(band(self.w_low, self.sum_low), band(self.w_mid, self.sum_mid), band(self.w_high, self.sum_high)),
+            clipped: self.max_l >= 0.99 || self.max_r >= 0.99,
+        })
+    }
+}
+
+/// Power-of-2 LOD mipmap pyramid over `WaveBin`s for O(1) zoomed-out waveform queries.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WaveMipmap {
+    len: usize,
+    /// `levels[k]` holds buckets of `2^(k+1)` raw bins (`levels[0]` = 2-bin buckets, etc.).
+    levels: Vec<Vec<MipBin>>,
+}
+
+impl WaveMipmap {
+    pub fn build(bins: &[WaveBin]) -> Self {
+        let len = bins.len();
+        if len < 4 {
+            return Self { len, levels: Vec::new() };
+        }
+        let mut levels: Vec<Vec<MipBin>> = Vec::new();
+        // Level 0: pairs of raw bins (stride = 2).
+        let mut prev: Vec<MipBin> = bins
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| {
+                let mut acc = MipBin::from_bin(&pair[0]);
+                acc.merge(&MipBin::from_bin(&pair[1]));
+                acc
+            })
+            .collect();
+        while prev.len() >= 2 {
+            let next: Vec<MipBin> = prev
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| {
+                    let mut acc = pair[0];
+                    acc.merge(&pair[1]);
+                    acc
+                })
+                .collect();
+            levels.push(prev);
+            prev = next;
+        }
+        if !prev.is_empty() {
+            levels.push(prev);
+        }
+        Self { len, levels }
+    }
+
+    /// Computes the exact waveform column for raw bin range `a..b` using the highest
+    /// power-of-2 mip level that fits inside the span.
+    pub fn column_range(&self, bins: &[WaveBin], a: usize, b: usize, height: f32) -> Option<Column> {
+        let end = b.min(bins.len());
+        if a >= end {
+            return None;
+        }
+        let span = end - a;
+        if span <= 4 || self.levels.is_empty() || self.len != bins.len() {
+            return column(&bins[a..end], height);
+        }
+        // Pick the largest power-of-2 stride <= span / 2 (so we scan <= 4 mip buckets + tiny edges).
+        let target_shift = (usize::BITS - 1 - (span / 2).leading_zeros()) as usize;
+        let level_idx = target_shift.saturating_sub(1).min(self.levels.len() - 1);
+        let stride = 1usize << (level_idx + 1);
+        let level = &self.levels[level_idx];
+
+        let first_bucket = a.div_ceil(stride);
+        let last_bucket = (end / stride).min(level.len());
+        if first_bucket >= last_bucket {
+            return column(&bins[a..end], height);
+        }
+
+        let mut acc = MipBin::ZERO;
+        let left_end = (first_bucket * stride).min(end);
+        for bin in &bins[a..left_end] {
+            acc.merge(&MipBin::from_bin(bin));
+        }
+        for mip in &level[first_bucket..last_bucket] {
+            acc.merge(mip);
+        }
+        let right_start = last_bucket * stride;
+        for bin in &bins[right_start..end] {
+            acc.merge(&MipBin::from_bin(bin));
+        }
+        acc.into_column(height)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
