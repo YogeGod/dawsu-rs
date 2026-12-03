@@ -54,6 +54,38 @@ fn f12_toggles_debug_drawer_under_warp_guard() {
     assert!(!harness.state().debug_drawer.open);
 }
 
+#[test]
+fn fix03_hitsound_mode_draws_on_initial_open_and_survives_zero_size_and_mode_switch() {
+    let scratch = Scratch::new("fix03-initial-draw");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness(&scratch);
+    harness.state_mut().app.request_open(source);
+    harness.state_mut().start.home = false;
+    // Wait until async open completes; song & lanes must populate immediately on that frame.
+    step_until(&mut harness, Duration::from_secs(5), |n| n.app.document().is_some());
+    assert!(
+        !harness.state().lanes.rows.is_empty(),
+        "hitsound lanes must populate on initial map open"
+    );
+    assert!(
+        !harness.state().song.objects.is_empty(),
+        "song objects must populate on initial map open"
+    );
+    // Mode switch Keysounds -> Hitsounds invalidates token and rebuilds lanes cleanly.
+    harness.state_mut().open_keysounds_mode();
+    harness.step();
+    harness.state_mut().keys_mode = false;
+    harness.step();
+    harness.step();
+    assert!(
+        !harness.state().lanes.rows.is_empty(),
+        "hitsound lanes must rebuild after switching back from Keysounds mode"
+    );
+    // Zero-size initial viewport guard must not panic.
+    let mut zero = build_harness_with_size(&scratch, egui::vec2(0.0, 0.0));
+    zero.step();
+}
+
 /// Builds a headless `egui_kittest` harness at an explicit viewport size in an isolated scratch
 /// data directory (no audio device, no `%LOCALAPPDATA%` writes).
 pub(crate) fn build_harness_with_size(scratch: &Scratch, size: egui::Vec2) -> Harness<'static, Native> {

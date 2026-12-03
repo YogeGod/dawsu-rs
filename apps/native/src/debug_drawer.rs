@@ -38,6 +38,38 @@ impl crate::Native {
     pub fn toggle_debug_drawer(&mut self) {
         self.debug_drawer.toggle();
     }
+
+    /// Captures the active UI mode tuple for frame-boundary transition detection (`FIX-03`).
+    pub(crate) fn mode_tuple(&self) -> (bool, bool, bool) {
+        (self.keys_mode, self.start.home, self.drum_view.as_ref().is_some_and(|v| v.enabled))
+    }
+
+    /// Rebuilds lane buffers & requests an immediate repaint on mode switch (`FIX-03`),
+    /// then schedules active vs. idle repaints (`FIX-11`).
+    pub(crate) fn finish_frame(&mut self, ctx: &egui::Context, prev_mode: (bool, bool, bool)) {
+        if self.mode_tuple() != prev_mode {
+            self.token = None;
+            self.view.clear_cache();
+            ctx.request_repaint();
+        }
+        let peaks = self.view.mixer && {
+            let (m, s, h) = self.app.audio_peaks();
+            m > 0.001 || s > 0.001 || h > 0.001
+        };
+        if self.app.is_playing()
+            || self.app.has_active_background_jobs()
+            || self.app.is_listening()
+            || self.stroke
+            || self.osu_link_rx.is_some()
+            || self.app.midi_recorder.armed
+            || self.app.midi_recorder.listener.is_connected()
+            || peaks
+        {
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        } else if self.app.document().is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
+    }
 }
 
 impl DebugDrawer {

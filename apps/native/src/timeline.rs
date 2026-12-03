@@ -782,6 +782,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let p = &crate::theme::palette();
     view.mixer_rect = None;
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+    if rect.width() <= 1.0 || rect.height() <= 1.0 {
+        ui.ctx().request_repaint();
+        return Vec::new();
+    }
     #[expect(non_snake_case, reason = "was a constant; the column now follows the window as Tauri's does")]
     let HEADER_W = header_width(ui.ctx().content_rect().width());
     #[expect(non_snake_case, reason = "was a constant; the lanes now take the editor's lane height")]
