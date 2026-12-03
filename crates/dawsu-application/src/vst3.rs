@@ -922,6 +922,7 @@ impl Vst3Manager {
         options: &BounceOptions,
     ) -> Result<BounceOutput, Vst3Error> {
         Self::ensure_closed_midi_events(&mut events);
+        dawsu_audio_instruments::enforce_same_pitch_note_off_gap_frames(&mut events, options.sample_rate);
         let instance = self
             .instances
             .get_mut(instance_id)
@@ -1320,6 +1321,7 @@ pub(crate) fn render_midi_batches_standalone(
             let raw_path = tmp_dir.join(format!("clip-{idx}.f32.tmp"));
             let mut batch_events = events.clone();
             Vst3Manager::ensure_closed_midi_events(&mut batch_events);
+            dawsu_audio_instruments::enforce_same_pitch_note_off_gap_frames(&mut batch_events, sr as u32);
             let request = RenderRequest {
                 out_path: raw_path.clone(),
                 max_frames,

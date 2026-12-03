@@ -136,9 +136,10 @@ impl MidiStateTracker {
             }
         };
 
-        if self.sustain_pedal[ch] {
-            self.sustain_pedal[ch] = false;
-            self.cc_values[ch][64] = 0;
+        let had_sustain = self.sustain_pedal[ch];
+        self.sustain_pedal[ch] = false;
+        self.cc_values[ch][64] = 0;
+        if had_sustain {
             push(out, 0xB0 | ch_u8, 64, 0);
         }
         if self.sostenuto_pedal[ch] {
@@ -152,13 +153,20 @@ impl MidiStateTracker {
             push(out, 0xB0 | ch_u8, 67, 0);
         }
 
+        let safety_slots = if had_sustain { 2 } else { 3 };
+        let note_off_limit = max_events.saturating_sub(safety_slots);
         for (pitch, count) in self.active_notes[ch].iter_mut().enumerate() {
             if *count > 0 {
                 *count = 0;
-                push(out, 0x80 | ch_u8, pitch as u8, 0);
+                if out.len() < note_off_limit {
+                    push(out, 0x80 | ch_u8, pitch as u8, 0);
+                }
             }
         }
 
+        if !had_sustain && out.len() + 2 <= max_events {
+            push(out, 0xB0 | ch_u8, 64, 0);
+        }
         push(out, 0xB0 | ch_u8, 123, 0);
         push(out, 0xB0 | ch_u8, 120, 0);
     }
@@ -237,6 +245,289 @@ impl MidiStateTracker {
         }
         tracker.emit_chase_at_offset(0, out, max_events);
     }
+}
+
+/// Minimum Note-Off before Note-On separation (ms) on consecutive same-pitch notes so
+/// VST3 synths/samplers never swallow retriggered attacks.
+pub const SAME_PITCH_NOTE_OFF_GAP_MS: f64 = 1.5;
+
+/// Converts [`SAME_PITCH_NOTE_OFF_GAP_MS`] into sample frames (`>= 1`).
+#[inline]
+pub fn same_pitch_gap_samples(sample_rate: u32) -> i32 {
+    ((f64::from(sample_rate.max(1)) * SAME_PITCH_NOTE_OFF_GAP_MS / 1000.0).round() as i32).max(1)
+}
+
+#[inline]
+fn is_note_on(status: u8, data2: u8) -> bool {
+    (status & 0xF0) == 0x90 && data2 > 0
+}
+
+#[inline]
+fn is_note_off(status: u8, data2: u8) -> bool {
+    (status & 0xF0) == 0x80 || ((status & 0xF0) == 0x90 && data2 == 0)
+}
+
+#[inline]
+fn sort_key_shm(e: &ShmEvent) -> (i32, u8) {
+    // At equal offsets: Note-Off (0) < CC/other (1) < Note-On (2).
+    let rank = if is_note_off(e.status, e.data2) {
+        0
+    } else if is_note_on(e.status, e.data2) {
+        2
+    } else {
+        1
+    };
+    (e.offset, rank)
+}
+
+fn stable_insertion_sort_shm(events: &mut [ShmEvent]) {
+    for idx in 1..events.len() {
+        let ev = events[idx];
+        let key = sort_key_shm(&ev);
+        let mut j = idx;
+        while j > 0 && sort_key_shm(&events[j - 1]) > key {
+            events[j] = events[j - 1];
+            j -= 1;
+        }
+        events[j] = ev;
+    }
+}
+
+/// Defers `events[i]` (`NoteOn`) by 1 sample only if any subsequent same-pitch events that
+/// would otherwise collide or invert (`NoteOff` at equal offset sorts before `NoteOn`) can
+/// cascade forward within `max_offset`. Zero heap allocations.
+fn try_bump_same_pitch_note_on_shm(
+    events: &mut [ShmEvent],
+    i: usize,
+    ch: u8,
+    pitch: u8,
+    max_offset: i32,
+) {
+    let Some(first_offset) = events[i].offset.checked_add(1).filter(|&o| o <= max_offset) else {
+        return;
+    };
+    let mut prev_offset = first_offset;
+    let mut prev_is_on = true;
+    for ev in &events[i + 1..] {
+        if (ev.status & 0x0F) != ch || (ev.data1 & 0x7F) != pitch {
+            continue;
+        }
+        let cur_is_off = is_note_off(ev.status, ev.data2);
+        let cur_is_on = is_note_on(ev.status, ev.data2);
+        if !cur_is_off && !cur_is_on {
+            continue;
+        }
+        let min_cur = if prev_is_on && cur_is_off {
+            match prev_offset.checked_add(1) {
+                Some(v) if v <= max_offset => v,
+                _ => return,
+            }
+        } else {
+            prev_offset
+        };
+        if ev.offset >= min_cur {
+            break;
+        }
+        prev_offset = min_cur;
+        prev_is_on = cur_is_on;
+    }
+
+    let mut prev_offset = first_offset;
+    events[i].offset = prev_offset;
+    let mut prev_is_on = true;
+    for ev in &mut events[i + 1..] {
+        if (ev.status & 0x0F) != ch || (ev.data1 & 0x7F) != pitch {
+            continue;
+        }
+        let cur_is_off = is_note_off(ev.status, ev.data2);
+        let cur_is_on = is_note_on(ev.status, ev.data2);
+        if !cur_is_off && !cur_is_on {
+            continue;
+        }
+        let min_cur = if prev_is_on && cur_is_off {
+            prev_offset + 1
+        } else {
+            prev_offset
+        };
+        if ev.offset >= min_cur {
+            break;
+        }
+        ev.offset = min_cur;
+        prev_offset = min_cur;
+        prev_is_on = cur_is_on;
+    }
+}
+
+fn try_bump_same_pitch_note_on_frames(events: &mut [crate::MidiEvent], i: usize, ch: u8, pitch: u8) {
+    let Some(first_frame) = events[i].frame.checked_add(1) else {
+        return;
+    };
+    let mut prev_frame = first_frame;
+    let mut prev_is_on = true;
+    for ev in &events[i + 1..] {
+        if (ev.status & 0x0F) != ch || (ev.data1 & 0x7F) != pitch {
+            continue;
+        }
+        let cur_is_off = is_note_off(ev.status, ev.data2);
+        let cur_is_on = is_note_on(ev.status, ev.data2);
+        if !cur_is_off && !cur_is_on {
+            continue;
+        }
+        let min_cur = if prev_is_on && cur_is_off {
+            match prev_frame.checked_add(1) {
+                Some(v) => v,
+                None => return,
+            }
+        } else {
+            prev_frame
+        };
+        if ev.frame >= min_cur {
+            break;
+        }
+        prev_frame = min_cur;
+        prev_is_on = cur_is_on;
+    }
+
+    let mut prev_frame = first_frame;
+    events[i].frame = prev_frame;
+    let mut prev_is_on = true;
+    for ev in &mut events[i + 1..] {
+        if (ev.status & 0x0F) != ch || (ev.data1 & 0x7F) != pitch {
+            continue;
+        }
+        let cur_is_off = is_note_off(ev.status, ev.data2);
+        let cur_is_on = is_note_on(ev.status, ev.data2);
+        if !cur_is_off && !cur_is_on {
+            continue;
+        }
+        let min_cur = if prev_is_on && cur_is_off {
+            prev_frame + 1
+        } else {
+            prev_frame
+        };
+        if ev.frame >= min_cur {
+            break;
+        }
+        ev.frame = min_cur;
+        prev_frame = min_cur;
+        prev_is_on = cur_is_on;
+    }
+}
+
+/// Zero-allocation in-place pass ensuring consecutive same-pitch `NoteOff -> NoteOn`
+/// pairs in a real-time VST3 block maintain a 1.5 ms separation (clamped to block bounds)
+/// and remain stably sorted by sample offset with Note-Off before Note-On.
+pub fn enforce_same_pitch_note_off_gap(
+    events: &mut [ShmEvent],
+    sample_rate: u32,
+    block_frames: usize,
+) {
+    if events.len() < 2 {
+        return;
+    }
+    let max_offset = block_frames.saturating_sub(1).min(i32::MAX as usize) as i32;
+    for ev in events.iter_mut() {
+        ev.offset = ev.offset.clamp(0, max_offset);
+    }
+    stable_insertion_sort_shm(events);
+    let gap = same_pitch_gap_samples(sample_rate);
+
+    for i in 0..events.len() {
+        if !is_note_on(events[i].status, events[i].data2) {
+            continue;
+        }
+        let ch = events[i].status & 0x0F;
+        let pitch = events[i].data1 & 0x7F;
+        let on_off = events[i].offset;
+
+        // Find the most recent Note-Off for the same (channel, pitch) before `i`.
+        let mut off_idx = None;
+        let mut prev_on_offset: Option<i32> = None;
+        for j in (0..i).rev() {
+            if (events[j].status & 0x0F) != ch || (events[j].data1 & 0x7F) != pitch {
+                continue;
+            }
+            if off_idx.is_none() && is_note_off(events[j].status, events[j].data2) {
+                off_idx = Some(j);
+            } else if is_note_on(events[j].status, events[j].data2) {
+                prev_on_offset = Some(events[j].offset);
+                break;
+            }
+        }
+        let Some(off_i) = off_idx else {
+            continue;
+        };
+        let cur_off = events[off_i].offset;
+        if on_off.saturating_sub(cur_off) >= gap {
+            continue;
+        }
+        let min_off = prev_on_offset.map_or(0, |p| p.saturating_add(1));
+        let desired_off = on_off.saturating_sub(gap).max(min_off);
+        if desired_off < on_off {
+            events[off_i].offset = desired_off;
+        } else {
+            // Both sit at the earliest possible sample (e.g. offset 0): defer Note-On by 1 sample
+            // without inverting any subsequent same-pitch Note-Off.
+            try_bump_same_pitch_note_on_shm(events, i, ch, pitch, max_offset);
+        }
+    }
+    stable_insertion_sort_shm(events);
+}
+
+/// Enforces the 1.5 ms same-pitch `NoteOff -> NoteOn` gap on an offline/bounce [`crate::MidiEvent`] list.
+pub fn enforce_same_pitch_note_off_gap_frames(events: &mut [crate::MidiEvent], sample_rate: u32) {
+    if events.len() < 2 {
+        return;
+    }
+    let key = |e: &crate::MidiEvent| {
+        let rank = if is_note_off(e.status, e.data2) {
+            0u8
+        } else if is_note_on(e.status, e.data2) {
+            2u8
+        } else {
+            1u8
+        };
+        (e.frame, rank)
+    };
+    events.sort_by_key(key);
+    let gap = same_pitch_gap_samples(sample_rate) as u64;
+
+    for i in 0..events.len() {
+        if !is_note_on(events[i].status, events[i].data2) {
+            continue;
+        }
+        let ch = events[i].status & 0x0F;
+        let pitch = events[i].data1 & 0x7F;
+        let on_frame = events[i].frame;
+
+        let mut off_idx = None;
+        let mut prev_on_frame: Option<u64> = None;
+        for j in (0..i).rev() {
+            if (events[j].status & 0x0F) != ch || (events[j].data1 & 0x7F) != pitch {
+                continue;
+            }
+            if off_idx.is_none() && is_note_off(events[j].status, events[j].data2) {
+                off_idx = Some(j);
+            } else if is_note_on(events[j].status, events[j].data2) {
+                prev_on_frame = Some(events[j].frame);
+                break;
+            }
+        }
+        let Some(off_i) = off_idx else {
+            continue;
+        };
+        if on_frame.saturating_sub(events[off_i].frame) >= gap {
+            continue;
+        }
+        let min_off = prev_on_frame.map_or(0, |p| p.saturating_add(1));
+        let desired_off = on_frame.saturating_sub(gap).max(min_off);
+        if desired_off < on_frame {
+            events[off_i].frame = desired_off;
+        } else {
+            try_bump_same_pitch_note_on_frames(events, i, ch, pitch);
+        }
+    }
+    events.sort_by_key(key);
 }
 
 #[cfg(test)]
