@@ -11,6 +11,9 @@
   the bottom right beside the overview strip, and a **Lane height** slider sits on the lanes' right edge.
   The status bar's zoom slider and Fit, and the ruler corner's zoom, Fit all and lane-height buttons are
   gone. Ctrl+wheel and **View › Fit difficulty** still work.
+- The Media table's columns are now **Name | Folder | Length**. **Folder** shows each sample's top folder
+  in the library (`—` for files at its root) and sorts by it. The Rate column is gone; the **Rate** filter
+  is still in **Filters**.
 
 ### Removed
 - **Drum hit detection** (`Map › Drum hit detection…`) and the **Node graph** (`Map › Node graph…`, Simple Flow,

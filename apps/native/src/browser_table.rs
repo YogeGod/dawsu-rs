@@ -1,4 +1,4 @@
-//! Sortable, virtualized `Name | Length | Rate` sample result table for the Media tab.
+//! Sortable, virtualized `Name | Folder | Length` sample result table for the Media tab.
 //!
 //! Handles smooth 60 Hz scrolling over thousands of samples (`ScrollArea::show_rows`), keyboard
 //! navigation (`ArrowUp`/`ArrowDown`/`Space`/`Enter`) with viewport scroll clamping so focus
@@ -6,12 +6,13 @@
 
 use crate::browser::SampleDrag;
 use dawsu_application::media_pool::AudioCodec;
-use dawsu_application::media_pool_query::{MediaQuery, SortColumn, SortDirection};
+use dawsu_application::media_pool_query::{MediaQuery, SortColumn, SortDirection, top_folder};
 use eframe::egui::{self, CornerRadius, FontId, RichText, Sense, Stroke};
 
 pub const ROW_HEIGHT: f32 = 28.0;
 const LENGTH_COL_W: f32 = 44.0;
-const RATE_COL_W: f32 = 50.0;
+/// The Folder column (P2-02 S4): the sample's top folder under the library.
+const FOLDER_COL_W: f32 = 84.0;
 
 pub struct TableRow<'a> {
     pub key: &'a str,
@@ -58,20 +59,7 @@ pub fn format_compact_duration(ms: f64) -> String {
     }
 }
 
-/// Formats sample rate compactly for narrow table cells (e.g. `48 kHz`, `44.1k`, `96 kHz`).
-pub fn format_compact_rate(hz: u32) -> String {
-    if hz == 0 {
-        return "—".into();
-    }
-    if hz.is_multiple_of(1000) {
-        format!("{} kHz", hz / 1000)
-    } else {
-        let khz = f64::from(hz) / 1000.0;
-        format!("{khz:.1}k")
-    }
-}
-
-/// Renders sticky `Name | Length | Rate` column headers + virtualized result rows.
+/// Renders sticky `Name | Folder | Length` column headers + virtualized result rows.
 pub fn show(
     ui: &mut egui::Ui,
     rows: &[TableRow<'_>],
@@ -83,7 +71,7 @@ pub fn show(
     let table_id = ui.scope_id();
     let mut event = None;
     let avail_w = ui.available_width().max(180.0);
-    let name_w = (avail_w - LENGTH_COL_W - RATE_COL_W - 12.0).max(72.0);
+    let name_w = (avail_w - FOLDER_COL_W - LENGTH_COL_W - 12.0).max(72.0);
 
     // Sticky sortable header row
     ui.horizontal(|ui| {
@@ -99,18 +87,18 @@ pub fn show(
         );
         header_cell(
             ui,
-            "Length",
-            LENGTH_COL_W,
-            egui::Align::RIGHT,
-            SortColumn::Length,
+            "Folder",
+            FOLDER_COL_W,
+            egui::Align::LEFT,
+            SortColumn::Folder,
             query,
         );
         header_cell(
             ui,
-            "Rate",
-            RATE_COL_W,
+            "Length",
+            LENGTH_COL_W,
             egui::Align::RIGHT,
-            SortColumn::Rate,
+            SortColumn::Length,
             query,
         );
     });
@@ -351,7 +339,7 @@ fn sample_table_row(
         p.text,
     );
 
-    // Middle: Length (or similarity % when Similar search is active)
+    // Right: Length (or similarity % when Similar search is active)
     let len_text = match item.similarity {
         Some(sim) => format!("{}%", (f64::from(sim) * 100.0 + 0.5).floor()),
         None => format_compact_duration(item.duration_ms),
@@ -359,27 +347,28 @@ fn sample_table_row(
     let len_galley = ui
         .painter()
         .layout_no_wrap(len_text, FontId::monospace(10.5), p.muted);
-    let len_right = rect.right() - RATE_COL_W - 8.0;
+    let len_right = rect.right() - 6.0;
     ui.painter().galley(
         egui::pos2(
-            (len_right - len_galley.size().x).max(name_left + name_w),
+            (len_right - len_galley.size().x).max(name_left + name_w + FOLDER_COL_W),
             rect.center().y - len_galley.size().y * 0.5,
         ),
         len_galley,
         p.muted,
     );
 
-    // Right: Sample rate
-    let rate_text = format_compact_rate(item.sample_rate);
-    let rate_galley = ui
-        .painter()
-        .layout_no_wrap(rate_text, FontId::monospace(10.5), p.muted);
+    // Middle: the top folder under the library, or `—` for a file at its root.
+    let folder = top_folder(item.key);
+    let mut folder_job = egui::text::LayoutJob::simple_singleline(
+        if folder.is_empty() { "—".to_string() } else { folder.to_string() },
+        FontId::proportional(11.0),
+        p.muted,
+    );
+    folder_job.wrap = egui::text::TextWrapping::truncate_at_width(FOLDER_COL_W - 6.0);
+    let folder_galley = ui.fonts_mut(|f| f.layout_job(folder_job));
     ui.painter().galley(
-        egui::pos2(
-            (rect.right() - rate_galley.size().x - 6.0).max(len_right + 2.0),
-            rect.center().y - rate_galley.size().y * 0.5,
-        ),
-        rate_galley,
+        egui::pos2(name_left + name_w + 4.0, rect.center().y - folder_galley.size().y * 0.5),
+        folder_galley,
         p.muted,
     );
 
@@ -397,14 +386,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn formats_compact_duration_and_sample_rates() {
+    fn formats_compact_duration() {
         assert_eq!(format_compact_duration(0.0), "0.00s");
         assert_eq!(format_compact_duration(420.0), "0.42s");
         assert_eq!(format_compact_duration(1_250.0), "1.25s");
         assert_eq!(format_compact_duration(12_340.0), "12.3s");
-        assert_eq!(format_compact_rate(48_000), "48 kHz");
-        assert_eq!(format_compact_rate(44_100), "44.1k");
-        assert_eq!(format_compact_rate(96_000), "96 kHz");
-        assert_eq!(format_compact_rate(0), "—");
     }
 }

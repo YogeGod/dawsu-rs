@@ -396,3 +396,39 @@ fn hiding_browser_cancels_preview_and_keysounds_space_yields_to_focused_row() {
     );
     assert!(!harness.state().browser.row_focused);
 }
+
+/// P2-02 S4: the table reads `Name | Folder | Length`; Folder shows the top folder (`—` at the
+/// library root) and sorts by it. The Rate column is gone; the Rate filter is unchanged.
+#[test]
+fn media_table_shows_and_sorts_by_top_folder() {
+    let scratch = Scratch::new("smoke-media-folder");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let lib = scratch.path("library");
+    fs::create_dir_all(lib.join("Zeta Pack/Kicks")).unwrap();
+    fs::create_dir_all(lib.join("Alpha Pack")).unwrap();
+    write_wav(&lib.join("Zeta Pack/Kicks/a_kick.wav"), 44_100, 1, 16, 4_410);
+    write_wav(&lib.join("Alpha Pack/z_clap.wav"), 44_100, 1, 16, 4_410);
+    write_wav(&lib.join("m_root.wav"), 44_100, 1, 16, 4_410);
+
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    harness.state_mut().app.update_preferences(|p| {
+        p.hitsound_library = Some(lib.clone());
+        p.show_browser = true;
+    });
+    harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
+    let lib_cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
+    step_until(&mut harness, Duration::from_secs(5), |_| lib_cache.is_file());
+    harness.run_steps(3);
+
+    assert!(harness.query_by_label("Folder").is_some(), "Folder column header");
+    assert!(harness.query_by_label("Rate").is_none(), "the Rate column is gone");
+
+    harness.get_by_label("Folder").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().browser.query.sort_column, SortColumn::Folder);
+    let y = |name: &str| harness.get_by_label(name).rect().top();
+    // Root files (no folder) first, then Alpha Pack, then Zeta Pack, whatever the file names.
+    assert!(y("m_root.wav") < y("z_clap.wav"), "root before Alpha Pack");
+    assert!(y("z_clap.wav") < y("a_kick.wav"), "Alpha Pack before Zeta Pack");
+}
