@@ -31,7 +31,6 @@ mod controller;
 mod controller_transform;
 mod editor_meter;
 pub mod drum_classify;
-mod drum_detect;
 pub mod drum_vst;
 mod export;
 mod export_settings;
@@ -45,7 +44,6 @@ mod pending;
 mod playhead_snap;
 mod sweep;
 pub mod output;
-pub mod node_graph;
 pub mod midi_import;
 pub mod midi_record;
 pub mod vst3;
@@ -91,7 +89,6 @@ pub use stem_separation::{
 };
 pub use project::lane_key as lane_layout_key;
 pub use app_drum_vst::DrumVstBounceOutcome;
-pub use node_graph::{NodeGraphAction, NodeGraphView, ViewerOverlay};
 pub use dawsu_audio::{OutputBackend, OutputDevice};
 pub use dawsu_audio_instruments::midi_in::{
     MidiInputEvent, MidiInputRouter, decode_midi_bytes, list_midi_input_ports,
@@ -144,8 +141,6 @@ pub use dawsu_editor::commands::KeyMap;
 use dawsu_editor::keys::KeyChord;
 pub use problems::{OutputProblem, orphaned_hit_times};
 pub use editor_meter::{EditorBarSection, EditorTimeSignature};
-pub use dawsu_graph_audio::classic::Drum;
-pub use drum_detect::{DrumDetectState, DrumDetectView, DrumLanes, DrumOptions, DrumRow, DrumSource, ObjectKind, RowLands, GRIDS, MAX_OBJECT_MS};
 pub use export::{ExportChoices, ExportOptions, ExportPreview, ExportStatus, PreviewOrigin, Stale};
 pub use export_settings::{ExportCombination, ExportSettings};
 pub use mixes::MixFormat;
@@ -479,8 +474,6 @@ pub struct Application {
     /// Difficulties opened so far: an update question closed without an answer comes back on the
     /// next open.
     opens: u64,
-    drum: drum_detect::DrumDetect,
-    node_graph: node_graph::NodeGraphState,
     pub midi_recorder: midi_record::MidiRecorder,
     tap_recording_armed: bool,
     tap_recorded_hits: Vec<midi_record::RecordedTap>,
@@ -713,8 +706,6 @@ impl Application {
             sound_set_prompts: Vec::new(),
             sound_set_check_pending: false,
             opens: 0,
-            drum: Default::default(),
-            node_graph: Default::default(),
             midi_recorder: midi_record::MidiRecorder::new(),
             tap_recording_armed: false,
             tap_recorded_hits: Vec::new(),
@@ -815,10 +806,6 @@ impl Application {
         }
     }
 
-    pub fn is_listening(&self) -> bool {
-        self.drum_listening()
-    }
-
     pub fn has_active_background_jobs(&self) -> bool {
         self.busy
             || self.song_loading
@@ -827,8 +814,6 @@ impl Application {
             || self.sweep.is_some()
             || self.sound_set_check_pending
             || self.export.has_active_work()
-            || self.drum.has_active_work()
-            || self.node_graph.is_running()
             || self.stem_separation.is_running()
             || self.async_jobs.is_active()
             || self.autosave_job.is_some()

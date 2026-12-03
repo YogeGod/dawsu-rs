@@ -96,7 +96,6 @@ fn no_ui_toolkit_lazer_package_or_domain_reference_in_the_sources() {
         "dawsu_keysounding",
         "dawsu_osu_format",
         "dawsu_audio",
-        "dawsu_graph",
         "dawsu_application",
         "dawsu_ui",
         "osu_game",

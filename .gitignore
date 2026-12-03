@@ -11,3 +11,7 @@ NOW.md
 .gemini/
 .claude/settings.local.json
 .claude/*.local.md
+.claude/worktrees/
+.claude/state/
+**/tests/snapshots/**/*.diff.png
+**/tests/snapshots/**/*.new.png

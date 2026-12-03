@@ -6,7 +6,7 @@ If you are an osu! mapper looking to download and use dawsu!, see [README.md](..
 
 ## Architecture Overview
 
-- **Rust core & domain logic** (`crates/`): all beatmap state, `.osu`/`.osb` parsing and byte-preserving writes, timing, snapping, undo/redo, compile/decompile, audio playback, stem separation, drum hit detection, node graph, keysound synthesizer/SF2/SFZ sampler, and export live in the 14 workspace crates (see [Cargo.toml](../Cargo.toml)).
+- **Rust core & domain logic** (`crates/`): all beatmap state, `.osu`/`.osb` parsing and byte-preserving writes, timing, snapping, undo/redo, compile/decompile, audio playback, stem separation, keysound synthesizer/SF2/SFZ sampler, and export live in the 14 workspace crates (see [Cargo.toml](../Cargo.toml)).
 - **Desktop shell** (`apps/tauri/`): Tauri v2 desktop host (ADR 0063) with O(1) `ViewStateToken` scene diffing (`apps/tauri/src/scene.rs`), typed domain action seams, and IPC commands synced with `apps/tauri/capabilities/default.json`.
 - **UI & timeline** (`apps/tauri/ui/`): Svelte 5 (runes only) chrome/modals bundled by Vite into `apps/tauri/dist/ui/`, paired with a `<canvas>` dense timeline surface (ruler, waveform, grid, hit diamonds, selection/volume overlays, overview strip).
 - **Native VST3 sidecar** (`native/vst3-host/`): out-of-process C++ VST3 host executable (`dawsu_vst3_host.exe`) built via CMake against the Steinberg VST 3 SDK (`v3.8.1_build_84`).

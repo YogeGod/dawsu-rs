@@ -19,9 +19,7 @@ const LEGACY_HOTFIX_MARGIN: usize = 25;
 /// Legacy production `.rs` files that exceeded 800 non-test LOC when this ratchet was added.
 /// Shrink baselines whenever a file is split; never add new files here.
 const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
-    ("apps/native/src/drum_detect.rs", 901),
     ("apps/native/src/export.rs", 1927),
-    ("apps/native/src/graph_window.rs", 1256),
     ("apps/native/src/inspector.rs", 919),
     ("apps/native/src/lib.rs", 1435),
     ("apps/native/src/mixer.rs", 897),
@@ -44,7 +42,6 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("crates/dawsu-application/src/lib.rs", 1199),
     ("crates/dawsu-application/src/mixer_fx.rs", 1474),
     ("crates/dawsu-application/src/mixes.rs", 1763),
-    ("crates/dawsu-application/src/node_graph.rs", 1611),
     ("crates/dawsu-application/src/output.rs", 2378),
     ("crates/dawsu-application/src/recovery.rs", 880),
     ("crates/dawsu-application/src/sound_sets.rs", 1681),
@@ -74,11 +71,8 @@ fn workspace_source_roots() -> Vec<(&'static str, PathBuf)> {
         "crates/dawsu-songs",
         "crates/dawsu-media-pool",
         "crates/dawsu-updater",
-        "crates/dawsu-graph",
-        "crates/dawsu-graph-audio",
         "crates/dawsu-editor",
         "crates/dawsu-editor-composer",
-        "crates/dawsu-editor-nodal",
         "crates/dawsu-application",
         "apps/native",
         "apps/ui-workbench",
@@ -117,11 +111,6 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
         ("crates/dawsu-stems", &["dawsu-foundation"]),
         ("crates/dawsu-media-pool", &["dawsu-foundation", "dawsu-audio"]),
         ("crates/dawsu-updater", &["dawsu-foundation"]),
-        ("crates/dawsu-graph", &["dawsu-foundation"]),
-        (
-            "crates/dawsu-graph-audio",
-            &["dawsu-foundation", "dawsu-graph"],
-        ),
         // Layer 5 · Editing
         ("crates/dawsu-editor", &["dawsu-foundation"]),
         (
@@ -131,16 +120,6 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
                 "dawsu-editor",
                 "dawsu-hitsounding",
                 "dawsu-keysounding",
-            ],
-        ),
-        (
-            "crates/dawsu-editor-nodal",
-            &[
-                "dawsu-foundation",
-                "dawsu-editor",
-                "dawsu-graph",
-                "dawsu-hitsounding",
-                "dawsu-editor-composer",
             ],
         ),
         // Layer 6 · Use cases
@@ -159,9 +138,6 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
                 "dawsu-stems",
                 "dawsu-songs",
                 "dawsu-media-pool",
-                "dawsu-graph",
-                "dawsu-graph-audio",
-                "dawsu-editor-nodal",
             ],
         ),
         // Layer 7 · UI

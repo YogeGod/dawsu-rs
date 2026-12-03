@@ -1,7 +1,7 @@
 use crate::app_save_io::{left_out_problem, problem_description};
 use crate::editor_meter::{EditorBarSection, EditorTimeSignature};
 use crate::{
-    DrumLanes, ExportChoices, ExportSettings, LaneLayout, OutputProblem, bookmarks, editor_meter,
+    ExportChoices, ExportSettings, LaneLayout, OutputProblem, bookmarks, editor_meter,
     gain_recovery, mixes, pending, project, recovery, refusals, roll_back, sample_path, sound_sets,
     unwritten,
 };
@@ -50,7 +50,6 @@ pub struct Document {
     pub(crate) time_signatures: Vec<EditorTimeSignature>,
     pub(crate) editor_bars: Vec<EditorBarSection>,
     pub(crate) export_settings: Option<ExportSettings>,
-    pub(crate) drum_lanes: Option<DrumLanes>,
     pub(crate) export_choices: Option<ExportChoices>,
     pub(crate) export_index_schema: std::collections::BTreeMap<String, u32>,
     /// Sample files dawsu! made that the mapset does not hold yet. Their names are in the hits'
@@ -61,7 +60,6 @@ pub struct Document {
     /// This session's hold on the mapset, so others know its pending names are in use. A cleanup
     /// job holds it too, so the mapset stays marked open until the job ends.
     pub(crate) presence: Option<Arc<pending::Presence>>,
-    pub(crate) node_graph_bindings: Option<std::collections::BTreeMap<String, String>>,
     pub(crate) drum_map_json: Option<String>,
     pub(crate) drum_view_enabled: Option<bool>,
 }
@@ -162,13 +160,11 @@ impl Document {
             time_signatures: Vec::new(),
             editor_bars: Vec::new(),
             export_settings: None,
-            drum_lanes: None,
             export_choices: None,
             export_index_schema: std::collections::BTreeMap::new(),
             pending: pending::Pending::default(),
             pending_sets: Vec::new(),
             presence: None,
-            node_graph_bindings: None,
             drum_map_json: None,
             drum_view_enabled: None,
         })

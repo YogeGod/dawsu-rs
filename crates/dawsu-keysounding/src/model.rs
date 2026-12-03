@@ -130,7 +130,8 @@ pub struct KeysoundTrack {
     pub channel: u8,
     #[serde(default)]
     pub is_drum: bool,
-    /// True only for the auto-generated Drum Map VST3 mirror track; user tracks stay false.
+    /// True for the Drum Map VST3 mirror track older builds generated from drum hit detection.
+    /// Kept so saved keysound files still load; nothing sets it now.
     #[serde(default)]
     pub is_drum_sync: bool,
     #[serde(default)]

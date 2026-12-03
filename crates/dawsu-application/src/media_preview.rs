@@ -15,13 +15,11 @@ use std::time::Instant;
 const LARGE_PREVIEW_CAP_BYTES: u64 = 50 * 1024 * 1024;
 const MAX_LARGE_PREVIEW_FRAMES: usize = 48_000 * 60;
 
-/// Arbitrates exclusive ownership of `AudioEngine::listen` across features so Drum Detection and
-/// Media Preview never clobber each other's playback or UI indicators.
+/// Who owns `AudioEngine::listen`, so Media Preview only reports and stops its own playback.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ListenOwner {
     #[default]
     None,
-    DrumDetect,
     MediaPreview,
 }
 
@@ -243,8 +241,6 @@ impl Application {
     }
 
     fn start_media_preview_clip(&mut self, clip: Arc<AudioClip>) {
-        // Claim Listen ownership and cancel any pending drum-detect listen build.
-        self.drum.listen_build = None;
         self.listen_owner = ListenOwner::MediaPreview;
         let dur_ms = clip.duration_ms().max(0.0);
         if let Some(audio) = &self.audio {
@@ -257,7 +253,6 @@ impl Application {
     }
 
     /// Stops Media Preview playback if Media Preview owns the active Listen slot.
-    /// Never stops an unrelated Drum Detection listen session.
     pub fn stop_media_preview(&mut self) {
         self.media_preview.headless_playback = None;
         if self.listen_owner == ListenOwner::MediaPreview {
@@ -407,28 +402,6 @@ impl Application {
                     .as_ref()
                     .is_some_and(dawsu_audio::AudioEngine::is_listening))
     }
-
-    pub(crate) fn can_stop_drum_listen(&self) -> bool {
-        self.listen_owner == ListenOwner::DrumDetect
-    }
-
-    pub(crate) fn update_drum_listen_owner(&mut self, starting: bool) {
-        if starting {
-            self.listen_owner = ListenOwner::DrumDetect;
-            self.media_preview.cancel_pending_job();
-            self.media_preview.headless_playback = None;
-        } else if self.listen_owner == ListenOwner::DrumDetect {
-            self.listen_owner = ListenOwner::None;
-        }
-    }
-
-    pub(crate) fn is_drum_listen_active(&self) -> bool {
-        self.listen_owner == ListenOwner::DrumDetect
-            && self
-                .audio
-                .as_ref()
-                .is_some_and(dawsu_audio::AudioEngine::is_listening)
-    }
 }
 
 fn decode_preview_background(
@@ -532,7 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn preview_auto_plays_stops_and_never_collides_with_drum_detect_listen_owner() {
+    fn preview_auto_plays_stops_and_close_document_cancels() {
         let scratch = dawsu_test_support::Scratch::new("preview-owner");
         let wav = scratch.path("snare.wav");
         let samples: Vec<f32> = (0..22_050).map(|i| (i as f32 * 0.05).sin() * 0.6).collect();
@@ -545,17 +518,6 @@ mod tests {
         assert!(snap.error.is_none());
         assert!(snap.playing, "expected headless preview to be playing");
         assert!(app.media_preview_playback().is_some());
-        assert!(
-            !app.is_listening(),
-            "Media Preview must not flip Drum Detect is_listening()"
-        );
-
-        // stop_drum_listen while MediaPreview owns listen must NOT stop MediaPreview.
-        app.stop_drum_listen();
-        assert!(
-            app.media_preview_playback().is_some(),
-            "stop_drum_listen must not kill MediaPreview"
-        );
 
         // Explicit stop clears MediaPreview cleanly.
         app.stop_media_preview();

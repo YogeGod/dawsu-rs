@@ -88,8 +88,6 @@ pub const MENUS: [(&str, &[Row]); 6] = [
         Row::Item { id: "generate", label: "Generate hitsound difficulty…", command: Some("generate") },
         Row::Item { id: "copyHitsounds", label: "Copy hitsounds…", command: None },
         Row::Item { id: "sharedBase", label: "Shared Base layer…", command: None },
-        Row::Item { id: "drumDetection", label: "Drum hit detection…", command: None },
-        Row::Item { id: "nodeGraph", label: "Node graph…", command: None },
         Row::Item { id: "keysounds", label: "Keysounds & VST3…", command: None },
         Row::Item { id: "exportStyle", label: "Generate export style", command: None },
         Row::Separator,
@@ -104,7 +102,7 @@ pub const MENUS: [(&str, &[Row]); 6] = [
     ]),
     ("View", &[
         Row::Item { id: "inspector", label: "Left Inspector", command: None },
-        Row::Item { id: "browser", label: "Right Zone", command: None },
+        Row::Item { id: "browser", label: "Side Panel", command: None },
         Row::Item { id: "volumePanel", label: "Volume and Mixer", command: None },
         Row::Item { id: "mapPreview", label: "Map preview", command: None },
         Row::Item { id: "laneNames", label: "Lane names", command: None },

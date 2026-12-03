@@ -1026,10 +1026,6 @@ Version: Normal
                 .unwrap()
         );
         assert_token_bumps!(
-            "set_drum_options",
-            app.set_drum_options(crate::DrumOptions::default()).unwrap()
-        );
-        assert_token_bumps!(
             "keysound_history.mark_saved",
             app.keysound_history
                 .mark_saved(scratch.path("p.dawsuks"), vec![1, 2])
@@ -1077,9 +1073,8 @@ Version: Normal
     }
 
     #[test]
-    fn is_listening_and_has_active_background_jobs_report_accurately() {
+    fn has_active_background_jobs_reports_accurately() {
         let mut app = Application::headless();
-        assert!(!app.is_listening());
         assert!(!app.has_active_background_jobs());
 
         app.set_busy_for_test(true);
@@ -1091,11 +1086,6 @@ Version: Normal
         assert!(app.has_active_background_jobs());
         app.set_song_loading_for_test(false);
         assert!(!app.has_active_background_jobs());
-
-        app.drum.sink = Some(vec![true]);
-        assert!(app.is_listening());
-        app.drum.sink = Some(vec![false]);
-        assert!(!app.is_listening());
     }
 
     #[test]

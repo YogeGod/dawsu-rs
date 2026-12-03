@@ -16,7 +16,6 @@ pub enum EditorScope {
     Global,
     Hitsound,
     Keysound,
-    Nodal,
 }
 
 impl EditorScope {

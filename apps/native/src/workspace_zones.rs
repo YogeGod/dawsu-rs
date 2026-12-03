@@ -302,7 +302,7 @@ fn left_header(ui: &mut egui::Ui, title: &str, icon_name: &str, fold_label: &str
 }
 
 /// Top horizontal `32 px` tab bar (`Media | History | Bookmarks | Difficulty`) + right-pinned
-/// `24 px` fold button (`"Hide Right Zone"`).
+/// `24 px` fold button (`"Hide Side Panel"`).
 fn right_zone_tab_bar(ui: &mut egui::Ui, active: RightZoneTab) -> (Option<RightZoneTab>, bool) {
     let p = theme::palette();
     let mut picked = None;
@@ -327,8 +327,8 @@ fn right_zone_tab_bar(ui: &mut egui::Ui, active: RightZoneTab) -> (Option<RightZ
         let icon_r = Rect::from_center_size(fold_rect.center(), vec2(14.0, 14.0));
         ui.painter().image(tex.id(), icon_r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), p.secondary);
     }
-    fold_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Hide Right Zone"));
-    if fold_resp.on_hover_text("Hide Right Zone").clicked() {
+    fold_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Hide Side Panel"));
+    if fold_resp.on_hover_text("Hide Side Panel").clicked() {
         fold = true;
     }
 

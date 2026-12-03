@@ -66,4 +66,4 @@ Click **Export…** in the top bar (or **File → Export…**) to preview and ru
 
 ---
 
-**Next:** Explore drum kits, AI stem separation, Node Graph detection, and Keysounding in [Drums, Stems & Keysounds](Drums-Stems-and-Keysounds.md).
+**Next:** Explore drum kits, AI stem separation, and Keysounding in [Drums, Stems & Keysounds](Drums-Stems-and-Keysounds.md).

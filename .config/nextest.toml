@@ -1,0 +1,13 @@
+[test-groups.gpu]
+max-threads = 1
+
+[profile.default]
+status-level = "fail"
+final-status-level = "fail"
+failure-output = "immediate-final"
+retries = 0
+
+[[profile.default.overrides]]
+filter = 'package(dawsu-native) and test(/kittest|snapshot|render/)'
+test-group = "gpu"
+slow-timeout = { period = "60s", terminate-after = 2 }

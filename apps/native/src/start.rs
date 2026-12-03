@@ -139,7 +139,7 @@ pub fn star_bounds(min: f64, max: f64) -> (f64, f64) {
 
 /// `starsRangeLabel`.
 pub fn stars_range_label(min: f64, max: f64) -> String {
-    let fixed = crate::node_graph::fixed;
+    let fixed = crate::colour::fixed;
     format!("{} to {}", fixed(min, 1), if max >= STARS_MAX { "no limit".to_string() } else { fixed(max, 1) })
 }
 
@@ -1132,7 +1132,7 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
                                                 text.push_str(&format!(" · {mode}"));
                                             }
                                             if diff.stars > 0.0 {
-                                                text.push_str(&format!(" · {}★", crate::node_graph::fixed(diff.stars, 2)));
+                                                text.push_str(&format!(" · {}★", crate::colour::fixed(diff.stars, 2)));
                                             }
                                             let g = ui.painter().layout_no_wrap(text, egui::FontId::proportional(11.5), p.text);
                                             let hs_w = if is_hs { 28.0 } else { 0.0 };

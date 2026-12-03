@@ -79,7 +79,6 @@ fn no_forbidden_domain_editor_graph_or_ui_references() {
         "dawsu_hitsounding",
         "dawsu_keysounding",
         "dawsu_editor",
-        "dawsu_graph",
         "dawsu_application",
         "dawsu_native",
         "egui",

@@ -1,0 +1,327 @@
+{
+  "project": "dawsu-rs",
+  "target_release": "v2.0.0",
+  "starting_version": "v1.6.0-alpha.2",
+  "rules": {
+    "one_slice_per_session": true,
+    "never_edit_acceptance_criteria": true,
+    "model_policy": "opus-5.5-everywhere",
+    "default_effort": "medium",
+    "removed_features": ["drum-detection", "node-graph"],
+    "retained_rc_safe_aids": ["plus-stem-listening-aid"]
+  },
+  "tasks": [
+    {
+      "id": "P0-01",
+      "phase": 0,
+      "title": "Pre-flight reconciliation against live v1.6.0-alpha.2 HEAD",
+      "crates": ["workspace"],
+      "model": "opus",
+      "effort": "medium",
+      "verify_cmds": [
+        "cargo check --workspace --tests --message-format=short",
+        "cargo check --workspace --no-default-features --message-format=short"
+      ],
+      "passes": true
+    },
+    {
+      "id": "P1-01",
+      "phase": 1,
+      "title": "Remove Drum Detection & Node Graph; retain + Stem strictly as RC-safe listening aid",
+      "crates": ["dawsu-native", "dawsu-application", "dawsu-hitsounding", "dawsu-stems", "dawsu-graph", "dawsu-graph-audio", "dawsu-editor-nodal", "dawsu-editor-composer"],
+      "model": "opus",
+      "effort": "medium",
+      "verify_cmds": [
+        "cargo check --workspace --tests --message-format=short",
+        "cargo nextest run --workspace"
+      ],
+      "passes": true
+    },
+    {
+      "id": "P1-02",
+      "phase": 1,
+      "title": "FIX-01: 0 ms monotonic AtomicU64 audio sync & latency parity",
+      "crates": ["dawsu-audio", "dawsu-application"],
+      "model": "opus",
+      "effort": "high",
+      "verify_cmds": [
+        "cargo nextest run -p dawsu-audio",
+        "cargo clippy -p dawsu-audio --all-targets -- -D warnings"
+      ],
+      "passes": true,
+      "evidence": "Merged on main as d8566bf (PR #209)."
+    },
+    {
+      "id": "P1-03",
+      "phase": 1,
+      "title": "FIX-02: Keysounds VST3 playback routing & same-pitch retrigger safety",
+      "crates": ["dawsu-audio-instruments", "dawsu-audio", "dawsu-keysounding"],
+      "model": "opus",
+      "effort": "high",
+      "verify_cmds": [
+        "cargo nextest run -p dawsu-audio-instruments -p dawsu-audio -p dawsu-keysounding",
+        "cargo clippy -p dawsu-audio-instruments -p dawsu-audio --all-targets -- -D warnings"
+      ],
+      "passes": true,
+      "evidence": "Merged on main as 5215814 (PR #211)."
+    },
+    {
+      "id": "P1-04",
+      "phase": 1,
+      "title": "FIX-10: Owned Win32 VST3 editor windows (no global TOPMOST over osu!)",
+      "crates": ["dawsu-native", "dawsu-audio-instruments"],
+      "model": "opus",
+      "effort": "medium",
+      "verify_cmds": [
+        "cargo check --workspace --tests --message-format=short",
+        "cargo nextest run -p dawsu-native"
+      ],
+      "passes": true,
+      "evidence": "Merged on main as f06960f (PR #213)."
+    },
+    {
+      "id": "P1-05",
+      "phase": 1,
+      "title": "P0 alpha UI defects, Windows \\\\?\\ path stripping, Quick Start & copy fixes",
+      "crates": ["dawsu-native", "dawsu-application"],
+      "model": "opus",
+      "effort": "medium",
+      "verify_cmds": [
+        "cargo clippy --workspace --all-targets -- -D warnings",
+        "cargo nextest run --workspace",
+        "cargo check --workspace --no-default-features --message-format=short"
+      ],
+      "passes": true
+    },
+    {
+      "id": "P2-01",
+      "phase": 2,
+      "title": "FIX-03/06/07/08/09: First-frame draw, drumstick cursor, diamond scaling, bookmarks, centered transport",
+      "crates": ["dawsu-native", "dawsu-osu-format"],
+      "model": "opus",
+      "effort": "medium",
+      "verify_cmds": [
+        "cargo nextest run -p dawsu-osu-format -p dawsu-native",
+        "cargo clippy -p dawsu-native -p dawsu-osu-format --all-targets -- -D warnings"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-02",
+      "phase": 2,
+      "title": "Normal editor protruding bottom tabs, Playhead Behavior Cluster & workspace declutter",
+      "crates": ["dawsu-native", "dawsu-application"],
+      "model": "opus",
+      "effort": "medium",
+      "verify_cmds": [
+        "cargo nextest run -p dawsu-native -p dawsu-application",
+        "cargo clippy -p dawsu-native --all-targets -- -D warnings"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-03",
+      "phase": 2,
+      "title": "FEAT-01: Split-zone ruler & sample-accurate Cycle Region audio wrap",
+      "crates": ["dawsu-native", "dawsu-audio", "dawsu-application"],
+      "model": "opus",
+      "effort": "high",
+      "verify_cmds": [
+        "cargo nextest run -p dawsu-audio -p dawsu-native",
+        "cargo clippy -p dawsu-audio -p dawsu-native --all-targets -- -D warnings"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-04",
+      "phase": 2,
+      "title": "FEAT-02: Multi-select lanes, cross-lane batch edits & relative/absolute Inspector math",
+      "crates": ["dawsu-application", "dawsu-native"],
+      "model": "opus",
+      "effort": "medium",
+      "verify_cmds": [
+        "cargo nextest run -p dawsu-application -p dawsu-native"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-05",
+      "phase": 2,
+      "title": "FIX-11: 144 FPS canvas culling, decoupled playhead/meters & Phase 2 workspace gate",
+      "crates": ["dawsu-native"],
+      "model": "opus",
+      "effort": "medium",
+      "verify_cmds": [
+        "cargo clippy --workspace --all-targets -- -D warnings",
+        "cargo nextest run --workspace",
+        "cargo check --workspace --no-default-features --message-format=short"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-01",
+      "phase": 3,
+      "title": "Consolidate multi-diff workflow & fix Export Review clarity and F8 conflict UX",
+      "crates": ["dawsu-native", "dawsu-application", "dawsu-hitsounding"],
+      "model": "opus",
+      "effort": "medium",
+      "verify_cmds": [
+        "cargo nextest run -p dawsu-hitsounding -p dawsu-application -p dawsu-native"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-02",
+      "phase": 3,
+      "title": "FEAT-04 Core: Mapset-as-Tracks Overview, SR color tiers, read-only guard & TextureHandle cache",
+      "crates": ["dawsu-application", "dawsu-native"],
+      "model": "opus",
+      "effort": "high",
+      "verify_cmds": [
+        "cargo nextest run -p dawsu-application -p dawsu-native",
+        "cargo clippy -p dawsu-native --all-targets -- -D warnings"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-03",
+      "phase": 3,
+      "title": "Cross-difficulty integrity diagnostics (orphaned/missing/clean) & Import Master HS reconciliation",
+      "crates": ["dawsu-hitsounding", "dawsu-application", "dawsu-native"],
+      "model": "opus",
+      "effort": "medium",
+      "verify_cmds": [
+        "cargo nextest run -p dawsu-hitsounding -p dawsu-application -p dawsu-native"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-04",
+      "phase": 3,
+      "title": "Exclusive single-diff audition policy & clickable section regions with View Link/Pin",
+      "crates": ["dawsu-audio", "dawsu-application", "dawsu-native"],
+      "model": "opus",
+      "effort": "medium",
+      "verify_cmds": [
+        "cargo nextest run -p dawsu-audio -p dawsu-application -p dawsu-native"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-05",
+      "phase": 3,
+      "title": "Continuous volume automation, Group Editing (G) & minimal green-line rasterizer",
+      "crates": ["dawsu-native", "dawsu-osu-format", "dawsu-application"],
+      "model": "opus",
+      "effort": "high",
+      "verify_cmds": [
+        "cargo clippy --workspace --all-targets -- -D warnings",
+        "cargo nextest run --workspace",
+        "cargo check --workspace --no-default-features --message-format=short"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-01",
+      "phase": 4,
+      "title": "FEAT-03: Velocity-tiered VST3 drum rendering, canonical osu! naming & Ghost Notes routing",
+      "crates": ["dawsu-audio-instruments", "dawsu-hitsounding", "dawsu-native"],
+      "model": "opus",
+      "effort": "high",
+      "verify_cmds": [
+        "cargo nextest run -p dawsu-audio-instruments -p dawsu-hitsounding -p dawsu-native"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-02",
+      "phase": 4,
+      "title": "osu! single-index co-occurrence packer with conflict & storyboard fallback",
+      "crates": ["dawsu-hitsounding", "dawsu-osu-format"],
+      "model": "opus",
+      "effort": "high",
+      "verify_cmds": [
+        "cargo nextest run -p dawsu-hitsounding -p dawsu-osu-format",
+        "cargo clippy -p dawsu-hitsounding -p dawsu-osu-format --all-targets -- -D warnings"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-03",
+      "phase": 4,
+      "title": "FEAT-05 Part A: Drag-Delay Pointer FSM, 3-stage DrumMap & Cubase .drm XML interop",
+      "crates": ["dawsu-hitsounding", "dawsu-application", "dawsu-native"],
+      "model": "opus",
+      "effort": "medium",
+      "verify_cmds": [
+        "cargo nextest run -p dawsu-hitsounding -p dawsu-application -p dawsu-native"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-04",
+      "phase": 4,
+      "title": "FEAT-05 Part B: Non-destructive quantization, overlap/polyphony tools & pre-sampled CC lanes",
+      "crates": ["dawsu-keysounding", "dawsu-audio", "dawsu-native"],
+      "model": "opus",
+      "effort": "high",
+      "verify_cmds": [
+        "cargo clippy --workspace --all-targets -- -D warnings",
+        "cargo nextest run --workspace",
+        "cargo check --workspace --no-default-features --message-format=short"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-01",
+      "phase": 5,
+      "title": "Built-in live Ranking Criteria & Mapset Verifier parity checks + Backup Trash cleanup",
+      "crates": ["dawsu-hitsounding", "dawsu-application", "dawsu-native"],
+      "model": "opus",
+      "effort": "medium",
+      "verify_cmds": [
+        "cargo nextest run -p dawsu-hitsounding -p dawsu-application -p dawsu-native"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-02",
+      "phase": 5,
+      "title": "osu!stable & osu!lazer round-trip integration suite & 4-part read-back verification",
+      "crates": ["dawsu-osu-format", "dawsu-hitsounding", "dawsu-application"],
+      "model": "opus",
+      "effort": "medium",
+      "verify_cmds": [
+        "cargo nextest run -p dawsu-osu-format -p dawsu-hitsounding -p dawsu-application"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-03",
+      "phase": 5,
+      "title": "Headless egui_kittest 0.37 deterministic wgpu snapshot & AccessKit regression suite",
+      "crates": ["dawsu-native"],
+      "model": "opus",
+      "effort": "medium",
+      "verify_cmds": [
+        "cargo nextest run -p dawsu-native"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-04",
+      "phase": 5,
+      "title": "v2.0.0 release polish, zero-remnant scope audit, feature-gate release builds & docs sync",
+      "crates": ["workspace"],
+      "model": "opus",
+      "effort": "medium",
+      "verify_cmds": [
+        "cargo clippy --workspace --all-targets -- -D warnings",
+        "cargo nextest run --workspace",
+        "cargo build --release",
+        "cargo build --release --no-default-features"
+      ],
+      "passes": false
+    }
+  ]
+}

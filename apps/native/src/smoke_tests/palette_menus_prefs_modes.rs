@@ -434,3 +434,47 @@ fn phase3_palette_prefs_mixer_and_keysounds_fit_cramped_viewport() {
     assert!(harness.state().app.error().is_none());
     eprintln!("[timing] phase3_cramped: {} ms", t0.elapsed().as_millis());
 }
+
+#[test]
+fn user_facing_strings_have_no_jargon() {
+    let mut labels: Vec<&str> = crate::menus_data::MENUS
+        .iter()
+        .flat_map(|(_, rows)| rows.iter())
+        .filter_map(|row| match row {
+            crate::menus_data::Row::Item { label, .. } => Some(*label),
+            crate::menus_data::Row::Separator => None,
+        })
+        .collect();
+    labels.extend(crate::prefs::TABS.iter().map(|(_, label)| *label));
+    labels.extend(crate::lane_menu::Item::ALL.iter().map(|item| item.label()));
+    for label in labels {
+        let words: Vec<String> = label.to_lowercase().split(|c: char| !c.is_alphanumeric()).map(str::to_owned).collect();
+        assert!(!label.contains("Right Zone"), "jargon in {label:?}");
+        for jargon in ["colour", "colours", "pill", "chip", "popover", "modal"] {
+            assert!(!words.iter().any(|w| w == jargon), "jargon {jargon:?} in {label:?}");
+        }
+    }
+}
+
+#[test]
+fn menus_have_no_detection_or_graph_items() {
+    let rows: Vec<(&str, &str)> = crate::menus_data::MENUS
+        .iter()
+        .flat_map(|(_, rows)| rows.iter())
+        .filter_map(|row| match row {
+            crate::menus_data::Row::Item { id, label, .. } => Some((*id, *label)),
+            crate::menus_data::Row::Separator => None,
+        })
+        .collect();
+    for (id, label) in &rows {
+        let lower = label.to_lowercase();
+        assert!(!lower.contains("node graph") && !lower.contains("detection"), "removed feature still in a menu: {label}");
+        assert!(!matches!(*id, "drumDetection" | "nodeGraph"), "removed menu id: {id}");
+    }
+    assert!(!crate::menus::WINDOWS.iter().any(|w| matches!(*w, "drumDetection" | "nodeGraph")));
+    // + Stem stays as a listening aid.
+    for id in ["separateDrumsAi", "attachDrumStem", "clearDrumStem"] {
+        assert!(rows.iter().any(|(row, _)| *row == id), "missing {id}");
+        assert!(crate::menus::WINDOWS.contains(&id), "{id} must open its window");
+    }
+}

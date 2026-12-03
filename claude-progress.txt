@@ -1,0 +1,96 @@
+# dawsu-rs Autonomous Execution Progress Ledger
+
+## 2026-12-03 — P0-01 Pre-flight reconciliation (PASS)
+Base: chore/roadmap-harness @ 8ab3067 (git describe: v1.6.0-alpha.1-13-g8ab3067).
+
+Version drift (recorded, not changed): roadmap says v1.6.0-alpha.2, but Cargo.toml
+workspace version, README.md and newest local + origin tag are all v1.6.0-alpha.1.
+No v1.6.0-alpha.2 tag exists. Version bump left to release work.
+
+verify_cmds (P0-01):
+- cargo check --workspace --tests --message-format=short -> exit 0 ("Finished `dev` profile ... in 12.01s")
+- cargo check --workspace --no-default-features --message-format=short -> exit 0 ("Finished `dev` profile ... in 7.49s")
+
+Alignment changes:
+- .claude/rules/osu-format-rc.md: added `crates/dawsu-export/**` (export owns Hitsound-only
+  file writes, so RC file rules apply). Other globs resolve; dawsu-keysounding is pure
+  domain (no audio thread), so audio-realtime.md unchanged.
+- roadmap-tasks.json P1-01 crates: added dawsu-graph, dawsu-graph-audio (DrumOnsets),
+  dawsu-editor-nodal, dawsu-editor-composer (batch step used by drum detection).
+  Authorized by Phase 0 "align roadmap-tasks.json crate names". No titles/verify_cmds edited.
+  All other crate names match workspace packages.
+
+Nextest config: .config/nextest.toml gpu group filter matches 2 dawsu-native tests;
+egui_kittest is used without the wgpu feature, so no GPU tests exist yet. Config valid, unchanged.
+
+Evidence for already-true slices (re-run on this HEAD):
+- P1-02: nextest -p dawsu-audio -> 60 passed, 3 skipped; clippy -p dawsu-audio -D warnings -> exit 0
+- P1-03: nextest -p dawsu-audio-instruments -p dawsu-audio -p dawsu-keysounding -> 138 passed, 3 skipped;
+  clippy -p dawsu-audio-instruments -p dawsu-audio -D warnings -> exit 0
+- P1-04: cargo check --workspace --tests -> exit 0; nextest -p dawsu-native -> 278 passed, 2 skipped
+
+Partially landed, left passes:false (operator: flip P0-01 only):
+- P2-01: FIX-03 (#212) and FIX-06 (#217) merged; FIX-07/08/09 not done.
+- P2-05: FIX-11 culling (#210) merged; decoupled playhead/meters + Phase 2 gate not done.
+
+spec-auditor: VERDICT: PASS (no blocking defects).
+
+## 2026-12-03 — P1-01 Remove Drum Detection & Node Graph; keep + Stem (PASS)
+Base: chore/roadmap-harness @ 1013780. Branch: worktree-p1-01-remove-drum-detection.
+Plan: docs/plans/2026-12-03-roadmap-v2-autonomous-harness.md Phase R (R-01..R-05).
+
+Removed:
+- Crates dawsu-graph, dawsu-graph-audio, dawsu-editor-nodal (workspace members, deps, Cargo.lock).
+- dawsu-application drum_detect.rs, node_graph.rs, tests node_graph_app.rs + node_graph_e2e.rs; Application
+  fields drum/node_graph, is_listening(), ListenOwner::DrumDetect, keysound `sync_drum_track` action.
+- dawsu-native drum_detect.rs, node_graph.rs, graph_window.rs, cases/{drum-detect,node-graph}.json, menu rows
+  drumDetection/nodeGraph, timeline viewer overlay, chrome::teal_button (dead), Prefs "Use VST3 sounds for drum
+  map" switch (only reader was detection routing; deviation from R-01's "move").
+- EditorScope::Nodal. Project fields drum_lanes / node_graph_bindings (old files still load).
+- docs/screenshots/node-graph.png; docs, wiki, issue templates, rust/*.md, MASTER_ROADMAP updated; CHANGELOG.md added.
+
+Kept / moved:
+- + Stem: separateDrumsAi, attachDrumStem, clearDrumStem, T toggle (toggle_monitor_stem) unchanged.
+- drum_classify (drum-map sample classification), composer batch API, KeysoundTrack.is_drum_sync (saved files).
+- fixed/js_number/js_number_text -> apps/native/src/colour.rs (+ test js_number_helpers_match_js).
+- classic-3.1.4/create.json -> crates/dawsu-editor-composer/tests/fixtures; grid_shift/on_grid inlined in batch.rs.
+
+Tests removed with removed code: graph crates' suites, node_graph_app/e2e, native drum_detect/node_graph/graph_window
+tests, keysound sync_drum_track test, 3.1.4 FFT/Hann/curve bit-parity (FFT still covered by foundation tests/fft.rs).
+Tests added/adapted: project removed_feature_tests (old keys load, drop on save; drum_vst/drum_map_json/drum_stem_path
+survive), menus_have_no_detection_or_graph_items, media_preview owner test, async_jobs background-jobs test,
+editor NotInScope via hitsound-only catalog.
+
+verify_cmds (P1-01):
+- cargo check --workspace --tests --message-format=short -> exit 0 ("Finished `dev` profile ... in 5.71s")
+- cargo nextest run --workspace -> "1643 tests run: 1643 passed, 10 skipped"
+Also: clippy --workspace --all-targets -D warnings clean; cargo check --workspace --no-default-features clean;
+node tools/verify-handoff.mjs --auto -> ALL CHECKS PASSED (run before audit fixes); node --test verify-handoff.test.mjs 7/7.
+
+Open (not blocking): crate AGENTS.md lines (apps/native, dawsu-audio, dawsu-editor, dawsu-stems) still list
+dawsu-graph* as forbidden — rule-file edit was denied by the permission system; vault proposal
+agents/context-proposals/2026-12-03-p1-01-graph-crates-removed.md. palette.rs test data keeps a "Drum hit detection…"
+label (re-recording 360 cases needed). MASTER_ROADMAP.md:95 historical `dawsu-graph-stems` mention.
+
+spec-auditor: first pass FAIL (leftovers), fixed; second pass VERDICT: PASS.
+
+## 2026-12-03 — P1-05 Path display, Recent dedupe, wording (PASS; Quick Start part deferred)
+Base: worktree-p1-01-remove-drum-detection @ ed1622c. Maps to plan P1-12 + P1-13.
+
+- P1-12: dawsu_foundation::display_path already strips \\?\ and \\?\UNC\ (tests in foundation; updater
+  delegates). prefs.rs paths already use it; start.rs:534 / skin.rs:103 are internal keys, not display.
+  New preferences::remember_recent + recent_key (prefix-stripped, case-folded only on Windows), used on open
+  (app_save_io.rs) and legacy prefs load. Test: recent_dedupes_unc_and_plain_forms.
+- P1-13: "Right Zone" -> "Side Panel" (menu, ribbon switch + tooltip, fold button, prefs switch);
+  "colour" -> "color" in labels (Lane color…, Reset lane color, Colors tab label, schemes hover text,
+  lane mouse-action text). osu! [Colours] section and internal ids unchanged. Generate NameTaken refusal
+  rewritten in plain English. Test: user_facing_strings_have_no_jargon (menus, prefs tabs, lane menu).
+- Deferred: plan P1-16 (Quick Start wrong arrows/labels, Keysounds Inspector leak) is needs_user — no repro
+  in code. Follow-up candidate: dawsu-application error strings still use path.display() (app_editing.rs,
+  app_save_io.rs, pending.rs, practice.rs).
+
+verify_cmds (P1-05):
+- cargo clippy --workspace --all-targets -- -D warnings -> clean ("Finished `dev` profile")
+- cargo nextest run --workspace -> "1645 tests run: 1645 passed, 10 skipped"
+- cargo check --workspace --no-default-features --message-format=short -> "Finished `dev` profile"
+spec-auditor: VERDICT: PASS.

@@ -9,7 +9,6 @@
 - `crates/dawsu-foundation` — stdlib-only core primitives, atomic `safe_write`, `display_path`, MIDI, FFT, time types.
 - `crates/dawsu-editor` — viewport/timeline abstractions and editing primitives decoupled from rendering.
 - `crates/dawsu-editor-composer` — multi-lane timeline composition and MIDI/drum editing mechanics.
-- `crates/dawsu-editor-nodal` — node-graph editor model and presentation state.
 - `crates/dawsu-application` — thin orchestrator (session state, async jobs, `ViewStateToken`, command dispatch).
 - `crates/dawsu-hitsounding` — domain rules, cross-diff hit matching, copy planning, volume envelopes, diagnostics.
 - `crates/dawsu-keysounding` — piano roll domain, MIDI alignment, polyphony/overlap trimming, keysound export.
@@ -17,7 +16,6 @@
 - `crates/dawsu-audio-instruments` — VST3 / SF2 / SFZ hosting, SHM audio (`native/vst3-host`), offline bouncing.
 - `crates/dawsu-osu-format` — byte-faithful `.osu` AST parser/serializer (v3–v14 & v128) and `.osz` I/O.
 - `crates/dawsu-stems` — local stem separation listening aid (`+ Stem` / `T` flip).
-- `crates/dawsu-graph` / `crates/dawsu-graph-audio` — graph runtime and offline audio/detection recipes.
 - `crates/dawsu-songs` / `crates/dawsu-media-pool` — Songs indexing and sample library metadata cache.
 - `crates/dawsu-export` / `crates/dawsu-updater` — export packaging and SemVer self-updater.
 - `crates/dawsu-test-support` — shared test fixtures and deterministic test helpers.

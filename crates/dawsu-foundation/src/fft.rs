@@ -1,7 +1,7 @@
 //! In-place iterative radix-2 FFT, a port of 3.1.4's `DrumOnsets.Fft` (ADR 0056).
 //!
 //! The arithmetic order and the twiddle recurrence are 3.1.4's, so the same input gives the same
-//! bits (classic drum detection parity). f64 throughout.
+//! bits. f64 throughout.
 
 use std::f64::consts::PI;
 

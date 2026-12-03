@@ -3,8 +3,8 @@ tests/fixtures/save-pack/** -text
 # The lazer oracle's results and its hand-made input maps keep their exact bytes too.
 tests/fixtures/lazer-oracle/** -text
 tests/fixtures/oracle-cases/** -text
-# The classic drum detection fixture keeps 3.1.4's exact bytes.
-crates/dawsu-graph-audio/tests/fixtures/** -text
+# The classic 3.1.4 batch fixture keeps its exact bytes.
+crates/dawsu-editor-composer/tests/fixtures/** -text
 # The Svelte bundle is built output: never merge it by hand, rebuild it (apps/tauri/ui).
 apps/tauri/dist/ui/** binary
 apps/tauri/ui/src/** text eol=lf
@@ -12,3 +12,4 @@ apps/tauri/ui/src/** text eol=lf
 crates/dawsu-hitsounding/drum-map-presets/** text eol=lf
 # osu!'s default sounds are byte-for-byte copies of osu-resources' files (CC BY-NC 4.0).
 assets/osu-defaults-cc-by-nc/*.wav binary
+*.sh text eol=lf

@@ -90,7 +90,7 @@ fn wave2_q1_three_zone_layout_panel_toggles_and_right_zone_tabs() {
     );
     assert_eq!(harness.state().app.preferences().right_zone_tab, "media");
 
-    // 2. Click in-panel fold buttons ("Hide Left Inspector" / "Hide Right Zone") and verify they
+    // 2. Click in-panel fold buttons ("Hide Left Inspector" / "Hide Side Panel") and verify they
     //    actually collapse their panels and persist (regression check for show_collapsible clobber).
     harness
         .get_by_role_and_label(egui::accesskit::Role::Button, "Hide Left Inspector")
@@ -103,7 +103,7 @@ fn wave2_q1_three_zone_layout_panel_toggles_and_right_zone_tabs() {
     assert!(!harness.state().app.preferences().show_inspector);
 
     harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Hide Right Zone")
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Hide Side Panel")
         .click();
     harness.run_steps(3);
     assert!(
@@ -117,7 +117,7 @@ fn wave2_q1_three_zone_layout_panel_toggles_and_right_zone_tabs() {
     assert!(!reloaded_closed.preferences().show_inspector);
     assert!(!reloaded_closed.preferences().show_browser);
 
-    // 3. Reopen both zones via remapped header switches ("Left Inspector" and "Right Zone").
+    // 3. Reopen both zones via remapped header switches ("Left Inspector" and "Side Panel").
     harness
         .get_by_role_and_label(egui::accesskit::Role::Button, "Left Inspector")
         .click();
@@ -129,7 +129,7 @@ fn wave2_q1_three_zone_layout_panel_toggles_and_right_zone_tabs() {
     assert!(harness.state().app.preferences().show_inspector);
 
     harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Right Zone")
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Side Panel")
         .click();
     harness.run_steps(3);
     assert!(
@@ -242,7 +242,7 @@ fn wave2_q1_media_right_to_center_sample_drag_and_cramped_1024x640() {
         tab_rects.push((label, r));
     }
     let fold_rect = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Hide Right Zone")
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Hide Side Panel")
         .rect();
     assert_rect_in_viewport(fold_rect, right_zone, "1024x640 Hide Right Zone button");
     for w in tab_rects.windows(2) {
@@ -684,7 +684,7 @@ fn wave2_q4_compact_toolbar_and_pinned_edges() {
         let hitsounds_r = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Hitsounds").rect();
         let compact_r = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Compact toolbar").rect();
         let left_insp_r = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Left Inspector").rect();
-        let right_zone_r = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Right Zone").rect();
+        let right_zone_r = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Side Panel").rect();
         assert_rect_in_viewport(hitsounds_r, vp, "Pinned left Hitsounds mode");
         assert_rect_in_viewport(compact_r, vp, "Pinned right Compact toggle");
         assert_rect_in_viewport(left_insp_r, vp, "Pinned right Left Inspector toggle");

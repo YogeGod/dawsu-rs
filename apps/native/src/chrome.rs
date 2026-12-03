@@ -438,26 +438,6 @@ pub fn danger_button(ui: &mut egui::Ui, label: &str, solid: bool, enabled: bool)
     resp
 }
 
-/// Teal outlined pill/button (`.ng-btn-teal`: `#121718`, `1 px #4fd8d0`, `#4fd8d0` ink).
-pub fn teal_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
-    let p = crate::theme::palette();
-    let ink = if enabled { p.teal } else { p.disabled };
-    let g = ui.painter().layout_no_wrap(label.to_string(), crate::theme::semibold(11.5), ink);
-    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 20.0, 28.0), if enabled { Sense::click() } else { Sense::hover() });
-    let fill = if !enabled {
-        p.panel
-    } else if resp.hovered() {
-        crate::timeline_ux::blend(p.canvas, p.teal, 0.16)
-    } else {
-        crate::timeline_ux::blend(p.canvas, p.teal, 0.08)
-    };
-    let stroke = egui::Stroke::new(1.0, if enabled { p.teal } else { p.border });
-    ui.painter().rect(rect, CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
-    ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
-    resp
-}
-
 /// Sidebar navigation item (`32 px`, `radius: 6`, active `#3a3a41` + `3 px` left `#5ac8fa` accent bar).
 pub fn nav_item(ui: &mut egui::Ui, width: f32, active: bool, label: &str) -> egui::Response {
     let p = crate::theme::palette();

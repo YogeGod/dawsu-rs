@@ -1,1 +1,24 @@
 @AGENTS.md
+
+# dawsu-rs — Agent Operating Manual
+
+Windows Rust + egui 0.37 osu! hitsounding & keysounding DAW (`E:/GitHub/dawsu-rs`). The UI app is `apps/native` (package `dawsu-native`).
+Model policy: Opus 5.5 (`opus`) for all slices and subagents (`medium` default effort; `high` on complex DSP/rendering slices; `low` on `crate-scout`).
+
+## Build & Verify Commands (Prefer Targeted Crate Scope)
+- Fast check: `cargo check -p <crate> --message-format=short`
+- Workspace check: `cargo check --workspace --tests --message-format=short`
+- Crate tests: `cargo nextest run -p <crate>` (or `cargo test -p <crate> --quiet`)
+- Headless UI gate: `cargo nextest run -p dawsu-native` (GPU group serialized in `.config/nextest.toml`)
+- Lint: `cargo clippy --workspace --all-targets -- -D warnings`
+- Feature-gate check: `cargo check --workspace --no-default-features`
+
+## Non-Negotiable Guardrails
+1. **ADR 0024 Crate Boundaries**: `dawsu-audio` and `dawsu-osu-format` must NEVER depend on the UI app `dawsu-native`. Keep presentation in `apps/native`, orchestration/snapshots/undo in `dawsu-application`, rules/matching/diagnostics in `dawsu-hitsounding`, keysound domain in `dawsu-keysounding`, DSP/clock in `dawsu-audio`, VST3/SF2/SFZ in `dawsu-audio-instruments`, `.osu` AST/round-trip in `dawsu-osu-format`.
+2. **Scope & osu! RC Compliance**: Drum Detection and Node Graph are permanently REMOVED (osu! RC forbids generative/automated hitsound placement). Retain `+ Stem` (local CPU stem separation + `T` toggle) strictly as a read-only listening/waveform aid—it must NEVER generate or place hits.
+3. **File Safety & Licensing**: Opening a mapset never edits its files. Store backups, Shared Base, stems, and logs in `%LOCALAPPDATA%\dawsu-rs`. Keep untouched `.osu` lines byte-identical on Save. Keep CC BY-NC default osu! samples isolated under `assets/osu-defaults-cc-by-nc/` behind `bundle-osu-defaults`.
+4. **Windows Path Hygiene**: Strip `\\?\` prefixes from `fs::canonicalize` before rendering paths in UI.
+5. **No Weakened Tests / No `cargo clean`**: Never delete or weaken tests to pass gates. Never run `cargo clean`.
+
+## Compact Instructions
+When compacting, preserve: active slice ID from `roadmap-tasks.json`, modified file list, exact test/clippy failures, and any open ADR/RC constraints.

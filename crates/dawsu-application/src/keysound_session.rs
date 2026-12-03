@@ -20,7 +20,7 @@ use dawsu_keysounding::generate::{
 use dawsu_editor::tempo::Snap;
 use dawsu_foundation::SongTime;
 use dawsu_hitsounding::Place;
-use dawsu_keysounding::model::{ExportSettings, KeysoundDocument, KeysoundTrack};
+use dawsu_keysounding::model::{ExportSettings, KeysoundDocument};
 use dawsu_keysounding::{KeysoundNote, KeysoundProject, StrumDirection, editing};
 use dawsu_osu_format::{check_map_path, find_case_insensitive, list_folder};
 use serde_json::{Value, json};
@@ -1126,7 +1126,6 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             | "delete_track"
             | "rename_track"
             | "snap_notes_to_grid"
-            | "sync_drum_track"
             | "add_note"
             | "add_notes"
             | "move_note"
@@ -1406,109 +1405,6 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 note.end_ms = note.start_ms + length;
             }
             track.sort_notes();
-        }
-        "sync_drum_track" => {
-            let track_name = payload
-                .get("trackName")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or("Drum Map (VST3)");
-            let plugin_path = payload
-                .get("pluginPath")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty());
-            let plugin_uid = payload
-                .get("pluginUid")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-            let plugin_name = payload
-                .get("pluginName")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-                .unwrap_or("VST3 Drum Kit");
-            let mut parsed_notes: Vec<KeysoundNote> = Vec::new();
-            if let Some(arr) = payload.get("notes").and_then(|v| v.as_array()) {
-                for item in arr {
-                    let start_ms = item.get("startMs").and_then(|v| v.as_f64()).unwrap_or(0.0).max(0.0);
-                    let end_ms = item
-                        .get("endMs")
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(start_ms + 120.0)
-                        .max(start_ms + 20.0);
-                    let pitch = item.get("pitch").and_then(|v| v.as_u64()).unwrap_or(36).min(127) as u8;
-                    let velocity = item.get("velocity").and_then(|v| v.as_u64()).unwrap_or(100).clamp(1, 127) as u8;
-                    parsed_notes.push(KeysoundNote::new(start_ms, end_ms, pitch, velocity));
-                }
-            }
-
-            // Never delete or overwrite a user-created track by display name: only update the
-            // dedicated `is_drum_sync == true` mirror track.
-            let sync_id = if let Some(existing) = app.keysounds.document.tracks.iter().find(|t| t.is_drum_sync) {
-                existing.id
-            } else {
-                let next_id = app
-                    .keysounds
-                    .document
-                    .tracks
-                    .iter()
-                    .map(|t| t.id)
-                    .max()
-                    .map_or(1, |m| m + 1);
-                let mut track = KeysoundTrack::new(next_id, track_name, 9, true);
-                track.is_drum_sync = true;
-                app.keysounds.document.tracks.push(track);
-                next_id
-            };
-
-            if let Some(path) = plugin_path {
-                let needs_load = app
-                    .keysounds
-                    .document
-                    .tracks
-                    .iter()
-                    .find(|t| t.id == sync_id)
-                    .is_some_and(|t| t.instrument.soundfont_path.as_deref() != Some(path))
-                    || !app.keysound_history.track_instances.contains_key(&sync_id);
-                if needs_load {
-                    let sr = app.live_sample_rate();
-                    match app
-                        .vst3
-                        .load_instrument_at_rate(PathBuf::from(path), plugin_uid.clone(), sr)
-                    {
-                        Ok(loaded) => {
-                            if let Some(prev_inst) = app
-                                .keysound_history
-                                .track_instances
-                                .insert(sync_id, loaded.id.clone())
-                            {
-                                let _ = app.vst3.unload_plugin(&prev_inst);
-                            }
-                            let state = app.vst3.get_plugin_state(&loaded.id).ok();
-                            if let Some(track) =
-                                app.keysounds.document.tracks.iter_mut().find(|t| t.id == sync_id)
-                            {
-                                track.instrument.name = format!("{plugin_name} ({})", loaded.id);
-                                track.instrument.soundfont_path = Some(path.to_string());
-                                track.instrument.vst3_plugin_uid = plugin_uid;
-                                track.instrument.vst3_state_b64 = state;
-                            }
-                        }
-                        Err(err) => {
-                            if let Some(before) = snapshot_before {
-                                app.keysounds.document = before;
-                            }
-                            return Err(err.to_string());
-                        }
-                    }
-                }
-            }
-
-            if let Some(track) = app.keysounds.document.tracks.iter_mut().find(|t| t.id == sync_id) {
-                track.notes = parsed_notes;
-                track.sort_notes();
-            }
-            app.keysound_history.active_track_id = Some(sync_id);
         }
         "add_note" => {
             let id = track_id.ok_or("Missing trackId")?;
@@ -2759,46 +2655,6 @@ mod tests {
         assert_eq!(app.keysounds.document.tracks[0].name, "Map A Lead");
         assert!(!app.is_dirty());
         let _ = scratch;
-    }
-
-    #[test]
-    fn sync_drum_track_never_deletes_user_track_with_same_display_name() {
-        let (_scratch, _map_dir, mut app) =
-            setup_mapset("keysound-drum-sync", "256,192,1000,1,0,0:0:0:0:\r\n");
-
-        // User manually creates a track literally named "Drum Map (VST3)".
-        let res = handle(&mut app, &json!({ "kind": "add_track", "name": "Drum Map (VST3)" })).unwrap();
-        let user_tid = res["tracks"][0]["id"].as_u64().unwrap();
-        handle(
-            &mut app,
-            &json!({ "kind": "add_note", "trackId": user_tid, "startMs": 500.0, "endMs": 700.0, "pitch": 60, "velocity": 100 }),
-        )
-        .unwrap();
-
-        // Sync drum map -> must create a separate `is_drum_sync: true` track and leave user track intact!
-        let synced = handle(
-            &mut app,
-            &json!({
-                "kind": "sync_drum_track",
-                "trackName": "Drum Map (VST3)",
-                "notes": [{ "startMs": 1000, "endMs": 1120, "pitch": 45, "velocity": 110 }]
-            }),
-        )
-        .unwrap();
-        assert_eq!(synced["tracks"].as_array().unwrap().len(), 2);
-        let user_track = app.keysounds.document.tracks.iter().find(|t| t.id == user_tid).unwrap();
-        assert!(!user_track.is_drum_sync);
-        assert_eq!(user_track.notes.len(), 1);
-        assert_eq!(user_track.notes[0].pitch, 60);
-
-        let drum_track = app.keysounds.document.tracks.iter().find(|t| t.is_drum_sync).unwrap();
-        assert_eq!(drum_track.notes.len(), 1);
-        assert_eq!(drum_track.notes[0].pitch, 45);
-
-        // Single undo reverts the entire atomic drum sync in one step.
-        handle(&mut app, &json!({ "kind": "undo" })).unwrap();
-        assert_eq!(app.keysounds.document.tracks.len(), 1);
-        assert_eq!(app.keysounds.document.tracks[0].id, user_tid);
     }
 
     #[test]

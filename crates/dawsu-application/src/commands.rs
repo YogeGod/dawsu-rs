@@ -844,7 +844,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         MouseAction { gesture: "Drag a sample-set folder header", description: "Reorder the Normal, Soft and Drum folders." },
         MouseAction { gesture: "Click a collapsed hit preview", description: "Expand the folder or numbered sample family and reveal that hit's lane." },
         MouseAction { gesture: "Ctrl+Shift+wheel", description: "Change lane height around the pointer." },
-        MouseAction { gesture: "Right-click a lane name", description: "Rename, move, replace, colour or delete a lane." },
+        MouseAction { gesture: "Right-click a lane name", description: "Rename, move, replace, color or delete a lane." },
         MouseAction { gesture: "Click / Ctrl+click / Shift+click a lane name", description: "Select and audition a lane, toggle it in the lane selection, or select a range of lanes. Mute and Solo apply to the selected lanes when you click one of them." },
     ]);
     registry.mouse(areas::HS_VOLUME, &[
