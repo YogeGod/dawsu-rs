@@ -59,7 +59,7 @@ fn fix03_hitsound_mode_draws_on_initial_open_and_survives_zero_size_and_mode_swi
     let scratch = Scratch::new("fix03-initial-draw");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let mut harness = build_harness(&scratch);
-    harness.state_mut().app.request_open(source);
+    harness.state_mut().app.request_open(source.clone());
     harness.state_mut().start.home = false;
     // Wait until async open completes; song & lanes must populate immediately on that frame.
     step_until(&mut harness, Duration::from_secs(5), |n| n.app.document().is_some());
@@ -81,9 +81,41 @@ fn fix03_hitsound_mode_draws_on_initial_open_and_survives_zero_size_and_mode_swi
         !harness.state().lanes.rows.is_empty(),
         "hitsound lanes must rebuild after switching back from Keysounds mode"
     );
-    // Zero-size initial viewport guard must not panic.
+    // Mode switch Hitsounds -> Drums -> Hitsounds rebuilds cleanly without losing lanes.
+    {
+        let native = harness.state_mut();
+        let map = native.app.document().expect("open doc").path.clone();
+        native
+            .drums
+            .open_or_toggle_and_sync(&mut native.app, &map, None, true)
+            .expect("enable drums view");
+    }
+    harness.step();
+    assert!(harness.state().drum_view.as_ref().is_some_and(|v| v.enabled));
+    {
+        let native = harness.state_mut();
+        let map = native.app.document().expect("open doc").path.clone();
+        native
+            .drums
+            .open_or_toggle_and_sync(&mut native.app, &map, None, false)
+            .expect("disable drums view");
+    }
+    harness.step();
+    assert!(!harness.state().drum_view.as_ref().is_some_and(|v| v.enabled));
+    assert!(
+        !harness.state().lanes.rows.is_empty(),
+        "hitsound lanes must rebuild after switching back from Drums mode"
+    );
+    // Zero-size initial viewport guard exercises timeline::show without panicking or spin-looping.
     let mut zero = build_harness_with_size(&scratch, egui::vec2(0.0, 0.0));
+    zero.state_mut().app.request_open(source);
+    zero.state_mut().start.home = false;
+    step_until(&mut zero, Duration::from_secs(5), |n| n.app.document().is_some());
     zero.step();
+    assert!(
+        zero.state().view.zero_rect_retried,
+        "zero-size timeline viewport must latch retry guard to prevent CPU spin"
+    );
 }
 
 /// Builds a headless `egui_kittest` harness at an explicit viewport size in an isolated scratch

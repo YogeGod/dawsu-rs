@@ -40,14 +40,14 @@ impl crate::Native {
     }
 
     /// Captures the active UI mode tuple for frame-boundary transition detection (`FIX-03`).
-    pub(crate) fn mode_tuple(&self) -> (bool, bool, bool) {
-        (self.keys_mode, self.start.home, self.drum_view.as_ref().is_some_and(|v| v.enabled))
+    pub(crate) fn mode_tuple(&self) -> (bool, bool) {
+        (self.keys_mode, self.start.home)
     }
 
     /// Rebuilds lane buffers & requests an immediate repaint on mode switch (`FIX-03`),
     /// then schedules active vs. idle repaints (`FIX-11`).
-    pub(crate) fn finish_frame(&mut self, ctx: &egui::Context, prev_mode: (bool, bool, bool)) {
-        if self.mode_tuple() != prev_mode {
+    pub(crate) fn finish_frame(&mut self, ctx: &egui::Context, prev_mode: (bool, bool)) {
+        if self.mode_tuple() != prev_mode || self.drum_rev != self.drums.revision() {
             self.token = None;
             self.view.clear_cache();
             ctx.request_repaint();
