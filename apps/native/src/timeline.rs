@@ -1647,32 +1647,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 name_painter.galley(Pos2::new(name_left + 4.0, mid - galley.size().y / 2.0), galley, ink);
             }
         }
-        let radius = crate::timeline_paint::hit_diamond_radius(view.ms_per_px);
-        let height = radius.min(ROW_H / 2.0 - 1.0);
-        let vis_min_ms = view.ms_of(-radius);
-        let vis_max_ms = view.ms_of(main.right() - time_left + radius);
-        let lo = row.hits_ms.partition_point(|&ms| ms < vis_min_ms);
-        let hi = row.hits_ms.partition_point(|&ms| ms <= vis_max_ms);
-        for hit_index in lo..hi {
-            let ms = row.hits_ms[hit_index];
-            let volume = row.volumes.get(hit_index).copied().flatten();
-            let x = time_left + view.x_of(ms);
-            let event_rgb = row.hit_colors.get(hit_index).copied().flatten();
-            let (colour, custom_fill) = crate::event_color::resolve_hitsound_fill(row.muted, volume, row.colour.as_deref(), event_rgb);
-            let selected = row.selected.get(hit_index).copied().unwrap_or(false);
-            let has_problem = problem_times.contains(&(ms.round() as i64));
-            let stroke = if selected {
-                Stroke::new(2.0, egui::Color32::WHITE)
-            } else if has_problem {
-                Stroke::new(2.0, egui::Color32::from_rgb(0xe8, 0x6b, 0x72))
-            } else {
-                Stroke::NONE
-            };
-            diamond_batch.push(x, mid, radius, height, colour, stroke);
-            if custom_fill && let Some(vol) = volume {
-                custom_vol_bars.push((x, mid, top, vol));
-            }
-        }
+        crate::hit_paint::paint_row_hits(&mut diamond_batch, &mut custom_vol_bars, row, view, time_left, main.right(), mid, top, ROW_H, &problem_times);
     }
     let lanes_painter = painter.with_clip_rect(lanes);
     diamond_batch.finish(&lanes_painter);

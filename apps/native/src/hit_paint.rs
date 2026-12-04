@@ -1,0 +1,168 @@
+//! Hit diamonds for one timeline row (P2-05 S2, FIX-11), moved out of `timeline.rs`.
+//!
+//! Visible hits are culled with `partition_point`, then hits that fall in the same pixel column
+//! draw as one diamond (owner decision): the column is `floor(ms / ms_per_px)` from absolute time,
+//! so it does not change while the view scrolls. The loudest hit stands for the column (muted
+//! counts lowest, a tie goes to the later hit); it is outlined white if any member is selected,
+//! else red if any has a problem. Hit-testing is unchanged: it always uses the real hits.
+
+use crate::timeline::Row;
+use crate::timeline_paint::DiamondBatch;
+use eframe::egui::{Color32, Stroke};
+
+/// One diamond to draw: the column's representative hit and what its members add up to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark {
+    pub ms: f64,
+    pub volume: Option<i32>,
+    pub rgb: Option<[u8; 3]>,
+    pub selected: bool,
+    pub problem: bool,
+}
+
+/// The diamonds for hits `range` of a row: one per run of hits in the same pixel column.
+pub fn column_marks(
+    hits_ms: &[f64],
+    volumes: &[Option<i32>],
+    selected: &[bool],
+    rgb: &[Option<[u8; 3]>],
+    range: std::ops::Range<usize>,
+    ms_per_px: f64,
+    problem: impl Fn(f64) -> bool,
+) -> Vec<Mark> {
+    let column = |ms: f64| (ms / ms_per_px.max(f64::EPSILON)).floor() as i64;
+    let mut marks: Vec<(i64, Mark)> = Vec::new();
+    for i in range {
+        let ms = hits_ms[i];
+        let hit = Mark {
+            ms,
+            volume: volumes.get(i).copied().flatten(),
+            rgb: rgb.get(i).copied().flatten(),
+            selected: selected.get(i).copied().unwrap_or(false),
+            problem: problem(ms),
+        };
+        match marks.last_mut() {
+            Some((col, mark)) if *col == column(ms) => {
+                let (selected, problem) = (mark.selected || hit.selected, mark.problem || hit.problem);
+                // Option<i32> orders None (muted) lowest; `>=` lets the later hit win a tie.
+                if hit.volume >= mark.volume {
+                    *mark = hit;
+                }
+                mark.selected = selected;
+                mark.problem = problem;
+            }
+            _ => marks.push((column(ms), hit)),
+        }
+    }
+    marks.into_iter().map(|(_, mark)| mark).collect()
+}
+
+/// Paints row `row`'s visible hits into `batch`, and queues the custom-fill volume bars.
+#[expect(clippy::too_many_arguments, reason = "plain paint inputs from the timeline frame")]
+pub fn paint_row_hits(
+    batch: &mut DiamondBatch,
+    custom_vol_bars: &mut Vec<(f32, f32, f32, i32)>,
+    row: &Row,
+    view: &crate::timeline::View,
+    time_left: f32,
+    right: f32,
+    mid: f32,
+    top: f32,
+    row_h: f32,
+    problem_times: &std::collections::HashSet<i64>,
+) {
+    let radius = crate::timeline_paint::hit_diamond_radius(view.ms_per_px);
+    let height = radius.min(row_h / 2.0 - 1.0);
+    let vis_min_ms = view.ms_of(-radius);
+    let vis_max_ms = view.ms_of(right - time_left + radius);
+    let lo = row.hits_ms.partition_point(|&ms| ms < vis_min_ms);
+    let hi = row.hits_ms.partition_point(|&ms| ms <= vis_max_ms);
+    let marks = column_marks(&row.hits_ms, &row.volumes, &row.selected, &row.hit_colors, lo..hi, view.ms_per_px, |ms| problem_times.contains(&(ms.round() as i64)));
+    for mark in marks {
+        let x = time_left + view.x_of(mark.ms);
+        let (colour, custom_fill) = crate::event_color::resolve_hitsound_fill(row.muted, mark.volume, row.colour.as_deref(), mark.rgb);
+        let stroke = if mark.selected {
+            Stroke::new(2.0, Color32::WHITE)
+        } else if mark.problem {
+            Stroke::new(2.0, Color32::from_rgb(0xe8, 0x6b, 0x72))
+        } else {
+            Stroke::NONE
+        };
+        batch.push(x, mid, radius, height, colour, stroke);
+        if custom_fill && let Some(vol) = mark.volume {
+            custom_vol_bars.push((x, mid, top, vol));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Mark, column_marks};
+    use crate::timeline_paint::DiamondBatch;
+    use eframe::egui::{Color32, Pos2, Stroke};
+
+    fn marks(hits: &[f64], vols: &[Option<i32>], sel: &[bool], ms_per_px: f64) -> Vec<Mark> {
+        column_marks(hits, vols, sel, &[], 0..hits.len(), ms_per_px, |_| false)
+    }
+
+    #[test]
+    fn same_column_hits_collapse() {
+        // 4 ms per px: 1000, 1001 and 1003 share column 250; 1010 is column 252.
+        let got = marks(&[1000.0, 1001.0, 1003.0, 1010.0], &[Some(40), Some(90), Some(60), Some(50)], &[false, true, false, false], 4.0);
+        assert_eq!(got.len(), 2);
+        assert_eq!((got[0].ms, got[0].volume, got[0].selected), (1001.0, Some(90), true), "the loudest stands for the column, selected if any is");
+        assert_eq!((got[1].ms, got[1].volume, got[1].selected), (1010.0, Some(50), false));
+    }
+
+    #[test]
+    fn collapsed_column_uses_loudest_and_any_selected() {
+        // Muted (None) counts lowest; a tie goes to the later hit.
+        let got = marks(&[0.0, 1.0, 2.0], &[None, Some(70), Some(70)], &[true, false, false], 10.0);
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].ms, got[0].volume, got[0].selected), (2.0, Some(70), true));
+        let problems = column_marks(&[0.0, 1.0], &[Some(10), Some(5)], &[false, false], &[], 0..2, 10.0, |ms| ms == 1.0);
+        assert!(problems[0].problem, "a problem on any member marks the column");
+    }
+
+    #[test]
+    fn collapse_is_stable_while_scrolling() {
+        // Columns come from absolute time, so the grouping cannot depend on where the view starts.
+        let hits = [999.0, 1000.0, 1003.9, 1004.0];
+        let a = marks(&hits, &[Some(1); 4], &[false; 4], 4.0);
+        assert_eq!(a.iter().map(|m| m.ms).collect::<Vec<_>>(), vec![999.0, 1003.9, 1004.0]);
+    }
+
+    #[test]
+    fn cotimed_hits_in_merged_drum_row_draw_once() {
+        let got = marks(&[500.0, 500.0], &[Some(30), Some(80)], &[false, false], 0.5);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].volume, Some(80));
+    }
+
+    #[test]
+    fn collapse_never_hides_a_lone_hit() {
+        let hits = [0.0, 100.0, 200.0, 300.0];
+        assert_eq!(marks(&hits, &[Some(50); 4], &[false; 4], 4.0).len(), 4);
+    }
+
+    #[test]
+    fn diamond_mesh_matches_shapes_at_three_zooms() {
+        // Hits far enough apart never collapse; each must keep its exact diamond corners.
+        for ms_per_px in [0.5_f64, 4.0, 40.0] {
+            let hits: Vec<f64> = (0..5).map(|i| f64::from(i) * 200.0 * ms_per_px).collect();
+            let got = marks(&hits, &[Some(70); 5], &[false; 5], ms_per_px);
+            assert_eq!(got.len(), hits.len(), "no collapse at {ms_per_px} ms/px");
+            let mut batch = DiamondBatch::with_capacity(5);
+            let (r, h, y) = (9.0_f32, 7.0_f32, 50.0_f32);
+            for m in &got {
+                batch.push((m.ms / ms_per_px) as f32, y, r, h, Color32::RED, Stroke::NONE);
+            }
+            let corners = batch.fill_positions();
+            for (i, m) in got.iter().enumerate() {
+                let x = (m.ms / ms_per_px) as f32;
+                let want = [Pos2::new(x, y - h), Pos2::new(x + r, y), Pos2::new(x, y + h), Pos2::new(x - r, y)];
+                assert_eq!(&corners[i * 4..i * 4 + 4], &want, "diamond {i} at {ms_per_px} ms/px");
+            }
+        }
+    }
+}

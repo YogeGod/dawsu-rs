@@ -15,6 +15,7 @@ pub mod debug_drawer;
 mod grid;
 mod wave;
 mod header;
+mod hit_paint;
 mod icon_data;
 mod browser;
 mod browser_filters;
