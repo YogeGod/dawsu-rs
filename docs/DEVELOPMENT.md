@@ -18,6 +18,7 @@ Related project docs:
 - [DESIGN.md](DESIGN.md) — editor visual system and layout conventions
 - [PRODUCT.md](PRODUCT.md) — product scope, stack, and principles
 - [FEATURE-COVERAGE.md](FEATURE-COVERAGE.md) — capability ledger and test evidence
+- [coverage.md](coverage.md) — Test coverage snapshot (cargo-llvm-cov, 2026-12-04)
 - [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md) — third-party licences and attribution
 
 ## Prerequisites
