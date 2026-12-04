@@ -117,7 +117,7 @@
         "cargo nextest run -p dawsu-native",
         "cargo clippy -p dawsu-native --all-targets -- -D warnings"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-02",
@@ -130,7 +130,7 @@
         "cargo nextest run -p dawsu-native -p dawsu-application",
         "cargo clippy -p dawsu-native --all-targets -- -D warnings"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-03",
