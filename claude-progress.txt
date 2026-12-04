@@ -144,3 +144,6 @@ Found, not fixed (pre-existing): G/H keys and View > Zoom in/out change Applicat
 P2-02 S1-S6 merged as #220-#225 (S6 also delivered P2-01b FIX-09 centred transport); G/H zoom follow-up merged as #226.
 Flaky corrupt-ledger test isolated in #227 (merged 2026-12-03; post-merge review run 2026-12-04).
 Next slice: P2-03 FEAT-01 split-zone ruler & sample-accurate Cycle Region audio wrap (plan first).
+verify_cmds (P2-01b + P2-02) on main @ 596d52a:
+- cargo nextest run -p dawsu-native -p dawsu-application -> "911 tests run: 911 passed, 5 skipped"
+- cargo clippy -p dawsu-native --all-targets -- -D warnings -> clean (exit 0)
