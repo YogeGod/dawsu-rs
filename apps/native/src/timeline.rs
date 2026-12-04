@@ -59,6 +59,8 @@ pub struct View {
     /// True while primary pointer is scrubbing across the ruler or song row (`FIX-04`).
     pub ruler_scrubbing: bool,
     pub(crate) last_scrub_ms: Option<f64>,
+    /// Whether that press scrubs, zooms, or is still undecided (P2-03 S3).
+    pub(crate) ruler_axis: crate::follow_ui::RulerAxis,
     /// A press held on the ruler's cycle strip (P2-03).
     pub(crate) cycle_drag: Option<crate::cycle_ruler::CycleDrag>,
     /// Latches after one retry repaint on a degenerate (`<= 1 px`) viewport rect to avoid a spin loop.
@@ -84,7 +86,7 @@ pub(crate) struct RenderCache {
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, middle_panning: false, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false, volume_stroke: false, vol_handles: Default::default(), last_lane_click: None, drop_geom: Default::default(), lane_reorder: None, song_height: crate::timeline_ux::SONG_H_DEFAULT, song_resizing: false, ruler_scrubbing: false, last_scrub_ms: None, cycle_drag: None, zero_rect_retried: false, zoom_steps: 0, cache: RenderCache::default() }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, middle_panning: false, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false, volume_stroke: false, vol_handles: Default::default(), last_lane_click: None, drop_geom: Default::default(), lane_reorder: None, song_height: crate::timeline_ux::SONG_H_DEFAULT, song_resizing: false, ruler_scrubbing: false, last_scrub_ms: None, ruler_axis: Default::default(), cycle_drag: None, zero_rect_retried: false, zoom_steps: 0, cache: RenderCache::default() }
     }
 }
 

@@ -15,6 +15,7 @@ mod fix06_drumstick_cursor;
 mod fix09_transport_center;
 mod media_browser;
 mod palette_menus_prefs_modes;
+mod ruler_zoom;
 mod timeline_inspector_edit;
 mod track_event_colors;
 mod volume_handles;
