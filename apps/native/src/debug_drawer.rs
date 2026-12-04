@@ -123,20 +123,24 @@ impl DebugDrawer {
             .resizable(true)
             .show(ctx, |ui| {
                 crate::gpu_memory::allocator_ui(ui);
-                ui.separator();
-                ui.heading("egui DebugOptions");
-                let mut debug = ui.style().debug;
-                let mut changed = false;
-                changed |= ui.checkbox(&mut debug.debug_on_hover, "Debug on hover").changed();
-                changed |= ui.checkbox(&mut debug.show_expand_width, "Show expand width").changed();
-                changed |= ui.checkbox(&mut debug.show_expand_height, "Show expand height").changed();
-                changed |= ui.checkbox(&mut debug.show_resize, "Show resize").changed();
-                changed |= ui
-                    .checkbox(&mut debug.show_interactive_widgets, "Show interactive widgets")
-                    .changed();
-                changed |= ui.checkbox(&mut debug.show_widget_hits, "Show widget hits").changed();
-                if changed {
-                    ctx.all_styles_mut(|s| s.debug = debug);
+                // egui only has `Style::debug` in debug builds (`#[cfg(debug_assertions)]`).
+                #[cfg(debug_assertions)]
+                {
+                    ui.separator();
+                    ui.heading("egui DebugOptions");
+                    let mut debug = ui.style().debug;
+                    let mut changed = false;
+                    changed |= ui.checkbox(&mut debug.debug_on_hover, "Debug on hover").changed();
+                    changed |= ui.checkbox(&mut debug.show_expand_width, "Show expand width").changed();
+                    changed |= ui.checkbox(&mut debug.show_expand_height, "Show expand height").changed();
+                    changed |= ui.checkbox(&mut debug.show_resize, "Show resize").changed();
+                    changed |= ui
+                        .checkbox(&mut debug.show_interactive_widgets, "Show interactive widgets")
+                        .changed();
+                    changed |= ui.checkbox(&mut debug.show_widget_hits, "Show widget hits").changed();
+                    if changed {
+                        ctx.all_styles_mut(|s| s.debug = debug);
+                    }
                 }
 
                 ui.separator();
