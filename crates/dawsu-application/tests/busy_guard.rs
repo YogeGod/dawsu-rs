@@ -48,7 +48,7 @@ const NOT_IN_IS_BUSY: &[(&str, &str)] = &[
     ),
     (
         "mapset_overview",
-        "read-only: reads .osu files and osu!.db for the Mapset overview, writes nothing (P3-02 S1b)",
+        "no mapset writes: reads .osu files and osu!.db; may refresh the Songs index cache (.sidx) in the data folder through an atomic safe_write, so an interrupted close loses nothing (P3-02 S1b)",
     ),
 ];
 
