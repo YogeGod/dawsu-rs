@@ -1,0 +1,25 @@
+#!/bin/sh
+# dawsu-rs pre-commit hygiene: whitespace errors and conflict markers, plus a 5 MB cap on staged files.
+# Install with tools/install-git-hooks.ps1 (copies into .git/hooks; never set core.hooksPath).
+
+git_dir=$(git rev-parse --absolute-git-dir) || exit 1
+# Ravenseat queue track worktrees run their own gates.
+[ -e "$git_dir/ravenseat-track" ] && exit 0
+
+if ! git diff --cached --check; then
+    echo "pre-commit: fix the whitespace errors or conflict markers above" >&2
+    exit 1
+fi
+
+# One cat-file pass over the staged blobs of added/modified files (submodule links skipped).
+max=5242880
+big=$(git diff --cached --raw --no-abbrev --no-renames --diff-filter=AM |
+    awk -F '\t' '{ split($1, m, " "); if (m[2] != "160000") print m[4] " " $2 }' |
+    git cat-file --batch-check='%(objectsize) %(rest)' |
+    awk -v max="$max" '$1 + 0 > max')
+if [ -n "$big" ]; then
+    echo "pre-commit: staged files over 5 MB (bytes path):" >&2
+    echo "$big" >&2
+    exit 1
+fi
+exit 0
