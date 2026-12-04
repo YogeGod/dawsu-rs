@@ -19,7 +19,7 @@ const MAX_PRESETS: usize = 256;
 
 /// One preset in the light index: read without decoding its audio.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SamplePresetItem {
+pub struct SamplePresetItem {
     pub id: String,
     pub name: String,
     /// The `SlotKey` of each row, in file order.
@@ -202,8 +202,6 @@ fn row_name(rows: &[DrumRow], audio: &DrumAudio) -> String {
 }
 
 /// Reads a whole preset, audio included.
-// shortcut: no caller until S2 (Apply) and S4 (UI); drop the allow then.
-#[allow(dead_code)]
 pub(crate) fn read_preset(data_root: &Path, id: &str) -> Result<DrumMap, String> {
     let path = preset_file(data_root, id)?;
     let text = read_bounded(&path).ok_or("The sample preset could not be read.")?;

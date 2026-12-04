@@ -89,6 +89,7 @@ pub enum DrumMapAction {
     ToggleRowMute {
         row_index: usize,
     },
+    Preset(crate::drum_view_presets::PresetAction),
 }
 
 pub type SceneLaneKeys<'a> = (&'a [usize], &'a [(String, String)]);
@@ -383,8 +384,13 @@ impl DrumView {
     }
 
     pub fn load(&mut self, app: &Application, expected_map: &Path, path: &Path) -> Result<(), String> {
-        let folder = current_mapset(app, expected_map)?.to_path_buf();
+        current_mapset(app, expected_map)?;
         let preset = crate::drum_sample_presets::import_drum_file(app.data_root(), path)?;
+        self.load_imported(app, expected_map, preset)
+    }
+
+    pub(crate) fn load_imported(&mut self, app: &Application, expected_map: &Path, preset: DrumMap) -> Result<(), String> {
+        let folder = current_mapset(app, expected_map)?.to_path_buf();
         self.per_diff.remove(expected_map);
         self.mapsets.insert(
             folder,
@@ -407,7 +413,18 @@ impl DrumView {
         path: &Path,
     ) -> Result<(), String> {
         current_mapset(app, expected_map)?;
-        let mut preset = crate::drum_sample_presets::import_drum_file(app.data_root(), path)?;
+        let preset = crate::drum_sample_presets::import_drum_file(app.data_root(), path)?;
+        self.load_imported_into_library(app, expected_map, path, preset)
+    }
+
+    pub(crate) fn load_imported_into_library(
+        &mut self,
+        app: &mut Application,
+        expected_map: &Path,
+        path: &Path,
+        mut preset: DrumMap,
+    ) -> Result<(), String> {
+        current_mapset(app, expected_map)?;
         let lanes = visible_lanes(app);
         bind_preset_lanes(&mut preset, &lanes);
         let saved = self.library.import_and_save(app.data_root(), preset)?;
@@ -1139,6 +1156,7 @@ impl DrumView {
                 self.toggle_row_mute(app, expected_map, row_index)?;
                 Ok(true)
             }
+            DrumMapAction::Preset(action) => self.preset_action(app, expected_map, action),
         })();
         let edited = match outcome {
             Ok(edited) => edited,

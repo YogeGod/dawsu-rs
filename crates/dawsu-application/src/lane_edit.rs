@@ -647,15 +647,42 @@ pub(crate) fn stage_sample_source(
         .filter(|ext| matches!(ext.as_str(), "wav" | "ogg" | "mp3" | "flac"))
         .ok_or("Choose a WAV, OGG, MP3, or FLAC sample.")?;
     let bytes = std::fs::read(source).map_err(|e| format!("Reading sample: {e}"))?;
-    let clip = dawsu_audio::decode(source)?;
+    let staged = stage_sample_bytes(&raw_ext, bytes.clone())?;
     if !std::fs::read(source).is_ok_and(|current| current == bytes) {
         return Err("The sample changed while it was being read. Choose it again.".into());
     }
-    if raw_ext == "flac" || raw_ext == "mp3" {
+    Ok((staged.ext, staged.bytes, staged.clip))
+}
+
+/// A sample decoded and ready for `pending.add`: `bytes` are what the mapset file will hold.
+#[derive(Clone)]
+pub(crate) struct StagedSample {
+    pub ext: String,
+    pub bytes: Vec<u8>,
+    pub clip: std::sync::Arc<dawsu_audio::AudioClip>,
+}
+
+/// Decodes in-memory sample bytes of type `ext`; `.flac` and `.mp3` become 16-bit PCM WAV, as in
+/// [`stage_sample_source`].
+pub(crate) fn stage_sample_bytes(ext: &str, bytes: Vec<u8>) -> Result<StagedSample, String> {
+    let clip = dawsu_audio::decode_bytes(bytes.clone(), Some(ext))?;
+    if ext == "flac" || ext == "mp3" {
         let wav = encode_clip_wav16(&clip)?;
-        return Ok(("wav".into(), wav, clip));
+        return Ok(StagedSample { ext: "wav".into(), bytes: wav, clip });
     }
-    Ok((raw_ext, bytes, clip))
+    Ok(StagedSample { ext: ext.into(), bytes, clip })
+}
+
+/// The audio type of sample bytes, from their first bytes; `None` for anything else.
+pub(crate) fn sniff_audio_ext(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [b'R', b'I', b'F', b'F', ..] => Some("wav"),
+        [b'O', b'g', b'g', b'S', ..] => Some("ogg"),
+        [b'f', b'L', b'a', b'C', ..] => Some("flac"),
+        [b'I', b'D', b'3', ..] => Some("mp3"),
+        [0xFF, second, ..] if second & 0xE0 == 0xE0 => Some("mp3"),
+        _ => None,
+    }
 }
 
 fn encode_clip_wav16(clip: &dawsu_audio::AudioClip) -> Result<Vec<u8>, String> {
