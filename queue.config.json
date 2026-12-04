@@ -215,7 +215,8 @@
     "signals": {},
     "packs": [
       "core"
-    ]
+    ],
+    "catchableBy": true
   },
   "_models": "Model per agent (track, track-d, reviewer, reviewer-docs, a helper ...): opus, sonnet, haiku or fable. Empty = each agent file's own model (opus). A set model is printed on the start lines as model=<m> and passed to the Agent tool. Measure the effect with ravenseat cost before and after.",
   "models": {},
@@ -457,11 +458,12 @@
     "plans": true,
     "plans.legal": false,
     "plans.launch": false,
-    "plans.documents": false,
+    "plans.documents": true,
     "focus": true,
     "statistics": true,
     "cloud": false,
     "follow": false
   },
-  "ownerQuestions": {"mode":"dialog"}
+  "ownerQuestions": {"mode":"dialog"},
+  "learning": {"proposals":true}
 }
