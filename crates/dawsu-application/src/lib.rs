@@ -5,6 +5,8 @@ pub mod desktop_services;
 mod drum_editing;
 pub mod drum_library;
 pub mod drum_view;
+pub mod drum_view_presets;
+mod drum_preset_jobs;
 mod drum_sample_presets;
 mod drum_view_snapshot;
 pub mod export_manifest;
