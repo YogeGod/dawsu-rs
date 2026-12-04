@@ -8,7 +8,15 @@
 //! (R-I129-S3S4: `drum_view_presets.rs:107` at the time; PR #249 review: Apply by
 //! `drum_row_groups` missed merged lanes).
 //!
-//! The check scans the non-test code of the preset modules as text, like `tests/busy_guard.rs`.
+//! The same holds for lane replacement: `Application::lane_members` and
+//! `replace_lane_with_staged` must take the drum row groups from their caller, never read
+//! `drum_row_groups` themselves. Apply from Hitsounds mode passes groups built by
+//! `rows_even_when_off`; a helper that reads the app's (empty) groups replaces only the first
+//! lane of an alias row and still reports "Applied 1 of 1" (R-S1:
+//! `app_editing.rs:942`, fixed in R-I129-FU2).
+//!
+//! The check scans the non-test code of the preset modules and the bodies of the lane
+//! replacement helpers as text, like `tests/busy_guard.rs`.
 
 use dawsu_test_support::workspace_root;
 use std::fs;
@@ -32,6 +40,41 @@ const ALLOWED: &[(&str, &str, &str)] = &[(
 
 /// `row_lanes` as R-I129-S3S4 first wrote it: the reproduction the gate must catch.
 const PRE_FIX_FIXTURE: &str = "    fn row_lanes(&self, app: &Application) -> Vec<RowLane> {\n        let Some(rows) = self.build_view(app, true).and_then(|view| view.drum_rows) else {\n            return Vec::new();\n        };\n    }\n";
+
+/// Lane replacement helpers: (file, start of the signature). Their bodies may not contain any
+/// `FORBIDDEN` call, with no exceptions: the drum row groups come in as a parameter.
+/// (`replace_lane_sample` is not listed: it replaces the active lane the user sees, and with the
+/// Drums view off no row is merged, so the app's groups are right there.)
+const LANE_REPLACEMENT_FNS: &[(&str, &str)] = &[
+    ("crates/dawsu-application/src/app_editing.rs", "fn lane_members("),
+    ("crates/dawsu-application/src/app_editing.rs", "fn replace_lane_with_staged("),
+];
+
+/// `lane_members` before R-I129-FU2 (R-S1, `app_editing.rs:940` at `dd3eba6^`): the
+/// reproduction the lane replacement scan must catch.
+const PRE_FIX_LANE_MEMBERS: &str = "    fn lane_members(&self, lane_row: usize) -> Result<Vec<SampleIdentity>, String> {
+        let d = self.document.as_ref().ok_or(\"Open a difficulty first.\")?;
+        let lane = d.composer.lanes.get(lane_row).ok_or(\"That lane does not exist.\")?;
+        let member_lanes: Vec<SampleIdentity> = self
+            .drum_row_groups
+            .as_ref()
+            .and_then(|g| g.members_for_row(lane_row))
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|&r| d.composer.lanes.get(r).cloned())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|v| v.len() > 1 && v.contains(lane))
+            .unwrap_or_else(|| vec![lane.clone()]);
+        if member_lanes
+            .iter()
+            .any(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Slider(_), .. }))
+        {
+            return Err(\"Slider body samples are read-only here.\".into());
+        }
+        Ok(member_lanes)
+    }
+";
 
 fn read(rel: &str) -> String {
     fs::read_to_string(workspace_root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
@@ -67,6 +110,53 @@ fn violations(file: &str, src: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// Forbidden calls in the body of the function whose signature starts with `sig` in `src`
+/// (labelled `file`). Panics when the function is gone, so the list stays honest.
+fn fn_body_violations(file: &str, src: &str, sig: &str) -> Vec<String> {
+    let start = src
+        .find(sig)
+        .unwrap_or_else(|| panic!("`{sig}` not found in {file}: update LANE_REPLACEMENT_FNS"));
+    let end = start + src[start..].find("\n    }").expect("function end");
+    let first_line = src[..start].lines().count().max(1);
+    let mut out = Vec::new();
+    for (n, line) in src[start..end].lines().enumerate() {
+        let code = line.split_once("//").map_or(line, |(code, _)| code).trim();
+        if let Some(token) = FORBIDDEN.iter().find(|t| code.contains(**t)) {
+            out.push(format!(
+                "{file}:{}: `{token}` in `{sig}..`: lane replacement must take the drum row groups as a parameter (empty while the Drums view is off): {code}",
+                first_line + n
+            ));
+        }
+    }
+    out
+}
+
+#[test]
+fn lane_replacement_takes_drum_row_groups_from_its_caller() {
+    let found: Vec<String> = LANE_REPLACEMENT_FNS
+        .iter()
+        .flat_map(|(file, sig)| fn_body_violations(file, &read(file), sig))
+        .collect();
+    assert!(
+        found.is_empty(),
+        "Lane replacement reads drum rows only from app state:\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn the_gate_catches_the_r_s1_bug() {
+    let found = fn_body_violations(
+        "crates/dawsu-application/src/app_editing.rs",
+        PRE_FIX_LANE_MEMBERS,
+        "fn lane_members(",
+    );
+    assert!(
+        found.iter().any(|v| v.contains("`drum_row_groups`")),
+        "the pre-fix lane_members must be flagged: {found:?}"
+    );
 }
 
 #[test]
