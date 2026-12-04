@@ -9,6 +9,7 @@ Beyond sample-lane editing, **dawsu!** includes drum kit mapping and VST3 hostin
 Switch the ribbon from **Hitsounds** to **Drums** (or use **View → Open drum map…**) to work in drum-kit rows instead of raw `.wav` filenames:
 
 - **11 built-in drum map presets:** Includes `Default osu! kit (12 skin sounds)`, `Net0 hitsound kit`, `Full kit, all 12 samples`, and more. You can also import Cubase `.drm` files or save/load `.dawsudrum` drum maps (**Drum Map Editor**).
+- **Drum maps with samples:** When an imported `.dawsudrum` file carries its own samples, dawsu! keeps them as a sample preset in `%LOCALAPPDATA%\dawsu-rs\drum-maps\sample-presets\`. Nothing is copied into your mapset.
 - **Drum Map Editor:** Test any drum row with **▶ Test**, bind pads with **MIDI Learn**, and assign choke groups (**None**, **A**, **B**).
 - **Drum VST3 Instrument Bar:** Click **Scan VST3** to find installed VST3 drum instruments, select one to hear mapped lanes played live by your VST3 plugin, and open **VST3 Settings & State…** when needed.
 - **Bounce VST3 Kit…:** Render your VST3 drum performance into osu!-ready hitsound samples:

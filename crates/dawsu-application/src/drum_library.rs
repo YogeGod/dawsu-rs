@@ -6,7 +6,7 @@ use dawsu_foundation::{SampleIdentity, SampleSet};
 use dawsu_hitsounding::{
     Lane, LaneSource,
     drums::{
-        BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumMap, DrumRow, INSTRUMENT_KIT_PRESETS,
+        BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumAudio, DrumMap, DrumRow, INSTRUMENT_KIT_PRESETS,
         MAX_DAWSUDRUM_BYTES, VALID_SNAP_DIVISORS, is_valid_drum_name, is_valid_guid,
         read_dawsudrum, write_dawsudrum,
     },
@@ -139,27 +139,34 @@ impl DrumMapLibrary {
         for &name in INSTRUMENT_KIT_PRESETS {
             taken.insert(name.to_ascii_lowercase());
         }
-        let clean = truncate_utf16(base.trim(), 128);
-        let seed = if clean.is_empty() {
-            "Custom Drum Map".to_string()
-        } else {
-            clean
-        };
-        if !taken.contains(&seed.to_ascii_lowercase()) && is_valid_drum_name(&seed) {
-            return seed;
-        }
-        for n in 2..=999 {
-            let suffix = format!(" {n}");
-            let prefix = truncate_utf16(&seed, 128 - suffix.len());
-            let candidate = format!("{prefix}{suffix}");
-            if !taken.contains(&candidate.to_ascii_lowercase()) && is_valid_drum_name(&candidate) {
-                return candidate;
-            }
-        }
-        let prefix = truncate_utf16(&seed, 128 - 7);
-        format!("{prefix} Custom")
+        unique_name_in(&taken, base, "Custom Drum Map")
     }
+}
 
+/// `base` cut to 128 UTF-16 units and made unique against the lower-case names in `taken`.
+pub(crate) fn unique_name_in(taken: &HashSet<String>, base: &str, fallback: &str) -> String {
+    let clean = truncate_utf16(base.trim(), 128);
+    let seed = if clean.is_empty() {
+        fallback.to_string()
+    } else {
+        clean
+    };
+    if !taken.contains(&seed.to_ascii_lowercase()) && is_valid_drum_name(&seed) {
+        return seed;
+    }
+    for n in 2..=999 {
+        let suffix = format!(" {n}");
+        let prefix = truncate_utf16(&seed, 128 - suffix.len());
+        let candidate = format!("{prefix}{suffix}");
+        if !taken.contains(&candidate.to_ascii_lowercase()) && is_valid_drum_name(&candidate) {
+            return candidate;
+        }
+    }
+    let prefix = truncate_utf16(&seed, 128 - 7);
+    format!("{prefix} Custom")
+}
+
+impl DrumMapLibrary {
     /// Saves a reusable user map to `<data_root>/drum-maps/<id>.dawsudrum` atomically via `safe_write`.
     pub(crate) fn save_map(&mut self, data_root: &Path, map: &DrumMap) -> Result<(), String> {
         self.ensure_loaded(data_root);
@@ -554,8 +561,9 @@ pub(crate) fn lane_display_meta(lane: &Lane) -> (Option<String>, Option<String>)
     (sample, set)
 }
 
-/// Parses a `.dawsudrum`, Cubase `.drm`, or GGD `.nka` file from disk with bounded reads.
-pub(crate) fn parse_drum_file(path: &Path) -> Result<DrumMap, String> {
+/// Parses a `.dawsudrum`, Cubase `.drm`, or GGD `.nka` file from disk with bounded reads. The map
+/// comes back without audio; a `.dawsudrum` file's samples come back split off beside it.
+pub(crate) fn parse_drum_file_with_audio(path: &Path) -> Result<(DrumMap, Vec<DrumAudio>), String> {
     let ext = path
         .extension()
         .and_then(|ext| ext.to_str())
@@ -594,8 +602,8 @@ pub(crate) fn parse_drum_file(path: &Path) -> Result<DrumMap, String> {
     } else {
         read_dawsudrum(&text).map_err(|error| error.to_string())?
     };
-    preset.audio = Vec::new();
-    Ok(preset)
+    let audio = std::mem::take(&mut preset.audio);
+    Ok((preset, audio))
 }
 
 pub(crate) fn read_and_bind_builtin(name: &str, lanes: &[Lane]) -> Result<DrumMap, String> {
@@ -646,7 +654,7 @@ pub(crate) fn bind_preset_lanes(preset: &mut DrumMap, lanes: &[Lane]) {
     }
 }
 
-fn truncate_utf16(text: &str, max_units: usize) -> String {
+pub(crate) fn truncate_utf16(text: &str, max_units: usize) -> String {
     let mut out = String::new();
     let mut units = 0usize;
     for ch in text.chars() {
