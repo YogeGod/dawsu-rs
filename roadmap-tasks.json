@@ -181,7 +181,7 @@
       "verify_cmds": [
         "cargo nextest run -p dawsu-hitsounding -p dawsu-application -p dawsu-native"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-02",
