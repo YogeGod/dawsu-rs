@@ -290,6 +290,8 @@ mod tests {
 
         f.app.command("undo");
         assert_eq!((f.hits_at(0), f.hits_at(1)), before_hits, "one Undo restores both");
+        // An unrelated edit, so the Save really writes the map (as in sound_sets.rs).
+        f.app.document.as_mut().unwrap().composer.add(1000.0, clap(), 100, 5.0);
         f.app.save();
         wait(&mut f.app, |a| !a.busy);
         assert!(f.app.error.is_none(), "{:?}", f.app.error);
@@ -381,6 +383,17 @@ mod tests {
         assert!(document.pending.is_empty(), "nothing pending");
         assert!(!document.composer.history.can_undo(), "history unchanged");
         assert_eq!(f.hits_at(0), [kick()]);
+
+        // Deterministic: one history edit between request and receipt, nothing busy.
+        let mut f = fixture("stale-edit", HITS);
+        let id = f.save(vec![audio("Skin|drum-hitnormal", wav(32, 1000))]);
+        f.request(&id).unwrap();
+        f.app.document.as_mut().unwrap().composer.add(1000.0, clap(), 100, 5.0);
+        let steps = f.app.document().unwrap().composer.history.position();
+        assert_eq!(f.finish().unwrap_err(), "The map changed while the preset loaded. Apply again.");
+        let document = f.app.document().unwrap();
+        assert!(document.pending.is_empty());
+        assert_eq!(document.composer.history.position(), steps);
     }
 
     #[test]
