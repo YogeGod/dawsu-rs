@@ -994,10 +994,10 @@ fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, source_name: &str, lane
             // Matching options (flat inside horizontal_wrapped so nothing ever overruns the column).
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
-                ui.label("Match within");
-                ui.add(egui::DragValue::new(&mut c.match_within).range(0.0..=1000.0).speed(0.5).suffix(" ms"));
-                ui.checkbox(&mut c.copy_volumes, "Copy volumes");
-                ui.checkbox(&mut c.later_wins, "Later moment wins")
+                ui.label(crate::hs_labels::MATCH_WITHIN);
+                ui.add(egui::DragValue::new(&mut c.match_within).range(0.0..=1000.0).speed(0.5));
+                ui.checkbox(&mut c.copy_volumes, crate::hs_labels::COPY_VOLUMES);
+                ui.checkbox(&mut c.later_wins, crate::hs_labels::LATER_WINS)
                     .on_hover_text("Off: combine all source hits in the match window. On: the later moment replaces earlier ones.");
                 ui.checkbox(&mut c.auto_fix_staged_mixes, "Auto-fix samples")
                     .on_hover_text("Trim leading silence and pad samples shorter than 25 ms to meet osu! Ranking Criteria.");
@@ -1038,7 +1038,7 @@ fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, source_name: &str, lane
             // Slider-end mute & fallback sound row.
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
-                ui.checkbox(&mut c.slider_end_mute.enabled, "Mute un-hit slider ends")
+                ui.checkbox(&mut c.slider_end_mute.enabled, crate::hs_labels::EXPORT_MUTE_UNMATCHED)
                     .on_hover_text("Set un-hit slider ends to 5% volume. Ends with a matched hitsound are never muted.");
                 ui.label(RichText::new("Fallback").color(p.secondary));
                 let sets = [(None, "Off"), (Some(SampleSet::Normal), "Normal"), (Some(SampleSet::Soft), "Soft"), (Some(SampleSet::Drum), "Drum")];
@@ -1219,7 +1219,8 @@ fn draw_base_card(
             if !status_str.is_empty() {
                 ui.label(RichText::new(status_str).size(11.5).color(p.muted));
             }
-            ui.add_enabled(c.base, egui::Checkbox::new(&mut c.slider_audio, "Slider slide, whistle and tick audio"));
+            ui.add_enabled(c.base, egui::Checkbox::new(&mut c.slider_audio, crate::hs_labels::EXPORT_SLIDER_AUDIO))
+                .on_hover_text("Base generation: also write slider slide, whistle and tick sounds into the generated base.");
         });
 
         if c.base

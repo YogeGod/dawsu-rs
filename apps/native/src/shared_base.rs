@@ -196,7 +196,7 @@ impl SharedBase {
                                 }
                             }
                             ui.horizontal(|ui| {
-                                ui.label("Leniency (ms)");
+                                ui.label(crate::hs_labels::MATCH_WITHIN);
                                 ui.add_enabled(status.has_base, egui::TextEdit::singleline(&mut self.leniency).desired_width(48.0));
                                 crate::chrome::switch_row(ui, &mut self.overwrite, "Overwrite this difficulty's overrides", status.has_base);
                             });
