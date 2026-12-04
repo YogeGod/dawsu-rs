@@ -7,15 +7,25 @@
 
 use std::collections::BTreeMap;
 
-use crate::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint, LEVEL_MIN_VOLUME, MAX_ENVELOPE_VOLUME};
+use crate::volume_envelope::{
+    CurveKind, VolumeEnvelope, VolumePoint, LEVEL_MIN_VOLUME, MAX_ENVELOPE_VOLUME,
+};
 
 /// One edit on a volume curve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CurveEdit {
     /// Add a point, or replace the point at `time_ms`.
-    Add { time_ms: i64, volume: u32, curve: CurveKind },
+    Add {
+        time_ms: i64,
+        volume: u32,
+        curve: CurveKind,
+    },
     /// Move the point at `from_ms` to `to_ms` with a new volume; it keeps its curve kind.
-    Move { from_ms: i64, to_ms: i64, volume: u32 },
+    Move {
+        from_ms: i64,
+        to_ms: i64,
+        volume: u32,
+    },
     /// Remove the point at `time_ms`.
     Remove { time_ms: i64 },
     /// Switch the point at `time_ms` between ramp and step.
@@ -91,16 +101,28 @@ fn source_curve<'a>(
 ) -> Option<&'a mut VolumeEnvelope> {
     match edit {
         CurveEdit::Add { .. } => Some(curves.entry(source.to_owned()).or_default()),
-        CurveEdit::Move { from_ms, .. } => curves.get_mut(source).filter(|env| point_at(env, from_ms).is_some()),
-        CurveEdit::Remove { .. } | CurveEdit::Toggle { .. } | CurveEdit::Clear => curves.get_mut(source),
+        CurveEdit::Move { from_ms, .. } => curves
+            .get_mut(source)
+            .filter(|env| point_at(env, from_ms).is_some()),
+        CurveEdit::Remove { .. } | CurveEdit::Toggle { .. } | CurveEdit::Clear => {
+            curves.get_mut(source)
+        }
     }
 }
 
 /// Applies `edit` to one curve, clamping the written volume to 6..=100.
 fn apply_single(edit: CurveEdit, env: &mut VolumeEnvelope) {
     match edit {
-        CurveEdit::Add { time_ms, volume, curve } => set_point(env, time_ms, clamp_level(f64::from(volume)), curve),
-        CurveEdit::Move { from_ms, to_ms, volume } => {
+        CurveEdit::Add {
+            time_ms,
+            volume,
+            curve,
+        } => set_point(env, time_ms, clamp_level(f64::from(volume)), curve),
+        CurveEdit::Move {
+            from_ms,
+            to_ms,
+            volume,
+        } => {
             if let Some(point) = point_at(env, from_ms) {
                 env.remove_at(from_ms);
                 set_point(env, to_ms, clamp_level(f64::from(volume)), point.curve);
@@ -118,8 +140,14 @@ fn apply_single(edit: CurveEdit, env: &mut VolumeEnvelope) {
 
 fn apply_relative(edit: CurveEdit, source: &str, curves: &mut BTreeMap<String, VolumeEnvelope>) {
     match edit {
-        CurveEdit::Add { time_ms, volume, curve } => {
-            let old = curves.get(source).map_or(f64::from(MAX_ENVELOPE_VOLUME), |env| env.at(time_ms as f64));
+        CurveEdit::Add {
+            time_ms,
+            volume,
+            curve,
+        } => {
+            let old = curves
+                .get(source)
+                .map_or(f64::from(MAX_ENVELOPE_VOLUME), |env| env.at(time_ms as f64));
             let new = clamp_level(f64::from(volume));
             let r = f64::from(new) / old;
             for (row, env) in curves.iter_mut() {
@@ -131,7 +159,11 @@ fn apply_relative(edit: CurveEdit, source: &str, curves: &mut BTreeMap<String, V
                 apply_single(edit, src);
             }
         }
-        CurveEdit::Move { from_ms, to_ms, volume } => {
+        CurveEdit::Move {
+            from_ms,
+            to_ms,
+            volume,
+        } => {
             let Some(src) = curves.get(source) else {
                 return;
             };
@@ -174,7 +206,11 @@ fn point_at(env: &VolumeEnvelope, time_ms: i64) -> Option<VolumePoint> {
 }
 
 fn set_point(env: &mut VolumeEnvelope, time_ms: i64, volume: u32, curve: CurveKind) {
-    env.upsert(VolumePoint { time_ms, volume, curve });
+    env.upsert(VolumePoint {
+        time_ms,
+        volume,
+        curve,
+    });
 }
 
 /// Rounds and clamps a volume to 6..=100 (`NaN` gives 6).
@@ -192,7 +228,11 @@ mod tests {
     use CurveKind::{Linear, Step};
 
     fn pt(time_ms: i64, volume: u32, curve: CurveKind) -> VolumePoint {
-        VolumePoint { time_ms, volume, curve }
+        VolumePoint {
+            time_ms,
+            volume,
+            curve,
+        }
     }
 
     fn env(points: &[(i64, u32)]) -> VolumeEnvelope {
@@ -200,7 +240,9 @@ mod tests {
     }
 
     fn rows(list: &[(&str, VolumeEnvelope)]) -> BTreeMap<String, VolumeEnvelope> {
-        list.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect()
+        list.iter()
+            .map(|(k, v)| ((*k).to_owned(), v.clone()))
+            .collect()
     }
 
     fn vols(env: &VolumeEnvelope) -> Vec<(i64, u32)> {
@@ -208,12 +250,19 @@ mod tests {
     }
 
     fn add(time_ms: i64, volume: u32) -> CurveEdit {
-        CurveEdit::Add { time_ms, volume, curve: Linear }
+        CurveEdit::Add {
+            time_ms,
+            volume,
+            curve: Linear,
+        }
     }
 
     #[test]
     fn group_off_edits_only_the_source() {
-        let mut curves = rows(&[("easy", env(&[(0, 50), (1000, 50)])), ("hard", env(&[(0, 80), (1000, 80)]))]);
+        let mut curves = rows(&[
+            ("easy", env(&[(0, 50), (1000, 50)])),
+            ("hard", env(&[(0, 80), (1000, 80)])),
+        ]);
         apply_group(add(500, 30), "hard", &mut curves, None);
         assert_eq!(vols(&curves["hard"]), vec![(0, 80), (500, 30), (1000, 80)]);
         assert_eq!(vols(&curves["easy"]), vec![(0, 50), (1000, 50)]);
@@ -239,7 +288,11 @@ mod tests {
         assert_eq!(curves["empty"], curves["hard"]);
 
         apply_group(
-            CurveEdit::Move { from_ms: 500, to_ms: 700, volume: 3 },
+            CurveEdit::Move {
+                from_ms: 500,
+                to_ms: 700,
+                volume: 3,
+            },
             "hard",
             &mut curves,
             Some(GroupMode::Absolute),
@@ -257,10 +310,21 @@ mod tests {
             ("normal", env(&[(0, 20), (1000, 20)])),
             ("expert", env(&[(0, 80), (1000, 80)])),
         ]);
-        apply_group(add(500, 40), "expert", &mut curves, Some(GroupMode::Relative));
-        assert_eq!(vols(&curves["expert"]), vec![(0, 80), (500, 40), (1000, 80)]);
+        apply_group(
+            add(500, 40),
+            "expert",
+            &mut curves,
+            Some(GroupMode::Relative),
+        );
+        assert_eq!(
+            vols(&curves["expert"]),
+            vec![(0, 80), (500, 40), (1000, 80)]
+        );
         assert_eq!(vols(&curves["easy"]), vec![(0, 60), (500, 30), (1000, 60)]);
-        assert_eq!(vols(&curves["normal"]), vec![(0, 20), (500, 10), (1000, 20)]);
+        assert_eq!(
+            vols(&curves["normal"]),
+            vec![(0, 20), (500, 10), (1000, 20)]
+        );
         // The ratio between rows at the edited time is the same before and after the edit.
         let before = 60.0 / 80.0;
         let after = curves["easy"].at(500.0) / curves["expert"].at(500.0);
@@ -270,38 +334,87 @@ mod tests {
     #[test]
     fn relative_edit_outside_row_span_leaves_row_unchanged() {
         let easy = env(&[(1000, 60), (2000, 60)]);
-        let mut curves = rows(&[("easy", easy.clone()), ("expert", env(&[(0, 80), (3000, 80)]))]);
-        apply_group(add(500, 40), "expert", &mut curves, Some(GroupMode::Relative));
-        apply_group(add(2500, 40), "expert", &mut curves, Some(GroupMode::Relative));
+        let mut curves = rows(&[
+            ("easy", easy.clone()),
+            ("expert", env(&[(0, 80), (3000, 80)])),
+        ]);
+        apply_group(
+            add(500, 40),
+            "expert",
+            &mut curves,
+            Some(GroupMode::Relative),
+        );
+        apply_group(
+            add(2500, 40),
+            "expert",
+            &mut curves,
+            Some(GroupMode::Relative),
+        );
         assert_eq!(curves["easy"], easy);
-        assert_eq!(vols(&curves["expert"]), vec![(0, 80), (500, 40), (2500, 40), (3000, 80)]);
+        assert_eq!(
+            vols(&curves["expert"]),
+            vec![(0, 80), (500, 40), (2500, 40), (3000, 80)]
+        );
         // The span ends are inside: Expert reads 40 at 1000, so 20 is r = 0.5.
-        apply_group(add(1000, 20),"expert", &mut curves, Some(GroupMode::Relative));
+        apply_group(
+            add(1000, 20),
+            "expert",
+            &mut curves,
+            Some(GroupMode::Relative),
+        );
         assert_eq!(vols(&curves["easy"]), vec![(1000, 30), (2000, 60)]);
     }
 
     #[test]
     fn relative_leaves_rows_without_points_unchanged() {
-        let mut curves = rows(&[("easy", VolumeEnvelope::default()), ("expert", env(&[(0, 80), (1000, 80)]))]);
-        apply_group(add(500, 40), "expert", &mut curves, Some(GroupMode::Relative));
+        let mut curves = rows(&[
+            ("easy", VolumeEnvelope::default()),
+            ("expert", env(&[(0, 80), (1000, 80)])),
+        ]);
+        apply_group(
+            add(500, 40),
+            "expert",
+            &mut curves,
+            Some(GroupMode::Relative),
+        );
         assert!(curves["easy"].is_empty());
-        let edit = CurveEdit::Move { from_ms: 500, to_ms: 600, volume: 20 };
+        let edit = CurveEdit::Move {
+            from_ms: 500,
+            to_ms: 600,
+            volume: 20,
+        };
         apply_group(edit, "expert", &mut curves, Some(GroupMode::Relative));
         assert!(curves["easy"].is_empty());
-        assert_eq!(vols(&curves["expert"]), vec![(0, 80), (600, 20), (1000, 80)]);
+        assert_eq!(
+            vols(&curves["expert"]),
+            vec![(0, 80), (600, 20), (1000, 80)]
+        );
     }
 
     #[test]
     fn relative_source_without_points_uses_100_as_old_level() {
         // Source empty: old = 100, so 50 is r = 0.5; Easy 60 -> 30 at 500.
-        let mut curves = rows(&[("easy", env(&[(0, 60), (1000, 60)])), ("expert", VolumeEnvelope::default())]);
-        apply_group(add(500, 50), "expert", &mut curves, Some(GroupMode::Relative));
+        let mut curves = rows(&[
+            ("easy", env(&[(0, 60), (1000, 60)])),
+            ("expert", VolumeEnvelope::default()),
+        ]);
+        apply_group(
+            add(500, 50),
+            "expert",
+            &mut curves,
+            Some(GroupMode::Relative),
+        );
         assert_eq!(vols(&curves["expert"]), vec![(500, 50)]);
         assert_eq!(vols(&curves["easy"]), vec![(0, 60), (500, 30), (1000, 60)]);
 
         // A source row missing from the map is the same as an empty one.
         let mut curves = rows(&[("easy", env(&[(0, 60), (1000, 60)]))]);
-        apply_group(add(500, 50), "expert", &mut curves, Some(GroupMode::Relative));
+        apply_group(
+            add(500, 50),
+            "expert",
+            &mut curves,
+            Some(GroupMode::Relative),
+        );
         assert_eq!(vols(&curves["expert"]), vec![(500, 50)]);
         assert_eq!(vols(&curves["easy"]), vec![(0, 60), (500, 30), (1000, 60)]);
     }
@@ -311,18 +424,38 @@ mod tests {
         // Expert ramp 80 -> 40 over 0..1000 with a point at 200; at 600 the source reads 56.
         // Move 200 -> 600 at 28: r = 28 / 56 = 0.5, taken before the move.
         let mut curves = rows(&[
-            ("easy", VolumeEnvelope::new(vec![pt(0, 60, Linear), pt(200, 60, Step), pt(1000, 60, Linear)])),
+            (
+                "easy",
+                VolumeEnvelope::new(vec![
+                    pt(0, 60, Linear),
+                    pt(200, 60, Step),
+                    pt(1000, 60, Linear),
+                ]),
+            ),
             ("normal", env(&[(0, 40), (1000, 40)])),
             ("expert", env(&[(0, 80), (200, 72), (1000, 40)])),
         ]);
         assert_eq!(curves["expert"].at(600.0), 56.0);
-        let edit = CurveEdit::Move { from_ms: 200, to_ms: 600, volume: 28 };
+        let edit = CurveEdit::Move {
+            from_ms: 200,
+            to_ms: 600,
+            volume: 28,
+        };
         apply_group(edit, "expert", &mut curves, Some(GroupMode::Relative));
-        assert_eq!(vols(&curves["expert"]), vec![(0, 80), (600, 28), (1000, 40)]);
+        assert_eq!(
+            vols(&curves["expert"]),
+            vec![(0, 80), (600, 28), (1000, 40)]
+        );
         // Easy had a point at 200 (Step): it moves to 600 with 60 * 0.5 and keeps its kind.
-        assert_eq!(curves["easy"].points, vec![pt(0, 60, Linear), pt(600, 30, Step), pt(1000, 60, Linear)]);
+        assert_eq!(
+            curves["easy"].points,
+            vec![pt(0, 60, Linear), pt(600, 30, Step), pt(1000, 60, Linear)]
+        );
         // Normal had no point at 200: Add at 600 with 40 * 0.5.
-        assert_eq!(vols(&curves["normal"]), vec![(0, 40), (600, 20), (1000, 40)]);
+        assert_eq!(
+            vols(&curves["normal"]),
+            vec![(0, 40), (600, 20), (1000, 40)]
+        );
     }
 
     #[test]
@@ -332,9 +465,16 @@ mod tests {
             ("normal", env(&[(0, 40), (1000, 40)])),
             ("expert", env(&[(0, 80), (500, 80), (3000, 80)])),
         ]);
-        let edit = CurveEdit::Move { from_ms: 500, to_ms: 2000, volume: 40 };
+        let edit = CurveEdit::Move {
+            from_ms: 500,
+            to_ms: 2000,
+            volume: 40,
+        };
         apply_group(edit, "expert", &mut curves, Some(GroupMode::Relative));
-        assert_eq!(vols(&curves["expert"]), vec![(0, 80), (2000, 40), (3000, 80)]);
+        assert_eq!(
+            vols(&curves["expert"]),
+            vec![(0, 80), (2000, 40), (3000, 80)]
+        );
         // Easy's own point moves out of its old span; at 2000 Easy held 60, so 60 * 0.5.
         assert_eq!(vols(&curves["easy"]), vec![(0, 60), (1000, 60), (2000, 30)]);
         // Normal has no point at 500 and 2000 is outside its span: unchanged.
@@ -347,24 +487,56 @@ mod tests {
             ("easy", env(&[(0, 60), (300, 50), (1000, 60)])),
             ("expert", env(&[(0, 80), (1000, 80)])),
         ]);
-        apply_group(add(500, 40), "expert", &mut curves, Some(GroupMode::Relative));
+        apply_group(
+            add(500, 40),
+            "expert",
+            &mut curves,
+            Some(GroupMode::Relative),
+        );
         // Easy at 500 reads 50 + (60 - 50) * 200 / 700, about 52.857; times 0.5 rounds to 26.
-        assert_eq!(vols(&curves["easy"]), vec![(0, 60), (300, 50), (500, 26), (1000, 60)]);
+        assert_eq!(
+            vols(&curves["easy"]),
+            vec![(0, 60), (300, 50), (500, 26), (1000, 60)]
+        );
 
         // A point already at the edited time is replaced and keeps its kind.
         let mut curves = rows(&[
-            ("easy", VolumeEnvelope::new(vec![pt(0, 60, Linear), pt(500, 60, Step), pt(1000, 60, Linear)])),
+            (
+                "easy",
+                VolumeEnvelope::new(vec![
+                    pt(0, 60, Linear),
+                    pt(500, 60, Step),
+                    pt(1000, 60, Linear),
+                ]),
+            ),
             ("expert", env(&[(0, 80), (1000, 80)])),
         ]);
-        let edit = CurveEdit::Add { time_ms: 500, volume: 40, curve: Linear };
+        let edit = CurveEdit::Add {
+            time_ms: 500,
+            volume: 40,
+            curve: Linear,
+        };
         apply_group(edit, "expert", &mut curves, Some(GroupMode::Relative));
-        assert_eq!(curves["easy"].points, vec![pt(0, 60, Linear), pt(500, 30, Step), pt(1000, 60, Linear)]);
+        assert_eq!(
+            curves["easy"].points,
+            vec![pt(0, 60, Linear), pt(500, 30, Step), pt(1000, 60, Linear)]
+        );
 
         // A new point takes the edit's kind.
-        let mut curves = rows(&[("easy", env(&[(0, 60), (1000, 60)])), ("expert", env(&[(0, 80), (1000, 80)]))]);
-        let edit = CurveEdit::Add { time_ms: 500, volume: 40, curve: Step };
+        let mut curves = rows(&[
+            ("easy", env(&[(0, 60), (1000, 60)])),
+            ("expert", env(&[(0, 80), (1000, 80)])),
+        ]);
+        let edit = CurveEdit::Add {
+            time_ms: 500,
+            volume: 40,
+            curve: Step,
+        };
         apply_group(edit, "expert", &mut curves, Some(GroupMode::Relative));
-        assert_eq!(curves["easy"].points, vec![pt(0, 60, Linear), pt(500, 30, Step), pt(1000, 60, Linear)]);
+        assert_eq!(
+            curves["easy"].points,
+            vec![pt(0, 60, Linear), pt(500, 30, Step), pt(1000, 60, Linear)]
+        );
     }
 
     #[test]
@@ -375,20 +547,41 @@ mod tests {
             ("expert", env(&[(0, 50), (1000, 50)])),
         ]);
         // r = 100 / 50 = 2: Hard 80 * 2 = 160 is clamped to 100; Easy 20.
-        apply_group(add(500, 100), "expert", &mut curves, Some(GroupMode::Relative));
+        apply_group(
+            add(500, 100),
+            "expert",
+            &mut curves,
+            Some(GroupMode::Relative),
+        );
         assert_eq!(vols(&curves["hard"]), vec![(0, 80), (500, 100), (1000, 80)]);
         assert_eq!(vols(&curves["easy"]), vec![(0, 10), (500, 20), (1000, 10)]);
         // r = 10 / 100 = 0.1: Easy 20 * 0.1 = 2 is clamped to 6.
-        apply_group(add(500, 10), "expert", &mut curves, Some(GroupMode::Relative));
+        apply_group(
+            add(500, 10),
+            "expert",
+            &mut curves,
+            Some(GroupMode::Relative),
+        );
         assert_eq!(vols(&curves["easy"]), vec![(0, 10), (500, 6), (1000, 10)]);
         assert_eq!(vols(&curves["hard"]), vec![(0, 80), (500, 10), (1000, 80)]);
         // The source's own value is clamped too, in every mode.
-        apply_group(add(700, 1), "expert", &mut curves, Some(GroupMode::Relative));
+        apply_group(
+            add(700, 1),
+            "expert",
+            &mut curves,
+            Some(GroupMode::Relative),
+        );
         apply_group(add(800, 250), "expert", &mut curves, None);
         let expert = &curves["expert"];
-        assert_eq!(vols(expert), vec![(0, 50), (500, 10), (700, 6), (800, 100), (1000, 50)]);
+        assert_eq!(
+            vols(expert),
+            vec![(0, 50), (500, 10), (700, 6), (800, 100), (1000, 50)]
+        );
         for env in curves.values() {
-            assert!(env.points.iter().all(|p| (6..=100).contains(&p.volume)), "{env:?}");
+            assert!(
+                env.points.iter().all(|p| (6..=100).contains(&p.volume)),
+                "{env:?}"
+            );
         }
     }
 
@@ -400,15 +593,124 @@ mod tests {
             ("expert", env(&[(0, 80), (500, 40), (1000, 80)])),
         ]);
         let normal = curves["normal"].clone();
-        apply_group(CurveEdit::Toggle { time_ms: 500 }, "expert", &mut curves, Some(GroupMode::Relative));
+        apply_group(
+            CurveEdit::Toggle { time_ms: 500 },
+            "expert",
+            &mut curves,
+            Some(GroupMode::Relative),
+        );
         assert_eq!(curves["expert"].points[1].curve, Step);
         assert_eq!(curves["easy"].points[1].curve, Step);
         assert_eq!(curves["normal"], normal);
 
-        apply_group(CurveEdit::Remove { time_ms: 500 }, "expert", &mut curves, Some(GroupMode::Relative));
+        apply_group(
+            CurveEdit::Remove { time_ms: 500 },
+            "expert",
+            &mut curves,
+            Some(GroupMode::Relative),
+        );
         assert_eq!(vols(&curves["expert"]), vec![(0, 80), (1000, 80)]);
         assert_eq!(vols(&curves["easy"]), vec![(0, 60), (1000, 60)]);
         assert_eq!(curves["normal"], normal);
+    }
+
+    #[test]
+    fn absolute_clamps_a_loaded_point_under_six_on_every_row() {
+        // A loaded curve can hold 5 % (MIN_ENVELOPE_VOLUME); the Absolute copy writes it as 6.
+        let mut curves = rows(&[
+            ("easy", env(&[(0, 60), (1000, 60)])),
+            ("expert", env(&[(0, 5), (1000, 80)])),
+        ]);
+        assert_eq!(curves["expert"].points[0].volume, 5);
+        apply_group(
+            add(500, 40),
+            "expert",
+            &mut curves,
+            Some(GroupMode::Absolute),
+        );
+        for env in curves.values() {
+            assert_eq!(vols(env), vec![(0, 6), (500, 40), (1000, 80)]);
+            assert_eq!(env.at(0.0), 6.0);
+        }
+    }
+
+    #[test]
+    fn absolute_remove_and_toggle_reach_every_row() {
+        let mut curves = rows(&[
+            ("easy", env(&[(0, 60), (1000, 60)])),
+            ("normal", VolumeEnvelope::default()),
+            ("expert", env(&[(0, 80), (500, 40), (1000, 80)])),
+        ]);
+        let mode = Some(GroupMode::Absolute);
+        apply_group(
+            CurveEdit::Toggle { time_ms: 500 },
+            "expert",
+            &mut curves,
+            mode,
+        );
+        let expected = vec![pt(0, 80, Linear), pt(500, 40, Step), pt(1000, 80, Linear)];
+        for env in curves.values() {
+            assert_eq!(env.points, expected);
+        }
+        apply_group(
+            CurveEdit::Remove { time_ms: 500 },
+            "expert",
+            &mut curves,
+            mode,
+        );
+        for env in curves.values() {
+            assert_eq!(vols(env), vec![(0, 80), (1000, 80)]);
+        }
+    }
+
+    #[test]
+    fn relative_move_reads_ratio_and_targets_before_the_move() {
+        // Non-collinear curves: removing the point at 200 changes `at(600)` on Expert and Easy.
+        // Expert at 600 before the move: 40 + 40 * 0.5 = 60, so 30 is r = 0.5 (after: 80, 0.375).
+        let mut curves = rows(&[
+            ("easy", env(&[(0, 60), (200, 20), (1000, 60)])),
+            ("normal", env(&[(0, 40), (1000, 80)])),
+            ("expert", env(&[(0, 80), (200, 40), (1000, 80)])),
+        ]);
+        assert_eq!(curves["expert"].at(600.0), 60.0);
+        assert_eq!(curves["easy"].at(600.0), 40.0);
+        let edit = CurveEdit::Move {
+            from_ms: 200,
+            to_ms: 600,
+            volume: 30,
+        };
+        apply_group(edit, "expert", &mut curves, Some(GroupMode::Relative));
+        assert_eq!(
+            vols(&curves["expert"]),
+            vec![(0, 80), (600, 30), (1000, 80)]
+        );
+        // Easy's own point moves: 40 (read before the move) * 0.5.
+        assert_eq!(vols(&curves["easy"]), vec![(0, 60), (600, 20), (1000, 60)]);
+        // Normal has no point at 200: Add at 600 with 64 * 0.5.
+        assert_eq!(
+            vols(&curves["normal"]),
+            vec![(0, 40), (600, 32), (1000, 80)]
+        );
+    }
+
+    #[test]
+    fn relative_old_level_is_the_held_value_outside_the_source_span() {
+        // Source holds 80 after its last point, so 40 at 3000 is r = 0.5 (not 40 / 100).
+        let mut curves = rows(&[
+            ("easy", env(&[(0, 60), (4000, 60)])),
+            ("expert", env(&[(1000, 80), (2000, 80)])),
+        ]);
+        apply_group(
+            add(3000, 40),
+            "expert",
+            &mut curves,
+            Some(GroupMode::Relative),
+        );
+        assert_eq!(
+            vols(&curves["expert"]),
+            vec![(1000, 80), (2000, 80), (3000, 40)]
+        );
+        assert_eq!(vols(&curves["easy"]), vec![(0, 60), (3000, 30), (4000, 60)]);
     }
 
     #[test]
@@ -429,7 +731,11 @@ mod tests {
     fn volume_group_reads_no_audio() {
         let source = include_str!("volume_group.rs");
         let body = source.split("#[cfg(test)]").next().unwrap();
-        for line in body.lines().map(str::trim).filter(|l| l.starts_with("use ")) {
+        for line in body
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("use "))
+        {
             assert!(
                 line.starts_with("use std::") || line.starts_with("use crate::volume_envelope::"),
                 "volume_group may only use std and volume_envelope: {line}"
