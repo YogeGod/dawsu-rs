@@ -143,7 +143,7 @@
         "cargo nextest run -p dawsu-audio -p dawsu-native",
         "cargo clippy -p dawsu-audio -p dawsu-native --all-targets -- -D warnings"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-04",
