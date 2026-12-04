@@ -20,7 +20,8 @@
   "gates": {
     "quick": [
       "cargo check --workspace --tests --message-format=short",
-      "cargo test -p dawsu-application --test busy_guard --locked --quiet"
+      "cargo test -p dawsu-application --test busy_guard --locked --quiet",
+      "cargo test -p dawsu-application --test drum_rows_when_off --locked --quiet"
     ],
     "full": [
       "node tools/verify-handoff.mjs --auto --nextest"
@@ -448,7 +449,7 @@
     "mascot": "chatty",
     "showCloud": true,
     "blockedColumn": false,
-    "panelMode": "beside"
+    "panelMode": "float"
   },
   "_updates": "check: look for a newer ravenseat on GitHub at most once per 24 hours (a plain GET, nothing about you is sent). The board shows a banner, ravenseat show and doctor one line; show only reads the cache. false turns it off (so does the old name board.updateCheck false); it never stops any work.",
   "updates": {

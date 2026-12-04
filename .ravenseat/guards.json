@@ -20,6 +20,26 @@
         "caughtSince": null,
         "lastRed": null
       }
+    },
+    {
+      "id": "G-2",
+      "title": "Drum Map Setup reads drum rows even when the Drums view is off",
+      "explain": "Drum Map Setup preset code must read drum rows through rows_even_when_off, never build_view or drum_row_groups, which see no rows in Hitsounds mode.",
+      "kind": "gate",
+      "against": {
+        "signature": null,
+        "lesson": "Drum row lookups for Drum Map Setup must not depend on the Drums view being on (build_view drops drum rows when the kit is off)."
+      },
+      "command": "cargo test -p dawsu-application --test drum_rows_when_off",
+      "task": "GATE-2",
+      "built": "2026-12-04",
+      "status": "active",
+      "measures": {
+        "runs": null,
+        "redRuns": null,
+        "caughtSince": null,
+        "lastRed": null
+      }
     }
   ]
 }
