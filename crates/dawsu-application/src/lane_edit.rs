@@ -34,7 +34,7 @@ impl Application {
         Ok(candidates)
     }
 
-    fn lane_edit_document(&self, expected_map: &Path) -> Result<&Document, String> {
+    pub(crate) fn lane_edit_document(&self, expected_map: &Path) -> Result<&Document, String> {
         if self.busy || self.is_stroke_open() {
             return Err("Finish the current operation before editing lanes".into());
         }
@@ -228,24 +228,34 @@ impl Application {
     /// Commits a new saved `lane_order` as a single non-dirty Undo step (`"Reorder lanes"`) and
     /// persists the updated lane layout to the session.
     pub fn reorder_lanes(&mut self, order: Vec<String>) -> Result<(), String> {
+        self.commit_layout_order("Reorder lanes", |layout| layout.lane_order = order)
+    }
+
+    /// Commits a new sample-set folder order (Normal / Soft / Drum) the same way: one non-dirty
+    /// Undo step (`"Reorder folders"`, P2-04 S5), saved with the session.
+    pub fn reorder_folders(&mut self, order: Vec<String>) -> Result<(), String> {
+        self.commit_layout_order("Reorder folders", |layout| layout.folder_order = order)
+    }
+
+    fn commit_layout_order(&mut self, label: &str, edit: impl FnOnce(&mut crate::project::LaneLayout)) -> Result<(), String> {
         if self.busy || self.is_stroke_open() {
             return Err("Finish the current edit before reordering lanes".into());
         }
         let doc = self.document.as_mut().ok_or("No difficulty is open")?;
         let mut next = doc.lane_layout.clone().unwrap_or_default();
-        let before = next.lane_order.clone();
-        next.lane_order = order;
+        let before = (next.lane_order.clone(), next.folder_order.clone());
+        edit(&mut next);
         next.normalise();
-        if next.lane_order == before {
+        let after = (next.lane_order.clone(), next.folder_order.clone());
+        if after == before {
             return Ok(());
         }
-        let after = next.lane_order.clone();
         let old_evicted = doc.composer.history.evicted();
         let old_pos = doc.composer.history.position();
         let old_global = old_evicted.saturating_add(old_pos as u64);
         doc.lane_order_history
             .retain(|&step, _| step > old_evicted && step <= old_global);
-        let _ = doc.composer.history.apply::<(), ()>("Reorder lanes", false, |_| Ok(()));
+        let _ = doc.composer.history.apply::<(), ()>(label, false, |_| Ok(()));
         let new_evicted = doc.composer.history.evicted();
         let new_global = new_evicted.saturating_add(doc.composer.history.position() as u64);
         doc.lane_order_history.retain(|&step, _| step > new_evicted);
@@ -265,15 +275,14 @@ impl Application {
             let before_pos = doc.composer.history.position();
             let before_key = doc.composer.history.evicted().saturating_add(before_pos as u64);
             let is_reorder = before_pos > 0
-                && doc.composer.history.steps().get(before_pos - 1).copied()
-                    == Some("Reorder lanes");
+                && doc.composer.history.steps().get(before_pos - 1).copied().is_some_and(is_layout_step);
             doc.composer.undo();
             if doc.composer.history.position() < before_pos
                 && is_reorder
                 && let Some((prev_order, _)) = doc.lane_order_history.get(&before_key).cloned()
             {
                 let mut layout = doc.lane_layout.clone().unwrap_or_default();
-                layout.lane_order = prev_order;
+                set_orders(&mut layout, prev_order);
                 layout.normalise();
                 doc.lane_layout = Some(layout);
                 layout_changed = true;
@@ -299,13 +308,12 @@ impl Application {
             if after_pos > before_pos {
                 let after_key = doc.composer.history.evicted().saturating_add(after_pos as u64);
                 let is_reorder = after_pos > 0
-                    && doc.composer.history.steps().get(after_pos - 1).copied()
-                        == Some("Reorder lanes");
+                    && doc.composer.history.steps().get(after_pos - 1).copied().is_some_and(is_layout_step);
                 if is_reorder
                     && let Some((_, next_order)) = doc.lane_order_history.get(&after_key).cloned()
                 {
                     let mut layout = doc.lane_layout.clone().unwrap_or_default();
-                    layout.lane_order = next_order;
+                    set_orders(&mut layout, next_order);
                     layout.normalise();
                     doc.lane_layout = Some(layout);
                     layout_changed = true;
@@ -325,7 +333,7 @@ impl Application {
         if let Some(doc) = self.document.as_mut() {
             let evicted = doc.composer.history.evicted();
             let steps = doc.composer.history.steps();
-            let reorder_steps: Vec<bool> = steps.into_iter().map(|s| s == "Reorder lanes").collect();
+            let reorder_steps: Vec<bool> = steps.into_iter().map(is_layout_step).collect();
             if to_pos < from_pos {
                 for step in ((to_pos + 1)..=from_pos).rev() {
                     let key = evicted.saturating_add(step as u64);
@@ -333,7 +341,7 @@ impl Application {
                         && let Some((prev_order, _)) = doc.lane_order_history.get(&key).cloned()
                     {
                         let mut layout = doc.lane_layout.clone().unwrap_or_default();
-                        layout.lane_order = prev_order;
+                        set_orders(&mut layout, prev_order);
                         layout.normalise();
                         doc.lane_layout = Some(layout);
                         layout_changed = true;
@@ -346,7 +354,7 @@ impl Application {
                         && let Some((_, next_order)) = doc.lane_order_history.get(&key).cloned()
                     {
                         let mut layout = doc.lane_layout.clone().unwrap_or_default();
-                        layout.lane_order = next_order;
+                        set_orders(&mut layout, next_order);
                         layout.normalise();
                         doc.lane_layout = Some(layout);
                         layout_changed = true;
@@ -550,7 +558,19 @@ pub fn next_numbered_variant_name(existing_names: &[String], source_name: &str) 
 
 /// A lane's name as its header shows it: the mapper's own name, else the sound and its number
 /// ("Finish 3"), else a map file's name. app.js's `laneSound` names lanes the same way.
-fn lane_label(document: &Document, lane: &SampleIdentity) -> String {
+/// The (lane order, folder order) a "Reorder lanes" / "Reorder folders" step moves between.
+pub(crate) type LayoutOrders = (Vec<String>, Vec<String>);
+
+fn is_layout_step(label: &str) -> bool {
+    matches!(label, "Reorder lanes" | "Reorder folders")
+}
+
+fn set_orders(layout: &mut crate::project::LaneLayout, (lanes, folders): LayoutOrders) {
+    layout.lane_order = lanes;
+    layout.folder_order = folders;
+}
+
+pub(crate) fn lane_label(document: &Document, lane: &SampleIdentity) -> String {
     use dawsu_foundation::{Hitsound, SliderSound, Sound};
     if let Some(name) = document.lane_layout().and_then(|layout| layout.lane_names.get(&super::project::lane_key(lane))) {
         return name.clone();
@@ -615,8 +635,8 @@ fn fresh_lane_files(
 }
 
 /// Decodes an audio sample file (`.wav`, `.ogg`, `.mp3`, `.flac`) and returns `(extension, bytes, clip)`
-/// suitable for staging into an osu! mapset. `.flac` inputs are transcoded cleanly to 16-bit PCM WAV
-/// because osu! does not play raw `.flac` hitsounds.
+/// suitable for staging into an osu! mapset. `.flac` and `.mp3` inputs are transcoded cleanly to
+/// 16-bit PCM WAV: osu! does not play `.flac` hitsounds, and the Ranking Criteria bar `.mp3` ones.
 pub(crate) fn stage_sample_source(
     source: &Path,
 ) -> Result<(String, Vec<u8>, std::sync::Arc<dawsu_audio::AudioClip>), String> {
@@ -631,7 +651,7 @@ pub(crate) fn stage_sample_source(
     if !std::fs::read(source).is_ok_and(|current| current == bytes) {
         return Err("The sample changed while it was being read. Choose it again.".into());
     }
-    if raw_ext == "flac" {
+    if raw_ext == "flac" || raw_ext == "mp3" {
         let wav = encode_clip_wav16(&clip)?;
         return Ok(("wav".into(), wav, clip));
     }

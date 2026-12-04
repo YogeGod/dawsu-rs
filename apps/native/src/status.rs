@@ -99,7 +99,7 @@ pub fn hints_for(zone: &str, tool: &str, preset: &str) -> Vec<(String, &'static 
             };
             rows.into_iter().flatten().collect()
         }
-        "ruler" => vec![row("Drag", "Set cycle loop"), row("Ctrl+Click", "L locator"), row("Alt+Click", "R locator")],
+        "ruler" => vec![row("Drag top strip", "Cycle range"), row("Drag right-to-left", "Skip range"), row("Click in range", "Cycle on/off"), row("Click outside", "Move playhead"), row("Drag ruler up/down", "Zoom"), row("Ctrl", "No snap")],
         "volume" => vec![row("Drag", "Adjust"), row("Alt+Drag", "Paint"), row("Ctrl+Drag", "Spread"), row("Shift+Drag", "Ramp")],
         "lanes" => vec![row("Click", "Audition & select"), row("M", "Mute"), row("S", "Solo"), row("Right-click", "Lane menu")],
         "mixer" => vec![row("Drag fader", "Lane volume"), row("M / S", "Mute / Solo"), row("Click", "Select lane")],

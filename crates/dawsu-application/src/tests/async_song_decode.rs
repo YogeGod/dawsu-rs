@@ -431,3 +431,58 @@ fn opening_second_map_cancels_first_drum_vst_restore_and_drops_stale_ready() {
     assert!(app.drum_vst.is_none());
     assert!(app.drum_vst_saved.is_none());
 }
+
+const ONE_HIT_MAP: &[u8] = b"osu file format v14\n[General]\nMode:0\nAudioFilename: song.wav\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
+const NO_SONG_MAP: &[u8] = b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
+
+fn open_map(app: &mut Application, path: &std::path::Path, hold: Option<Arc<AtomicBool>>) {
+    app.song_decode_hold = hold;
+    app.request_open(path.to_path_buf());
+    wait_open(app);
+}
+
+#[test]
+fn reversed_cycle_survives_reload() {
+    let scratch = Scratch::new("reversed-cycle-reload");
+    let (map, other) = (scratch.path("Map.osu"), scratch.path("Other.osu"));
+    std::fs::write(&map, NO_SONG_MAP).unwrap();
+    std::fs::write(&other, NO_SONG_MAP).unwrap();
+    let mut app = Application::headless();
+    app.project_root = Some(scratch.path("projects"));
+    open_map(&mut app, &map, None);
+    // R before L: a skip range over 500..2500, cycle on.
+    app.set_locators(2500.0, 500.0, true);
+    open_map(&mut app, &other, None);
+    open_map(&mut app, &map, None);
+    assert_eq!((app.locator_left, app.locator_right, app.cycle), (2500.0, 500.0, true));
+}
+
+#[test]
+fn reversed_cycle_survives_async_reload() {
+    let scratch = Scratch::new("reversed-cycle-async-reload");
+    let (map, other) = (scratch.path("Map.osu"), scratch.path("Other.osu"));
+    std::fs::write(&map, ONE_HIT_MAP).unwrap();
+    std::fs::write(&other, NO_SONG_MAP).unwrap();
+    // 4 s of audio; the document alone is 3000 ms long (last hit at 1000 ms + 2000 ms).
+    std::fs::write(scratch.path("song.wav"), test_wav(48_000 * 4)).unwrap();
+    let mut app = Application::headless();
+    app.project_root = Some(scratch.path("projects"));
+    open_map(&mut app, &map, None);
+    wait_song(&mut app);
+    // Skip the outro: L sits past the document's provisional 3000 ms length.
+    app.set_locators(3800.0, 500.0, true);
+    open_map(&mut app, &other, None);
+
+    let hold = Arc::new(AtomicBool::new(true));
+    open_map(&mut app, &map, Some(hold.clone()));
+    assert!(app.song_loading);
+    hold.store(false, Ordering::Relaxed);
+    wait_song(&mut app);
+    assert_eq!((app.locator_left, app.locator_right, app.cycle), (3800.0, 500.0, true));
+
+    // The restored values are what the next session save writes back.
+    open_map(&mut app, &other, None);
+    open_map(&mut app, &map, None);
+    wait_song(&mut app);
+    assert_eq!((app.locator_left, app.locator_right, app.cycle), (3800.0, 500.0, true));
+}

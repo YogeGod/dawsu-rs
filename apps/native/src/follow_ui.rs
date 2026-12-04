@@ -108,8 +108,25 @@ fn pointer_on_background(ctx: &egui::Context, pos: Pos2) -> bool {
         .is_none_or(|l| l.order == egui::Order::Background)
 }
 
+/// Pointer travel (px) that decides what a lower-ruler press does (P2-03 decision 6.6).
+const AXIS_SLOP_PX: f32 = 4.0;
+
+/// What a held press on the ruler or song row is doing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum RulerAxis {
+    /// Scrubbing the playhead (`FIX-04`): sideways on the lower ruler, or any press on the song row.
+    #[default]
+    Scrub,
+    /// A lower-ruler press that has not moved 4 px yet; nothing has happened.
+    Pending(Pos2),
+    /// Up or down on the lower ruler: zooming around `anchor_x` (relative to `time_left`).
+    Zoom { anchor_x: f32, last_y: f32 },
+}
+
 /// Handles clicks and continuous drags across the ruler and song band (`pos.y < lanes_top`),
-/// snapping to the active editor grid unless `Ctrl`/`Cmd` is held (`FIX-04`).
+/// snapping to the active editor grid unless `Ctrl`/`Cmd` is held (`FIX-04`). On the lower ruler
+/// the first 4 px of motion decide: sideways scrubs, up or down zooms around the press (down zooms
+/// in) without moving the playhead, and a release before that is one snapped seek (P2-03 S3).
 #[expect(clippy::too_many_arguments, reason = "pure hit-test over timeline band bounds")]
 pub fn update_ruler_scrub(
     ui: &egui::Ui,
@@ -123,6 +140,9 @@ pub fn update_ruler_scrub(
     lanes_top: f32,
     actions: &mut Vec<Action>,
 ) {
+    if view.cycle_drag.is_some() {
+        return; // the cycle strip owns this press (and `ruler_scrubbing`) until release
+    }
     if blocked {
         view.ruler_scrubbing = false;
         view.last_scrub_ms = None;
@@ -152,7 +172,7 @@ pub fn update_ruler_scrub(
         && let Some(p) = pos
         && p.x >= time_left
         && p.x <= main_right
-        && p.y >= top
+        && p.y >= top + crate::cycle_ruler::CYCLE_BAND_H
         && p.y < lanes_top
         && pointer_on_background(ui.ctx(), p)
     {
@@ -164,21 +184,40 @@ pub fn update_ruler_scrub(
         }
         view.ruler_scrubbing = true;
         view.last_scrub_ms = None;
+        view.ruler_axis = if p.y < top + crate::timeline::RULER_H { RulerAxis::Pending(p) } else { RulerAxis::Scrub };
     }
 
     if view.ruler_scrubbing {
-        if let Some(p) = pos {
-            let max_x = (main_right - time_left).max(0.0);
-            let raw_ms = view.ms_of((p.x - time_left).clamp(0.0, max_x)).max(0.0);
-            let snapped = app.snap_playhead_ms(raw_ms, bypass_snap);
-            if pressed_left || view.last_scrub_ms.is_none_or(|prev| (prev - snapped).abs() > 1e-6) {
-                view.last_scrub_ms = Some(snapped);
-                actions.push(Action::Seek(snapped));
+        let ending = released_left || !primary_down;
+        if let (RulerAxis::Pending(start), Some(p)) = (view.ruler_axis, pos) {
+            let d = p - start;
+            if d.y.abs() > AXIS_SLOP_PX && d.y.abs() > d.x.abs() {
+                view.ruler_axis = RulerAxis::Zoom { anchor_x: start.x - time_left, last_y: start.y };
+            } else if d.x.abs() > AXIS_SLOP_PX || ending {
+                view.ruler_axis = RulerAxis::Scrub;
             }
         }
-        if released_left || !primary_down {
+        match (view.ruler_axis, pos) {
+            (RulerAxis::Zoom { anchor_x, last_y }, Some(p)) => {
+                let cap = View::zoom_out_cap(app.duration_ms(), main_right - time_left);
+                crate::zoom_sliders::zoom_view(view, anchor_x, f64::from(-(p.y - last_y) * 0.01).exp(), cap);
+                view.ruler_axis = RulerAxis::Zoom { anchor_x, last_y: p.y };
+            }
+            (RulerAxis::Scrub, Some(p)) => {
+                let max_x = (main_right - time_left).max(0.0);
+                let raw_ms = view.ms_of((p.x - time_left).clamp(0.0, max_x)).max(0.0);
+                let snapped = app.snap_playhead_ms(raw_ms, bypass_snap);
+                if pressed_left || view.last_scrub_ms.is_none_or(|prev| (prev - snapped).abs() > 1e-6) {
+                    view.last_scrub_ms = Some(snapped);
+                    actions.push(Action::Seek(snapped));
+                }
+            }
+            _ => {}
+        }
+        if ending {
             view.ruler_scrubbing = false;
             view.last_scrub_ms = None;
+            view.ruler_axis = RulerAxis::Scrub;
         }
     }
 }

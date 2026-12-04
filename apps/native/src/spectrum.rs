@@ -116,8 +116,8 @@ impl Spectrum {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, app: &Application) {
+        // Repaints are paced by `repaint::repaint_policy` (16 ms while the spectrum is open).
         let fresh = self.update(app);
-        ui.ctx().request_repaint();
         let bins: Vec<f64> = self.frame.bins_db.iter().map(|&d| f64::from(d)).collect();
         let readout = match (self.frame.midi_note, self.frame.peak_hz > 0.0) {
             (Some(_), true) => match freq_to_note(f64::from(self.frame.peak_hz)) {
@@ -187,11 +187,13 @@ impl Spectrum {
                 self.pixels[x] = Color32::from_rgb(r, g, b);
             }
         }
-        let image = egui::ColorImage::new([WATERFALL_W, WATERFALL_H], self.pixels.clone());
-        match &mut self.waterfall {
-            Some(texture) if fresh => texture.set(image, egui::TextureOptions::NEAREST),
-            Some(_) => {}
-            None => self.waterfall = Some(ui.ctx().load_texture("spectrum-waterfall", image, egui::TextureOptions::NEAREST)),
+        // Build the image only when there is something new to upload (no 92 kB copy per frame).
+        if fresh || self.waterfall.is_none() {
+            let image = egui::ColorImage::new([WATERFALL_W, WATERFALL_H], self.pixels.clone());
+            match &mut self.waterfall {
+                Some(texture) => texture.set(image, egui::TextureOptions::NEAREST),
+                None => self.waterfall = Some(ui.ctx().load_texture("spectrum-waterfall", image, egui::TextureOptions::NEAREST)),
+            }
         }
         if let Some(texture) = &self.waterfall {
             let fall = Rect::from_min_max(Pos2::new(rect.left(), ruler.bottom()), rect.max);

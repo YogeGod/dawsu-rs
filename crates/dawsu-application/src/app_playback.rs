@@ -215,12 +215,14 @@ impl Application {
         if let Some(w) = warning {
             self.warnings.push(w);
         }
-        if let Some((pre_duration, saved_right, saved_cycle)) = self.pending_locator_right.take()
-            && (self.locator_right - pre_duration).abs() < 1e-6
+        if let Some((loaded, (saved_left, saved_right, saved_cycle))) = self.pending_locators.take()
+            && loaded == (self.locator_left, self.locator_right)
         {
             let duration = self.duration_ms();
+            self.locator_left = saved_left.clamp(0.0, duration);
             self.locator_right = saved_right.unwrap_or(duration).clamp(0.0, duration);
-            self.cycle = saved_cycle && self.locator_left < self.locator_right;
+            // R before L is a skip range, so only equal locators turn the cycle off.
+            self.cycle = saved_cycle && self.locator_left != self.locator_right;
             self.cycle_changed();
         }
         self.sync_audio();

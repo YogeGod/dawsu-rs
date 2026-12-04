@@ -1,0 +1,230 @@
+//! Headless `egui_kittest` journeys for lane selection on the headers (P2-04 S1, seam 3):
+//! Click / Ctrl-click / Shift-click pick lanes, and a header drag still reorders lanes.
+
+use super::{build_harness, copy_synthetic_multi_diff, open_copied_map, CTRL};
+use crate::Native;
+use dawsu_foundation::SampleIdentity;
+use dawsu_test_support::Scratch;
+use eframe::egui::{self, Event, Modifiers, PointerButton};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+
+type H = Harness<'static, Native>;
+
+fn setup(name: &str) -> (Scratch, H) {
+    let scratch = Scratch::new(name);
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    harness.state_mut().app.reset_fresh_open_for_tests();
+    harness.run_steps(2);
+    (scratch, harness)
+}
+
+/// The shown lane headers: (rect, the lane the row stands for), top to bottom.
+fn headers(h: &H) -> Vec<(egui::Rect, SampleIdentity)> {
+    let s = h.state();
+    let lanes = &s.app.document().unwrap().composer.lanes;
+    s.view.header_rects.iter().filter_map(|&(idx, rect)| {
+        let row = s.lanes.rows.get(idx)?;
+        (row.members.len() == 1 && !row.layer).then(|| (rect, lanes[row.scene_row].clone()))
+    }).collect()
+}
+
+/// A click on a header's number strip with `modifiers` held.
+fn click_header(h: &mut H, rect: egui::Rect, modifiers: Modifiers) {
+    let at = egui::pos2(rect.left() + 18.0, rect.center().y);
+    h.input_mut().events.push(Event::ModifiersChanged(modifiers));
+    h.input_mut().events.push(Event::PointerMoved(at));
+    for pressed in [true, false] {
+        h.input_mut().events.push(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers });
+    }
+    h.step();
+    h.input_mut().events.push(Event::ModifiersChanged(Modifiers::NONE));
+    h.step();
+}
+
+fn sorted(mut lanes: Vec<SampleIdentity>) -> Vec<String> {
+    let mut keys: Vec<String> = lanes.drain(..).map(|l| dawsu_application::lane_layout_key(&l)).collect();
+    keys.sort();
+    keys
+}
+
+#[test]
+fn click_ctrl_click_and_shift_click_on_headers_select_lanes() {
+    let (_s, mut h) = setup("kittest-lane-select");
+    let rows = headers(&h);
+    assert!(rows.len() >= 5, "need several single-lane headers, got {}", rows.len());
+
+    click_header(&mut h, rows[0].0, Modifiers::NONE);
+    assert_eq!(h.state().app.selected_lanes(), vec![rows[0].1.clone()]);
+
+    click_header(&mut h, rows[2].0, CTRL);
+    assert_eq!(sorted(h.state().app.selected_lanes()), sorted(vec![rows[0].1.clone(), rows[2].1.clone()]));
+
+    click_header(&mut h, rows[1].0, Modifiers::NONE);
+    click_header(&mut h, rows[4].0, Modifiers::SHIFT);
+    let want: Vec<SampleIdentity> = rows[1..=4].iter().map(|r| r.1.clone()).collect();
+    assert_eq!(sorted(h.state().app.selected_lanes()), sorted(want));
+
+    // Ctrl-click a selected lane takes it out and leaves the active lane where it was.
+    let active_before = h.state().app.active_lane();
+    click_header(&mut h, rows[2].0, CTRL);
+    assert!(!h.state().app.selected_lanes().contains(&rows[2].1));
+    assert_eq!(h.state().app.active_lane(), active_before);
+}
+
+#[test]
+fn a_header_drag_still_reorders_after_selection_clicks() {
+    let (_s, mut h) = setup("kittest-lane-select-drag");
+    let rows = headers(&h);
+    let group = |h: &H, lane: &SampleIdentity| {
+        let s = h.state();
+        let lanes = &s.app.document().unwrap().composer.lanes;
+        s.lanes.rows.iter().find(|r| lanes.get(r.scene_row) == Some(lane)).and_then(|r| r.group)
+    };
+    let g = group(&h, &rows[0].1);
+    let same: Vec<_> = rows.iter().filter(|r| group(&h, &r.1) == g).cloned().collect();
+    assert!(same.len() >= 3);
+    click_header(&mut h, same[1].0, CTRL);
+
+    let (src, dst) = (same[0].0, same[2].0);
+    let start = egui::pos2(src.left() + 18.0, src.center().y);
+    let end = egui::pos2(src.left() + 18.0, dst.bottom() - 2.0);
+    h.input_mut().events.push(Event::PointerMoved(start));
+    h.input_mut().events.push(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.step();
+    h.input_mut().events.push(Event::PointerMoved(egui::pos2(start.x, src.bottom() + 4.0)));
+    h.step();
+    h.input_mut().events.push(Event::PointerMoved(end));
+    h.step();
+    h.input_mut().events.push(Event::PointerButton { pos: end, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run_steps(3);
+
+    // Reorder changes the shown header order (the layout), not the composer's lane list.
+    let s = h.state();
+    let lanes = &s.app.document().unwrap().composer.lanes;
+    let shown: Vec<&SampleIdentity> = s.lanes.rows.iter().filter_map(|r| lanes.get(r.scene_row)).collect();
+    let pos = |lane: &SampleIdentity| shown.iter().position(|l| *l == lane).unwrap();
+    assert!(pos(&same[1].1) < pos(&same[0].1), "the dragged lane moved below its neighbour");
+}
+
+/// A plain click at `at`.
+fn click_at(h: &mut H, at: egui::Pos2) {
+    h.input_mut().events.push(Event::PointerMoved(at));
+    for pressed in [true, false] {
+        h.input_mut().events.push(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+    }
+    h.run_steps(2);
+}
+
+#[test]
+fn m_on_a_selected_header_mutes_all_selected_lanes() {
+    let (_s, mut h) = setup("kittest-lane-bulk-mute");
+    let rows = headers(&h);
+    click_header(&mut h, rows[0].0, Modifiers::NONE);
+    click_header(&mut h, rows[1].0, CTRL);
+    // The M button sits 62 px into the header (24 px square).
+    click_at(&mut h, egui::pos2(rows[1].0.left() + 74.0, rows[1].0.center().y));
+    let app = &h.state().app;
+    assert!(app.is_muted(&rows[0].1) && app.is_muted(&rows[1].1), "both selected lanes mute");
+    assert!(!app.is_muted(&rows[2].1), "an unselected lane stays audible");
+}
+
+#[test]
+fn removing_selected_lanes_asks_then_undoes_in_one_step() {
+    let (_s, mut h) = setup("kittest-lane-bulk-remove");
+    let rows: Vec<_> = headers(&h).into_iter().filter(|(_, lane)| h.state().app.document().unwrap().composer.deletable(lane).is_ok()).collect();
+    assert!(rows.len() >= 2);
+    click_header(&mut h, rows[0].0, Modifiers::NONE);
+    click_header(&mut h, rows[1].0, CTRL);
+    // The − button is 19 px in from the header's right edge.
+    click_at(&mut h, egui::pos2(rows[1].0.right() - 19.0, rows[1].0.center().y));
+    assert!(h.state().bulk_delete.is_some(), "a confirm opens first");
+    let hidden = |h: &H, lane: &SampleIdentity| h.state().app.document().unwrap().composer.hitsounds().is_lane_hidden(lane);
+    assert!(!hidden(&h, &rows[0].1), "nothing goes before the confirm");
+    h.get_by_label("Remove").click();
+    h.run_steps(2);
+    assert!(hidden(&h, &rows[0].1) && hidden(&h, &rows[1].1), "both lanes go together");
+    assert!(h.state().bulk_delete.is_none());
+    h.state_mut().app.command("undo");
+    h.run_steps(1);
+    assert!(!hidden(&h, &rows[0].1) && !hidden(&h, &rows[1].1), "one undo brings both back");
+}
+
+#[test]
+fn a_cross_lane_selection_survives_tool_switches() {
+    // P2-04 S4: switching tools never drops the hit selection (it spans several lanes here).
+    let (_s, mut h) = setup("kittest-tool-switch-selection");
+    h.key_press_modifiers(CTRL, egui::Key::A);
+    h.run_steps(2);
+    let selected = |h: &H| h.state().app.document().unwrap().composer.selected.items().clone();
+    let before = selected(&h);
+    let lanes: std::collections::BTreeSet<String> = before.iter().map(|k| dawsu_application::lane_layout_key(&k.lane)).collect();
+    assert!(lanes.len() > 1, "the selection spans several lanes");
+    let mut tools = vec![h.state().app.tool()];
+    for key in [egui::Key::Num3, egui::Key::Num2, egui::Key::Num4, egui::Key::Num1] {
+        h.key_press(key);
+        h.run_steps(2);
+        assert_eq!(selected(&h), before, "switching tools with {key:?} kept the selection");
+        tools.push(h.state().app.tool());
+    }
+    tools.dedup();
+    assert!(tools.len() >= 3, "the keys really switched tools: {tools:?}");
+}
+
+/// The y-centre of each shown folder header, by group, from the header layout.
+fn folder_headers(h: &H) -> Vec<(String, f32)> {
+    let s = h.state();
+    let g = &s.view.drop_geom;
+    s.lanes.header.iter().enumerate().filter_map(|(slot, row)| match row {
+        crate::lanes::HeaderRow::Folder { group, .. } => Some((group.clone(), g.rows_top + (slot as f32 + 0.5) * g.row_h)),
+        _ => None,
+    }).collect()
+}
+
+fn vertical_drag(h: &mut H, x: f32, from_y: f32, to_y: f32) {
+    let start = egui::pos2(x, from_y);
+    h.input_mut().events.push(Event::PointerMoved(start));
+    h.input_mut().events.push(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.step();
+    for y in [from_y + (to_y - from_y) * 0.5, to_y] {
+        h.input_mut().events.push(Event::PointerMoved(egui::pos2(x, y)));
+        h.step();
+    }
+    h.input_mut().events.push(Event::PointerButton { pos: egui::pos2(x, to_y), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run_steps(3);
+}
+
+#[test]
+fn dragging_a_folder_header_reorders_folders_and_undoes() {
+    let (_s, mut h) = setup("kittest-folder-drag");
+    let folders = folder_headers(&h);
+    assert!(folders.len() >= 2, "need two folders, got {folders:?}");
+    let x = h.state().view.drop_geom.outer.left() + 40.0;
+    let last = folders.last().unwrap().clone();
+    // Drag the last folder above the first one.
+    vertical_drag(&mut h, x, last.1, folders[0].1 - 4.0);
+    let order = |h: &H| folder_headers(h).into_iter().map(|f| f.0).collect::<Vec<_>>();
+    assert_eq!(order(&h)[0], last.0, "the dragged folder is now first: {:?}", order(&h));
+    assert!(!h.state().app.is_dirty(), "folder order is layout, not map data");
+    h.key_press_modifiers(CTRL, egui::Key::Z);
+    h.run_steps(2);
+    assert_eq!(order(&h)[0], folders[0].0, "Ctrl+Z puts the old order back");
+}
+
+#[test]
+fn a_lane_dragged_into_another_folder_is_refused() {
+    let (_s, mut h) = setup("kittest-folder-lane-refused");
+    let folders = folder_headers(&h);
+    assert!(folders.len() >= 2);
+    let rows = headers(&h);
+    let lanes_before: Vec<SampleIdentity> = rows.iter().map(|r| r.1.clone()).collect();
+    // The first lane of the first folder, dragged onto the second folder's lanes.
+    let (src, _) = rows[0];
+    let target_y = folders[1].1 + h.state().view.drop_geom.row_h * 1.5;
+    vertical_drag(&mut h, src.left() + 18.0, src.center().y, target_y);
+    let lanes_after: Vec<SampleIdentity> = headers(&h).iter().map(|r| r.1.clone()).collect();
+    assert_eq!(lanes_after, lanes_before, "the lane stays in its folder");
+    assert!(h.state().app.status().contains("sample-set folder"), "the status says why: {}", h.state().app.status());
+}

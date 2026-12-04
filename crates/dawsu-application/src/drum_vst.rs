@@ -497,6 +497,49 @@ mod tests {
     }
 
     #[test]
+    fn cycle_wrap_flushes_sustain_and_all_notes_off() {
+        let (proc, calls) = RecordingProcessor::new(0.25);
+        let (handle, mut source) = DrumVstLiveHandle::new(
+            "vst3-cycle".into(),
+            "Test Kit".into(),
+            "kit.vst3".into(),
+            None,
+            true,
+            Box::new(proc),
+        );
+        // A kick at 10 ms rings for 100 ms, so it is still held when the 0..50 ms loop wraps.
+        handle.set_schedule(vec![DrumMidiCue { at_ms: 10.0, note: 36, velocity: 110 }]);
+        source.midi_state.track_event(CC_CH10, 64, 127);
+        let mut mixer = dawsu_audio::Mixer::new(48_000);
+        mixer.limiter_enabled = false;
+        mixer.cycle = Some((0.0, 50.0));
+        mixer.playing = true;
+        mixer.set_live_source(Some(Box::new(source)));
+        let mut out = vec![0.0f32; 128 * 2];
+        for _ in 0..24 {
+            mixer.render(&mut out, 2); // 24 × 128 frames = 64 ms: one wrap at 50 ms.
+        }
+
+        let recorded = calls.lock().unwrap();
+        let wrap_block = recorded
+            .iter()
+            .find(|blk| blk.iter().any(|e| e.status == CC_CH10 && e.data1 == CC_ALL_NOTES_OFF))
+            .expect("a block after the wrap must flush with CC 123");
+        let kinds: Vec<(u8, u8)> = wrap_block.iter().map(|e| (e.status, e.data1)).collect();
+        let at = |k: (u8, u8)| kinds.iter().position(|x| *x == k).unwrap_or_else(|| panic!("missing {k:?} in {kinds:?}"));
+        let (pedal, off, notes_off, sound_off) = (
+            at((CC_CH10, 64)),
+            at((NOTE_OFF_CH10, 36)),
+            at((CC_CH10, CC_ALL_NOTES_OFF)),
+            at((CC_CH10, CC_ALL_SOUND_OFF)),
+        );
+        assert!(wrap_block[pedal].data2 == 0, "sustain must be released: {kinds:?}");
+        // `enforce_same_pitch_note_off_gap` puts Note Offs first at a shared offset, so only the
+        // pedal and the note need to come before the CC 123 / CC 120 safety resets.
+        assert!(pedal < notes_off && off < notes_off && notes_off < sound_off, "flush order: {kinds:?}");
+    }
+
+    #[test]
     fn jitter_at_fractional_speeds_fires_each_cue_exactly_once() {
         const SAMPLE_RATE: u32 = 44_100;
         const FRAMES: usize = 512;

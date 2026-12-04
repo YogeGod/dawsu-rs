@@ -473,17 +473,13 @@ pub fn paint_overview_strip(
     }
     let band = Rect::from_min_max(Pos2::new(strip.left(), overview.top()), Pos2::new(strip.right(), overview.bottom()));
     let band_painter = painter.with_clip_rect(band);
-    let diamond = |c: Pos2, half: f32, fill: Color32| {
-        band_painter.add(Shape::convex_polygon(
-            vec![
-                Pos2::new(c.x, c.y - half),
-                Pos2::new(c.x + half, c.y),
-                Pos2::new(c.x, c.y + half),
-                Pos2::new(c.x - half, c.y),
-            ],
-            fill,
-            Stroke::NONE,
-        ));
+    // Every overview diamond goes into one anti-aliased mesh: one shape, not one per dot (P2-05).
+    let feathering = 1.0 / painter.ctx().pixels_per_point();
+    let (mut mesh, mut path) = (egui::Mesh::default(), egui::epaint::tessellator::Path::default());
+    let mut diamond = |c: Pos2, half: f32, fill: Color32| {
+        path.clear();
+        path.add_line_loop(&[Pos2::new(c.x, c.y - half), Pos2::new(c.x + half, c.y), Pos2::new(c.x, c.y + half), Pos2::new(c.x - half, c.y)]);
+        path.fill(feathering, fill, &mut mesh);
     };
     let object_y = if dots.is_empty() { band.center().y } else { band.top() + 7.0 };
     for &(col, strength) in bins {
@@ -503,6 +499,9 @@ pub fn paint_overview_strip(
             top + height / 2.0
         };
         diamond(Pos2::new(x, y), 2.0, crate::timeline::overview_colour(volume));
+    }
+    if !mesh.vertices.is_empty() {
+        band_painter.add(Shape::mesh(mesh));
     }
     let strip_painter = painter.with_clip_rect(strip);
     if let Some(window) = overview_viewport_rect(strip, view.start_ms, view.ms_of(width), duration_ms) {

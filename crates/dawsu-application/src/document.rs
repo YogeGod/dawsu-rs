@@ -46,7 +46,7 @@ pub struct Document {
     pub(crate) bookmarks: BookmarkList,
     pub(crate) bookmark_override: bool,
     pub(crate) lane_layout: Option<LaneLayout>,
-    pub(crate) lane_order_history: std::collections::BTreeMap<u64, (Vec<String>, Vec<String>)>,
+    pub(crate) lane_order_history: std::collections::BTreeMap<u64, (crate::lane_edit::LayoutOrders, crate::lane_edit::LayoutOrders)>,
     pub(crate) time_signatures: Vec<EditorTimeSignature>,
     pub(crate) editor_bars: Vec<EditorBarSection>,
     pub(crate) export_settings: Option<ExportSettings>,

@@ -140,6 +140,8 @@ pub struct Browser {
     pub filters_open: bool,
     selected_key: Option<String>,
     pool_cache: Option<MediaPoolCache>,
+    /// Watches the shown folder so new or removed samples show up (P2-04 S6).
+    watch: dawsu_application::media_pool::FolderWatch,
     fingerprints: Option<SampleFingerprintCache>,
     last_mapset_stamp: Option<(PathBuf, u64)>,
     focus_next: Option<String>,
@@ -218,6 +220,10 @@ pub fn show(
     let (merged_entries, lane_rows, scanning, scanned_count, scan_error) = match &active_root {
         Some(root) => {
             pool_cache.ensure_scan(root.clone());
+            if state.watch.poll(root, std::time::Instant::now()) {
+                pool_cache.refresh(root.clone());
+            }
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
             let snap = pool_cache.snapshot(root);
             if snap.scanning {
                 ui.ctx().request_repaint_after(Duration::from_millis(150));
@@ -376,9 +382,8 @@ pub fn show(
         .map_or_else(|| "Select a replaceable lane first".to_string(), |t| format!("Assign to {t}"));
     let can_select = has_map
         && target_title.is_some()
-        && state.selected_key.is_some()
-        && !selected_is_flac;
-    let can_import = !busy && has_map && state.selected_key.is_some() && !selected_is_flac;
+        && state.selected_key.is_some();
+    let can_import = !busy && has_map && state.selected_key.is_some();
     let preview_snap = state
         .selected_key
         .as_deref()

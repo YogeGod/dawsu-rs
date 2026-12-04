@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::browser::{SampleDrag, SampleDrop, apply_drop, drop_action};
-use dawsu_application::media_pool::{FLAC_IMPORT_NOTICE, MediaLocation, MediaPoolIndex};
+use dawsu_application::media_pool::{MediaLocation, MediaPoolIndex};
 use dawsu_application::media_pool_query::{SortColumn, SortDirection};
 use std::path::Path;
 
@@ -187,20 +187,13 @@ fn media_tab_preview_autoplay_space_stop_select_import_and_flac_gate() {
         "unsaved imported pending sample must appear in Mapset Folder before Save"
     );
 
-    // FLAC row previews without crashing while Select and + Import stay disabled.
+    // FLAC row previews without crashing, and + Import is offered: it converts to WAV (P2-04 S6).
     harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
     harness.run_steps(3);
     harness.get_by_label("pad_loop.flac").click();
     harness.run_steps(3);
     assert_eq!(harness.state().browser.selected_key(), Some("pad_loop.flac"));
-    assert!(
-        harness
-            .get_by_label("Select sample")
-            .accesskit_node()
-            .is_disabled(),
-        "Previewer Select button must be disabled for FLAC"
-    );
-    assert!(harness.get_by_label("+ Import").accesskit_node().is_disabled());
+    assert!(!harness.get_by_label("+ Import").accesskit_node().is_disabled(), "+ Import is enabled for FLAC now");
 }
 
 #[test]
@@ -309,35 +302,27 @@ fn media_tab_sample_drop_validates_mapset_library_custom_and_rejects_flac() {
     let drop = drop_action(&custom_drag, Some((&updated_lane_key, true))).unwrap();
     apply_drop(&mut harness.state_mut().app, &doc_path, drop).expect("custom folder drop");
 
-    // FLAC drop is rejected with explicit osu! format notice (both Custom and Mapset locations).
-    write_minimal_flac(&map_dir.join("mapset_pad.flac"), 48_000, 2, 24, 48_000);
-    let flac_drag = SampleDrag {
-        path: "loop.flac".into(),
-        library: true,
-        root: Some(custom),
-    };
-    let flac_lane_key = {
-        harness.run_steps(2);
+    // FLAC from Custom and Mapset converts to a WAV lane (P2-04 S6, owner decision 2026-12-04).
+    // WAV-bodied .flac files decode by content, so the import path runs end to end.
+    write_wav(&custom.join("pad_convert.flac"), 44_100, 1, 16, 4_410);
+    write_wav(&map_dir.join("mapset_pad.flac"), 44_100, 1, 16, 4_410);
+    let active_sample = |harness: &egui_kittest::Harness<'_, crate::Native>| {
         let scene = harness.state().scene.as_ref().unwrap();
-        scene.lanes[harness.state().app.active_lane()]
-            .source_key
-            .clone()
+        scene.lanes[harness.state().app.active_lane()].source_key.clone()
     };
-    let drop = drop_action(&flac_drag, Some((&flac_lane_key, true))).unwrap();
-    let err = apply_drop(&mut harness.state_mut().app, &doc_path, drop).unwrap_err();
-    assert_eq!(err, FLAC_IMPORT_NOTICE);
-
-    let mapset_flac_drag = SampleDrag {
-        path: "mapset_pad.flac".into(),
-        library: false,
-        root: None,
-    };
-    let drop = drop_action(&mapset_flac_drag, Some((&flac_lane_key, true))).unwrap();
-    let err = apply_drop(&mut harness.state_mut().app, &doc_path, drop).unwrap_err();
-    assert_eq!(
-        err, FLAC_IMPORT_NOTICE,
-        "Mapset FLAC drop must surface FLAC_IMPORT_NOTICE verbatim"
-    );
+    for drag in [
+        SampleDrag { path: "pad_convert.flac".into(), library: true, root: Some(custom.clone()) },
+        SampleDrag { path: "mapset_pad.flac".into(), library: false, root: None },
+    ] {
+        harness.run_steps(2);
+        let lane_key = active_sample(&harness);
+        let drop = drop_action(&drag, Some((&lane_key, true))).unwrap();
+        apply_drop(&mut harness.state_mut().app, &doc_path, drop).unwrap_or_else(|e| panic!("{} drop: {e}", drag.path));
+        harness.run_steps(2);
+        // The conversion itself is covered by the Application test flac_and_mp3_..._become_wav_lanes.
+        let after = active_sample(&harness);
+        assert!(!format!("{after:?}").contains(".flac"), "{} is no FLAC lane, got {after:?}", drag.path);
+    }
 }
 
 #[test]

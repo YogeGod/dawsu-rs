@@ -84,17 +84,20 @@ impl crate::Native {
             let (m, s, h) = self.app.audio_peaks();
             m > 0.001 || s > 0.001 || h > 0.001
         };
-        if self.app.is_playing()
-            || self.app.has_active_background_jobs()
-            || self.stroke
-            || self.osu_link_rx.is_some()
-            || self.app.midi_recorder.armed
-            || self.app.midi_recorder.listener.is_connected()
-            || peaks
-        {
-            ctx.request_repaint_after(std::time::Duration::from_millis(16));
-        } else if self.app.document().is_some() {
-            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        let state = crate::repaint::RepaintState {
+            playing: self.app.is_playing(),
+            recording: self.app.midi_recorder.armed,
+            meters_live: peaks,
+            stroke: self.stroke,
+            focused: focused != Some(false),
+            midi_connected: self.app.midi_recorder.listener.is_connected(),
+            background_jobs: self.app.has_active_background_jobs(),
+            osu_link: self.osu_link_rx.is_some(),
+            spectrum_open: self.view.mixer && self.mixer.spectrum.open,
+            document_open: self.app.document().is_some(),
+        };
+        if let Some(delay) = crate::repaint::repaint_policy(state) {
+            ctx.request_repaint_after(delay);
         }
     }
 }
@@ -119,6 +122,8 @@ impl DebugDrawer {
             .default_width(340.0)
             .resizable(true)
             .show(ctx, |ui| {
+                crate::gpu_memory::allocator_ui(ui);
+                ui.separator();
                 ui.heading("egui DebugOptions");
                 let mut debug = ui.style().debug;
                 let mut changed = false;

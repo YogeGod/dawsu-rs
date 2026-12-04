@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+mod cycle;
 mod decode;
 pub mod denormal;
 #[cfg(windows)]
@@ -1138,18 +1139,8 @@ impl Mixer {
         while offset_frames < total_frames {
             let block_speed = clamp_speed(self.speed);
             let ms_per_frame = block_speed * 1000.0 / self.sample_rate.max(1) as f64;
-            let mut sub_frames = (total_frames - offset_frames).min(Self::LIVE_BLOCK_FRAMES);
-            if self.playing
-                && let Some((left, right)) = self.cycle
-                && right > left
-            {
-                if self.position_ms >= right || (right - self.position_ms) <= ms_per_frame * 1e-4 {
-                    self.seek_internal(left, false);
-                    self.cycle_wraps = self.cycle_wraps.wrapping_add(1);
-                }
-                let frames_to_right = ((right - self.position_ms) / ms_per_frame).ceil().max(1.0) as usize;
-                sub_frames = sub_frames.min(frames_to_right);
-            }
+            let sub_frames =
+                self.apply_cycle((total_frames - offset_frames).min(Self::LIVE_BLOCK_FRAMES), ms_per_frame);
             let block = &mut out[offset_frames * out_channels..(offset_frames + sub_frames) * out_channels];
             let block_frames = sub_frames;
             let has_live = if block_frames > 0 {
@@ -2669,6 +2660,10 @@ impl RtBenchHarness {
 
     pub fn cycle(&mut self, range: Option<(f64, f64)>) {
         let _ = self.handles.cmd_tx.try_push(Command::Cycle(range));
+    }
+
+    pub fn cycle_wraps(&self) -> u64 {
+        self.render.mixer.cycle_wraps
     }
 
     pub fn keep_pitch(&mut self, on: bool) {

@@ -102,6 +102,38 @@ impl Composer {
         offset.abs() >= 0.5 && self.offset_hits(&keys, &[offset], true, "Move selection start")
     }
 
+    /// Ctrl+Enter on the Inspector's Start (P2-04): every selected hit moves to `position`, in one
+    /// undo step. Refused when two selected hits share a lane, as they would stack on one moment.
+    pub fn move_selection_to(&mut self, position: f64) -> Result<bool, &'static str> {
+        if !position.is_finite() {
+            return Ok(false);
+        }
+        let target = position.max(0.0);
+        let originals: Vec<_> = self.selected_keys_in_order().into_iter().filter_map(|key| {
+            let moment = self.hitsounds().moments().get(key.moment)?;
+            moment.has_hit(&key.lane).then(|| (moment.time().ms(), moment.hit_volume(&key.lane), moment.hit_color(&key.lane).map(str::to_owned), key))
+        }).collect();
+        if originals.iter().enumerate().any(|(i, a)| originals[..i].iter().any(|b| b.3.lane == a.3.lane)) {
+            return Err("Two selected hits share a lane; Ctrl+Enter would stack them");
+        }
+        if originals.iter().all(|(time, ..)| (time - target).abs() < 0.5) {
+            return Ok(false);
+        }
+        let mut selected = Vec::new();
+        self.apply("Move selection to", |hits| {
+            for (.., key) in &originals {
+                hits.remove_hit(MomentId(key.moment), &key.lane);
+            }
+            let mut destinations = Destinations::new(hits);
+            for (_, volume, color, key) in &originals {
+                let moment = destinations.place(hits, target, key.lane.clone(), *volume, color.as_deref(), 5.0).0;
+                selected.push(HitKey { moment, lane: key.lane.clone() });
+            }
+        });
+        self.selected.replace(selected);
+        Ok(true)
+    }
+
     pub fn select_across_lanes(&mut self, rows: &[usize], direction: isize, max_distance: f64) {
         let keys = self.selected_keys_in_order();
         let moments = self.hitsounds().moments();

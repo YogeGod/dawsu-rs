@@ -7,15 +7,14 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub use dawsu_media_pool::{
-    AudioCodec, AudioFileMetadata, MAX_MEDIA_POOL_FILES, MediaPoolCache,
+    AudioCodec, AudioFileMetadata, FolderWatch, MAX_MEDIA_POOL_FILES, MediaPoolCache,
     MediaPoolIndex, MediaPoolSnapshot, MediaSampleEntry, resolve_media_path,
 };
 
 /// Maximum persisted user custom media folders in [`crate::Preferences`].
 pub const MAX_CUSTOM_MEDIA_FOLDERS: usize = 16;
-/// Explicit plain-English refusal shown when attempting to assign or import a FLAC into osu!.
-pub const FLAC_IMPORT_NOTICE: &str =
-    "osu! hitsounds require WAV, OGG, or MP3 — preview only for FLAC.";
+/// What importing a FLAC does (P2-04 S6): osu! does not play FLAC, so it becomes a WAV file.
+pub const FLAC_IMPORT_NOTICE: &str = "FLAC is converted to a WAV file on import (osu! does not play FLAC).";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -68,11 +67,8 @@ pub fn resolve_importable_sample(
 ) -> Result<PathBuf, String> {
     let root = resolve_location_root(app, location)?;
     let canonical = resolve_media_path(&root, rel_path)?;
-    let codec = AudioCodec::from_path(&canonical)
-        .ok_or_else(|| "Choose a WAV, OGG, or MP3 sample.".to_string())?;
-    if !codec.is_osu_hitsound_format() {
-        return Err(FLAC_IMPORT_NOTICE.into());
-    }
+    // FLAC (and MP3 from outside the map) is converted to WAV on import (`stage_sample_source`).
+    AudioCodec::from_path(&canonical).ok_or_else(|| "Choose a WAV, OGG, MP3 or FLAC sample.".to_string())?;
     Ok(canonical)
 }
 
@@ -153,9 +149,8 @@ mod tests {
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.update_preferences(|p| p.hitsound_library = Some(lib.clone()));
         assert!(resolve_importable_sample(&app, &MediaLocation::HitsoundLibrary, "ok.wav").is_ok());
-        let err = resolve_importable_sample(&app, &MediaLocation::HitsoundLibrary, "loop.flac")
-            .unwrap_err();
-        assert_eq!(err, FLAC_IMPORT_NOTICE);
+        // FLAC resolves; the import converts it to WAV (P2-04 S6).
+        assert!(resolve_importable_sample(&app, &MediaLocation::HitsoundLibrary, "loop.flac").is_ok());
         assert!(
             resolve_importable_sample(
                 &app,

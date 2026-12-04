@@ -1,0 +1,171 @@
+//! The ruler (P2-03, FEAT-01): its ticks and bar numbers, and the cycle strip across its top.
+//!
+//! The strip shows the L and R locators as flags and the range between them: in the scheme's
+//! `cycle` colour while it loops (L before R), `reverse` while it skips (R before L), and only
+//! outlined while cycle is off. On the strip, a drag sets the range (right-to-left gives a skip
+//! range), a drag from a flag moves that locator, a click inside the range turns cycle on or off,
+//! and a click outside it moves the playhead. Everything commits on release, as one action; the
+//! locator maths is `dawsu_application::presentation::RulerGesture`.
+
+use crate::theme::Palette;
+use crate::timeline::{Action, View};
+use dawsu_application::Application;
+use dawsu_application::presentation::RulerGesture;
+use eframe::egui::{self, Align2, Color32, Painter, Pos2, Rect, Shape, Stroke};
+
+/// Height of the cycle strip at the ruler's top; the rest of the ruler is the playhead band.
+pub const CYCLE_BAND_H: f32 = 12.0;
+/// How near a flag (in px) a press must land to grab it rather than draw a new range.
+const FLAG_GRAB_PX: f32 = 6.0;
+/// Pointer travel (in px) below which a press and release count as a click.
+const CLICK_SLOP_PX: f32 = 4.0;
+
+/// A press on the cycle strip, held until release.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CycleDrag {
+    /// `Left` or `Right` for a flag, otherwise `Draw`.
+    kind: RulerGesture,
+    press_x: f32,
+    /// The raw time under the press.
+    press_ms: f64,
+    /// The press landed inside the range or on a flag (a click there toggles cycle).
+    inside: bool,
+    moved: bool,
+}
+
+/// The ruler's ticks and bar numbers under the cycle strip (moved from `timeline.rs`).
+#[expect(clippy::too_many_arguments, reason = "plain paint inputs from the timeline frame")]
+pub fn paint_ruler(painter: &Painter, ruler_band: Rect, spec: &crate::grid::Spec, start: f64, end: f64, zoom: f64, time_left: f32, p: &Palette) {
+    let ruler_painter = painter.with_clip_rect(ruler_band);
+    let bottom = ruler_band.bottom();
+    for mark in crate::grid::marks(spec, start, end, zoom, true) {
+        let x = time_left + mark.x.round() + 0.5;
+        let (colour, from) = match mark.kind {
+            crate::grid::Kind::Sub(d) => (crate::grid::snap_colour(d), bottom - crate::grid::snap_tick_height(d)),
+            crate::grid::Kind::Beat | crate::grid::Kind::LongSnap => (p.ruler_bar, bottom - 12.0),
+            // Bar lines start under the cycle strip so the range reads cleanly above them.
+            crate::grid::Kind::Bar | crate::grid::Kind::EditorBar => (p.ruler_bar, ruler_band.top() + CYCLE_BAND_H),
+        };
+        ruler_painter.vline(x, from..=bottom, Stroke::new(1.0, colour));
+        if let Some(number) = mark.label {
+            ruler_painter.text(Pos2::new(time_left + mark.x + 5.0, ruler_band.top() + 13.0), Align2::LEFT_TOP, number.to_string(), crate::theme::semibold(13.0), p.ruler_bar);
+        }
+    }
+}
+
+/// The locators to draw: the committed ones, or the drag's preview while one is held.
+pub(crate) fn shown_locators(app: &Application, view: &View, pointer_x: Option<f32>, bypass: bool) -> (f64, f64, bool) {
+    let (left, right, on) = (app.locator_left(), app.locator_right(), app.cycle_enabled());
+    let (Some(drag), Some(x)) = (view.cycle_drag, pointer_x) else {
+        return (left, right, on);
+    };
+    if !drag.moved {
+        return (left, right, on);
+    }
+    let at = app.snap_playhead_ms(view.ms_of(x), bypass);
+    // Show what the release will commit (`RulerGesture::apply`): in a loop a flag stops at the
+    // other one, and a range under the minimum is dropped, so the committed locators stay.
+    let looping = left <= right;
+    let preview = match drag.kind {
+        RulerGesture::Left => (if looping { at.min(right) } else { at }, right, on),
+        RulerGesture::Right => (left, if looping { at.max(left) } else { at }, on),
+        _ => (app.snap_playhead_ms(drag.press_ms, bypass), at, true),
+    };
+    if (preview.0 - preview.1).abs() < dawsu_application::presentation::MIN_CYCLE_MS {
+        return (left, right, on);
+    }
+    preview
+}
+
+/// The cycle strip and, while cycle is on, a faint band over `lanes`.
+#[expect(clippy::too_many_arguments, reason = "plain paint inputs from the timeline frame")]
+pub fn paint_cycle_band(ui: &egui::Ui, painter: &Painter, ruler_band: Rect, lanes: Rect, app: &Application, view: &View, time_left: f32, p: &Palette) {
+    let (pointer_x, bypass) = ui.input(|i| (i.pointer.interact_pos().map(|pos| pos.x - time_left), i.modifiers.ctrl || i.modifiers.command));
+    let (left, right, on) = shown_locators(app, view, pointer_x, bypass);
+    let strip = Rect::from_min_max(ruler_band.min, Pos2::new(ruler_band.right(), ruler_band.top() + CYCLE_BAND_H));
+    let x = |ms: f64| locator_column(time_left + view.x_of(ms));
+    let (xa, xb) = (x(left.min(right)), x(left.max(right)));
+    let span = Rect::from_x_y_ranges(xa..=xb + 1.0, strip.y_range());
+    let strip_painter = painter.with_clip_rect(strip);
+    let colour = if !on { p.locator } else if left <= right { p.cycle } else { p.reverse };
+    if on {
+        strip_painter.rect_filled(span, 0.0, colour.gamma_multiply(0.75));
+        let tint = if left <= right { p.cycle_tint } else { p.reverse.gamma_multiply(f32::from(p.cycle_tint.a()) / 255.0) };
+        painter.with_clip_rect(lanes).rect_filled(Rect::from_x_y_ranges(xa..=xb, lanes.y_range()), 0.0, tint);
+    } else {
+        strip_painter.rect_stroke(span, 0.0, Stroke::new(1.0, colour), egui::StrokeKind::Inside);
+    }
+    // Flags: L points right into the range, R points left, in the locator colour.
+    for (ms, dir) in [(left, 1.0), (right, -1.0)] {
+        let fx = x(ms) + 0.5;
+        strip_painter.vline(fx, strip.y_range(), Stroke::new(1.5, p.locator));
+        let tip = Pos2::new(fx + dir * 6.0, strip.top() + 3.5);
+        strip_painter.add(Shape::convex_polygon(vec![Pos2::new(fx, strip.top()), tip, Pos2::new(fx, strip.top() + 7.0)], p.locator, Stroke::NONE));
+    }
+    strip_painter.hline(strip.x_range(), strip.bottom() - 0.5, Stroke::new(1.0, Color32::from_black_alpha(90)));
+}
+
+/// The pixel column a locator sits on. The range edges and the flags share it, so while the view
+/// scrolls by fractions of a pixel during playback they move together instead of flickering apart.
+fn locator_column(x: f32) -> f32 {
+    x.floor()
+}
+
+fn pointer_on_background(ctx: &egui::Context, pos: Pos2) -> bool {
+    ctx.layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background)
+}
+
+/// Presses, drags and releases on the cycle strip. Holds `view.ruler_scrubbing` while a press is
+/// held so the overview, lanes and roll leave the pointer alone, and sends one action on release.
+#[expect(clippy::too_many_arguments, reason = "pure hit-test over timeline band bounds")]
+pub fn update_cycle_band(ui: &egui::Ui, app: &Application, view: &mut View, hovered: bool, blocked: bool, time_left: f32, main_right: f32, top: f32, actions: &mut Vec<Action>) {
+    if blocked && view.cycle_drag.is_none() {
+        return;
+    }
+    let (pos, pressed, released, down, bypass) = ui.input(|i| {
+        let ctrl_press = i.events.iter().any(|e| matches!(e, egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: true, modifiers, .. } if modifiers.ctrl || modifiers.command));
+        (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.primary_released(), i.pointer.primary_down(), i.modifiers.ctrl || i.modifiers.command || ctrl_press)
+    });
+    if pressed
+        && hovered
+        && let Some(p) = pos
+        && p.x >= time_left
+        && p.x <= main_right
+        && p.y >= top
+        && p.y < top + CYCLE_BAND_H
+        && pointer_on_background(ui.ctx(), p)
+    {
+        let rel = p.x - time_left;
+        let (xl, xr) = (view.x_of(app.locator_left()), view.x_of(app.locator_right()));
+        let (dl, dr) = ((rel - xl).abs(), (rel - xr).abs());
+        // The nearer flag within reach is grabbed; R wins a tie, so stacked flags still open a range.
+        let kind = if dr <= FLAG_GRAB_PX && dr <= dl {
+            RulerGesture::Right
+        } else if dl <= FLAG_GRAB_PX {
+            RulerGesture::Left
+        } else {
+            RulerGesture::Draw
+        };
+        let inside = kind != RulerGesture::Draw || (xl.min(xr)..=xl.max(xr)).contains(&rel);
+        view.cycle_drag = Some(CycleDrag { kind, press_x: rel, press_ms: view.ms_of(rel).max(0.0), inside, moved: false });
+        view.ruler_scrubbing = true;
+    }
+    let Some(mut drag) = view.cycle_drag else {
+        return;
+    };
+    let rel = pos.map_or(drag.press_x, |p| (p.x - time_left).clamp(0.0, (main_right - time_left).max(0.0)));
+    drag.moved |= (rel - drag.press_x).abs() > CLICK_SLOP_PX;
+    view.cycle_drag = Some(drag);
+    if !(released || !down) {
+        return;
+    }
+    view.cycle_drag = None;
+    view.ruler_scrubbing = false;
+    if drag.moved {
+        actions.push(Action::Ruler { gesture: drag.kind, from: drag.press_ms, to: view.ms_of(rel).max(0.0), bypass });
+    } else if drag.inside {
+        actions.push(Action::Ruler { gesture: RulerGesture::Toggle, from: drag.press_ms, to: drag.press_ms, bypass });
+    } else {
+        actions.push(Action::Seek(app.snap_playhead_ms(drag.press_ms, bypass)));
+    }
+}

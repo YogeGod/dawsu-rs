@@ -12,9 +12,11 @@ mod top_bar;
 mod chrome;
 mod crash;
 pub mod debug_drawer;
+mod gpu_memory;
 mod grid;
 mod wave;
 mod header;
+mod hit_paint;
 mod icon_data;
 mod browser;
 mod browser_filters;
@@ -24,6 +26,8 @@ mod closing;
 mod color_popover;
 mod colour;
 mod copy_dialog;
+mod folder_dnd;
+mod cycle_ruler;
 mod coverage;
 mod diagnostics;
 mod dock;
@@ -42,8 +46,10 @@ mod keysounds;
 mod inspector;
 mod inspector_chrome;
 mod inspector_selection;
+mod inspector_entry;
 mod inspector_track_header;
 mod lane_menu;
+mod lane_select;
 mod lanes;
 mod menus;
 mod midi_import;
@@ -60,11 +66,13 @@ mod quasimode;
 mod revert;
 mod ribbon;
 mod quick_start;
+mod repaint;
 mod roll;
 mod roll_tracks;
 pub mod schemes;
 mod shared_base;
 mod skin;
+mod song_cull;
 mod snap;
 mod sound_sets;
 mod strip;
@@ -107,9 +115,9 @@ pub fn run_app() -> eframe::Result {
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../icons/icon.png")) {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }
-    let options = eframe::NativeOptions { viewport, ..Default::default() };
+    let options = eframe::NativeOptions { viewport, wgpu_options: gpu_memory::wgpu_options(), ..Default::default() };
     let update_state = std::sync::Arc::new(updater::StagedUpdate::default());
-    eframe::run_native("dawsu!", options, Box::new(|cc| {
+    let result = eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
         theme::set_palette(&cc.egui_ctx, schemes::native_palette(&schemes::read()));
         let initial_zoom = prefs::read_scale();
@@ -118,8 +126,13 @@ pub fn run_app() -> eframe::Result {
         // has no quit key.
         cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
         debug_drawer::bind_main_window_hwnd(cc, &mut app);
+        gpu_memory::bind(cc);
         Ok(Box::new(Native::new(app, update_state, initial_zoom)))
-    }))
+    }));
+    if let Err(err) = &result {
+        gpu_memory::report_start_failure(err);
+    }
+    result
 }
 
 pub struct Native {
@@ -197,6 +210,8 @@ pub struct Native {
     add_lane: add_lane::AddLane,
     /// The lane header's right-click menu and its dialogs (Tauri `openLaneMenu`).
     lane_menu: lane_menu::LaneMenu,
+    /// The confirm for removing the selected lanes (P2-04 S2).
+    bulk_delete: Option<lane_select::BulkDelete>,
     /// Map › Copy hitsounds… (Tauri `openCopy`).
     copy: copy_dialog::CopyDialog,
     /// Map › Generate hitsound difficulty… (Tauri `openGenerate`).
@@ -208,6 +223,8 @@ pub struct Native {
     /// The hold-key tool quasimode, and whether a pointer stroke on the timeline is under way.
     quasimode: quasimode::Quasimode,
     stroke: bool,
+    /// Musical Typing (Alt+K) in Hitsounds/Drums: A to ; play the visible rows without Tap record armed.
+    musical_typing: bool,
     /// The toast a finished Save or Export write gets (Tauri `announceWrite`).
     writes: announce::Seen,
     /// Playback › Start playing from (Tauri `PlaybackStart`).
@@ -292,12 +309,14 @@ impl Native {
             toasts: toasts::Stack::default(),
             add_lane: add_lane::AddLane::default(),
             lane_menu: lane_menu::LaneMenu::default(),
+            bulk_delete: None,
             copy: copy_dialog::CopyDialog::default(),
             generate: prompts::GenerateDialog::default(),
             time_sig: time_sig::TimeSignatures::default(),
             edit_dialog: edit_dialogs::EditDialog::default(),
             quasimode: quasimode::Quasimode::default(),
             stroke: false,
+            musical_typing: false,
             writes: announce::Seen::default(),
             playback_start: dawsu_application::presentation::PlaybackStart::default(),
             sound_sets: sound_sets::SoundSets::default(),
@@ -703,7 +722,10 @@ impl Native {
             let presses = ctx.input(|i| input::collect_editor_chords(&i.events, over_graph, browser_keys, mark_keys, over_mixer, &taken));
             // Tap record: while armed, A to L tap (and record) the visible lanes 1 to 9 instead of their
             // commands (Tauri `tapLaneSlotForKey`, `resolveVisibleTapRow`).
-            let armed = self.app.tap_recording_armed();
+            if !over_graph && ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::K)) {
+                self.musical_typing = !self.musical_typing;
+            }
+            let armed = self.app.tap_recording_armed() || self.musical_typing;
             let taps: Vec<usize> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
                 egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } if !over_graph => input::tap_slot(*key, *modifiers, armed),
                 _ => None,
@@ -1101,6 +1123,7 @@ impl Native {
                 timeline::Action::RampShape(shape) => self.app.set_ramp_shape(shape),
                 timeline::Action::TimelineInteract => self.follow.suspend_if_playing(self.app.is_playing()),
                 timeline::Action::Seek(ms) => self.app.seek_timeline(ms),
+                timeline::Action::Ruler { gesture, from, to, bypass } => gesture.apply(&mut self.app, from, to, bypass),
                 timeline::Action::Snap(divisor) => {
                     // The wheel keeps snap on or off and its mode, as the Tauri `stepWheelSnap` does.
                     if let Some((on, mode)) = self.app.document().map(|d| (d.composer.snap_enabled, d.composer.snap_mode)) {
@@ -1123,6 +1146,11 @@ impl Native {
                     }
                 }
                 timeline::Action::RemoveLane(key) => self.remove_lane(&key),
+                timeline::Action::ReorderFolders(order) => if let Err(error) = self.app.reorder_folders(order) { self.app.set_error(Some(error)) },
+                timeline::Action::Refused(why) => self.app.set_status(why),
+                timeline::Action::AuditionLane(row) => if let Some(lane) = self.app.document().and_then(|d| d.composer.lanes.get(row).cloned()) { self.app.audition(&lane) },
+                timeline::Action::RemoveSelectedLanes => self.bulk_delete = lane_select::BulkDelete::for_selection(&self.app),
+                timeline::Action::HeaderMix { row, mute } => if let Some(lane) = self.app.document().and_then(|d| d.composer.lanes.get(row).cloned()) { self.app.mix_from_header(lane, if mute { "mute" } else { "solo" }) },
                 timeline::Action::LaneMenu { row, at } => {
                     if let (Some(lane), Some(map)) = (self.lanes.rows.get(row), path.clone())
                         && !other_modal
@@ -1190,7 +1218,7 @@ impl Native {
                 timeline::Action::VolumeMarquee { from_ms, to_ms, rows, additive } => {
                     self.app.select_box(from_ms, to_ms, &rows, additive, None);
                 }
-                timeline::Action::Activate(row) => self.app.set_active_lane(row),
+                timeline::Action::SelectLane { members, click, shown } => lane_select::apply(&mut self.app, &members, click, &shown),
                 timeline::Action::Colour { keys, colour } => if let Err(e) = self.app.set_lanes_color(&keys, colour.as_deref()) { self.app.set_error(Some(e)); },
                 timeline::Action::OpenTrackColor { keys, label, current, at } => self.color_popover.open_at(&ctx, at, color_popover::ColorTarget::HitsoundTracks { keys, label, current }),
                 // Mute and solo toggle the lane as the Tauri lane headers do, then the rows show it.
@@ -1250,7 +1278,14 @@ impl Native {
                     }
                 }
                 timeline::Action::ReorderLanes { moving_key, target_key, after } => {
-                    timeline_dnd::commit_lane_reorder(&mut self.app, self.scene.as_ref(), &moving_key, &target_key, after);
+                    let drum_rows = self.scene.as_ref().and_then(|s| s.drum_rows.as_deref()).filter(|_| self.drum_view.as_ref().is_some_and(|v| v.enabled));
+                    if let Some(rows) = drum_rows {
+                        if let Some((from_index, to_index)) = self.scene.as_ref().and_then(|s| timeline_dnd::drum_row_move(rows, s, &moving_key, &target_key, after)) {
+                            drums::act(&mut self.app, &mut self.drums, dawsu_application::drum_view::DrumMapAction::MoveRow { from_index, to_index });
+                        }
+                    } else {
+                        timeline_dnd::commit_lane_reorder(&mut self.app, self.scene.as_ref(), &moving_key, &target_key, after);
+                    }
                 }
             } }
             if self.follow.mode != prev_follow {
@@ -1268,6 +1303,9 @@ impl Native {
             selection: self.scene.as_ref().and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count),
             lane_count: self.scene.as_ref().map_or(0, |s| s.lanes.len()),
         };
+        if self.bulk_delete.as_ref().is_some_and(|d| d.show(&ctx, &mut self.app)) {
+            self.bulk_delete = None;
+        }
         if let Some((item, row)) = self.lane_menu.show(&ctx, &self.lanes, &rules, path.as_deref()) {
             self.lane_item(item, row);
         }

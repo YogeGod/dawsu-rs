@@ -55,6 +55,14 @@ pub struct Palette {
     pub clap: Color32,
     /// The song and its objects.
     pub teal: Color32,
+    /// The ruler's L and R flags, and the cycle range while cycle is off.
+    pub locator: Color32,
+    /// The cycle range on the ruler while it loops (L before R).
+    pub cycle: Color32,
+    /// The cycle range on the ruler while it skips (R before L).
+    pub reverse: Color32,
+    /// The faint band a looping range draws over the lanes (`loop` in the schemes).
+    pub cycle_tint: Color32,
 }
 
 pub const DARK: Palette = Palette {
@@ -97,6 +105,10 @@ pub const DARK: Palette = Palette {
     percussion: hex(0xa7d67d),
     clap: hex(0xe28dd1),
     teal: hex(0x4fd8d0),
+    locator: hex(0x8e8e96),
+    cycle: hex(0xffd60a),
+    reverse: hex(0xff453a),
+    cycle_tint: Color32::from_rgba_unmultiplied_const(0x5a, 0xc8, 0xfa, 0x14),
 };
 
 /// The palette the app draws with now: `DARK` until a colour scheme replaces it.
