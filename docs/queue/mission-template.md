@@ -141,6 +141,8 @@ names the file, so the owner can add it to the task.
   `hotspot_patch`: deliver the component and a wiring specification instead, one line per change in `track-result.md`:
   `WIRE <file> | <anchor and the exact line to add>`. The merge guard stops an unagreed hotspot change, and the write
   guard warns you when you write one.
+- Change only the lines the mission needs, even in files you own: a refactor, rename or visibility change it does not
+  ask for goes in `ravenseat finding`, not in the diff.
 <!-- class: K D D+ -->
 - **Append-only shared files:** registries, factories, translation files and similar lists that many tracks touch get
   additions at the END only, one block per track, so merges stay trivial.
