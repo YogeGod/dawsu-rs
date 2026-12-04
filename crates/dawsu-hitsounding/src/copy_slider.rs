@@ -8,6 +8,9 @@ use crate::{
 use dawsu_foundation::{SliderSound, SongTime};
 use std::collections::{HashSet, VecDeque};
 
+/// Still-unmatched source indices, slider placements, and each rescued source index with its placement time.
+type SliderPlan = (Vec<usize>, Vec<SliderCopyPlacement>, Vec<(usize, SongTime)>);
+
 pub(super) fn plan(
     dropped: Vec<usize>,
     source: &[&Moment],
@@ -15,7 +18,7 @@ pub(super) fn plan(
     move_to_target_time: f64,
     options: &CopyOptions,
     cancel: &dyn Fn() -> bool,
-) -> Option<(Vec<usize>, Vec<SliderCopyPlacement>)> {
+) -> Option<SliderPlan> {
     if dropped.is_empty()
         || bodies.is_empty()
         || options.mode != CopyMode::OverwriteOnlyDefined
@@ -23,12 +26,14 @@ pub(super) fn plan(
         || !options.copy_sample_sets
         || !(options.copy_to_slider_ticks || options.copy_to_slider_slides)
     {
-        return Some((dropped, Vec::new()));
+        return Some((dropped, Vec::new(), Vec::new()));
     }
 
     let mut placements = Vec::new();
     let mut pending = Vec::new();
     let mut still_dropped = Vec::new();
+    // Each source moment placed on a slider body, with its placement time.
+    let mut rescued = Vec::new();
     let mut used_ticks = HashSet::new();
     let mut ticks = Vec::new();
     if options.copy_to_slider_ticks {
@@ -61,6 +66,7 @@ pub(super) fn plan(
             .find(|(at, _)| !used_ticks.contains(&at.to_bits()));
         if let Some((at, body)) = tick {
             used_ticks.insert(at.to_bits());
+            rescued.extend(group.iter().map(|&i| (i, SongTime::from_ms(*at))));
             placements.push(placement(&hits, *at, body, SliderSound::Tick, options));
         } else if options.copy_to_slider_slides {
             pending.push((group, hits, time));
@@ -90,13 +96,14 @@ pub(super) fn plan(
             .filter(|_| !used_ticks.contains(&time.to_bits()))
         {
             placements.push(placement(&hits, time, body, SliderSound::Slide, options));
+            rescued.extend(group.iter().map(|&i| (i, SongTime::from_ms(time))));
         } else {
             still_dropped.extend_from_slice(group);
         }
     }
     still_dropped.sort_unstable();
     placements.sort_by(|a, b| a.time.ms().total_cmp(&b.time.ms()));
-    Some((still_dropped, placements))
+    Some((still_dropped, placements, rescued))
 }
 
 fn placement(
