@@ -147,3 +147,14 @@ Next slice: P2-03 FEAT-01 split-zone ruler & sample-accurate Cycle Region audio 
 verify_cmds (P2-01b + P2-02) on main @ 596d52a:
 - cargo nextest run -p dawsu-native -p dawsu-application -> "911 tests run: 911 passed, 5 skipped"
 - cargo clippy -p dawsu-native --all-targets -- -D warnings -> clean (exit 0)
+
+## 2026-12-04 — P2-03 FEAT-01 split-zone ruler & Cycle Region (PASS, on phase-2-ui)
+Plan: docs/plans/2026-12-04-p2-03-split-ruler-cycle-wrap.md (owner-approved; /plan-review Changes requested -> 5 Major fixes folded in).
+Review policy (owner decision 2026-12-04): phase-batched on phase-2-ui; one catch-all /ready-review before the Phase 2 merge to main.
+- 3e87598 test(app): each headless process starts from an empty %TEMP%/dawsu-headless/<pid> (root cause of the corrupt-ledger / created-samples flakes).
+- a6e82a3 S1: cycle.rs boundary rule (R before L = skip range), reload restores both locators after async song decode.
+- 86c21f5 S2: cycle strip on the ruler (draw / reverse = skip / flag drag / click toggles inside, seeks outside), RulerGesture in dawsu-application, cycle colours in the palette.
+- c628ab3 S3: lower ruler drag up/down zooms (gesture decided after 4 px; FIX-04 press-only asserts rewritten as approved).
+verify: node tools/verify-handoff.mjs --auto on c628ab3 -> ALL CHECKS PASSED (1701 tests, clippy clean, editor build).
+verify_cmds: covered by the full gate (nextest/clippy for dawsu-audio and dawsu-native included in the workspace run).
+GUI check: owner confirmed S2 + S3 in dawsu-native on 2026-12-04 ("The GUI test passes").

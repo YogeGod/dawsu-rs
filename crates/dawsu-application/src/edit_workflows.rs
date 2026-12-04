@@ -5,6 +5,8 @@ use std::path::Path;
 pub enum TimelineEdit {
     Quantize(f64),
     MoveSelectionStart(f64),
+    /// Ctrl+Enter on Start: every selected hit to this time (refused when two share a lane).
+    SetSelectionStart(f64),
     Repeat {
         copies: u32,
         gap_steps: u32,
@@ -54,6 +56,7 @@ impl Application {
             return;
         };
         let composer = &mut document.composer;
+        let mut refused = None;
         let changed = match edit {
             TimelineEdit::Quantize(strength) if strength.is_finite() => {
                 self.quantize_strength = strength.clamp(1.0, 100.0);
@@ -61,6 +64,10 @@ impl Application {
             }
             TimelineEdit::Quantize(_) => false,
             TimelineEdit::MoveSelectionStart(position) => composer.move_selection_start(position),
+            TimelineEdit::SetSelectionStart(position) => composer.move_selection_to(position).unwrap_or_else(|why| {
+                refused = Some(why);
+                false
+            }),
             TimelineEdit::Repeat { copies, gap_steps } => {
                 composer.repeat_selected(copies, gap_steps)
             }
@@ -76,7 +83,9 @@ impl Application {
                 percent,
             } => composer.scale_by_volume(scope, low, high, percent),
         };
-        if !changed {
+        if let Some(why) = refused {
+            self.status = why.into();
+        } else if !changed {
             self.status = "No matching hits changed".into();
         }
         self.bump_view_revision();

@@ -7,6 +7,56 @@ use std::convert::Infallible;
 
 impl Composer {
     pub fn delete_lane(&mut self, lane: &SampleIdentity) -> Result<(), String> {
+        let moments = self.delete_check(lane)?;
+        let _ = self
+            .history
+            .apply("Delete lane", !moments.is_empty(), |hits| {
+                for moment in moments {
+                    hits.remove_hit(moment, lane);
+                }
+                hits.set_lane_hidden(lane, true);
+                Ok::<_, Infallible>(())
+            });
+        self.selected.retain(|key| &key.lane != lane);
+        Ok(())
+    }
+
+    /// Removes every lane in `lanes` that may go, in one undo step, and returns the ones skipped
+    /// with the reason (P2-04 bulk remove). Nothing is applied when none may go.
+    pub fn delete_lanes(&mut self, lanes: &[SampleIdentity]) -> Vec<(SampleIdentity, String)> {
+        let mut skipped = Vec::new();
+        let mut doomed = Vec::new();
+        for lane in lanes {
+            match self.delete_check(lane) {
+                Ok(moments) => doomed.push((lane.clone(), moments)),
+                Err(reason) => skipped.push((lane.clone(), reason)),
+            }
+        }
+        if doomed.is_empty() {
+            return skipped;
+        }
+        let label = if doomed.len() == 1 { "Delete lane".to_string() } else { format!("Delete {} lanes", doomed.len()) };
+        let affects_save = doomed.iter().any(|(_, moments)| !moments.is_empty());
+        let _ = self.history.apply(&label, affects_save, |hits| {
+            for (lane, moments) in &doomed {
+                for moment in moments {
+                    hits.remove_hit(*moment, lane);
+                }
+                hits.set_lane_hidden(lane, true);
+            }
+            Ok::<_, Infallible>(())
+        });
+        self.selected.retain(|key| !doomed.iter().any(|(lane, _)| &key.lane == lane));
+        skipped
+    }
+
+    /// Whether `lane` may be deleted, and how many hits would go with it (for a confirm dialog).
+    pub fn deletable(&self, lane: &SampleIdentity) -> Result<usize, String> {
+        self.delete_check(lane).map(|moments| moments.len())
+    }
+
+    /// Whether `lane` may be deleted, and the moments holding its hits if so.
+    fn delete_check(&self, lane: &SampleIdentity) -> Result<Vec<MomentId>, String> {
         let hits = self.hitsounds();
         if hits.lane(lane).is_none() || hits.is_lane_hidden(lane) {
             return Err("This lane is no longer visible".into());
@@ -30,17 +80,7 @@ impl Composer {
         if self.protect_normals && normal(slot) && !moments.is_empty() {
             return Err("Hitnormals are protected".into());
         }
-        let _ = self
-            .history
-            .apply("Delete lane", !moments.is_empty(), |hits| {
-                for moment in moments {
-                    hits.remove_hit(moment, lane);
-                }
-                hits.set_lane_hidden(lane, true);
-                Ok::<_, Infallible>(())
-            });
-        self.selected.retain(|key| &key.lane != lane);
-        Ok(())
+        Ok(moments)
     }
 
     pub fn show_lane(&mut self, lane: &SampleIdentity) -> bool {

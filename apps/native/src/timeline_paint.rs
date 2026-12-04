@@ -70,14 +70,28 @@ impl DiamondBatch {
         }
     }
 
-    /// Submits the batched fill mesh and any stroked outlines to `painter`.
+    /// Submits the batched fill mesh, then every outline as one anti-aliased mesh (P2-05: one shape
+    /// instead of a `closed_line` per selected or problem hit).
     pub fn finish(self, painter: &Painter) {
         if !self.fills.vertices.is_empty() {
             painter.add(Shape::mesh(self.fills));
         }
-        for (pts, stroke) in self.strokes {
-            painter.add(Shape::closed_line(pts.to_vec(), stroke));
+        if !self.strokes.is_empty() {
+            let feathering = 1.0 / painter.ctx().pixels_per_point();
+            let (mut outlines, mut path) = (Mesh::default(), egui::epaint::tessellator::Path::default());
+            for (pts, stroke) in &self.strokes {
+                path.clear();
+                path.add_line_loop(pts);
+                path.stroke_closed(feathering, &(*stroke).into(), &mut outlines);
+            }
+            painter.add(Shape::mesh(outlines));
         }
+    }
+
+    /// The fill corners pushed so far, four per diamond (top, right, bottom, left).
+    #[cfg(test)]
+    pub fn fill_positions(&self) -> Vec<Pos2> {
+        self.fills.vertices.iter().map(|v| v.pos).collect()
     }
 }
 

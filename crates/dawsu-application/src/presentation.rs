@@ -1,6 +1,5 @@
 use crate::{Application, Document, lane_layout_key, lane_name};
 use dawsu_editor::tempo::SnapMode;
-use dawsu_editor::tools::ToolTarget;
 use dawsu_foundation::{SampleIdentity, SampleSet, SongTime};
 use dawsu_hitsounding::{LaneSource, Place};
 use serde::{Deserialize, Serialize};
@@ -366,58 +365,43 @@ impl PlaybackStart {
     }
 }
 
+/// A cycle range shorter than this is dropped: the mixer and instruments reset on every wrap,
+/// so a range of a few frames would reset them continuously.
+pub const MIN_CYCLE_MS: f64 = 10.0;
+
+/// One press-drag-release on the ruler's cycle strip (P2-03). `from` is the raw press time and
+/// `to` the raw release time; both snap like a ruler click unless Ctrl/Cmd bypasses it (FIX-04).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RulerGesture {
+    /// Drags the L flag. In a loop it stops at R.
     Left,
+    /// Drags the R flag. In a loop it stops at L.
     Right,
+    /// L at the press, R at the release, cycle on. Right-to-left gives R before L: a skip range.
     Draw,
+    /// Moves both locators by the drag, inside the song.
     Move,
+    /// Moves the playhead to the release point.
     Seek,
+    /// Turns the cycle on or off.
+    Toggle,
 }
 
 impl RulerGesture {
-    pub fn apply(self, app: &mut Application, path: &Path, from: f64, to: f64) {
-        if app.is_busy() || !from.is_finite() || !to.is_finite() {
+    pub fn apply(self, app: &mut Application, from: f64, to: f64, bypass_snap: bool) {
+        if app.is_busy() || app.document().is_none() || !from.is_finite() || !to.is_finite() {
             return;
         }
-        let Some(document) = app.document().filter(|document| document.path == path) else {
-            return;
-        };
         let duration = app.duration_ms();
-        let snap = |ms: f64| {
-            document
-                .composer
-                .snap(SongTime::from_ms(ms.clamp(0.0, duration)))
-                .ms()
-                .clamp(0.0, duration)
-        };
+        let snap = |ms: f64| app.snap_playhead_ms(ms, bypass_snap);
         let (mut left, mut right, mut enabled) =
             (app.locator_left(), app.locator_right(), app.cycle_enabled());
-        // A drag stops on the other locator; a Ctrl- or Alt-click (from == to) sets it where it lands.
-        let dragged = from != to;
+        let looping = left <= right;
         match self {
-            Self::Left => {
-                left = if dragged && left <= right {
-                    snap(to).min(right)
-                } else {
-                    snap(to)
-                }
-            }
-            Self::Right => {
-                right = if dragged && left <= right {
-                    snap(to).max(left)
-                } else {
-                    snap(to)
-                }
-            }
-            Self::Draw => {
-                let (first, last) = (snap(from), snap(to));
-                if first == last {
-                    return;
-                }
-                (left, right, enabled) = (first.min(last), first.max(last), true);
-            }
+            Self::Left => left = if looping { snap(to).min(right) } else { snap(to) },
+            Self::Right => right = if looping { snap(to).max(left) } else { snap(to) },
+            Self::Draw => (left, right, enabled) = (snap(from), snap(to), true),
             Self::Move => {
                 let requested = snap(left + (to - from)) - left;
                 let shift = requested.clamp(-left.min(right), (duration - left.max(right)).max(0.0));
@@ -425,9 +409,14 @@ impl RulerGesture {
                 right += shift;
             }
             Self::Seek => {
-                app.seek(snap(to));
+                let at = snap(to);
+                app.seek(at);
                 return;
             }
+            Self::Toggle => enabled = !enabled,
+        }
+        if self != Self::Toggle && (left - right).abs() < MIN_CYCLE_MS {
+            return;
         }
         app.set_locators(left, right, enabled);
     }

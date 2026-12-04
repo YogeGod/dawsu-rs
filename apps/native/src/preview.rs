@@ -476,9 +476,7 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
     }
     ui.add_space(8.0);
     preview.skin.picker(ui, app);
-    if app.is_playing() {
-        ui.ctx().request_repaint();
-    }
+    // No repaint request here: `repaint::repaint_policy` already paces playback (P2-05).
 }
 
 #[cfg(test)]

@@ -272,7 +272,15 @@ impl MediaPoolCache {
     }
 
     pub fn ensure_scan(&self, root: PathBuf) -> bool {
-        self.ensure_scan_with(root, |root, cache_dir, progress| {
+        self.ensure_scan_with(root, false, |root, cache_dir, progress| {
+            MediaPoolIndex::scan_with_cache(root, cache_dir, MAX_MEDIA_POOL_FILES, Some(progress))
+        })
+    }
+
+    /// Rescans `root` while keeping its current list on show until the new one is ready (the
+    /// Media tab's folder watcher, P2-04 S6), unlike `invalidate`, which empties it first.
+    pub fn refresh(&self, root: PathBuf) -> bool {
+        self.ensure_scan_with(root, true, |root, cache_dir, progress| {
             MediaPoolIndex::scan_with_cache(root, cache_dir, MAX_MEDIA_POOL_FILES, Some(progress))
         })
     }
@@ -280,6 +288,7 @@ impl MediaPoolCache {
     fn ensure_scan_with(
         &self,
         root: PathBuf,
+        keep_shown: bool,
         scan: impl FnOnce(&Path, &Path, &AtomicUsize) -> Result<MediaPoolIndex, String>
         + Send
         + 'static,
@@ -291,7 +300,7 @@ impl MediaPoolCache {
             if entry.in_flight_gen.is_some() {
                 return true;
             }
-            if entry.index.is_some() || entry.error.is_some() {
+            if !keep_shown && (entry.index.is_some() || entry.error.is_some()) {
                 return false;
             }
             let next_gen = entry.generation.wrapping_add(1);
@@ -327,6 +336,8 @@ impl MediaPoolCache {
                             entry.error = None;
                             Some(arc)
                         }
+                        // A refresh that fails keeps the list it had on show.
+                        Err(_) if keep_shown && entry.index.is_some() => None,
                         Err(err) => {
                             entry.index = None;
                             entry.error = Some(err);
@@ -474,7 +485,7 @@ mod tests {
         write_wav(&lib.join("a.wav"), 48_000, 1, 4_800);
 
         let cache = MediaPoolCache::new(cache_dir.clone());
-        assert!(cache.ensure_scan_with(lib.clone(), |_, _, _| panic!("boom")));
+        assert!(cache.ensure_scan_with(lib.clone(), false, |_, _, _| panic!("boom")));
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
         while cache.snapshot(&lib).scanning {
             assert!(std::time::Instant::now() < deadline, "wedged after panic");
@@ -486,7 +497,7 @@ mod tests {
         let release = Arc::new(Barrier::new(2));
         let e1 = Arc::clone(&entered);
         let r1 = Arc::clone(&release);
-        assert!(cache.ensure_scan_with(lib.clone(), move |root, cdir, p| {
+        assert!(cache.ensure_scan_with(lib.clone(), false, move |root, cdir, p| {
             let res = MediaPoolIndex::scan_with_cache(root, cdir, 100, Some(p));
             e1.wait();
             r1.wait();
@@ -501,5 +512,41 @@ mod tests {
             !MediaPoolIndex::cache_file_path(&lib, &cache_dir).exists(),
             "stale scan must not write cache JSON after invalidation"
         );
+    }
+
+    #[test]
+    fn refresh_keeps_the_list_on_show_and_picks_up_a_new_subfolder_file() {
+        let scratch = dawsu_test_support::Scratch::new("media-pool-refresh");
+        let lib = scratch.path("library");
+        std::fs::create_dir_all(lib.join("kicks/deep")).unwrap();
+        write_wav(&lib.join("a.wav"), 48_000, 1, 4_800);
+        let cache = MediaPoolCache::new(scratch.path("cache"));
+        let wait = |cache: &MediaPoolCache| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while cache.snapshot(&lib).scanning {
+                assert!(std::time::Instant::now() < deadline, "scan wedged");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        cache.ensure_scan(lib.clone());
+        wait(&cache);
+        assert_eq!(cache.snapshot(&lib).index.unwrap().len(), 1);
+
+        std::thread::sleep(Duration::from_millis(45));
+        write_wav(&lib.join("kicks/deep/b.wav"), 48_000, 1, 4_800);
+        // Hold the refresh mid-scan: the old list must still be on show.
+        let (entered, release) = (Arc::new(Barrier::new(2)), Arc::new(Barrier::new(2)));
+        let (e1, r1) = (Arc::clone(&entered), Arc::clone(&release));
+        assert!(cache.ensure_scan_with(lib.clone(), true, move |root, cdir, p| {
+            e1.wait();
+            r1.wait();
+            MediaPoolIndex::scan_with_cache(root, cdir, 100, Some(p))
+        }));
+        entered.wait();
+        assert_eq!(cache.snapshot(&lib).index.map(|i| i.len()), Some(1), "the list never blanks during a refresh");
+        release.wait();
+        wait(&cache);
+        let index = cache.snapshot(&lib).index.unwrap();
+        assert!(index.entry("kicks/deep/b.wav").is_some(), "the new subfolder file appears");
     }
 }

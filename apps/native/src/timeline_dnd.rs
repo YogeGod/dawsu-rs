@@ -257,12 +257,14 @@ fn resolve_reorder_target(
     geom: &LaneDropGeometry,
     lanes: &Lanes,
     pointer_y: f32,
+    drums: bool,
 ) -> Option<ReorderTarget> {
     let mut units: Vec<SiblingUnit> = Vec::new();
     for (slot, header_row) in lanes.header.iter().enumerate() {
         let HeaderRow::Lane(i) = *header_row else { continue };
         let row = &lanes.rows[i];
-        if row.group != drag.group || row.colour_key.is_empty() {
+        // Drum rows have no sample-set folders: any row can move past any other.
+        if (!drums && row.group != drag.group) || row.colour_key.is_empty() {
             continue;
         }
         let top = geom.rows_top + slot as f32 * geom.row_h;
@@ -344,12 +346,14 @@ pub fn in_lane_reorder_zone(
 
 /// Starts, updates, paints, and commits vertical lane-header drag-to-reorder.
 /// Returns `true` when an active reorder drag owns the pointer this frame.
+#[expect(clippy::too_many_arguments, reason = "plain inputs from the timeline frame")]
 pub fn handle_lane_reorder(
     ui: &egui::Ui,
     geom: &LaneDropGeometry,
     lanes: &Lanes,
     drag_state: &mut Option<LaneReorderDrag>,
     enabled: bool,
+    drums: bool,
     step_pads_mode: bool,
     actions: &mut Vec<Action>,
 ) -> bool {
@@ -420,13 +424,21 @@ pub fn handle_lane_reorder(
             drag.dragging = true;
         }
         if drag.dragging {
-            drag.target = resolve_reorder_target(drag, geom, lanes, p.y);
+            drag.target = resolve_reorder_target(drag, geom, lanes, p.y, drums);
         }
+    }
+    // Over another sample-set folder's lanes: no target, lanes stay in their folder (P2-04).
+    let other_folder = !drums && drag.dragging && pos.is_some_and(|p| {
+        let slot = ((p.y - geom.rows_top) / geom.row_h).floor();
+        slot >= 0.0 && matches!(lanes.header.get(slot as usize), Some(HeaderRow::Lane(i)) if lanes.rows[*i].group != drag.group)
+    });
+    if other_folder {
+        drag.target = None;
     }
 
     let is_dragging = drag.dragging;
     if is_dragging {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        ui.ctx().set_cursor_icon(if other_folder { egui::CursorIcon::NotAllowed } else { egui::CursorIcon::Grabbing });
         let accent = crate::theme::palette().accent;
         let painter = ui.ctx().layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
@@ -454,6 +466,9 @@ pub fn handle_lane_reorder(
     }
 
     if released || !any_down {
+        if other_folder {
+            actions.push(Action::Refused("Lanes stay in their sample-set folder."));
+        }
         let finished = drag_state.take().expect("checked above");
         if finished.dragging
             && let Some(target) = finished.target
@@ -499,6 +514,21 @@ pub fn commit_lane_reorder(
     }
 }
 
+/// The drum map `MoveRow` for a header drag in Drums: the moving and target rows found by their
+/// primary lane's colour key, `to` counted after the moving row is taken out (PL-FINDING-1).
+pub fn drum_row_move(
+    drums: &[dawsu_application::drum_view::DrumRowSnapshot],
+    scene: &dawsu_application::view::SceneSnapshot,
+    moving_key: &str,
+    target_key: &str,
+    after: bool,
+) -> Option<(usize, usize)> {
+    let index_of = |key: &str| drums.iter().find(|d| d.row.and_then(|r| scene.lanes.get(r)).is_some_and(|l| l.colour_key == key))?.drum_row_index;
+    let (from, target) = (index_of(moving_key)?, index_of(target_key)?);
+    let to = target - usize::from(from < target) + usize::from(after);
+    (to != from).then_some((from, to))
+}
+
 /// Handles OS audio files (`.wav`/`.ogg`/`.mp3`/`.flac`) dropped onto the timeline lanes or empty space.
 /// When a pointer position is known (`Some`), drops outside the timeline lane area or onto a
 /// non-replaceable lane are ignored instead of silently adding a new lane.
@@ -517,20 +547,16 @@ pub fn apply_os_audio_drop(
         },
         None => None,
     };
-    for (idx, file) in files.iter().enumerate() {
-        let res = if idx == 0
-            && let Some(DropTarget::ReplaceRow { scene_row, .. }) = target
-            && let Some(identity) = app.document().and_then(|d| d.composer.lanes.get(scene_row).cloned())
-        {
+    // The first file replaces the lane under the pointer; all files land as one undo step (P2-04).
+    let replace = match target {
+        Some(DropTarget::ReplaceRow { scene_row, .. }) => {
             app.set_active_lane(scene_row);
-            app.replace_lane_sample(&map, &identity, file)
-        } else {
-            app.add_lane_from_file(&map, file).map(|_| ())
-        };
-        if let Err(error) = res {
-            app.set_error(Some(error));
-            break;
+            app.document().and_then(|d| d.composer.lanes.get(scene_row).cloned())
         }
+        _ => None,
+    };
+    if let Err(error) = app.drop_samples(&map, replace, files) {
+        app.set_error(Some(error));
     }
 }
 

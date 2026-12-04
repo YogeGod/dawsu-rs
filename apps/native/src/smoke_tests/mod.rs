@@ -6,14 +6,19 @@
 
 pub(crate) mod corpus_sampler;
 mod corpus_sweep;
+mod cycle_ruler;
 mod drum_map_setup;
 mod export_copy;
 mod fix04_follow_and_snap;
 mod fix05_scroll_zoom;
 mod fix06_drumstick_cursor;
 mod fix09_transport_center;
+mod inspector_entry;
+mod lane_select;
 mod media_browser;
 mod palette_menus_prefs_modes;
+mod perf_timeline;
+mod ruler_zoom;
 mod timeline_inspector_edit;
 mod track_event_colors;
 mod volume_handles;

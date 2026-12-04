@@ -48,12 +48,12 @@ pub fn tap_slot(key: egui::Key, modifiers: egui::Modifiers, armed: bool) -> Opti
     if !armed || modifiers.ctrl || modifiers.shift || modifiers.alt || modifiers.command {
         return None;
     }
-    [K::A, K::S, K::D, K::F, K::G, K::H, K::J, K::K, K::L].iter().position(|k| *k == key)
+    [K::A, K::S, K::D, K::F, K::G, K::H, K::J, K::K, K::L, K::Semicolon].iter().position(|k| *k == key)
 }
 
 /// Whether a chord is one of the home-row taps, which Tap record takes instead of the keymap.
 pub fn tap_slot_chord(chord: &KeyChord) -> bool {
-    chord.mods == Mods::NONE && [Key::A, Key::S, Key::D, Key::F, Key::G, Key::H, Key::J, Key::K, Key::L].contains(&chord.key)
+    chord.mods == Mods::NONE && [Key::A, Key::S, Key::D, Key::F, Key::G, Key::H, Key::J, Key::K, Key::L, Key::Semicolon].contains(&chord.key)
 }
 
 pub fn chord(pressed: egui::Key, modifiers: egui::Modifiers) -> Option<KeyChord> {

@@ -117,8 +117,10 @@ fn ruler_click_and_drag_snap_unless_ctrl_held() {
         modifiers: Modifiers::NONE,
     });
     harness.step();
+    // P2-03 decision 6.6: a press alone waits for 4 px of motion (sideways scrubs, up/down zooms),
+    // so the playhead has not moved yet; the press is still held as a ruler gesture.
     assert!(harness.state().view.ruler_scrubbing);
-    assert!((harness.state().app.position_ms() - 1625.0).abs() < 1e-6);
+    assert!((harness.state().app.position_ms() - 1125.0).abs() < 1e-6, "a press alone must not seek yet");
 
     let drag_mid = Pos2::new(timeline_x_for_ms(harness.state(), 2162.0), lower_ruler_y);
     harness.input_mut().events.push(Event::PointerMoved(drag_mid));
@@ -151,8 +153,8 @@ fn ruler_click_and_drag_snap_unless_ctrl_held() {
     });
     harness.step();
     assert!(
-        (harness.state().app.position_ms() - 1148.0).abs() < 0.5,
-        "Ctrl+press on ruler must bypass snap (~1148 ms), got {}",
+        (harness.state().app.position_ms() - 2150.0).abs() < 1e-6,
+        "a Ctrl+press alone must not seek yet (decision 6.6), got {}",
         harness.state().app.position_ms()
     );
 
@@ -173,6 +175,21 @@ fn ruler_click_and_drag_snap_unless_ctrl_held() {
         modifiers: Modifiers::NONE,
     });
     harness.step();
+
+    // 3b. A Ctrl+click (press and release in place) also bypasses snap.
+    harness.input_mut().events.push(Event::ModifiersChanged(CTRL));
+    harness.input_mut().events.push(Event::PointerMoved(ctrl_pt1));
+    for pressed in [true, false] {
+        harness.input_mut().events.push(Event::PointerButton { pos: ctrl_pt1, button: PointerButton::Primary, pressed, modifiers: CTRL });
+    }
+    harness.step();
+    harness.input_mut().events.push(Event::ModifiersChanged(Modifiers::NONE));
+    harness.step();
+    assert!(
+        (harness.state().app.position_ms() - 1148.0).abs() < 0.5,
+        "Ctrl+click on ruler must bypass snap (~1148 ms), got {}",
+        harness.state().app.position_ms()
+    );
 
     // 4. Snap disabled leaves plain ruler click unsnapped, and clicking at 95% width with Follow Off
     //    never writes view.start_ms.
