@@ -46,6 +46,7 @@ mod pending;
 mod playhead_snap;
 mod sweep;
 pub mod output;
+pub mod verdict;
 pub mod midi_import;
 pub mod midi_record;
 pub mod vst3;

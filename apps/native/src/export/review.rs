@@ -6,6 +6,7 @@ use super::{Choices, draw_progress_bar, included_targets, name_of};
 use dawsu_application::{
     ExportPreview, ExportWriteMode,
     output::{OsuDiffKind, OsuDiffSummary, TargetCounts, WritePlan},
+    verdict::{NothingLandedReason, TargetVerdict},
 };
 use eframe::egui::{self, Color32, RichText, Stroke, vec2};
 use std::collections::HashMap;
@@ -135,6 +136,30 @@ pub fn export_summary_from_counts(preview_targets: Option<&[TargetCounts]>, targ
 
 pub fn export_summary(plan: Option<&WritePlan>, targets: &[PathBuf], choices: &Choices) -> ExportSummary {
     export_summary_from_counts(plan.map(|p| p.targets.as_slice()), targets, choices)
+}
+
+/// The plain reason a target is not ready, or `None` when its verdict is `Ok`.
+pub fn verdict_reason(verdict: &TargetVerdict) -> Option<String> {
+    Some(match verdict {
+        TargetVerdict::Ok => return None,
+        TargetVerdict::ReadBackFailed => "read-back check failed".into(),
+        TargetVerdict::Refused => "Copy refused this difficulty".into(),
+        TargetVerdict::NotCopied => "hitsounds were not copied".into(),
+        TargetVerdict::NothingLanded(NothingLandedReason::TargetEmpty) => "nothing landed — target has no hit objects".into(),
+        // `nearest_ms` is the full distance, not the amount past Match within.
+        TargetVerdict::NothingLanded(NothingLandedReason::AllOutsideTolerance { nearest_ms }) => {
+            format!("nothing landed — nearest moment is {} ms away, outside Match within", nearest_ms.round())
+        }
+    })
+}
+
+/// "Hard: nothing landed — …" for each included target whose verdict is not `Ok`.
+pub fn verdict_warnings(verdicts: &[(PathBuf, TargetVerdict)], choices: &Choices) -> Vec<String> {
+    verdicts
+        .iter()
+        .filter(|(path, _)| !choices.left_out.contains(&name_of(path)))
+        .filter_map(|(path, verdict)| verdict_reason(verdict).map(|reason| format!("{}: {reason}", super::difficulty_name(path))))
+        .collect()
 }
 
 /// Classification of one planned `.osu` file's diff (`diff` vs `byteIdentical` vs `lineEndingsOnly`).
@@ -282,7 +307,16 @@ pub(super) fn draw_review_pane(
     if let Some(pr) = preview {
         let v = &pr.plan.verification;
         if v.checked_files > 0 || !v.passed {
-            let (fill, border, title_ink, title_text) = if v.passed {
+            // Q2: a target where nothing landed warns but never blocks Export.
+            let warnings = if v.passed { verdict_warnings(&pr.plan.target_verdicts(), c) } else { Vec::new() };
+            let (fill, border, title_ink, title_text) = if !warnings.is_empty() {
+                (
+                    Color32::from_rgba_unmultiplied(255, 159, 10, 20),
+                    Color32::from_rgba_unmultiplied(255, 159, 10, 128),
+                    p.warning,
+                    "Some difficulties got no hitsounds",
+                )
+            } else if v.passed {
                 (
                     p.chrome,
                     Color32::from_rgba_unmultiplied(52, 199, 89, 97),
@@ -303,6 +337,9 @@ pub(super) fn draw_review_pane(
                 ui.spacing_mut().item_spacing.y = 5.0;
 
                 ui.add(egui::Label::new(RichText::new(title_text).size(12.0).family(crate::theme::semi_family()).color(title_ink)).wrap_mode(egui::TextWrapMode::Wrap));
+                for warning in &warnings {
+                    ui.add(egui::Label::new(RichText::new(warning).size(11.5).color(p.warning)).wrap_mode(egui::TextWrapMode::Wrap));
+                }
                 let meta = if v.passed {
                     format!(
                         "{} {} verified · {} moments · {} slider bodies",
@@ -514,4 +551,49 @@ pub(super) fn compare_drawer(ui: &mut egui::Ui, path: &Path, diff: &OsuDiffSumma
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn outside(ms: f64) -> TargetVerdict {
+        TargetVerdict::NothingLanded(NothingLandedReason::AllOutsideTolerance { nearest_ms: ms })
+    }
+
+    #[test]
+    fn verdict_reasons_use_plain_mapper_words() {
+        assert_eq!(verdict_reason(&TargetVerdict::Ok), None);
+        assert_eq!(
+            verdict_reason(&TargetVerdict::NothingLanded(NothingLandedReason::TargetEmpty)).as_deref(),
+            Some("nothing landed — target has no hit objects")
+        );
+        assert_eq!(
+            verdict_reason(&outside(12.4)).as_deref(),
+            Some("nothing landed — nearest moment is 12 ms away, outside Match within")
+        );
+        assert!(verdict_reason(&TargetVerdict::ReadBackFailed).is_some());
+        assert!(verdict_reason(&TargetVerdict::Refused).is_some());
+        assert!(verdict_reason(&TargetVerdict::NotCopied).is_some());
+    }
+
+    #[test]
+    fn one_nothing_landed_target_among_several_is_not_green() {
+        let verdicts = vec![
+            (PathBuf::from("m/a - b (c) [Easy].osu"), TargetVerdict::Ok),
+            (PathBuf::from("m/a - b (c) [Hard].osu"), TargetVerdict::NothingLanded(NothingLandedReason::TargetEmpty)),
+            (PathBuf::from("m/a - b (c) [Insane].osu"), TargetVerdict::Ok),
+        ];
+        let choices = Choices::default();
+        assert_eq!(verdict_warnings(&verdicts, &choices), vec!["Hard: nothing landed — target has no hit objects".to_string()]);
+    }
+
+    #[test]
+    fn left_out_targets_never_warn() {
+        let verdicts = vec![(PathBuf::from("m/a - b (c) [Hard].osu"), outside(30.0))];
+        let mut choices = Choices::default();
+        assert_eq!(verdict_warnings(&verdicts, &choices).len(), 1);
+        choices.left_out.push("a - b (c) [Hard].osu".into());
+        assert!(verdict_warnings(&verdicts, &choices).is_empty());
+    }
 }

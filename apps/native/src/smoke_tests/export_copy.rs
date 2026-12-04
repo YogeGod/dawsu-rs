@@ -63,6 +63,39 @@ fn hitsound_only_export_conflict_keeps_the_export_button_ready_to_retry() {
 }
 
 #[test]
+fn export_preview_warns_when_nothing_lands_in_a_target() {
+    let scratch = Scratch::new("kittest-export-nothing-landed");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    // Shift every target hit 250 ms later, so no source moment is within Match within.
+    let shifted = fs::read_to_string(&target)
+        .unwrap()
+        .replace(",2500,1,0,", ",2750,1,0,")
+        .replace(",2000,1,0,", ",2250,1,0,")
+        .replace(",1500,1,0,", ",1750,1,0,")
+        .replace(",1000,1,0,", ",1250,1,0,");
+    fs::write(&target, shifted).unwrap();
+
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    click_menu_item(&mut harness, "File", "Export…");
+    step_until(&mut harness, Duration::from_secs(10), |n| {
+        let st = n.app.export_status();
+        !st.running && !st.waiting && st.preview.is_some()
+    });
+    harness.run_steps(2);
+
+    assert!(harness.query_by_label("Some difficulties got no hitsounds").is_some());
+    assert!(
+        harness
+            .query_by_label("Hard: nothing landed — nearest moment is 250 ms away, outside Match within")
+            .is_some()
+    );
+    assert!(harness.query_by_label("Read-back check passed").is_none());
+    let export_btn = harness.get_by_label("Export 1 difficulty");
+    assert!(!export_btn.accesskit_node().is_disabled(), "a nothing-landed warning never blocks Export");
+}
+
+#[test]
 fn export_full_journey_preview_toggle_disable_write_and_cancel_hygiene() {
     let t0 = Instant::now();
     let scratch = Scratch::new("kittest-export-journey");
