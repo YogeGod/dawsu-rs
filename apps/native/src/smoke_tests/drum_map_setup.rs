@@ -356,3 +356,30 @@ fn drums_lane_header_drag_reorders_drum_rows() {
     assert_eq!(after[0], before[1], "row 1 moves up: {before:?} -> {after:?}");
     assert_eq!(after[2], before[0], "dragged row lands at index 2: {before:?} -> {after:?}");
 }
+
+/// PL-FINDING-4: Alt+K turns Musical Typing on in Hitsounds; A S D … then play the visible rows
+/// top-down (the row becomes the active lane) without Tap record armed, and record nothing.
+#[test]
+fn alt_k_musical_typing_plays_visible_rows_in_hitsounds() {
+    let scratch = Scratch::new("kittest-hs-musical-typing");
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Typing (Tests) [Test].osu");
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map_path);
+    harness.run_steps(3);
+    assert!(!harness.state().app.tap_recording_armed());
+    let third = {
+        let s = harness.state();
+        let visible: Vec<usize> = s.lanes.header.iter().filter_map(|h| match h { crate::lanes::HeaderRow::Lane(i) => Some(s.lanes.rows[*i].scene_row), _ => None }).collect();
+        assert!(visible.len() >= 3, "need three visible lanes, got {visible:?}");
+        visible[2]
+    };
+    harness.key_press(egui::Key::D);
+    harness.run_steps(2);
+    assert_ne!(harness.state().app.active_lane(), third, "D alone must not tap while typing is off");
+    harness.key_press_modifiers(egui::Modifiers::ALT, egui::Key::K);
+    harness.run_steps(2);
+    harness.key_press(egui::Key::D);
+    harness.run_steps(2);
+    assert_eq!(harness.state().app.active_lane(), third, "D plays the third visible row");
+    assert_eq!(harness.state().app.tap_recorded_count(), 0, "unarmed typing records nothing");
+}

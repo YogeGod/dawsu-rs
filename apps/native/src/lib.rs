@@ -217,6 +217,8 @@ pub struct Native {
     /// The hold-key tool quasimode, and whether a pointer stroke on the timeline is under way.
     quasimode: quasimode::Quasimode,
     stroke: bool,
+    /// Musical Typing (Alt+K) in Hitsounds/Drums: A to ; play the visible rows without Tap record armed.
+    musical_typing: bool,
     /// The toast a finished Save or Export write gets (Tauri `announceWrite`).
     writes: announce::Seen,
     /// Playback › Start playing from (Tauri `PlaybackStart`).
@@ -308,6 +310,7 @@ impl Native {
             edit_dialog: edit_dialogs::EditDialog::default(),
             quasimode: quasimode::Quasimode::default(),
             stroke: false,
+            musical_typing: false,
             writes: announce::Seen::default(),
             playback_start: dawsu_application::presentation::PlaybackStart::default(),
             sound_sets: sound_sets::SoundSets::default(),
@@ -713,7 +716,10 @@ impl Native {
             let presses = ctx.input(|i| input::collect_editor_chords(&i.events, over_graph, browser_keys, mark_keys, over_mixer, &taken));
             // Tap record: while armed, A to L tap (and record) the visible lanes 1 to 9 instead of their
             // commands (Tauri `tapLaneSlotForKey`, `resolveVisibleTapRow`).
-            let armed = self.app.tap_recording_armed();
+            if !over_graph && ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::K)) {
+                self.musical_typing = !self.musical_typing;
+            }
+            let armed = self.app.tap_recording_armed() || self.musical_typing;
             let taps: Vec<usize> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
                 egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } if !over_graph => input::tap_slot(*key, *modifiers, armed),
                 _ => None,
