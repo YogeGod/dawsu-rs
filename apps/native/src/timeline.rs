@@ -52,6 +52,8 @@ pub struct View {
     pub drop_geom: crate::timeline_dnd::LaneDropGeometry,
     /// Active vertical drag-to-reorder state on lane headers.
     pub lane_reorder: Option<crate::timeline_dnd::LaneReorderDrag>,
+    /// A held folder-header press or drag (P2-04 S5).
+    pub(crate) folder_drag: Option<crate::folder_dnd::FolderDrag>,
     /// User-resized Song audio bar height (`44..=220 px`, persisted in preferences).
     pub song_height: f32,
     /// True while dragging the bottom splitter of the Song audio bar.
@@ -86,7 +88,7 @@ pub(crate) struct RenderCache {
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, middle_panning: false, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false, volume_stroke: false, vol_handles: Default::default(), last_lane_click: None, drop_geom: Default::default(), lane_reorder: None, song_height: crate::timeline_ux::SONG_H_DEFAULT, song_resizing: false, ruler_scrubbing: false, last_scrub_ms: None, ruler_axis: Default::default(), cycle_drag: None, zero_rect_retried: false, zoom_steps: 0, cache: RenderCache::default() }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, middle_panning: false, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false, volume_stroke: false, vol_handles: Default::default(), last_lane_click: None, drop_geom: Default::default(), lane_reorder: None, folder_drag: None, song_height: crate::timeline_ux::SONG_H_DEFAULT, song_resizing: false, ruler_scrubbing: false, last_scrub_ms: None, ruler_axis: Default::default(), cycle_drag: None, zero_rect_retried: false, zoom_steps: 0, cache: RenderCache::default() }
     }
 }
 
@@ -661,6 +663,10 @@ pub enum Action {
     RemoveLane(String),
     /// − on a selected lane's header with more lanes selected: ask, then remove them all in one step.
     RemoveSelectedLanes,
+    /// A folder header dragged to a new place: the whole new folder order (P2-04 S5).
+    ReorderFolders(Vec<String>),
+    /// A gesture that was refused, with the reason for the status bar.
+    Refused(&'static str),
     /// The fold arrow on a family's main lane.
     ToggleFamily(String),
     /// Ctrl+wheel on a lane's header: the lane (by its layout key) takes this colour, or none.
@@ -1171,8 +1177,11 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             app.preferences().step_pads_mode,
             &mut actions,
         );
+        let folders_on = !song_splitter_active && !app.is_busy() && app.drum_row_groups().is_none() && !view.pressing && view.lane_reorder.is_none();
+        crate::folder_dnd::handle_folder_reorder(ui, &view.drop_geom, lanes_data, &mut view.folder_drag, folders_on, &mut actions);
     } else {
         view.lane_reorder = None;
+        view.folder_drag = None;
     }
     view.start_ms = view.start_ms.max(MIN_START_MS);
 

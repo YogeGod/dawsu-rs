@@ -24,6 +24,7 @@ mod closing;
 mod color_popover;
 mod colour;
 mod copy_dialog;
+mod folder_dnd;
 mod cycle_ruler;
 mod coverage;
 mod diagnostics;
@@ -1129,6 +1130,8 @@ impl Native {
                     }
                 }
                 timeline::Action::RemoveLane(key) => self.remove_lane(&key),
+                timeline::Action::ReorderFolders(order) => if let Err(error) = self.app.reorder_folders(order) { self.app.set_error(Some(error)) },
+                timeline::Action::Refused(why) => self.app.set_status(why),
                 timeline::Action::RemoveSelectedLanes => self.bulk_delete = lane_select::BulkDelete::for_selection(&self.app),
                 timeline::Action::HeaderMix { row, mute } => if let Some(lane) = self.app.document().and_then(|d| d.composer.lanes.get(row).cloned()) { self.app.mix_from_header(lane, if mute { "mute" } else { "solo" }) },
                 timeline::Action::LaneMenu { row, at } => {

@@ -423,10 +423,18 @@ pub fn handle_lane_reorder(
             drag.target = resolve_reorder_target(drag, geom, lanes, p.y);
         }
     }
+    // Over another sample-set folder's lanes: no target, lanes stay in their folder (P2-04).
+    let other_folder = drag.dragging && pos.is_some_and(|p| {
+        let slot = ((p.y - geom.rows_top) / geom.row_h).floor();
+        slot >= 0.0 && matches!(lanes.header.get(slot as usize), Some(HeaderRow::Lane(i)) if lanes.rows[*i].group != drag.group)
+    });
+    if other_folder {
+        drag.target = None;
+    }
 
     let is_dragging = drag.dragging;
     if is_dragging {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        ui.ctx().set_cursor_icon(if other_folder { egui::CursorIcon::NotAllowed } else { egui::CursorIcon::Grabbing });
         let accent = crate::theme::palette().accent;
         let painter = ui.ctx().layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
@@ -454,6 +462,9 @@ pub fn handle_lane_reorder(
     }
 
     if released || !any_down {
+        if other_folder {
+            actions.push(Action::Refused("Lanes stay in their sample-set folder."));
+        }
         let finished = drag_state.take().expect("checked above");
         if finished.dragging
             && let Some(target) = finished.target

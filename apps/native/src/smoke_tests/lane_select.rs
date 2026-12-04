@@ -172,3 +172,59 @@ fn a_cross_lane_selection_survives_tool_switches() {
     tools.dedup();
     assert!(tools.len() >= 3, "the keys really switched tools: {tools:?}");
 }
+
+/// The y-centre of each shown folder header, by group, from the header layout.
+fn folder_headers(h: &H) -> Vec<(String, f32)> {
+    let s = h.state();
+    let g = &s.view.drop_geom;
+    s.lanes.header.iter().enumerate().filter_map(|(slot, row)| match row {
+        crate::lanes::HeaderRow::Folder { group, .. } => Some((group.clone(), g.rows_top + (slot as f32 + 0.5) * g.row_h)),
+        _ => None,
+    }).collect()
+}
+
+fn vertical_drag(h: &mut H, x: f32, from_y: f32, to_y: f32) {
+    let start = egui::pos2(x, from_y);
+    h.input_mut().events.push(Event::PointerMoved(start));
+    h.input_mut().events.push(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.step();
+    for y in [from_y + (to_y - from_y) * 0.5, to_y] {
+        h.input_mut().events.push(Event::PointerMoved(egui::pos2(x, y)));
+        h.step();
+    }
+    h.input_mut().events.push(Event::PointerButton { pos: egui::pos2(x, to_y), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run_steps(3);
+}
+
+#[test]
+fn dragging_a_folder_header_reorders_folders_and_undoes() {
+    let (_s, mut h) = setup("kittest-folder-drag");
+    let folders = folder_headers(&h);
+    assert!(folders.len() >= 2, "need two folders, got {folders:?}");
+    let x = h.state().view.drop_geom.outer.left() + 40.0;
+    let last = folders.last().unwrap().clone();
+    // Drag the last folder above the first one.
+    vertical_drag(&mut h, x, last.1, folders[0].1 - 4.0);
+    let order = |h: &H| folder_headers(h).into_iter().map(|f| f.0).collect::<Vec<_>>();
+    assert_eq!(order(&h)[0], last.0, "the dragged folder is now first: {:?}", order(&h));
+    assert!(!h.state().app.is_dirty(), "folder order is layout, not map data");
+    h.key_press_modifiers(CTRL, egui::Key::Z);
+    h.run_steps(2);
+    assert_eq!(order(&h)[0], folders[0].0, "Ctrl+Z puts the old order back");
+}
+
+#[test]
+fn a_lane_dragged_into_another_folder_is_refused() {
+    let (_s, mut h) = setup("kittest-folder-lane-refused");
+    let folders = folder_headers(&h);
+    assert!(folders.len() >= 2);
+    let rows = headers(&h);
+    let lanes_before: Vec<SampleIdentity> = rows.iter().map(|r| r.1.clone()).collect();
+    // The first lane of the first folder, dragged onto the second folder's lanes.
+    let (src, _) = rows[0];
+    let target_y = folders[1].1 + h.state().view.drop_geom.row_h * 1.5;
+    vertical_drag(&mut h, src.left() + 18.0, src.center().y, target_y);
+    let lanes_after: Vec<SampleIdentity> = headers(&h).iter().map(|r| r.1.clone()).collect();
+    assert_eq!(lanes_after, lanes_before, "the lane stays in its folder");
+    assert!(h.state().app.status().contains("sample-set folder"), "the status says why: {}", h.state().app.status());
+}

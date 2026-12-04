@@ -9,6 +9,7 @@ mod drum_vst_routing;
 mod greenline_cleanup;
 mod lane_selection;
 mod lane_bulk;
+mod lane_folders;
 mod live_reload_and_paint;
 mod project_workflow_a;
 mod project_workflow_b;
