@@ -19,7 +19,7 @@ const LEGACY_HOTFIX_MARGIN: usize = 25;
 /// Legacy production `.rs` files that exceeded 800 non-test LOC when this ratchet was added.
 /// Shrink baselines whenever a file is split; never add new files here.
 const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
-    ("apps/native/src/export.rs", 1927),
+    ("apps/native/src/export.rs", 1418),
     ("apps/native/src/inspector.rs", 919),
     ("apps/native/src/lib.rs", 1435),
     ("apps/native/src/mixer.rs", 897),
@@ -52,7 +52,7 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("crates/dawsu-editor-composer/src/lib.rs", 1283),
     ("crates/dawsu-editor/src/tools.rs", 899),
     ("crates/dawsu-foundation/src/midi.rs", 925),
-    ("crates/dawsu-hitsounding/src/copy.rs", 1092),
+    ("crates/dawsu-hitsounding/src/copy.rs", 1023),
     ("crates/dawsu-hitsounding/src/model.rs", 845),
     ("crates/dawsu-osu-format/src/file.rs", 978),
 ];
