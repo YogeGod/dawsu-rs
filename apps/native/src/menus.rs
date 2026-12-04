@@ -19,12 +19,12 @@ pub enum Ask {
 }
 
 /// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
-pub const WINDOWS: [&str; 34] = [
+pub const WINDOWS: [&str; 35] = [
     "separateDrumsAi", "attachDrumStem", "clearDrumStem", "preferences", "folders", "startScreen", "export", "quickStart",
     "audioOutput", "keysounds", "drumMap", "openFromOsu", "openCrashLogs", "helpWiki", "helpFaq", "helpBugReport", "revertOriginal", "undoRevert", "copyHitsounds", "importMidi", "sharedBase", "addLane", "timeSignatures",
     "fit", "deleteActiveLane", "openKeysoundProject", "saveKeysoundProject",
     "exportMidi", "importManiaHitsounds", "reloadInOsu",
-    "placeSoundSet", "saveSoundSet", "soundSetPlacement", "viewSettings",
+    "placeSoundSet", "saveSoundSet", "soundSetPlacement", "viewSettings", "mapsetOverview",
 ];
 
 /// The rows that work with no difficulty open (`enabled: "idle"` in Tauri `commands.js`, plus `quickStart`).
@@ -67,7 +67,6 @@ pub(crate) fn toggle(app: &Application, id: &str) -> Option<bool> {
         "volumePanel" => p.show_controller,
         "laneNames" => p.lane_names,
         "compactToolbar" => p.compact_toolbar,
-        "mapsetOverview" => p.show_mapset_overview,
         // Playback › Tap record: A–L tap and record lanes 1–9 while armed.
         "tapRecord" => app.tap_recording_armed(),
         _ => return None,
@@ -120,10 +119,6 @@ pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
             app.save_preferences();
         }
         "compactToolbar" => app.set_compact_toolbar(on),
-        "mapsetOverview" => {
-            app.update_preferences(|p| p.show_mapset_overview = on);
-            app.save_preferences();
-        }
         _ => {}
     }
 }
@@ -159,6 +154,8 @@ pub struct Rules {
     pub active_lane_deletable: bool,
     pub original_snapshot: bool,
     pub undo_revert: bool,
+    /// The Overview screen shows: only rows that never edit stay on (plan P3-02b § 8.1 C1).
+    pub overview: bool,
 }
 
 /// Whether a menu row is enabled (Tauri `menuRules`, `keysoundsSafe` and `keysoundsOff` in `menus.js` / `commands.js`).
@@ -170,9 +167,13 @@ pub fn enabled(id: &str, has_map: bool, r: &Rules) -> bool {
     if !has_map {
         return false;
     }
+    if r.overview && edit_menu_row(id) {
+        return false;
+    }
     let edit = !busy_any;
-    let edit_hits = edit && !r.keys_mode;
+    let edit_hits = edit && !r.keys_mode && !r.overview;
     match id {
+        "mapsetOverview" => !r.keys_mode,
         "cut" | "copy" | "delete" | "duplicate" | "quantize" | "repeat" | "saveSoundSet" => edit_hits && r.selection > 0,
         "editRange" => edit_hits && r.range,
         "soundSetPlacement" => edit_hits && r.placement,
@@ -186,6 +187,11 @@ pub fn enabled(id: &str, has_map: bool, r: &Rules) -> bool {
         id if DOCUMENT_ROWS.contains(&id) => !r.busy_job,
         _ => edit && (!r.keys_mode || KEYSOUNDS_SAFE.contains(&id)),
     }
+}
+
+/// Whether `id` is a row of the Edit menu.
+fn edit_menu_row(id: &str) -> bool {
+    MENUS.iter().filter(|(title, _)| *title == "Edit").flat_map(|(_, rows)| rows.iter()).any(|row| matches!(row, Row::Item { id: row_id, .. } if *row_id == id))
 }
 
 /// Exact width of the top-level menu labels + 14 px gaps so `egui::MenuBar` hugs its content cleanly.

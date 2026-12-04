@@ -131,7 +131,7 @@ impl State {
     /// The duration the rows are baked against. It moves with the overview revision, so an edit
     /// that also moves the song end re-bakes each row once, after the open row's debounce. Without
     /// a pending edit (the song finished decoding) it follows the app at once.
-    fn duration(&mut self, app: &Application, revision: u64) -> f64 {
+    pub(crate) fn duration(&mut self, app: &Application, revision: u64) -> f64 {
         let version = app.document().map(|d| d.composer.history.version());
         let now = app.duration_ms();
         match self.seen {
@@ -150,7 +150,7 @@ impl State {
 
     /// Repaints while the summary job runs and once after an edit's debounce (M4), so nothing
     /// waits for the mouse to move.
-    fn schedule_repaints(&mut self, ctx: &egui::Context, app: &Application) {
+    pub(crate) fn schedule_repaints(&mut self, ctx: &egui::Context, app: &Application) {
         if app.mapset_overview_in_flight() {
             ctx.request_repaint_after(JOB_REPAINT);
         }
@@ -170,7 +170,7 @@ impl State {
         }
     }
 
-    fn song_texture(&mut self, ctx: &egui::Context, app: &Application, lane: &SongLane, duration_ms: f64) -> TextureId {
+    pub(crate) fn song_texture(&mut self, ctx: &egui::Context, app: &Application, lane: &SongLane, duration_ms: f64) -> TextureId {
         let bins = app.active_waveform();
         let wave = (bins.as_ptr() as usize, bins.len(), app.waveform_revision());
         if self.mipmap.as_ref().is_none_or(|(k, _)| *k != wave) {
@@ -339,14 +339,14 @@ fn row_rect(ui: &mut egui::Ui, height: f32, label: &str) -> (Rect, egui::Painter
 }
 
 /// One textured quad over the row's time area, which lines up with the timeline's.
-fn paint_texture(painter: &egui::Painter, rect: Rect, header_w: f32, id: TextureId) {
+pub(crate) fn paint_texture(painter: &egui::Painter, rect: Rect, header_w: f32, id: TextureId) {
     let area = Rect::from_min_max(pos2(rect.left() + header_w, rect.top()), rect.max);
     if area.width() > 0.0 {
         painter.image(id, area, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
 }
 
-fn status_note(status: &RowStatus) -> String {
+pub(crate) fn status_note(status: &RowStatus) -> String {
     match status {
         RowStatus::Ready => String::new(),
         RowStatus::UnsupportedMode { mode } => {
@@ -364,7 +364,7 @@ fn status_note(status: &RowStatus) -> String {
 
 /// Badge fill and text color per star-rating tier (osu! difficulty colors; dark ink up to Insane,
 /// white on Expert, Expert+ and Unrated).
-fn tier_colors(tier: Tier) -> (Color32, Color32) {
+pub(crate) fn tier_colors(tier: Tier) -> (Color32, Color32) {
     let ink = Color32::from_rgb(0x09, 0x09, 0x0b);
     match tier {
         Tier::Easy => (Color32::from_rgb(0x4f, 0xc0, 0xff), ink),

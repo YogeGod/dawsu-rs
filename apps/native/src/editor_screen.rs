@@ -84,7 +84,7 @@ impl Native {
                 }
             }
             Some(inspector::Ask::MergeSettings) => self.inspector.open_merge_settings(&self.app),
-            Some(inspector::Ask::TrackColor { keys, label, current, at }) => self.color_popover.open_at(&ctx, at, color_popover::ColorTarget::HitsoundTracks { keys, label, current }),
+            Some(inspector::Ask::TrackColor { keys, label, current, at }) => self.color_popover.open_at(ctx, at, color_popover::ColorTarget::HitsoundTracks { keys, label, current }),
             None => {}
         }
         match zone_outcome.track_ask {
@@ -127,6 +127,12 @@ impl Native {
                 self.view.start_ms = scroll;
                 self.view.clamp_start(self.song.duration_ms, width_px);
             }
+            // A row opened from the Overview: the playhead goes to its time, centred (P3-02b M2).
+            if let Some(ms) = self.overview.centre.take() {
+                self.app.seek(ms);
+                self.view.start_ms = ms - f64::from(width_px) * self.view.ms_per_px / 2.0;
+                self.view.clamp_start(self.song.duration_ms, width_px);
+            }
             let prev_start_ms = self.view.start_ms;
             let snap = self.scene.as_ref().map(keysounds::SnapScene::of).unwrap_or_default();
             let draw_key = if self.keys_mode {
@@ -158,7 +164,7 @@ impl Native {
             self.inspector.view = (self.view.start_ms, f64::from(area.width() - timeline::header_width(ctx.content_rect().width())) * self.view.ms_per_px);
 
             for action in actions { match action {
-                timeline::Action::Keys(roll::Ask::TrackColor { track_id, label, current, at }) => self.color_popover.open_at(&ctx, at, color_popover::ColorTarget::KeysoundTrack { track_id, label, current }),
+                timeline::Action::Keys(roll::Ask::TrackColor { track_id, label, current, at }) => self.color_popover.open_at(ctx, at, color_popover::ColorTarget::KeysoundTrack { track_id, label, current }),
                 timeline::Action::Keys(ask) => self.roll.run(&mut self.app, ask),
                 timeline::Action::OpenMixer => {
                     if !self.app.preferences().show_controller {
@@ -268,7 +274,7 @@ impl Native {
                 }
                 timeline::Action::SelectLane { members, click, shown } => lane_select::apply(&mut self.app, &members, click, &shown),
                 timeline::Action::Colour { keys, colour } => if let Err(e) = self.app.set_lanes_color(&keys, colour.as_deref()) { self.app.set_error(Some(e)); },
-                timeline::Action::OpenTrackColor { keys, label, current, at } => self.color_popover.open_at(&ctx, at, color_popover::ColorTarget::HitsoundTracks { keys, label, current }),
+                timeline::Action::OpenTrackColor { keys, label, current, at } => self.color_popover.open_at(ctx, at, color_popover::ColorTarget::HitsoundTracks { keys, label, current }),
                 // Mute and solo toggle the lane as the Tauri lane headers do, then the rows show it.
                 // Mute and solo the row's lanes together, as the Tauri lane headers do (`mix_lanes`).
                 timeline::Action::RowMix { keys, mute } => {
@@ -287,7 +293,7 @@ impl Native {
                 }
                 timeline::Action::Fit => {
                     self.follow.suspend_if_playing(self.app.is_playing());
-                    self.fit_timeline(&ctx);
+                    self.fit_timeline(ctx);
                 }
                 timeline::Action::Toggle(id) => {
                     let on = menus::toggle(&self.app, id).unwrap_or(false);

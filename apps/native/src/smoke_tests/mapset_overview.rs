@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 /// The synthetic `[Hitsounds]` + `[Hard]` mapset plus `[Easy]` and `[Normal]`; returns the folder
 /// and the `[Hard]` path.
-fn four_diff_mapset(scratch: &Scratch) -> (PathBuf, PathBuf) {
+pub(super) fn four_diff_mapset(scratch: &Scratch) -> (PathBuf, PathBuf) {
     let (_, hard) = copy_synthetic_multi_diff(scratch);
     let text = fs::read_to_string(&hard).expect("read Hard");
     for (version, hits) in [("Easy", 2), ("Normal", 3)] {
@@ -21,7 +21,7 @@ fn four_diff_mapset(scratch: &Scratch) -> (PathBuf, PathBuf) {
 }
 
 /// Steps until the overview lists all 4 difficulties and no summary job runs.
-fn settle_overview(harness: &mut Harness<'_, Native>) {
+pub(super) fn settle_overview(harness: &mut Harness<'_, Native>) {
     step_until(harness, Duration::from_secs(10), |n| n.app.mapset_overview().rows.len() == 4 && !n.app.mapset_overview_in_flight());
     harness.run_steps(3);
 }

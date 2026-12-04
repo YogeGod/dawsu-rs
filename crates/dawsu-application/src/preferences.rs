@@ -118,6 +118,10 @@ pub struct Preferences {
     /// drag; `None` is the panel's default height.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mapset_overview_height: Option<f32>,
+    /// A newly opened mapset lands on the Overview screen (P3-02b SD2, default `true`); off opens
+    /// it straight in the editor.
+    #[serde(default = "default_true")]
+    pub open_mapset_in_overview: bool,
 }
 
 /// Colour scheme preset and optional per-token HSB overrides stored in preferences.
@@ -233,6 +237,7 @@ impl Default for Preferences {
             vst3_always_on_top: false,
             show_mapset_overview: true,
             mapset_overview_height: None,
+            open_mapset_in_overview: true,
         }
     }
 }
@@ -584,6 +589,8 @@ mod tests {
         assert!(old.show_mapset_overview, "old files load with the overview shown (OD2)");
         assert_eq!(old.mapset_overview_height, None);
         assert!(Preferences::default().show_mapset_overview);
+        assert!(old.open_mapset_in_overview, "old files without the field open mapsets in the Overview (P3-02b SD2)");
+        assert!(Preferences::default().open_mapset_in_overview);
 
         let fixture = Scratch::new("prefs_mapset_overview");
         let root = fixture.path("data");

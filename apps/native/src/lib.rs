@@ -58,6 +58,7 @@ mod menus;
 mod midi_import;
 mod mixer;
 mod osu_link_ui;
+mod overview_screen;
 mod menus_data;
 mod palette;
 mod popovers;
@@ -244,6 +245,8 @@ pub struct Native {
     osu_link_rx: Option<std::sync::mpsc::Receiver<osu_link_ui::OsuLinkDone>>,
     /// `F12` runtime debug drawer (`DebugOptions` + live theme tokens).
     debug_drawer: debug_drawer::DebugDrawer,
+    /// The Overview screen (P3-02b): which screen shows, its selection and a pending open.
+    pub(crate) overview: overview_screen::State,
     #[cfg(test)]
     pub(crate) open_map_dialog_requests: usize,
     #[cfg(test)]
@@ -325,6 +328,7 @@ impl Native {
             last_zoom: initial_zoom,
             osu_link_rx: None,
             debug_drawer: debug_drawer::DebugDrawer::default(),
+            overview: overview_screen::State::default(),
             #[cfg(test)]
             open_map_dialog_requests: 0,
             #[cfg(test)]
@@ -342,6 +346,7 @@ impl Native {
         #[cfg(not(test))]
         if let Some(map) = rfd::FileDialog::new().add_filter("osu! difficulty", &["osu"]).pick_file() {
             self.app.request_open(map);
+            self.overview.arm_origin();
             self.start.home = false;
         }
     }
@@ -354,6 +359,7 @@ impl Native {
         #[cfg(not(test))]
         if let Some(path) = rfd::FileDialog::new().set_title("Import an .osz").add_filter("osu! beatmap archive", &["osz"]).pick_file() {
             self.app.request_open(path);
+            self.overview.arm_origin();
             self.start.home = false;
         }
     }
@@ -507,7 +513,11 @@ impl Native {
         let ctx = ui.ctx().clone();
         self.app.poll();
         self.prefs.poll_updates(&ctx);
+        let linking = self.osu_link_rx.is_some();
         self.poll_osu_link(&ctx);
+        if linking && self.osu_link_rx.is_none() {
+            self.overview.arm_origin();
+        }
         self.roll.poll_background(&ctx, &mut self.app);
         let closing = closing::guard(&ctx, &mut self.app, &mut self.closing, &self.update_state, &mut self.prefs.update_armed);
         let path = self.app.document().map(|d| d.path.clone());
@@ -551,8 +561,9 @@ impl Native {
         let mut pending_audio_drop = Vec::new();
         if let Some(file) = osu_link_ui::resolve_dropped_path(&dropped) {
             self.app.request_open(file);
+            self.overview.arm_origin();
             self.start.home = false;
-        } else if !dropped.is_empty() && !self.start.home && !self.keys_mode && !self.app.is_busy() {
+        } else if !dropped.is_empty() && !self.start.home && !self.keys_mode && !self.app.is_busy() && self.overview.is_editor() {
             pending_audio_drop = timeline_dnd::audio_files_in(&dropped);
         }
         self.token = Some(token);
@@ -584,6 +595,8 @@ impl Native {
             ctx.request_repaint();
             self.inspector.objects = self.song.points.iter().map(|p| p.1).collect();
         }
+        self.overview_frame(self.app.document().is_none() || self.start.home);
+        let editor = self.overview.is_editor();
         // PR #174: auto-open drum instrument picker once when opening a `vst3_kit` starter map with no VST3 loaded.
         if let Some(scene) = self.scene.as_ref()
             && scene.starter_mode == Some("vst3_kit")
@@ -628,7 +641,7 @@ impl Native {
         }
         // Keys run the editor's keymap (the Tauri app's shortcuts: tools 1-4, Delete, Ctrl+Z, Space...),
         // except while the time readout holds typed text or a modal dialog is open.
-        if !other_modal && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {
+        if !other_modal && editor && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {
             self.lane_menu.open = None;
             self.tool_picker = None;
             self.palette.open();
@@ -640,7 +653,12 @@ impl Native {
                 self.roll.refresh(&mut self.app);
             }
         }
-        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !other_modal && !self.start.home && self.lane_menu.open.is_none() && self.tool_picker.is_none() && !self.color_popover.is_open() && !ctx.egui_wants_keyboard_input();
+        let mut overview_ask = None;
+        // F2 goes between the screens (never in Keysounds mode or on Start).
+        if self.app.document().is_some() && !self.start.home && !self.keys_mode && !other_modal && !self.palette.is_open() && !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, overview_screen::SHORTCUT)) {
+            self.overview.screen = if editor { overview_screen::Screen::Overview } else { overview_screen::Screen::Editor };
+        }
+        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !other_modal && !self.start.home && editor && self.lane_menu.open.is_none() && self.tool_picker.is_none() && !self.color_popover.is_open() && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
         // Keys over a floating window (Export, a menu) belong to it,
         // not the timeline behind it; Space still plays.
@@ -751,6 +769,9 @@ impl Native {
                 self.app.key(chord);
             }
             }
+        } else if self.app.document().is_some() && !self.start.home && !editor && !transport::typing(&self.transport) && !self.palette.is_open() && !other_modal && !ctx.egui_wants_keyboard_input() {
+            // The Overview's own keys (plan § 8.1 C1): rows, open, play, Save, Open, Help.
+            overview_ask = self.overview_keys(&ctx);
         } else if (self.app.document().is_none() || self.start.home)
             && !self.palette.is_open()
             && !other_modal
@@ -797,6 +818,7 @@ impl Native {
                 active_lane_deletable: scene.and_then(|s| s.lanes.get(active)).is_some_and(|l| l.can_delete),
                 original_snapshot: self.app.has_original_snapshot(),
                 undo_revert: self.app.can_undo_revert(),
+                overview: !editor,
             }
         };
         let menu_checks = menus::Checks { map_preview: self.map_preview, used_only: self.lane_options.used.is_some(), show_waveform: self.view.show_waveform, sound_first: self.view.sound_first, playback_start: self.playback_start, rules };
@@ -815,7 +837,7 @@ impl Native {
                     let chip_max = top_bar::chip_max(ui, bar_rect.center().x);
                     header::map_chip(ui, &mut self.app, self.scene.as_ref(), chip_max);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        header_right = header::right(ui, &mut self.app);
+                        header_right = header::right(ui, &mut self.app, editor, editor && !self.keys_mode);
                         ui.add_space(8.0);
                         // Transport centred on the window, clipped to the gap between map_chip and Export….
                         let transport_slot = ui.available_rect_before_wrap();
@@ -837,12 +859,16 @@ impl Native {
         if header_right.export {
             self.export.open = true;
         }
+        if (header_right.overview || matches!(asked, Some(menus::Ask::Window("mapsetOverview")))) && !self.keys_mode {
+            self.overview.screen = overview_screen::Screen::Overview;
+        }
         {
                 match asked {
                     Some(menus::Ask::OpenMap) => self.pick_and_open_map(),
                     Some(menus::Ask::Window("importOsz")) => self.pick_and_import_osz(),
                     Some(menus::Ask::Window("shortcuts")) => self.prefs.show_tab("shortcuts"),
-                    Some(menus::Ask::Palette) => self.palette.open(),
+                    Some(menus::Ask::Palette) if editor => self.palette.open(),
+                    Some(menus::Ask::Palette) => {}
                     Some(menus::Ask::PlaybackStart(mode)) => self.playback_start = mode,
                     Some(menus::Ask::KeysHistory(undo)) => {
                         self.roll.send(&mut self.app, serde_json::json!({ "kind": if undo { "undo" } else { "redo" } }));
@@ -955,16 +981,27 @@ impl Native {
             self.mixer_rect = None;
             self.zones = workspace_zones::ZoneRects::default();
             self.view.mixer = false;
+            let opening = self.app.is_busy() || self.app.has_pending_open();
             egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::palette().canvas)).show(ui, |ui| {
                 if let Some(start::Ask::Preferences(tab)) = start::show(ui, &mut self.app, &mut self.start) {
                     self.prefs.show_tab(tab);
                 }
             });
+            if !opening && (self.app.is_busy() || self.app.has_pending_open()) {
+                self.overview.arm_origin();
+            }
+            self.app.request_mapset_overview(false, None);
+        } else if !self.overview.is_editor() {
+            // The Overview screen in place of the editor body (plan § 8.2 M3, M5).
+            self.mixer_rect = None;
+            self.zones = workspace_zones::ZoneRects::default();
+            self.app.request_mapset_overview(!self.keys_mode, self.start.songs_cache());
+            self.show_overview(ui, overview_ask);
         } else {
         self.show_editor(ui, &ctx, &path, other_modal);
         }
 
-        if self.keys_mode || other_modal || self.palette.is_open() {
+        if self.keys_mode || other_modal || self.palette.is_open() || !self.overview.is_editor() {
             self.lane_menu.open = None;
         }
         let rules = lane_menu::Ctx {
@@ -1071,7 +1108,7 @@ impl Native {
             self.tool_picker = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())).or_else(|| Some(ctx.content_rect().center()));
         }
         if let Some(at) = self.tool_picker {
-            let mut close = other_modal || showing_start || self.keys_mode || ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            let mut close = other_modal || showing_start || self.keys_mode || !self.overview.is_editor() || ctx.input(|i| i.key_pressed(egui::Key::Escape));
             let resp = egui::Area::new(egui::Id::unique("tool-picker"))
                 .order(egui::Order::Foreground)
                 .fixed_pos(at)
