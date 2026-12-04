@@ -21,7 +21,8 @@
     "quick": [
       "cargo check --workspace --tests --message-format=short",
       "cargo test -p dawsu-application --test busy_guard --locked --quiet",
-      "cargo test -p dawsu-application --test drum_rows_when_off --locked --quiet"
+      "cargo test -p dawsu-application --test drum_rows_when_off --locked --quiet",
+      "cargo test -p dawsu-application --test stale_job_status --locked --quiet"
     ],
     "full": [
       "node tools/verify-handoff.mjs --auto --nextest"
