@@ -4,7 +4,7 @@
 
 use super::{
     CRAMPED_SIZE, assert_label_in_viewport, build_harness, build_harness_with_size,
-    copy_fixture_map, open_copied_map,
+    copy_fixture_map, open_copied_map, settle_jobs,
 };
 use dawsu_test_support::Scratch;
 use eframe::egui;
@@ -74,7 +74,9 @@ fn drum_map_setup_two_pane_lifecycle_and_no_legacy_arrows() {
         "each sound row should paint a leading grip drag handle"
     );
 
-    // + New Map creates a saved custom drum map and activates it.
+    // + New Map creates a saved custom drum map and activates it, once the preset list the
+    // window asked for on opening is read (drum map actions are refused while a job runs).
+    settle_jobs(&mut harness, "before + New Map");
     harness.get_by_label("+ New Map").click();
     harness.run_steps(3);
     let view = harness.state().drum_view.as_ref().unwrap();
@@ -88,12 +90,14 @@ fn drum_map_setup_two_pane_lifecycle_and_no_legacy_arrows() {
 
     // + Add Sound appends a new row to the active custom map.
     let rows_before = view.rows.len();
+    settle_jobs(&mut harness, "before + Add Sound");
     harness.get_by_label("+ Add Sound").click();
     harness.run_steps(3);
     let rows_after = harness.state().drum_view.as_ref().unwrap().rows.len();
     assert_eq!(rows_after, rows_before + 1, "+ Add Sound should append a row");
 
     // Copy duplicates the active map into another custom map.
+    settle_jobs(&mut harness, "before Copy");
     harness.get_by_label("Copy").click();
     harness.run_steps(3);
     assert_eq!(
@@ -111,6 +115,7 @@ fn drum_map_setup_two_pane_lifecycle_and_no_legacy_arrows() {
     );
 
     // Removing the copied custom map drops the custom count back to 1.
+    settle_jobs(&mut harness, "before Remove drum map");
     harness.get_by_label("Remove drum map").click();
     harness.run_steps(3);
     assert_eq!(
@@ -129,6 +134,7 @@ fn drum_map_setup_two_pane_lifecycle_and_no_legacy_arrows() {
 
     // Selecting a built-in preset switches back and disables Remove.
     let builtin_name = dawsu_hitsounding::drums::DEFAULT_OSU_KIT_NAME;
+    settle_jobs(&mut harness, "before choosing the built-in kit");
     harness.get_by_label(builtin_name).click();
     harness.run_steps(3);
     let view = harness.state().drum_view.as_ref().unwrap();
@@ -158,6 +164,7 @@ fn drum_map_setup_grip_drag_reorders_rows_and_mute_syncs_across_reopen() {
         harness.get_by_label("Drums").click();
         harness.run_steps(3);
 
+        settle_jobs(&mut harness, "before the grip drag");
         let initial_rows = harness.state().drum_view.as_ref().unwrap().rows.clone();
         assert!(initial_rows.len() >= 4, "kit should have at least 4 rows");
         let first_name = initial_rows[0].name.clone();
@@ -204,6 +211,7 @@ fn drum_map_setup_grip_drag_reorders_rows_and_mute_syncs_across_reopen() {
             .unwrap_or(&after_drag[0])
             .clone();
         let mute_label = format!("Mute {}", target_row.name);
+        settle_jobs(&mut harness, "before Mute");
         harness
             .query_all_by_label(&mute_label)
             .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
@@ -238,6 +246,7 @@ fn drum_map_setup_grip_drag_reorders_rows_and_mute_syncs_across_reopen() {
     reopened.run_steps(3);
     reopened.get_by_label("Drums").click();
     reopened.run_steps(3);
+    settle_jobs(&mut reopened, "after reopening Drum Map Setup");
 
     let persisted_rows = &reopened.state().drum_view.as_ref().unwrap().rows;
     assert_eq!(persisted_rows[0].name, reordered_second_name, "reordered row 0 should persist");
@@ -517,14 +526,7 @@ fn applies_a_seeded_sample_preset(scratch_name: &str, via_drums_mode: bool) {
     harness.run_steps(2);
     harness.get_by_label("Apply").click();
     harness.run_steps(1);
-    for _ in 0..400 {
-        harness.run_steps(1);
-        let state = harness.state();
-        if !state.app.sample_preset_job_running() && state.drum_ui.setup_ui.presets.status.is_some() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    settle_jobs(&mut harness, "after Apply");
     harness.run_steps(2);
     let status = harness.state().drum_ui.setup_ui.presets.status.clone();
     let status = status.expect("Apply reports").expect("Apply succeeds");
