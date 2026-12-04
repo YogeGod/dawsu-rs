@@ -246,3 +246,47 @@ Estimate for the new work: SCR-1a 110 + SCR-1b 110 + SCR-2 60 min, about 4.7 h p
 2. `transport::show` can be drawn outside the editor's top bar unchanged. If it assumes editor state, SCR-1a draws a slim copy (play/pause, clock, BPM) from the same `Application` calls.
 3. `grid::marks` gives correct bar numbers for the anchor at whole-song zoom. If the thinning is not enough, the ruler uses `TempoMap::ruler_ticks` directly.
 4. The overview job finishes in under about 1 s for a 12-difficulty mapset. If not, rows appear as they arrive (they already do), and the spinner shows until the first row.
+
+## 8. Revision 1 (plan review 2026-12-04, Changes requested; supersedes sections 3-5 where they differ)
+Owner grilling round 2 (2026-12-04) confirmed: zoom 1x-8x, ruler click seeks only, follow pauses 2 s after a manual scroll, hover shows time, volume % and the double-click hint.
+Each Critical and Major finding was checked against `5ced885` code before folding.
+
+### 8.1 Critical
+- **C1 / SD7. Input isolation on the Overview.** `keys_free` (`apps/native/src/lib.rs:641`) has no screen check, and plain Up/Down are `navUp`/`navDown` ("Move selected hits to the lane above/below", `crates/dawsu-application/src/commands.rs:364-378`), so Up on the Overview would move hits in the hidden anchor. Audio drops (`lib.rs:554`) are gated only on `!start.home`.
+  - `keys_free`, `pending_audio_drop`, quasimode tool keys, tap-record, the lane menu and palette/menu editing commands are all off when `screen != Editor`.
+  - The Overview has its own key path, modelled on the Start-screen whitelist: Space (play), Enter (open), Up/Down (row selection, consumed before the keymap), the Overview shortcut, Save, Open and Help.
+  - `menus::Rules` gets `overview: bool` that disables the Edit-menu mutators. Ctrl+Z on the Overview does nothing until P3-05 S6 routes it to curve undo.
+  - Tests (SCR-1a): `overview_keys_never_edit` (Up, Down, Delete, Ctrl+V, Ctrl+Z, 1-4, A-L with a live selection; `.osu` bytes, `history.version()` and selected hits unchanged), `overview_audio_drop_is_ignored`, `overview_edit_menu_disabled`.
+
+### 8.2 Major
+- **M1. Entry trigger.** `screen = Overview` when a new document lands (path change or `document_generation` change) and either the normalised folder changed (`strip_unc_prefix`, case-folded on Windows) or the open came from Start, a drop, `.osz`, an osu! link or File > Open (a native `open_origin`). Same-folder switches from the Overview or the diff strip, and Revert, keep the screen. The SD2 preference (`open_mapset_in_overview` off) skips all of this. Tests: `reopening_same_mapset_from_start_shows_overview`, `osu_link_open_shows_overview`, `revert_keeps_editor`.
+- **M2. Open sequencing.** `pending_centre` does not exist (only `follow_ui.rs:14 pending_centre_snap`). SCR-1a adds a native `PendingOpen { path, ms }`:
+  - set on double-click/Enter/button, then `request_open`; if that returns busy with nothing queued (`app_save_io.rs:999-1001`), show the busy toast and clear;
+  - when `document().path == path` after the new-map reset: `screen = Editor`, centre `ms`, clear;
+  - clear without switching on prompt cancel (no pending open, document unchanged), on error, or when another path opens.
+  - Unreadable rows never open (tooltip says why). Unsupported-mode rows open like today's diff strip does.
+  - Tests: `open_failure_stays_on_overview`, `cancelled_prompt_drops_pending_open`, the existing busy test.
+- **M3. Job visibility.** `lib.rs` calls `request_mapset_overview(screen == Overview && !keys_mode && !showing_start, songs)` exactly once per frame on every path, because only the deleted panel ever passed `false`. Test: `editor_screen_runs_no_overview_job`.
+- **M4. P3-03 findings vs. hidden gating.** P3-03's integrity check runs only while the overview is visible, but its S7 markers live in the editor. Decision SD8 needed before P3-03 S6/S7 are queued (owner question in the grilling round).
+- **M5. Frame layout and the transport.** The top bar already draws `transport::show` (`lib.rs:818-821`) whenever Start is not showing; a second copy would clash on egui ids and typing state.
+  - Keep the top-bar transport and map chip. The Overview header holds only the "Listening to" switcher, zoom and legend.
+  - Overview frame = top bar, then the Overview central panel **instead of** ribbon, status bar, workspace zones and the editor central panel. Panel toggles in `header::right` are hidden on the Overview.
+  - Step 0 of SCR-1a: extract the editor body from `lib.rs` into `editor_screen.rs` (net shrink) and record the architecture-test headroom.
+- **M6. Smoke harness.** `open_copied_map` (`smoke_tests/mod.rs`) is used by 26 smoke files that drive the editor. It ends with `screen = Editor` (today's behaviour); a new `open_copied_map_to_overview` serves the Overview tests, and `opening_a_mapset_shows_the_overview_screen` covers the real default. The PR states that no existing assertion changed.
+  - SCR-1a is split: **SCR-1a** (shell, SD7 input isolation, entry/exit, PendingOpen, prefs, about 120 min) and **SCR-1a2** (panel removal, test moves, about 60 min; needs SCR-1a).
+- **M7. Zoom detail.** UV zoom alone adds no detail at 8x and blurs dense streams. At zoom > 2x, keep the one textured quad and overdraw the visible hits as shapes, found with `partition_point`. The invariant becomes "one textured quad per row, plus visible-hit shapes above 2x". `TEX_W = min(4096, max_texture_side)`. The zoom test runs at a fixed 1024 px lane and compares column centres.
+
+### 8.3 Minor
+- m1: "volume at playhead" in the info strip is the last hit's volume before the playhead (`DiffSummary` has only `hits`).
+- m2: `leaves_room_for_lanes_at_1024x640` and `lists_every_diff_in_order` are **replaced** (their editor-under-panel assertions no longer apply), each with its reason in the PR; nothing is weakened.
+- m3: kiai uses the Song texture's kiai colour, not `cycle_tint` (which P3-04 S5's cycle region uses).
+- m4: only one Master row: P3-03's resolved master, else the first `is_hs`; other HS rows draw normally.
+- m5: `show_mapset_overview` / `mapset_overview_height` are removed (`Preferences` is `#[serde(default)]` without `deny_unknown_fields`); a test loads an old prefs file with both keys.
+- m6: `grid::marks` takes `&Spec`, built from the anchor's `TempoMap`.
+- m8: opening mapset B from Start while A is open shows the Overview loading state, not A's editor, until B lands.
+
+### 8.4 Added risks
+- R10 keyboard or drop edits on a hidden anchor: `overview_keys_never_edit`.
+- R11 sticky job flag: `editor_screen_runs_no_overview_job`.
+- R12 harness breakage: unchanged pass count of the 26 editor smoke files.
+- Unchecked: modal dialogs (Copy, prompts) over the Overview central panel (SCR-2 step 0 checks the Copy dialog); job time for 12 difficulties; LINEAR aliasing at 1x on high-DPI (manual check).
