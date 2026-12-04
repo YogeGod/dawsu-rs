@@ -262,7 +262,7 @@ fn copy_hitsounds_validation_cancel_hygiene_and_review_write_flow() {
     harness
         .get_by_role_and_label(
             egui::accesskit::Role::CheckBox,
-            "Mute unmatched slider and spinner ends",
+            crate::hs_labels::COPY_MUTE_BY_DIVISOR,
         )
         .click();
     harness.run_steps(3);
@@ -276,7 +276,7 @@ fn copy_hitsounds_validation_cancel_hygiene_and_review_write_flow() {
         .expect("Beat divisors text input should be accessible by role and label");
     assert!(
         !div_input.accesskit_node().is_disabled(),
-        "Beat divisors input must enable once Mute unmatched slider and spinner ends is checked"
+        "Beat divisors input must enable once Mute slider ends by beat divisor is checked"
     );
     div_input.click();
     harness.run_steps(2);

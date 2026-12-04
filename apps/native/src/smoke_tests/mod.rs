@@ -10,6 +10,7 @@ mod cycle_ruler;
 mod drum_map_setup;
 mod export_copy;
 mod f8_problems;
+mod hs_labels;
 mod fix04_follow_and_snap;
 mod fix05_scroll_zoom;
 mod fix06_drumstick_cursor;

@@ -88,7 +88,6 @@ pub const MENUS: [(&str, &[Row]); 6] = [
         Row::Item { id: "copyHitsounds", label: "Copy hitsounds…", command: None },
         Row::Item { id: "sharedBase", label: "Shared Base layer…", command: None },
         Row::Item { id: "keysounds", label: "Keysounds & VST3…", command: None },
-        Row::Item { id: "exportStyle", label: "Generate export style", command: None },
         Row::Separator,
         Row::Item { id: "hsMode", label: "Hitsounding mode", command: None },
         Row::Separator,

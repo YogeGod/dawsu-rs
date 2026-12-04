@@ -39,6 +39,7 @@ mod edit_dialogs;
 mod event_color;
 mod follow_ui;
 mod hit_card;
+mod hs_labels;
 mod export;
 mod input;
 mod keysound_keys;

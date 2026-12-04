@@ -121,7 +121,7 @@ impl CopyDialog {
             return Err("The start index must be a whole number from 2 to 2147483647.");
         }
         if !(self.leniency.is_finite() && (0.0..=1000.0).contains(&self.leniency)) {
-            return Err("Enter a timing tolerance from 0 to 1000 ms.");
+            return Err("Enter a Match within value from 0 to 1000 ms.");
         }
         let (Some(beat_divisors), Some(muted_divisors)) = (divisors(if self.mute { &self.divisors } else { DEFAULT_DIVISORS }), divisors(if self.mute { &self.muted_divisors } else { DEFAULT_MUTED_DIVISORS })) else {
             return Err("Use positive whole numbers for beat divisors.");
@@ -209,7 +209,7 @@ impl CopyDialog {
                     for ((_, on), (label, name)) in self.targets.iter_mut().zip(&target_labels) {
                         crate::chrome::switch_row(ui, on, label, true).on_hover_text(name);
                     }
-                    row(ui, "Timing tolerance (ms)", true, &mut |ui, label_id| {
+                    row(ui, crate::hs_labels::MATCH_WITHIN, true, &mut |ui, label_id| {
                         ui.add(egui::DragValue::new(&mut self.leniency).range(0.0..=1000.0).speed(0.5)).labelled_by(label_id);
                     });
                     row(ui, "Unmatched target hits", true, &mut |ui, label_id| {
@@ -222,11 +222,11 @@ impl CopyDialog {
                             .response
                             .labelled_by(label_id);
                     });
-                    crate::chrome::switch_row(ui, &mut self.later_wins, "Later moment wins on nearby hits", true);
+                    crate::chrome::switch_row(ui, &mut self.later_wins, crate::hs_labels::LATER_WINS, true);
                     crate::chrome::switch_row(ui, &mut self.hitsounds, "Copy hitsounds", true);
                     crate::chrome::switch_row(ui, &mut self.bodies, "Copy slider-body sounds", self.hitsounds);
                     crate::chrome::switch_row(ui, &mut self.sets, "Copy sample sets and indexes", true);
-                    crate::chrome::switch_row(ui, &mut self.volumes, "Copy volumes", true);
+                    crate::chrome::switch_row(ui, &mut self.volumes, crate::hs_labels::COPY_VOLUMES, true);
                     crate::chrome::switch_row(ui, &mut self.keep5, "Keep target hits at 5%", self.volumes);
                     egui::CollapsingHeader::new("Advanced options").id_salt(("copy-advanced", self.open_id)).default_open(expand_advanced).show(ui, |ui| {
                         row(ui, "Start index", true, &mut |ui, label_id| {
@@ -235,13 +235,13 @@ impl CopyDialog {
                         crate::chrome::switch_row(ui, &mut self.never_silent, "Never create silent hitnormals", true);
                         crate::chrome::switch_row(ui, &mut self.storyboard, "Copy storyboard samples", true);
                         let slider_audio = self.slider_audio();
-                        crate::chrome::switch_row(ui, &mut self.ticks, "Add timed samples at slider ticks", slider_audio);
-                        crate::chrome::switch_row(ui, &mut self.slides, "Add timed samples during slides", slider_audio);
+                        crate::chrome::switch_row(ui, &mut self.ticks, crate::hs_labels::COPY_TICK_SAMPLES, slider_audio);
+                        crate::chrome::switch_row(ui, &mut self.slides, crate::hs_labels::COPY_SLIDE_SAMPLES, slider_audio);
                         ui.label(RichText::new("Timed storyboard samples play independently of slider tracking and preserve the existing slider sounds.").small().weak());
                         ui.label(RichText::new("Enable Keep unmatched hits, Copy hitsounds, and Copy sample sets and indexes to add timed samples.").small().weak());
                         crate::chrome::switch_row(ui, &mut self.satisfied, "Skip samples a target hit already plays", self.storyboard);
                         crate::chrome::switch_row(ui, &mut self.whenever, "Skip samples at any hit", self.storyboard);
-                        crate::chrome::switch_row(ui, &mut self.mute, "Mute unmatched slider and spinner ends", true);
+                        crate::chrome::switch_row(ui, &mut self.mute, crate::hs_labels::COPY_MUTE_BY_DIVISOR, true);
                         let mute = self.mute;
                         row(ui, "Beat divisors (highest priority first)", mute, &mut |ui, label_id| {
                             let w = ui.available_width().max(120.0);
@@ -331,7 +331,7 @@ mod tests {
     #[test]
     fn out_of_range_fields_give_tauri_s_messages() {
         assert_eq!(CopyDialog { targets: vec![(PathBuf::from("x"), false)], ..dialog() }.check().unwrap_err(), "Select at least one target difficulty.");
-        assert_eq!(CopyDialog { leniency: 2000.0, ..dialog() }.check().unwrap_err(), "Enter a timing tolerance from 0 to 1000 ms.");
+        assert_eq!(CopyDialog { leniency: 2000.0, ..dialog() }.check().unwrap_err(), "Enter a Match within value from 0 to 1000 ms.");
         assert_eq!(CopyDialog { mute: true, divisors: "1, 0".into(), ..dialog() }.check().unwrap_err(), "Use positive whole numbers for beat divisors.");
         assert!(CopyDialog { mute: false, divisors: "junk".into(), ..dialog() }.check().is_ok(), "unused while muting is off");
         assert!(CopyDialog { mute: true, muted_index: "x".into(), ..dialog() }.check().is_err());
@@ -345,7 +345,7 @@ mod tests {
         assert_eq!(CopyDialog { start_index: 2_147_483_648, ..dialog() }.check().unwrap_err(), "The start index must be a whole number from 2 to 2147483647.");
 
         for bad in [-0.1, 1000.1, f64::NAN, f64::INFINITY] {
-            assert_eq!(CopyDialog { leniency: bad, ..dialog() }.check().unwrap_err(), "Enter a timing tolerance from 0 to 1000 ms.");
+            assert_eq!(CopyDialog { leniency: bad, ..dialog() }.check().unwrap_err(), "Enter a Match within value from 0 to 1000 ms.");
         }
         assert!(CopyDialog { leniency: 0.0, ..dialog() }.check().is_ok());
         assert!(CopyDialog { leniency: 1000.0, ..dialog() }.check().is_ok());
