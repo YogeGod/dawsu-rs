@@ -1181,7 +1181,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             &view.drop_geom,
             lanes_data,
             &mut view.lane_reorder,
-            !song_splitter_active && !app.is_busy() && app.drum_row_groups().is_none() && !view.pressing,
+            !song_splitter_active && !app.is_busy() && !view.pressing,
+            app.drum_row_groups().is_some(),
             app.preferences().step_pads_mode,
             &mut actions,
         );

@@ -323,3 +323,36 @@ fn assert_cells_under_headers(harness: &egui_kittest::Harness<'_, crate::Native>
         assert!((head - first).abs() <= 2.0, "{header:?} header at x={head}, cell at x={first}");
     }
 }
+
+/// PL-FINDING-1: in Drums, dragging a timeline lane header reorders the drum map rows, as the
+/// setup table's grip does, across sample sets (drum rows have no folders).
+#[test]
+fn drums_lane_header_drag_reorders_drum_rows() {
+    let scratch = Scratch::new("kittest-drum-header-reorder");
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Header (Tests) [Test].osu");
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map_path);
+    harness.get_by_label("Drums").click();
+    harness.run_steps(3);
+    assert!(harness.state().drum_view.as_ref().is_some_and(|v| v.enabled) && !harness.state().drum_ui.setup);
+    let lane_names = |h: &egui_kittest::Harness<'_, crate::Native>| h.state().lanes.rows.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+    let before = lane_names(&harness);
+    assert!(before.len() >= 3, "need three drum rows on the timeline, got {before:?}");
+    let (from, to) = {
+        let rects = &harness.state().view.header_rects;
+        let r0 = rects[0].1;
+        let r2 = rects[2].1;
+        (egui::pos2(r0.left() + 20.0, r0.center().y), egui::pos2(r0.left() + 20.0, r2.bottom() - 2.0))
+    };
+    harness.input_mut().events.push(egui::Event::PointerMoved(from));
+    harness.step();
+    harness.input_mut().events.push(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    harness.run_steps(2);
+    harness.input_mut().events.push(egui::Event::PointerMoved(to));
+    harness.run_steps(2);
+    harness.input_mut().events.push(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+    harness.run_steps(4);
+    let after = lane_names(&harness);
+    assert_eq!(after[0], before[1], "row 1 moves up: {before:?} -> {after:?}");
+    assert_eq!(after[2], before[0], "dragged row lands at index 2: {before:?} -> {after:?}");
+}

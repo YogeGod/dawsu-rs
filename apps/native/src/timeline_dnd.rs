@@ -257,12 +257,14 @@ fn resolve_reorder_target(
     geom: &LaneDropGeometry,
     lanes: &Lanes,
     pointer_y: f32,
+    drums: bool,
 ) -> Option<ReorderTarget> {
     let mut units: Vec<SiblingUnit> = Vec::new();
     for (slot, header_row) in lanes.header.iter().enumerate() {
         let HeaderRow::Lane(i) = *header_row else { continue };
         let row = &lanes.rows[i];
-        if row.group != drag.group || row.colour_key.is_empty() {
+        // Drum rows have no sample-set folders: any row can move past any other.
+        if (!drums && row.group != drag.group) || row.colour_key.is_empty() {
             continue;
         }
         let top = geom.rows_top + slot as f32 * geom.row_h;
@@ -350,6 +352,7 @@ pub fn handle_lane_reorder(
     lanes: &Lanes,
     drag_state: &mut Option<LaneReorderDrag>,
     enabled: bool,
+    drums: bool,
     step_pads_mode: bool,
     actions: &mut Vec<Action>,
 ) -> bool {
@@ -420,11 +423,11 @@ pub fn handle_lane_reorder(
             drag.dragging = true;
         }
         if drag.dragging {
-            drag.target = resolve_reorder_target(drag, geom, lanes, p.y);
+            drag.target = resolve_reorder_target(drag, geom, lanes, p.y, drums);
         }
     }
     // Over another sample-set folder's lanes: no target, lanes stay in their folder (P2-04).
-    let other_folder = drag.dragging && pos.is_some_and(|p| {
+    let other_folder = !drums && drag.dragging && pos.is_some_and(|p| {
         let slot = ((p.y - geom.rows_top) / geom.row_h).floor();
         slot >= 0.0 && matches!(lanes.header.get(slot as usize), Some(HeaderRow::Lane(i)) if lanes.rows[*i].group != drag.group)
     });
@@ -508,6 +511,21 @@ pub fn commit_lane_reorder(
     {
         app.set_error(Some(error));
     }
+}
+
+/// The drum map `MoveRow` for a header drag in Drums: the moving and target rows found by their
+/// primary lane's colour key, `to` counted after the moving row is taken out (PL-FINDING-1).
+pub fn drum_row_move(
+    drums: &[dawsu_application::drum_view::DrumRowSnapshot],
+    scene: &dawsu_application::view::SceneSnapshot,
+    moving_key: &str,
+    target_key: &str,
+    after: bool,
+) -> Option<(usize, usize)> {
+    let index_of = |key: &str| drums.iter().find(|d| d.row.and_then(|r| scene.lanes.get(r)).is_some_and(|l| l.colour_key == key))?.drum_row_index;
+    let (from, target) = (index_of(moving_key)?, index_of(target_key)?);
+    let to = target - usize::from(from < target) + usize::from(after);
+    (to != from).then_some((from, to))
 }
 
 /// Handles OS audio files (`.wav`/`.ogg`/`.mp3`/`.flac`) dropped onto the timeline lanes or empty space.

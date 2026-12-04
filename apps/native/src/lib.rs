@@ -1265,7 +1265,14 @@ impl Native {
                     }
                 }
                 timeline::Action::ReorderLanes { moving_key, target_key, after } => {
-                    timeline_dnd::commit_lane_reorder(&mut self.app, self.scene.as_ref(), &moving_key, &target_key, after);
+                    let drum_rows = self.scene.as_ref().and_then(|s| s.drum_rows.as_deref()).filter(|_| self.drum_view.as_ref().is_some_and(|v| v.enabled));
+                    if let Some(rows) = drum_rows {
+                        if let Some((from_index, to_index)) = self.scene.as_ref().and_then(|s| timeline_dnd::drum_row_move(rows, s, &moving_key, &target_key, after)) {
+                            drums::act(&mut self.app, &mut self.drums, dawsu_application::drum_view::DrumMapAction::MoveRow { from_index, to_index });
+                        }
+                    } else {
+                        timeline_dnd::commit_lane_reorder(&mut self.app, self.scene.as_ref(), &moving_key, &target_key, after);
+                    }
                 }
             } }
             if self.follow.mode != prev_follow {
