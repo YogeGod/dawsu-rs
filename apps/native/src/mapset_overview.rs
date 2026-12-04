@@ -7,6 +7,7 @@
 
 use dawsu_application::Application;
 use dawsu_application::WaveBin;
+use dawsu_application::desktop_services::SongsIndexCache;
 use dawsu_application::mapset_overview::{DiffSummary, RowStatus, SongLane, Tier, rounded_stars, sr_tier};
 use eframe::egui::{self, Color32, ColorImage, Rect, Sense, TextureHandle, TextureId, TextureOptions, pos2, vec2};
 use std::collections::HashMap;
@@ -111,11 +112,10 @@ impl Textures {
     }
 }
 
-/// The panel's state, kept in egui's memory so the View menu reaches it too.
+/// The panel's state, kept in egui's memory. On/off and the height are preferences
+/// (`show_mapset_overview`, `mapset_overview_height`).
 #[derive(Default)]
 pub(crate) struct State {
-    /// View › Mapset overview is off (shown by default, OD2).
-    pub(crate) hidden: bool,
     pub(crate) textures: Textures,
     mipmap: Option<((usize, usize, u64), crate::wave::WaveMipmap)>,
     /// The overview revision and history version the row duration was taken at.
@@ -194,25 +194,15 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
     state.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// View › Mapset overview: the checkbox row. Returns whether it was clicked (the menu closes).
-pub(crate) fn menu_row(ui: &mut egui::Ui, enabled: bool) -> bool {
-    let shared = state(ui.ctx());
-    let mut on = !lock(&shared).hidden;
-    let clicked = ui.add_enabled(enabled, egui::Checkbox::new(&mut on, "Mapset overview")).clicked();
-    if clicked {
-        lock(&shared).hidden = !on;
-    }
-    clicked
-}
-
 /// Draws the panel at the top of `ui`. `allowed` is false in Keysounds mode; `view` is the
-/// timeline's, whose room the panel keeps free. While it is not drawn, no summary job and no star
-/// lookup runs (minor fix 6).
-pub fn show(ui: &mut egui::Ui, app: &mut Application, allowed: bool, view: &crate::timeline::View) {
+/// timeline's, whose room the panel keeps free. `songs` is the Start screen's Songs index cache
+/// (star ratings come from it, off-thread); `None` leaves every row unrated. While the panel is
+/// not drawn, no summary job and no star lookup runs (minor fix 6).
+pub fn show(ui: &mut egui::Ui, app: &mut Application, allowed: bool, view: &crate::timeline::View, songs: Option<SongsIndexCache>) {
     let ctx = ui.ctx().clone();
     let shared = state(&ctx);
     let mut st = lock(&shared);
-    if !allowed || st.hidden || app.document().is_none() {
+    if !allowed || !app.preferences().show_mapset_overview || app.document().is_none() {
         app.request_mapset_overview(false, None);
         return;
     }
@@ -221,18 +211,55 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, allowed: bool, view: &crat
     let floor = editor_floor(app.row_height(), view.song_height, app.preferences().show_controller, view.mixer);
     let Some(max_h) = panel_max(ui.available_height(), floor) else {
         app.request_mapset_overview(false, None);
+        no_room_hint(ui);
         return;
     };
-    // Star ratings need the Start screen's Songs index cache, which this module cannot reach yet.
-    app.request_mapset_overview(true, None);
+    app.request_mapset_overview(true, songs);
     st.schedule_repaints(&ctx, app);
     let p = crate::theme::palette();
-    egui::Panel::top("mapset-overview")
+    let wanted = app.preferences().mapset_overview_height.filter(|h| h.is_finite()).unwrap_or(DEFAULT_H);
+    let resize_id = ui.scope_id().with(PANEL_ID).with("__resize");
+    let shown = egui::Panel::top(PANEL_ID)
         .resizable(true)
-        .default_size(DEFAULT_H.min(max_h))
+        .default_size(wanted.clamp(MIN_H, MAX_H).min(max_h))
         .size_range(MIN_H.min(max_h)..=max_h)
         .frame(egui::Frame::NONE.fill(p.panel))
         .show(ui, |ui| draw(ui, app, &mut st));
+    // The user's height is written when the edge is let go, never while a small window clamps it.
+    if ctx.read_response(resize_id).is_some_and(|r| r.drag_stopped()) {
+        let height = shown.response.rect.height();
+        app.update_preferences(|p| p.mapset_overview_height = Some(height));
+        app.save_preferences();
+    }
+}
+
+/// The panel's egui id salt (egui names its resize edge `<parent scope>.with(PANEL_ID).with("__resize")`).
+const PANEL_ID: &str = "mapset-overview";
+
+/// The no-room note's text.
+pub(crate) const NO_ROOM: &str = "Mapset overview needs more room: make the window taller or close the mixer";
+
+/// Ticked but no room (a small window, the mixer open): a short note at the top-right of the
+/// timeline area (below the Base strip, where the panel would be) instead of a silent gap. It
+/// floats on a filled frame, so it takes none of the timeline's height.
+fn no_room_hint(ui: &egui::Ui) {
+    let p = crate::theme::palette();
+    let area = ui.available_rect_before_wrap();
+    let at = pos2(area.right() - 8.0, area.top() + 4.0);
+    egui::Area::new(egui::Id::unique("mapset-overview-no-room"))
+        .fixed_pos(at)
+        .pivot(egui::Align2::RIGHT_TOP)
+        .interactable(false)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::new()
+                .fill(p.panel)
+                .stroke(egui::Stroke::new(1.0, p.border))
+                .corner_radius(4)
+                .inner_margin(egui::Margin::symmetric(6, 2))
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(NO_ROOM).size(11.0).color(p.muted));
+                });
+        });
 }
 
 /// The least height the timeline below the panel needs to paint two whole lane rows (a folder
@@ -335,8 +362,8 @@ fn status_note(status: &RowStatus) -> String {
     }
 }
 
-/// Badge fill and text color per star-rating tier (osu! difficulty colors; dark ink up to Expert,
-/// white on Expert+ and Unrated).
+/// Badge fill and text color per star-rating tier (osu! difficulty colors; dark ink up to Insane,
+/// white on Expert, Expert+ and Unrated).
 fn tier_colors(tier: Tier) -> (Color32, Color32) {
     let ink = Color32::from_rgb(0x09, 0x09, 0x0b);
     match tier {
@@ -344,7 +371,8 @@ fn tier_colors(tier: Tier) -> (Color32, Color32) {
         Tier::Normal => (Color32::from_rgb(0x4f, 0xfd, 0x70), ink),
         Tier::Hard => (Color32::from_rgb(0xf6, 0xc1, 0x5c), ink),
         Tier::Insane => (Color32::from_rgb(0xe8, 0x4d, 0x74), ink),
-        Tier::Expert => (Color32::from_rgb(0x79, 0x43, 0xf2), ink),
+        // White ink: dark ink on this purple is about 3.7:1, under AA for 11 px text.
+        Tier::Expert => (Color32::from_rgb(0x79, 0x43, 0xf2), Color32::WHITE),
         Tier::ExpertPlus => (Color32::from_rgb(0x1a, 0x1a, 0x1a), Color32::WHITE),
         Tier::Unrated => (Color32::from_rgb(0x52, 0x52, 0x5b), Color32::WHITE),
     }

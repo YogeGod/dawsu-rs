@@ -111,6 +111,13 @@ pub struct Preferences {
     /// Keep floating VST3 plugin editor windows always on top (`FIX-10`, default `false`).
     #[serde(default)]
     pub vst3_always_on_top: bool,
+    /// View › Mapset overview: the panel above the editor is shown (P3-02 OD2, default `true`).
+    #[serde(default = "default_true")]
+    pub show_mapset_overview: bool,
+    /// The Mapset overview panel's height in logical pixels, set when its edge is released after a
+    /// drag; `None` is the panel's default height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapset_overview_height: Option<f32>,
 }
 
 /// Colour scheme preset and optional per-token HSB overrides stored in preferences.
@@ -224,6 +231,8 @@ impl Default for Preferences {
             custom_media_folders: Vec::new(),
             media_auto_play: true,
             vst3_always_on_top: false,
+            show_mapset_overview: true,
+            mapset_overview_height: None,
         }
     }
 }
@@ -566,6 +575,29 @@ mod tests {
         app.save_preferences();
         let reloaded = crate::Application::headless_persistent(save_root);
         assert_eq!(reloaded.preferences().right_zone_tab, "bookmarks");
+    }
+
+    #[test]
+    fn mapset_overview_preferences_default_and_round_trip() {
+        // An old preference file without the fields: shown, default height.
+        let old: Preferences = serde_json::from_str(r#"{"show_browser":true}"#).unwrap();
+        assert!(old.show_mapset_overview, "old files load with the overview shown (OD2)");
+        assert_eq!(old.mapset_overview_height, None);
+        assert!(Preferences::default().show_mapset_overview);
+
+        let fixture = Scratch::new("prefs_mapset_overview");
+        let root = fixture.path("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut app = crate::Application::headless_persistent(root.clone());
+        assert!(app.preferences().show_mapset_overview);
+        app.update_preferences(|p| {
+            p.show_mapset_overview = false;
+            p.mapset_overview_height = Some(150.0);
+        });
+        app.save_preferences();
+        let reloaded = crate::Application::headless_persistent(root);
+        assert!(!reloaded.preferences().show_mapset_overview, "hidden survives a restart");
+        assert_eq!(reloaded.preferences().mapset_overview_height, Some(150.0));
     }
 
     #[test]

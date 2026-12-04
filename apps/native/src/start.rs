@@ -314,6 +314,12 @@ impl Start {
         self.thumb_rx = None;
     }
 
+    /// The Songs index cache the Songs list filled, or `None` when the Start screen never searched
+    /// (the Mapset overview's star ratings; reads only, never builds or scans).
+    pub(crate) fn songs_cache(&self) -> Option<SongsIndexCache> {
+        self.cache.clone()
+    }
+
     pub fn has_thumbs(&self) -> bool {
         !self.thumbs.is_empty() || !self.thumbs_in_flight.is_empty() || self.thumb_tx.is_some()
     }
