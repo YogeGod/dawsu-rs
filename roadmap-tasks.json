@@ -155,7 +155,7 @@
       "verify_cmds": [
         "cargo nextest run -p dawsu-application -p dawsu-native"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-05",
@@ -169,7 +169,7 @@
         "cargo nextest run --workspace",
         "cargo check --workspace --no-default-features --message-format=short"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-01",

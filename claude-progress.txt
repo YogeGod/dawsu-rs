@@ -158,3 +158,13 @@ Review policy (owner decision 2026-12-04): phase-batched on phase-2-ui; one catc
 verify: node tools/verify-handoff.mjs --auto on c628ab3 -> ALL CHECKS PASSED (1701 tests, clippy clean, editor build).
 verify_cmds: covered by the full gate (nextest/clippy for dawsu-audio and dawsu-native included in the workspace run).
 GUI check: owner confirmed S2 + S3 in dawsu-native on 2026-12-04 ("The GUI test passes").
+
+## 2026-12-04 — P2-04 + P2-05 marked passes:true; Phase 2 merged to main (PR #233 -> 50ab1db)
+P2-04 FEAT-02 multi-lane editing (S1-S6) and P2-05 FIX-11 timeline perf (S1-S7) merged with P2-03 via phase-2-ui (#233).
+- 91b71ab Alt+K Musical Typing + ';' as 10th tap key (owner GUI check passed: drums header drag, Alt+K rows play without recording, armed tap records).
+- 84fe43f S6 GPU memory: small wgpu allocator blocks (MemoryUsage hints), F12 allocator report, start-failure dialog. Idle Start screen: private 683 -> 291 MB, GPU dedicated 256 -> 74 MB.
+- 64f2b0b /ready-review fixes: cycle flag preview matches release; media watch in-flight drop guard; start dialog names WGPU_BACKEND=gl only for wgpu errors.
+verify: node tools/verify-handoff.mjs --auto on 64f2b0b -> ALL CHECKS PASSED; cargo check --workspace --no-default-features clean (84fe43f).
+Review: /ready-review READY comment on PR #233 for 64f2b0b; owner approved merge on the board (Q-PR233-MERGE).
+Not verified: F12 allocator rows in the real window, WGPU_BACKEND=gl override, idle-editor memory with a 5-minute map.
+Follow-ups queued under PL-P2-05: R-P2-FU-TYPING-UI (Musical Typing indicator + auto-off), R-P2-FU-MS-SELECTION (folded-row M/S acts on lane selection).
