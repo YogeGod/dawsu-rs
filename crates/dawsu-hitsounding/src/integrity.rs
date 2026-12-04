@@ -474,11 +474,36 @@ mod tests {
             *kinds.entry(format!("{short} mixable={mixable}")).or_default() += 1;
         }
         println!("problems: {} {kinds:?} changed={} matched={}", p.problems.len(), p.changed, p.matched);
+        // Copy's `changed` counts raw lane or volume changes; the check compares what plays. With an
+        // empty folder listing every custom index falls back to the skin sound, so the catalyst
+        // pair's index-only changes (index 0 to 2 and up) play the same and are no finding.
         let started = std::time::Instant::now();
         let r = report_with(&master, &master_file, &child_file, &[]);
+        println!("check took {} ms", started.elapsed().as_millis());
+        let started = std::time::Instant::now();
+        dec(&child_file, &[]);
+        println!("of which a child decompile takes about {} ms", started.elapsed().as_millis());
         println!(
             "blocking={} pile_ups={} not_checked={} missing={} extra={} volume_only={} compared={} covered={} child_objects={}",
             r.blocking, r.pile_ups.len(), r.not_checked, r.missing, r.extra, r.volume_only, r.compared, r.covered, r.child_objects
         );
+        // With the master's custom-index files in the folder, each changed moment is a finding or
+        // sits on a blocked (not checked) object.
+        let mut folder: Vec<String> = master
+            .moments()
+            .iter()
+            .flat_map(|m| m.hits().cloned().collect::<Vec<_>>())
+            .filter_map(|lane| legacy_sample(&lane).legacy_lookup_names(true).into_iter().next())
+            .filter(|name| name.ends_with(|c: char| c.is_ascii_digit()))
+            .map(|name| format!("{name}.wav"))
+            .collect();
+        folder.sort();
+        folder.dedup();
+        let r = report_with(&master, &master_file, &child_file, &folder);
+        println!(
+            "with {} custom files: missing={} extra={} volume_only={} findings={} not_checked={}",
+            folder.len(), r.missing, r.extra, r.volume_only, r.findings.len(), r.not_checked
+        );
+        assert_eq!(r.findings.len() + r.not_checked, p.changed, "{r:?}");
     }
 }
