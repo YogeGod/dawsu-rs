@@ -46,6 +46,10 @@ const NOT_IN_IS_BUSY: &[(&str, &str)] = &[
         "sound_set_save",
         "not in is_busy when this gate was added (writes a sound set); see PL-FINDING-11",
     ),
+    (
+        "mapset_overview",
+        "read-only: reads .osu files and osu!.db for the Mapset overview, writes nothing (P3-02 S1b)",
+    ),
 ];
 
 /// `is_busy` before the R-I129-S2 fix (commit 28af4b1): the reproduction the gate must catch.
