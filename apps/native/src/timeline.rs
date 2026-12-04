@@ -102,11 +102,16 @@ impl View {
         self.start_ms + f64::from(x) * self.ms_per_px
     }
     /// Zooms by `factor` (above 1 zooms out) keeping the time under `anchor_x` where it is,
-    /// zooming out no further than `max_ms_per_px` (`zoom_out_cap`).
+    /// zooming out no further than `max_ms_per_px` (`zoom_out_cap`), however long the song.
     pub fn zoom_at(&mut self, anchor_x: f32, factor: f64, max_ms_per_px: f64) {
         let anchor = self.ms_of(anchor_x);
-        self.ms_per_px = (self.ms_per_px * factor).clamp(0.05, max_ms_per_px.clamp(0.05, 200.0));
+        self.ms_per_px = (self.ms_per_px * factor).clamp(0.05, max_ms_per_px.max(0.05));
         self.start_ms = anchor - f64::from(anchor_x) * self.ms_per_px;
+    }
+    /// Keeps panning between the lead-in (`MIN_START_MS`) and the song end at the right edge.
+    pub(crate) fn clamp_start(&mut self, duration_ms: f64, width_px: f32) {
+        let last = (duration_ms.max(1000.0) - f64::from(width_px) * self.ms_per_px).max(0.0);
+        self.start_ms = self.start_ms.min(last).max(MIN_START_MS);
     }
 }
 
@@ -1161,7 +1166,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     } else {
         view.lane_reorder = None;
     }
-    view.start_ms = view.start_ms.max(MIN_START_MS);
+    view.clamp_start(song.duration_ms, width);
 
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, p.canvas);
@@ -1897,7 +1902,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     match asked {
         Some(crate::zoom_sliders::TimeAsk::Factor(factor)) => {
             let at = view.x_of(playhead_ms);
-            crate::zoom_sliders::zoom_view(view, if (0.0..=width).contains(&at) { at } else { width / 2.0 }, factor, zoom_cap);
+            view.zoom_at(if (0.0..=width).contains(&at) { at } else { width / 2.0 }, factor, zoom_cap);
         }
         Some(crate::zoom_sliders::TimeAsk::Fit) => actions.push(Action::Fit),
         None => {}
@@ -2253,6 +2258,26 @@ mod tests {
         assert_eq!(view.ms_per_px, 200.0, "zoom is clamped");
         view.zoom_at(0.0, 1e9, View::zoom_out_cap(9000.0, 1000.0));
         assert_eq!(view.ms_per_px, 10.0, "zoom out stops once -1000 ms..9000 ms fills 1000 px");
+        // FIX-05: a 30-minute song still fits 1000 px, past the old 200 ms/px limit.
+        let cap = View::zoom_out_cap(1_800_000.0, 1000.0);
+        view.zoom_at(0.0, 1e9, cap);
+        assert_eq!(view.ms_per_px, cap, "zoom out reaches the song-end cap");
+        view.zoom_at(0.0, 0.99, cap);
+        assert!(view.ms_per_px > 1000.0, "a small step from the fit stays near it, at {}", view.ms_per_px);
+    }
+
+    #[test]
+    fn panning_stops_at_the_lead_in_and_at_the_song_end() {
+        let mut view = View { start_ms: 80_000.0, ms_per_px: 10.0, ..View::default() };
+        view.clamp_start(60_000.0, 1000.0);
+        assert_eq!(view.start_ms, 50_000.0, "the song end sits at the right edge");
+        view.start_ms = -5000.0;
+        view.clamp_start(60_000.0, 1000.0);
+        assert_eq!(view.start_ms, MIN_START_MS, "the lead-in is the left limit");
+        // A view wider than the song keeps its start and never panics.
+        view.start_ms = 0.0;
+        view.clamp_start(5000.0, 1000.0);
+        assert_eq!(view.start_ms, 0.0);
     }
 
     #[test]
