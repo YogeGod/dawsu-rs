@@ -200,7 +200,7 @@ pub fn update_ruler_scrub(
         match (view.ruler_axis, pos) {
             (RulerAxis::Zoom { anchor_x, last_y }, Some(p)) => {
                 let cap = View::zoom_out_cap(app.duration_ms(), main_right - time_left);
-                crate::zoom_sliders::zoom_view(view, anchor_x, f64::from(-(p.y - last_y) * 0.01).exp(), cap);
+                view.zoom_at(anchor_x, f64::from(-(p.y - last_y) * 0.01).exp(), cap);
                 view.ruler_axis = RulerAxis::Zoom { anchor_x, last_y: p.y };
             }
             (RulerAxis::Scrub, Some(p)) => {
