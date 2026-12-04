@@ -999,6 +999,9 @@ mod job_tests {
         trigger(&mut s.app);
         poll_until(&mut s.app, "the held job", |a| a.async_jobs.mapset_overview.held.load(SeqCst) == 1);
         open(&mut s.app, &insane);
+        poll_until(&mut s.app, "the new job", |a| a.async_jobs.mapset_overview.held.load(SeqCst) == 2);
+        assert!(s.app.mapset_overview().folder.ends_with("Other"));
+        assert_eq!(order(&s.app), ["Insane"]);
         s.app.async_jobs.mapset_overview.permits.store(usize::MAX, SeqCst);
         settle(&mut s.app);
         let mut versions = order(&s.app);
