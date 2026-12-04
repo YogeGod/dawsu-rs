@@ -497,7 +497,7 @@ pub fn segmented_tabs<T: Copy + PartialEq>(ui: &mut egui::Ui, current: &mut T, i
 pub fn switch_row(ui: &mut egui::Ui, on: &mut bool, label: &str, enabled: bool) -> egui::Response {
     let p = crate::theme::palette();
     let mut clicked = false;
-    let resp = ui.add_enabled_ui(enabled, |ui| {
+    let mut resp = ui.add_enabled_ui(enabled, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             let sw = switch(ui, *on);
@@ -514,6 +514,8 @@ pub fn switch_row(ui: &mut egui::Ui, on: &mut bool, label: &str, enabled: bool) 
     }).inner;
     if enabled && clicked {
         *on = !*on;
+        // Callers test `.changed()`; the returned label response never reports it on its own.
+        resp.mark_changed();
     }
     resp
 }
