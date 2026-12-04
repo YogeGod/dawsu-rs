@@ -1,0 +1,517 @@
+//! The Export window's review pane (Tauri `ExportReviewPane`): per-target counts and coverage, the
+//! live summary and `.osu` diff totals, the read-back verification and Write to cards, and the
+//! Compare `.osu` drawer.
+
+use super::{Choices, draw_progress_bar, included_targets, name_of};
+use dawsu_application::{
+    ExportPreview, ExportWriteMode,
+    output::{OsuDiffKind, OsuDiffSummary, TargetCounts, WritePlan},
+};
+use eframe::egui::{self, Color32, RichText, Stroke, vec2};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// Colour tone for a target count badge (`targetCounts` in `lib/export.js`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CountTone {
+    Matched,
+    Unmatched,
+    Replaced,
+    Kept,
+    Muted,
+    Fallback,
+}
+
+/// `targetCounts`: the non-zero per-target counts in Tauri order.
+pub fn target_count_items(counts: &TargetCounts) -> Vec<(CountTone, String)> {
+    let mut items = vec![
+        (CountTone::Matched, format!("{} matched", counts.matched)),
+        (CountTone::Unmatched, format!("{} unmatched", counts.unmatched)),
+    ];
+    if counts.collisions > 0 {
+        items.push((CountTone::Replaced, format!("{} replaced", counts.collisions)));
+    }
+    if counts.kept_from_silent > 0 {
+        items.push((CountTone::Kept, format!("{} kept to avoid silence", counts.kept_from_silent)));
+    }
+    if counts.muted > 0 {
+        items.push((CountTone::Muted, format!("{} ends muted", counts.muted)));
+    }
+    if counts.fallback_applied > 0 {
+        items.push((CountTone::Fallback, format!("{} fallback", counts.fallback_applied)));
+    }
+    items
+}
+
+/// `targetCoveragePct`: rounded match percentage for a target, or `None` when it has 0 moments.
+pub fn target_coverage_pct(counts: &TargetCounts) -> Option<u32> {
+    let total = counts.matched + counts.unmatched;
+    (total > 0).then(|| ((counts.matched as f64 / total as f64) * 100.0).round() as u32)
+}
+
+/// One visual cell in a target card's coverage strip (`targetCoverageBins` in `lib/export.js`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoverageBin {
+    Ok,
+    Warn,
+    Miss,
+}
+
+/// `targetCoverageBins`: distributes matched/warn/miss bins across `bin_count` slots.
+pub fn target_coverage_bins(counts: &TargetCounts, bin_count: usize) -> Vec<CoverageBin> {
+    let total = counts.matched + counts.unmatched;
+    if total == 0 || bin_count == 0 {
+        return Vec::new();
+    }
+    let warn = counts.collisions + counts.muted;
+    let miss_bins = if counts.unmatched > 0 {
+        (((counts.unmatched as f64 / total as f64) * bin_count as f64).round() as usize).clamp(1, bin_count)
+    } else {
+        0
+    };
+    let warn_bins = if warn > 0 {
+        let cap = bin_count.saturating_sub(miss_bins);
+        if cap == 0 {
+            0
+        } else {
+            (((warn as f64 / total as f64) * bin_count as f64).round() as usize).clamp(1, cap)
+        }
+    } else {
+        0
+    };
+    let mut bins = vec![CoverageBin::Ok; bin_count];
+    for i in 0..miss_bins {
+        let idx = ((((i as f64 + 0.5) * bin_count as f64) / miss_bins.max(1) as f64).floor() as usize).min(bin_count - 1);
+        bins[idx] = CoverageBin::Miss;
+    }
+    let mut placed_warn = 0usize;
+    for _ in 0..bin_count {
+        if placed_warn >= warn_bins {
+            break;
+        }
+        let idx = ((((placed_warn as f64 + 0.35) * bin_count as f64) / warn_bins.max(1) as f64).floor() as usize).min(bin_count - 1);
+        if bins[idx] == CoverageBin::Ok {
+            bins[idx] = CoverageBin::Warn;
+            placed_warn += 1;
+        } else if let Some(slot) = bins.iter_mut().find(|b| **b == CoverageBin::Ok) {
+            *slot = CoverageBin::Warn;
+            placed_warn += 1;
+        } else {
+            break;
+        }
+    }
+    bins
+}
+
+/// Live summary totals for the right-hand Export review pane (`exportSummary` in `lib/export.js`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportSummary {
+    pub count: usize,
+    pub matched: usize,
+    pub unmatched: usize,
+    pub changed: usize,
+    pub coverage_pct: Option<u32>,
+}
+
+/// Computes `ExportSummary` from target count rows (pure, unit-testable).
+pub fn export_summary_from_counts(preview_targets: Option<&[TargetCounts]>, targets: &[PathBuf], choices: &Choices) -> ExportSummary {
+    let included = included_targets(targets, choices);
+    let count = included.len() + usize::from(choices.base);
+    let Some(rows) = preview_targets else {
+        return ExportSummary { count, matched: 0, unmatched: 0, changed: 0, coverage_pct: None };
+    };
+    let (mut matched, mut unmatched, mut changed) = (0usize, 0usize, 0usize);
+    for path in &included {
+        if let Some(row) = rows.iter().find(|r| r.path == *path) {
+            matched += row.matched;
+            unmatched += row.unmatched;
+            changed += row.changed;
+        }
+    }
+    let total = matched + unmatched;
+    let coverage_pct = (total > 0).then(|| ((matched as f64 / total as f64) * 100.0).round() as u32);
+    ExportSummary { count, matched, unmatched, changed, coverage_pct }
+}
+
+pub fn export_summary(plan: Option<&WritePlan>, targets: &[PathBuf], choices: &Choices) -> ExportSummary {
+    export_summary_from_counts(plan.map(|p| p.targets.as_slice()), targets, choices)
+}
+
+/// Classification of one planned `.osu` file's diff (`diff` vs `byteIdentical` vs `lineEndingsOnly`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileDiffKind {
+    Changed { added: usize, removed: usize },
+    ByteIdentical,
+    LineEndingsOnly,
+}
+
+pub fn file_diff_kind(diff: &OsuDiffSummary) -> FileDiffKind {
+    if diff.added > 0 || diff.removed > 0 {
+        FileDiffKind::Changed { added: diff.added, removed: diff.removed }
+    } else if diff.byte_identical {
+        FileDiffKind::ByteIdentical
+    } else {
+        FileDiffKind::LineEndingsOnly
+    }
+}
+
+/// Aggregate `.osu` diff totals across all included difficulties (`exportDiffSummary` in `lib/export.js`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExportDiffTotals {
+    pub added: usize,
+    pub removed: usize,
+    pub changed_files: usize,
+    pub total_files: usize,
+    pub byte_identical: bool,
+    pub any_byte_changed: bool,
+}
+
+pub fn export_diff_totals_from_diffs<'a>(diffs: impl IntoIterator<Item = &'a OsuDiffSummary>) -> ExportDiffTotals {
+    let mut added = 0usize;
+    let mut removed = 0usize;
+    let mut changed_files = 0usize;
+    let mut total_files = 0usize;
+    let mut all_byte_identical = true;
+    let mut any_byte_changed = false;
+    for diff in diffs {
+        total_files += 1;
+        if diff.added > 0 || diff.removed > 0 {
+            changed_files += 1;
+            added += diff.added;
+            removed += diff.removed;
+        }
+        if !diff.byte_identical {
+            all_byte_identical = false;
+            any_byte_changed = true;
+        }
+    }
+    ExportDiffTotals {
+        added,
+        removed,
+        changed_files,
+        total_files,
+        byte_identical: total_files > 0 && added == 0 && removed == 0 && all_byte_identical,
+        any_byte_changed: total_files > 0 && added == 0 && removed == 0 && any_byte_changed,
+    }
+}
+
+pub fn export_diff_totals(plan: Option<&WritePlan>, targets: &[PathBuf], choices: &Choices) -> Option<ExportDiffTotals> {
+    let plan = plan?;
+    let included = included_targets(targets, choices);
+    let mut diffs = Vec::new();
+    if choices.base
+        && let Some(base_path) = plan.generated_file()
+        && let Some(planned) = plan.files.iter().find(|f| f.path == base_path)
+    {
+        diffs.push(planned.diff_summary());
+    }
+    for path in &included {
+        if let Some(planned) = plan.files.iter().find(|f| f.path == *path) {
+            diffs.push(planned.diff_summary());
+        }
+    }
+    Some(export_diff_totals_from_diffs(diffs))
+}
+
+pub(super) fn draw_review_pane(
+    ui: &mut egui::Ui,
+    c: &Choices,
+    preview: Option<&ExportPreview>,
+    summary: &ExportSummary,
+    diff_totals: Option<&ExportDiffTotals>,
+    pane_w: f32,
+) {
+    let p = crate::theme::palette();
+    let card_inner = (pane_w - 24.0).max(160.0);
+
+    // 1. Live Export summary card.
+    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(8).inner_margin(12).show(ui, |ui| {
+        ui.set_width(card_inner);
+        ui.set_max_width(card_inner);
+        ui.spacing_mut().item_spacing.y = 6.0;
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Included").size(12.0).color(p.muted));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!("{} {}", summary.count, if summary.count == 1 { "difficulty" } else { "difficulties" }))
+                        .size(12.5)
+                        .family(crate::theme::semi_family()),
+                );
+            });
+        });
+
+        if let Some(dt) = diff_totals.filter(|d| d.total_files > 0) {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(".osu diff").size(12.0).color(p.muted));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if dt.added == 0 && dt.removed == 0 {
+                        let text = if dt.any_byte_changed { "Line endings only" } else { "No .osu changes" };
+                        ui.label(RichText::new(text).size(12.0).family(crate::theme::semi_family()));
+                    } else {
+                        let mut job = egui::text::LayoutJob::default();
+                        let font = crate::theme::semibold(12.0);
+                        job.append(&format!("+{}", dt.added), 0.0, egui::TextFormat::simple(font.clone(), p.play));
+                        job.append(" / ", 0.0, egui::TextFormat::simple(font.clone(), p.text));
+                        job.append(&format!("-{}", dt.removed), 0.0, egui::TextFormat::simple(font.clone(), p.error));
+                        job.append(" lines", 0.0, egui::TextFormat::simple(font, p.text));
+                        ui.label(job);
+                    }
+                });
+            });
+        }
+
+        if let Some(pct) = summary.coverage_pct {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Match coverage").size(12.0).color(p.muted));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(format!("{pct}%")).size(12.5).family(crate::theme::semi_family()));
+                });
+            });
+            draw_progress_bar(ui, pct, 5.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(10.0, 2.0);
+                ui.label(RichText::new(format!("{} matched", summary.matched)).size(11.0).color(p.play));
+                ui.label(RichText::new(format!("{} unmatched", summary.unmatched)).size(11.0).color(p.error));
+                ui.label(RichText::new(format!("{} changed", summary.changed)).size(11.0).color(p.muted));
+            });
+        }
+    });
+
+    // 2. Pre-write Read-back Verification card.
+    if let Some(pr) = preview {
+        let v = &pr.plan.verification;
+        if v.checked_files > 0 || !v.passed {
+            let (fill, border, title_ink, title_text) = if v.passed {
+                (
+                    p.chrome,
+                    Color32::from_rgba_unmultiplied(52, 199, 89, 97),
+                    p.play,
+                    "Read-back check passed",
+                )
+            } else {
+                (
+                    Color32::from_rgba_unmultiplied(255, 69, 58, 20),
+                    Color32::from_rgba_unmultiplied(255, 69, 58, 128),
+                    p.error,
+                    "Read-back check failed — Export blocked",
+                )
+            };
+            egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, border)).corner_radius(8).inner_margin(12).show(ui, |ui| {
+                ui.set_width(card_inner);
+                ui.set_max_width(card_inner);
+                ui.spacing_mut().item_spacing.y = 5.0;
+
+                ui.add(egui::Label::new(RichText::new(title_text).size(12.0).family(crate::theme::semi_family()).color(title_ink)).wrap_mode(egui::TextWrapMode::Wrap));
+                let meta = if v.passed {
+                    format!(
+                        "{} {} verified · {} moments · {} slider bodies",
+                        v.checked_files,
+                        if v.checked_files == 1 { "difficulty" } else { "difficulties" },
+                        v.moments_checked,
+                        v.bodies_checked
+                    )
+                } else {
+                    format!(
+                        "{} of {} {} failed",
+                        v.failed_files,
+                        v.checked_files,
+                        if v.checked_files == 1 { "difficulty" } else { "difficulties" }
+                    )
+                };
+                ui.add(egui::Label::new(RichText::new(meta).size(11.0).color(p.muted)).wrap_mode(egui::TextWrapMode::Wrap));
+
+                if !v.files.is_empty() {
+                    egui::CollapsingHeader::new(RichText::new("Check details").size(11.5).color(p.secondary))
+                        .id_salt(("export-verify-details", pr.id, v.passed))
+                        .default_open(!v.passed)
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 6.0;
+                            for file in &v.files {
+                                egui::Frame::new()
+                                    .fill(p.panel)
+                                    .stroke(Stroke::new(1.0, p.border))
+                                    .corner_radius(6)
+                                    .inner_margin(8)
+                                    .show(ui, |ui| {
+                                        let file_w = ui.available_width().max(120.0);
+                                        ui.set_width(file_w);
+                                        ui.set_max_width(file_w);
+                                        let shown_name = if file.file_name.is_empty() { name_of(Path::new(&file.path)) } else { file.file_name.clone() };
+                                        let mut job = egui::text::LayoutJob::simple_singleline(shown_name, crate::theme::semibold(11.0), p.text);
+                                        job.wrap = egui::text::TextWrapping::truncate_at_width((file_w - 4.0).max(80.0));
+                                        let g = ui.fonts_mut(|f| f.layout_job(job));
+                                        ui.label(g).on_hover_text(crate::prompts::display_path(&file.path));
+                                        for check in &file.checks {
+                                            let (icon, icon_ink, label_ink, detail_ink) = if check.passed {
+                                                ("✓", p.play, p.secondary, p.muted)
+                                            } else {
+                                                ("✕", p.error, p.error, p.error)
+                                            };
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 5.0;
+                                                ui.label(RichText::new(icon).size(11.0).color(icon_ink));
+                                                let mut cj = egui::text::LayoutJob::default();
+                                                cj.append(&check.label, 0.0, egui::TextFormat::simple(crate::theme::semibold(11.0), label_ink));
+                                                if !check.detail.is_empty() {
+                                                    cj.append("  ", 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.0), detail_ink));
+                                                    cj.append(&check.detail, 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.0), detail_ink));
+                                                }
+                                                ui.add(egui::Label::new(cj).wrap_mode(egui::TextWrapMode::Wrap));
+                                            });
+                                        }
+                                    });
+                            }
+                        });
+                } else if !v.passed
+                    && let Some(err) = v.first_error.as_deref()
+                {
+                    ui.add(egui::Label::new(RichText::new(err).size(11.0).color(p.error)).wrap_mode(egui::TextWrapMode::Wrap));
+                }
+            });
+        }
+    }
+
+    // 3. Write to summary card.
+    ui.label(RichText::new("Write to").size(12.5).family(crate::theme::semi_family()).color(p.secondary));
+    egui::Frame::new().fill(p.control).stroke(Stroke::new(1.0, p.accent)).corner_radius(8).inner_margin(12).show(ui, |ui| {
+        ui.set_width(card_inner);
+        ui.set_max_width(card_inner);
+        if c.write_mode == ExportWriteMode::HitsoundOnly {
+            ui.label(RichText::new("Hitsound-only folder").size(12.5).family(crate::theme::semi_family()));
+            let folder = c
+                .hitsound_only_dir
+                .as_ref()
+                .map_or_else(|| "dawsu! exports folder".into(), |d| crate::prompts::display_path(&d.to_string_lossy()));
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!(
+                        "Writes a separate folder ({folder}) with the song, samples, and hitsound .osu files. Your mapset folder stays untouched."
+                    ))
+                    .size(11.5)
+                    .color(p.muted),
+                )
+                .wrap_mode(egui::TextWrapMode::Wrap),
+            );
+        } else {
+            ui.label(RichText::new("Into the mapset").size(12.5).family(crate::theme::semi_family()));
+            ui.add(
+                egui::Label::new(
+                    RichText::new("Updates every included difficulty in place. Each changed file is backed up first.")
+                        .size(11.5)
+                        .color(p.muted),
+                )
+                .wrap_mode(egui::TextWrapMode::Wrap),
+            );
+        }
+    });
+
+    // 4. Sample mixes, volumes, warnings and details from the active preview.
+    if let Some(pr) = preview {
+        let created: Vec<PathBuf> = pr.plan.created_mix_paths().map(Path::to_path_buf).collect();
+        let reused: Vec<PathBuf> = pr.plan.reused_mix_paths().map(Path::to_path_buf).collect();
+        let volumes = pr.plan.volume_clarity_lines();
+        let warnings = pr.plan.sample_warning_lines();
+
+        for (heading, paths) in [
+            ("New sample files dawsu! creates", created.as_slice()),
+            ("Existing sample files reused", reused.as_slice()),
+        ] {
+            if !paths.is_empty() {
+                ui.label(RichText::new(heading).size(12.0).family(crate::theme::semi_family()).color(p.secondary));
+                for path in paths {
+                    let fname = name_of(path);
+                    let full = crate::prompts::display_path(&path.to_string_lossy());
+                    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
+                        ui.set_width((pane_w - 16.0).max(120.0));
+                        ui.add(egui::Label::new(RichText::new(&fname).size(11.5)).wrap_mode(egui::TextWrapMode::Wrap)).on_hover_text(full);
+                    });
+                }
+            }
+        }
+
+        if !volumes.is_empty() {
+            ui.label(RichText::new("Volumes").size(12.0).family(crate::theme::semi_family()).color(p.secondary));
+            for line in &volumes {
+                ui.add(egui::Label::new(RichText::new(line).size(11.5).color(p.muted)).wrap_mode(egui::TextWrapMode::Wrap));
+            }
+        }
+
+        if !warnings.is_empty() {
+            egui::Frame::new()
+                .fill(Color32::from_rgba_unmultiplied(239, 193, 106, 20))
+                .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(239, 193, 106, 90)))
+                .corner_radius(8)
+                .inner_margin(10)
+                .show(ui, |ui| {
+                    ui.set_width((pane_w - 20.0).max(120.0));
+                    ui.label(RichText::new("Sample warnings").size(12.0).family(crate::theme::semi_family()).color(p.warning));
+                    for warning in &warnings {
+                        ui.add(egui::Label::new(RichText::new(format!("• {warning}")).size(11.0).color(p.text)).wrap_mode(egui::TextWrapMode::Wrap));
+                    }
+                });
+        }
+
+        for line in pr.plan.details.iter().filter(|d| !volumes.contains(d)) {
+            ui.add(egui::Label::new(RichText::new(line).size(11.5).color(p.secondary)).wrap_mode(egui::TextWrapMode::Wrap));
+        }
+    }
+}
+
+/// Tauri's `OsuDiffDrawer`: Compare `.osu` with section filter chips and monospace added/removed lines.
+pub(super) fn compare_drawer(ui: &mut egui::Ui, path: &Path, diff: &OsuDiffSummary, sections: &mut HashMap<PathBuf, String>) {
+    let p = crate::theme::palette();
+    ui.separator();
+    let active = sections.entry(path.to_path_buf()).or_default();
+    if !diff.sections.iter().any(|s| s.section == *active) {
+        active.clear();
+    }
+    if diff.sections.len() > 1 {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+            if ui.selectable_label(active.is_empty(), "All").clicked() {
+                active.clear();
+            }
+            for s in &diff.sections {
+                if ui.selectable_label(*active == s.section, format!("{} +{}/-{}", s.section, s.added, s.removed)).clicked() {
+                    *active = s.section.clone();
+                }
+            }
+        });
+    }
+    egui::Frame::new().fill(p.canvas).stroke(Stroke::new(1.0, p.border)).corner_radius(6).inner_margin(8).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        egui::ScrollArea::both().id_salt(("export-diff-scroll", path)).max_height(210.0).show(ui, |ui| {
+            let mut last: Option<&str> = None;
+            for entry in diff.entries.iter().filter(|e| active.is_empty() || e.section.as_deref().unwrap_or("Header") == active.as_str()) {
+                if entry.section.as_deref() != last {
+                    last = entry.section.as_deref();
+                    if let Some(section) = last {
+                        ui.label(RichText::new(section).size(11.0).family(crate::theme::semi_family()).color(p.accent));
+                    }
+                }
+                let added = entry.kind == OsuDiffKind::Added;
+                let sign_colour = if added { p.play } else { p.error };
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.label(RichText::new(format!("{:>5}", entry.line)).monospace().size(11.0).color(p.disabled));
+                    ui.label(RichText::new(if added { "+" } else { "-" }).monospace().size(11.0).color(sign_colour));
+                    ui.label(RichText::new(&entry.text).monospace().size(11.0).color(sign_colour));
+                });
+            }
+            let truncated = if active.is_empty() {
+                diff.truncated
+            } else {
+                diff.sections.iter().find(|s| s.section == *active).map_or(0, |s| s.truncated)
+            };
+            if truncated > 0 {
+                ui.label(
+                    RichText::new(format!("… {truncated} more changed {}", if truncated == 1 { "line" } else { "lines" }))
+                        .size(11.0)
+                        .italics()
+                        .color(p.muted),
+                );
+            }
+        });
+    });
+}

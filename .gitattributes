@@ -13,3 +13,5 @@ crates/dawsu-hitsounding/drum-map-presets/** text eol=lf
 # osu!'s default sounds are byte-for-byte copies of osu-resources' files (CC BY-NC 4.0).
 assets/osu-defaults-cc-by-nc/*.wav binary
 *.sh text eol=lf
+# Copy-output snapshots are the exact bytes Copy writes (P3-01 S0).
+tests/fixtures/copy-snapshots/** -text

@@ -1,0 +1,3 @@
+matched,changed,kept_from_silent,merged,muted,fallback_applied: (7, 6, 0, 0, 0, 0)
+dropped SongTime(4000.0)
+collision CopyCollision { target_time: SongTime(1500.0), target_place: SliderNode { object: ObjectId(LineId(34)), node: 1 }, winning_source_time: SongTime(1714.2857142857142), displaced_source_times: [SongTime(1357.142857142857)] }
