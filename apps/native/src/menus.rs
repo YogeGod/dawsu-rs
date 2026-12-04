@@ -273,6 +273,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                             ask = Some(Ask::Window(id));
                             ui.close();
                         }
+                        // View › Mapset overview sits under Song waveform (its state is the panel's own).
+                        if id == "songWaveform" && crate::mapset_overview::menu_row(ui, has_map && !checks.rules.keys_mode) {
+                            ui.close();
+                        }
                     }
                     Row::Item { id, label, command: None } if toggle(app, id).is_some() => {
                         let mut on = toggle(app, id).unwrap_or(false);

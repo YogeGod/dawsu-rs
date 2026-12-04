@@ -3,7 +3,7 @@
 //! (`edit_dialogs.rs`), including `1024x640` cramped viewport checks.
 
 use super::{
-    CRAMPED_SIZE, CTRL, assert_label_in_viewport, assert_rect_in_viewport, build_harness,
+    CTRL, assert_label_in_viewport, assert_rect_in_viewport, build_harness,
     build_harness_with_size, click_menu_item, copy_synthetic_multi_diff, open_copied_map,
     replace_focused_text, selection_count, step_until, total_hits,
 };
@@ -590,7 +590,7 @@ fn timeline_inspector_and_edit_dialog_fit_cramped_viewport() {
     let scratch = Scratch::new("kittest-phase2-cramped");
     let (source, _target) = copy_synthetic_multi_diff(&scratch);
 
-    let mut harness = build_harness_with_size(&scratch, CRAMPED_SIZE);
+    let mut harness = build_harness_with_size(&scratch, super::CRAMPED_WITH_OVERVIEW);
     open_copied_map(&mut harness, source);
     let viewport = harness.ctx.content_rect();
 
