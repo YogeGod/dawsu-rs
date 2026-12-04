@@ -126,7 +126,13 @@ fn second_load_replaces_first_never_sums() {
 
 #[test]
 fn reload_mid_cue_rebuilds_only_new_overlapping_cues() {
-    let a_cues = vec![cue(0.0, steady_clip(1_000, 0.4))];
+    // A's two short cues move its cue cursor past B's ringing cue index, so a stale cursor
+    // would skip that cue: only a rebuild from B's own list brings it back.
+    let a_cues = vec![
+        cue(0.0, steady_clip(1_000, 0.4)),
+        cue(2.0, steady_clip(1, 0.1)),
+        cue(5.0, steady_clip(1, 0.1)),
+    ];
     let b_ringing = ramp_clip(100, 0.5);
     let b_cues = vec![
         // Started and finished before the reload position: must not come back.
