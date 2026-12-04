@@ -40,6 +40,28 @@
         "caughtSince": null,
         "lastRed": null
       }
+    },
+    {
+      "id": "G-3",
+      "title": "A reopened window never shows a closed job's status",
+      "explain": "A new sample preset job clears the previous job's unread status, so a reopened Drum Map Setup that refreshes first cannot show an old job's status line.",
+      "kind": "gate",
+      "against": {
+        "signature": null,
+        "lesson": null,
+        "class": "ui-state",
+        "area": "apps/native/src"
+      },
+      "command": "cargo test -p dawsu-application --test stale_job_status --locked --quiet",
+      "task": "GATE-7",
+      "built": "2026-12-04",
+      "status": "active",
+      "measures": {
+        "runs": null,
+        "redRuns": null,
+        "caughtSince": null,
+        "lastRed": null
+      }
     }
   ]
 }
