@@ -17,6 +17,7 @@ mod inspector_entry;
 mod lane_select;
 mod media_browser;
 mod palette_menus_prefs_modes;
+mod perf_timeline;
 mod ruler_zoom;
 mod timeline_inspector_edit;
 mod track_event_colors;
