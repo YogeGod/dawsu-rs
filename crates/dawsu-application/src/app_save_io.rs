@@ -1467,6 +1467,7 @@ impl Application {
             self.jobs = None;
             self.busy = false;
             self.bump_view_revision();
+            self.mapset_overview_after_job(&result);
             match result {
                 JobResult::Open(outgoing, keep_settings, preserve, Ok(loaded)) => {
                     let loaded = *loaded;
