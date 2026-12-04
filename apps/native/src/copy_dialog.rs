@@ -121,7 +121,7 @@ impl CopyDialog {
             return Err("The start index must be a whole number from 2 to 2147483647.");
         }
         if !(self.leniency.is_finite() && (0.0..=1000.0).contains(&self.leniency)) {
-            return Err("Enter a timing tolerance from 0 to 1000 ms.");
+            return Err("Enter a Match within value from 0 to 1000 ms.");
         }
         let (Some(beat_divisors), Some(muted_divisors)) = (divisors(if self.mute { &self.divisors } else { DEFAULT_DIVISORS }), divisors(if self.mute { &self.muted_divisors } else { DEFAULT_MUTED_DIVISORS })) else {
             return Err("Use positive whole numbers for beat divisors.");
@@ -331,7 +331,7 @@ mod tests {
     #[test]
     fn out_of_range_fields_give_tauri_s_messages() {
         assert_eq!(CopyDialog { targets: vec![(PathBuf::from("x"), false)], ..dialog() }.check().unwrap_err(), "Select at least one target difficulty.");
-        assert_eq!(CopyDialog { leniency: 2000.0, ..dialog() }.check().unwrap_err(), "Enter a timing tolerance from 0 to 1000 ms.");
+        assert_eq!(CopyDialog { leniency: 2000.0, ..dialog() }.check().unwrap_err(), "Enter a Match within value from 0 to 1000 ms.");
         assert_eq!(CopyDialog { mute: true, divisors: "1, 0".into(), ..dialog() }.check().unwrap_err(), "Use positive whole numbers for beat divisors.");
         assert!(CopyDialog { mute: false, divisors: "junk".into(), ..dialog() }.check().is_ok(), "unused while muting is off");
         assert!(CopyDialog { mute: true, muted_index: "x".into(), ..dialog() }.check().is_err());
@@ -345,7 +345,7 @@ mod tests {
         assert_eq!(CopyDialog { start_index: 2_147_483_648, ..dialog() }.check().unwrap_err(), "The start index must be a whole number from 2 to 2147483647.");
 
         for bad in [-0.1, 1000.1, f64::NAN, f64::INFINITY] {
-            assert_eq!(CopyDialog { leniency: bad, ..dialog() }.check().unwrap_err(), "Enter a timing tolerance from 0 to 1000 ms.");
+            assert_eq!(CopyDialog { leniency: bad, ..dialog() }.check().unwrap_err(), "Enter a Match within value from 0 to 1000 ms.");
         }
         assert!(CopyDialog { leniency: 0.0, ..dialog() }.check().is_ok());
         assert!(CopyDialog { leniency: 1000.0, ..dialog() }.check().is_ok());

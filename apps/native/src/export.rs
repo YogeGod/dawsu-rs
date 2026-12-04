@@ -1220,7 +1220,8 @@ fn draw_base_card(
                 ui.label(RichText::new(status_str).size(11.5).color(p.muted));
             }
             ui.add_enabled(c.base, egui::Checkbox::new(&mut c.slider_audio, crate::hs_labels::EXPORT_SLIDER_AUDIO))
-                .on_hover_text("Base generation: also write slider slide, whistle and tick sounds into the generated base.");
+                .on_hover_text("Base generation: also write slider slide, whistle and tick sounds into the generated base.")
+                .on_disabled_hover_text("Base generation: also write slider slide, whistle and tick sounds into the generated base.");
         });
 
         if c.base

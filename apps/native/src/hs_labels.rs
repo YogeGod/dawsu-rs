@@ -19,6 +19,7 @@ pub const COPY_SLIDE_SAMPLES: &str = "Timed samples during slides";
 pub const EXPORT_SLIDER_AUDIO: &str = "Slider slide, whistle and tick audio";
 
 /// Labels S4 replaced; no window may show them.
+#[cfg(test)]
 pub const RETIRED: [&str; 8] = [
     "Timing tolerance (ms)",
     "Match within",
