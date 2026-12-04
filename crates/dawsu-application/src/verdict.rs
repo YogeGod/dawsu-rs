@@ -78,6 +78,41 @@ impl WritePlan {
     }
 }
 
+/// One target's moments as Export's review list groups them (P3-01 S3), each group in source time
+/// order. Q3: a moment displaced by a later one landed, but sits in its own Overridden group.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MomentGroups {
+    /// Outside Match within, or the target has no hit objects.
+    pub unmatched: Vec<MomentReport>,
+    pub overridden: Vec<MomentReport>,
+    pub on_slider_body: Vec<MomentReport>,
+    pub matched: Vec<MomentReport>,
+}
+
+pub fn group_moments(moments: &[MomentReport]) -> MomentGroups {
+    let mut groups = MomentGroups::default();
+    for moment in moments {
+        let group = match moment.outcome {
+            MomentOutcome::OutsideTolerance { .. } | MomentOutcome::NoTarget => &mut groups.unmatched,
+            MomentOutcome::DisplacedByLaterMoment { .. } => &mut groups.overridden,
+            MomentOutcome::OnSliderBody { .. } => &mut groups.on_slider_body,
+            MomentOutcome::Matched { .. } => &mut groups.matched,
+        };
+        group.push(moment.clone());
+    }
+    for group in [&mut groups.unmatched, &mut groups.overridden, &mut groups.on_slider_body, &mut groups.matched] {
+        group.sort_by(|a, b| a.source_time.ms().total_cmp(&b.source_time.ms()));
+    }
+    groups
+}
+
+impl WritePlan {
+    /// The review list's groups per target, in target order. Callers build it once per preview.
+    pub fn moment_groups(&self) -> Vec<(PathBuf, MomentGroups)> {
+        self.moments.iter().map(|(path, moments)| (path.clone(), group_moments(moments))).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,6 +189,36 @@ mod tests {
     fn a_mix_of_landed_and_outside_tolerance_gives_ok() {
         let moments = [outside(0, 40.0), matched(500), outside(1000, 7.0)];
         assert_eq!(target_verdict(&moments, false, true, Some(&report(true))), TargetVerdict::Ok);
+    }
+
+    fn times(group: &[MomentReport]) -> Vec<f64> {
+        group.iter().map(|m| m.source_time.ms()).collect()
+    }
+
+    #[test]
+    fn group_moments_puts_each_outcome_in_its_group() {
+        let displaced = at(250, MomentOutcome::DisplacedByLaterMoment { target_time: SongTime::from_ms(260.0) });
+        let body = at(750, MomentOutcome::OnSliderBody { target_time: SongTime::from_ms(750.0) });
+        let moments = [matched(0), displaced.clone(), outside(500, 6.0), body.clone(), at(1000, MomentOutcome::NoTarget), matched(1250)];
+        let groups = group_moments(&moments);
+        assert_eq!(times(&groups.unmatched), [500.0, 1000.0]);
+        assert_eq!(groups.overridden, [displaced]);
+        assert_eq!(groups.on_slider_body, [body]);
+        assert_eq!(times(&groups.matched), [0.0, 1250.0]);
+    }
+
+    #[test]
+    fn group_moments_sorts_each_group_by_source_time() {
+        let moments = [outside(900, 7.0), matched(600), at(100, MomentOutcome::NoTarget), outside(400, 9.0), matched(300)];
+        let groups = group_moments(&moments);
+        assert_eq!(times(&groups.unmatched), [100.0, 400.0, 900.0]);
+        assert_eq!(times(&groups.matched), [300.0, 600.0]);
+        assert!(groups.overridden.is_empty() && groups.on_slider_body.is_empty());
+    }
+
+    #[test]
+    fn group_moments_of_nothing_is_empty() {
+        assert_eq!(group_moments(&[]), MomentGroups::default());
     }
 
     #[test]
