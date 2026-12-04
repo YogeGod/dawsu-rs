@@ -968,7 +968,7 @@ fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, source_name: &str, lane
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
                 ui.checkbox(&mut c.slider_end_mute.enabled, crate::hs_labels::EXPORT_MUTE_UNMATCHED)
-                    .on_hover_text("Set un-hit slider ends to 5% volume. Ends with a matched hitsound are never muted.");
+                    .on_hover_text("Set unmatched slider ends to 5% volume. Ends with a matched hitsound are never muted.");
                 ui.label(RichText::new("Fallback").color(p.secondary));
                 let sets = [(None, "Off"), (Some(SampleSet::Normal), "Normal"), (Some(SampleSet::Soft), "Soft"), (Some(SampleSet::Drum), "Drum")];
                 let now = c.fallback_sound.as_ref().map(|f| f.set);
@@ -1016,7 +1016,7 @@ fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, source_name: &str, lane
                                     }
                                 });
                             ui.checkbox(&mut c.slider_end_mute.mute_spinner_ends, "Spinner ends");
-                            ui.checkbox(&mut c.slider_end_mute.only_unhit, "Only un-hit ends");
+                            ui.checkbox(&mut c.slider_end_mute.only_unhit, "Only unmatched ends");
                             ui.label(RichText::new("5% volume · keeps hitsounded ends").small().color(p.muted));
                         });
                     });

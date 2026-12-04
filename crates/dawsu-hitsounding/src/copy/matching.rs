@@ -60,7 +60,7 @@ pub struct MomentReport {
     pub outcome: MomentOutcome,
 }
 
-/// One report per source moment in `from` (empty when nothing was matched, e.g. hitsounds off).
+/// One report per source moment in `from`; empty only when matching did not run (hitsounds off).
 pub(super) fn reports(matches: &Matches, from: &[&Moment], before: &[Moment]) -> Vec<MomentReport> {
     let mut outcomes: Vec<MomentOutcome> = matches.nearest.iter().map(|nearest| match *nearest {
         None => MomentOutcome::NoTarget,
