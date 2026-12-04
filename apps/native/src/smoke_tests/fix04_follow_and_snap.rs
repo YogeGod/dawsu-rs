@@ -225,7 +225,6 @@ fn ruler_click_and_drag_snap_unless_ctrl_held() {
 
 #[test]
 fn press_during_playback_suspends_follow_and_stop_resumes() {
-    let _palette = super::palette_lock();
     let scratch = Scratch::new("fix04-follow-fsm");
     let map = write_tempo_shift_map(&scratch, 1000);
     let mut harness = build_harness(&scratch);

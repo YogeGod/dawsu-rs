@@ -47,7 +47,7 @@ undo. Each write keeps the previous good copy in `plans.json.prev`; when `plans.
 |---|---|
 | `plan show [--module m] [--project p] [--priority …] [--search "…"]` | List entries |
 | `plan get <id\|project\|module>` | Entries with sources, queue status and owner questions |
-| `plan new --file entry.json [--asked-in-chat]` | New entry or list of entries. `--asked-in-chat` records (`asked_in_chat: true`) that the owner questions were asked in the chat, so a priority `owner` entry gets no "owner without a linked owner question" warning and the board does not ask twice |
+| `plan new --file entry.json` | New entry or list of entries |
 | `plan edit <id> --field name=value` / `--set '{…}'` | Change fields (`sources` is replaced as a whole list) |
 | `plan prioritize <id…> <now\|owner\|later\|drop>` | Set priority |
 | `plan combine <to-id> <from-id…>` | Merge entries (the others go to the archive) |

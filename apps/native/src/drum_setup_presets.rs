@@ -22,9 +22,6 @@ pub struct PresetsUi {
     confirm_delete: Option<String>,
     /// The last job's outcome, shown under the list.
     pub status: Option<Result<String, String>>,
-    /// The preset whose samples Drum Map Setup's Save puts in the file ("Include samples from
-    /// preset"); `None` saves the drum map without samples.
-    pub export_samples: Option<String>,
     fitting: Option<((u64, ViewStateToken), Vec<SamplePresetItem>)>,
 }
 
@@ -58,47 +55,13 @@ pub(crate) fn size_label(bytes: u64) -> String {
     }
 }
 
-pub(crate) fn send(app: &mut Application, drums: &mut DrumView, state: &mut PresetsUi, action: PresetAction) {
+fn send(app: &mut Application, drums: &mut DrumView, state: &mut PresetsUi, action: PresetAction) {
     let Some(map) = app.document().map(|d| d.path.clone()) else { return };
     if let Err(error) = drums.apply_action_and_sync(app, &map, DrumMapAction::Preset(action)) {
         state.status = Some(Err(error));
     } else {
         state.status = None;
     }
-}
-
-/// The presets that fit the active drum map, listed again only when the map or the app changed.
-/// A chosen preset that no longer fits is let go.
-fn fitting(app: &Application, drums: &DrumView, state: &mut PresetsUi) -> Vec<SamplePresetItem> {
-    let key = (drums.revision(), app.view_state_token());
-    if state.fitting.as_ref().is_none_or(|(k, _)| *k != key) {
-        state.fitting = Some((key, drums.fitting_sample_presets(app)));
-    }
-    let fitting = state.fitting.as_ref().map(|(_, items)| items.clone()).unwrap_or_default();
-    for chosen in [&mut state.selected, &mut state.export_samples] {
-        if chosen.as_ref().is_some_and(|id| !fitting.iter().any(|item| &item.id == id)) {
-            *chosen = None;
-        }
-    }
-    fitting
-}
-
-/// "Include samples from preset": the preset whose samples Drum Map Setup's Save puts in the file.
-pub fn export_samples_picker(ui: &mut egui::Ui, app: &Application, drums: &DrumView, state: &mut PresetsUi) {
-    let p = crate::theme::palette();
-    let fitting = fitting(app, drums, state);
-    ui.label(RichText::new("Include samples from preset").size(11.0).color(p.muted));
-    let chosen = state.export_samples.as_ref().and_then(|id| fitting.iter().find(|item| &item.id == id));
-    egui::ComboBox::from_id_salt("drum-setup-export-samples")
-        .selected_text(chosen.map_or("No samples", |item| item.name.as_str()))
-        .width(170.0)
-        .truncate()
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut state.export_samples, None, "No samples");
-            for item in &fitting {
-                ui.selectable_value(&mut state.export_samples, Some(item.id.clone()), &item.name);
-            }
-        });
 }
 
 pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, state: &mut PresetsUi) {
@@ -113,7 +76,14 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
     if let Some(result) = app.take_sample_preset_result() {
         state.status = Some(result);
     }
-    let fitting = fitting(app, drums, state);
+    let key = (drums.revision(), app.view_state_token());
+    if state.fitting.as_ref().is_none_or(|(k, _)| *k != key) {
+        state.fitting = Some((key, drums.fitting_sample_presets(app)));
+    }
+    let fitting = state.fitting.as_ref().map(|(_, items)| items.clone()).unwrap_or_default();
+    if state.selected.as_ref().is_some_and(|id| !fitting.iter().any(|item| &item.id == id)) {
+        state.selected = None;
+    }
 
     ui.label(RichText::new("Sample presets").size(12.5).color(p.secondary).strong());
     ui.add_space(4.0);
@@ -150,6 +120,22 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
             state.confirm_delete = chosen.clone();
         }
     });
+    let export = crate::drum_setup::sidebar_btn(ui, "Save map with these samples…", 178.0, chosen.is_some(), false)
+        .on_hover_text("Save this drum map as a .dawsudrum file that carries the selected preset's samples");
+    if export.clicked()
+        && let Some(id) = chosen.clone()
+    {
+        let name = drums.active_map_name(app).unwrap_or_else(|| "Drum map".into());
+        if let Some(path) = rfd::FileDialog::new()
+            .set_title("Save drum map with samples")
+            .set_file_name(format!("{name}.dawsudrum"))
+            .add_filter("dawsu! drum map", &["dawsudrum"])
+            .save_file()
+        {
+            // Read, written and checked on the worker; the status line shows the outcome.
+            send(app, drums, state, PresetAction::Export { id, path });
+        }
+    }
     ui.label(
         RichText::new("Only share samples you made or may share.").size(10.5).color(p.muted),
     );

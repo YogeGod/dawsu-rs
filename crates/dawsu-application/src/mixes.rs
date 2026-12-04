@@ -41,7 +41,9 @@ impl MixFormat {
 }
 
 pub(crate) fn can_render(problem: &SaveProblem, placement: Placement) -> bool {
-    dawsu_hitsounding::compile::problem_is_mixable(problem, placement)
+    (matches!(problem.place, Place::Circle(_) | Place::SpinnerEnd(_))
+        || placement == Placement::GreenLines && matches!(problem.place, Place::SliderNode { .. }))
+        && matches!(&problem.kind, ProblemKind::NeedsSampleMix(layers) if !layers.is_empty())
 }
 
 pub(crate) fn mix_place(place: Place) -> Option<(ObjectId, Option<usize>)> {
@@ -2214,42 +2216,5 @@ mod tests {
         assert_eq!(clip.sample_rate, 44_100, "must preserve 44.1 kHz sample rate instead of assuming 48 kHz");
         assert_eq!(clip.channels, 1, "must preserve mono channel count instead of assuming stereo");
         assert_eq!(clip.samples.len(), 4);
-    }
-
-    /// P3-03 C1: Copy's refusal rule (`can_render`) and the integrity check's blocking rule
-    /// (`problem_is_mixable`) are one rule, pinned here as a literal table.
-    #[test]
-    fn can_render_and_problem_is_mixable_agree() {
-        let file = OsuFile::read(b"osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n100,100,2000,2,0,L|300:100,1,200\r\n256,192,3000,12,0,3500,0:0:0:0:\r\n".to_vec()).file;
-        let Decompiled::Done(hits) = decompile(&file, &[], &|| false, &mut |_, _| {}) else {
-            panic!("decompile failed");
-        };
-        let place = |want: fn(&Place) -> bool| hits.moments().iter().map(|m| m.place()).find(want).unwrap();
-        let circle = place(|p| matches!(p, Place::Circle(_)));
-        let node = place(|p| matches!(p, Place::SliderNode { .. }));
-        let spinner = place(|p| matches!(p, Place::SpinnerEnd(_)));
-        let mix = ProblemKind::NeedsSampleMix(vec![(clap(SampleSet::Soft, 1), 50)]);
-        // (place, kind, placement, mixable)
-        let table = [
-            (circle, mix.clone(), Placement::GreenLines, true),
-            (circle, mix.clone(), Placement::OnObjects, true),
-            (spinner, mix.clone(), Placement::GreenLines, true),
-            (spinner, mix.clone(), Placement::OnObjects, true),
-            (node, mix.clone(), Placement::GreenLines, true),
-            (node, mix.clone(), Placement::OnObjects, false),
-            (Place::NoObject, mix.clone(), Placement::GreenLines, false),
-            (circle, ProblemKind::NeedsSampleMix(Vec::new()), Placement::GreenLines, false),
-            (circle, ProblemKind::LookupWindowTaken, Placement::GreenLines, false),
-            (node, ProblemKind::BodyVolumeNeedsHead, Placement::GreenLines, false),
-            (circle, ProblemKind::NeedsGreenLine, Placement::OnObjects, false),
-            (circle, ProblemKind::LineRefused, Placement::GreenLines, false),
-            (circle, ProblemKind::NoObject, Placement::GreenLines, false),
-            (circle, ProblemKind::SliderSoundOnHit(clap(SampleSet::Soft, 1)), Placement::GreenLines, false),
-        ];
-        for (place, kind, placement, mixable) in table {
-            let problem = SaveProblem { time: dawsu_foundation::SongTime::from_ms(1000.0), place, kind };
-            assert_eq!(can_render(&problem, placement), mixable, "can_render {problem:?} {placement:?}");
-            assert_eq!(dawsu_hitsounding::compile::problem_is_mixable(&problem, placement), mixable, "problem_is_mixable {problem:?} {placement:?}");
-        }
     }
 }

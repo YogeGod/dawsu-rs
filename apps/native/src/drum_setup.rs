@@ -6,7 +6,6 @@ use crate::drums::{DrumUi, act, is_same_drum_vst, poll_scan, report};
 use dawsu_application::{
     Application,
     drum_view::{DrumMapAction, DrumView, DrumViewSnapshot},
-    drum_view_presets::PresetAction,
     view::SceneSnapshot,
 };
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke};
@@ -111,9 +110,6 @@ pub struct SetupState {
     pub show_midi_columns: bool,
     /// The "Sample presets" section (issue #129).
     pub presets: drum_setup_presets::PresetsUi,
-    /// The file Save writes in a test, in place of the native save dialog.
-    #[cfg(test)]
-    pub save_path_for_test: Option<std::path::PathBuf>,
 }
 
 impl SetupState {
@@ -233,8 +229,8 @@ fn left_maps_pane(
                 ui.label(RichText::new("Drum maps").size(12.5).color(p.secondary).strong());
                 ui.add_space(6.0);
 
-                // Room below for the buttons, the samples picker, Output and the Sample presets section.
-                let list_h = (height - 344.0).max(110.0);
+                // Room below for the buttons, Output and the Sample presets section.
+                let list_h = (height - 300.0).max(110.0);
                 egui::ScrollArea::vertical()
                     .id_salt("drum-setup-maps-list")
                     .max_height(list_h)
@@ -309,7 +305,7 @@ fn left_maps_pane(
                         report(app, result);
                     }
                     if sidebar_btn(ui, "Save", 68.0, true, false).clicked() {
-                        let result = export_active(app, drums, &view.name, &mut state.setup_ui);
+                        let result = export_active(app, drums, &view.name);
                         report(app, result);
                     }
                     let active_is_custom = view.maps.iter().any(|m| m.active && !m.builtin);
@@ -328,8 +324,6 @@ fn left_maps_pane(
                         act(app, drums, DrumMapAction::RemoveMap { id: view.active_id.clone() });
                     }
                 });
-                ui.add_space(4.0);
-                drum_setup_presets::export_samples_picker(ui, app, drums, &mut state.setup_ui.presets);
 
                 ui.add_space(10.0);
                 ui.separator();
@@ -450,40 +444,15 @@ fn output_selector(ui: &mut egui::Ui, app: &mut Application, state: &mut DrumUi)
     });
 }
 
-/// The file Save writes: the native save dialog, or the test's path.
-#[cfg_attr(not(test), allow(unused_variables))]
-fn pick_save_path(setup: &mut SetupState, title: &str, suggested_name: &str) -> Option<std::path::PathBuf> {
-    #[cfg(test)]
-    if let Some(path) = setup.save_path_for_test.take() {
-        return Some(path);
-    }
-    rfd::FileDialog::new()
-        .set_title(title)
+fn export_active(app: &Application, drums: &DrumView, suggested_name: &str) -> Result<(), String> {
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("Save drum map")
         .set_file_name(format!("{suggested_name}.dawsudrum"))
         .add_filter("dawsu! drum map", &["dawsudrum"])
         .save_file()
-}
-
-fn export_active(
-    app: &mut Application,
-    drums: &mut DrumView,
-    suggested_name: &str,
-    setup: &mut SetupState,
-) -> Result<(), String> {
-    let samples = setup.presets.export_samples.clone();
-    if samples.is_some() && app.sample_preset_job_running() {
-        return Err("Wait for the current sample preset job to finish.".into());
-    }
-    let title = if samples.is_some() { "Save drum map with samples" } else { "Save drum map" };
-    let Some(path) = pick_save_path(setup, title, suggested_name) else {
+    else {
         return Ok(());
     };
-    if let Some(id) = samples {
-        // Read, written and checked on the preset worker; the Sample presets status line shows
-        // the outcome.
-        drum_setup_presets::send(app, drums, &mut setup.presets, PresetAction::Export { id, path });
-        return Ok(());
-    }
     drums.export_active_to_path(app, Path::new(&path))?;
     crate::toasts::show(crate::toasts::Input {
         tone: "success",
@@ -537,111 +506,5 @@ mod tests {
         assert_eq!(compute_move_destination(3, 1, 4), 1);
         assert_eq!(compute_move_destination(3, 3, 4), 3);
         assert_eq!(compute_move_destination(3, 4, 4), 3);
-    }
-
-    /// A 16-bit mono WAV of `n` samples at `level`.
-    fn wav(n: usize, level: i16) -> Vec<u8> {
-        let data = (n * 2) as u32;
-        let mut out = Vec::new();
-        out.extend_from_slice(b"RIFF");
-        out.extend_from_slice(&(36 + data).to_le_bytes());
-        out.extend_from_slice(b"WAVEfmt ");
-        out.extend_from_slice(&16u32.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&44_100u32.to_le_bytes());
-        out.extend_from_slice(&88_200u32.to_le_bytes());
-        out.extend_from_slice(&2u16.to_le_bytes());
-        out.extend_from_slice(&16u16.to_le_bytes());
-        out.extend_from_slice(b"data");
-        out.extend_from_slice(&data.to_le_bytes());
-        for _ in 0..n {
-            out.extend_from_slice(&level.to_le_bytes());
-        }
-        out
-    }
-
-    /// Issue #129 (PL-I129): Drum Map Setup's Save carries the samples of the preset chosen in
-    /// "Include samples from preset", through the preset worker; there is no separate button.
-    #[test]
-    fn kittest_drum_map_setup_save_includes_preset_samples() {
-        use crate::smoke_tests::{build_harness, copy_fixture_map, open_copied_map};
-        use dawsu_hitsounding::drums::{DrumAudio, DrumMap, DrumRow, read_dawsudrum, write_dawsudrum};
-        use dawsu_test_support::Scratch;
-        use egui_kittest::kittest::Queryable;
-
-        let scratch = Scratch::new("kittest-drum-map-save-with-samples");
-        let map_path = copy_fixture_map(
-            &scratch,
-            "synthetic/custom-samples-and-edges.osu",
-            "dawsu! - Save With Samples (Tests) [Test].osu",
-        );
-        // One sample for each hit sound of each set, so the preset fits whatever rows the kit has.
-        let mut rows = Vec::new();
-        let mut audio = Vec::new();
-        for (i, set) in ["normal", "soft", "drum"].into_iter().enumerate() {
-            for (j, sound) in ["hitnormal", "hitwhistle", "hitfinish", "hitclap"].into_iter().enumerate() {
-                let key = format!("Skin|{set}-{sound}");
-                let n = (i * 4 + j) as u64;
-                rows.push(DrumRow {
-                    id: format!("e3000000-0000-4000-8000-{n:012x}"),
-                    name: format!("{set} {sound}"),
-                    lane: None,
-                    slot: Some(key.clone()),
-                    midi_note: None,
-                    choke_group: None,
-                    input_note: None,
-                    midi_channel: None,
-                    snap_divisor: None,
-                    muted: false,
-                });
-                audio.push(DrumAudio { lane: key.clone(), slot: key, bytes: wav(64 + n as usize, 1000 + n as i16) });
-            }
-        }
-        let id = "e4000000-0000-4000-8000-000000000001";
-        let preset = DrumMap { id: id.into(), name: "Export kit".into(), rows, audio };
-        let dir = scratch.path("data").join("drum-maps").join("sample-presets");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(format!("{id}.dawsudrum")), write_dawsudrum(&preset).unwrap()).unwrap();
-
-        let mut harness = build_harness(&scratch);
-        open_copied_map(&mut harness, map_path);
-        harness.state_mut().drum_ui.setup = true;
-        harness.run_steps(3);
-        // The preset list is read on the worker when the window opens.
-        for _ in 0..400 {
-            harness.run_steps(1);
-            let state = harness.state();
-            if !state.app.sample_preset_job_running() && !state.app.sample_presets().is_empty() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(harness.query_by_label("Save map with these samples…").is_none(), "no separate button");
-        harness.get_by_value("No samples").click();
-        harness.run_steps(2);
-        harness.get_by_label("Export kit").click();
-        harness.run_steps(2);
-
-        let out = scratch.path("Exported.dawsudrum");
-        harness.state_mut().drum_ui.setup_ui.save_path_for_test = Some(out.clone());
-        // The title bar has a Save too; Drum Map Setup's window is drawn after it.
-        harness.query_all_by_label("Save").last().expect("Drum Map Setup's Save").click();
-        harness.run_steps(1);
-        for _ in 0..400 {
-            harness.run_steps(1);
-            let state = harness.state();
-            if !state.app.sample_preset_job_running() && state.drum_ui.setup_ui.presets.status.is_some() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        harness.run_steps(2);
-        let status = harness.state().drum_ui.setup_ui.presets.status.clone();
-        let status = status.expect("Save reports").expect("Save succeeds");
-        assert!(status.starts_with("Saved drum map "), "{status}");
-        let saved = read_dawsudrum(&std::fs::read_to_string(&out).unwrap()).unwrap();
-        assert!(!saved.audio.is_empty(), "the saved drum map carries the preset's samples");
-        assert!(harness.state().app.error().is_none());
     }
 }

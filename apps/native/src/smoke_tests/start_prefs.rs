@@ -19,7 +19,6 @@ fn has(harness: &Harness<'_, Native>, label: &str) -> bool {
 
 #[test]
 fn preferences_every_tab_toggles_and_resets_on_scratch_data() {
-    let _palette = super::palette_lock();
     let scratch = Scratch::new("kittest-prefs-tabs");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let mut harness = build_harness(&scratch);
@@ -121,30 +120,4 @@ fn start_screen_songs_index_cache_lives_in_the_app_data_root() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert!(cache.is_dir(), "the Songs index cache must be written under the app's data root, not the real LOCALAPPDATA");
-}
-
-#[test]
-fn always_on_top_switch_survives_a_restart() {
-    // Persistent app (writes preferences.json in the scratch data root), driven through the real switch.
-    let scratch = Scratch::new("kittest-prefs-on-top-restart");
-    let data = scratch.path("data");
-    let app = dawsu_application::Application::headless_persistent(data.clone());
-    let state = Native::new(app, std::sync::Arc::new(crate::updater::StagedUpdate::default()), 1.0);
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(1600.0, 900.0))
-        .with_step_dt(1.0 / 60.0)
-        .allow_missing_glyphs()
-        .with_context_setup(|ctx| {
-            crate::theme::apply(ctx);
-            ctx.options_mut(|o| o.quit_shortcuts.clear());
-        })
-        .build_ui_state(|ui, native: &mut Native| native.draw_ui(ui), state);
-    let on_top = harness.state().app.preferences().vst3_always_on_top;
-    harness.state_mut().prefs.show_tab("general");
-    harness.run_steps(3);
-    harness.get_by_label("Keep plugin windows always on top").scroll_to_me();
-    harness.run_steps(3);
-    click_first(&mut harness, "Keep plugin windows always on top");
-    let restarted = dawsu_application::Application::headless_persistent(data);
-    assert_ne!(restarted.preferences().vst3_always_on_top, on_top, "the always-on-top switch must be saved and survive a restart");
 }

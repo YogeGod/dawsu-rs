@@ -157,7 +157,6 @@ mod tests {
 
     #[test]
     fn keysound_fill_precedence_respects_state_note_track_default() {
-        let _palette = crate::smoke_tests::palette_lock();
         let (c, custom) = resolve_keysound_fill(0, 100, Some("#10b981"), Some("#f59e0b"));
         assert_eq!(c, crate::theme::palette().disabled);
         assert!(!custom);

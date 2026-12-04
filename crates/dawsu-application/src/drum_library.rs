@@ -520,12 +520,11 @@ pub(crate) fn export_map_to_path(
     path: &Path,
 ) -> Result<(), String> {
     // The limits of `DrumMap::validate`, said plainly before its own wording can show.
-    use dawsu_hitsounding::drums::{MAX_AUDIO, MAX_AUDIO_BYTES, MAX_AUDIO_TOTAL};
     let total: usize = kit.audio.iter().map(|a| a.bytes.len()).sum();
-    if kit.audio.iter().any(|a| a.bytes.len() > MAX_AUDIO_BYTES) {
+    if kit.audio.iter().any(|a| a.bytes.len() > 32 * 1024 * 1024) {
         return Err("A sample is over 32 MB. Choose a sample preset with smaller samples.".into());
     }
-    if total > MAX_AUDIO_TOTAL || kit.audio.len() > MAX_AUDIO {
+    if total > 64 * 1024 * 1024 || kit.audio.len() > 512 {
         return Err("The samples are over 64 MB or 512 files in all. Choose a smaller sample preset.".into());
     }
     let text = write_dawsudrum(kit).map_err(|e| match e {

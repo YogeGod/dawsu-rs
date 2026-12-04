@@ -14,7 +14,6 @@ pub mod error;
 pub mod generate;
 pub mod hs;
 pub mod index_packing;
-pub mod integrity;
 pub mod lazer;
 pub mod mania_import;
 pub mod model;

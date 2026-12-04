@@ -567,3 +567,9 @@ Every slice is one branch and one PR, built test-first. Step 0 of each (about 10
 - Native `export.rs` sits at its 1349 baseline; S3b's +1 line uses the hotfix margin. Step 0 measures it. If the test refuses, S3b reports it instead of raising the cap.
 - P3-03's finding click reusing `Ask::Open` is still an assumption (section 3.4); S6 step 0 checks it.
 - A changed defaults-folder preference while a difficulty is soloed is not handled; the next re-run fixes it.
+
+### 8.5 S1 result (2026-12-04, R-P3-04-S1)
+
+- `crates/dawsu-audio/tests/exclusive_schedule.rs`: 3 tests compare a reloaded harness against a fresh B-only harness (tolerance 1e-6). All passed at once: no engine change was needed. A temporary A+B-summed oracle failed, so the tests catch summing.
+- The optional `#[ignore]` FX-tail-across-reload test (R4) was left out: it needs a custom `AudioEffectProcessor`. R4 stays checked only by ear in S6 manual step 3 (reverb strip on).
+- Not pinned: `Command::Load` does not reset the master limiter envelope (`crates/dawsu-audio/src/lib.rs:1524-1541`), so after a loud A, B can be gain-reduced for about 50 ms. Test levels stay below the 0.89 ceiling. Listen for it in S6 step 3.
