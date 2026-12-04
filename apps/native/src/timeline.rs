@@ -638,8 +638,9 @@ pub enum Action {
     /// A click or drag in the volume lane: the moment at `ms` takes `value` on the shown `lanes`
     /// (the Tauri MomentVolume with its `volume_lanes`).
     MomentVolume { ms: f64, value: i32, lanes: Vec<usize> },
-    /// A click on a lane's name makes it the active lane (the Inspector's Lane section).
-    Activate(usize),
+    /// A click on a lane's number strip or name: Click / Ctrl / Shift pick lanes (P2-04) and the
+    /// clicked lane becomes active. `members` are the row's scene rows, `shown` every shown lane.
+    SelectLane { members: Vec<usize>, click: dawsu_application::lane_selection::LaneClick, shown: Vec<usize> },
     /// The bottom panel's Mixer tab was picked.
     OpenMixer,
     /// The bottom panel's Volume / Velocity tab was picked.
@@ -1403,6 +1404,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     view.header_rects.clear();
     let mut diamond_batch = crate::timeline_paint::DiamondBatch::with_capacity(256);
     let mut custom_vol_bars: Vec<(f32, f32, f32, i32)> = Vec::new();
+    let picked_rows = crate::lane_select::selected_rows(app);
     for (i, header_row) in lanes_data.header.iter().enumerate().filter(|_| keys.is_none()) {
         let top = rows_top + i as f32 * ROW_H;
         // Only whole rows show: one partly scrolled off is not drawn over the song row or the volume lane.
@@ -1478,6 +1480,9 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             actions.push(Action::LaneMenu { row: lane_index, at });
         }
         painter.rect_filled(header_rect, 0.0, crate::colour::colour32(if active { &shades.selected } else if hovered { &shades.hover } else { &shades.header }, 255));
+        if row.members.iter().any(|m| picked_rows.contains(m)) {
+            crate::lane_select::paint_selected(&painter, header_rect);
+        }
         // Tauri's row start: the folder's grey spine, the lane number on the lane's strip colour, then
         // (a numbered layer aside) the tile with the lane's kind: a target for a skin sound, a file.
         let strip = crate::colour::colour32(&shades.strip, 255);
@@ -1494,7 +1499,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             if ui.input(|i| i.modifiers.alt) {
                 actions.push(Action::OpenTrackColor { keys: row.member_colour_keys.clone(), label: row.name.clone(), current: row.colour.clone(), at: num.right_bottom() });
             } else {
-                actions.push(Action::Activate(row.scene_row));
+                actions.push(Action::SelectLane { members: row.members.clone(), click: crate::lane_select::click_of(ui), shown: crate::lane_select::shown_rows(lanes_data) });
             }
         }
         let indent = if row.layer { -8.0 } else { 0.0 };
@@ -1588,7 +1593,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             if ui.input(|i| i.modifiers.alt) {
                 actions.push(Action::OpenTrackColor { keys: row.member_colour_keys.clone(), label: row.name.clone(), current: row.colour.clone(), at: name_rect.left_bottom() });
             } else {
-                actions.push(Action::Activate(row.scene_row));
+                actions.push(Action::SelectLane { members: row.members.clone(), click: crate::lane_select::click_of(ui), shown: crate::lane_select::shown_rows(lanes_data) });
             }
         }
         // The name gives way to the buttons at the header's end (hidden when View › Lane names is off).

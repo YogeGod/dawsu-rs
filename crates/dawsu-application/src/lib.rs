@@ -37,6 +37,7 @@ mod export_settings;
 mod generate_receipt;
 mod gain_recovery;
 mod lane_edit;
+pub mod lane_selection;
 mod layers;
 mod mixes;
 mod original_snapshot;
@@ -354,7 +355,6 @@ impl SelectionVolumeScope {
     }
 }
 
-/// Locators as loaded (L, R), then as saved (L, R, cycle); see `Application::pending_locators`.
 type PendingLocators = ((f64, f64), (f64, Option<f64>, bool));
 
 pub struct Application {
@@ -400,8 +400,7 @@ pub struct Application {
     stem_separation: stem_separation::StemSeparationManager,
     waveform_revision: u64,
     view_revision: u64,
-    /// Locators as loaded (clamped to the length before the song decoded), then as saved
-    /// (L, R, cycle): restored on `SongReady` unless the mapper moved them meanwhile.
+    /// Locators as loaded (clamped pre-decode), then as saved (L, R, cycle), for `SongReady`.
     pending_locators: Option<PendingLocators>,
     #[cfg(test)]
     song_decode_hold: Option<Arc<AtomicBool>>,
@@ -447,6 +446,7 @@ pub struct Application {
     pub(crate) cycle: bool,
     pub(crate) song_offset: f64,
     pub(crate) active_lane: usize,
+    pub(crate) lane_selection: lane_selection::LaneSelection,
     selection_volume_scope: SelectionVolumeScope,
     playback_start: f64,
     playhead_seek_revision: u64,
@@ -567,8 +567,7 @@ impl Application {
     pub fn headless() -> Self {
         static FRESH: std::sync::Once = std::sync::Once::new();
         let data_root = std::env::temp_dir().join("dawsu-headless").join(std::process::id().to_string());
-        // Pids repeat across runs and the folder is never cleaned, so start each process from an
-        // empty one: stale ledgers from an earlier process with this pid broke exact-state tests.
+        // Pids repeat across runs: stale ledgers from an earlier process broke exact-state tests.
         FRESH.call_once(|| {
             let _ = std::fs::remove_dir_all(&data_root);
         });
@@ -686,6 +685,7 @@ impl Application {
             cycle: false,
             song_offset: DEFAULT_SONG_OFFSET_MS,
             active_lane: 0,
+            lane_selection: Default::default(),
             selection_volume_scope: SelectionVolumeScope::SelectedHits,
             playback_start: 0.0,
             playhead_seek_revision: 0,

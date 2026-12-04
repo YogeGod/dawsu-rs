@@ -246,6 +246,7 @@ impl Application {
         };
         self.forget_unneeded_pending(keep);
         self.document = None;
+        self.clear_lane_selection();
         self.base_layer_track = None;
         self.checkpoint = None;
         self.osu_watch.clear();
@@ -300,6 +301,7 @@ impl Application {
         // which pending names to keep, so the unused numbers free up.
         self.forget_unneeded_pending(None);
         self.document = None;
+        self.clear_lane_selection();
         self.base_layer_track = None;
         self.checkpoint = None;
         self.osu_watch.clear();
@@ -1589,6 +1591,7 @@ impl Application {
                         self.playback_speed = 1.0;
                         self.muted.clear();
                         self.solo.clear();
+                        self.clear_lane_selection();
                         self.song_solo = false;
                         self.hitsounds_solo = false;
                         self.lane_gains.clear();

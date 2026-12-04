@@ -259,6 +259,11 @@ pub fn selected_sounds(lanes: &Lanes) -> String {
 }
 
 fn selected_lane_identities(app: &Application, lanes: &Lanes) -> BTreeSet<SampleIdentity> {
+    // Lanes picked on the headers (P2-04) win; otherwise the lanes holding selected hits.
+    let picked = app.selected_lane_slots();
+    if !picked.is_empty() {
+        return picked;
+    }
     let Some(doc) = app.document() else { return BTreeSet::new() };
     let hits = doc.composer.hitsounds();
     let rows = crate::timeline::volume_rows(lanes, app.active_lane());

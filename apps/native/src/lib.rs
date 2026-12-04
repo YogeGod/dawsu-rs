@@ -45,6 +45,7 @@ mod inspector_chrome;
 mod inspector_selection;
 mod inspector_track_header;
 mod lane_menu;
+mod lane_select;
 mod lanes;
 mod menus;
 mod midi_import;
@@ -1191,7 +1192,7 @@ impl Native {
                 timeline::Action::VolumeMarquee { from_ms, to_ms, rows, additive } => {
                     self.app.select_box(from_ms, to_ms, &rows, additive, None);
                 }
-                timeline::Action::Activate(row) => self.app.set_active_lane(row),
+                timeline::Action::SelectLane { members, click, shown } => lane_select::apply(&mut self.app, &members, click, &shown),
                 timeline::Action::Colour { keys, colour } => if let Err(e) = self.app.set_lanes_color(&keys, colour.as_deref()) { self.app.set_error(Some(e)); },
                 timeline::Action::OpenTrackColor { keys, label, current, at } => self.color_popover.open_at(&ctx, at, color_popover::ColorTarget::HitsoundTracks { keys, label, current }),
                 // Mute and solo toggle the lane as the Tauri lane headers do, then the rows show it.
