@@ -1050,6 +1050,17 @@ mod job_tests {
         let hard = row(&s.app, "Hard");
         assert_eq!((hard.source, hard.hits[0].1), (RowSource::Memory, 30));
         assert_eq!(s.app.mapset_overview().rows.iter().filter(|r| r.version == "Hard").count(), 1);
+        // A job that read Easy from disk while Hard was open must not replace Easy's open row.
+        hold(&mut s.app);
+        trigger(&mut s.app);
+        poll_until(&mut s.app, "the held job", |a| a.async_jobs.mapset_overview.held.load(SeqCst) == 1);
+        s.app.request_open(s.folder.join("Artist - Song (m) [Easy].osu"));
+        s.app.discard_and_open();
+        poll_until(&mut s.app, "the switch", |a| !a.busy && row(a, "Easy").source == RowSource::Memory);
+        s.app.async_jobs.mapset_overview.permits.store(usize::MAX, SeqCst);
+        settle(&mut s.app);
+        assert_eq!(row(&s.app, "Easy").source, RowSource::Memory);
+        assert_eq!(s.app.mapset_overview().rows.iter().filter(|r| r.version == "Easy").count(), 1);
     }
 
     #[test]
