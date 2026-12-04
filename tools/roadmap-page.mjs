@@ -117,7 +117,7 @@ const stageCards = STAGES.map((s, i) => {
   const state = d === mine.length ? 'cleared' : i === currentStage ? 'playing' : 'locked';
   const badge = state === 'cleared' ? 'Cleared' : state === 'playing' ? 'Now playing' : 'Coming up';
   return `<section class="stage ${state}" style="--diff:${s.color}" id="stage-${i}">
-  <header><span class="diffdot" aria-hidden="true"></span><div><div class="eyebrow">Stage ${i} · ${s.diff}</div><h2>${esc(s.name)}</h2></div><span class="badge">${badge}</span></header>
+  <header><span class="diffdot" aria-hidden="true"></span><div><div class="eyebrow">Stage ${i}</div><h2>${esc(s.name)}</h2></div><span class="badge">${badge}</span></header>
   <p class="gives">${esc(s.gives)}</p>
   <div class="bar"><span style="width:${mine.length ? (100 * d) / mine.length : 0}%"></span></div>
   <div class="count">${d} of ${mine.length} big steps done</div>
@@ -210,7 +210,7 @@ h1{font-size:clamp(1.8rem,4vw,2.6rem);font-weight:800}
 <div class="wrap">
   <div>
     <h1>Road to dawsu v2.0</h1>
-    <p class="sub">Six stages, easiest to hardest, like a mapset spread. Updated ${esc(stamp)}.</p>
+    <p class="sub">Six stages, from the first fixes to the v2.0 release. Updated ${esc(stamp)}.</p>
   </div>
   <div class="total">
     <div class="bar" style="--diff:#6563de"><span style="width:${pct}%"></span></div>
