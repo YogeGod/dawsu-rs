@@ -742,3 +742,19 @@ Today Copy writes the master's volumes into every target. The curve then overwri
 - **B: no.** Keep copying volumes.
   - Pros: outside the span, the target follows the master as today.
   - Cons: the file changes on the second Export (predicted from the code: it converges from the second run; S5b step 0 measures it, and if runs 1-3 already match, OD11 is moot). There may be one extra line pair per slider node, and the Export review always shows volume changes on curve targets.
+
+### 8.6 S0 legacy probe result (2026-12-04, R-P3-05-S0)
+
+Command: `cargo test -p dawsu-application --lib legacy_envelope_export_twice_compounds -- --ignored --nocapture`.
+Map: red 0 @100 %, green 2000 @80 %, 4 circles; Source and Target identical; Shared Base envelope one Step point 0 ms @ 50 %; Copy defaults (copy_volumes on).
+
+```
+before:   lines [r0:100 g2000:80] own [1000:0 1500:0 2500:0 3000:0]
+export 1: lines [r0:50 g2000:40] own [1000:0 1500:0 2500:0 3000:0]
+export 2: lines [r0:25 g2000:20] own [1000:100 1500:100 2500:80 3000:80]
+```
+
+- Green-line volumes compound: 50 -> 25 and 40 -> 20 on Export 2.
+- On Export 2, Copy writes the master's volumes (100 / 80) into the circles' own volume fields, and an own volume > 0 wins over the line (`crates/dawsu-hitsounding/src/lazer/samples.rs:158`). The circles then play at 100 / 80 %, not the intended 50 / 40 %.
+- This confirms M3; S5b (OD11 = A) fixes it.
+- Step 0: `compile.rs` non-test LOC was 757 (not 749, after `6c59f0d`), now 711; helpers moved unchanged to `green_line_text.rs`.
