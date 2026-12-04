@@ -35,6 +35,14 @@ pub fn folder_fingerprint(root: &Path, max_folders: usize) -> u64 {
     hasher.finish()
 }
 
+struct InFlight(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
 /// Watches one folder at a time for the Media tab.
 #[derive(Default)]
 pub struct FolderWatch {
@@ -71,15 +79,15 @@ impl FolderWatch {
         let due = self.last_check.is_none_or(|t| now.duration_since(t) >= CHECK_EVERY);
         if due && !self.in_flight.swap(true, Ordering::AcqRel) {
             self.last_check = Some(now);
-            let (root, slot, flag) = (root.to_path_buf(), Arc::clone(&self.reading), Arc::clone(&self.in_flight));
-            let spawned = std::thread::Builder::new().name("dawsu-media-watch".into()).spawn(move || {
+            let (root, slot) = (root.to_path_buf(), Arc::clone(&self.reading));
+            // Clears `in_flight` on every exit (done, panic, or a thread that never spawned), so
+            // the watch cannot wedge (AGENTS.md: drop guards on in-flight flags).
+            let done = InFlight(Arc::clone(&self.in_flight));
+            let _ = std::thread::Builder::new().name("dawsu-media-watch".into()).spawn(move || {
+                let _done = done;
                 let fingerprint = folder_fingerprint(&root, MAX_WATCHED_FOLDERS);
                 *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(fingerprint);
-                flag.store(false, Ordering::Release);
             });
-            if spawned.is_err() {
-                self.in_flight.store(false, Ordering::Release);
-            }
         }
         changed
     }
@@ -121,6 +129,18 @@ mod tests {
         }
         changed |= watch.poll(root, *now);
         changed
+    }
+
+    #[test]
+    fn a_panicking_reading_never_wedges_the_watch() {
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        let flag = Arc::new(AtomicBool::new(true));
+        let guard = super::InFlight(Arc::clone(&flag));
+        let _ = std::panic::catch_unwind(move || {
+            let _guard = guard;
+            panic!("reading failed");
+        });
+        assert!(!flag.load(Ordering::Acquire), "in_flight must clear so the next poll reads again");
     }
 
     #[test]

@@ -138,6 +138,31 @@ fn a_flag_dragged_onto_the_other_leaves_the_range_alone() {
     assert_eq!(locators(&h), (1000.0, 1500.0, true));
 }
 
+/// The held drag's preview shows what the release commits: an L flag pulled past R in a loop
+/// draws neither a skip range nor a moved L, since the release leaves the range alone.
+#[test]
+fn a_flag_held_past_the_other_previews_the_unchanged_range() {
+    let (_s, mut h) = setup("cycle-ruler-flag-preview", 4.0, (1000.0, 1500.0, true));
+    let (from, past) = (upper(&h, 1000.0), upper(&h, 1900.0));
+    button(&mut h, from, true, Modifiers::NONE);
+    h.step();
+    h.input_mut().events.push(Event::PointerMoved(past));
+    h.step();
+    let s = h.state();
+    assert!(s.view.cycle_drag.is_some(), "the flag drag is still held");
+    let pointer_x = past.x - s.view.drop_geom.time_left;
+    assert_eq!(crate::cycle_ruler::shown_locators(&s.app, &s.view, Some(pointer_x), false), (1000.0, 1500.0, true));
+    let inside = upper(&h, 1250.0);
+    h.input_mut().events.push(Event::PointerMoved(inside));
+    h.step();
+    let s = h.state();
+    let pointer_x = inside.x - s.view.drop_geom.time_left;
+    assert_eq!(crate::cycle_ruler::shown_locators(&s.app, &s.view, Some(pointer_x), false), (1250.0, 1500.0, true), "a move inside the loop still previews");
+    button(&mut h, past, false, Modifiers::NONE);
+    h.step();
+    assert_eq!(locators(&h), (1000.0, 1500.0, true));
+}
+
 #[test]
 fn ctrl_drag_bypasses_snap() {
     let (_s, mut h) = setup("cycle-ruler-ctrl", 4.0, (0.0, 9000.0, false));

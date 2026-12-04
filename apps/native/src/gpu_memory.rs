@@ -60,14 +60,17 @@ pub fn allocator_ui(ui: &mut egui::Ui) {
     ui.ctx().request_repaint_after(Duration::from_secs(1));
 }
 
-/// Tells the user the window could not start, with the GL backend as the way out.
+/// Tells the user the window could not start; a GPU failure names the GL backend as the way out.
 pub fn report_start_failure(err: &eframe::Error) {
     rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
         .set_title("dawsu! could not start")
-        .set_description(format!(
-            "The GPU could not start: {err}\n\nTry starting dawsu! with the environment variable WGPU_BACKEND=gl."
-        ))
+        .set_description(match err {
+            eframe::Error::Wgpu(_) => format!(
+                "The GPU could not start: {err}\n\nTry starting dawsu! with the environment variable WGPU_BACKEND=gl."
+            ),
+            _ => format!("dawsu! could not open its window: {err}"),
+        })
         .set_buttons(rfd::MessageButtons::Ok)
         .show();
 }

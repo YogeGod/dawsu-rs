@@ -54,7 +54,7 @@ pub fn paint_ruler(painter: &Painter, ruler_band: Rect, spec: &crate::grid::Spec
 }
 
 /// The locators to draw: the committed ones, or the drag's preview while one is held.
-fn shown_locators(app: &Application, view: &View, pointer_x: Option<f32>, bypass: bool) -> (f64, f64, bool) {
+pub(crate) fn shown_locators(app: &Application, view: &View, pointer_x: Option<f32>, bypass: bool) -> (f64, f64, bool) {
     let (left, right, on) = (app.locator_left(), app.locator_right(), app.cycle_enabled());
     let (Some(drag), Some(x)) = (view.cycle_drag, pointer_x) else {
         return (left, right, on);
@@ -63,11 +63,18 @@ fn shown_locators(app: &Application, view: &View, pointer_x: Option<f32>, bypass
         return (left, right, on);
     }
     let at = app.snap_playhead_ms(view.ms_of(x), bypass);
-    match drag.kind {
-        RulerGesture::Left => (at, right, on),
-        RulerGesture::Right => (left, at, on),
+    // Show what the release will commit (`RulerGesture::apply`): in a loop a flag stops at the
+    // other one, and a range under the minimum is dropped, so the committed locators stay.
+    let looping = left <= right;
+    let preview = match drag.kind {
+        RulerGesture::Left => (if looping { at.min(right) } else { at }, right, on),
+        RulerGesture::Right => (left, if looping { at.max(left) } else { at }, on),
         _ => (app.snap_playhead_ms(drag.press_ms, bypass), at, true),
+    };
+    if (preview.0 - preview.1).abs() < dawsu_application::presentation::MIN_CYCLE_MS {
+        return (left, right, on);
     }
+    preview
 }
 
 /// The cycle strip and, while cycle is on, a faint band over `lanes`.
