@@ -42,15 +42,19 @@ try {
 // Open items of the active sprint from the design vault (machine-local; skipped when absent).
 const vault = process.env.DAWSU_VAULT || 'E:/Obsidian/Workspace/dawsu-rewrite';
 const nowPath = join(vault, 'now.md');
-if (existsSync(nowPath)) {
-  const text = readFileSync(nowPath, 'utf8');
-  const open = text.match(/^## Open\r?\n([\s\S]*?)(?=^## )/m)?.[1] ?? '';
-  const items = open.split(/\r?\n/).filter((l) => /^###|^- \[ \]/.test(l));
-  const MAX = 40;
-  if (items.length) {
-    lines.push(`Active sprint (${nowPath}, Open):\n${items.slice(0, MAX).join('\n')}`);
-    if (items.length > MAX) lines.push(`(${items.length - MAX} more open lines in now.md)`);
-  }
+let text = '';
+try {
+  if (existsSync(nowPath)) text = readFileSync(nowPath, 'utf8');
+} catch {
+  lines.push(`Warning: could not read ${nowPath}.`);
+}
+// Open runs to the next "## " heading, or to the end of the file when it is the last section.
+const open = text.match(/^## Open\r?\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1] ?? '';
+const items = open.split(/\r?\n/).filter((l) => /^###|^- \[ \]/.test(l));
+const MAX = 40;
+if (items.length) {
+  lines.push(`Active sprint (${nowPath}, Open):\n${items.slice(0, MAX).join('\n')}`);
+  if (items.length > MAX) lines.push(`(${items.length - MAX} more open lines in now.md)`);
 }
 
 process.stdout.write(lines.join('\n') + '\n');
