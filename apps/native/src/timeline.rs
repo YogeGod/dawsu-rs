@@ -645,6 +645,8 @@ pub enum Action {
     SelectLane { members: Vec<usize>, click: dawsu_application::lane_selection::LaneClick, shown: Vec<usize> },
     /// M (`mute`) or S on a one-lane header: the lane selection when the lane is in it (P2-04).
     HeaderMix { row: usize, mute: bool },
+    /// A double-click on a lane header: play the lane's sample (its scene row).
+    AuditionLane(usize),
     /// The bottom panel's Mixer tab was picked.
     OpenMixer,
     /// The bottom panel's Volume / Velocity tab was picked.
@@ -1511,7 +1513,11 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         painter.text(num.center(), Align2::CENTER_CENTER, number.to_string(), crate::theme::semibold(11.0), egui::Color32::BLACK);
         let num_resp = ui.interact(num, ui.scope_id().with(("lane-strip", row.scene_row)), Sense::click());
         num_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Track color strip {number} {}", row.name)));
-        if num_resp.on_hover_text("Alt-click to choose track color").clicked() {
+        let num_resp = num_resp.on_hover_text("Alt-click to choose track color\nDouble-click to hear the sample");
+        if num_resp.double_clicked() {
+            actions.push(Action::AuditionLane(row.scene_row));
+        }
+        if num_resp.clicked() {
             if ui.input(|i| i.modifiers.alt) {
                 actions.push(Action::OpenTrackColor { keys: colour_keys.clone(), label: row.name.clone(), current: row.colour.clone(), at: num.right_bottom() });
             } else {
@@ -1605,7 +1611,11 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             Some(sample) => format!("{}\n{sample}", row.name),
             None => row.name.clone(),
         };
-        if ui.interact(name_rect, ui.scope_id().with(("lane-name", row.scene_row)), Sense::click()).on_hover_text(name_tip).clicked() {
+        let name_resp = ui.interact(name_rect, ui.scope_id().with(("lane-name", row.scene_row)), Sense::click()).on_hover_text(format!("{name_tip}\nDouble-click to hear the sample"));
+        if name_resp.double_clicked() {
+            actions.push(Action::AuditionLane(row.scene_row));
+        }
+        if name_resp.clicked() {
             if ui.input(|i| i.modifiers.alt) {
                 actions.push(Action::OpenTrackColor { keys: colour_keys.clone(), label: row.name.clone(), current: row.colour.clone(), at: name_rect.left_bottom() });
             } else {

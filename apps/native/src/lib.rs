@@ -1132,6 +1132,7 @@ impl Native {
                 timeline::Action::RemoveLane(key) => self.remove_lane(&key),
                 timeline::Action::ReorderFolders(order) => if let Err(error) = self.app.reorder_folders(order) { self.app.set_error(Some(error)) },
                 timeline::Action::Refused(why) => self.app.set_status(why),
+                timeline::Action::AuditionLane(row) => if let Some(lane) = self.app.document().and_then(|d| d.composer.lanes.get(row).cloned()) { self.app.audition(&lane) },
                 timeline::Action::RemoveSelectedLanes => self.bulk_delete = lane_select::BulkDelete::for_selection(&self.app),
                 timeline::Action::HeaderMix { row, mute } => if let Some(lane) = self.app.document().and_then(|d| d.composer.lanes.get(row).cloned()) { self.app.mix_from_header(lane, if mute { "mute" } else { "solo" }) },
                 timeline::Action::LaneMenu { row, at } => {
