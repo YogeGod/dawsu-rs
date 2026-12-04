@@ -52,7 +52,7 @@ Click **Export…** in the top bar (or **File → Export…**) to preview and ru
   - **Mapset (with backups):** Writes directly into your mapset folder after taking automatic backups outside the mapset.
   - **Hitsound-only folder:** Writes a standalone folder (defaulting to the dawsu! exports folder, or **Choose folder…**) containing the song, samples, and hitsound `.osu` files while leaving your original mapset completely untouched.
     Existing files with identical bytes are reused. If a file with the same name differs, Export shows its name before writing anything. If a write fails after export starts, completed files stay in the folder. Resolve the error and press **Export** again while the preview is current.
-- **Mute un-hit slider ends:** Automatically sets un-hit slider ends to `5%` volume when enabled (configure **Min length (beats)**, **Beat snap**, and **Also mute spinner ends**). Slider ends that already match a hitsound are never muted.
+- **Mute unmatched slider ends:** Automatically sets unmatched slider ends to `5%` volume when enabled (configure **Min length (beats)**, **Beat snap**, and **Also mute spinner ends**). Slider ends that already match a hitsound are never muted.
 - **Fallback sound:** Optionally assign `Normal`, `Soft`, or `Drum` at a chosen `%` volume to target objects that did not match any source hit.
 - **Advanced…:** Configure **Single samples** (`Keep original file` vs `Match mix format`), **Addition-only hitnormal** policy (`Difficulty set`, `Addition set`, `Skin Normal/Soft/Drum`, or `Silent (44 B WAV)`), **Slider ticks** (`Ignore` vs `Render green lines (+5 ms revert)`), **Apply volume curve**, **Allow schema growth**, **Auto-clean stale mixes**, and **Take over existing samples**.
 
