@@ -24,6 +24,21 @@ impl Application {
         crate::presentation::mix_lanes(self, lanes, operation, Some(clicked));
     }
 
+    /// M or S on a folded row of several lanes: the row's lanes plus, when any of them is
+    /// selected, the whole lane selection. The row's first lane decides on or off for all.
+    pub fn mix_row_from_header(&mut self, row: Vec<SampleIdentity>, operation: &str) {
+        let Some(clicked) = row.first().cloned() else { return };
+        let mut lanes = row;
+        if lanes.iter().any(|lane| self.is_lane_selected(lane)) {
+            for lane in self.selected_lanes() {
+                if !lanes.contains(&lane) {
+                    lanes.push(lane);
+                }
+            }
+        }
+        crate::presentation::mix_lanes(self, lanes, operation, Some(clicked));
+    }
+
     /// Sample files dropped from the OS or the Media tab (P2-04 S6): the first replaces `replace`'s
     /// sample when given, the rest become lanes, all in one undo step. A file that fails is named
     /// in the status and the others still go in. The transaction is always closed.

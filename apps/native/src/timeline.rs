@@ -650,6 +650,8 @@ pub enum Action {
     SelectLane { members: Vec<usize>, click: dawsu_application::lane_selection::LaneClick, shown: Vec<usize> },
     /// M (`mute`) or S on a one-lane header: the lane selection when the lane is in it (P2-04).
     HeaderMix { row: usize, mute: bool },
+    /// M/S on a folded row of several lanes (`keys`): also the lane selection when the row is in it.
+    RowMix { keys: Vec<String>, mute: bool },
     /// A double-click on a lane header: play the lane's sample (its scene row).
     AuditionLane(usize),
     /// The bottom panel's Mixer tab was picked.
@@ -1561,10 +1563,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
         // Mute (lit in the accent) and Solo (in the warning yellow), as Tauri's.
         if mute_solo(ui, Pos2::new(rect.left() + 62.0 + indent, mid), "M", row.muted, p.accent, &format!("Mute {}", row.name), row.scene_row) {
-            actions.push(if row.members.len() == 1 { Action::HeaderMix { row: row.scene_row, mute: true } } else { Action::Mute(row.keys.clone()) });
+            actions.push(if row.members.len() == 1 { Action::HeaderMix { row: row.scene_row, mute: true } } else { Action::RowMix { keys: row.keys.clone(), mute: true } });
         }
         if mute_solo(ui, Pos2::new(rect.left() + 90.0 + indent, mid), "S", row.solo, p.warning, &format!("Solo {}", row.name), row.scene_row) {
-            actions.push(if row.members.len() == 1 { Action::HeaderMix { row: row.scene_row, mute: false } } else { Action::Solo(row.keys.clone()) });
+            actions.push(if row.members.len() == 1 { Action::HeaderMix { row: row.scene_row, mute: false } } else { Action::RowMix { keys: row.keys.clone(), mute: false } });
         }
         // The header's end: VST, + and − (Tauri `LaneHeaders`), right to left.
         let mut right = time_left - 4.0;

@@ -71,6 +71,30 @@ fn mute_on_an_unselected_lane_mutes_only_it() {
     assert!(!fx.app.is_solo(&clap) && !fx.app.is_solo(&empty));
 }
 
+/// R-P2-FU-MS-SELECTION: M on a folded row (several lanes) that is part of the lane selection
+/// mutes the whole selection plus the row's own lanes; an unselected row mutes only its lanes.
+#[test]
+fn mute_on_a_selected_folded_row_mutes_the_whole_selection() {
+    let mut fx = fixture("bulk-mute-folded-row");
+    let (clap, empty, normal) = (fx.clap.clone(), fx.empty.clone(), fx.normal.clone());
+    select(&mut fx, &[clap.clone(), normal.clone()]);
+    fx.app.mix_row_from_header(vec![clap.clone(), empty.clone()], "mute");
+    assert!(fx.app.is_muted(&clap) && fx.app.is_muted(&empty), "the row's lanes mute");
+    assert!(fx.app.is_muted(&normal), "the other selected lane mutes too");
+    fx.app.mix_row_from_header(vec![clap.clone(), empty.clone()], "mute");
+    assert!(!fx.app.is_muted(&clap) && !fx.app.is_muted(&empty) && !fx.app.is_muted(&normal), "a second M unmutes them together");
+}
+
+#[test]
+fn solo_on_an_unselected_folded_row_solos_only_its_lanes() {
+    let mut fx = fixture("bulk-solo-folded-row");
+    let (clap, empty, normal) = (fx.clap.clone(), fx.empty.clone(), fx.normal.clone());
+    select(&mut fx, std::slice::from_ref(&normal));
+    fx.app.mix_row_from_header(vec![clap.clone(), empty.clone()], "solo");
+    assert!(fx.app.is_solo(&clap) && fx.app.is_solo(&empty));
+    assert!(!fx.app.is_solo(&normal), "the unrelated selection stays as it was");
+}
+
 #[test]
 fn colour_targets_every_selected_lane_and_is_one_undo_step() {
     let mut fx = fixture("bulk-colour");

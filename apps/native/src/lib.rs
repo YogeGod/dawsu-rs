@@ -1223,6 +1223,10 @@ impl Native {
                 timeline::Action::OpenTrackColor { keys, label, current, at } => self.color_popover.open_at(&ctx, at, color_popover::ColorTarget::HitsoundTracks { keys, label, current }),
                 // Mute and solo toggle the lane as the Tauri lane headers do, then the rows show it.
                 // Mute and solo the row's lanes together, as the Tauri lane headers do (`mix_lanes`).
+                timeline::Action::RowMix { keys, mute } => {
+                    let lanes = keys.iter().filter_map(|k| dawsu_application::presentation::lane_by_key(&self.app, k).ok()).collect();
+                    self.app.mix_row_from_header(lanes, if mute { "mute" } else { "solo" });
+                }
                 timeline::Action::Mute(keys) => mix(&mut self.app, &keys, "mute"),
                 timeline::Action::Solo(keys) => mix(&mut self.app, &keys, "solo"),
                 timeline::Action::DrumSetup(_) => self.drum_ui.setup = true,
