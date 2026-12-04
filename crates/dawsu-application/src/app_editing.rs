@@ -870,29 +870,10 @@ impl Application {
         if d.path != expected_map || current != Some(expected_lane) {
             return Err("The active lane changed while choosing a sample.".into());
         }
-        let member_lanes: Vec<SampleIdentity> = self
-            .drum_row_groups
-            .as_ref()
-            .and_then(|g| g.members_for_row(self.active_lane))
-            .map(|rows| {
-                rows.iter()
-                    .filter_map(|&r| d.composer.lanes.get(r).cloned())
-                    .collect::<Vec<_>>()
-            })
-            .filter(|v| v.len() > 1 && v.contains(expected_lane))
-            .unwrap_or_else(|| vec![expected_lane.clone()]);
-        if member_lanes
-            .iter()
-            .any(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Slider(_), .. }))
-        {
-            return Err("Slider body samples are read-only here.".into());
-        }
+        let member_lanes = self.lane_members(self.active_lane)?;
         let primary_lane = member_lanes[0].clone();
-        let secondaries: Vec<SampleIdentity> = member_lanes
-            .iter()
-            .filter(|l| *l != &primary_lane)
-            .cloned()
-            .collect();
+        let single = member_lanes.iter().all(|l| l == &primary_lane);
+        let d = self.document.as_ref().expect("checked above");
 
         let root = d.path.parent().ok_or("Missing mapset folder")?;
         let source = source.canonicalize().map_err(|e| format!("Opening {}: {e}", source.display()))?;
@@ -905,7 +886,7 @@ impl Application {
             LaneSource::File(name) => safe_child(root, name).ok(),
             LaneSource::Skin => None,
         };
-        if secondaries.is_empty() && raw_ext != "flac" && file_path(&primary_lane).as_ref() == Some(&source) {
+        if single && raw_ext != "flac" && file_path(&primary_lane).as_ref() == Some(&source) {
             return Ok(());
         }
         let existing = (raw_ext != "flac" && source.starts_with(root)).then(|| hits.lanes().iter().find(|candidate| {
@@ -927,18 +908,87 @@ impl Application {
         let replacement = if let Some(lane) = existing {
             lane
         } else {
-            let (extension, bytes, clip) = crate::lane_edit::stage_sample_source(&source)?;
-            let allow_index_one = matches!(
-                primary_lane,
-                SampleIdentity::Standard { index, .. } if index.get() == 0
-            );
-            let name = layers::create_backing(d, &primary_lane, &extension, &bytes, allow_index_one)?;
-            let lane = dawsu_hitsounding::rules::read_sample_file_name(&name)
-                .unwrap_or_else(|| SampleIdentity::File(name.clone()));
-            self.document.as_mut().expect("open document").pending.add(&name, &bytes)?;
-            self.register_samples(vec![(name, clip)], false);
-            lane
+            let (ext, bytes, clip) = crate::lane_edit::stage_sample_source(&source)?;
+            self.stage_backing(&primary_lane, crate::lane_edit::StagedSample { ext, bytes, clip })?
         };
+        self.swap_member_lanes(&member_lanes, &replacement);
+        let composer = &self.document.as_ref().expect("open document").composer;
+        self.active_lane = composer.lanes.iter().position(|lane| lane == &replacement)
+            .expect("the backing lane is registered before replacing hits");
+        self.status = format!("Assigned {}", source.file_name().unwrap_or_default().to_string_lossy());
+        self.sync_audio();
+        self.bump_view_revision();
+        Ok(())
+    }
+
+    /// Replaces the lane at composer row `lane_row` (and the lanes merged into its drum row) with
+    /// `staged`, as `replace_lane_sample` does, without its guards and without touching the
+    /// active lane, the status or the audio graph. Returns the replacement lane.
+    pub(crate) fn replace_lane_with_staged(
+        &mut self,
+        lane_row: usize,
+        staged: crate::lane_edit::StagedSample,
+    ) -> Result<SampleIdentity, String> {
+        let member_lanes = self.lane_members(lane_row)?;
+        let replacement = self.stage_backing(&member_lanes[0], staged)?;
+        self.swap_member_lanes(&member_lanes, &replacement);
+        Ok(replacement)
+    }
+
+    /// The lane at `lane_row` and, in Drums view, the lanes merged into its drum row; the first
+    /// is the primary. Refuses slider body lanes.
+    fn lane_members(&self, lane_row: usize) -> Result<Vec<SampleIdentity>, String> {
+        let d = self.document.as_ref().ok_or("Open a difficulty first.")?;
+        let lane = d.composer.lanes.get(lane_row).ok_or("That lane does not exist.")?;
+        let member_lanes: Vec<SampleIdentity> = self
+            .drum_row_groups
+            .as_ref()
+            .and_then(|g| g.members_for_row(lane_row))
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|&r| d.composer.lanes.get(r).cloned())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|v| v.len() > 1 && v.contains(lane))
+            .unwrap_or_else(|| vec![lane.clone()]);
+        if member_lanes
+            .iter()
+            .any(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Slider(_), .. }))
+        {
+            return Err("Slider body samples are read-only here.".into());
+        }
+        Ok(member_lanes)
+    }
+
+    /// Claims a mapset name for `staged` beside `primary_lane`, keeps its bytes pending and
+    /// registers its clip. Returns the new lane.
+    fn stage_backing(
+        &mut self,
+        primary_lane: &SampleIdentity,
+        staged: crate::lane_edit::StagedSample,
+    ) -> Result<SampleIdentity, String> {
+        let d = self.document.as_ref().ok_or("Open a difficulty first.")?;
+        let allow_index_one = matches!(
+            primary_lane,
+            SampleIdentity::Standard { index, .. } if index.get() == 0
+        );
+        let name = layers::create_backing(d, primary_lane, &staged.ext, &staged.bytes, allow_index_one)?;
+        let lane = dawsu_hitsounding::rules::read_sample_file_name(&name)
+            .unwrap_or_else(|| SampleIdentity::File(name.clone()));
+        self.document.as_mut().expect("open document").pending.add(&name, &staged.bytes)?;
+        self.register_samples(vec![(name, staged.clip)], false);
+        Ok(lane)
+    }
+
+    /// Moves the hits of `member_lanes` onto `replacement` in one composer step, hiding the
+    /// merged secondaries.
+    fn swap_member_lanes(&mut self, member_lanes: &[SampleIdentity], replacement: &SampleIdentity) {
+        let primary_lane = member_lanes[0].clone();
+        let secondaries: Vec<SampleIdentity> = member_lanes
+            .iter()
+            .filter(|l| *l != &primary_lane)
+            .cloned()
+            .collect();
         let composer = &mut self.document.as_mut().expect("open document").composer;
         let replaced_set: BTreeSet<SampleIdentity> = member_lanes.iter().cloned().collect();
         let mut seen_selected = BTreeSet::new();
@@ -971,7 +1021,7 @@ impl Application {
                     .collect();
                 for (moment_id, vol, color) in moves {
                     hits.remove_hit(moment_id, sec);
-                    if !hits.moments()[moment_id.0].has_hit(&replacement) {
+                    if !hits.moments()[moment_id.0].has_hit(replacement) {
                         hits.add_hit_with_volume_and_color(moment_id, replacement.clone(), vol, color.as_deref());
                     }
                 }
@@ -979,12 +1029,6 @@ impl Application {
             }
         });
         composer.selected.replace(selected);
-        self.active_lane = composer.lanes.iter().position(|lane| lane == &replacement)
-            .expect("the backing lane is registered before replacing hits");
-        self.status = format!("Assigned {}", source.file_name().unwrap_or_default().to_string_lossy());
-        self.sync_audio();
-        self.bump_view_revision();
-        Ok(())
     }
 
     pub fn add_numbered_layer(&mut self) -> Result<(), String> {
