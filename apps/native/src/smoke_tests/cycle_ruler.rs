@@ -155,3 +155,36 @@ fn a_tiny_ctrl_drag_is_dropped() {
     drag(&mut h, from, to, CTRL);
     assert_eq!(locators(&h), (0.0, 9000.0, false));
 }
+
+/// The off-state outline and the L/R flag lines, read from the last frame: (outline rect, flag xs).
+fn cycle_outline_and_flags(h: &H) -> (eframe::egui::Rect, Vec<f32>) {
+    use eframe::egui::{Shape, StrokeKind};
+    let top = h.state().view.drop_geom.timeline.top();
+    let in_strip = |y0: f32, y1: f32| (y0 - top).abs() <= 0.5 && (y1 - top - crate::cycle_ruler::CYCLE_BAND_H).abs() <= 0.5;
+    let (mut outline, mut flags) = (None, Vec::new());
+    for clipped in &h.output().shapes {
+        match &clipped.shape {
+            Shape::Rect(r) if r.stroke_kind == StrokeKind::Inside && r.stroke.width == 1.0 && in_strip(r.rect.top(), r.rect.bottom()) => outline = Some(r.rect),
+            Shape::LineSegment { points, stroke } if stroke.width == 1.5 && points[0].x == points[1].x && in_strip(points[0].y, points[1].y) => flags.push(points[0].x),
+            _ => {}
+        }
+    }
+    (outline.expect("cycle-off outline in the strip"), flags)
+}
+
+#[test]
+fn cycle_off_outline_edges_sit_on_the_flag_columns_while_scrolling() {
+    // PL-FINDING-3: during follow-scroll the view moves by fractions of a pixel. The outline's edges
+    // must stay on the same pixel columns as the L/R flag lines, or they jump apart (flicker).
+    let (_s, mut h) = setup("cycle-ruler-flicker", 4.0, (1001.0, 1503.0, false));
+    for start_ms in [0.0, 0.3, 1.1, 2.0, 2.7, 3.9] {
+        h.state_mut().view.start_ms = start_ms;
+        h.run_steps(1);
+        let (outline, flags) = cycle_outline_and_flags(&h);
+        assert_eq!(flags.len(), 2, "two flag lines at start {start_ms}");
+        let (l, r) = (flags[0].min(flags[1]), flags[0].max(flags[1]));
+        assert_eq!(outline.left(), l - 0.5, "left edge on the L flag column at start {start_ms}");
+        assert_eq!(outline.right(), r + 0.5, "right edge on the R flag column at start {start_ms}");
+        assert_eq!(outline.left().fract(), 0.0, "outline on whole pixels at start {start_ms}");
+    }
+}

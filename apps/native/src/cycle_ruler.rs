@@ -76,9 +76,9 @@ pub fn paint_cycle_band(ui: &egui::Ui, painter: &Painter, ruler_band: Rect, lane
     let (pointer_x, bypass) = ui.input(|i| (i.pointer.interact_pos().map(|pos| pos.x - time_left), i.modifiers.ctrl || i.modifiers.command));
     let (left, right, on) = shown_locators(app, view, pointer_x, bypass);
     let strip = Rect::from_min_max(ruler_band.min, Pos2::new(ruler_band.right(), ruler_band.top() + CYCLE_BAND_H));
-    let x = |ms: f64| time_left + view.x_of(ms);
+    let x = |ms: f64| locator_column(time_left + view.x_of(ms));
     let (xa, xb) = (x(left.min(right)), x(left.max(right)));
-    let span = Rect::from_x_y_ranges(xa..=xb, strip.y_range());
+    let span = Rect::from_x_y_ranges(xa..=xb + 1.0, strip.y_range());
     let strip_painter = painter.with_clip_rect(strip);
     let colour = if !on { p.locator } else if left <= right { p.cycle } else { p.reverse };
     if on {
@@ -86,16 +86,22 @@ pub fn paint_cycle_band(ui: &egui::Ui, painter: &Painter, ruler_band: Rect, lane
         let tint = if left <= right { p.cycle_tint } else { p.reverse.gamma_multiply(f32::from(p.cycle_tint.a()) / 255.0) };
         painter.with_clip_rect(lanes).rect_filled(Rect::from_x_y_ranges(xa..=xb, lanes.y_range()), 0.0, tint);
     } else {
-        strip_painter.rect_stroke(span.shrink(0.5), 0.0, Stroke::new(1.0, colour), egui::StrokeKind::Inside);
+        strip_painter.rect_stroke(span, 0.0, Stroke::new(1.0, colour), egui::StrokeKind::Inside);
     }
     // Flags: L points right into the range, R points left, in the locator colour.
     for (ms, dir) in [(left, 1.0), (right, -1.0)] {
-        let fx = x(ms).round() + 0.5;
+        let fx = x(ms) + 0.5;
         strip_painter.vline(fx, strip.y_range(), Stroke::new(1.5, p.locator));
         let tip = Pos2::new(fx + dir * 6.0, strip.top() + 3.5);
         strip_painter.add(Shape::convex_polygon(vec![Pos2::new(fx, strip.top()), tip, Pos2::new(fx, strip.top() + 7.0)], p.locator, Stroke::NONE));
     }
     strip_painter.hline(strip.x_range(), strip.bottom() - 0.5, Stroke::new(1.0, Color32::from_black_alpha(90)));
+}
+
+/// The pixel column a locator sits on. The range edges and the flags share it, so while the view
+/// scrolls by fractions of a pixel during playback they move together instead of flickering apart.
+fn locator_column(x: f32) -> f32 {
+    x.floor()
 }
 
 fn pointer_on_background(ctx: &egui::Context, pos: Pos2) -> bool {
