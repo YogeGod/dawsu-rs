@@ -35,9 +35,10 @@ The reports themselves are not committed.
 | `cargo llvm-cov nextest --workspace` (warm `cov-target`, second run) | 2m 47s | 44.5 s | 3m 46s | 1766 passed, 11 skipped |
 | `cargo llvm-cov nextest --workspace` (cold `cov-target`, first run) | 8m 49s | 54.1 s | 10m 09s | 1766 passed, 11 skipped |
 
-- Compare the two warm rows. `cargo llvm-cov` rebuilds the 17 workspace crates on every run (dependencies stay
-  cached), so a warm coverage run took 3m 46s against 5m 13s for the warm normal run on this machine.
-  The cold row is the one-time cost of filling a fresh `cov-target`.
+- Both warm runs rebuilt the same 17 workspace crates (dependencies stayed cached), and the normal run first
+  waited on a lock in the shared build directory. With one run each on a machine shared with other work, these
+  numbers do not measure the coverage overhead; they only show it is not large. The cold row is the one-time
+  cost of filling a fresh `cov-target`.
 - Wall times include build, tests and report, and come from one run each on a machine shared with other work.
   In these runs the instrumented tests did not take longer than the normal ones.
 - The warm re-run gave 82.04% lines (20 592 uncovered, against 20 582 in the first run); the numbers below come
