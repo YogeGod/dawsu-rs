@@ -560,7 +560,13 @@ impl Application {
     /// An application with no audio and no saved preferences. Its data folder is a temporary
     /// one, so the files it keeps never reach the user's own.
     pub fn headless() -> Self {
+        static FRESH: std::sync::Once = std::sync::Once::new();
         let data_root = std::env::temp_dir().join("dawsu-headless").join(std::process::id().to_string());
+        // Pids repeat across runs and the folder is never cleaned, so start each process from an
+        // empty one: stale ledgers from an earlier process with this pid broke exact-state tests.
+        FRESH.call_once(|| {
+            let _ = std::fs::remove_dir_all(&data_root);
+        });
         Self::create(Preferences::default(), false, None, None, false, data_root)
     }
     pub fn headless_with_projects(data_root: PathBuf) -> Self {
