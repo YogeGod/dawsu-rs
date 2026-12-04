@@ -635,8 +635,8 @@ fn fresh_lane_files(
 }
 
 /// Decodes an audio sample file (`.wav`, `.ogg`, `.mp3`, `.flac`) and returns `(extension, bytes, clip)`
-/// suitable for staging into an osu! mapset. `.flac` inputs are transcoded cleanly to 16-bit PCM WAV
-/// because osu! does not play raw `.flac` hitsounds.
+/// suitable for staging into an osu! mapset. `.flac` and `.mp3` inputs are transcoded cleanly to
+/// 16-bit PCM WAV: osu! does not play `.flac` hitsounds, and the Ranking Criteria bar `.mp3` ones.
 pub(crate) fn stage_sample_source(
     source: &Path,
 ) -> Result<(String, Vec<u8>, std::sync::Arc<dawsu_audio::AudioClip>), String> {
@@ -651,7 +651,7 @@ pub(crate) fn stage_sample_source(
     if !std::fs::read(source).is_ok_and(|current| current == bytes) {
         return Err("The sample changed while it was being read. Choose it again.".into());
     }
-    if raw_ext == "flac" {
+    if raw_ext == "flac" || raw_ext == "mp3" {
         let wav = encode_clip_wav16(&clip)?;
         return Ok(("wav".into(), wav, clip));
     }

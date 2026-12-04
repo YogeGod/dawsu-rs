@@ -315,7 +315,7 @@ pub fn show(
                             .min_size(egui::vec2(58.0, 24.0)),
                     );
                     import_btn = if footer.selected_is_flac {
-                        import_btn.on_disabled_hover_text(FLAC_IMPORT_NOTICE)
+                        import_btn.on_hover_text(FLAC_IMPORT_NOTICE)
                     } else {
                         import_btn
                             .on_hover_text(footer.import_tooltip)
@@ -342,7 +342,7 @@ pub fn show(
                         )
                     });
                     select_btn = if footer.selected_is_flac {
-                        select_btn.on_disabled_hover_text(FLAC_IMPORT_NOTICE)
+                        select_btn.on_hover_text(FLAC_IMPORT_NOTICE)
                     } else {
                         select_btn
                             .on_hover_text(footer.select_tooltip)

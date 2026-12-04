@@ -528,20 +528,16 @@ pub fn apply_os_audio_drop(
         },
         None => None,
     };
-    for (idx, file) in files.iter().enumerate() {
-        let res = if idx == 0
-            && let Some(DropTarget::ReplaceRow { scene_row, .. }) = target
-            && let Some(identity) = app.document().and_then(|d| d.composer.lanes.get(scene_row).cloned())
-        {
+    // The first file replaces the lane under the pointer; all files land as one undo step (P2-04).
+    let replace = match target {
+        Some(DropTarget::ReplaceRow { scene_row, .. }) => {
             app.set_active_lane(scene_row);
-            app.replace_lane_sample(&map, &identity, file)
-        } else {
-            app.add_lane_from_file(&map, file).map(|_| ())
-        };
-        if let Err(error) = res {
-            app.set_error(Some(error));
-            break;
+            app.document().and_then(|d| d.composer.lanes.get(scene_row).cloned())
         }
+        _ => None,
+    };
+    if let Err(error) = app.drop_samples(&map, replace, files) {
+        app.set_error(Some(error));
     }
 }
 

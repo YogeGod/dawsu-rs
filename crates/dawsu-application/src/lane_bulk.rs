@@ -24,6 +24,41 @@ impl Application {
         crate::presentation::mix_lanes(self, lanes, operation, Some(clicked));
     }
 
+    /// Sample files dropped from the OS or the Media tab (P2-04 S6): the first replaces `replace`'s
+    /// sample when given, the rest become lanes, all in one undo step. A file that fails is named
+    /// in the status and the others still go in. The transaction is always closed.
+    pub fn drop_samples(&mut self, expected_map: &Path, replace: Option<SampleIdentity>, files: &[std::path::PathBuf]) -> Result<(), String> {
+        self.lane_edit_document(expected_map)?;
+        let label = if files.len() == 1 { "Add sample".to_string() } else { format!("Add {} samples", files.len()) };
+        self.document.as_mut().expect("open map was just validated").composer.history.begin(&label);
+        let mut failed = Vec::new();
+        let mut added = 0;
+        for (i, file) in files.iter().enumerate() {
+            let result = match (&replace, i) {
+                (Some(lane), 0) => self.replace_lane_sample(expected_map, lane, file),
+                _ => self.add_lane_from_file(expected_map, file).map(|_| ()),
+            };
+            match result {
+                Ok(()) => added += 1,
+                Err(why) => failed.push(format!("{} ({why})", file.file_name().unwrap_or_default().to_string_lossy())),
+            }
+        }
+        if let Some(doc) = self.document.as_mut()
+            && doc.composer.history.is_transaction_open()
+        {
+            doc.composer.history.commit();
+        }
+        if files.len() > 1 || !failed.is_empty() {
+            let mut status = format!("Added {added} of {} samples.", files.len());
+            if !failed.is_empty() {
+                status.push_str(&format!(" Not added: {}.", failed.join(", ")));
+            }
+            self.status = status;
+        }
+        self.bump_view_revision();
+        Ok(())
+    }
+
     /// Removes `lanes` and their hits in one undo step, skipping (and naming in the status) the
     /// lanes that may not go. `expected_revision` is the history version the caller showed.
     pub fn delete_lanes(&mut self, expected_map: &Path, lanes: &[SampleIdentity], expected_revision: u64) -> Result<(), String> {
