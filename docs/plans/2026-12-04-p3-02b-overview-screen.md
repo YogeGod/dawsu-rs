@@ -2,6 +2,7 @@
 
 Status: **draft for /plan-review.** The owner approved it in advance on 2026-12-04 (Q-P3-02-SCREEN-PLAN: "Approve the screen plan once written"). No code changes yet.
 Date: 2026-12-04. Baseline: `main` @ `ccfbc8b`. Plan entry: PL-P3-02. Builds on P3-02 S1a/S1b/S2/S2b (merged) and changes the native slices of P3-04 and P3-05 (section 4.3).
+**Spec:** [2026-12-04-p3-02-mapset-overview.md](2026-12-04-p3-02-mapset-overview.md) (owner, 2026-12-04: "this is the spec for it"). Its owner decisions OD1-OD4 and its Revision 1 fixes (section 8) stay binding. This plan changes only **where** the overview lives (a screen instead of a panel above the editor) and adds the owner's later items. Where this plan and P3-02 differ, P3-02 wins unless the difference comes from the screen move itself (OD2 visibility, the editor view box, Seek moving the view).
 Owner input: mockup `F:/osu!/Songs/dawsu-rs__Mapset-as-Tracks_Overview_(Nunito_Sans___Automat.html` (read-only reference) and the owner's spec of 2026-12-04, with three answers:
 1. The Overview is **the first screen you see after opening a mapset, before you open an individual difficulty**.
 2. The in-editor overview panel is **removed**.
@@ -15,7 +16,7 @@ Owner input: mockup `F:/osu!/Songs/dawsu-rs__Mapset-as-Tracks_Overview_(Nunito_S
 - **Song row:** the reference waveform with red lines and kiai.
 - **Master row, pinned:** the `[Hitsounds]` difficulty, with an amber left border and a "Master" badge.
 - **Difficulty rows:** sorted by star rating, highest first. Each header shows the SR badge, the name, the mapper, the hit count, `S` (solo), **Import from HS** and **Vol**.
-- **Lanes:** hits drawn as diamonds coloured by volume on the design system's continuous volume gradient, a playhead across every lane, and hover to inspect.
+- **Lanes:** hits drawn as diamonds coloured by volume in the three existing overview bands (P3-02 OD3), a playhead across every lane, and hover to inspect.
 - **Vol:** expands a volume-automation sub-lane under the row, with a count of the green lines it would write.
 - **Open in editor:** double-click a row (or Enter) to open that difficulty in the editor at the clicked time. An **Overview** button in the editor goes back.
 
@@ -100,7 +101,7 @@ flowchart TD
   - `transport::show` as in the editor (play/pause, time, position, BPM);
   - the "Listening to" switcher. Before P3-04 S3a this is a plain label, "All: <anchor>". After it, a combo of the rows that calls `set_overview_solo`;
   - a zoom slider (1× to 8×);
-  - a legend: "Read-only: hits can't be placed here", a 5-stop volume swatch (20/40/60/80/100) and a kiai swatch.
+  - a legend: "Read-only: hits can't be placed here", the three OD3 band swatches ("Soft < 45 · 45-74 · Loud 75+") and a kiai swatch.
 - **Header column:** 220 px fixed. Rows are 32 px, the Song row 40 px and the ruler 24 px.
 - **Ruler:**
   - Bar numbers come from `grid::marks` / `TempoMap` of the anchor. Only Bar marks are drawn, thinned to at least 48 px apart.
@@ -128,10 +129,8 @@ flowchart TD
   - Rows without SR show "–" and sort by hit count (P3-02 OD1).
 
 ### 3.3 Colour (decision SD4)
-- **SD4.** Diamonds use the design system's continuous `theme::volume_colour(v)` (blue to purple to red), which fits the owner's "cool to hot" spec within the current palette.
-  - The three-band `timeline::overview_colour` stays for the editor's own overview row, which `timeline.rs` owns and which is frozen.
-  - This supersedes P3-02 OD3 for the Overview screen only.
-  - `rasterize_row` takes the colour function as a parameter, so its tests keep their meaning.
+- **SD4.** Diamonds keep P3-02 **OD3**: the existing overview colours `timeline::overview_colour` (blue under 45, purple 45-74, pink 75 and up), so one volume has one colour across the app. `rasterize_row` is unchanged.
+  - The header legend shows those three bands ("Soft < 45 · 45-74 · Loud 75+") plus the kiai swatch.
 
 ### 3.4 Why this shape
 - The anchor approach reuses every built piece (audio, waveform, the overview job, the save prompt and busy guard) and changes no domain contract.
@@ -171,7 +170,7 @@ Every slice is one branch and one PR, built test-first. Step 0 of each: run `car
 **SCR-1b: ruler, colours, zoom, hover and info strip (`dawsu-native`), K, about 110 min.** Needs SCR-1a.
 - The ruler (bars and sections), the SD4 colours, the master row styling, the header legend, zoom with UV and `TEX_W` 4096, horizontal scroll and follow, hover inspect, and the info strip without HS coverage.
 - Tests:
-  - `rasterize_row_uses_volume_colour_gradient` (centre columns at 20/60/100)
+  - `legend_bands_match_overview_colour` (legend swatches at 20/60/100 equal `timeline::overview_colour`; the row colours stay covered by the existing `rasterize_row` tests)
   - `zoom_draws_uv_subrect_still_one_quad_per_row`
   - `zoom_8x_keeps_hits_within_2px_of_their_time`
   - `ruler_bar_labels_never_overlap_at_any_zoom`
@@ -236,7 +235,7 @@ Estimate for the new work: SCR-1a 110 + SCR-1b 110 + SCR-2 60 min, about 4.7 h p
 | SD1 | Anchor difficulty instead of a new "no document" state |
 | SD2 | A native-only `screen` state, set on folder change |
 | SD3 | Double-click, Enter or button to open; Overview button, View row and a shortcut to go back; hidden in Keysounds mode |
-| SD4 | Diamonds use `theme::volume_colour` (continuous) on the screen; the editor's overview row keeps its bands |
+| SD4 | Diamonds keep P3-02 OD3 (the three `overview_colour` bands); no new gradient |
 | SD5 | P3-04 S6 (Link and Pin) cancelled; R-P3-02-S3 cancelled and replaced by SCR-1a |
 | SD6 | No Vol presets, no section names, no "open straight into the editor" preference for now |
 
