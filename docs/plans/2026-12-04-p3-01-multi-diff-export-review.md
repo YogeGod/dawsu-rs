@@ -1,6 +1,6 @@
 # P3-01: Multi-diff workflow, Export Review clarity, F8 (plan)
 
-Status: draft, awaiting owner approval. Roadmap slice `P3-01` (`roadmap-tasks.json`), plan entry `PL-P3-01`.
+Status: owner-approved 2026-12-04; /plan-review Changes requested, folded in as section 7 (section 7 wins where it differs from sections 3-4). Roadmap slice `P3-01` (`roadmap-tasks.json`), plan entry `PL-P3-01`.
 Owner decisions: vault `DECISIONS.md`, entry "2026-12-04 P3-01 scope".
 
 ## 1. Goal and non-goals
@@ -221,3 +221,77 @@ Estimate:
 | S4 | ~2 h |
 | S5 | ~1 h |
 | **Total** | **~10.5 h**, plus reviews |
+
+## 7. Revision 1 after /plan-review (2026-12-04)
+
+The review was run by a fresh subagent; it found no Critical issues and 6 Major ones. I checked M1, M2 and M3 against the code myself (`copy_dialog.rs:154` vs native `export.rs:157`; `copy.rs:604`; app `export.rs:355,527`). The owner answered Q1-Q3 the same day.
+
+### Owner decisions
+- **Q1 Labels:** shared labels only for options that really are the same: **Match within (ms)**, **Later moment wins**, **Copy volumes**.
+  - The different options get honest distinct names:
+    - Copy's legacy mute: "Mute slider ends by beat divisor".
+    - Export's structured mute: "Mute unmatched slider ends".
+    - Copy's tick and slide switches: "Timed samples at slider ticks" and "Timed samples during slides".
+    - Export's "Slider slide, whistle and tick audio" keeps its name and gets a "base generation" tooltip.
+  - There is no shared panel widget, and Copy output does not change.
+- **Q2 Zero landed:** warn, never block Export.
+- **Q3 Displaced (LaterWins):** it counts as landed, in its own "Overridden" group.
+
+### Design changes (supersede sections 3.1-3.5 where they differ)
+- **3.1 Moment outcomes**
+  - `distance_ms` is the rounded difference the match decision uses (`copy.rs:452`).
+  - With `copy_hitsounds == false`, `moments` is empty.
+  - `copy_slider::plan` returns `(source_index, target_time)` for each rescued moment, so `copy_slider.rs` is touched too.
+  - Moments are stored in `WritePlan`, keyed by target path, not in `TargetCounts`. That keeps the struct literals at native `export.rs:1928,2148` working.
+- **3.2 Verdict**
+  - `target_verdict(moments, copied, file_verification) -> TargetVerdict`. The old names `export_status` / `ExportStatus` are already taken.
+  - Precedence, highest first:
+    1. `ReadBackFailed`
+    2. `Refused`
+    3. `NotCopied`
+    4. `NothingLanded{TargetEmpty | AllOutsideTolerance{nearest_ms}}`
+    5. `Ok`
+  - Landed = Matched, Displaced or OnSliderBody.
+  - The card is green only if every included target is `Ok`; otherwise a warning names the targets.
+  - The base row badge stays verification-only. Badges use per-file verification.
+  - The Export gate at app `export.rs:584` is unchanged.
+- **3.3 Review list**
+  - Sorted on the worker. Groups: Unmatched (show_rows), Overridden, On slider body, Matched (each in a `CollapsingHeader`).
+  - Clicking a row seeks the playhead in model time, matching the `OutputProblem.time` the status bar already seeks to. Export stays open.
+- **3.5 F8**
+  - The problem cursor moves from `apps/native/src/lib.rs:194` into `Application`. It is `pub(crate)`, bumps `view_revision`, and resets when `output_problems()` changes.
+  - F8 steps `output_problems()` only, not coverage issues (N / Shift+N, `lib.rs:743-749`) and not review rows.
+  - F8 is ignored while a modal is open (`lib.rs:617`).
+  - The status-bar button calls `app.command("nextProblem")`.
+  - The new definitions go in a submodule if `commands.rs` (855 of a 868+25 ceiling) has no room.
+
+### Task changes
+- **S0** also adds a copy-output byte snapshot test. It runs `copy_hitsounds` over 2-3 fixtures under Merge, LaterWins and slider-audio options, snapshotting the target `.osu` bytes. This is needed because the lazer oracle has no copy cases.
+  - Ratchet caps: `copy.rs`, native `export.rs`, and `crates/dawsu-application/src/output.rs` (about 2378 of a 2378+25 ceiling) if it changes. The ratchet is `crates/dawsu-application/tests/architecture.rs`.
+- **S1** extra tests:
+  - a 5.4 ms offset at tolerance 5 matches when rounding gives 5;
+  - hitsounds off gives empty moments;
+  - a rescued moment gives `OnSliderBody` with its placement time;
+  - the S0 snapshot is unchanged.
+- **S2** depends on S1. Tests:
+  - every verdict branch, in precedence order;
+  - all moments on slider bodies gives `Ok`;
+  - a card with one `NothingLanded` target among several is not green;
+  - the base badge is unchanged;
+  - the `run_export_in` gate tests are untouched.
+- **S4**
+  - Labels per Q1.
+  - The stub removal also touches `menus.rs:181` and the tests at `menus.rs:455-458`. Those tests cover the removed feature, and the PR body says so.
+  - A4: grep preferences and keymaps for `exportStyle` first.
+- **S5** extra tests:
+  - a saved override `play=[F8]` beats the default `nextProblem`;
+  - F8 is ignored while Export is open;
+  - the cursor resets when the problem set changes.
+
+**Estimate:** about 13-14 h (was 10.5 h).
+
+**Still unverified:**
+- the seek time base;
+- non-test LOC of `output.rs` today;
+- `exportStyle` in saved prefs;
+- dense mapsets with 15+ targets (not measured).
