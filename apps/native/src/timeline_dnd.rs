@@ -346,6 +346,7 @@ pub fn in_lane_reorder_zone(
 
 /// Starts, updates, paints, and commits vertical lane-header drag-to-reorder.
 /// Returns `true` when an active reorder drag owns the pointer this frame.
+#[expect(clippy::too_many_arguments, reason = "plain inputs from the timeline frame")]
 pub fn handle_lane_reorder(
     ui: &egui::Ui,
     geom: &LaneDropGeometry,
