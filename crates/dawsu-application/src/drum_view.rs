@@ -1,6 +1,6 @@
 use crate::drum_library::{
     self, DrumMapLibrary, apply_persisted_mutes, bind_preset_lanes, parse_builtin_id,
-    parse_drum_file, read_and_bind_builtin,
+    read_and_bind_builtin,
 };
 pub use crate::drum_library::DrumMapListItem;
 pub use crate::drum_view_snapshot::{
@@ -198,6 +198,7 @@ impl DrumView {
         if let Some(kit) = self.per_diff.get(&path)
             && let Ok(json) = write_dawsudrum(&kit.preset)
         {
+            debug_assert!(kit.preset.audio.is_empty(), "samples belong in a sample preset, not the session file");
             app.set_saved_drum_map(Some(json), Some(kit.enabled));
         } else {
             app.set_saved_drum_map(None, None);
@@ -383,7 +384,7 @@ impl DrumView {
 
     pub fn load(&mut self, app: &Application, expected_map: &Path, path: &Path) -> Result<(), String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
-        let preset = parse_drum_file(path)?;
+        let preset = crate::drum_sample_presets::import_drum_file(app.data_root(), path)?;
         self.per_diff.remove(expected_map);
         self.mapsets.insert(
             folder,
@@ -406,7 +407,7 @@ impl DrumView {
         path: &Path,
     ) -> Result<(), String> {
         current_mapset(app, expected_map)?;
-        let mut preset = parse_drum_file(path)?;
+        let mut preset = crate::drum_sample_presets::import_drum_file(app.data_root(), path)?;
         let lanes = visible_lanes(app);
         bind_preset_lanes(&mut preset, &lanes);
         let saved = self.library.import_and_save(app.data_root(), preset)?;
