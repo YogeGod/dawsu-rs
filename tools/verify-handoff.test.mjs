@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { isRustAffectingPath, parsePorcelainZ, resolveTargetDir } from "./verify-handoff.mjs";
+import { autoSkipsRustChecks, isRustAffectingPath, parsePorcelainZ, resolveTargetDir } from "./verify-handoff.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const verifierPath = join(repoRoot, "tools", "verify-handoff.mjs");
@@ -152,4 +152,15 @@ test("parsePorcelainZ parses NUL-delimited entries including spaces, arrows, ren
     parsePorcelainZ("C  docs/copy.md\0apps/native/icons/icon.png\0"),
     ["docs/copy.md", "apps/native/icons/icon.png"]
   );
+});
+
+test("isRustAffectingPath counts tools/semver-pe.ps1, which dawsu-updater tests include and run", () => {
+  assert.equal(isRustAffectingPath("tools/semver-pe.ps1"), true);
+  assert.equal(isRustAffectingPath("tools\\semver-pe.ps1"), true);
+});
+
+test("autoSkipsRustChecks skips only when a non-empty change set has no Rust-affecting path", () => {
+  assert.equal(autoSkipsRustChecks([]), false, "an empty diff (HEAD at the base, e.g. on main) must run the full gate");
+  assert.equal(autoSkipsRustChecks(["docs/README.md", "tools/setup-worktree.ps1"]), true);
+  assert.equal(autoSkipsRustChecks(["docs/README.md", "crates/dawsu-audio/src/lib.rs"]), false);
 });

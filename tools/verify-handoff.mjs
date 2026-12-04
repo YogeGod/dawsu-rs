@@ -43,7 +43,8 @@ export function isRustAffectingPath(filePath) {
     normalized.startsWith("apps/native/icons/") ||
     normalized.startsWith("apps/native/src/cases/") ||
     normalized.startsWith("assets/osu-defaults-cc-by-nc/") ||
-    normalized === "installer/dawsu.iss"
+    normalized === "installer/dawsu.iss" ||
+    normalized === "tools/semver-pe.ps1"
   ) {
     return true;
   }
@@ -56,6 +57,11 @@ export function isRustAffectingPath(filePath) {
     return true;
   }
   return false;
+}
+
+// An empty change set means HEAD is the base itself (e.g. the full gate on main): check everything.
+export function autoSkipsRustChecks(changedPaths) {
+  return changedPaths.length > 0 && !changedPaths.some(isRustAffectingPath);
 }
 
 export function parsePorcelainZ(output) {
@@ -280,7 +286,7 @@ function main() {
     skipReason = "--ui-only passed";
   } else if (opts.auto && baseRef && diffOk && statusOk) {
     const changedPaths = [...new Set([...committedFiles, ...dirtyPaths])];
-    if (!changedPaths.some(isRustAffectingPath)) {
+    if (autoSkipsRustChecks(changedPaths)) {
       skipRustChecks = true;
       skipReason = "no Rust/Cargo files changed vs base";
     }

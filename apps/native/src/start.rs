@@ -966,7 +966,7 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
                 if refresh {
                     start.clear_thumbs();
                 }
-                let cache = start.cache.get_or_insert_with(|| SongsIndexCache::new(dawsu_application::data_folder())).clone();
+                let cache = start.cache.get_or_insert_with(|| SongsIndexCache::new(app.data_root().to_path_buf())).clone();
                 let filters = filter_request(start);
                 let (tx, rx) = mpsc::channel();
                 let (dir, text) = (folder.to_path_buf(), query.clone());
