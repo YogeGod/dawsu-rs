@@ -19,6 +19,7 @@ fn has(harness: &Harness<'_, Native>, label: &str) -> bool {
 
 #[test]
 fn preferences_every_tab_toggles_and_resets_on_scratch_data() {
+    let _palette = super::palette_lock();
     let scratch = Scratch::new("kittest-prefs-tabs");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let mut harness = build_harness(&scratch);
