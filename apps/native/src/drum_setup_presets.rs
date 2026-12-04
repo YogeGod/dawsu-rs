@@ -120,6 +120,25 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
             state.confirm_delete = chosen.clone();
         }
     });
+    let export = crate::drum_setup::sidebar_btn(ui, "Save map with these samples…", 178.0, chosen.is_some(), false)
+        .on_hover_text("Save this drum map as a .dawsudrum file that carries the selected preset's samples");
+    if export.clicked()
+        && let Some(id) = chosen.clone()
+    {
+        let name = drums.active_map_name(app).unwrap_or_else(|| "Drum map".into());
+        if let Some(path) = rfd::FileDialog::new()
+            .set_title("Save drum map with samples")
+            .set_file_name(format!("{name}.dawsudrum"))
+            .add_filter("dawsu! drum map", &["dawsudrum"])
+            .save_file()
+        {
+            // Read, written and checked on the worker; the status line shows the outcome.
+            send(app, drums, state, PresetAction::Export { id, path });
+        }
+    }
+    ui.label(
+        RichText::new("Only share samples you made or may share.").size(10.5).color(p.muted),
+    );
     if let Some(id) = state.confirm_delete.clone() {
         let name = fitting.iter().find(|item| item.id == id).map_or("this preset", |item| item.name.as_str());
         ui.label(RichText::new(format!("Delete \"{name}\"?")).size(11.5));
