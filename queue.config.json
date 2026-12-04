@@ -130,7 +130,7 @@
     "ciWatchTimeoutMin": 90,
     "controlsWarning": true,
     "ownerAsk": true,
-    "allowBranches": []
+    "allowBranches": ["chore/*","fix/*","fix-*","feat/*","docs/*","test/*","refactor/*","perf/*","codex/*","claude/*","spike/*","p*","worktree-*","ravenseat/batch-*"]
   },
   "_productionBranch": "The branch that goes live (null = unknown). ravenseat doctor warns when it equals baseBranch: every batch push would then go to production.",
   "productionBranch": null,
