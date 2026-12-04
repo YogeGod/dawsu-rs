@@ -397,6 +397,17 @@ mod tests {
     }
 
     #[test]
+    fn a_running_preset_job_keeps_the_app_busy_so_the_window_cannot_close() {
+        let mut f = fixture("close-guard", HITS);
+        assert!(!f.app.is_busy());
+        f.app.refresh_sample_presets().unwrap();
+        // The window-close guard (apps/native/src/closing.rs) refuses while `is_busy()`.
+        assert!(f.app.is_busy(), "a preset job in flight must block closing");
+        wait(&mut f.app, |a| !a.sample_preset_job_running());
+        assert!(!f.app.is_busy());
+    }
+
+    #[test]
     fn a_worker_import_keeps_the_samples_as_a_preset() {
         let mut f = fixture("import", HITS);
         let file = f._scratch.path("kit.dawsudrum");
