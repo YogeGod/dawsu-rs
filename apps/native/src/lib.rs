@@ -43,6 +43,7 @@ mod keysounds;
 mod inspector;
 mod inspector_chrome;
 mod inspector_selection;
+mod inspector_entry;
 mod inspector_track_header;
 mod lane_menu;
 mod lane_select;

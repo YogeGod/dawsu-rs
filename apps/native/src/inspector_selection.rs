@@ -156,6 +156,9 @@ pub struct SelectionState {
     pub(crate) start_key: Option<(Option<PathBuf>, u64)>,
     pub(crate) slider_draft: Option<i32>,
     pub(crate) slider_key: Option<SliderKey>,
+    /// The Volume field's text while it is being typed, and the selection it belongs to.
+    pub(crate) vol_text: Option<String>,
+    pub(crate) vol_key: Option<SliderKey>,
     pub(crate) change_volume: ChangeVolumeState,
     pub(crate) slider_body_key: Option<(Option<PathBuf>, SliderBodySelection)>,
     pub(crate) slider_body: Option<SliderBodyDraft>,
@@ -229,6 +232,51 @@ pub fn parse_move_start(typed: &str, current_start_ms: f64) -> Option<f64> {
         return None;
     }
     parse_clock(typed)
+}
+
+/// The earliest selected hit's volume (header order breaks ties): what the Volume field shows.
+pub fn earliest_selected_volume(lanes: &Lanes) -> Option<i32> {
+    lanes.rows.iter()
+        .flat_map(|row| row.hits_ms.iter().zip(&row.volumes).zip(&row.selected).filter(|(_, s)| **s).filter_map(|((t, v), _)| v.map(|v| (*t, v))))
+        .fold(None, |best: Option<(f64, i32)>, (t, v)| if best.is_none_or(|(bt, _)| t < bt) { Some((t, v)) } else { best })
+        .map(|(_, v)| v)
+}
+
+/// The Volume field (P2-04 S3): Enter shifts every selected hit by the change from the shown
+/// (earliest) volume, Ctrl/Cmd+Enter sets them all to the typed value.
+#[expect(clippy::too_many_arguments, reason = "one Inspector row's inputs")]
+fn volume_entry(ui: &mut egui::Ui, app: &mut Application, lanes: &Lanes, scope_mode: VolumeScopeMode, state: &mut SelectionState, key: SliderKey, busy: bool, label: egui::Id) {
+    let Some(shown) = earliest_selected_volume(lanes) else { return };
+    if state.vol_key != Some(key) {
+        state.vol_key = Some(key);
+        state.vol_text = None;
+    }
+    let text = state.vol_text.get_or_insert_with(|| shown.to_string());
+    let edit = ui.add_enabled(!busy, egui::TextEdit::singleline(text).desired_width(34.0).font(egui::TextStyle::Monospace))
+        .labelled_by(label)
+        .on_hover_text("Volume of the first selected hit.\nEnter: shift all · Ctrl+Enter: set all");
+    let ctrl_enter = !busy && edit.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
+    let enter = !busy && edit.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+    if ctrl_enter {
+        edit.surrender_focus();
+    }
+    if !(enter || ctrl_enter) {
+        if edit.lost_focus() {
+            state.vol_text = None;
+        }
+        return;
+    }
+    let typed = text.trim().parse::<i32>().ok().filter(|v| (0..=100).contains(v));
+    state.vol_text = None;
+    let Some(typed) = typed else { return };
+    if scope_mode == VolumeScopeMode::SelectedLanes {
+        apply_volume_scope(app, lanes, scope_mode);
+    }
+    match crate::inspector_entry::entry_edit(f64::from(shown), f64::from(typed), ctrl_enter) {
+        crate::inspector_entry::EntryEdit::Shift(d) => app.selection_volume(d as i32, true),
+        crate::inspector_entry::EntryEdit::Set(v) => app.selection_volume(v as i32, false),
+        crate::inspector_entry::EntryEdit::Nothing => {}
+    }
 }
 
 /// The volume range of the selected hits ("60–80%", or "80%" when they agree), from the lanes.
@@ -367,11 +415,21 @@ pub fn show(
                 let edit = ui
                     .add_enabled(!busy, egui::TextEdit::singleline(text).desired_width(88.0).font(egui::TextStyle::Monospace).hint_text("00:00.000"))
                     .labelled_by(start_lbl.id)
-                    .on_hover_text("Start, as 01:45.263 or in milliseconds");
+                    .on_hover_text("Start, as 01:45.263 or in milliseconds.\nEnter: shift all · Ctrl+Enter: set all");
                 let enter = !busy && edit.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
                 let escape = edit.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
                 let move_clicked = button(ui, !busy, "Move").clicked();
-                if enter || move_clicked {
+                // A single-line field ends only on plain Enter, so Ctrl/Cmd+Enter is read here (P2-04).
+                if !busy && edit.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)) {
+                    edit.surrender_focus();
+                    if let (Some(ms), Some(doc_path)) = (parse_clock(text), path.clone())
+                        && let crate::inspector_entry::EntryEdit::Set(at) = crate::inspector_entry::entry_edit(selection.start, ms, true)
+                    {
+                        app.apply_timeline_edit(&doc_path, TimelineEdit::SetSelectionStart(at));
+                    }
+                    state.start = Some(clock(selection.start));
+                    state.start_key = None;
+                } else if enter || move_clicked {
                     if let (Some(ms), Some(doc_path)) = (parse_move_start(text, selection.start), path.clone()) {
                         app.apply_timeline_edit(&doc_path, TimelineEdit::MoveSelectionStart(ms));
                     }
@@ -393,7 +451,8 @@ pub fn show(
                 let shown = format_volume_readout(lo, hi, state.slider_draft);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.label(RichText::new("Vol").size(12.0).color(p.secondary));
+                    let vol_lbl = ui.label(RichText::new("Vol").size(12.0).color(p.secondary));
+                    volume_entry(ui, app, lanes, scope_mode, state, key, busy, vol_lbl.id);
                     if drums {
                         let velocity = osu_volume_to_midi_velocity(slider_val);
                         ui.monospace(format!("{shown} · V{velocity}")).on_hover_text(format!("MIDI velocity {velocity} ({})", velocity_tier(velocity)));

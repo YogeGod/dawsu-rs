@@ -130,3 +130,21 @@ fn bulk_remove_with_a_stale_revision_changes_nothing() {
     assert!(!fx.app.is_dirty());
     let _ = &fx.scratch;
 }
+
+#[test]
+fn set_selection_start_lines_up_hits_on_different_lanes_in_one_step() {
+    // P2-04 S3: Ctrl+Enter on the Inspector's Start (TimelineEdit::SetSelectionStart).
+    let mut fx = fixture("set-selection-start");
+    let (clap, normal) = (fx.clap.clone(), fx.normal.clone());
+    fx.app.select_hit(HitKey { moment: 0, lane: clap.clone() }, false);
+    fx.app.select_hit(HitKey { moment: 1, lane: normal.clone() }, true);
+    let path = fx.app.document().unwrap().path.clone();
+    fx.app.apply_timeline_edit(&path, TimelineEdit::SetSelectionStart(1500.0));
+    let hits = fx.app.document().unwrap().composer.hitsounds();
+    let at = |lane: &SampleIdentity| hits.moments().iter().filter(|m| m.has_hit(lane)).map(|m| m.time().ms()).collect::<Vec<_>>();
+    assert!(at(&clap).contains(&1500.0), "the clap moved to 1500: {:?}", at(&clap));
+    assert!(at(&normal).contains(&1500.0), "the 2000 ms normal moved to 1500: {:?}", at(&normal));
+    fx.app.command("undo");
+    let hits = fx.app.document().unwrap().composer.hitsounds();
+    assert!(hits.moments().iter().any(|m| m.time().ms() == 2000.0 && m.has_hit(&normal)), "one undo puts it back");
+}
