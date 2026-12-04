@@ -1051,10 +1051,11 @@ impl Native {
             }
             let playhead = self.app.visual_position_ms();
             let prev_follow = self.follow.mode;
-            let width = f64::from(ui.available_width() - timeline::header_width(ctx.content_rect().width())) * self.view.ms_per_px;
-            if let Some(scroll) = self.follow.sync_and_scroll(self.app.preferences().follow, self.app.is_playing(), self.app.playhead_seek_revision(), self.view.start_ms, width, playhead) {
+            let width_px = ui.available_width() - timeline::header_width(ctx.content_rect().width());
+            if let Some(scroll) = self.follow.sync_and_scroll(self.app.preferences().follow, self.app.is_playing(), self.app.playhead_seek_revision(), self.view.start_ms, f64::from(width_px) * self.view.ms_per_px, playhead) {
                 // Clamp as `timeline::show` does, so its clamp never reads as a user pan that suspends Follow.
-                self.view.start_ms = scroll.max(timeline::MIN_START_MS);
+                self.view.start_ms = scroll;
+                self.view.clamp_start(self.song.duration_ms, width_px);
             }
             let prev_start_ms = self.view.start_ms;
             let snap = self.scene.as_ref().map(keysounds::SnapScene::of).unwrap_or_default();
