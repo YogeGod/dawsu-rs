@@ -210,6 +210,23 @@ pub fn download_and_verify_release(
     let prefer_portable = std::env::current_exe()
         .ok()
         .is_some_and(|exe| is_portable_install(&exe));
+    download_and_verify_release_with(
+        data_root,
+        release,
+        prefer_portable,
+        curl_https_bytes,
+        curl_https_to_file,
+    )
+}
+
+/// `download_and_verify_release` with the HTTPS transport injected (tests pass local fakes).
+pub(super) fn download_and_verify_release_with(
+    data_root: &Path,
+    release: &ParsedRelease,
+    prefer_portable: bool,
+    fetch_bytes: impl FnOnce(&str, &str, bool, u64, u64, Option<&str>) -> Result<Vec<u8>, String>,
+    fetch_file: impl FnOnce(&str, &Path, &str, u64, u64) -> Result<(), String>,
+) -> Result<(DownloadedUpdate, VerifiedDownload), String> {
     let (package_url, kind) = if prefer_portable && release.portable_url.is_some() {
         (
             release.portable_url.as_deref().unwrap(),
@@ -232,7 +249,7 @@ pub fn download_and_verify_release(
     let safe_version = sanitize_semver_dir(&release.version)?;
     let filename = asset_filename_from_url(&installer_url)
         .ok_or_else(|| "Update URL does not end with a valid filename.".to_string())?;
-    let sums_bytes = curl_https_bytes(
+    let sums_bytes = fetch_bytes(
         &sha256sums_url,
         "SHA256SUMS.txt download",
         false,
@@ -250,7 +267,7 @@ pub fn download_and_verify_release(
     fs::create_dir_all(&target_dir).map_err(|e| format!("Could not create updates folder: {e}"))?;
     let seq = PART_COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
     let tmp = target_dir.join(format!("{filename}.{}.{seq}.part", std::process::id()));
-    curl_https_to_file(
+    fetch_file(
         &installer_url,
         &tmp,
         "Update package download",
