@@ -469,5 +469,6 @@
   },
   "ownerQuestions": {"mode":"remind"},
   "learning": {"proposals":true},
-  "processGuard": {"autoKill":true}
+  "processGuard": {"autoKill":true},
+  "awayLoop": {"offer":true}
 }
