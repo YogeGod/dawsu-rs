@@ -1,9 +1,5 @@
 {
-  "enabledPlugins": {
-    "rust-analyzer-lsp@claude-plugins-official": true
-  },
   "permissions": {
-    "denyInsteadOfPrompting": true,
     "deny": [
       "Read(./target/**/*)",
       "Read(./.claude/worktrees/**/*)",
@@ -13,7 +9,8 @@
       "Bash(rm -rf /*)",
       "Bash(git push --force*)",
       "Bash(git reset --hard origin/*)"
-    ]
+    ],
+    "denyInsteadOfPrompting": true
   },
   "hooks": {
     "SessionStart": [
@@ -23,7 +20,9 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/reinject-state.mjs"],
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/reinject-state.mjs"
+            ],
             "timeout": 10
           }
         ]
@@ -36,7 +35,9 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/filter-cargo-output.mjs"],
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/filter-cargo-output.mjs"
+            ],
             "timeout": 10
           }
         ]
@@ -48,11 +49,25 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/stop-verify-gate.mjs"],
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/stop-verify-gate.mjs"
+            ],
             "timeout": 180
           }
         ]
       }
     ]
+  },
+  "enabledPlugins": {
+    "rust-analyzer-lsp@claude-plugins-official": true,
+    "ravenseat@ravenseat": true
+  },
+  "extraKnownMarketplaces": {
+    "ravenseat": {
+      "source": {
+        "source": "github",
+        "repo": "vegardjorg/ravenseat"
+      }
+    }
   }
 }
