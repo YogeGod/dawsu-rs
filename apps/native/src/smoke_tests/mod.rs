@@ -54,6 +54,41 @@ pub(crate) fn warp_snapshot_guard() -> std::sync::MutexGuard<'static, ()> {
     WARP_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Serializes tests that set or assert the process-global `theme::palette()` (PL-FINDING-13):
+/// `cargo test` runs tests on threads of one process, so a test that switches the colour scheme
+/// would otherwise change the palette under another test's feet. Hold the guard for the whole
+/// test body, taken before any guard that restores the palette on drop.
+pub(crate) fn palette_lock() -> std::sync::MutexGuard<'static, ()> {
+    static PALETTE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    PALETTE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Steps the harness until no job holds the application's busy guard for two frames in a row
+/// (PL-FINDING-12). Drum Map Setup lists the sample presets on the worker when it opens, and
+/// every drum map action is refused while that job runs (`is_busy()`); two idle frames also
+/// cover a Refresh that only starts on the frame after an earlier job ended. Panics with `what`
+/// after `MAX_STEPS` frames.
+pub(crate) fn settle_jobs(harness: &mut Harness<'_, Native>, what: &str) {
+    const MAX_STEPS: u32 = 600;
+    let mut idle = 0;
+    for _ in 0..MAX_STEPS {
+        harness.step();
+        if harness.state().app.is_busy() {
+            idle = 0;
+            std::thread::sleep(Duration::from_millis(10));
+        } else {
+            idle += 1;
+            if idle >= 2 {
+                return;
+            }
+        }
+    }
+    panic!(
+        "{what}: the app stayed busy for {MAX_STEPS} frames (sample preset job running: {})",
+        harness.state().app.sample_preset_job_running()
+    );
+}
+
 #[test]
 fn f12_toggles_debug_drawer_under_warp_guard() {
     let _guard = warp_snapshot_guard();
