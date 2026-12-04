@@ -57,7 +57,7 @@ fn zoom_to(h: &mut H, ms_per_px: f64) {
 }
 
 /// Upper bound on shapes per frame for the small fixture at fit zoom. P2-05 slices lower it.
-const SHAPE_GUARD: usize = 2_600; // P2-05 S1 baseline: 2495 shapes
+const SHAPE_GUARD: usize = 1_850; // S1 baseline 2495; S3 (overview mesh) 1766
 
 #[test]
 fn timeline_shape_count_stays_under_the_guard() {

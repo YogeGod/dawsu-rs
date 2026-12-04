@@ -70,6 +70,7 @@ mod roll_tracks;
 pub mod schemes;
 mod shared_base;
 mod skin;
+mod song_cull;
 mod snap;
 mod sound_sets;
 mod strip;

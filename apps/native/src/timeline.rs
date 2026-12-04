@@ -746,12 +746,17 @@ pub struct Song {
     /// Each object's combo colour, and each span's kind and object (the Song row's objects).
     pub colours: Vec<egui::Color32>,
     pub gameplay_spans: Vec<(&'static str, f64, f64, usize)>,
+    /// The longest span, for culling the time-sorted `gameplay_spans` (P2-05).
+    pub max_span_ms: f64,
 }
 
 pub fn song(app: &Application) -> Song {
     let Some(document) = app.document() else { return Song::default() };
     let overlay = dawsu_application::presentation::gameplay_overlay(document);
     let combo = dawsu_application::presentation::combo_overlay(document);
+    // Sliders come before spinners in the overlay; sort by start so the row can cull (P2-05).
+    let mut gameplay_spans = overlay.spans.clone();
+    gameplay_spans.sort_by(|a, b| a.1.total_cmp(&b.1));
     Song {
         duration_ms: app.duration_ms().max(document.duration_ms()),
         peaks: app.active_waveform().iter().map(|bin| bin.peak).collect(),
@@ -761,7 +766,8 @@ pub fn song(app: &Application) -> Song {
         points: overlay.points.clone(),
         combos: combo.objects.iter().map(|&(number, _)| number).collect(),
         colours: combo.objects.iter().map(|&(_, index)| combo.colours.get(index).and_then(|c| crate::wave::hex_colour(c)).unwrap_or(crate::wave::OBJECT_WHITE)).collect(),
-        gameplay_spans: overlay.spans.clone(),
+        max_span_ms: gameplay_spans.iter().map(|s| s.2 - s.1).fold(0.0, f64::max),
+        gameplay_spans,
     }
 }
 
@@ -1295,7 +1301,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let spin_half = (2.5 * obj_scale).clamp(2.0, 6.0);
         let objects_painter = painter.with_clip_rect(song_row);
         let colour_of = |object: usize| song.colours.get(object).copied().unwrap_or(crate::wave::OBJECT_WHITE);
-        for &(kind, start, end, object) in &song.gameplay_spans {
+        let reach_ms = f64::from(reach) * view.ms_per_px;
+        let (view_lo, view_hi) = (view.start_ms - reach_ms, view.ms_of(main.right() - time_left) + reach_ms);
+        let spans = crate::song_cull::span_range(|i| song.gameplay_spans[i].1, song.gameplay_spans.len(), song.max_span_ms, view_lo, view_hi);
+        for &(kind, start, end, object) in &song.gameplay_spans[spans] {
             let (left, right) = (time_left + view.x_of(start), time_left + view.x_of(end));
             if right < time_left - reach || left > main.right() + reach {
                 continue;
@@ -1322,7 +1331,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
         let radii = &view.cache.node_radii.as_ref().expect("populated above").2;
         let digit = (diameter * 0.47).round().max(8.0);
-        for (at, &(_, time, object)) in song.points.iter().enumerate() {
+        let shown = crate::song_cull::point_range(|i| song.points[i].1, song.points.len(), view_lo, view_hi);
+        for (at, &(_, time, object)) in song.points.iter().enumerate().take(shown.end).skip(shown.start) {
             let x = time_left + view.x_of(time);
             if x < time_left - reach || x > main.right() + reach {
                 continue;
@@ -1339,14 +1349,15 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             if !skin.piece(&objects_painter, Pos2::new(x, object_y), radius, colour_of(object), 1.0, shown_combo) {
                 objects_painter.circle(Pos2::new(x, object_y), radius, colour_of(object), Stroke::new(ring_w, egui::Color32::WHITE));
                 if shown_combo > 0 {
-                    let text = shown_combo.to_string();
-                    let font = crate::theme::semibold(digit);
-                    // The JS strokes the digits 3 px in black at 55 %; four scaled offsets stand in for it.
+                    // Laid out once, painted 5 times (P2-05): the JS strokes the digits 3 px in black at
+                    // 55 %; four scaled offsets stand in for it, then the white fill.
+                    let galley = ui.fonts_mut(|f| f.layout_no_wrap(shown_combo.to_string(), crate::theme::semibold(digit), egui::Color32::WHITE));
+                    let at = Pos2::new(x, object_y) - galley.size() / 2.0;
                     let outline = obj_scale.clamp(1.0, 2.0);
                     for (dx, dy) in [(-outline, 0.0), (outline, 0.0), (0.0, -outline), (0.0, outline)] {
-                        objects_painter.text(Pos2::new(x + dx, object_y + dy), Align2::CENTER_CENTER, &text, font.clone(), egui::Color32::from_black_alpha(140));
+                        objects_painter.galley_with_override_text_color(at + egui::vec2(dx, dy), galley.clone(), egui::Color32::from_black_alpha(140));
                     }
-                    objects_painter.text(Pos2::new(x, object_y), Align2::CENTER_CENTER, text, font, egui::Color32::WHITE);
+                    objects_painter.galley(at, galley, egui::Color32::WHITE);
                 }
             }
         }
@@ -1797,7 +1808,9 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     crate::volume_handles::paint_ghosts(&volume_painter, &view.vol_handles, volume_lane, true, |ms| time_left + view.x_of(ms), y_of);
     let shown = &view.cache.volume_bars.as_ref().expect("populated above").2;
     let mut previous: Option<Pos2> = None;
-    for bar in shown {
+    // Bars come in time order; draw the visible ones plus one each side for the edge lines (P2-05).
+    let r = crate::song_cull::point_range(|i| shown[i].ms, shown.len(), view.ms_of(-8.0), view.ms_of(volume_lane.right() - time_left + 8.0));
+    for bar in &shown[r.start.saturating_sub(1)..(r.end + 1).min(shown.len())] {
         let x = time_left + view.x_of(bar.ms);
         let top = y_of(bar.volume as f32);
         let point = Pos2::new(x, top);
