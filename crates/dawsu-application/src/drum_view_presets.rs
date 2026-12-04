@@ -1,10 +1,14 @@
 //! Sample preset actions of the drum view (issue #129): list the presets, Apply one onto the
-//! open map's drum rows, and import drum files on the worker. The jobs live in `drum_preset_jobs`.
+//! open map's drum rows, save the rows' custom samples as a preset, delete one, and import drum
+//! files on the worker. The jobs live in `drum_preset_jobs`.
 
 use crate::Application;
 use crate::drum_preset_jobs::{ApplyTarget, lane_slot_identity, slot_identity};
+use crate::drum_sample_presets::{SaveSource, SourceFile};
 use crate::drum_view::DrumView;
 pub use crate::drum_sample_presets::SamplePresetItem;
+use dawsu_foundation::{SampleIdentity, Sound};
+use dawsu_hitsounding::LaneSource;
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::path::Path;
@@ -17,6 +21,38 @@ pub enum PresetAction {
     /// Replaces the samples of the drum rows whose slot the preset holds, in one undo step, once
     /// the worker has decoded the preset. The outcome is [`Application::take_sample_preset_result`].
     Apply { id: String },
+    /// Saves the custom samples of the shown drum rows as a new preset named `name`, on the
+    /// worker. Skin sounds and osu!'s default samples are skipped and named.
+    SaveAs { name: String },
+    /// Deletes preset `id` on the worker.
+    Delete { id: String },
+}
+
+/// One shown drum row with a lane, once per lane.
+struct RowLane {
+    lane_row: usize,
+    name: String,
+    /// The row's own slot key, when it has one.
+    row_slot: Option<String>,
+    /// The effective slot: the row's slot, or else its lane's logical slot.
+    slot: SampleIdentity,
+}
+
+/// The slot key a preset stores a sample under: the row's own key, else `BeatmapFile|<name>`
+/// for the slot. `None` for a slot no drum map key can name (a slider sound).
+fn slot_key(row_slot: Option<&str>, slot: &SampleIdentity) -> Option<String> {
+    if let Some(key) = row_slot {
+        return Some(key.to_owned());
+    }
+    match slot {
+        SampleIdentity::Standard { sound: Sound::Slider(_), .. } => None,
+        SampleIdentity::Standard { .. } => Some(format!("BeatmapFile|{}.wav", crate::lane_name(slot))),
+        SampleIdentity::File(name) => {
+            let sound = dawsu_hitsounding::rules::read_sample_file_name(name);
+            let slider = matches!(sound, Some(SampleIdentity::Standard { sound: Sound::Slider(_), .. }));
+            (!slider && dawsu_osu_format::check_map_path(name).is_ok()).then(|| format!("BeatmapFile|{name}"))
+        }
+    }
 }
 
 impl DrumView {
@@ -32,13 +68,34 @@ impl DrumView {
                 let targets = self.apply_targets(app);
                 app.request_apply_sample_preset(expected_map, &id, targets)?;
             }
+            PresetAction::SaveAs { name } => {
+                if app.document().map(|d| d.path.as_path()) != Some(expected_map) {
+                    return Err("The difficulty changed. Try again.".into());
+                }
+                let (sources, skipped) = self.save_sources(app);
+                if sources.is_empty() && skipped.is_empty() {
+                    return Err("Assign drum rows to lanes before saving a sample preset.".into());
+                }
+                let defaults = app.preferences.default_samples.clone();
+                app.request_preset_write(move |root| {
+                    crate::drum_sample_presets::save_kit_as_preset(root, &defaults, &name, sources, skipped)
+                })?;
+            }
+            PresetAction::Delete { id } => {
+                let name = app.sample_presets().iter().find(|p| p.id == id).map(|p| p.name.clone());
+                let name = name.ok_or("This sample preset is gone. The list is refreshed.")?;
+                app.request_preset_write(move |root| {
+                    crate::drum_sample_presets::delete_preset(root, &id)
+                        .map(|_| format!("Deleted sample preset \"{name}\"."))
+                })?;
+            }
         }
         Ok(false)
     }
 
-    /// Each shown drum row with a lane, once per lane: the row's slot, or else its lane's logical
-    /// slot. Rows resolve through the drum view's own slot-aware row-to-lane lookup.
-    fn apply_targets(&self, app: &Application) -> Vec<ApplyTarget> {
+    /// Each shown drum row with a lane, once per lane. Rows resolve through the drum view's own
+    /// slot-aware row-to-lane lookup.
+    fn row_lanes(&self, app: &Application) -> Vec<RowLane> {
         let (Some(document), Some(map)) = (app.document(), self.active_map(app)) else {
             return Vec::new();
         };
@@ -58,13 +115,65 @@ impl DrumView {
                 let slot = row.slot.as_deref().map(slot_identity).unwrap_or_else(|| {
                     lane_slot_identity(model.lane_slot(lane).unwrap_or(lane))
                 });
-                Some(ApplyTarget { lane_row, name: row.name.clone(), slot })
+                Some(RowLane { lane_row, name: row.name.clone(), row_slot: row.slot.clone(), slot })
             })
             .collect()
     }
 
-    /// Reads drum file `path` on the worker; [`Self::finish_import`] takes it in. `into_library`
-    /// imports as Drum Map Setup does ([`Self::load_into_library_and_sync`]), else as [`Self::load`].
+    fn apply_targets(&self, app: &Application) -> Vec<ApplyTarget> {
+        self.row_lanes(app)
+            .into_iter()
+            .map(|r| ApplyTarget { lane_row: r.lane_row, name: r.name, slot: r.slot })
+            .collect()
+    }
+
+    /// What Save as preset reads, one entry per lane and slot, and the rows it skips by name:
+    /// skin sounds and slots no drum map key can name. Nothing is read here.
+    fn save_sources(&self, app: &Application) -> (Vec<SaveSource>, Vec<String>) {
+        let Some(document) = app.document() else {
+            return (Vec::new(), Vec::new());
+        };
+        let Some(folder) = document.path.parent() else {
+            return (Vec::new(), Vec::new());
+        };
+        let model = document.composer.hitsounds();
+        let (mut sources, mut skipped, mut slots) = (Vec::new(), Vec::new(), HashSet::new());
+        for row in self.row_lanes(app) {
+            let identity = &document.composer.lanes[row.lane_row];
+            let file = match model.lane(identity).map(|lane| &lane.source) {
+                Some(LaneSource::File(name)) => match document.pending.get(name) {
+                    Some(pending) => SourceFile::Pending(pending.path.clone()),
+                    None => SourceFile::Mapset { folder: folder.to_path_buf(), name: name.clone() },
+                },
+                _ => {
+                    skipped.push(row.name);
+                    continue;
+                }
+            };
+            let Some(key) = slot_key(row.row_slot.as_deref(), &row.slot) else {
+                skipped.push(row.name);
+                continue;
+            };
+            if slots.insert(row.slot) {
+                sources.push(SaveSource { name: row.name, key, file });
+            }
+        }
+        (sources, skipped)
+    }
+
+    /// The sample presets that share at least one slot with the shown drum rows.
+    pub fn fitting_sample_presets(&self, app: &Application) -> Vec<SamplePresetItem> {
+        let slots: HashSet<SampleIdentity> = self.row_lanes(app).into_iter().map(|r| r.slot).collect();
+        app.sample_presets()
+            .iter()
+            .filter(|p| p.slots.iter().any(|key| slots.contains(&slot_identity(key))))
+            .cloned()
+            .collect()
+    }
+
+    /// Reads drum file `path` on the worker, keeping its samples as a sample preset;
+    /// [`Self::finish_import`] takes it in. `into_library` imports as Drum Map Setup's Load does
+    /// (into the library, active on this difficulty), else as the Drums panel's Import does.
     pub fn request_import(
         &self,
         app: &mut Application,
@@ -85,9 +194,32 @@ impl DrumView {
             if done.into_library {
                 self.load_imported_into_library(app, &done.expected_map, &done.path, preset)
             } else {
-                self.load_imported(app, &done.expected_map, preset)
+                self.load_imported_and_sync(app, &done.expected_map, &done.path, preset)
             }
         }))
+    }
+}
+
+#[cfg(test)]
+impl DrumView {
+    /// Imports drum file `path` on the worker and waits for it, as the UI does over frames.
+    pub(crate) fn import_and_wait(
+        &mut self,
+        app: &mut Application,
+        expected_map: &Path,
+        path: &Path,
+        into_library: bool,
+    ) -> Result<(), String> {
+        self.request_import(app, expected_map, path, into_library)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            app.poll();
+            if let Some(done) = self.finish_import(app) {
+                return done;
+            }
+            assert!(std::time::Instant::now() < deadline, "the import timed out");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 }
 
@@ -187,9 +319,17 @@ mod tests {
 
     /// Opens a copied map with `objects` and activates a New Map kit (rows without slots).
     fn fixture(name: &str, objects: &str) -> Fixture {
+        fixture_with(name, objects, &[])
+    }
+
+    /// As [`fixture`], with sample `files` in the mapset folder.
+    fn fixture_with(name: &str, objects: &str, files: &[(&str, &[u8])]) -> Fixture {
         let scratch = Scratch::new(&format!("apply-preset-{name}"));
         let folder = scratch.path("mapset");
         fs::create_dir_all(&folder).unwrap();
+        for (file, bytes) in files {
+            fs::write(folder.join(file), bytes).unwrap();
+        }
         let path = folder.join("Test - Drums (Me) [Hard].osu");
         fs::write(&path, format!("{HEAD}{objects}")).unwrap();
         let mut app = Application::headless_with_projects(data_root(name));
@@ -223,6 +363,17 @@ mod tests {
         fn apply(&mut self, id: &str) -> Result<String, String> {
             self.request(id)?;
             self.finish()
+        }
+
+        fn save_as(&mut self, name: &str) -> Result<String, String> {
+            let action = DrumMapAction::Preset(PresetAction::SaveAs { name: name.into() });
+            self.drums.apply_action_and_sync(&mut self.app, &self.map, action)?;
+            self.finish()
+        }
+
+        fn assign(&mut self, row_index: usize, key: &str) {
+            let action = DrumMapAction::AssignRow { row_index, lane_key: Some(key.into()) };
+            self.drums.apply_action_and_sync(&mut self.app, &self.map, action).unwrap();
         }
 
         fn lane_row(&self, lane: &SampleIdentity) -> usize {
@@ -427,5 +578,146 @@ mod tests {
         f.drums.apply_action_and_sync(&mut f.app, &f.map, DrumMapAction::Preset(PresetAction::Refresh)).unwrap();
         wait(&mut f.app, |a| !a.sample_preset_job_running());
         assert_eq!(f.app.sample_presets().len(), 1);
+    }
+
+    /// Hits on the index-1 drum kick and normal clap, so the mapset's own files play.
+    const FILE_HITS: &str = "256,192,1000,1,0,3:0:1:0:\n256,192,1500,1,8,1:1:1:0:\n";
+
+    /// A short stereo Ogg Vorbis file.
+    fn ogg() -> Vec<u8> {
+        let samples: Vec<f32> = (0..8192).map(|i| ((i / 2) as f32 * 0.05).sin() * 0.5).collect();
+        dawsu_export::encode_mix_ogg(&samples, 48_000).unwrap()
+    }
+
+    fn the_only_preset(f: &Fixture) -> dawsu_hitsounding::drums::DrumMap {
+        let presets = crate::drum_sample_presets::list(f.app.data_root());
+        assert_eq!(presets.len(), 1, "{presets:?}");
+        crate::drum_sample_presets::read_preset(f.app.data_root(), &presets[0].id).unwrap()
+    }
+
+    #[test]
+    fn slot_keys_read_back_as_their_slot() {
+        let soft3 = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Whistle), index: CustomIndex::new(3) };
+        for lane in [kick(), clap(), soft3] {
+            let slot = lane_slot_identity(&lane);
+            assert_eq!(slot_identity(&slot_key(None, &slot).unwrap()), slot, "{lane:?}");
+        }
+        let file = SampleIdentity::File("kick.ogg".into());
+        assert_eq!(slot_identity(&slot_key(None, &file).unwrap()), file);
+        let slide = SampleIdentity::Standard {
+            set: SampleSet::Normal,
+            sound: Sound::Slider(dawsu_foundation::SliderSound::Slide),
+            index: CustomIndex::new(1),
+        };
+        assert_eq!(slot_key(None, &slide), None, "a slider sound has no drum map key");
+        assert_eq!(slot_key(Some("Skin|drum-hitnormal"), &kick()).as_deref(), Some("Skin|drum-hitnormal"));
+    }
+
+    #[test]
+    fn a_skin_only_kit_has_no_custom_samples_to_save() {
+        let mut f = fixture("save-skin", HITS);
+        assert_eq!(f.save_as("Mine").unwrap_err(), "No custom samples to save.");
+        assert!(crate::drum_sample_presets::list(f.app.data_root()).is_empty());
+    }
+
+    #[test]
+    fn a_numbered_default_layer_has_no_custom_samples_to_save() {
+        let mut f = fixture("save-layer", HITS);
+        f.app.active_lane = f.lane_row(&kick());
+        f.app.add_numbered_layer().unwrap();
+        let layer = f.app.document().unwrap().composer.lanes[f.app.active_lane].clone();
+        assert!(matches!(layer, SampleIdentity::Standard { index, .. } if index.get() >= 1), "{layer:?}");
+        f.assign(0, &format!("BeatmapFile|{}.wav", crate::lane_name(&layer)));
+        assert_eq!(f.save_as("Mine").unwrap_err(), "No custom samples to save.");
+        assert!(crate::drum_sample_presets::list(f.app.data_root()).is_empty());
+    }
+
+    #[test]
+    fn an_alias_kit_saves_one_entry_per_lane_and_names_are_made_unique() {
+        let kick_bytes = wav(64, 1234);
+        let mut f = fixture_with("save-alias", FILE_HITS, &[("drum-hitnormal.wav", &kick_bytes)]);
+        // Two rows on the one kick file: an alias.
+        f.assign(0, "BeatmapFile|drum-hitnormal.wav");
+        f.assign(1, "BeatmapFile|drum-hitnormal.wav");
+        let status = f.save_as("Mine").unwrap();
+        assert!(status.starts_with("Saved 1 samples as sample preset \"Mine\"."), "{status}");
+        let preset = the_only_preset(&f);
+        assert_eq!(preset.audio.len(), 1, "one entry per lane");
+        assert_eq!(preset.audio[0].bytes, kick_bytes);
+        assert_eq!(slot_identity(&preset.audio[0].slot), lane_slot_identity(&kick()));
+
+        // The same samples again are not saved twice.
+        let again = f.save_as("Other").unwrap();
+        assert_eq!(again, "These samples are already saved as sample preset \"Mine\".");
+
+        // Other samples under a taken name get a unique name.
+        let other = save_preset(f.app.data_root(), "Mine", &[], vec![audio("Skin|normal-hitclap", wav(16, 9))]).unwrap();
+        assert!(other.1);
+        let names: Vec<String> = crate::drum_sample_presets::list(f.app.data_root()).into_iter().map(|p| p.name).collect();
+        assert_eq!(names.len(), 2);
+        assert_ne!(names[0], names[1]);
+        assert!(names.iter().all(|n| n.starts_with("Mine")), "{names:?}");
+    }
+
+    #[test]
+    fn a_default_sample_in_the_mapset_is_skipped_and_named() {
+        let default = fs::read(crate::default_sounds::path("drum-hitnormal.wav").unwrap()).unwrap();
+        let clap_bytes = wav(64, -2222);
+        let files: [(&str, &[u8]); 2] = [("drum-hitnormal.wav", &default), ("normal-hitclap.wav", &clap_bytes)];
+        let mut f = fixture_with("save-default", FILE_HITS, &files);
+        f.assign(0, "BeatmapFile|drum-hitnormal.wav");
+        f.assign(1, "BeatmapFile|normal-hitclap.wav");
+        let status = f.save_as("Mine").unwrap();
+        assert!(status.contains("Skipped") && status.contains("Acoustic Bass Drum"), "{status}");
+        let preset = the_only_preset(&f);
+        assert_eq!(preset.audio.len(), 1);
+        assert_eq!(preset.audio[0].bytes, clap_bytes);
+    }
+
+    #[test]
+    fn wav_and_ogg_round_trip_byte_identical_through_apply_on_another_map() {
+        let (kick_bytes, clap_bytes) = (wav(256, 3210), ogg());
+        let files: [(&str, &[u8]); 2] = [("drum-hitnormal.wav", &kick_bytes), ("normal-hitclap.ogg", &clap_bytes)];
+        let mut a = fixture_with("round-a", FILE_HITS, &files);
+        a.assign(0, "BeatmapFile|drum-hitnormal.wav");
+        a.assign(1, "BeatmapFile|normal-hitclap.ogg");
+        a.save_as("Round trip").unwrap();
+        let first = the_only_preset(&a);
+        assert_eq!(first.audio.len(), 2);
+
+        // A second copied map (skin sounds only) gets the preset, applies it, and saves its rows.
+        let mut b = fixture("round-b", HITS);
+        let id = crate::drum_sample_presets::list(a.app.data_root())[0].id.clone();
+        let file = format!("drum-maps/sample-presets/{id}.dawsudrum");
+        fs::create_dir_all(b.app.data_root().join("drum-maps/sample-presets")).unwrap();
+        fs::copy(a.app.data_root().join(&file), b.app.data_root().join(&file)).unwrap();
+        assert_eq!(b.apply(&id).unwrap(), "Applied 2 of 2 samples.");
+        fs::remove_file(b.app.data_root().join(&file)).unwrap();
+        b.save_as("Round trip").unwrap();
+        let second = the_only_preset(&b);
+        let sorted = |m: &dawsu_hitsounding::drums::DrumMap| {
+            let mut audio: Vec<(String, Vec<u8>)> =
+                m.audio.iter().map(|a| (format!("{:?}", slot_identity(&a.slot)), a.bytes.clone())).collect();
+            audio.sort();
+            audio
+        };
+        assert_eq!(sorted(&second), sorted(&first), "byte-identical samples per slot");
+        assert!(second.audio.iter().any(|a| a.bytes == clap_bytes), "the Ogg file is kept as Ogg");
+    }
+
+    #[test]
+    fn delete_removes_a_preset_on_the_worker() {
+        let mut f = fixture("delete", HITS);
+        let id = f.save(vec![audio("Skin|drum-hitnormal", wav(16, 5))]);
+        f.drums.apply_action_and_sync(&mut f.app, &f.map, DrumMapAction::Preset(PresetAction::Refresh)).unwrap();
+        wait(&mut f.app, |a| !a.sample_preset_job_running());
+        assert_eq!(f.app.sample_presets().len(), 1);
+        assert_eq!(f.drums.fitting_sample_presets(&f.app).len(), 1, "a kick preset fits the New Map kit");
+        let action = DrumMapAction::Preset(PresetAction::Delete { id: id.clone() });
+        f.drums.apply_action_and_sync(&mut f.app, &f.map, action).unwrap();
+        assert_eq!(f.finish().unwrap(), "Deleted sample preset \"Kit\".");
+        assert!(f.app.sample_presets().is_empty());
+        let action = DrumMapAction::Preset(PresetAction::Delete { id });
+        assert!(f.drums.apply_action_and_sync(&mut f.app, &f.map, action).is_err(), "a gone preset is refused");
     }
 }

@@ -383,12 +383,6 @@ impl DrumView {
         kit.enabled.then_some(&kit.preset)
     }
 
-    pub fn load(&mut self, app: &Application, expected_map: &Path, path: &Path) -> Result<(), String> {
-        current_mapset(app, expected_map)?;
-        let preset = crate::drum_sample_presets::import_drum_file(app.data_root(), path)?;
-        self.load_imported(app, expected_map, preset)
-    }
-
     pub(crate) fn load_imported(&mut self, app: &Application, expected_map: &Path, preset: DrumMap) -> Result<(), String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
         self.per_diff.remove(expected_map);
@@ -404,19 +398,8 @@ impl DrumView {
         Ok(())
     }
 
-    /// Imports an external `.dawsudrum`/`.drm`/`.nka` file into the persistent user library,
-    /// binds lanes, activates it on the current diff, and persists via `safe_write`.
-    pub fn load_into_library_and_sync(
-        &mut self,
-        app: &mut Application,
-        expected_map: &Path,
-        path: &Path,
-    ) -> Result<(), String> {
-        current_mapset(app, expected_map)?;
-        let preset = crate::drum_sample_presets::import_drum_file(app.data_root(), path)?;
-        self.load_imported_into_library(app, expected_map, path, preset)
-    }
-
+    /// Takes an external `.dawsudrum`/`.drm`/`.nka` file read on the worker into the persistent
+    /// user library, binds lanes, activates it on the current diff, and persists via `safe_write`.
     pub(crate) fn load_imported_into_library(
         &mut self,
         app: &mut Application,
@@ -455,11 +438,14 @@ impl DrumView {
         Ok(())
     }
 
-    pub fn load_and_sync(
+    /// Takes a drum file `path` read on the worker in as the mapset's drum map (Drums panel
+    /// Import), making virtual VST3 kit lanes for a `.nka`/`.drm` file when the map needs them.
+    pub(crate) fn load_imported_and_sync(
         &mut self,
         app: &mut Application,
         expected_map: &Path,
         path: &Path,
+        preset: DrumMap,
     ) -> Result<(), String> {
         let should_create_virtual = matches!(
             path.extension()
@@ -470,7 +456,7 @@ impl DrumView {
         ) && app.document().is_some_and(|d| {
             d.starter_mode == Some(HsStarterMode::Vst3Kit) || visible_lanes(app).is_empty()
         });
-        self.load(app, expected_map, path)?;
+        self.load_imported(app, expected_map, preset)?;
         if should_create_virtual {
             let folder = current_mapset(app, expected_map)?.to_path_buf();
             if let Some(mut kit) = self.mapsets.remove(&folder) {
@@ -897,7 +883,8 @@ impl DrumView {
         on: bool,
     ) -> Result<(), String> {
         match preset {
-            Some(path) => return self.load_and_sync(app, expected_map, path),
+            // The file is read on the worker; `finish_import` takes it in.
+            Some(path) => return self.request_import(app, expected_map, path, false),
             None => {
                 self.toggle(app, expected_map, on)?;
                 self.persist_per_diff(app);

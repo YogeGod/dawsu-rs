@@ -43,6 +43,8 @@ enum Done {
     Refresh(Vec<SamplePresetItem>),
     Apply(MapToken, Result<StagedRows, String>),
     Import(FinishedImport, Vec<SamplePresetItem>),
+    /// A preset write (Save as, Delete): its status line, then the presets listed again.
+    Write(Result<String, String>, Vec<SamplePresetItem>),
 }
 
 #[derive(Default)]
@@ -193,6 +195,19 @@ impl Application {
         })
     }
 
+    /// Runs a preset write (`job`: Save as, Delete) on the worker, then lists the presets again;
+    /// its status line is [`Self::take_sample_preset_result`].
+    pub(crate) fn request_preset_write(
+        &mut self,
+        job: impl FnOnce(&Path) -> Result<String, String> + Send + 'static,
+    ) -> Result<(), String> {
+        let data_root = self.data_root.clone();
+        self.spawn_preset_job(move || {
+            let result = job(&data_root);
+            Done::Write(result, drum_sample_presets::list(&data_root))
+        })
+    }
+
     pub(crate) fn take_finished_drum_import(&mut self) -> Option<FinishedImport> {
         self.async_jobs.drum_presets.import.take()
     }
@@ -219,6 +234,13 @@ impl Application {
             Ok(Done::Import(import, presets)) => {
                 self.async_jobs.drum_presets.presets = presets;
                 self.async_jobs.drum_presets.import = Some(import);
+            }
+            Ok(Done::Write(result, presets)) => {
+                self.async_jobs.drum_presets.presets = presets;
+                match &result {
+                    Ok(status) | Err(status) => self.status = status.clone(),
+                }
+                self.async_jobs.drum_presets.result = Some(result);
             }
             Err(e) => self.async_jobs.drum_presets.result = Some(Err(e.into())),
         }
