@@ -131,17 +131,12 @@ fn mapset_overview_draw_is_one_quad_per_row() {
     harness.run_steps(1);
     let ids = crate::mapset_overview::state(&harness.ctx).lock().unwrap().textures.ids();
     assert_eq!(ids.len(), 5, "Song row + 4 difficulties");
-    // Only meshes inside the panel's rows count. `chrome.rs` caches its icon textures in a
-    // process-wide static, so in a one-process `cargo test` an icon from an earlier test's egui
-    // context can carry the same `Managed(n)` id as a row texture here and draw elsewhere.
-    let rows: Vec<egui::Rect> = harness.query_all_by_label_contains("Mapset overview: ").map(|n| n.rect()).collect();
-    assert_eq!(rows.len(), 5, "Song row + 4 difficulty rows on screen");
-    let in_rows = |r: egui::Rect| rows.iter().any(|row| row.expand(0.5).contains_rect(r));
+    // Every mesh in the whole frame counts: `chrome.rs` keeps its icon textures per egui
+    // Context, so no other texture in this frame can share a row texture's `Managed(n)` id.
     let mut counts: HashMap<egui::TextureId, usize> = HashMap::new();
     for clipped in &harness.output().shapes {
         if let egui::Shape::Mesh(mesh) = &clipped.shape
             && ids.contains(&mesh.texture_id)
-            && in_rows(mesh.calc_bounds())
         {
             *counts.entry(mesh.texture_id).or_default() += 1;
         }
