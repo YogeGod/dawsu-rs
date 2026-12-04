@@ -151,3 +151,24 @@ fn removing_selected_lanes_asks_then_undoes_in_one_step() {
     h.run_steps(1);
     assert!(!hidden(&h, &rows[0].1) && !hidden(&h, &rows[1].1), "one undo brings both back");
 }
+
+#[test]
+fn a_cross_lane_selection_survives_tool_switches() {
+    // P2-04 S4: switching tools never drops the hit selection (it spans several lanes here).
+    let (_s, mut h) = setup("kittest-tool-switch-selection");
+    h.key_press_modifiers(CTRL, egui::Key::A);
+    h.run_steps(2);
+    let selected = |h: &H| h.state().app.document().unwrap().composer.selected.items().clone();
+    let before = selected(&h);
+    let lanes: std::collections::BTreeSet<String> = before.iter().map(|k| dawsu_application::lane_layout_key(&k.lane)).collect();
+    assert!(lanes.len() > 1, "the selection spans several lanes");
+    let mut tools = vec![h.state().app.tool()];
+    for key in [egui::Key::Num3, egui::Key::Num2, egui::Key::Num4, egui::Key::Num1] {
+        h.key_press(key);
+        h.run_steps(2);
+        assert_eq!(selected(&h), before, "switching tools with {key:?} kept the selection");
+        tools.push(h.state().app.tool());
+    }
+    tools.dedup();
+    assert!(tools.len() >= 3, "the keys really switched tools: {tools:?}");
+}
