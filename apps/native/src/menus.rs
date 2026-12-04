@@ -67,6 +67,7 @@ pub(crate) fn toggle(app: &Application, id: &str) -> Option<bool> {
         "volumePanel" => p.show_controller,
         "laneNames" => p.lane_names,
         "compactToolbar" => p.compact_toolbar,
+        "mapsetOverview" => p.show_mapset_overview,
         // Playback › Tap record: A–L tap and record lanes 1–9 while armed.
         "tapRecord" => app.tap_recording_armed(),
         _ => return None,
@@ -119,6 +120,10 @@ pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
             app.save_preferences();
         }
         "compactToolbar" => app.set_compact_toolbar(on),
+        "mapsetOverview" => {
+            app.update_preferences(|p| p.show_mapset_overview = on);
+            app.save_preferences();
+        }
         _ => {}
     }
 }
@@ -273,10 +278,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                             ask = Some(Ask::Window(id));
                             ui.close();
                         }
-                        // View › Mapset overview sits under Song waveform (its state is the panel's own).
-                        if id == "songWaveform" && crate::mapset_overview::menu_row(ui, has_map && !checks.rules.keys_mode) {
-                            ui.close();
-                        }
                     }
                     Row::Item { id, label, command: None } if toggle(app, id).is_some() => {
                         let mut on = toggle(app, id).unwrap_or(false);
@@ -388,7 +389,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<&str> = ids.collect();
-        assert_eq!(ids.len(), 11, "{ids:?}");
+        assert_eq!(ids.len(), 12, "{ids:?}");
         for id in ids {
             for on in [true, false, true] {
                 set_toggle(&mut app, id, on);

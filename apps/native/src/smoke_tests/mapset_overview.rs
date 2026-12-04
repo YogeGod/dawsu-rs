@@ -150,14 +150,173 @@ fn mapset_overview_is_shown_by_default_and_hides_from_view_menu() {
     let scratch = Scratch::new("overview-view-menu");
     let mut harness = open_four_diffs(&scratch);
     assert!(harness.query_by_label("Mapset overview: Song").is_some(), "shown by default");
+    let in_menus = crate::menus_data::MENUS.iter().find(|(title, _)| *title == "View").unwrap().1.iter().any(|row| {
+        matches!(row, crate::menus_data::Row::Item { id: "mapsetOverview", label: "Mapset overview", command: None })
+    });
+    assert!(in_menus, "the View row comes from the MENUS table");
     click_menu_item(&mut harness, "View", "Mapset overview");
     harness.run_steps(2);
     assert!(harness.query_by_label("Mapset overview: Song").is_none(), "View › Mapset overview hides it");
     assert!(harness.query_by_label("Mapset overview: Hard").is_none());
+    assert!(!harness.state().app.preferences().show_mapset_overview, "the choice is a preference");
     click_menu_item(&mut harness, "View", "Mapset overview");
     harness.run_steps(2);
     assert!(harness.query_by_label("Mapset overview: Song").is_some(), "and shows it again");
+    assert!(harness.state().app.preferences().show_mapset_overview);
 }
+
+#[test]
+fn mapset_overview_choice_and_height_survive_a_restart() {
+    let scratch = Scratch::new("overview-restart");
+    let (_, hard) = four_diff_mapset(&scratch);
+    let data = scratch.path("persistent");
+    fs::create_dir_all(&data).unwrap();
+    let open = |data: &std::path::Path| {
+        let app = Application::headless_persistent(data.to_path_buf());
+        let state = Native::new(app, Arc::new(updater::StagedUpdate::default()), 1.0);
+        let mut harness = Harness::builder()
+            .with_size(DEFAULT_SIZE)
+            .with_step_dt(1.0 / 60.0)
+            .allow_missing_glyphs()
+            .with_context_setup(|ctx| {
+                theme::apply(ctx);
+                ctx.options_mut(|o| o.quit_shortcuts.clear());
+            })
+            .build_ui_state(|ui, native: &mut Native| native.draw_ui(ui), state);
+        open_copied_map(&mut harness, hard.clone());
+        harness
+    };
+    let mut harness = open(&data);
+    settle_overview(&mut harness);
+    // Drag the panel's bottom edge (2 px inside it; the timeline's ruler takes the press below) 40 px down and let go: the height is written then.
+    let song = harness.get_by_label("Mapset overview: Song").rect();
+    let edge = egui::pos2(song.center().x, song.top() + 122.0);
+    harness.input_mut().events.push(egui::Event::PointerMoved(edge));
+    harness.step();
+    harness.input_mut().events.push(egui::Event::PointerButton { pos: edge, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    harness.step();
+    for dy in [10.0, 20.0, 30.0, 40.0] {
+        harness.input_mut().events.push(egui::Event::PointerMoved(edge + egui::vec2(0.0, dy)));
+        harness.step();
+    }
+    assert_eq!(harness.state().app.preferences().mapset_overview_height, None, "nothing is written mid-drag");
+    harness.input_mut().events.push(egui::Event::PointerButton { pos: edge + egui::vec2(0.0, 40.0), button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+    harness.run_steps(2);
+    let height = harness.state().app.preferences().mapset_overview_height.expect("the height is written on release");
+    assert!((height - 164.0).abs() <= 2.0, "dragged 124 -> about 164 px, got {height}");
+    // The timeline's first lane header sits under the panel.
+    let lanes_top = |h: &Harness<'_, Native>| h.state().view.header_rects.iter().map(|(_, r)| r.top()).fold(f32::INFINITY, f32::min);
+    let dragged_top = lanes_top(&harness);
+    click_menu_item(&mut harness, "View", "Mapset overview");
+    harness.run_steps(2);
+    drop(harness);
+
+    // A restart: the panel stays hidden, then comes back at the dragged height.
+    let mut harness = open(&data);
+    assert!(harness.query_by_label("Mapset overview: Song").is_none(), "hidden survives a restart");
+    click_menu_item(&mut harness, "View", "Mapset overview");
+    settle_overview(&mut harness);
+    assert!((lanes_top(&harness) - dragged_top).abs() <= 1.0, "the panel opens at the dragged height: lanes at {} vs {dragged_top}", lanes_top(&harness));
+}
+
+/// `(folder, .osu file name, stars)` in a minimal osu!.db (format 20211103, osu! mode stars only),
+/// as in dawsu-application's mapset overview tests.
+fn osu_db(maps: &[(&str, &str, f64)]) -> Vec<u8> {
+    fn string(out: &mut Vec<u8>, s: &str) {
+        out.push(0x0b);
+        out.push(u8::try_from(s.len()).expect("short test string"));
+        out.extend_from_slice(s.as_bytes());
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(&20211103i32.to_le_bytes());
+    out.extend_from_slice(&1i32.to_le_bytes()); // folder count
+    out.push(1); // account unlocked
+    out.extend_from_slice(&0i64.to_le_bytes()); // unlock date
+    string(&mut out, "player");
+    out.extend_from_slice(&i32::try_from(maps.len()).unwrap().to_le_bytes());
+    for (i, (folder, file, stars)) in maps.iter().enumerate() {
+        for s in ["Artist", "Artist", "Song", "Song", "m", "diff", "audio.mp3", "md5", file] {
+            string(&mut out, s);
+        }
+        out.push(0); // ranked status
+        out.extend_from_slice(&[0u8; 6]); // circle, slider, spinner counts
+        out.extend_from_slice(&0i64.to_le_bytes()); // last modified
+        out.extend_from_slice(&[0u8; 16]); // AR, CS, HP, OD (f32)
+        out.extend_from_slice(&1.4f64.to_le_bytes()); // slider velocity
+        out.extend_from_slice(&1i32.to_le_bytes()); // osu! mode: one (mods, stars) pair
+        out.push(0x08);
+        out.extend_from_slice(&0i32.to_le_bytes());
+        out.push(0x0d);
+        out.extend_from_slice(&stars.to_le_bytes());
+        out.extend_from_slice(&[0u8; 12]); // taiko, catch, mania: no stars
+        out.extend_from_slice(&[0u8; 12]); // drain, total, preview
+        out.extend_from_slice(&1i32.to_le_bytes()); // one timing point, zeroed
+        out.extend_from_slice(&[0u8; 17]);
+        out.extend_from_slice(&(100 + i32::try_from(i).unwrap()).to_le_bytes()); // beatmap id
+        out.extend_from_slice(&1i32.to_le_bytes()); // set id
+        out.extend_from_slice(&0i32.to_le_bytes()); // thread id
+        out.extend_from_slice(&[9u8; 4]); // grades
+        out.extend_from_slice(&[0u8; 6]); // local offset, stack leniency
+        out.push(0); // mode
+        string(&mut out, "source");
+        string(&mut out, "tags");
+        out.extend_from_slice(&0i16.to_le_bytes()); // online offset
+        out.push(0x00); // title font
+        out.push(1); // unplayed
+        out.extend_from_slice(&0i64.to_le_bytes()); // last played
+        out.push(0); // osz2
+        string(&mut out, folder);
+        out.extend_from_slice(&[0u8; 18]);
+    }
+    out
+}
+
+#[test]
+fn mapset_overview_orders_rows_by_osu_db_stars_after_the_start_screen() {
+    // Plan minor fix 11: a scratch Songs/ folder holding the mapset, with a copied osu!.db beside it.
+    let scratch = Scratch::new("overview-real-stars");
+    let (mapset, _) = four_diff_mapset(&scratch);
+    let songs = scratch.path("Songs");
+    fs::create_dir_all(&songs).unwrap();
+    let set = songs.join("Set");
+    fs::rename(&mapset, &set).unwrap();
+    let file = |v: &str| format!("dawsu! - Journey (Tests) [{v}].osu");
+    let (easy, hard, normal) = (file("Easy"), file("Hard"), file("Normal"));
+    fs::write(scratch.path("osu!.db"), osu_db(&[("Set", &easy, 4.8), ("Set", &normal, 2.3), ("Set", &hard, 3.4)])).unwrap();
+
+    let mut harness = build_harness(&scratch);
+    harness.state_mut().app.update_preferences(|p| p.songs_folder = songs.clone());
+    // The Start screen's Songs list fills the one Songs index cache.
+    step_until(&mut harness, Duration::from_secs(10), |n| n.start.songs_cache().is_some());
+    open_copied_map(&mut harness, set.join(&hard));
+    // The summary job ends after its star lookup.
+    settle_overview(&mut harness);
+    assert_eq!(row_labels(&harness), ["Song", "Hitsounds", "Easy", "Hard", "Normal"], "rows go by the osu!.db star rating, highest first");
+    let stars = |v: &str| {
+        let ov = harness.state().app.mapset_overview();
+        ov.stars.get(&ov.rows.iter().find(|r| r.version == v).unwrap().path).copied().flatten()
+    };
+    assert_eq!((stars("Easy"), stars("Hard"), stars("Normal"), stars("Hitsounds")), (Some(4.8), Some(3.4), Some(2.3), None));
+}
+
+#[test]
+fn mapset_overview_says_when_it_needs_more_room() {
+    let scratch = Scratch::new("overview-no-room");
+    let (_, hard) = four_diff_mapset(&scratch);
+    // The mixer's floor plus a short window: not even the Song row fits.
+    let mut harness = build_harness_with_size(&scratch, egui::vec2(1024.0, 600.0));
+    open_copied_map(&mut harness, hard);
+    harness.state_mut().mixer.open = true;
+    harness.run_steps(4);
+    assert!(harness.state().app.preferences().show_mapset_overview, "View › Mapset overview stays ticked");
+    assert!(harness.query_by_label("Mapset overview: Song").is_none(), "no room for the panel");
+    assert!(harness.query_by_label(crate::mapset_overview::NO_ROOM).is_some(), "a short note says why");
+    // Hidden by choice: no note.
+    harness.state_mut().app.update_preferences(|p| p.show_mapset_overview = false);
+    harness.run_steps(3);
+    assert!(harness.query_by_label(crate::mapset_overview::NO_ROOM).is_none());
+}
+
 
 #[test]
 fn mapset_overview_hidden_in_keysounds_mode() {
