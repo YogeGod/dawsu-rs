@@ -22,3 +22,5 @@ Model policy: Opus 5.5 (`opus`) for all slices and subagents (`medium` default e
 
 ## Compact Instructions
 When compacting, preserve: active slice ID from `roadmap-tasks.json`, modified file list, exact test/clippy failures, and any open ADR/RC constraints.
+
+@CLAUDE.queue.md

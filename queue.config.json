@@ -1,0 +1,466 @@
+{
+  "mode": "lite",
+  "_comment": "Settings for the work queue. Installed as queue.config.json in the project root. Missing fields get the defaults in scripts/orchestrator/lib/queueConfig.js. Keys starting with _ are comments.",
+  "_mode": "\"mode\": \"lite\" = the core loop only (add with just a title, no classes, value or batch queue to learn); \"full\" = every feature. Without the key the mode is full, but a fresh `ravenseat init` writes lite (`ravenseat init --full` to opt out). Switch any time with `ravenseat mode lite|full`.",
+  "projectName": "dawsu-rs",
+  "baseBranch": "main",
+  "remote": "origin",
+  "dataFolder": "scripts/.queue",
+  "timeLog": "scripts/.queue/times.jsonl",
+  "branchPrefix": "queue/",
+  "sharedLinks": [
+    "node_modules"
+  ],
+  "_gateEvidence": "Whose gate evidence receive and merge rely on. own (default): they run the quick gates themselves (reusing their own earlier green run on the same tip and gate setup; a track's own run in its worktree is never reused) and check your answers, edits and approvals in queue.json against the owner log. external: also a green run of the GitHub checks named in external on exactly the same commit counts as the full gate (read with gh). off: they take the track's gates=OK and do not check owner rows. external [] = no check counts. external and off weaken a guard.",
+  "gateEvidence": {
+    "mode": "own",
+    "external": []
+  },
+  "_gates": "Shell commands the tracks run before delivery (gates.mjs --quick / --full). Empty lists = no gates. precheck (gates.mjs --precheck) runs first and stops at the first red check; null = the standard checks, or a list where {changed} = the changed files and {file} = once per file.",
+  "gates": {
+    "quick": [
+      "cargo check --workspace --tests --message-format=short"
+    ],
+    "full": [
+      "node tools/verify-handoff.mjs --auto"
+    ],
+    "precheck": null,
+    "precheckBudgetSec": 120,
+    "redOnBase": null,
+    "redOnBaseStrict": false,
+    "fixWithoutTestWarning": true,
+    "flakyRerun": true,
+    "timeoutSec": null
+  },
+  "_timeoutSec": "gates.timeoutSec (default null = baseGate.timeoutSec, 900 s): the time budget for the whole list when a track runs its own gates (ravenseat gates --quick or --full in its worktree, without --timeout-sec). A gate over it is red. 0 = no budget. receive and merge pass baseGate.timeoutSec themselves; the main checkout has no budget unless one is passed.",
+  "_flakyRerun": "gates.flakyRerun (default true): a red quick or full gate run in a track's worktree runs only its red commands once more on the same commit (never on a dirty tree, never in the main checkout, which the base gate's baseGate.flakyRerun covers). Green then is green with flaky (a flakyGate time log row, and at receive a finding and a section in the review package); red twice is red. false = no rerun.",
+  "_redOnBase": "gates.redOnBase: receive runs the track's new or changed test files on the tip (must pass) and with the rest of its change taken away (at least one must fail), then puts the worktree back. A warning, never a stop. A command with {files} where the quoted files go, e.g. \"npx vitest run {files}\", or { command, timeoutSec, maxFiles }. {dirs} is the folders of the files instead, for a runner that runs packages (\"go test {dirs}\"). null = off. The Checks card red-on-base suggests the command from the project's own files.",
+  "_fixWithoutTestWarning": "gates.fixWithoutTestWarning (default true): the one FIX WITHOUT TEST line at receive for such a fix. It stops nothing. false = only the plain red on base line; the finding log row is still marked fixed without test, and the strict mode prints the line anyway.",
+  "_redOnBaseStrict": "gates.redOnBaseStrict (default false): a fix task (fixes, a QA or base fix, a task from a finding, or a GATE line in its report) whose red on base verdict is no-tests or unproven gets one warning at receive, and its finding log row is marked fixed without test. true = merge also stops on a fix without a proven red test; merge --allow-no-test goes past it, logged as no-test-overridden.",
+  "_doneCheck": "The done command (task field done_when): receive and merge run it in the track's worktree; exit != 0 gives a fix round instead of review or merge. timeoutSec = time budget per run; tailLines = the last output lines kept for the fix brief (only the tail is kept). maxFixRounds = fix rounds per task before it becomes an owner question (task field max_fix_rounds overrides). fixPlateau (default true): before a fix round the owner is asked when the previous fix round committed nothing or the check fails the same way as before it; false = only the cap.",
+  "doneCheck": {
+    "timeoutSec": 600,
+    "tailLines": 40
+  },
+  "maxFixRounds": 3,
+  "fixPlateau": true,
+  "_fixRound": "A fix round as a continuation: resume --reason fix tells the orchestrator to send the fix list to the agent that delivered (SendMessage) when it stopped at most continueWithinMin minutes ago (0 = always a new agent) and had at most continueMaxContextK thousand tokens of context (0 = no cap). Otherwise a new agent with a short fix mission.",
+  "fixRound": {
+    "continueWithinMin": 60,
+    "continueMaxContextK": 200
+  },
+  "_reads": "Read ownership (task field reads: files or folders with / that the task builds on but does not change). mode wait (default): a task that reads a file an active task changes waits until that task is done, and so does a task that would change a file an active task reads. mode warn: it starts anyway, and start, fill, explain and the mission name the overlap. Two readers never block each other.",
+  "reads": {
+    "mode": "wait"
+  },
+  "_claudeFingerprint": "Fingerprint of your own Claude setup (~/.claude, or CLAUDE_CONFIG_DIR): start records hashes of the settings files, keybindings, CLAUDE.md, the plugin manifests and the agents, commands, skills and hooks folders; receive warns with CLAUDE SETUP CHANGED when one changed while the track ran (git does not see that folder). Only hashes are stored, never content. false = off.",
+  "claudeFingerprint": true,
+  "_agentGuard": "The push, network and write guards apply to every subagent, not only the queue's own agent types; read-only commands stay allowed and the main session is never guarded. except: agent types to leave alone. enabled false: only the queue's own types. Both weaken a guard.",
+  "agentGuard": {
+    "enabled": true,
+    "except": []
+  },
+  "_approvals": "ask: the main session's overrides (merge --allow-* or --force*, --i-understand, --by owner, surface or owner-log accept, helpers approve, a call to the board's /api/) and its writes to a control file ask you in the permission dialog, with the task, the flags and the tip. In dontAsk and bypassPermissions they are denied, and you run the command in your own terminal. false = no question (weakens a guard).",
+  "approvals": {
+    "ask": true
+  },
+  "_agentPushBlock": "A git pre-push hook that stops a push from a track worktree, also one the push guard never saw. fill, start and resume install it after the first line of an existing shell pre-push; the main checkout is not affected. false = removed at the next fill, start or resume (weakens a guard).",
+  "agentPushBlock": {
+    "enabled": true
+  },
+  "_ownership": "sharedPatchCollides: a path in a task's shared_patch collides with another active task's owned_files, at start (the second task waits) and at merge (the ownership stop). false = shared_patch is compared only with shared_patch, as before (weakens a guard; full task format only).",
+  "ownership": {
+    "sharedPatchCollides": true
+  },
+  "_wiring": "stop: each WIRE <file> | <what> line in a track's report becomes an open item on the task (receive), and set done and the done step of merge refuse while one is open; ravenseat wiring <id> <item> --commit <sha> or --reject \"<reason>\" closes it. false = done passes with open items and says so (weakens a guard).",
+  "wiring": {
+    "stop": true
+  },
+  "_reviewItems": "stop: each FINDING line of a chosen reviewer becomes an item on the task (merge, resume --reason fix), and set done and the done step of merge refuse while one is open; ravenseat review-item <id> <item> --commit <sha> | --task <id> | --batch | --reject <code> --note \"<sentence>\" closes it. false = done passes and says so (weakens a guard). Off in lite mode unless set here.",
+  "reviewItems": {
+    "stop": true
+  },
+  "_baseGate": "The base gate: after ravenseat merge the base branch's new tip is checked in the main checkout and the verdict recorded per tip (scripts/.queue/base-health.json). While it is red, ravenseat merge refuses other tracks (exit 9; --force-red-base overrides, logged) and a fix task <id>-BASE<n> is added. enabled: auto (on when there are commands), true or false. commands: null = the quick gates (the merge step's own gates run is the check), or a list run after them. timeoutSec = budget for the whole list; tailLines null = doneCheck.tailLines. flakyRerun (default true): a red check first reruns only the failed commands once on the same sha; green then is recorded as flaky (a finding, no freeze), red twice freezes.",
+  "baseGate": {
+    "enabled": "auto",
+    "commands": null,
+    "timeoutSec": 900,
+    "tailLines": null,
+    "flakyRerun": true
+  },
+  "_wait": "The wait mode for long calls: ravenseat gates, receive and merge block for at most wait.blockSec seconds (default 280, under the 5 minute prompt cache; at most 590). A run not done by then goes on detached, and the call prints one RUNNING line with the next command (<command> --wait <id>) and the Bash timeout for it, exit 75. The same command on the same commit is never started twice while one runs. 0 = off (the call blocks until done). A terminal and QUEUE_WAIT=off also block as before.",
+  "wait": {
+    "blockSec": 280
+  },
+  "_inspection": "The inspection queue (ravenseat inspection): the same failure, from the gates or CI, in at least minRepeats incidents (tasks, or a branch and a day, or CI commits) within windowDays days becomes one proposal to build a guard; you approve, reject or snooze it. mode on or off. registryFile = the tracked guard registry (ravenseat guards).",
+  "inspection": {
+    "mode": "on",
+    "minRepeats": 2,
+    "windowDays": 30,
+    "registryFile": ".ravenseat/guards.json"
+  },
+  "_gateQueue": "The queue for heavy gates: gates.mjs --quick/--full waits for one of slots slots shared by the whole machine (across worktrees and projects) when its last run of the same kind took at least heavyAfterSec seconds. Waiters are served base runs first (the main checkout), then receive runs, then a track's own runs, and first come, first served within a class; one that has waited agingMin minutes counts as base. No history counts as light, so small projects never notice it. The time budget starts when the check starts; the wait goes into the time log as wait_sec. enabled false turns it off.",
+  "gateQueue": {
+    "enabled": true,
+    "slots": 1,
+    "heavyAfterSec": 120,
+    "agingMin": 10
+  },
+  "_gateTemp": "A temp folder of its own for each gate run: the gate commands get it through TEMP, TMP and TMPDIR, and it is removed when the run ends, so what a project's tests leave goes with it. A folder holding a link is left in place. enabled false gives the commands the normal temp folder.",
+  "gateTemp": {
+    "enabled": true
+  },
+  "_usageLimit": "The pause at the subscription's usage limit: the StopFailure hook saves the reset time, and no new tracks or fix rounds start until then (exit 12). Running tracks are left alone. pause false turns it off; ravenseat limit usageLimit clear lifts one pause.",
+  "usageLimit": {
+    "pause": true
+  },
+  "_client": "The format canary: doctor reads the tail of the newest Claude Code transcript and names a newer version and rows Ravenseat reads differently (one row, never FAIL), and the Checks tab gets one card while such rows are seen. It never stops work; canary false hides both. shapeLog true lets ravenseat checks write the shape of a new API error form (keys and types, no values) to client-shapes.jsonl in the data folder.",
+  "client": {
+    "canary": true,
+    "shapeLog": false
+  },
+  "_push": "The batch push threshold, counted in merged tasks (ravenseat merge) not yet on <remote>/<baseBranch>. mode: owner (push only on the owner's word) or threshold (the orchestrator may push when ravenseat push-check says READY or LARGE, never BLOCKED). minTasks: READY from this many (0 = no lower limit); below it, or on a red base, the push guard asks before a plain push of the base branch (never denies). warnTasks: LARGE from this many (push recommended; 0 = off). maxAgeHours: null, or unpushed work older than this makes the batch READY below minTasks. ciWatch: off, or github for the optional CI watch after a batch push (ravenseat push-check --watch-ci <sha> in the background, needs gh): a failed check gives the fix task CI-<sha7> and a red base, an infrastructure failure an owner question; polled every ciWatchIntervalSec, given up after ciWatchTimeoutMin. ownerAsk: in owner mode every push of the base branch from the main session asks you, with the tip and the merged tasks (false = only the batch questions; weakens a guard).",
+  "push": {
+    "mode": "owner",
+    "minTasks": 10,
+    "warnTasks": 50,
+    "maxAgeHours": null,
+    "ciWatch": "off",
+    "ciWatchIntervalSec": 60,
+    "ciWatchTimeoutMin": 90,
+    "controlsWarning": true,
+    "ownerAsk": true,
+    "allowBranches": []
+  },
+  "_productionBranch": "The branch that goes live (null = unknown). ravenseat doctor warns when it equals baseBranch: every batch push would then go to production.",
+  "productionBranch": null,
+  "_deployCommands": "Commands that deploy; the push guard asks before any command that starts with one of them (agents and the main session). Empty = off. Examples: [\"vercel --prod\", \"fly deploy\", \"firebase deploy\", \"npm run deploy\"].",
+  "deployCommands": [],
+  "_secretScan": "Before a plain push of baseBranch from the main session, the added lines of what is pushed are scanned for secrets (gitleaks when on PATH, else a few built-in patterns); a hit asks with file:line, never the value. A diff over maxBytes is not scanned, and the push asks; timeoutMs per git or gitleaks call. An internal error in the hook lets the push through. atReceive: ravenseat receive scans the track's own commits the same way, and a hit stops merge until a clean receive or merge --allow-secret. allowlist: ravenseat doctor looks for keys in the commands Claude Code has approved and in .mcp.json. atReceive and allowlist are off until you turn them on.",
+  "secretScan": {
+    "enabled": true,
+    "maxBytes": 2000000,
+    "timeoutMs": 3000,
+    "atReceive": false,
+    "allowlist": false
+  },
+  "_gitignoreCheck": "enabled: ravenseat doctor checks that the project's own .gitignore (not your global one) ignores what Ravenseat keeps local, and that git tracks none of it. Off until you turn it on.",
+  "gitignoreCheck": {
+    "enabled": true
+  },
+  "_permissionsCheck": "enabled: ravenseat doctor names the broad rules in the tracked .claude/settings.json (any shell command, network tools, rm, git push, WebFetch without a domain, defaultMode bypassPermissions or acceptEdits). Off until you turn it on.",
+  "permissionsCheck": {
+    "enabled": true
+  },
+  "_dbGuard": "localOnly: a database probe gate (pg_prove, supabase test db, sqlx test) runs only when its database is local (localhost, 127.0.0.1, ::1 or a Docker service name); otherwise the gate is refused. Off until you turn it on.",
+  "dbGuard": {
+    "localOnly": false
+  },
+  "_share": "queueData: keep the files in include (from the data folder) in git as a backup; the rest of the folder stays ignored. Off by default, and only ravenseat share on turns it on (it explains who can read them and needs --yes; a public repo or one of unknown visibility also needs --public-ok, which writes publicOk). The time log, missions, reports, answers, locks and evidence can never be listed.",
+  "share": {
+    "queueData": false,
+    "include": [
+      "queue.json",
+      "plans.json"
+    ],
+    "publicOk": false
+  },
+  "_privatePaths": "Your own private folders (trailing /) and files: kept out of git by the .gitignore, the push guard and merge, and hidden from the cloud. { \"path\": \"docs/internal/\", \"read\": false } also keeps the queue's agents from reading it. ravenseat private add|remove|list.",
+  "privatePaths": [],
+  "_largeFileMb": "ravenseat doctor warns about tracked files larger than this (MB).",
+  "largeFileMb": 5,
+  "_instructionSize": "Advice when the instructions Claude Code loads in every session, track and subagent grow: an always-loaded file over maxLines lines (200, the Claude Code docs) or the whole set over maxChars characters (40,000, where Claude Code itself warns). mode off turns it off; it is advice, not a guard. ravenseat instructions shows the set and proposes a split.",
+  "instructionSize": {
+    "mode": "warn",
+    "maxLines": 200,
+    "maxChars": 40000
+  },
+  "gitSurface": "stop",
+  "_migrations": "Optional numbered migrations. folder = null turns the whole migration flow off.",
+  "migrations": {
+    "folder": null,
+    "filePattern": "^(\\d+)_.*\\.sql$",
+    "blockSize": 10,
+    "pushCommand": null,
+    "environmentFile": null,
+    "allowedEnvironment": []
+  },
+  "architectureRules": [
+    "dawsu-audio and dawsu-osu-format never depend on dawsu-native (ADR 0024); domain logic lives in crates/, apps/native is egui rendering and input only."
+  ],
+  "_areas": "Areas of the product for the plan register (ravenseat plan areas creates them). Projects with no area need no entry: they show as without-area. Old names, still read: modules and projectModuleSuggestion.",
+  "areas": [
+    {
+      "oid": "example",
+      "title": "Example",
+      "description": "Example area, rename or delete it"
+    }
+  ],
+  "projectAreaSuggestion": {
+    "example": "example"
+  },
+  "reviewers": {
+    "K": [],
+    "U": [],
+    "D": [
+      "reviewer"
+    ],
+    "D+": [
+      "reviewer",
+      "reviewer-security"
+    ]
+  },
+  "_review": "Review signals: what a diff ADDS (code files only, never tests, comment lines or docs) lifts a reviewer in on top of the class. The built-ins auth, secret, url-from-data and html-sink lift reviewer-security. Per signal: enabled, reviewer, paths (helper path patterns) and words (regular expressions, case ignored), added to a built-in; a name of your own is a new signal, e.g. { \"payments\": { \"reviewer\": \"reviewer\", \"words\": [\"\\\\bstripe\\\\.charges\\\\.\"] } }. Switching a built-in off is a weakening (doctor). ravenseat helpers shows the hit rate per signal.",
+  "review": {
+    "signals": {},
+    "packs": [
+      "core"
+    ]
+  },
+  "_models": "Model per agent (track, track-d, reviewer, reviewer-docs, a helper ...): opus, sonnet, haiku or fable. Empty = each agent file's own model (opus). A set model is printed on the start lines as model=<m> and passed to the Agent tool. Measure the effect with ravenseat cost before and after.",
+  "models": {},
+  "_prices": "The list prices for the cost measurement (USD per MTok). null = the built-in table per model family (scripts/orchestrator/lib/timeCost.js PRICE_TABLE: Opus, Sonnet, Haiku, Fable). Override per model id or a part of it, e.g. { \"opus-4-1\": { \"input\": 15, \"output\": 75, \"cache_read\": 1.5 } }; cache_5m and cache_1h default to 1.25x and 2x the input price.",
+  "prices": null,
+  "_metrics": "Transcript metrics in the time log: idleGapMin = a gap longer than this many minutes between two transcript entries is idle and not counted in active_s (the active time).",
+  "metrics": {
+    "idleGapMin": 5
+  },
+  "_cost": "The Turns and tools block in ravenseat cost: contextThresholdK = the context in thousands of tokens that a turn's cost is counted above or below (the share of cost from long contexts). A measurement only, it never stops the queue.",
+  "cost": {
+    "contextThresholdK": 200
+  },
+  "_history": "Where the history lives (speed, not safety; off is an INFO line in doctor). rotateTimeLog: monthly (default) renames the time log to times-YYYY-MM.jsonl next to it on the first write of a new UTC month, and every reader that needs older rows reads those too; off keeps one file. archiveDoneAfterDays: done and cancelled tasks finished and untouched for this many days move from queue.json to queue-archive.json in the data folder, where info, explain, plans and statistics still find them read-only; null keeps them all in queue.json.",
+  "history": {
+    "rotateTimeLog": "monthly",
+    "archiveDoneAfterDays": 30
+  },
+  "_queue": "The queue file itself (speed, not safety). missionInlineMax: add and edit move an inline mission longer than this many characters (default 16000) to mission/<id>.md in the data folder and store the path, so queue.json stays small; the agent reads the file as before, and one NOTE line (or missionMoved in --answer-json) names the path. An existing file with other text is never overwritten (the next free <id>+2.md is used). It stops nothing; 0 keeps every mission inline.",
+  "queue": {
+    "missionInlineMax": 16000
+  },
+  "helpers": {
+    "reviewer-challenger": {
+      "enabled": true,
+      "classes": [
+        "U"
+      ],
+      "labels": [
+        "bug"
+      ]
+    },
+    "reviewer-design": {
+      "enabled": true,
+      "labels": [
+        "visual"
+      ],
+      "paths": []
+    },
+    "reviewer-tests": {
+      "enabled": false,
+      "classes": [
+        "D",
+        "D+"
+      ],
+      "labels": [
+        "bug"
+      ]
+    },
+    "reviewer-gap": {
+      "enabled": false,
+      "plan": true,
+      "minMissionItems": 8
+    },
+    "reviewer-docs": {
+      "enabled": false,
+      "mostlyPaths": [
+        "docs/",
+        "*.md"
+      ]
+    },
+    "reviewer-light": {
+      "enabled": true,
+      "whenControlsMissing": [
+        "K"
+      ]
+    },
+    "triage": {
+      "enabled": true
+    }
+  },
+  "_triage": "Intake triage: before fill starts a task added or last edited minAgeDays ago or more (null = no age rule), or one an agent added (agentAdded, once), the triage helper checks it read-only against the current code: ready, done, stale or adjust (ravenseat triage <id> --verdict ...). Never fix tasks or continuations. Off: ravenseat helpers off triage. Lite mode: off unless switched on.",
+  "triage": {
+    "minAgeDays": 3,
+    "agentAdded": true,
+    "maxPerFill": 3,
+    "askAgainMin": 60
+  },
+  "_focus": "When a focus has ended (every stage done, or its period is over): continueWhenEmpty false (default) pauses the queue (fill starts nothing) and asks the owner one question in Waiting on you: set a new focus or continue the regular queue. true = the queue continues by itself, with one line saying so. Per focus: ravenseat focus set ... --continue-when-empty on|off. A project that never set a focus is not affected. restDefault: what a new focus does with the tasks outside its steps when focus set has no --rest (fill, the default: they start when the focus leaves a slot free; wait: they do not start until the focus changes). An existing focus keeps its own value.",
+  "focus": {
+    "continueWhenEmpty": false,
+    "restDefault": "fill"
+  },
+  "_plans": "The Roadmap in the Plans room. startView: where Plans opens, roadmap (default), overview or list. roadmapLayout: auto (default: columns from 1200 px, one list below), columns or list; a viewer's own choice on the board wins, and below 700 px it is always one list. roadmapFoldAfter: rows a long section shows before Show n more (default 8, 0 = never fold). leadFromDocument: a plan without a summary shows the lead of its plan document (default true; false reads no document for the roadmap). searchDocuments: the plan search also looks in the plan documents and shows the matching sentence (default true; false for a very large document folder). None of them can stop work.",
+  "plans": {
+    "startView": "roadmap",
+    "roadmapLayout": "auto",
+    "roadmapFoldAfter": 8,
+    "leadFromDocument": true,
+    "searchDocuments": true
+  },
+  "planBackup": null,
+  "documentFolders": [
+    "docs"
+  ],
+  "indexFile": "docs/INDEX.md",
+  "priorityRules": null,
+  "documents": {
+    "vendors": [],
+    "secretsManifest": null,
+    "vendorSwitches": []
+  },
+  "readGuard": {
+    "agentTypes": [],
+    "autoLoaded": [],
+    "largeFiles": [],
+    "maxLines": 300,
+    "blockLines": 2000,
+    "outline": true
+  },
+  "_protectedPaths": "Replacing or emptying this list never frees the floor: the queue config, .claude/, git hooks, CLAUDE*.md and the queue scripts. Merge guard: paths a track may only change when its task owns them (owned_files/shared_patch); otherwise merge-track stops with exit 4 (--allow-guard overrides). \"folder/\", \"dir/file\", a bare file name (any folder) or a glob with * or ? (without a slash: the file name in any folder). The default list in queueConfig.js also holds the test, lint and type configs (vitest.config.*, tsconfig*.json, pytest.ini, pyproject.toml, Cargo.toml, Makefile ...). Leave the field out for the default list; a list here REPLACES it (copy the entries you keep); [] leaves only that floor. To change the defaults without copying them, use { \"add\": [...], \"remove\": [...] }: add extends them, remove takes paths out (never the floor; doctor names each removed path, and removing one is a weakened guard that needs --i-understand --by owner).",
+  "_testWeakening": "receive warns (never stops) about deleted test files, test files moved out of the test paths and added skip/focus markers in test files (.skip(, .only(, xit(, @pytest.mark.skip, #[ignore], t.Skip(, @Disabled ...): one WARN line and a Test weakening section in 00-package.md. testPaths: more test file globs; markers: more regular expressions.",
+  "_focusStop": "testWeakening.focusStop: a focus marker (.only(, fit(, fdescribe() on an added line in a test file stops merge, since the other tests never ran. --allow-focus overrides (logged). false = only the warning.",
+  "_testWeakeningFindingLog": "testWeakening.findingLog (default true): what the check finds is also a finding log row (source and class test-weakening). Nothing is printed. false = no row; the warning and the focus stop stay.",
+  "testWeakening": {
+    "enabled": true,
+    "focusStop": true,
+    "findingLog": true,
+    "testPaths": [],
+    "markers": []
+  },
+  "_decisionSignals": "receive reads the diff for choices that are hard to undo, never a stop and no tokens: a new package (npm by name, other manifests changed), a migration or schema file, at least deleteMin deleted non-test files, and unstated choices (bigDiffLines changed lines without Assumptions, or owner question text with ownerQuestions=0). A signal no owner question names is not asked. One SIGNALS line, decision_signals on the task, one signal row in the time log per delivery and an entry in Decided for you. false = none of it.",
+  "decisionSignals": {
+    "enabled": true,
+    "deleteMin": 3,
+    "bigDiffLines": 300
+  },
+  "_loopHint": "A track that hits the same failure (normalized, keyed with the command head) repeats times (2 or more, default 3) with file edits between gets one neutral line saying what failed and how many times, once per failure. Never a stop; costs about one line of tokens and fires only on a loop. Only a hash of the failure is kept, never the error text. false = no line and no edit count.",
+  "loopHint": {
+    "enabled": true,
+    "repeats": 3
+  },
+  "_scopeNotes": "receive states four facts, never a stop: reuse (a name the delivery defines that the base already defines in another file, JS/TS), newFolders (an added file in a folder the base does not have, depth 1 to folderDepth), dependencies (a new package whose job the manifest already has one for, from dependency-purposes.json) and drift (changed files outside owned_files, shared_patch and reads, in numbers). One NOTE line each and a Reuse and scope section in 00-package.md. ignoreNames: more names the reuse note skips. false turns a part off. Two opt-in guards build on drift, both off by default: driftGap (V6) adds the gap reviewer at receive when at least driftGapFiles (1 to 100) changed files and over driftGapShare % (1 to 99) of them lie outside the task's files and reads, at the cost of one reviewer run; driftWarn (V7) gives a track one note per file while it writes outside its files and reads, never a denial. Neither fires for a task that names no files.",
+  "scopeNotes": {
+    "reuse": true,
+    "newFolders": true,
+    "dependencies": true,
+    "drift": true,
+    "ignoreNames": [],
+    "folderDepth": 2,
+    "driftGap": false,
+    "driftGapFiles": 4,
+    "driftGapShare": 40,
+    "driftWarn": false
+  },
+  "_catalog": "Project catalog in docs/queue/catalog/ (stack.md, reuse.md, decisions/D-0001-<slug>.md), tracked in git and written with ravenseat catalog init|show|check|accept. Only the owner accepts a design choice (accept --by owner, never from a track). doctor: one WARN row when catalog check finds an error. planLinks: a plan entry's decisions are checked against the catalog (a warning). missionExcerpt and reviewExcerpt: the part of the catalog that meets a task's files goes into its mission and its review package, at most excerptTokens tokens (200 to 6000), with the size in its heading. index (off by default): an index of the code's exports and @shared helpers, cached by file sha in the data folder, adds the tagged helpers in the task's folders to the excerpt and the near names (V1b) to the review package; ravenseat catalog find works without it. checks: receive runs each design choice's check rule (forbid, hit and miss examples, mode warn or stop) against the delivery's added lines; only an owner-accepted choice gives more than a note. checkStop (off by default): an accepted choice with mode stop stops merge, merge --allow-catalog on the owner's word (logged). gateAfter (2 to 20): the same rule broken in this many tasks proposes a GATE task, only with learning.proposals on. false turns a part off; only checks off weakens a protection.",
+  "catalog": {
+    "doctor": true,
+    "planLinks": true,
+    "missionExcerpt": true,
+    "reviewExcerpt": true,
+    "excerptTokens": 1500,
+    "index": false,
+    "checks": true,
+    "checkStop": false,
+    "gateAfter": 3
+  },
+  "_links": "Task links: a task's reading material is its plan entry's sources (role plan, investigation or spec) and its own sources; a path in source is origin. addWarn: add and edit print one WARNING line when such a link is dead, its anchor finds no heading, or the file is gitignored; the task is saved anyway (--answer-json puts the problems in the answer instead). doctor: one INFO row with counts over the open tasks (dead links, anchors without a heading, gitignored sources, private links, tasks with nothing to read), only when there is a finding, never content. Both stop nothing; false turns one off.",
+  "links": {
+    "addWarn": true,
+    "doctor": true
+  },
+  "_loadGuard": "Load guard: next, start and fill refuse new starts (exit 7, THE MACHINE IS FULL) while free memory is below minFreeMemoryPct percent. null = off. Default 10 (off on macOS, which reports the page cache as used). ravenseat limit minFreeMemoryPct <n|off> overrides it for the queue.",
+  "_loadGuardAdaptive": "Load-aware slots: above the hard limit, fill/next/start open fewer than maxConcurrent slots while free memory is below allSlotsFreeMemoryPct (default 40, off on macOS), at least minSlots (1), linear in between; the commands print why (LOAD: 2 of 5 slots: ...). CPU is optional: set both allSlotsCpuPct and minSlotsCpuPct (e.g. 60 and 95). adaptive false or QUEUE_LOAD_ADAPTIVE=off turns it off; fill --over-load skips it.",
+  "loadGuard": {
+    "minFreeMemoryPct": 10,
+    "adaptive": true,
+    "minSlots": 1,
+    "allSlotsFreeMemoryPct": 40,
+    "allSlotsCpuPct": null,
+    "minSlotsCpuPct": null
+  },
+  "_proposals": "Auto-accept of agent proposals (default off): a proposal that fits the rules is approved by the queue itself, logged and can be undone (ravenseat proposals). Never D or D+, never with waiting_on, legal/owner labels, open legal points or protected paths. ravenseat proposals auto and the board write the queue's own rules, which win.",
+  "proposals": {
+    "autoAccept": {
+      "enabled": false,
+      "classes": [
+        "K"
+      ],
+      "maxEstimateMin": 60,
+      "maxValue": null
+    }
+  },
+  "_qa": "QA evidence: tracks write EVIDENCE <type>[=<ref>] in track-result.md and receive stores it. autoTypes are closed by ravenseat qa auto --run when autoCommand is green ({refs} = the refs, {id} = the task id; a string or { type: command }). evidenceLabels = labels receive warns for when the line is missing.",
+  "qa": {
+    "evidenceTypes": [
+      "screenshot",
+      "test",
+      "manual"
+    ],
+    "autoTypes": [
+      "test"
+    ],
+    "manualTypes": [
+      "manual"
+    ],
+    "autoCommand": null,
+    "evidenceLabels": [
+      "visual"
+    ]
+  },
+  "excludeBranches": [
+    "main",
+    "master"
+  ],
+  "cloudHidden": [],
+  "_cloud": "Cloud tracks (features.cloud turns them on; ravenseat cloud setup lists what they need). offerOnLeave: the orchestrator offers ravenseat cloud-go once when you say you are leaving; false keeps it silent. maxSessions: at most this many at once; they share your plan's usage limits. start: terminal (you run ravenseat cloud-start <id>) or routine (ravenseat cloud send <id> fires the scheduled task at fireUrl, without a terminal; the token only ever goes in the environment variable RAVENSEAT_CLOUD_TOKEN).",
+  "cloud": {
+    "maxSessions": 3,
+    "start": "terminal",
+    "fireUrl": null,
+    "offerOnLeave": true,
+    "collect": "ask",
+    "deleteBranch": true,
+    "bundleMax": 4
+  },
+  "_capacity": "Weekly quota reset used by queue.mjs capacity. null = default (Tuesday 19:00 local time). resetDay 0-6, 0 = Sunday.",
+  "capacity": {
+    "resetDay": null,
+    "resetClock": null,
+    "timeZone": null,
+    "planName": null
+  },
+  "_board": "mascot: the speech bubble on the board, \"chatty\", \"events\" (only events and clicks) or \"off\" (no bubbles for anyone). queue-board.mjs --mascot overrides it. updateCheck: the old name of updates.check, still read. showCloud (default true): show the Cloud tab (only with features.cloud on); `ravenseat board-setting cloud on|off` sets it in queue.json, which wins. blockedColumn: a Blocked column after In queue for tasks with an open blocker that needs action (off by default); `ravenseat board-setting blocked on|off` sets it in queue.json, which wins. panelMode: how the side panel (a task, Settings, the help) sits on a wide screen, \"float\" (default: over the board, nothing reflows, a click outside closes it) or \"beside\" (the board makes room for it); below 1200 px it is a modal sheet in both.",
+  "board": {
+    "port": 2000,
+    "title": "Queue board",
+    "mascot": "chatty",
+    "showCloud": true,
+    "blockedColumn": false,
+    "panelMode": "float"
+  },
+  "_updates": "check: look for a newer ravenseat on GitHub at most once per 24 hours (a plain GET, nothing about you is sent). The board shows a banner, ravenseat show and doctor one line; show only reads the cache. false turns it off (so does the old name board.updateCheck false); it never stops any work.",
+  "updates": {
+    "check": true
+  },
+  "_features": "Modules that can be switched off or on. cloud and follow also answer \"off\" in the CLI; plans.* only hide parts of the board (the CLI plan register always works). Unknown keys are ignored.",
+  "features": {
+    "plans": true,
+    "plans.legal": false,
+    "plans.launch": false,
+    "plans.documents": false,
+    "focus": true,
+    "statistics": true,
+    "cloud": false,
+    "follow": false
+  }
+}
