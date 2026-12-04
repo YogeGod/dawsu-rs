@@ -59,6 +59,8 @@ pub struct View {
     /// True while primary pointer is scrubbing across the ruler or song row (`FIX-04`).
     pub ruler_scrubbing: bool,
     pub(crate) last_scrub_ms: Option<f64>,
+    /// A press held on the ruler's cycle strip (P2-03).
+    pub(crate) cycle_drag: Option<crate::cycle_ruler::CycleDrag>,
     /// Latches after one retry repaint on a degenerate (`<= 1 px`) viewport rect to avoid a spin loop.
     pub(crate) zero_rect_retried: bool,
     /// Zoom in/out steps (G/H, View menu, palette) still to apply, like the corner − / + buttons.
@@ -82,7 +84,7 @@ pub(crate) struct RenderCache {
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, middle_panning: false, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false, volume_stroke: false, vol_handles: Default::default(), last_lane_click: None, drop_geom: Default::default(), lane_reorder: None, song_height: crate::timeline_ux::SONG_H_DEFAULT, song_resizing: false, ruler_scrubbing: false, last_scrub_ms: None, zero_rect_retried: false, zoom_steps: 0, cache: RenderCache::default() }
+        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, middle_panning: false, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false, volume_stroke: false, vol_handles: Default::default(), last_lane_click: None, drop_geom: Default::default(), lane_reorder: None, song_height: crate::timeline_ux::SONG_H_DEFAULT, song_resizing: false, ruler_scrubbing: false, last_scrub_ms: None, cycle_drag: None, zero_rect_retried: false, zoom_steps: 0, cache: RenderCache::default() }
     }
 }
 
@@ -590,6 +592,8 @@ pub struct Keys<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Seek(f64),
+    /// A gesture on the ruler's cycle strip, committed on release (raw press and release times).
+    Ruler { gesture: dawsu_application::presentation::RulerGesture, from: f64, to: f64, bypass: bool },
     /// Primary or secondary pointer pressed inside the timeline canvas (suspends `FollowMode` while playing).
     TimelineInteract,
     /// The wheel stepped the snap to 1/x.
@@ -949,7 +953,9 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     }
     crate::follow_ui::detect_timeline_canvas_press(ui, response.hovered(), rect, time_left, &mut actions);
     let roll_dragging = keys.as_ref().is_some_and(|k| k.roll.has_active_stroke());
-    crate::follow_ui::update_ruler_scrub(ui, app, view, response.hovered(), song_splitter_active || view.pressing || view.vol_handles.is_active() || roll_dragging, time_left, main.right(), main.top(), lanes.top(), &mut actions);
+    let ruler_blocked = song_splitter_active || view.pressing || view.vol_handles.is_active() || roll_dragging;
+    crate::cycle_ruler::update_cycle_band(ui, app, view, response.hovered(), ruler_blocked, time_left, main.right(), main.top(), &mut actions);
+    crate::follow_ui::update_ruler_scrub(ui, app, view, response.hovered(), ruler_blocked, time_left, main.right(), main.top(), lanes.top(), &mut actions);
     // A middle-drag pan that crosses the overview keeps panning rather than re-centring the view.
     if !song_splitter_active && !view.ruler_scrubbing && !view.pressing && !view.vol_handles.is_active() && !roll_dragging && !view.middle_panning
         && let Some(pos) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged())
@@ -1205,21 +1211,9 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 band_painter.vline(x, top..=band.bottom(), Stroke::new(1.0, grid_col));
             }
         }
-        let ruler_painter = painter.with_clip_rect(ruler_band);
-        let bottom = ruler_band.bottom();
-        for mark in crate::grid::marks(&spec, start, end, zoom, true) {
-            let x = time_left + mark.x.round() + 0.5;
-            let (colour, from) = match mark.kind {
-                crate::grid::Kind::Sub(d) => (crate::grid::snap_colour(d), bottom - crate::grid::snap_tick_height(d)),
-                crate::grid::Kind::Beat | crate::grid::Kind::LongSnap => (p.ruler_bar, bottom - 12.0),
-                crate::grid::Kind::Bar | crate::grid::Kind::EditorBar => (p.ruler_bar, ruler_band.top()),
-            };
-            ruler_painter.vline(x, from..=bottom, Stroke::new(1.0, colour));
-            if let Some(number) = mark.label {
-                ruler_painter.text(Pos2::new(time_left + mark.x + 5.0, ruler_band.top() + 10.0), Align2::LEFT_TOP, number.to_string(), crate::theme::semibold(13.0), p.ruler_bar);
-            }
-        }
+        crate::cycle_ruler::paint_ruler(&painter, ruler_band, &spec, start, end, zoom, time_left, p);
     }
+    crate::cycle_ruler::paint_cycle_band(ui, &painter, ruler_band, lanes, app, view, time_left, p);
     painter.hline(time_left..=main.right(), main.top() + RULER_H - 0.5, Stroke::new(1.0, p.border));
     let shown_marks = app.document().map_or(&[][..], |d| crate::bookmark_pins::visible(d.bookmarks(), view.ms_of(-8.0), view.ms_of(main.right() - time_left + 8.0)));
     crate::bookmark_pins::paint_pins(&painter.with_clip_rect(ruler_band), ruler_band, shown_marks, |ms| time_left + view.x_of(ms), p.accent);

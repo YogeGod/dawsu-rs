@@ -123,6 +123,9 @@ pub fn update_ruler_scrub(
     lanes_top: f32,
     actions: &mut Vec<Action>,
 ) {
+    if view.cycle_drag.is_some() {
+        return; // the cycle strip owns this press (and `ruler_scrubbing`) until release
+    }
     if blocked {
         view.ruler_scrubbing = false;
         view.last_scrub_ms = None;
@@ -152,7 +155,7 @@ pub fn update_ruler_scrub(
         && let Some(p) = pos
         && p.x >= time_left
         && p.x <= main_right
-        && p.y >= top
+        && p.y >= top + crate::cycle_ruler::CYCLE_BAND_H
         && p.y < lanes_top
         && pointer_on_background(ui.ctx(), p)
     {

@@ -4,8 +4,9 @@
 //! The choice is kept in `colour-scheme.json` in the data folder, in Tauri's `{scheme, rows}` shape.
 //!
 //! The native app takes the keys Tauri puts on its `--editor-*` CSS variables. The ruler and cycle
-//! rows colour Tauri's timeline theme only; the native timeline draws no cycle region and its
-//! ruler is the chrome colour, so those rows are shown greyed.
+//! rows colour the ruler's cycle strip (P2-03): `locator` for the flags and an inactive range,
+//! `cycle` for a loop, `reverse` for a skip range (it is also the error colour), and `loop` for
+//! the faint band over the lanes.
 
 use crate::theme::{DARK, Palette};
 use eframe::egui::{self, Color32, RichText};
@@ -302,11 +303,11 @@ pub const COLOR_ROWS: [Row; 9] = [
     row("accent", "Custom Colors", "Accent Color", "accent", true, false, true),
     row("gridBg", "Grid Colors", "Background", "canvas", false, false, true),
     row("gridLines", "Grid Colors", "Grid Lines", "barLine", true, false, true),
-    row("gridCycle", "Grid Colors", "Cycle Region", "cycle", false, false, false),
+    row("gridCycle", "Grid Colors", "Cycle Region", "cycle", false, false, true),
     row("rulerBg", "Ruler Colors", "Background", "ruler", false, false, true),
-    row("rulerInactive", "Ruler Colors", "Inactive Cycle", "locator", true, false, false),
-    row("rulerActive", "Ruler Colors", "Active Cycle", "cycle", true, false, false),
-    row("rulerReverse", "Ruler Colors", "Reverse Cycle", "reverse", true, false, false),
+    row("rulerInactive", "Ruler Colors", "Inactive Cycle", "locator", true, false, true),
+    row("rulerActive", "Ruler Colors", "Active Cycle", "cycle", true, false, true),
+    row("rulerReverse", "Ruler Colors", "Reverse Cycle (also error text)", "reverse", true, false, true),
 ];
 
 /// `rowStartHsb`: a row turned on starts from its scheme's colour.
@@ -441,6 +442,10 @@ pub fn native_palette(config: &ColorConfig) -> Palette {
         accent: c(chrome_src, "accent", DARK.accent),
         focus: c(chrome_src, "focus", DARK.focus),
         error: c(chrome_src, "reverse", DARK.error),
+        locator: c(&r, "locator", DARK.locator),
+        cycle: c(&r, "cycle", DARK.cycle),
+        reverse: c(&r, "reverse", DARK.reverse),
+        cycle_tint: c(&r, "loop", DARK.cycle_tint),
         ..DARK
     }
 }
@@ -535,7 +540,7 @@ pub fn tab(ui: &mut egui::Ui, config: &ColorConfig, expanded: &mut Option<&'stat
             ui.add_enabled_ui(row.native, |ui| {
                 ui.horizontal(|ui| {
                     let check = ui.checkbox(&mut enabled, row.label);
-                    let check = if row.native { check } else { check.on_disabled_hover_text("The native timeline draws no cycle region or ruler colors yet.") };
+                    let check = if row.native { check } else { check.on_disabled_hover_text("The native app does not draw this color yet.") };
                     if check.changed() {
                         let mut rows = config.rows.clone();
                         if enabled {

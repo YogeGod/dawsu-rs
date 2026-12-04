@@ -24,6 +24,7 @@ mod closing;
 mod color_popover;
 mod colour;
 mod copy_dialog;
+mod cycle_ruler;
 mod coverage;
 mod diagnostics;
 mod dock;
@@ -1100,6 +1101,7 @@ impl Native {
                 timeline::Action::RampShape(shape) => self.app.set_ramp_shape(shape),
                 timeline::Action::TimelineInteract => self.follow.suspend_if_playing(self.app.is_playing()),
                 timeline::Action::Seek(ms) => self.app.seek_timeline(ms),
+                timeline::Action::Ruler { gesture, from, to, bypass } => gesture.apply(&mut self.app, from, to, bypass),
                 timeline::Action::Snap(divisor) => {
                     // The wheel keeps snap on or off and its mode, as the Tauri `stepWheelSnap` does.
                     if let Some((on, mode)) = self.app.document().map(|d| (d.composer.snap_enabled, d.composer.snap_mode)) {
