@@ -1132,4 +1132,85 @@ mod job_tests {
         assert!(!cache_root.exists(), "no osu!.db: the Songs index is never built");
         assert!(s.app.mapset_overview().stars.is_empty());
     }
+
+    /// A minimal osu!.db (format 20211103, osu! mode stars only): one entry per
+    /// `(folder, .osu file name, stars)`. Layout as in dawsu-songs' synthetic osu!.db tests.
+    fn osu_db(maps: &[(&str, &str, f64)]) -> Vec<u8> {
+        fn string(out: &mut Vec<u8>, s: &str) {
+            out.push(0x0b);
+            out.push(u8::try_from(s.len()).expect("short test string"));
+            out.extend_from_slice(s.as_bytes());
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(&20211103i32.to_le_bytes());
+        out.extend_from_slice(&1i32.to_le_bytes()); // folder count
+        out.push(1); // account unlocked
+        out.extend_from_slice(&0i64.to_le_bytes()); // unlock date
+        string(&mut out, "player");
+        out.extend_from_slice(&i32::try_from(maps.len()).unwrap().to_le_bytes());
+        for (i, (folder, file, stars)) in maps.iter().enumerate() {
+            for s in ["Artist", "Artist", "Song", "Song", "m", "diff", "audio.mp3", "md5", file] {
+                string(&mut out, s);
+            }
+            out.push(0); // ranked status
+            out.extend_from_slice(&[0u8; 6]); // circle, slider, spinner counts
+            out.extend_from_slice(&0i64.to_le_bytes()); // last modified
+            out.extend_from_slice(&[0u8; 16]); // AR, CS, HP, OD (f32)
+            out.extend_from_slice(&1.4f64.to_le_bytes()); // slider velocity
+            out.extend_from_slice(&1i32.to_le_bytes()); // osu! mode: one (mods, stars) pair
+            out.push(0x08);
+            out.extend_from_slice(&0i32.to_le_bytes());
+            out.push(0x0d);
+            out.extend_from_slice(&stars.to_le_bytes());
+            out.extend_from_slice(&[0u8; 12]); // taiko, catch, mania: no stars
+            out.extend_from_slice(&[0u8; 12]); // drain, total, preview
+            out.extend_from_slice(&1i32.to_le_bytes()); // one timing point, zeroed
+            out.extend_from_slice(&[0u8; 17]);
+            out.extend_from_slice(&(100 + i32::try_from(i).unwrap()).to_le_bytes()); // beatmap id
+            out.extend_from_slice(&1i32.to_le_bytes()); // set id
+            out.extend_from_slice(&0i32.to_le_bytes()); // thread id
+            out.extend_from_slice(&[9u8; 4]); // grades
+            out.extend_from_slice(&[0u8; 6]); // local offset, stack leniency
+            out.push(0); // mode
+            string(&mut out, "source");
+            string(&mut out, "tags");
+            out.extend_from_slice(&0i16.to_le_bytes()); // online offset
+            out.push(0x00); // title font
+            out.push(1); // unplayed
+            out.extend_from_slice(&0i64.to_le_bytes()); // last played
+            out.push(0); // osz2
+            string(&mut out, folder);
+            out.extend_from_slice(&[0u8; 18]);
+        }
+        out
+    }
+
+    #[test]
+    fn stars_from_osu_db_arrive_and_only_unseen_paths_are_looked_up() {
+        let mut s = set("overview-stars-db", &[("Hard", &[1000]), ("Easy", &[1000, 2000])]);
+        let files = ["Artist - Song (m) [Hard].osu", "Artist - Song (m) [Easy].osu"];
+        std::fs::write(s.scratch.path("osu!.db"), osu_db(&[("Set", files[0], 5.25), ("Set", files[1], 2.0)])).unwrap();
+        s.app.preferences.songs_folder = s.scratch.path("Songs");
+        let songs = SongsIndexCache::new(s.scratch.path("songs-cache"));
+        s.app.request_mapset_overview(true, Some(songs.clone()));
+        trigger(&mut s.app);
+        poll_until(&mut s.app, "the star ratings", |a| a.mapset_overview().stars.len() == 2);
+        settle(&mut s.app);
+        let stars_of = |app: &Application, v: &str| app.mapset_overview().stars.get(&row(app, v).path).copied();
+        assert_eq!((stars_of(&s.app, "Hard"), stars_of(&s.app, "Easy")), (Some(Some(5.25)), Some(Some(2.0))));
+        assert_eq!(order(&s.app), ["Hard", "Easy"], "rated rows sort by star rating");
+        // A known path is never looked up again: a rating set meanwhile survives the refresh,
+        // and only the new difficulty is looked up (osu!.db does not list it: unrated).
+        let hard = row(&s.app, "Hard").path;
+        s.app.set_mapset_overview_stars(HashMap::from([(hard.clone(), 1.0)]));
+        write_diff(&s.folder, "Normal", &[1000]);
+        trigger(&mut s.app);
+        poll_until(&mut s.app, "the new difficulty's lookup", |a| {
+            a.mapset_overview().rows.iter().any(|r| r.version == "Normal" && a.mapset_overview().stars.contains_key(&r.path))
+        });
+        settle(&mut s.app);
+        let normal = row(&s.app, "Normal").path;
+        let ov = s.app.mapset_overview();
+        assert_eq!((ov.stars.len(), ov.stars[&hard], ov.stars[&normal]), (3, Some(1.0), None));
+    }
 }
