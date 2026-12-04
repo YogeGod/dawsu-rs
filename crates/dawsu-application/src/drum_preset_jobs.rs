@@ -121,6 +121,21 @@ impl DrumView {
     pub(crate) fn apply_row_groups(&self, app: &Application) -> Option<DrumRowGroups> {
         self.rows_even_when_off(app)?.1.drum_rows.map(|rows| DrumRowGroups::from_rows(&rows))
     }
+
+    /// Runs a preset action; an Apply that started keeps the drum row groups it replaces by.
+    pub(crate) fn preset_action_with_groups(
+        &mut self,
+        app: &mut Application,
+        expected_map: &Path,
+        action: crate::drum_view_presets::PresetAction,
+    ) -> Result<bool, String> {
+        let apply = matches!(action, crate::drum_view_presets::PresetAction::Apply { .. });
+        let edited = self.preset_action(app, expected_map, action)?;
+        if apply {
+            app.set_apply_row_groups(self.apply_row_groups(app));
+        }
+        Ok(edited)
+    }
 }
 
 impl Application {

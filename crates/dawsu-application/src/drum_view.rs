@@ -1143,14 +1143,7 @@ impl DrumView {
                 self.toggle_row_mute(app, expected_map, row_index)?;
                 Ok(true)
             }
-            DrumMapAction::Preset(action) => {
-                let apply = matches!(action, crate::drum_view_presets::PresetAction::Apply { .. });
-                let edited = self.preset_action(app, expected_map, action)?;
-                if apply {
-                    app.set_apply_row_groups(self.apply_row_groups(app));
-                }
-                Ok(edited)
-            }
+            DrumMapAction::Preset(action) => self.preset_action_with_groups(app, expected_map, action),
         })();
         let edited = match outcome {
             Ok(edited) => edited,

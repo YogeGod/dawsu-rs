@@ -471,6 +471,9 @@ fn export_active(
     setup: &mut SetupState,
 ) -> Result<(), String> {
     let samples = setup.presets.export_samples.clone();
+    if samples.is_some() && app.sample_preset_job_running() {
+        return Err("Wait for the current sample preset job to finish.".into());
+    }
     let title = if samples.is_some() { "Save drum map with samples" } else { "Save drum map" };
     let Some(path) = pick_save_path(setup, title, suggested_name) else {
         return Ok(());
