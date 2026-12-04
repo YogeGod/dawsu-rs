@@ -92,6 +92,8 @@ pub(super) fn place(out: &mut OsuFile, input: &OsuFile, offset: f64, items: Vec<
 
     // Split slider units whose head and body read different lines: both keep their volumes.
     let mut by_segment: Vec<Vec<(Item, bool)>> = (0..lines.len()).map(|_| Vec::new()).collect();
+    // The first sound at or after the first line, with its target (plan § 8.1 M2 (2)).
+    let mut next_after_first: Option<(f64, i32)> = None;
     for it in items {
         let (head_seg, body_seg) = (seg_of(it.first), seg_of(it.last));
         let mut parts = vec![it.clone()];
@@ -103,6 +105,9 @@ pub(super) fn place(out: &mut OsuFile, input: &OsuFile, offset: f64, items: Vec<
         }
         for p in parts {
             let seg = seg_of(p.first);
+            if seg.is_some() && next_after_first.is_none_or(|(t, _)| p.first < t) {
+                next_after_first = Some((p.first, p.target));
+            }
             by_segment[seg.unwrap_or(first_holder)].push((p, seg.is_none()));
         }
     }
@@ -177,6 +182,22 @@ pub(super) fn place(out: &mut OsuFile, input: &OsuFile, offset: f64, items: Vec<
                 }
             }
             k = end;
+        }
+
+        // Plan § 8.1 M2 (2)-(4): the first line (or a line on its time) carries the pre-first-line
+        // sounds only when they share the target of the run after them; otherwise the first line is
+        // left, those sounds keep its volume and are reported, and the run gets its own line.
+        // The run is the next sound after the first line even when a line separates them (one the
+        // rasterizer added earlier), so a second pass decides the same way and the bytes converge.
+        let pre_end = seg_items.iter().take_while(|(_, pre)| *pre).count();
+        let run_target = seg_items.get(pre_end).map(|(it, _)| it.target).or(next_after_first.map(|(_, t)| t));
+        if pre_end > 0 && run_target.is_some_and(|t| t != seg_items[0].0.target) {
+            for (it, _) in &mut seg_items[..pre_end] {
+                if it.target != v && !it.pinned {
+                    report(&mut placed, it.sound, Report::BeforeFirstLine);
+                }
+                it.target = v;
+            }
         }
 
         // Runs: one line per change of target, at its boundary.

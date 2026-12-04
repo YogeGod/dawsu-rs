@@ -290,9 +290,30 @@ fn pre_first_line_sounds_keep_volume_when_first_line_cannot_carry_them() {
     let file = map(&["1000,500,4,2,0,80,1,0"], &refs(&circles(&[500.0, 700.0, 1500.0])));
     let curve = VolumeEnvelope::new(vec![pt(500, 40, CurveKind::Step), pt(700, 60, CurveKind::Step), pt(1500, 50, CurveKind::Step)]);
     let r = run(&file, &curve);
+    assert_eq!(r.before_first_line, vec![500.0, 700.0]);
     assert_eq!(played(&r.file), vec![(500.0, 80), (700.0, 80), (1500.0, 50)]);
     assert_eq!(added_greens(&file, &r.file), vec![(1500.0, 50)]);
     assert!(!greens(&r.file).iter().any(|(t, _)| *t == 1000.0), "nothing on the first line's time");
+}
+
+#[test]
+fn first_line_is_left_when_pre_first_sounds_share_a_target_the_run_does_not() {
+    // Plan § 8.1 M2 (2)-(4): the pre-first-line sounds agree on 40, the run after the first line wants 60.
+    let curve = VolumeEnvelope::new(vec![pt(400, 40, CurveKind::Step), pt(1200, 60, CurveKind::Step), pt(1600, 60, CurveKind::Step)]);
+    let objs = circles(&[500.0, 700.0, 1500.0]);
+    let pair = map(&["1000,500,4,2,0,80,1,0", "1000,-100,4,2,0,70,0,0"], &refs(&objs));
+    let r = run(&pair, &curve);
+    assert_eq!(r.edited_lines, 0, "the first green line is left");
+    assert_eq!(r.before_first_line, vec![500.0, 700.0]);
+    assert_eq!(played(&r.file), vec![(500.0, 70), (700.0, 70), (1500.0, 60)]);
+    assert_eq!(greens(&r.file), vec![(1000.0, 70), (1500.0, 60)]);
+    // A red first line gets nothing on its own millisecond either.
+    let red = map(&["1000,500,4,2,0,80,1,0"], &refs(&objs));
+    let r = run(&red, &curve);
+    assert_eq!(r.before_first_line, vec![500.0, 700.0]);
+    assert_eq!(played(&r.file), vec![(500.0, 80), (700.0, 80), (1500.0, 60)]);
+    assert_eq!(added_greens(&red, &r.file), vec![(1500.0, 60)]);
+    assert_eq!(rasterize(&r.file, &curve, &[]).expect("again").file.to_bytes(), r.file.to_bytes());
 }
 
 #[test]
