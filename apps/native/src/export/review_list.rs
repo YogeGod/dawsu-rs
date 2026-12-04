@@ -1,0 +1,184 @@
+//! Export's per-moment review list (P3-01 S3): for each included target, the source moments
+//! grouped as Unmatched, Overridden, On slider body and Matched. A click (or Enter / Space on a
+//! focused row) moves the playhead to the moment's source time; Export stays open.
+//!
+//! The rows are built once per preview (`ReviewList::refresh`, keyed by preview id), never per frame.
+
+use dawsu_application::{ExportPreview, verdict::MomentGroups};
+use dawsu_hitsounding::copy::{MomentOutcome, MomentReport};
+use eframe::egui::{self, RichText};
+use std::path::{Path, PathBuf};
+
+/// At most this many rows are kept per group; the title still shows the full count.
+const MAX_ROWS: usize = 2_000;
+/// Visible height of one group's rows before they scroll.
+const GROUP_HEIGHT: f32 = 200.0;
+
+/// The plain reason a row shows, with its distance in ms where there is one.
+pub(super) fn reason(outcome: &MomentOutcome) -> String {
+    match outcome {
+        MomentOutcome::OutsideTolerance { distance_ms, .. } => format!("Outside Match within · {distance_ms:.0} ms"),
+        MomentOutcome::NoTarget => "No hit objects in this difficulty".into(),
+        MomentOutcome::DisplacedByLaterMoment { .. } => "Overridden by a later moment".into(),
+        MomentOutcome::OnSliderBody { .. } => "On slider body".into(),
+        MomentOutcome::Matched { distance_ms, .. } => format!("Matched · {distance_ms:.0} ms"),
+    }
+}
+
+struct Row {
+    time_ms: f64,
+    time: String,
+    reason: String,
+}
+
+struct Group {
+    title: &'static str,
+    total: usize,
+    open: bool,
+    rows: Vec<Row>,
+}
+
+struct TargetReview {
+    path: PathBuf,
+    name: String,
+    groups: [Group; 4],
+}
+
+fn group(title: &'static str, open: bool, moments: &[MomentReport]) -> Group {
+    let rows = moments
+        .iter()
+        .take(MAX_ROWS)
+        .map(|m| {
+            let time_ms = m.source_time.ms();
+            Row { time_ms, time: crate::transport::clock(time_ms), reason: reason(&m.outcome) }
+        })
+        .collect();
+    Group { title, total: moments.len(), open, rows }
+}
+
+fn target_review(path: PathBuf, groups: &MomentGroups) -> TargetReview {
+    let name = super::difficulty_name(&path);
+    TargetReview {
+        path,
+        name,
+        groups: [
+            group("Unmatched", true, &groups.unmatched),
+            group("Overridden", false, &groups.overridden),
+            group("On slider body", false, &groups.on_slider_body),
+            group("Matched", false, &groups.matched),
+        ],
+    }
+}
+
+/// The review rows of the preview they were built for.
+#[derive(Default)]
+pub(super) struct ReviewList {
+    preview: Option<u64>,
+    targets: Vec<TargetReview>,
+}
+
+impl ReviewList {
+    /// Rebuilds the rows only when a different preview (or none) is shown.
+    pub(super) fn refresh(&mut self, preview: Option<&ExportPreview>) {
+        let id = preview.map(|p| p.id);
+        if self.preview == id {
+            return;
+        }
+        self.preview = id;
+        self.targets = preview.map_or_else(Vec::new, |p| {
+            p.plan.moment_groups().into_iter().map(|(path, groups)| target_review(path, &groups)).collect()
+        });
+    }
+
+    /// Draws every target's groups; returns the source time of a row the user picked.
+    pub(super) fn draw(&self, ui: &mut egui::Ui) -> Option<f64> {
+        let p = crate::theme::palette();
+        let mut jump = None;
+        let targets: Vec<&TargetReview> = self.targets.iter().filter(|t| t.groups.iter().any(|g| g.total > 0)).collect();
+        if targets.is_empty() {
+            return None;
+        }
+        ui.label(RichText::new("Moments").size(12.5).family(crate::theme::semi_family()).color(p.secondary));
+        for target in targets {
+            ui.push_id(&target.path, |ui| {
+                ui.label(RichText::new(format!("In {}", target.name)).size(12.0).color(p.muted));
+                for g in target.groups.iter().filter(|g| g.total > 0) {
+                    draw_group(ui, &target.path, g, &mut jump);
+                }
+            });
+        }
+        jump
+    }
+}
+
+fn draw_group(ui: &mut egui::Ui, path: &Path, g: &Group, jump: &mut Option<f64>) {
+    let p = crate::theme::palette();
+    egui::CollapsingHeader::new(format!("{} ({})", g.title, g.total))
+        .id_salt(("export-review-group", path, g.title))
+        .default_open(g.open)
+        .show(ui, |ui| {
+            let row_h = ui.spacing().interact_size.y;
+            egui::ScrollArea::vertical()
+                .id_salt(("export-review-rows", path, g.title))
+                .max_height(GROUP_HEIGHT)
+                .auto_shrink([false, true])
+                .show_rows(ui, row_h, g.rows.len(), |ui, range| {
+                    for i in range {
+                        let row = &g.rows[i];
+                        ui.push_id(i, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(&row.time).monospace().size(11.0).color(p.muted));
+                                let go = ui.button(RichText::new(&row.reason).size(11.5)).on_hover_text(format!("Go to {}", row.time));
+                                if go.clicked() {
+                                    *jump = Some(row.time_ms);
+                                }
+                            });
+                        });
+                    }
+                });
+            if g.total > g.rows.len() {
+                ui.label(RichText::new(format!("Showing the first {} of {}", g.rows.len(), g.total)).size(11.0).color(p.muted));
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dawsu_application::verdict::group_moments;
+    use dawsu_foundation::SongTime;
+
+    fn at(ms: f64, outcome: MomentOutcome) -> MomentReport {
+        MomentReport { source_time: SongTime::from_ms(ms), outcome }
+    }
+
+    #[test]
+    fn reasons_use_plain_mapper_words_with_the_distance() {
+        let t = SongTime::from_ms(0.0);
+        assert_eq!(reason(&MomentOutcome::OutsideTolerance { nearest_target: t, distance_ms: 6.0 }), "Outside Match within · 6 ms");
+        assert_eq!(reason(&MomentOutcome::NoTarget), "No hit objects in this difficulty");
+        assert_eq!(reason(&MomentOutcome::DisplacedByLaterMoment { target_time: t }), "Overridden by a later moment");
+        assert_eq!(reason(&MomentOutcome::OnSliderBody { target_time: t }), "On slider body");
+        assert_eq!(reason(&MomentOutcome::Matched { target_time: t, distance_ms: 2.0 }), "Matched · 2 ms");
+    }
+
+    #[test]
+    fn rows_keep_group_order_time_text_and_the_full_count() {
+        let moments = [
+            at(1500.0, MomentOutcome::OutsideTolerance { nearest_target: SongTime::from_ms(1506.0), distance_ms: 6.0 }),
+            at(1000.0, MomentOutcome::Matched { target_time: SongTime::from_ms(1000.0), distance_ms: 0.0 }),
+        ];
+        let review = target_review(PathBuf::from("a [Hard].osu"), &group_moments(&moments));
+        let titles: Vec<_> = review.groups.iter().map(|g| (g.title, g.total, g.open)).collect();
+        assert_eq!(titles, [("Unmatched", 1, true), ("Overridden", 0, false), ("On slider body", 0, false), ("Matched", 1, false)]);
+        let row = &review.groups[0].rows[0];
+        assert_eq!((row.time_ms, row.time.as_str(), row.reason.as_str()), (1500.0, "00:01.500", "Outside Match within · 6 ms"));
+    }
+
+    #[test]
+    fn a_group_keeps_at_most_max_rows_but_counts_them_all() {
+        let moments: Vec<_> = (0..MAX_ROWS + 5).map(|i| at(i as f64, MomentOutcome::NoTarget)).collect();
+        let g = group("Unmatched", true, &moments);
+        assert_eq!((g.rows.len(), g.total), (MAX_ROWS, MAX_ROWS + 5));
+    }
+}

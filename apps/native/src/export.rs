@@ -7,7 +7,7 @@
 use dawsu_application::{
     AdditionOnlyNormal, Application, ExportOptions, ExportPreview, ExportWriteMode, MixFormat,
     SingleSampleFormat, Stale, TickPolicy, desktop_services::ExportCache,
-    output::{ExportVerificationSummary, FileVerificationReport, WritePlan},
+    output::WritePlan,
 };
 use dawsu_foundation::{Hitsound, SampleSet};
 use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyOptions, FallbackSound, SliderEndMuteOptions};
@@ -24,6 +24,9 @@ const COVERAGE_BIN_COUNT: usize = 36;
 
 mod review;
 use review::*;
+mod review_list;
+mod verify_text;
+pub use verify_text::*;
 mod write_feedback;
 use write_feedback::{completed_write, write_mode_label, write_success_text};
 
@@ -188,86 +191,6 @@ pub fn base_status_text(replaces: bool) -> &'static str {
     if replaces { "Replaces earlier, backed up" } else { "New difficulty" }
 }
 
-/// First failure detail from a `FileVerificationReport` (`firstFailedCheckDetail` in `lib/export.js`).
-pub fn first_failed_check_detail(report: &FileVerificationReport) -> String {
-    if let Some(msg) = report.failure_message.as_deref().filter(|s| !s.is_empty()) {
-        return msg.to_string();
-    }
-    if let Some(failed) = report.checks.iter().find(|c| !c.passed) {
-        return if failed.detail.is_empty() { failed.label.clone() } else { format!("{}: {}", failed.label, failed.detail) };
-    }
-    "Read-back check failed.".into()
-}
-
-/// Failure alert string shown inside a target/base card (`failureText` in `ExportTargetsList.svelte`).
-pub fn failure_text(report: &FileVerificationReport) -> String {
-    let detail = first_failed_check_detail(report);
-    if let Some(ms) = report.failure_time_ms.filter(|t| t.is_finite()) {
-        let rounded = ms.round() as i64;
-        let needle_a = format!("{rounded} ms");
-        let needle_b = format!("{rounded}ms");
-        let lower = detail.to_ascii_lowercase();
-        if !lower.contains(&needle_a) && !lower.contains(&needle_b) {
-            return format!("{rounded} ms — {detail}");
-        }
-    }
-    detail
-}
-
-/// Pure check matching Tauri's `exportVerificationError`: returns the blocking error string if any
-/// included file (or the overall verification summary) failed pre-write read-back verification.
-pub fn verification_error_from_summary(
-    summary: &ExportVerificationSummary,
-    included: &[PathBuf],
-    include_base: bool,
-) -> Option<String> {
-    if summary.passed || (summary.checked_files == 0 && summary.files.is_empty() && summary.first_error.is_none()) {
-        return None;
-    }
-    let included_set: HashSet<&Path> = included.iter().map(PathBuf::as_path).collect();
-    if let Some(failed) = summary.files.iter().find(|file| {
-        !file.passed && ((file.is_base && include_base) || included_set.contains(Path::new(&file.path)))
-    }) {
-        let label = if failed.file_name.is_empty() { name_of(Path::new(&failed.path)) } else { failed.file_name.clone() };
-        let detail = failed
-            .failure_message
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .or_else(|| {
-                failed.checks.iter().find(|c| !c.passed).map(|c| {
-                    if c.detail.is_empty() { c.label.clone() } else { format!("{}: {}", c.label, c.detail) }
-                })
-            })
-            .unwrap_or_else(|| "Verification check failed.".into());
-        return Some(format!("Read-back check failed for {label}: {detail}"));
-    }
-    Some(format!(
-        "Read-back check failed: {}",
-        summary.first_error.as_deref().unwrap_or("Export blocked.")
-    ))
-}
-
-pub fn verification_error(plan: Option<&WritePlan>, targets: &[PathBuf], choices: &Choices) -> Option<String> {
-    let plan = plan?;
-    let included = included_targets(targets, choices);
-    if choices.base
-        && let Some(base_path) = plan.generated_file()
-        && let Some(report) = plan.files.iter().find(|f| f.path == base_path).and_then(|f| f.verification())
-        && !report.passed
-    {
-        return Some(format!("Read-back check failed for {}: {}", name_of(base_path), first_failed_check_detail(report)));
-    }
-    for path in &included {
-        if let Some(report) = plan.files.iter().find(|f| f.path == *path).and_then(|f| f.verification())
-            && !report.passed
-        {
-            return Some(format!("Read-back check failed for {}: {}", name_of(path), first_failed_check_detail(report)));
-        }
-    }
-    verification_error_from_summary(&plan.verification, &included, choices.base)
-}
-
 fn mix_format_label(format: MixFormat) -> &'static str {
     match format {
         MixFormat::Wav16 => "16-bit WAV",
@@ -341,6 +264,8 @@ pub struct Export {
     open_diffs: HashSet<PathBuf>,
     /// The section each file's Compare `.osu` shows (`""` for all).
     diff_section: HashMap<PathBuf, String>,
+    /// The per-moment review rows, built once per preview.
+    moments: review_list::ReviewList,
 }
 
 fn name_of(path: &Path) -> String {
@@ -558,6 +483,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
     let mut toggle_listen: Option<PathBuf> = None;
     let mut stop_listen = false;
     let mut start_dry_run = false;
+    let mut jump_to: Option<f64> = None;
     if let Some(rx) = &export.dry_run {
         match rx.try_recv() {
             Ok(result) => {
@@ -777,7 +703,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                             let pane_w = (ui.available_width() - 4.0).max(200.0);
                             ui.set_max_width(pane_w);
                             ui.spacing_mut().item_spacing.y = 10.0;
-                            draw_review_pane(ui, c, active_preview, &summary, diff_totals.as_ref(), pane_w);
+                            jump_to = draw_review_pane(ui, c, active_preview, &summary, diff_totals.as_ref(), pane_w, &mut export.moments);
                         });
                 });
             });
@@ -901,6 +827,9 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
         }
     }
 
+    if let Some(ms) = jump_to {
+        app.seek(ms.max(0.0));
+    }
     if start_dry_run {
         match app.plan_sweep_snapshot() {
             Some(snapshot) => {
@@ -1421,7 +1350,10 @@ fn draw_dry_run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dawsu_application::output::{ExportFileVerificationEntry, OsuDiffSummary, TargetCounts, VerificationCheckItem};
+    use dawsu_application::output::{
+        ExportFileVerificationEntry, ExportVerificationSummary, FileVerificationReport, OsuDiffSummary, TargetCounts,
+        VerificationCheckItem,
+    };
 
     fn sample_counts(path: &str, matched: usize, unmatched: usize, changed: usize) -> TargetCounts {
         TargetCounts {
