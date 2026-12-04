@@ -79,7 +79,8 @@ pub struct IntegrityReport {
     pub volume_only: usize,
     /// Distinct places with a plan problem Copy cannot render; Copy refuses the plan while any is left.
     pub blocking: usize,
-    /// Covered child object moments not compared because the plan has a problem there.
+    /// Covered child object moments not compared because the plan has a blocking problem there
+    /// (pile-ups are in `pile_ups`, not here).
     pub not_checked: usize,
     /// Covered child object moments compared.
     pub compared: usize,
@@ -167,7 +168,6 @@ fn compare(expected: &Hitsounds, moments: &[MomentReport], problems: &[SaveProbl
         }
         if let Some(mix) = problems.iter().find(|p| p.place == place && problem_is_mixable(p, Placement::GreenLines)) {
             mixes.insert(i, mix);
-            report.not_checked += 1;
             continue;
         }
         report.compared += 1;
@@ -398,7 +398,7 @@ mod tests {
         let r = report_with(&master, &file, &file, &[]);
         assert_eq!(r.blocking, 1, "{r:?}");
         assert_eq!(r.not_checked, 1);
-        assert_eq!(r.compared, r.covered - 1);
+        assert_eq!(r.compared + r.pile_ups.len() + r.not_checked, r.covered);
         assert!(r.findings.is_empty(), "the blocked moment is not compared: {r:?}");
         assert!(r.pile_ups.is_empty());
     }
@@ -411,7 +411,8 @@ mod tests {
         let pile = &r.pile_ups[0];
         assert_eq!(pile.time.ms(), 1000.0);
         assert_eq!(pile.layers.len(), 3, "hitnormal twice and a clap: {pile:?}");
-        assert_eq!((r.blocking, r.not_checked, r.compared), (0, 1, 1));
+        assert_eq!((r.blocking, r.not_checked, r.compared), (0, 0, 1));
+        assert_eq!(r.compared + r.pile_ups.len() + r.not_checked, r.covered);
         assert!(r.findings.is_empty(), "a pile-up is never compared as Missing or Extra: {r:?}");
     }
 
@@ -472,7 +473,8 @@ mod tests {
             let short = name.split('(').next().unwrap_or(&name).to_string();
             *kinds.entry(format!("{short} mixable={mixable}")).or_default() += 1;
         }
-        println!("problems: {} {kinds:?}", p.problems.len());
+        println!("problems: {} {kinds:?} changed={} matched={}", p.problems.len(), p.changed, p.matched);
+        let started = std::time::Instant::now();
         let r = report_with(&master, &master_file, &child_file, &[]);
         println!(
             "blocking={} pile_ups={} not_checked={} missing={} extra={} volume_only={} compared={} covered={} child_objects={}",
