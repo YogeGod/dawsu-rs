@@ -211,7 +211,7 @@ impl Application {
         self.song_job = None;
         self.song_loading = false;
         self.pending_play_on_song = false;
-        self.pending_locator_right = None;
+        self.pending_locators = None;
         self.song_generation += 1;
         self.song = None;
         self.drum_stem_cancel.store(true, Ordering::Relaxed);
@@ -265,7 +265,7 @@ impl Application {
         self.song_job = None;
         self.song_loading = false;
         self.pending_play_on_song = false;
-        self.pending_locator_right = None;
+        self.pending_locators = None;
         self.song_generation += 1;
         self.song = None;
         self.drum_stem_cancel.store(true, Ordering::Relaxed);
@@ -1192,7 +1192,7 @@ impl Application {
             self.song_job = None;
             self.song_loading = false;
             self.pending_play_on_song = false;
-            self.pending_locator_right = None;
+            self.pending_locators = None;
             self.drum_stem_cancel.store(true, Ordering::Relaxed);
             self.drum_stem_cancel = Arc::new(AtomicBool::new(false));
             self.drum_stem_job = None;
@@ -1325,7 +1325,7 @@ impl Application {
         if !self.busy {
             self.song_loading = false;
             self.song_job = None;
-            self.pending_locator_right = None;
+            self.pending_locators = None;
         }
         self.status = "Cancelling…".into();
         self.bump_view_revision();
@@ -1392,7 +1392,7 @@ impl Application {
                 self.song_job = None;
                 self.song_loading = false;
                 self.pending_play_on_song = false;
-                self.pending_locator_right = None;
+                self.pending_locators = None;
                 self.bump_view_revision();
                 None
             }
@@ -1557,7 +1557,7 @@ impl Application {
                         self.song_job = None;
                         self.song_loading = false;
                         self.pending_play_on_song = false;
-                        self.pending_locator_right = None;
+                        self.pending_locators = None;
                         self.song = None;
                         self.waveform.clear();
                         self.drum_stem_generation = self.document_generation;
@@ -1616,7 +1616,7 @@ impl Application {
                         .locator_right
                         .unwrap_or(duration)
                         .clamp(0.0, duration);
-                    self.cycle = settings.cycle && self.locator_left < self.locator_right;
+                    self.cycle = settings.cycle && self.locator_left != self.locator_right;
                     self.song_offset = if self.project.is_some() {
                         settings.song_offset
                     } else {
@@ -1669,9 +1669,11 @@ impl Application {
                     }
                     self.sync_audio();
                     if !keep_song && let Some(song_path) = loaded.song_path {
-                        if settings.locator_right.is_none_or(|r| r > duration) {
-                            self.pending_locator_right =
-                                Some((duration, settings.locator_right, settings.cycle));
+                        if settings.locator_left > duration || settings.locator_right.is_none_or(|r| r > duration) {
+                            self.pending_locators = Some((
+                                (self.locator_left, self.locator_right),
+                                (settings.locator_left, settings.locator_right, settings.cycle),
+                            ));
                         }
                         self.spawn_song_decode(song_path);
                     }

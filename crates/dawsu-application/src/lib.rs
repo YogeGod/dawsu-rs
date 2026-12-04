@@ -354,6 +354,9 @@ impl SelectionVolumeScope {
     }
 }
 
+/// Locators as loaded (L, R), then as saved (L, R, cycle); see `Application::pending_locators`.
+type PendingLocators = ((f64, f64), (f64, Option<f64>, bool));
+
 pub struct Application {
     sample_watch: sample_watch::Watch,
     osu_watch: osu_watch::OsuWatch,
@@ -397,7 +400,9 @@ pub struct Application {
     stem_separation: stem_separation::StemSeparationManager,
     waveform_revision: u64,
     view_revision: u64,
-    pending_locator_right: Option<(f64, Option<f64>, bool)>,
+    /// Locators as loaded (clamped to the length before the song decoded), then as saved
+    /// (L, R, cycle): restored on `SongReady` unless the mapper moved them meanwhile.
+    pending_locators: Option<PendingLocators>,
     #[cfg(test)]
     song_decode_hold: Option<Arc<AtomicBool>>,
     #[cfg(test)]
@@ -644,7 +649,7 @@ impl Application {
             drum_stem_generation: 0,
             stem_separation: stem_separation::StemSeparationManager::default(),
             waveform_revision: 0,
-            pending_locator_right: None,
+            pending_locators: None,
             #[cfg(test)]
             song_decode_hold: None,
             #[cfg(test)]

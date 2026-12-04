@@ -174,6 +174,40 @@ fn audio_callback_performs_zero_rust_allocations_over_1000_buffers() {
     assert_eq!(deallocs, 0, "expected 0 Rust heap deallocations inside RT callback, observed {deallocs}");
 }
 
+#[test]
+fn reversed_cycle_skip_performs_zero_rust_allocations() {
+    let sample_rate = 48_000;
+    let channels = 2;
+    let song = sine_clip(sample_rate, sample_rate as usize * 8, channels, 440.0);
+    let mut harness = RtBenchHarness::new(sample_rate, channels);
+    let load = harness.prepare_load(Some(song), Vec::new(), 1.0);
+    let mut live: Option<Box<dyn LiveAudioSource>> = Some(Box::new(SilentLiveSource));
+    let mut out = vec![0.0_f32; 512 * channels];
+    harness.push_prepared_load(load);
+    harness.set_live_source(live.take());
+    // R = 100 ms before L = 2500 ms: playback skips 100..2500 every time it passes R.
+    harness.cycle(Some((2500.0, 100.0)));
+    harness.play(true);
+    harness.fill(&mut out);
+
+    ALLOC_COUNT.store(0, Ordering::SeqCst);
+    DEALLOC_COUNT.store(0, Ordering::SeqCst);
+    COUNT_ACTIVE.store(true, Ordering::SeqCst);
+    for i in 0..400 {
+        if i % 100 == 0 {
+            harness.seek(0.0);
+        }
+        harness.fill(&mut out);
+    }
+    COUNT_ACTIVE.store(false, Ordering::SeqCst);
+    let (allocs, deallocs) = (ALLOC_COUNT.load(Ordering::SeqCst), DEALLOC_COUNT.load(Ordering::SeqCst));
+    harness.drain_retired();
+
+    assert!(harness.cycle_wraps() >= 4, "each pass over R must skip to L, got {} skips", harness.cycle_wraps());
+    assert_eq!(allocs, 0, "expected 0 Rust heap allocations inside RT callback, observed {allocs}");
+    assert_eq!(deallocs, 0, "expected 0 Rust heap deallocations inside RT callback, observed {deallocs}");
+}
+
 struct RtFxDelayPlugin {
     latency: u32,
     latency_dirty: Arc<AtomicBool>,
