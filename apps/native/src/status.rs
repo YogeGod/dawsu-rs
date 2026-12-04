@@ -118,7 +118,7 @@ pub enum Ask {
 
 /// Draws the bar. `zone` is where the pointer is (for the hints). `musical_typing` is the
 /// Hitsounds/Drums Alt+K mode: an accent chip shows while it is on, and a click ends it.
-pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, zone: &str, next_problem: &mut usize, musical_typing: &mut bool) -> Option<Ask> {
+pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, zone: &str, musical_typing: &mut bool) -> Option<Ask> {
     let p = &crate::theme::palette();
     let mut ask = None;
     let has_map = scene.is_some() && app.document().is_some();
@@ -185,11 +185,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         if !problems.is_empty() {
             let messages: Vec<&str> = problems.iter().map(|pr| pr.0.as_str()).collect();
             ui.label(RichText::new(format!("⚠ {}", cannot_save_label(problems.len()))).color(p.warning)).on_hover_text(problem_tooltip(&messages));
-            if ui.add_enabled(!busy, egui::Button::new("Next problem")).clicked() {
-                // `showOutputProblem(index + 1)`: the next one, wrapping, at its time.
-                let index = *next_problem % problems.len();
-                app.seek(problems[index].1.max(0.0));
-                *next_problem = index + 1;
+            if ui.add_enabled(!busy, egui::Button::new("Next problem")).on_hover_text("F8 · Shift+F8 goes back").clicked() {
+                // The same command F8 runs: the next one, wrapping, at its time.
+                app.command("nextProblem");
             }
         }
         if busy && ui.button("Cancel job").clicked() {
