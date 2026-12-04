@@ -3,10 +3,12 @@
 //! `open_mapset_in_overview`); double-click, Enter or "Open in editor" opens a row in the editor.
 //!
 //! Nothing here edits: the screen has its own key path (plan § 8.1 C1) and the rows only select,
-//! open and seek. The row textures are the P3-02 panel's (`mapset_overview.rs`).
+//! open and seek. The row textures are in `rows`.
+
+pub(crate) mod rows;
 
 use crate::Native;
-use crate::mapset_overview::{self as rows, paint_texture, status_note, tier_colors};
+use rows::{paint_texture, status_note, tier_colors};
 use dawsu_application::Application;
 use dawsu_application::mapset_overview::{DiffSummary, RowStatus, rounded_stars, sr_tier};
 use eframe::egui::{self, Rect, Sense, pos2, vec2};
@@ -208,6 +210,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
     tex.schedule_repaints(&ctx, app);
     let p = crate::theme::palette();
     let ov = app.mapset_overview().clone();
+    tex.prune(&ov);
     let anchor = app.document().map(|d| d.path.clone());
     let anchor_name = ov.rows.iter().find(|r| Some(&r.path) == anchor.as_ref()).map_or_else(|| anchor.as_ref().and_then(|a| a.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), |r| r.version.clone());
     let selected = st.selected.as_ref().and_then(|s| ov.rows.iter().find(|r| &r.path == s));

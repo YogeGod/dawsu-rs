@@ -386,3 +386,22 @@ fn overview_edit_menu_disabled() {
     let editor = crate::menus::Rules { overview: false, ..rules };
     assert!(crate::menus::enabled("undo", true, &editor));
 }
+
+#[test]
+fn editor_screen_runs_no_overview_job() {
+    // Opened straight in the editor: the summary job never runs (plan § 8.2 M3).
+    let scratch = Scratch::new("ovs-no-job");
+    let (_, hard) = four_diff_mapset(&scratch);
+    let mut harness = build_harness(&scratch);
+    harness.state_mut().app.update_preferences(|p| p.open_mapset_in_overview = false);
+    open_copied_map_to_overview(&mut harness, hard);
+    assert_eq!(screen(&harness), Screen::Editor);
+    for _ in 0..30 {
+        harness.step();
+        assert!(!harness.state().app.mapset_overview_in_flight(), "no Overview job while the editor shows");
+    }
+    // The open difficulty's row comes from memory; no sibling `.osu` file was read.
+    let open = harness.state().app.document().map(|d| d.path.clone());
+    let rows = &harness.state().app.mapset_overview().rows;
+    assert!(rows.iter().all(|r| Some(&r.path) == open.as_ref()), "only the open row: {:?}", rows.iter().map(|r| &r.version).collect::<Vec<_>>());
+}

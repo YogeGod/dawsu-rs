@@ -395,7 +395,8 @@ mod tests {
             _ => None,
         });
         let ids: Vec<&str> = ids.collect();
-        assert_eq!(ids.len(), 12, "{ids:?}");
+        // 11: View › Overview became a command (P3-02b SCR-1a), no longer a toggle row.
+        assert_eq!(ids.len(), 11, "{ids:?}");
         for id in ids {
             for on in [true, false, true] {
                 set_toggle(&mut app, id, on);

@@ -53,7 +53,6 @@ mod inspector_track_header;
 mod lane_menu;
 mod lane_select;
 mod lanes;
-mod mapset_overview;
 mod menus;
 mod midi_import;
 mod mixer;
@@ -977,6 +976,9 @@ impl Native {
         if !showing_start && self.start.has_thumbs() {
             self.start.clear_thumbs();
         }
+        // The one summary-job request per frame: it runs only while the Overview shows (plan § 8.2 M3).
+        let overview_visible = !showing_start && !self.overview.is_editor() && !self.keys_mode;
+        self.app.request_mapset_overview(overview_visible, if overview_visible { self.start.songs_cache() } else { None });
         if showing_start {
             self.mixer_rect = None;
             self.zones = workspace_zones::ZoneRects::default();
@@ -990,12 +992,10 @@ impl Native {
             if !opening && (self.app.is_busy() || self.app.has_pending_open()) {
                 self.overview.arm_origin();
             }
-            self.app.request_mapset_overview(false, None);
         } else if !self.overview.is_editor() {
             // The Overview screen in place of the editor body (plan § 8.2 M3, M5).
             self.mixer_rect = None;
             self.zones = workspace_zones::ZoneRects::default();
-            self.app.request_mapset_overview(!self.keys_mode, self.start.songs_cache());
             self.show_overview(ui, overview_ask);
         } else {
         self.show_editor(ui, &ctx, &path, other_modal);

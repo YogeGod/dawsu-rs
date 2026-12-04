@@ -111,13 +111,6 @@ pub struct Preferences {
     /// Keep floating VST3 plugin editor windows always on top (`FIX-10`, default `false`).
     #[serde(default)]
     pub vst3_always_on_top: bool,
-    /// View › Mapset overview: the panel above the editor is shown (P3-02 OD2, default `true`).
-    #[serde(default = "default_true")]
-    pub show_mapset_overview: bool,
-    /// The Mapset overview panel's height in logical pixels, set when its edge is released after a
-    /// drag; `None` is the panel's default height.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mapset_overview_height: Option<f32>,
     /// A newly opened mapset lands on the Overview screen (P3-02b SD2, default `true`); off opens
     /// it straight in the editor.
     #[serde(default = "default_true")]
@@ -235,8 +228,6 @@ impl Default for Preferences {
             custom_media_folders: Vec::new(),
             media_auto_play: true,
             vst3_always_on_top: false,
-            show_mapset_overview: true,
-            mapset_overview_height: None,
             open_mapset_in_overview: true,
         }
     }
@@ -584,27 +575,25 @@ mod tests {
 
     #[test]
     fn mapset_overview_preferences_default_and_round_trip() {
-        // An old preference file without the fields: shown, default height.
         let old: Preferences = serde_json::from_str(r#"{"show_browser":true}"#).unwrap();
-        assert!(old.show_mapset_overview, "old files load with the overview shown (OD2)");
-        assert_eq!(old.mapset_overview_height, None);
-        assert!(Preferences::default().show_mapset_overview);
         assert!(old.open_mapset_in_overview, "old files without the field open mapsets in the Overview (P3-02b SD2)");
         assert!(Preferences::default().open_mapset_in_overview);
+        // A file from the old panel (P3-02) still loads; its two keys are dropped (P3-02b m5).
+        let panel: Preferences = serde_json::from_str(r#"{"show_browser":false,"show_mapset_overview":false,"mapset_overview_height":150.0}"#).unwrap();
+        assert!(!panel.show_browser, "the other keys still load");
+        assert!(panel.open_mapset_in_overview);
+        let saved = serde_json::to_string(&panel).unwrap();
+        assert!(!saved.contains("show_mapset_overview") && !saved.contains("mapset_overview_height"), "{saved}");
 
         let fixture = Scratch::new("prefs_mapset_overview");
         let root = fixture.path("data");
         std::fs::create_dir_all(&root).unwrap();
         let mut app = crate::Application::headless_persistent(root.clone());
-        assert!(app.preferences().show_mapset_overview);
-        app.update_preferences(|p| {
-            p.show_mapset_overview = false;
-            p.mapset_overview_height = Some(150.0);
-        });
+        assert!(app.preferences().open_mapset_in_overview);
+        app.update_preferences(|p| p.open_mapset_in_overview = false);
         app.save_preferences();
         let reloaded = crate::Application::headless_persistent(root);
-        assert!(!reloaded.preferences().show_mapset_overview, "hidden survives a restart");
-        assert_eq!(reloaded.preferences().mapset_overview_height, Some(150.0));
+        assert!(!reloaded.preferences().open_mapset_in_overview, "the choice survives a restart");
     }
 
     #[test]

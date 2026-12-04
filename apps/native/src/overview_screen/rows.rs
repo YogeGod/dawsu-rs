@@ -1,18 +1,17 @@
-//! Mapset overview (P3-02 S2): a read-only panel above the editor with a Song row (waveform, red
-//! lines, kiai) and one row per difficulty, its hits drawn as volume-colored diamonds. The rows
-//! come from `Application::mapset_overview` (built off-thread); this module only draws them.
+//! The Overview screen's row pictures (P3-02 S2, moved from the old panel in P3-02b SCR-1a): a Song
+//! row (waveform, red lines, kiai) and one row per difficulty, its hits drawn as volume-colored
+//! diamonds. The rows come from `Application::mapset_overview` (built off-thread).
 //!
 //! Each row is one baked texture (`egui::TextureHandle`), uploaded again only when its key changes
-//! (plan § 8.1 M2, M7), so a frame draws one textured quad per row. No click behavior yet (S3).
+//! (plan § 8.1 M2, M7), so a frame draws one textured quad per row.
 
 use dawsu_application::Application;
 use dawsu_application::WaveBin;
-use dawsu_application::desktop_services::SongsIndexCache;
-use dawsu_application::mapset_overview::{DiffSummary, RowStatus, SongLane, Tier, rounded_stars, sr_tier};
-use eframe::egui::{self, Color32, ColorImage, Rect, Sense, TextureHandle, TextureId, TextureOptions, pos2, vec2};
+use dawsu_application::mapset_overview::{DiffSummary, MapsetOverview, RowStatus, SongLane, Tier};
+use eframe::egui::{self, Color32, ColorImage, Rect, TextureHandle, TextureId, TextureOptions, pos2};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Texture width in columns (plan § 7.5: raise to 4096 here if 2048 looks soft).
@@ -20,19 +19,6 @@ pub(crate) const TEX_W: usize = 2048;
 /// Difficulty row texture height.
 pub(crate) const ROW_TEX_H: usize = 24;
 const SONG_TEX_H: usize = 28;
-const SONG_H: f32 = 28.0;
-const DIFF_H: f32 = 24.0;
-/// Song row plus 4 difficulty rows (plan § 3.2).
-const DEFAULT_H: f32 = SONG_H + 4.0 * DIFF_H;
-const MIN_H: f32 = SONG_H + DIFF_H;
-const MAX_H: f32 = SONG_H + 12.0 * DIFF_H;
-/// The largest share of the editor's height the panel may take.
-const MAX_SHARE: f32 = 0.25;
-/// Timeline geometry, private in `timeline.rs` (at its size cap): the overview strip at its
-/// bottom, the volume lane and the mixer's tallest height.
-const TL_OVERVIEW_H: f32 = 45.0;
-const TL_VOLUME_H: f32 = 160.0;
-const TL_MIXER_MAX_H: f32 = 300.0;
 /// Repaint while the summary job runs (M4).
 const JOB_REPAINT: Duration = Duration::from_millis(100);
 /// Repaint after an edit, just past the application's 300 ms open-row debounce (M4).
@@ -53,7 +39,7 @@ struct SongKey {
     lane: SongLane,
 }
 
-/// The panel's textures: one per difficulty row plus the Song row.
+/// The screen's textures: one per difficulty row plus the Song row.
 #[derive(Default)]
 pub(crate) struct Textures {
     folder: PathBuf,
@@ -105,15 +91,14 @@ impl Textures {
         }
     }
 
-    /// Every texture id the panel draws with (Song row included).
+    /// Every texture id the screen draws with (Song row included).
     #[cfg(test)]
     pub(crate) fn ids(&self) -> Vec<TextureId> {
         self.song.iter().map(|(_, h)| h.id()).chain(self.rows.values().map(|(_, h)| h.id())).collect()
     }
 }
 
-/// The panel's state, kept in egui's memory. On/off and the height are preferences
-/// (`show_mapset_overview`, `mapset_overview_height`).
+/// The row pictures' state, kept in egui's memory.
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) textures: Textures,
@@ -128,6 +113,15 @@ pub(crate) struct State {
 }
 
 impl State {
+    /// Drops every texture when another mapset shows, and the textures of rows that left this one.
+    pub(crate) fn prune(&mut self, ov: &MapsetOverview) {
+        if self.textures.folder != ov.folder {
+            let uploads = self.textures.uploads;
+            self.textures = Textures { folder: ov.folder.clone(), uploads, ..Default::default() };
+        }
+        self.textures.rows.retain(|path, _| ov.rows.iter().any(|r| &r.path == path));
+    }
+
     /// The duration the rows are baked against. It moves with the overview revision, so an edit
     /// that also moves the song end re-bakes each row once, after the open row's debounce. Without
     /// a pending edit (the song finished decoding) it follows the app at once.
@@ -185,157 +179,9 @@ impl State {
 #[derive(Clone, Default)]
 struct Shared(Arc<Mutex<State>>);
 
-/// The panel's state (one per egui context).
+/// The row pictures' state (one per egui context).
 pub(crate) fn state(ctx: &egui::Context) -> Arc<Mutex<State>> {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Shared>(egui::Id::unique("mapset-overview-state")).0.clone())
-}
-
-fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
-    state.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// Draws the panel at the top of `ui`. `allowed` is false in Keysounds mode; `view` is the
-/// timeline's, whose room the panel keeps free. `songs` is the Start screen's Songs index cache
-/// (star ratings come from it, off-thread); `None` leaves every row unrated. While the panel is
-/// not drawn, no summary job and no star lookup runs (minor fix 6).
-pub fn show(ui: &mut egui::Ui, app: &mut Application, allowed: bool, view: &crate::timeline::View, songs: Option<SongsIndexCache>) {
-    let ctx = ui.ctx().clone();
-    let shared = state(&ctx);
-    let mut st = lock(&shared);
-    if !allowed || !app.preferences().show_mapset_overview || app.document().is_none() {
-        app.request_mapset_overview(false, None);
-        return;
-    }
-    // The timeline keeps room for its lanes; the panel takes at most a quarter of what is left and
-    // gives way entirely when not even the Song row fits (PL-FINDING-18).
-    let floor = editor_floor(app.row_height(), view.song_height, app.preferences().show_controller, view.mixer);
-    let Some(max_h) = panel_max(ui.available_height(), floor) else {
-        app.request_mapset_overview(false, None);
-        no_room_hint(ui);
-        return;
-    };
-    app.request_mapset_overview(true, songs);
-    st.schedule_repaints(&ctx, app);
-    let p = crate::theme::palette();
-    let wanted = app.preferences().mapset_overview_height.filter(|h| h.is_finite()).unwrap_or(DEFAULT_H);
-    let resize_id = ui.scope_id().with(PANEL_ID).with("__resize");
-    let shown = egui::Panel::top(PANEL_ID)
-        .resizable(true)
-        .default_size(wanted.clamp(MIN_H, MAX_H).min(max_h))
-        .size_range(MIN_H.min(max_h)..=max_h)
-        .frame(egui::Frame::NONE.fill(p.panel))
-        .show(ui, |ui| draw(ui, app, &mut st));
-    // The user's height is written when the edge is let go, never while a small window clamps it.
-    if ctx.read_response(resize_id).is_some_and(|r| r.drag_stopped()) {
-        let height = shown.response.rect.height();
-        app.update_preferences(|p| p.mapset_overview_height = Some(height));
-        app.save_preferences();
-    }
-}
-
-/// The panel's egui id salt (egui names its resize edge `<parent scope>.with(PANEL_ID).with("__resize")`).
-const PANEL_ID: &str = "mapset-overview";
-
-/// The no-room note's text.
-pub(crate) const NO_ROOM: &str = "Mapset overview needs more room: make the window taller or close the mixer";
-
-/// Ticked but no room (a small window, the mixer open): a short note at the top-right of the
-/// timeline area (below the Base strip, where the panel would be) instead of a silent gap. It
-/// floats on a filled frame, so it takes none of the timeline's height.
-fn no_room_hint(ui: &egui::Ui) {
-    let p = crate::theme::palette();
-    let area = ui.available_rect_before_wrap();
-    let at = pos2(area.right() - 8.0, area.top() + 4.0);
-    egui::Area::new(egui::Id::unique("mapset-overview-no-room"))
-        .fixed_pos(at)
-        .pivot(egui::Align2::RIGHT_TOP)
-        .interactable(false)
-        .show(ui.ctx(), |ui| {
-            egui::Frame::new()
-                .fill(p.panel)
-                .stroke(egui::Stroke::new(1.0, p.border))
-                .corner_radius(4)
-                .inner_margin(egui::Margin::symmetric(6, 2))
-                .show(ui, |ui| {
-                    ui.label(egui::RichText::new(NO_ROOM).size(11.0).color(p.muted));
-                });
-        });
-}
-
-/// The least height the timeline below the panel needs to paint two whole lane rows (a folder
-/// header and a lane): ruler, Song bar, the lower lane (volume or mixer, when shown), two rows and
-/// the overview strip. Mirrors the layout in `timeline::show`.
-pub(crate) fn editor_floor(row_h: f32, song_height: f32, controller: bool, mixer: bool) -> f32 {
-    let lower = match (controller, mixer) {
-        (false, _) => 0.0,
-        (true, false) => TL_VOLUME_H,
-        (true, true) => TL_MIXER_MAX_H,
-    };
-    crate::timeline::RULER_H + crate::timeline_ux::clamp_song_height(song_height) + lower + 2.0 * row_h.max(0.0) + TL_OVERVIEW_H
-}
-
-/// The panel's largest height in `available` px with `floor` px kept for the timeline: at most a
-/// quarter of `available`, never into the floor. None when not even the Song row fits.
-pub(crate) fn panel_max(available: f32, floor: f32) -> Option<f32> {
-    let max_h = (available * MAX_SHARE).min(MAX_H).min(available - floor);
-    (max_h >= SONG_H).then_some(max_h)
-}
-
-fn draw(ui: &mut egui::Ui, app: &Application, st: &mut State) {
-    let ctx = ui.ctx().clone();
-    let ov = app.mapset_overview();
-    if st.textures.folder != ov.folder {
-        let uploads = st.textures.uploads;
-        st.textures = Textures { folder: ov.folder.clone(), uploads, ..Default::default() };
-    }
-    st.textures.rows.retain(|path, _| ov.rows.iter().any(|r| &r.path == path));
-    let duration = st.duration(app, ov.revision);
-    let header_w = crate::timeline::header_width(ctx.content_rect().width());
-    let open = app.document().map(|d| d.path.clone());
-    let p = crate::theme::palette();
-    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let song = st.song_texture(&ctx, app, &ov.song, duration);
-        let (rect, painter) = row_rect(ui, SONG_H, "Mapset overview: Song");
-        painter.text(pos2(rect.left() + 8.0, rect.center().y), egui::Align2::LEFT_CENTER, "Song", egui::FontId::proportional(12.0), p.text);
-        paint_texture(&painter, rect, header_w, song);
-        for row in &ov.rows {
-            let (rect, painter) = row_rect(ui, DIFF_H, &format!("Mapset overview: {}", row.version));
-            let stars = rounded_stars(ov.stars.get(&row.path).copied().flatten());
-            let badge = Rect::from_min_size(pos2(rect.left() + 4.0, rect.top() + 4.0), vec2(46.0, rect.height() - 8.0));
-            let (fill, ink) = tier_colors(sr_tier(stars));
-            painter.rect_filled(badge, 3.0, fill);
-            let badge_text = stars.map_or_else(|| "–".to_string(), |s| format!("{s:.2}★"));
-            painter.text(badge.center(), egui::Align2::CENTER_CENTER, badge_text, egui::FontId::proportional(11.0), ink);
-            // Header text stays inside the header column, never under the diamonds.
-            let header = painter.with_clip_rect(Rect::from_min_max(rect.min, pos2(rect.left() + header_w, rect.bottom())).intersect(painter.clip_rect()));
-            let text_left = badge.right() + 6.0;
-            let galley = header.layout_no_wrap(row.version.clone(), egui::FontId::proportional(12.0), p.text);
-            let version_w = galley.size().x;
-            header.galley(pos2(text_left, rect.center().y - galley.size().y / 2.0), galley, p.text);
-            header.text(pos2(text_left + version_w + 6.0, rect.center().y), egui::Align2::LEFT_CENTER, &row.creator, egui::FontId::proportional(11.0), p.secondary);
-            match &row.status {
-                RowStatus::Ready => {
-                    let id = st.textures.sync_row(&ctx, row, duration);
-                    paint_texture(&painter, rect, header_w, id);
-                }
-                status => {
-                    let note = status_note(status);
-                    painter.text(pos2(rect.left() + header_w + 8.0, rect.center().y), egui::Align2::LEFT_CENTER, note, egui::FontId::proportional(11.0), p.muted);
-                }
-            }
-            if open.as_ref() == Some(&row.path) {
-                painter.rect_stroke(rect.shrink(0.5), 0.0, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
-            }
-        }
-    });
-}
-
-/// Allocates one full-width row (hover only: the panel never edits) and names it for screen readers.
-fn row_rect(ui: &mut egui::Ui, height: f32, label: &str) -> (Rect, egui::Painter) {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
-    (rect, ui.painter_at(rect))
 }
 
 /// One textured quad over the row's time area, which lines up with the timeline's.
@@ -566,20 +412,5 @@ mod tests {
         // No duration: an empty picture.
         let empty = rasterize_song(&[], None, &lane, 0.0);
         assert!(empty.pixels.iter().all(|&c| c == Color32::TRANSPARENT));
-    }
-
-    #[test]
-    fn panel_keeps_the_timeline_floor() {
-        // 1024x640 with default preferences: 464 px under the strip, the timeline needs 389.
-        let floor = editor_floor(30.0, crate::timeline_ux::SONG_H_DEFAULT, true, false);
-        assert_eq!(floor, 40.0 + 84.0 + 160.0 + 60.0 + 45.0);
-        assert_eq!(panel_max(464.0, floor), Some(75.0), "shrinks below the quarter share");
-        assert_eq!(panel_max(900.0, floor), Some(225.0), "a quarter in a roomy window");
-        assert_eq!(panel_max(4000.0, floor), Some(MAX_H));
-        assert_eq!(panel_max(floor + SONG_H - 1.0, floor), None, "gives way when not even the Song row fits");
-        assert_eq!(panel_max(floor + SONG_H, floor), Some(SONG_H));
-        // The mixer and a taller Song bar need more; no controller needs less.
-        assert!(editor_floor(30.0, 200.0, true, true) > floor);
-        assert!(editor_floor(30.0, crate::timeline_ux::SONG_H_DEFAULT, false, false) < floor);
     }
 }
