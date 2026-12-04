@@ -8,6 +8,9 @@ use crate::{
 use dawsu_foundation::{SliderSound, SongTime};
 use std::collections::{HashSet, VecDeque};
 
+/// Still-unmatched source indices, slider placements, and each rescued source index with its placement time.
+type SliderPlan = (Vec<usize>, Vec<SliderCopyPlacement>, Vec<(usize, SongTime)>);
+
 pub(super) fn plan(
     dropped: Vec<usize>,
     source: &[&Moment],
@@ -15,7 +18,7 @@ pub(super) fn plan(
     move_to_target_time: f64,
     options: &CopyOptions,
     cancel: &dyn Fn() -> bool,
-) -> Option<(Vec<usize>, Vec<SliderCopyPlacement>, Vec<(usize, SongTime)>)> {
+) -> Option<SliderPlan> {
     if dropped.is_empty()
         || bodies.is_empty()
         || options.mode != CopyMode::OverwriteOnlyDefined
