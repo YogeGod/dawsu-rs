@@ -281,6 +281,10 @@ impl Default for OverviewJobs {
 }
 
 impl OverviewJobs {
+    pub(crate) fn is_active(&self) -> bool {
+        self.job.is_some()
+    }
+
     fn revision(&mut self) -> u64 {
         self.next_revision += 1;
         self.next_revision

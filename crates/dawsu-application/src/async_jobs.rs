@@ -118,6 +118,7 @@ impl AsyncJobsState {
             || self.sound_set_save.is_some()
             || self.keysounds_preview_rx.is_some()
             || self.drum_presets.is_active()
+            || self.mapset_overview.is_active()
     }
 
     /// Both bounces share `Application::bounce_cancel`: a second one would reset a pending
