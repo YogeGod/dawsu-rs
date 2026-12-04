@@ -12,6 +12,10 @@ use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Se
 use std::collections::HashMap;
 use std::path::Path;
 
+// Declared here, not in lib.rs, so the Drum Map Setup files stay together (issue #129 S4).
+#[path = "drum_setup_presets.rs"]
+pub(crate) mod drum_setup_presets;
+
 const PITCH_NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
@@ -104,6 +108,8 @@ pub struct SetupState {
     pub grip_rects: Vec<Rect>,
     /// "Show MIDI columns" (P2-02 S5): In note, Out note and Channel. Off by default, session only.
     pub show_midi_columns: bool,
+    /// The "Sample presets" section (issue #129).
+    pub presets: drum_setup_presets::PresetsUi,
 }
 
 impl SetupState {
@@ -128,7 +134,9 @@ pub fn show_setup_window(
     scene: Option<&SceneSnapshot>,
     state: &mut DrumUi,
 ) {
+    drum_setup_presets::poll_import(app, drums);
     if !state.setup {
+        state.setup_ui.presets.reset();
         return;
     }
     if state.scanning {
@@ -210,11 +218,19 @@ fn left_maps_pane(
         .show(ui, |ui| {
             ui.set_width(pane_w - 16.0);
             ui.set_min_height((height - 16.0).max(220.0));
+            // The whole pane scrolls, so the Sample presets name field and status line never fall
+            // under the footer on a short window.
+            egui::ScrollArea::vertical()
+                .id_salt("drum-setup-left-pane")
+                .max_height((height - 16.0).max(220.0))
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
             ui.vertical(|ui| {
                 ui.label(RichText::new("Drum maps").size(12.5).color(p.secondary).strong());
                 ui.add_space(6.0);
 
-                let list_h = (height - 170.0).max(110.0);
+                // Room below for the buttons, Output and the Sample presets section.
+                let list_h = (height - 300.0).max(110.0);
                 egui::ScrollArea::vertical()
                     .id_salt("drum-setup-maps-list")
                     .max_height(list_h)
@@ -284,7 +300,8 @@ fn left_maps_pane(
                             .add_filter("Drum maps", &["dawsudrum", "drm", "nka"])
                             .pick_file()
                     {
-                        let result = drums.load_into_library_and_sync(app, &map, &file);
+                        // Read on the worker; `drum_setup_presets::poll_import` takes it in.
+                        let result = drums.request_import(app, &map, &file, true);
                         report(app, result);
                     }
                     if sidebar_btn(ui, "Save", 68.0, true, false).clicked() {
@@ -312,7 +329,13 @@ fn left_maps_pane(
                 ui.separator();
                 ui.add_space(6.0);
                 output_selector(ui, app, state);
+
+                ui.add_space(6.0);
+                ui.separator();
+                ui.add_space(4.0);
+                drum_setup_presets::presets_section(ui, app, drums, &mut state.setup_ui.presets);
             });
+                });
         });
 }
 

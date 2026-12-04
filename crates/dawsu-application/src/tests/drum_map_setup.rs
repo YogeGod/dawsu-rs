@@ -256,7 +256,7 @@ fn library_skips_corrupt_files_and_exports_atomically() {
 
     // Importing the exported file adds it into the library cleanly.
     drums
-        .load_into_library_and_sync(&mut app, &map, &export_path)
+        .import_and_wait(&mut app, &map, &export_path, true)
         .unwrap();
     let snap = drums.build_view(&app, true).unwrap().drum_view;
     assert_eq!(
@@ -333,7 +333,7 @@ fn importing_exported_builtin_does_not_collide_with_builtin_preset_id() {
     drums.export_active_to_path(&app, &export_path).unwrap();
 
     drums
-        .load_into_library_and_sync(&mut app, &map, &export_path)
+        .import_and_wait(&mut app, &map, &export_path, true)
         .unwrap();
     let imported = drums.build_view(&app, true).unwrap().drum_view;
     let imported_id = imported.active_id.clone();
@@ -491,7 +491,7 @@ fn copying_long_name_map_truncates_utf16_safely_within_128_units() {
     let import_path = scratch.path("long-name.dawsudrum");
     std::fs::write(&import_path, json).unwrap();
     drums
-        .load_into_library_and_sync(&mut app, &map, &import_path)
+        .import_and_wait(&mut app, &map, &import_path, true)
         .unwrap();
 
     // Copying twice must truncate cleanly to <= 128 UTF-16 units without failing validation.

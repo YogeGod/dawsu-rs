@@ -524,7 +524,8 @@ fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, vi
             && let Some(map) = &map
             && let Some(file) = rfd::FileDialog::new().set_title("Import drum map").add_filter("Drum maps", &["dawsudrum", "drm", "nka"]).pick_file()
         {
-            let result = drums.load_and_sync(app, map, &file);
+            // Read on the worker; `drum_setup_presets::poll_import` takes it in.
+            let result = drums.request_import(app, map, &file, false);
             report(app, result);
         }
         if ui.button("Save .dawsudrum…").clicked() {
