@@ -9,9 +9,10 @@ use crate::drum_view::DrumView;
 pub use crate::drum_sample_presets::SamplePresetItem;
 use dawsu_foundation::{SampleIdentity, Sound};
 use dawsu_hitsounding::LaneSource;
+use dawsu_hitsounding::drums::{DrumAudio, DrumMap};
 use serde::Deserialize;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "preset", rename_all = "snake_case")]
@@ -26,6 +27,52 @@ pub enum PresetAction {
     SaveAs { name: String },
     /// Deletes preset `id` on the worker.
     Delete { id: String },
+    /// Exports the active drum map to `path` as `.dawsudrum` with the samples of preset `id`, on
+    /// the worker. Each sample goes to the lane of the exported row with its slot, one per lane.
+    Export { id: String, path: PathBuf },
+}
+
+/// Gives each preset sample the lane of the first row in `rows` (lane key, effective slot) with
+/// its slot whose lane holds no sample yet. Returns the samples kept and how many fit no row.
+pub(crate) fn audio_for_rows(rows: &[(String, SampleIdentity)], audio: Vec<DrumAudio>) -> (Vec<DrumAudio>, usize) {
+    let mut taken = HashSet::new();
+    let mut kept = Vec::new();
+    let mut unused = 0;
+    for mut sample in audio {
+        let slot = slot_identity(&sample.slot);
+        match rows.iter().find(|(lane, row_slot)| *row_slot == slot && !taken.contains(lane)) {
+            Some((lane, _)) => {
+                taken.insert(lane.clone());
+                sample.lane = lane.clone();
+                kept.push(sample);
+            }
+            None => unused += 1,
+        }
+    }
+    (kept, unused)
+}
+
+/// Worker side of Export: reads preset `id`, puts its samples on `map`'s rows and writes `path`.
+fn export_with_samples(
+    data_root: &Path,
+    mut map: DrumMap,
+    rows: &[(String, SampleIdentity)],
+    id: &str,
+    path: &Path,
+) -> Result<String, String> {
+    let preset = crate::drum_sample_presets::read_preset(data_root, id)?;
+    let (audio, unused) = audio_for_rows(rows, preset.audio);
+    if audio.is_empty() {
+        return Err("This sample preset has no sample for the drum rows of this map.".into());
+    }
+    let count = audio.len();
+    map.audio = audio;
+    crate::drum_library::export_map_to_path(&map, data_root, path)?;
+    let mut status = format!("Saved drum map \"{}\" with {count} samples.", map.name);
+    if unused > 0 {
+        status.push_str(&format!(" {unused} samples fit no row and were left out."));
+    }
+    Ok(status)
 }
 
 /// One shown drum row with a lane, once per lane.
@@ -94,8 +141,49 @@ impl DrumView {
                     })
                 })?;
             }
+            PresetAction::Export { id, path } => {
+                if app.document().map(|d| d.path.as_path()) != Some(expected_map) {
+                    return Err("The difficulty changed. Try again.".into());
+                }
+                let (map, rows) = self.export_rows(app).ok_or("Open a drum map first.")?;
+                app.request_preset_write(move |root| export_with_samples(root, map, &rows, &id, &path))?;
+            }
         }
         Ok(false)
+    }
+
+    /// The active drum map with no samples, and each of its rows with a lane as (lane key,
+    /// effective slot): the row's slot, else its session lane's logical slot, else its lane key.
+    fn export_rows(&self, app: &Application) -> Option<(DrumMap, Vec<(String, SampleIdentity)>)> {
+        let (map, view) = self.rows_even_when_off(app)?;
+        let mut map = map.clone();
+        map.audio.clear();
+        let mut slots: Vec<Option<SampleIdentity>> = vec![None; map.rows.len()];
+        if let (Some(document), Some(view_rows)) = (app.document(), view.drum_rows) {
+            let model = document.composer.hitsounds();
+            for snap in &view_rows {
+                let (Some(index), Some(lane_row)) = (snap.drum_row_index, snap.row) else { continue };
+                if let (Some(slot), Some(lane)) = (slots.get_mut(index), document.composer.lanes.get(lane_row)) {
+                    *slot = Some(lane_slot_identity(model.lane_slot(lane).unwrap_or(lane)));
+                }
+            }
+        }
+        let rows = map
+            .rows
+            .iter()
+            .zip(slots)
+            .filter_map(|(row, lane_slot)| {
+                let lane = row.lane.clone()?;
+                let slot = row.slot.as_deref().map(slot_identity).or(lane_slot).unwrap_or_else(|| slot_identity(&lane));
+                Some((lane, slot))
+            })
+            .collect();
+        Some((map, rows))
+    }
+
+    /// The active drum map's name, for the file name Export suggests.
+    pub fn active_map_name(&self, app: &Application) -> Option<String> {
+        self.rows_even_when_off(app).map(|(map, _)| map.name.clone())
     }
 
     /// Each shown drum row with a lane, once per lane. Rows resolve through the drum view's own
@@ -708,6 +796,84 @@ mod tests {
         };
         assert_eq!(sorted(&second), sorted(&first), "byte-identical samples per slot");
         assert!(second.audio.iter().any(|a| a.bytes == clap_bytes), "the Ogg file is kept as Ogg");
+    }
+
+    fn export(f: &mut Fixture, id: &str, path: &Path) -> Result<String, String> {
+        let action = DrumMapAction::Preset(PresetAction::Export { id: id.into(), path: path.to_path_buf() });
+        f.drums.apply_action_and_sync(&mut f.app, &f.map, action)?;
+        f.finish()
+    }
+
+    #[test]
+    fn export_with_samples_then_import_round_trips_rows_and_audio_byte_for_byte() {
+        let mut a = fixture("export-a", HITS);
+        let (kick_bytes, clap_bytes) = (wav(128, 4321), ogg());
+        // Saved under other lanes: Export moves each sample to the exported row's lane.
+        let id = save_preset(a.app.data_root(), "Kit", &[], vec![
+            DrumAudio { lane: "Skin|soft-hitnormal".into(), slot: "BeatmapFile|drum-hitnormal.wav".into(), bytes: kick_bytes.clone() },
+            DrumAudio { lane: "Skin|soft-hitclap".into(), slot: "Skin|normal-hitclap".into(), bytes: clap_bytes.clone() },
+        ]).unwrap().0;
+        let rows = a.drums.rows_even_when_off(&a.app).unwrap().0.rows.clone();
+        let file = a._scratch.path("shared.dawsudrum");
+        let status = export(&mut a, &id, &file).unwrap();
+        assert!(status.starts_with("Saved drum map") && status.contains("with 2 samples."), "{status}");
+
+        let (exported, audio) = crate::drum_library::parse_drum_file_with_audio(&file).unwrap();
+        assert_eq!(exported.rows, rows, "the rows are exported as they are");
+        assert_eq!(audio.len(), 2);
+        for sample in &audio {
+            let row = rows.iter().find(|r| r.lane.as_deref() == Some(sample.lane.as_str())).expect("a row's lane");
+            assert_eq!(slot_identity(row.lane.as_deref().unwrap()), slot_identity(&sample.slot), "{sample:?}");
+        }
+        let lanes: HashSet<&str> = audio.iter().map(|s| s.lane.as_str()).collect();
+        assert_eq!(lanes.len(), 2, "one sample per lane");
+
+        // Another user's copied map imports it: the rows come back, the samples as a preset.
+        let mut b = fixture("export-b", HITS);
+        b.drums.import_and_wait(&mut b.app, &b.map.clone(), &file, true).unwrap();
+        let imported = b.drums.rows_even_when_off(&b.app).unwrap().0.clone();
+        assert_eq!(imported.rows, rows, "the rows round-trip");
+        assert!(imported.audio.is_empty(), "the samples live in a preset, not in the session");
+        let preset = the_only_preset(&b);
+        let bytes = |m: &[DrumAudio]| {
+            let mut out: Vec<(String, Vec<u8>)> =
+                m.iter().map(|s| (format!("{:?}", slot_identity(&s.slot)), s.bytes.clone())).collect();
+            out.sort();
+            out
+        };
+        assert_eq!(bytes(&preset.audio), bytes(&audio), "the audio round-trips byte for byte");
+        assert!(preset.audio.iter().any(|s| s.bytes == kick_bytes) && preset.audio.iter().any(|s| s.bytes == clap_bytes));
+    }
+
+    #[test]
+    fn export_keeps_one_sample_per_lane_and_counts_the_rest() {
+        let rows = vec![("Skin|drum-hitnormal".to_string(), slot_identity("Skin|drum-hitnormal"))];
+        let (kept, unused) = audio_for_rows(&rows, vec![
+            audio("BeatmapFile|drum-hitnormal.wav", wav(8, 1)),
+            audio("Skin|drum-hitnormal", wav(8, 2)),
+            audio("Skin|normal-hitclap", wav(8, 3)),
+        ]);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].lane, "Skin|drum-hitnormal");
+        assert_eq!(kept[0].bytes, wav(8, 1));
+        assert_eq!(unused, 2);
+    }
+
+    #[test]
+    fn a_map_over_the_limits_gets_a_plain_message() {
+        let f = fixture("export-limits", HITS);
+        let file = f._scratch.path("big.dawsudrum");
+        let mut map = f.drums.rows_even_when_off(&f.app).unwrap().0.clone();
+        let lane = map.rows[0].lane.clone().unwrap();
+        map.audio = vec![DrumAudio { lane: lane.clone(), slot: lane, bytes: vec![7; 32 * 1024 * 1024 + 1] }];
+        let err = crate::drum_library::export_map_to_path(&map, f.app.data_root(), &file).unwrap_err();
+        assert_eq!(err, "A sample is over 32 MB. Choose a sample preset with smaller samples.");
+        map.audio = (0..3)
+            .map(|i| DrumAudio { lane: map.rows[i].lane.clone().unwrap(), slot: map.rows[i].lane.clone().unwrap(), bytes: vec![7; 30 * 1024 * 1024] })
+            .collect();
+        let err = crate::drum_library::export_map_to_path(&map, f.app.data_root(), &file).unwrap_err();
+        assert!(err.starts_with("The samples are over 64 MB"), "{err}");
+        assert!(!file.exists(), "nothing is written");
     }
 
     #[test]
