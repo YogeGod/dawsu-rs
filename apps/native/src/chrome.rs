@@ -13,11 +13,11 @@ pub const WELL: Color32 = Color32::BLACK;
 type IconTextures = HashMap<&'static str, egui::TextureHandle>;
 
 fn icon_textures_id() -> egui::Id {
-    egui::Id::new("chrome-icon-textures")
+    egui::Id::unique("chrome-icon-textures")
 }
 
 fn app_icon_id() -> egui::Id {
-    egui::Id::new("chrome-app-icon")
+    egui::Id::unique("chrome-app-icon")
 }
 
 /// The bundled dawsu! `d!` app icon (`icons/icon.png`), loaded once per egui Context.
