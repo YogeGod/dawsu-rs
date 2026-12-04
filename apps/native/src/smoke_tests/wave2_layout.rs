@@ -216,7 +216,7 @@ fn wave2_q1_media_right_to_center_sample_drag_and_cramped_1024x640() {
     fs::create_dir_all(&lib_dir).unwrap();
     fs::write(lib_dir.join("right_zone_snare.wav"), minimal_pcm_wav_bytes(9000)).unwrap();
 
-    let mut harness = build_harness_with_size(&scratch, CRAMPED_SIZE);
+    let mut harness = build_harness_with_size(&scratch, super::CRAMPED_WITH_OVERVIEW);
     open_copied_map(&mut harness, source);
     harness.state_mut().app.reset_fresh_open_for_tests();
     harness

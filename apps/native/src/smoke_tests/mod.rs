@@ -46,6 +46,11 @@ use std::time::{Duration, Instant};
 pub(crate) const CTRL: egui::Modifiers = egui::Modifiers::CTRL.plus(egui::Modifiers::COMMAND);
 pub(crate) const DEFAULT_SIZE: egui::Vec2 = egui::vec2(1600.0, 900.0);
 pub(crate) const CRAMPED_SIZE: egui::Vec2 = egui::vec2(1024.0, 640.0);
+/// The Mapset overview's default height (Song row + 4 difficulty rows). It is shown by default
+/// (P3-02 OD2), so tests whose timeline geometry needs the old room get this much more height.
+pub(crate) const OVERVIEW_H: f32 = 124.0;
+pub(crate) const CRAMPED_WITH_OVERVIEW: egui::Vec2 = egui::vec2(1024.0, 640.0 + OVERVIEW_H);
+pub(crate) const DEFAULT_WITH_OVERVIEW: egui::Vec2 = egui::vec2(1600.0, 900.0 + OVERVIEW_H);
 
 /// Serializes Windows 11 WARP `wgpu` snapshot runs to avoid parallel adapter races
 /// (`emilk/egui#8918`). Callers running `egui_kittest` snapshot tests hold this guard.

@@ -4,7 +4,7 @@
 //! and cramped-viewport popover clamping.
 
 use super::{
-    CRAMPED_SIZE, CTRL, assert_label_in_viewport, build_harness, build_harness_with_size,
+    CTRL, assert_label_in_viewport, build_harness, build_harness_with_size,
     copy_fixture_map, open_copied_map, selection_count,
 };
 use dawsu_test_support::Scratch;
@@ -210,7 +210,7 @@ fn color_popover_fits_cramped_viewport_and_escape_preserves_selection() {
         "dawsu! - Cramped Color (Tests) [Test].osu",
     );
 
-    let mut harness = build_harness_with_size(&scratch, CRAMPED_SIZE);
+    let mut harness = build_harness_with_size(&scratch, super::CRAMPED_WITH_OVERVIEW);
     open_copied_map(&mut harness, map_path);
 
     harness.key_press_modifiers(CTRL, egui::Key::A);

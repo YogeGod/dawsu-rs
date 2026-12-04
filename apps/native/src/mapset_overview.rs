@@ -25,6 +25,8 @@ const DIFF_H: f32 = 24.0;
 const DEFAULT_H: f32 = SONG_H + 4.0 * DIFF_H;
 const MIN_H: f32 = SONG_H + DIFF_H;
 const MAX_H: f32 = SONG_H + 12.0 * DIFF_H;
+/// The largest share of the editor's height the panel may take.
+const MAX_SHARE: f32 = 0.25;
 /// Repaint while the summary job runs (M4).
 const JOB_REPAINT: Duration = Duration::from_millis(100);
 /// Repaint after an edit, just past the application's 300 ms open-row debounce (M4).
@@ -201,10 +203,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, allowed: bool) {
     app.request_mapset_overview(true, None);
     st.schedule_repaints(&ctx, app);
     let p = crate::theme::palette();
+    // A small window keeps most of its height for the editor: at most a quarter goes here.
+    let max_h = (ui.available_height() * MAX_SHARE).clamp(MIN_H, MAX_H);
     egui::Panel::top("mapset-overview")
         .resizable(true)
-        .default_size(DEFAULT_H)
-        .size_range(MIN_H..=MAX_H)
+        .default_size(DEFAULT_H.min(max_h))
+        .size_range(MIN_H..=max_h)
         .frame(egui::Frame::NONE.fill(p.panel))
         .show(ui, |ui| draw(ui, app, &mut st));
 }

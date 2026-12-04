@@ -4,7 +4,7 @@
 //! the press itself.
 
 use super::fix04_follow_and_snap::write_tempo_shift_map;
-use super::{build_harness, open_copied_map};
+use super::{build_harness_with_size, open_copied_map};
 use dawsu_editor::tempo::SnapMode;
 use dawsu_test_support::Scratch;
 use eframe::egui::{Event, Modifiers, PointerButton, Pos2};
@@ -15,7 +15,7 @@ type H = Harness<'static, crate::Native>;
 fn setup(name: &str) -> (Scratch, H) {
     let scratch = Scratch::new(name);
     let map = write_tempo_shift_map(&scratch, 1000);
-    let mut harness = build_harness(&scratch);
+    let mut harness = build_harness_with_size(&scratch, super::DEFAULT_WITH_OVERVIEW);
     open_copied_map(&mut harness, map);
     harness.run_steps(2);
     {
