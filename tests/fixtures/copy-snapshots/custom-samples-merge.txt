@@ -1,0 +1,3 @@
+matched,changed,kept_from_silent,merged,muted,fallback_applied: (7, 6, 0, 1, 0, 0)
+dropped SongTime(4000.0)
+problem SaveProblem { time: SongTime(1500.0), place: SliderNode { object: ObjectId(LineId(34)), node: 1 }, kind: NeedsSampleMix([(Standard { set: Normal, sound: Hit(Finish), index: CustomIndex(0) }, 70), (Standard { set: Soft, sound: Hit(Normal), index: CustomIndex(0) }, 70), (Standard { set: Soft, sound: Hit(Clap), index: CustomIndex(0) }, 70)]) }
