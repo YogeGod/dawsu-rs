@@ -594,6 +594,8 @@ impl Native {
             self.drum_ui.force_open_picker = true;
         }
         self.inspector.mode = inspector::InspectorMode::from_flags(self.keys_mode, self.drum_view.as_ref().is_some_and(|v| v.enabled));
+        // Hitsounds/Drums Musical Typing ends when Keysounds mode starts (it has its own).
+        self.musical_typing &= !self.keys_mode;
         // The waveform arrives after the map opens: refresh the song row when it does.
         if self.song.peaks.len() != self.app.active_waveform().len() {
             self.song = timeline::song(&self.app);
@@ -1001,7 +1003,7 @@ impl Native {
         let right_tab = workspace_zones::RightZoneTab::from_pref(&self.app.preferences().right_zone_tab);
         let zone = workspace_zones::hover_zone(pointer, self.mixer_rect, self.zones, right_tab);
         // The status bar follows the active colour scheme (`#303036` in Obsidian).
-        let asked = egui::Panel::bottom("status").exact_size(32.0).frame(egui::Frame::new().fill(theme::palette().hover).inner_margin(egui::Margin::symmetric(12, 0))).show(ui, |ui| status::show(ui, &mut self.app, self.scene.as_ref(), zone, &mut self.next_problem)).inner;
+        let asked = egui::Panel::bottom("status").exact_size(32.0).frame(egui::Frame::new().fill(theme::palette().hover).inner_margin(egui::Margin::symmetric(12, 0))).show(ui, |ui| status::show(ui, &mut self.app, self.scene.as_ref(), zone, &mut self.next_problem, &mut self.musical_typing)).inner;
         if let Some(status::Ask::Audio) = asked {
             self.prefs.show_tab("audio");
         }

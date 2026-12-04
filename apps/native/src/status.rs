@@ -116,8 +116,9 @@ pub enum Ask {
     Audio,
 }
 
-/// Draws the bar. `zone` is where the pointer is (for the hints).
-pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, zone: &str, next_problem: &mut usize) -> Option<Ask> {
+/// Draws the bar. `zone` is where the pointer is (for the hints). `musical_typing` is the
+/// Hitsounds/Drums Alt+K mode: an accent chip shows while it is on, and a click ends it.
+pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, zone: &str, next_problem: &mut usize, musical_typing: &mut bool) -> Option<Ask> {
     let p = &crate::theme::palette();
     let mut ask = None;
     let has_map = scene.is_some() && app.document().is_some();
@@ -137,6 +138,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 let pads = app.preferences().step_pads_mode;
                 if ui.add_enabled(!busy, bar_button("Pads", pads)).on_hover_text("Show compact beat step pads on lane rows").clicked() {
                     app.set_step_pads_mode(!pads);
+                }
+                if *musical_typing && ui.add(bar_button("Typing", true).selected(true)).on_hover_text("Musical Typing (Alt+K): A to ; play the visible rows top-down, without recording. Click or Alt+K to turn off").clicked() {
+                    *musical_typing = false;
                 }
                 let hits = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
                 ui.label(RichText::new(hit_lane_counts(hits, scene.lane_order.len())).size(12.5).color(p.secondary));
