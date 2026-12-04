@@ -28,15 +28,6 @@ fn zoom_low(cap: f64) -> f64 {
     zoom_slider_value(1.0 / cap.max(0.05)).min(ZOOM_MAX - 1e-3)
 }
 
-/// Zooms `view` by `factor` keeping the time under `anchor_x` in place, from 0.05 ms/px out to the
-/// cap. Unlike `View::zoom_at` it has no 200 ms/px limit, so a long song still fits, as the old
-/// status-bar slider allowed.
-pub fn zoom_view(view: &mut crate::timeline::View, anchor_x: f32, factor: f64, cap: f64) {
-    let anchor = view.ms_of(anchor_x);
-    view.ms_per_px = (view.ms_per_px * factor).clamp(0.05, cap.max(0.05));
-    view.start_ms = anchor - f64::from(anchor_x) * view.ms_per_px;
-}
-
 /// Where the knob sits (0 = widest, 1 = closest) for `ms_per_px` under the cap.
 pub fn time_fraction(ms_per_px: f64, cap: f64) -> f32 {
     let low = zoom_low(cap);
