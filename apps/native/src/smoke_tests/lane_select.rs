@@ -7,6 +7,7 @@ use dawsu_foundation::SampleIdentity;
 use dawsu_test_support::Scratch;
 use eframe::egui::{self, Event, Modifiers, PointerButton};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 
 type H = Harness<'static, Native>;
 
@@ -106,4 +107,47 @@ fn a_header_drag_still_reorders_after_selection_clicks() {
     let shown: Vec<&SampleIdentity> = s.lanes.rows.iter().filter_map(|r| lanes.get(r.scene_row)).collect();
     let pos = |lane: &SampleIdentity| shown.iter().position(|l| *l == lane).unwrap();
     assert!(pos(&same[1].1) < pos(&same[0].1), "the dragged lane moved below its neighbour");
+}
+
+/// A plain click at `at`.
+fn click_at(h: &mut H, at: egui::Pos2) {
+    h.input_mut().events.push(Event::PointerMoved(at));
+    for pressed in [true, false] {
+        h.input_mut().events.push(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+    }
+    h.run_steps(2);
+}
+
+#[test]
+fn m_on_a_selected_header_mutes_all_selected_lanes() {
+    let (_s, mut h) = setup("kittest-lane-bulk-mute");
+    let rows = headers(&h);
+    click_header(&mut h, rows[0].0, Modifiers::NONE);
+    click_header(&mut h, rows[1].0, CTRL);
+    // The M button sits 62 px into the header (24 px square).
+    click_at(&mut h, egui::pos2(rows[1].0.left() + 74.0, rows[1].0.center().y));
+    let app = &h.state().app;
+    assert!(app.is_muted(&rows[0].1) && app.is_muted(&rows[1].1), "both selected lanes mute");
+    assert!(!app.is_muted(&rows[2].1), "an unselected lane stays audible");
+}
+
+#[test]
+fn removing_selected_lanes_asks_then_undoes_in_one_step() {
+    let (_s, mut h) = setup("kittest-lane-bulk-remove");
+    let rows: Vec<_> = headers(&h).into_iter().filter(|(_, lane)| h.state().app.document().unwrap().composer.deletable(lane).is_ok()).collect();
+    assert!(rows.len() >= 2);
+    click_header(&mut h, rows[0].0, Modifiers::NONE);
+    click_header(&mut h, rows[1].0, CTRL);
+    // The − button is 19 px in from the header's right edge.
+    click_at(&mut h, egui::pos2(rows[1].0.right() - 19.0, rows[1].0.center().y));
+    assert!(h.state().bulk_delete.is_some(), "a confirm opens first");
+    let hidden = |h: &H, lane: &SampleIdentity| h.state().app.document().unwrap().composer.hitsounds().is_lane_hidden(lane);
+    assert!(!hidden(&h, &rows[0].1), "nothing goes before the confirm");
+    h.get_by_label("Remove").click();
+    h.run_steps(2);
+    assert!(hidden(&h, &rows[0].1) && hidden(&h, &rows[1].1), "both lanes go together");
+    assert!(h.state().bulk_delete.is_none());
+    h.state_mut().app.command("undo");
+    h.run_steps(1);
+    assert!(!hidden(&h, &rows[0].1) && !hidden(&h, &rows[1].1), "one undo brings both back");
 }

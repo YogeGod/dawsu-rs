@@ -28,6 +28,61 @@ pub fn selected_rows(app: &Application) -> Vec<usize> {
     doc.composer.lanes.iter().enumerate().filter(|(_, lane)| picked.contains(lane)).map(|(row, _)| row).collect()
 }
 
+/// The colour keys of every selected lane's row, for a colour change on a selected header.
+pub fn picked_colour_keys(lanes: &Lanes, picked: &[usize]) -> Vec<String> {
+    lanes.rows.iter().filter(|row| row.members.iter().any(|m| picked.contains(m))).flat_map(|row| row.member_colour_keys.clone()).collect()
+}
+
+/// A bulk remove waiting for its confirm: the map, the lanes, the history version shown, and the
+/// summary the dialog shows (lanes, hits, and the lanes that will be skipped with why).
+pub struct BulkDelete {
+    pub map: std::path::PathBuf,
+    pub lanes: Vec<dawsu_foundation::SampleIdentity>,
+    pub revision: u64,
+    pub lane_count: usize,
+    pub hit_count: usize,
+    pub skipped: Vec<String>,
+}
+
+impl BulkDelete {
+    /// The pending remove for the selected lanes, or `None` without a map.
+    pub fn for_selection(app: &Application) -> Option<Self> {
+        let doc = app.document()?;
+        let lanes = app.selected_lanes();
+        let (mut lane_count, mut hit_count, mut skipped) = (0, 0, Vec::new());
+        for lane in &lanes {
+            match doc.composer.deletable(lane) {
+                Ok(hits) => (lane_count, hit_count) = (lane_count + 1, hit_count + hits),
+                Err(why) => skipped.push(format!("{} ({why})", dawsu_application::presentation::scene_lane_key(lane))),
+            }
+        }
+        Some(Self { map: doc.path.clone(), lanes, revision: doc.composer.history.version(), lane_count, hit_count, skipped })
+    }
+
+    /// The confirm window; returns true once it is answered (either way).
+    pub fn show(&self, ctx: &egui::Context, app: &mut Application) -> bool {
+        let mut done = false;
+        egui::Window::new("Remove lanes").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.label(format!("Remove {} lanes and {} hits? Undo brings them back.", self.lane_count, self.hit_count));
+            if !self.skipped.is_empty() {
+                ui.label(format!("Kept: {}", self.skipped.join(", ")));
+            }
+            ui.horizontal(|ui| {
+                if ui.add_enabled(self.lane_count > 0, egui::Button::new("Remove")).clicked() {
+                    if let Err(error) = app.delete_lanes(&self.map, &self.lanes, self.revision) {
+                        app.set_error(Some(error));
+                    }
+                    done = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    done = true;
+                }
+            });
+        });
+        done
+    }
+}
+
 /// Applies a header click on a row standing for `members`.
 pub fn apply(app: &mut Application, members: &[usize], click: LaneClick, shown: &[usize]) {
     let Some(doc) = app.document() else { return };

@@ -199,6 +199,8 @@ pub struct Native {
     add_lane: add_lane::AddLane,
     /// The lane header's right-click menu and its dialogs (Tauri `openLaneMenu`).
     lane_menu: lane_menu::LaneMenu,
+    /// The confirm for removing the selected lanes (P2-04 S2).
+    bulk_delete: Option<lane_select::BulkDelete>,
     /// Map › Copy hitsounds… (Tauri `openCopy`).
     copy: copy_dialog::CopyDialog,
     /// Map › Generate hitsound difficulty… (Tauri `openGenerate`).
@@ -294,6 +296,7 @@ impl Native {
             toasts: toasts::Stack::default(),
             add_lane: add_lane::AddLane::default(),
             lane_menu: lane_menu::LaneMenu::default(),
+            bulk_delete: None,
             copy: copy_dialog::CopyDialog::default(),
             generate: prompts::GenerateDialog::default(),
             time_sig: time_sig::TimeSignatures::default(),
@@ -1125,6 +1128,8 @@ impl Native {
                     }
                 }
                 timeline::Action::RemoveLane(key) => self.remove_lane(&key),
+                timeline::Action::RemoveSelectedLanes => self.bulk_delete = lane_select::BulkDelete::for_selection(&self.app),
+                timeline::Action::HeaderMix { row, mute } => if let Some(lane) = self.app.document().and_then(|d| d.composer.lanes.get(row).cloned()) { self.app.mix_from_header(lane, if mute { "mute" } else { "solo" }) },
                 timeline::Action::LaneMenu { row, at } => {
                     if let (Some(lane), Some(map)) = (self.lanes.rows.get(row), path.clone())
                         && !other_modal
@@ -1270,6 +1275,9 @@ impl Native {
             selection: self.scene.as_ref().and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count),
             lane_count: self.scene.as_ref().map_or(0, |s| s.lanes.len()),
         };
+        if self.bulk_delete.as_ref().is_some_and(|d| d.show(&ctx, &mut self.app)) {
+            self.bulk_delete = None;
+        }
         if let Some((item, row)) = self.lane_menu.show(&ctx, &self.lanes, &rules, path.as_deref()) {
             self.lane_item(item, row);
         }

@@ -38,6 +38,7 @@ mod generate_receipt;
 mod gain_recovery;
 mod lane_edit;
 pub mod lane_selection;
+mod lane_bulk;
 mod layers;
 mod mixes;
 mod original_snapshot;

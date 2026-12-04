@@ -34,7 +34,7 @@ impl Application {
         Ok(candidates)
     }
 
-    fn lane_edit_document(&self, expected_map: &Path) -> Result<&Document, String> {
+    pub(crate) fn lane_edit_document(&self, expected_map: &Path) -> Result<&Document, String> {
         if self.busy || self.is_stroke_open() {
             return Err("Finish the current operation before editing lanes".into());
         }
@@ -550,7 +550,7 @@ pub fn next_numbered_variant_name(existing_names: &[String], source_name: &str) 
 
 /// A lane's name as its header shows it: the mapper's own name, else the sound and its number
 /// ("Finish 3"), else a map file's name. app.js's `laneSound` names lanes the same way.
-fn lane_label(document: &Document, lane: &SampleIdentity) -> String {
+pub(crate) fn lane_label(document: &Document, lane: &SampleIdentity) -> String {
     use dawsu_foundation::{Hitsound, SliderSound, Sound};
     if let Some(name) = document.lane_layout().and_then(|layout| layout.lane_names.get(&super::project::lane_key(lane))) {
         return name.clone();

@@ -641,6 +641,8 @@ pub enum Action {
     /// A click on a lane's number strip or name: Click / Ctrl / Shift pick lanes (P2-04) and the
     /// clicked lane becomes active. `members` are the row's scene rows, `shown` every shown lane.
     SelectLane { members: Vec<usize>, click: dawsu_application::lane_selection::LaneClick, shown: Vec<usize> },
+    /// M (`mute`) or S on a one-lane header: the lane selection when the lane is in it (P2-04).
+    HeaderMix { row: usize, mute: bool },
     /// The bottom panel's Mixer tab was picked.
     OpenMixer,
     /// The bottom panel's Volume / Velocity tab was picked.
@@ -657,6 +659,8 @@ pub enum Action {
     AddLayer(usize),
     /// − on a lane's header: the lane and its hits go, in one undo step (by its source key).
     RemoveLane(String),
+    /// − on a selected lane's header with more lanes selected: ask, then remove them all in one step.
+    RemoveSelectedLanes,
     /// The fold arrow on a family's main lane.
     ToggleFamily(String),
     /// Ctrl+wheel on a lane's header: the lane (by its layout key) takes this colour, or none.
@@ -1480,7 +1484,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             actions.push(Action::LaneMenu { row: lane_index, at });
         }
         painter.rect_filled(header_rect, 0.0, crate::colour::colour32(if active { &shades.selected } else if hovered { &shades.hover } else { &shades.header }, 255));
-        if row.members.iter().any(|m| picked_rows.contains(m)) {
+        // A selected lane's header acts on every selected lane (P2-04 S2): colour, M/S and remove.
+        let row_picked = row.members.iter().any(|m| picked_rows.contains(m));
+        let colour_keys = if row_picked { crate::lane_select::picked_colour_keys(lanes_data, &picked_rows) } else { row.member_colour_keys.clone() };
+        if row_picked {
             crate::lane_select::paint_selected(&painter, header_rect);
         }
         // Tauri's row start: the folder's grey spine, the lane number on the lane's strip colour, then
@@ -1497,7 +1504,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         num_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Track color strip {number} {}", row.name)));
         if num_resp.on_hover_text("Alt-click to choose track color").clicked() {
             if ui.input(|i| i.modifiers.alt) {
-                actions.push(Action::OpenTrackColor { keys: row.member_colour_keys.clone(), label: row.name.clone(), current: row.colour.clone(), at: num.right_bottom() });
+                actions.push(Action::OpenTrackColor { keys: colour_keys.clone(), label: row.name.clone(), current: row.colour.clone(), at: num.right_bottom() });
             } else {
                 actions.push(Action::SelectLane { members: row.members.clone(), click: crate::lane_select::click_of(ui), shown: crate::lane_select::shown_rows(lanes_data) });
             }
@@ -1518,14 +1525,14 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             object_lines(top, top + ROW_H);
         }
         if let Some((_, step)) = header_wheel.filter(|(y, _)| (top..top + ROW_H).contains(y)) {
-            actions.push(Action::Colour { keys: row.member_colour_keys.clone(), colour: crate::colour::cycle_lane_colour(row.colour.as_deref(), step) });
+            actions.push(Action::Colour { keys: colour_keys.clone(), colour: crate::colour::cycle_lane_colour(row.colour.as_deref(), step) });
         }
         // Mute (lit in the accent) and Solo (in the warning yellow), as Tauri's.
         if mute_solo(ui, Pos2::new(rect.left() + 62.0 + indent, mid), "M", row.muted, p.accent, &format!("Mute {}", row.name), row.scene_row) {
-            actions.push(Action::Mute(row.keys.clone()));
+            actions.push(if row.members.len() == 1 { Action::HeaderMix { row: row.scene_row, mute: true } } else { Action::Mute(row.keys.clone()) });
         }
         if mute_solo(ui, Pos2::new(rect.left() + 90.0 + indent, mid), "S", row.solo, p.warning, &format!("Solo {}", row.name), row.scene_row) {
-            actions.push(Action::Solo(row.keys.clone()));
+            actions.push(if row.members.len() == 1 { Action::HeaderMix { row: row.scene_row, mute: false } } else { Action::Solo(row.keys.clone()) });
         }
         // The header's end: VST, + and − (Tauri `LaneHeaders`), right to left.
         let mut right = time_left - 4.0;
@@ -1535,7 +1542,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             let minus = Rect::from_min_size(Pos2::new(right, mid - 9.0), egui::vec2(14.0, 18.0));
             let tip = format!("Remove {}", row.name);
             if ui.add_enabled_ui(can_delete && !busy, |ui| ui.put(minus, egui::Button::new(egui::RichText::new("−").family(crate::theme::semi_family()).color(p.muted)).frame(false))).inner.on_hover_text(&tip).on_disabled_hover_text(format!("{tip}: not while busy or for a protected lane")).clicked() {
-                actions.push(Action::RemoveLane(row.source_key.clone()));
+                actions.push(if row_picked && picked_rows.len() > 1 { Action::RemoveSelectedLanes } else { Action::RemoveLane(row.source_key.clone()) });
             }
         }
         if row.can_add_layer {
@@ -1591,7 +1598,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         };
         if ui.interact(name_rect, ui.scope_id().with(("lane-name", row.scene_row)), Sense::click()).on_hover_text(name_tip).clicked() {
             if ui.input(|i| i.modifiers.alt) {
-                actions.push(Action::OpenTrackColor { keys: row.member_colour_keys.clone(), label: row.name.clone(), current: row.colour.clone(), at: name_rect.left_bottom() });
+                actions.push(Action::OpenTrackColor { keys: colour_keys.clone(), label: row.name.clone(), current: row.colour.clone(), at: name_rect.left_bottom() });
             } else {
                 actions.push(Action::SelectLane { members: row.members.clone(), click: crate::lane_select::click_of(ui), shown: crate::lane_select::shown_rows(lanes_data) });
             }
