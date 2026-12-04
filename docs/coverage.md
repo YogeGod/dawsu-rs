@@ -7,6 +7,10 @@ rustup component `llvm-tools-preview`.
 ## Commands
 
 ```sh
+# One-time setup
+cargo install cargo-llvm-cov --locked
+rustup component add llvm-tools-preview
+
 # Coverage run (separate target dir, so the normal build cache stays untouched)
 CARGO_LLVM_COV_TARGET_DIR=E:/dawsu-build/cov-target \
   cargo llvm-cov nextest --workspace --summary-only --no-fail-fast
@@ -15,6 +19,7 @@ CARGO_LLVM_COV_TARGET_DIR=E:/dawsu-build/cov-target \
 CARGO_LLVM_COV_TARGET_DIR=E:/dawsu-build/cov-target cargo llvm-cov report --json --summary-only --output-path cov-summary.json
 CARGO_LLVM_COV_TARGET_DIR=E:/dawsu-build/cov-target cargo llvm-cov report --lcov --output-path lcov.info
 CARGO_LLVM_COV_TARGET_DIR=E:/dawsu-build/cov-target cargo llvm-cov report --html --output-dir html
+# (the HTML entry page lands at html/html/index.html)
 
 # Baseline for comparison
 cargo nextest run --workspace --no-fail-fast
@@ -27,13 +32,19 @@ The reports themselves are not committed.
 | Run | Build | Tests (nextest Summary) | Wall total | Result |
 |---|---|---|---|---|
 | Normal `cargo nextest run --workspace` (warm shared cache) | 3m 53s | 64.9 s | 5m 13s | 1766 passed, 11 skipped |
-| `cargo llvm-cov nextest --workspace` (cold, instrumented) | 8m 49s | 54.1 s | 10m 09s | 1766 passed, 11 skipped |
+| `cargo llvm-cov nextest --workspace` (warm `cov-target`, second run) | 2m 47s | 44.5 s | 3m 46s | 1766 passed, 11 skipped |
+| `cargo llvm-cov nextest --workspace` (cold `cov-target`, first run) | 8m 49s | 54.1 s | 10m 09s | 1766 passed, 11 skipped |
 
-- The baseline build was incremental on the warm shared target dir. The coverage build was a cold build with
-  instrumentation. A repeat coverage run on a warm `cov-target` would be much faster.
-- Instrumented tests were not measurably slower. The run-to-run spread is bigger than the difference.
+- Compare the two warm rows. `cargo llvm-cov` rebuilds the 17 workspace crates on every run (dependencies stay
+  cached), so a warm coverage run took 3m 46s against 5m 13s for the warm normal run on this machine.
+  The cold row is the one-time cost of filling a fresh `cov-target`.
+- Wall times include build, tests and report, and come from one run each on a machine shared with other work.
+  In these runs the instrumented tests did not take longer than the normal ones.
+- The warm re-run gave 82.04% lines (20 592 uncovered, against 20 582 in the first run); the numbers below come
+  from the first run.
 - Disk: `E:/dawsu-build/cov-target` is **14.5 GB** after the run. Delete it when it is no longer needed.
-- The `test` profile in this workspace is `optimized + debuginfo`; both runs used it.
+- There is no `[profile.test]`, so `test` inherits `[profile.dev]` (`opt-level = 1`, dependencies `opt-level = 3`,
+  debuginfo on). Cargo prints it as `optimized + debuginfo`. All runs used it.
 
 ## Totals
 
@@ -66,12 +77,33 @@ The reports themselves are not committed.
 | crates/dawsu-test-support | 2 | 709 | 41 | 94.2% |
 
 "Lines" are instrumented lines in the report, not raw file lines. Inline `#[cfg(test)]` modules are counted and
-are usually fully covered, so they push a file's percentage up.
+are usually fully covered, so they push a file's percentage up. The `apps/native` row also includes the headless UI
+tests in `apps/native/src/smoke_tests/*.rs` (22 files, 6 651 lines, 92.2%). Without those files the workspace
+total is **81.42%** lines (87 929 / 107 991).
 
-## Top 10 gaps (most uncovered lines)
+## Top 10 gaps
 
-Rule: non-test files (no `tests/` dir, no `*_tests.rs`/`tests.rs`) with at least 150 instrumented lines, sorted by
-the number of uncovered lines.
+Both lists use the same filter: non-test files (no `tests/` dir, no `*_tests.rs`/`tests.rs`, no `smoke_tests/`)
+with at least 150 instrumented lines.
+
+### Lowest coverage (sorted by line coverage, lowest first)
+
+| # | File | Lines | Uncovered | Coverage |
+|---|---|---|---|---|
+| 1 | apps/native/src/sound_sets.rs | 295 | 280 | 5.1% |
+| 2 | apps/native/src/shared_base.rs | 412 | 352 | 14.6% |
+| 3 | apps/native/src/bounce.rs | 340 | 285 | 16.2% |
+| 4 | apps/native/src/popovers.rs | 152 | 127 | 16.4% |
+| 5 | crates/dawsu-audio/src/mme.rs | 301 | 232 | 22.9% |
+| 6 | apps/native/src/drum_vst.rs | 242 | 185 | 23.6% |
+| 7 | crates/dawsu-audio/src/directsound.rs | 340 | 239 | 29.7% |
+| 8 | apps/native/src/spectrum.rs | 157 | 101 | 35.7% |
+| 9 | apps/native/src/stems.rs | 310 | 191 | 38.4% |
+| 10 | apps/native/src/start.rs | 1 263 | 696 | 44.9% |
+
+The MME and DirectSound backends need real audio devices, so low numbers there are expected.
+
+### Most uncovered lines (sorted by uncovered line count, highest first)
 
 | # | File | Lines | Uncovered | Coverage |
 |---|---|---|---|---|
@@ -85,11 +117,6 @@ the number of uncovered lines.
 | 8 | crates/dawsu-application/src/mixer_fx.rs | 1 471 | 432 | 70.6% |
 | 9 | crates/dawsu-application/src/drum_editing.rs | 782 | 409 | 47.7% |
 | 10 | apps/native/src/inspector.rs | 822 | 397 | 51.7% |
-
-Lowest percentage (same filter): `apps/native/src/sound_sets.rs` 5.1%, `apps/native/src/shared_base.rs` 14.6%,
-`apps/native/src/bounce.rs` 16.2%, `apps/native/src/popovers.rs` 16.4%, `crates/dawsu-audio/src/mme.rs` 22.9%,
-`apps/native/src/drum_vst.rs` 23.6%, `crates/dawsu-audio/src/directsound.rs` 29.7%.
-The MME and DirectSound backends need real audio devices, so low numbers there are expected.
 
 ## Earlier guesses, checked
 
