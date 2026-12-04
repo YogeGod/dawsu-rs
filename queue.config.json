@@ -19,10 +19,11 @@
   "_gates": "Shell commands the tracks run before delivery (gates.mjs --quick / --full). Empty lists = no gates. precheck (gates.mjs --precheck) runs first and stops at the first red check; null = the standard checks, or a list where {changed} = the changed files and {file} = once per file.",
   "gates": {
     "quick": [
-      "cargo check --workspace --tests --message-format=short"
+      "cargo check --workspace --tests --message-format=short",
+      "cargo test -p dawsu-application --test busy_guard --locked --quiet"
     ],
     "full": [
-      "node tools/verify-handoff.mjs --auto"
+      "node tools/verify-handoff.mjs --auto --nextest"
     ],
     "precheck": null,
     "precheckBudgetSec": 120,
@@ -357,10 +358,10 @@
     "drift": true,
     "ignoreNames": [],
     "folderDepth": 2,
-    "driftGap": false,
+    "driftGap": true,
     "driftGapFiles": 4,
     "driftGapShare": 40,
-    "driftWarn": false
+    "driftWarn": true
   },
   "_catalog": "Project catalog in docs/queue/catalog/ (stack.md, reuse.md, decisions/D-0001-<slug>.md), tracked in git and written with ravenseat catalog init|show|check|accept. Only the owner accepts a design choice (accept --by owner, never from a track). doctor: one WARN row when catalog check finds an error. planLinks: a plan entry's decisions are checked against the catalog (a warning). missionExcerpt and reviewExcerpt: the part of the catalog that meets a task's files goes into its mission and its review package, at most excerptTokens tokens (200 to 6000), with the size in its heading. index (off by default): an index of the code's exports and @shared helpers, cached by file sha in the data folder, adds the tagged helpers in the task's folders to the excerpt and the near names (V1b) to the review package; ravenseat catalog find works without it. checks: receive runs each design choice's check rule (forbid, hit and miss examples, mode warn or stop) against the delivery's added lines; only an owner-accepted choice gives more than a note. checkStop (off by default): an accepted choice with mode stop stops merge, merge --allow-catalog on the owner's word (logged). gateAfter (2 to 20): the same rule broken in this many tasks proposes a GATE task, only with learning.proposals on. false turns a part off; only checks off weakens a protection.",
   "catalog": {
@@ -447,7 +448,7 @@
     "mascot": "chatty",
     "showCloud": true,
     "blockedColumn": false,
-    "panelMode": "float"
+    "panelMode": "beside"
   },
   "_updates": "check: look for a newer ravenseat on GitHub at most once per 24 hours (a plain GET, nothing about you is sent). The board shows a banner, ravenseat show and doctor one line; show only reads the cache. false turns it off (so does the old name board.updateCheck false); it never stops any work.",
   "updates": {
@@ -464,6 +465,7 @@
     "cloud": false,
     "follow": false
   },
-  "ownerQuestions": {"mode":"dialog"},
-  "learning": {"proposals":true}
+  "ownerQuestions": {"mode":"remind"},
+  "learning": {"proposals":true},
+  "processGuard": {"autoKill":true}
 }
