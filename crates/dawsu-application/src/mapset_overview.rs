@@ -586,6 +586,9 @@ fn lookup_stars(
 }
 
 /// Every `.osu` file in the folder except the open one; `None` when cancelled.
+/// Sibling difficulties are read as they are on disk, so their folder listing is the disk alone
+/// (pending samples belong to the open document's session).
+#[allow(clippy::disallowed_methods)]
 fn read_rows(input: &JobInput) -> Option<Vec<(DiffSummary, bool)>> {
     let mut out = Vec::new();
     let Ok(entries) = std::fs::read_dir(&input.folder) else { return Some(out) };
