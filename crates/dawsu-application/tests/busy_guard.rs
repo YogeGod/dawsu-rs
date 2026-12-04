@@ -16,23 +16,23 @@ use std::fs;
 const NOT_IN_IS_BUSY: &[(&str, &str)] = &[
     (
         "vst3_scan",
-        "scans plug-in folders into memory; the result is applied on the UI thread by poll()",
+        "not in is_busy when this gate was added; plug-in scan, no file write seen in the worker at GATE-1",
     ),
     (
         "keysounds_vst3_load",
-        "loads a plug-in into the host process; writes no files",
+        "not in is_busy when this gate was added; plug-in load, no file write seen in the worker at GATE-1",
     ),
     (
         "mixer_fx_add",
-        "loads a mixer FX plug-in into the host process; writes no files",
+        "not in is_busy when this gate was added; FX plug-in load, no file write seen in the worker at GATE-1",
     ),
     (
         "mixer_fx_restore",
-        "reloads mixer FX plug-ins into the host process; writes no files",
+        "not in is_busy when this gate was added; FX plug-in reload, no file write seen in the worker at GATE-1",
     ),
     (
         "keysounds_preview_rx",
-        "renders a preview clip into memory; writes no files",
+        "not in is_busy when this gate was added; preview clip, no file write seen in the worker at GATE-1",
     ),
     (
         "drum_vst_bounce",
@@ -105,7 +105,10 @@ fn fn_body<'a>(src: &'a str, signature: &str) -> &'a str {
 }
 
 fn reads_slot(body: &str, slot: &str) -> bool {
-    body.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+    // A slot named only in a `//` comment is not read.
+    body.lines()
+        .map(|line| line.split_once("//").map_or(line, |(code, _)| code))
+        .flat_map(|code| code.split(|c: char| !(c.is_alphanumeric() || c == '_')))
         .any(|word| word == slot)
 }
 
