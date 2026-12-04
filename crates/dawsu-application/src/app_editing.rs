@@ -870,7 +870,7 @@ impl Application {
         if d.path != expected_map || current != Some(expected_lane) {
             return Err("The active lane changed while choosing a sample.".into());
         }
-        let member_lanes = self.lane_members(self.active_lane)?;
+        let member_lanes = self.lane_members(self.active_lane, self.drum_row_groups.as_ref())?;
         let primary_lane = member_lanes[0].clone();
         let single = member_lanes.iter().all(|l| l == &primary_lane);
         let d = self.document.as_ref().expect("checked above");
@@ -923,26 +923,30 @@ impl Application {
 
     /// Replaces the lane at composer row `lane_row` (and the lanes merged into its drum row) with
     /// `staged`, as `replace_lane_sample` does, without its guards and without touching the
-    /// active lane, the status or the audio graph. Returns the replacement lane.
+    /// active lane, the status or the audio graph. The drum rows are `groups`. Returns the
+    /// replacement lane.
     pub(crate) fn replace_lane_with_staged(
         &mut self,
         lane_row: usize,
         staged: crate::lane_edit::StagedSample,
+        groups: Option<&crate::drum_view::DrumRowGroups>,
     ) -> Result<SampleIdentity, String> {
-        let member_lanes = self.lane_members(lane_row)?;
+        let member_lanes = self.lane_members(lane_row, groups)?;
         let replacement = self.stage_backing(&member_lanes[0], staged)?;
         self.swap_member_lanes(&member_lanes, &replacement);
         Ok(replacement)
     }
 
-    /// The lane at `lane_row` and, in Drums view, the lanes merged into its drum row; the first
-    /// is the primary. Refuses slider body lanes.
-    fn lane_members(&self, lane_row: usize) -> Result<Vec<SampleIdentity>, String> {
+    /// The lane at `lane_row` and the lanes merged into its drum row in `groups`; the first is
+    /// the primary. Refuses slider body lanes.
+    fn lane_members(
+        &self,
+        lane_row: usize,
+        groups: Option<&crate::drum_view::DrumRowGroups>,
+    ) -> Result<Vec<SampleIdentity>, String> {
         let d = self.document.as_ref().ok_or("Open a difficulty first.")?;
         let lane = d.composer.lanes.get(lane_row).ok_or("That lane does not exist.")?;
-        let member_lanes: Vec<SampleIdentity> = self
-            .drum_row_groups
-            .as_ref()
+        let member_lanes: Vec<SampleIdentity> = groups
             .and_then(|g| g.members_for_row(lane_row))
             .map(|rows| {
                 rows.iter()
