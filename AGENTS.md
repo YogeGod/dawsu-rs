@@ -35,6 +35,7 @@ Repo rules for coding agents. Cross-platform (Windows, macOS, Linux), LF line en
 
 Read only what matches the task:
 - **Crate-local rules:** `crates/*/AGENTS.md`, `apps/native/AGENTS.md`
+- **Research (osu! vocabulary, hitsounder voice, roadmap source):** [docs/research/](docs/research/) — read before writing UI labels or user docs
 - **Docs:** [docs/FEATURE-COVERAGE.md](docs/FEATURE-COVERAGE.md), [docs/PRODUCT.md](docs/PRODUCT.md), [docs/DESIGN.md](docs/DESIGN.md), [README.md](README.md)
 - **Skills & reviewers:** [.agents/](.agents/) (`skills/`, `agents/`, `skills.json`)
 - **Oracle tool:** [tools/lazer-oracle/README.md](tools/lazer-oracle/README.md)
