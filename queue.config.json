@@ -448,7 +448,10 @@
     "mascot": "chatty",
     "showCloud": true,
     "blockedColumn": false,
-    "panelMode": "beside"
+    "panelMode": "beside",
+    "quickFilters": true,
+    "structuredSearch": true,
+    "titleCount": true
   },
   "_updates": "check: look for a newer ravenseat on GitHub at most once per 24 hours (a plain GET, nothing about you is sent). The board shows a banner, ravenseat show and doctor one line; show only reads the cache. false turns it off (so does the old name board.updateCheck false); it never stops any work.",
   "updates": {

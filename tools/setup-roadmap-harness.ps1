@@ -414,7 +414,7 @@ paths:
 $HarnessSection = @'
 # dawsu-rs — Agent Operating Manual
 
-Windows Rust + egui 0.37 osu! hitsounding & keysounding DAW (`E:/GitHub/dawsu-rs`). The UI app is `apps/native` (package `dawsu-native`).
+Windows Rust + egui 0.37 osu! hitsounding & keysounding DAW (GitHub `YogeGod/dawsu-rs`; local checkout path in `AGENTS.local.md`). The UI app is `apps/native` (package `dawsu-native`).
 Model policy: Opus 5.5 (`opus`) for all slices and subagents (`medium` default effort; `high` on complex DSP/rendering slices; `low` on `crate-scout`).
 
 ## Build & Verify Commands (Prefer Targeted Crate Scope)
