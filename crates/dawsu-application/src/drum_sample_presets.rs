@@ -316,7 +316,8 @@ pub(crate) fn save_kit_as_preset(
     let (id, created) = save_preset(data_root, name, &rows, audio)?;
     let saved_as = list(data_root).into_iter().find(|p| p.id == id).map(|p| p.name).unwrap_or_default();
     let mut status = if created {
-        format!("Saved {count} samples as sample preset \"{saved_as}\".")
+        let samples = if count == 1 { "sample" } else { "samples" };
+        format!("Saved {count} {samples} as sample preset \"{saved_as}\".")
     } else {
         format!("These samples are already saved as sample preset \"{saved_as}\".")
     };

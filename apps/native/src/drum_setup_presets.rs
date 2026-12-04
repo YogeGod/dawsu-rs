@@ -32,6 +32,7 @@ impl PresetsUi {
         self.save_name = None;
         self.confirm_delete = None;
         self.fitting = None;
+        self.status = None;
     }
 }
 
@@ -45,10 +46,12 @@ pub fn poll_import(app: &mut Application, drums: &mut DrumView) {
 
 /// `1.2 MB`, `340 KB`.
 pub(crate) fn size_label(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 {
+    if bytes == 0 {
+        "0 KB".into()
+    } else if bytes >= 1024 * 1024 {
         format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
     } else {
-        format!("{} KB", bytes.div_ceil(1024).max(1))
+        format!("{} KB", bytes.div_ceil(1024))
     }
 }
 
@@ -179,7 +182,8 @@ mod tests {
 
     #[test]
     fn sizes_read_plainly() {
-        assert_eq!(size_label(0), "1 KB");
+        assert_eq!(size_label(0), "0 KB");
+        assert_eq!(size_label(1), "1 KB");
         assert_eq!(size_label(1500), "2 KB");
         assert_eq!(size_label(5 * 1024 * 1024 + 200_000), "5.2 MB");
     }

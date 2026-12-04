@@ -1170,12 +1170,21 @@ impl DrumView {
         app: &Application,
         scene_lanes: Option<SceneLaneKeys<'_>>,
     ) -> Option<DecoratedDrumView> {
+        self.decorated_view(app, scene_lanes, false)
+    }
+
+    fn decorated_view(
+        &self,
+        app: &Application,
+        scene_lanes: Option<SceneLaneKeys<'_>>,
+        even_when_off: bool,
+    ) -> Option<DecoratedDrumView> {
         let document = app.document()?;
         let kit = self.kit_for(document)?;
         crate::drum_view_snapshot::build_decorated_view(
             ViewBuildContext {
                 preset: &kit.preset,
-                enabled: kit.enabled,
+                enabled: kit.enabled || even_when_off,
                 auto_detect: self.auto_detect,
                 hide_unassigned: self.hide_unassigned,
                 library: &self.library,
@@ -1188,6 +1197,17 @@ impl DrumView {
     /// Convenience helper for UI shells (like `apps/native`) that render directly from `Application`
     /// without building a full JSON scene first.
     pub fn build_view(&self, app: &Application, include_scene: bool) -> Option<DecoratedDrumView> {
+        self.build_view_with(app, include_scene, false)
+    }
+
+    /// The drum map of this difficulty and its shown drum rows, whether or not the Drums view is
+    /// on: Drum Map Setup's sample presets work from Hitsounds mode too.
+    pub(crate) fn rows_even_when_off(&self, app: &Application) -> Option<(&DrumMap, DecoratedDrumView)> {
+        let kit = self.kit_for(app.document()?)?;
+        Some((&kit.preset, self.build_view_with(app, true, true)?))
+    }
+
+    fn build_view_with(&self, app: &Application, include_scene: bool, even_when_off: bool) -> Option<DecoratedDrumView> {
         let document = app.document()?;
         if !include_scene {
             return self.build_decorated_view(app, None);
@@ -1205,7 +1225,7 @@ impl DrumView {
                 (scene_lane_key(slot), scene_lane_key(lane))
             })
             .collect();
-        self.build_decorated_view(app, Some((&lane_order, &lane_keys)))
+        self.decorated_view(app, Some((&lane_order, &lane_keys)), even_when_off)
     }
 }
 

@@ -85,8 +85,13 @@ impl DrumView {
                 let name = app.sample_presets().iter().find(|p| p.id == id).map(|p| p.name.clone());
                 let name = name.ok_or("This sample preset is gone. The list is refreshed.")?;
                 app.request_preset_write(move |root| {
-                    crate::drum_sample_presets::delete_preset(root, &id)
-                        .map(|_| format!("Deleted sample preset \"{name}\"."))
+                    crate::drum_sample_presets::delete_preset(root, &id).map(|deleted| {
+                        if deleted {
+                            format!("Deleted sample preset \"{name}\".")
+                        } else {
+                            format!("Sample preset \"{name}\" was already gone.")
+                        }
+                    })
                 })?;
             }
         }
@@ -96,10 +101,10 @@ impl DrumView {
     /// Each shown drum row with a lane, once per lane. Rows resolve through the drum view's own
     /// slot-aware row-to-lane lookup.
     fn row_lanes(&self, app: &Application) -> Vec<RowLane> {
-        let (Some(document), Some(map)) = (app.document(), self.active_map(app)) else {
+        let Some(document) = app.document() else {
             return Vec::new();
         };
-        let Some(rows) = self.build_view(app, true).and_then(|view| view.drum_rows) else {
+        let Some((map, Some(rows))) = self.rows_even_when_off(app).map(|(map, view)| (map, view.drum_rows)) else {
             return Vec::new();
         };
         let model = document.composer.hitsounds();
@@ -640,7 +645,7 @@ mod tests {
         f.assign(0, "BeatmapFile|drum-hitnormal.wav");
         f.assign(1, "BeatmapFile|drum-hitnormal.wav");
         let status = f.save_as("Mine").unwrap();
-        assert!(status.starts_with("Saved 1 samples as sample preset \"Mine\"."), "{status}");
+        assert!(status.starts_with("Saved 1 sample as sample preset \"Mine\"."), "{status}");
         let preset = the_only_preset(&f);
         assert_eq!(preset.audio.len(), 1, "one entry per lane");
         assert_eq!(preset.audio[0].bytes, kick_bytes);
