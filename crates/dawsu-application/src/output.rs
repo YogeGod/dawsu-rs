@@ -1224,6 +1224,8 @@ pub struct WritePlan {
     pub details: Vec<String>,
     /// Copy's counts per target, in target order. Empty for Generate.
     pub targets: Vec<TargetCounts>,
+    /// Copy's per-moment outcomes per target path, in target order. Empty for Generate.
+    pub(crate) moments: Vec<(PathBuf, Vec<dawsu_hitsounding::copy::MomentReport>)>,
     /// The target difficulties whose per-difficulty project should start with HS mode on.
     pub(super) hs_mode_targets: Vec<PathBuf>,
     /// Non-blocking osu! Ranking Criteria & playback warnings for newly staged mixes.
@@ -1955,7 +1957,7 @@ pub(super) fn generate_report_for_version(
                 generation,
                 include_slider_audio,
                 details: vec![details.into()],
-                targets: Vec::new(),
+                targets: Vec::new(), moments: Vec::new(),
                 hs_mode_targets: vec![target.clone()],
                 sample_warnings: Vec::new(),
                 export_index_schema: mixes.index_schema,
@@ -1978,7 +1980,7 @@ pub fn new_diff(source: &Source, name: &str) -> Result<WritePlan, String> {
             // It opens in HS mode, which writes on objects only: its lines must name the skin samples.
             dawsu_hitsounding::generate::skin_index_timing(&mut file);
             let target_path = source.path.parent().ok_or_else(|| "Missing mapset folder".to_string())?.join(file_name);
-            Ok(WritePlan{label:"New hitsound difficulty".into(),mixes:Vec::new(),pending:Vec::new(),ledger:None,combinations:Vec::new(),targets:Vec::new(),generation:None,generated:None,include_slider_audio:false,files:vec![PlannedFile::new(target_path.clone(),file,None,VerifyExpectation::NewEmptyDiff,false,Some(&source.file),None)],details:vec!["All gameplay objects are removed in the new difficulty; the source stays unchanged.".into()],hs_mode_targets:vec![target_path],sample_warnings:Vec::new(),export_index_schema:Default::default(),tick_writes:Default::default(),verification:Default::default(),pending_snapshot:None,source:source.path.clone(),version:source.version})
+            Ok(WritePlan{label:"New hitsound difficulty".into(),mixes:Vec::new(),pending:Vec::new(),ledger:None,combinations:Vec::new(),targets:Vec::new(),moments:Vec::new(),generation:None,generated:None,include_slider_audio:false,files:vec![PlannedFile::new(target_path.clone(),file,None,VerifyExpectation::NewEmptyDiff,false,Some(&source.file),None)],details:vec!["All gameplay objects are removed in the new difficulty; the source stays unchanged.".into()],hs_mode_targets:vec![target_path],sample_warnings:Vec::new(),export_index_schema:Default::default(),tick_writes:Default::default(),verification:Default::default(),pending_snapshot:None,source:source.path.clone(),version:source.version})
         },other=>Err(crate::refusals::new_difficulty(&other))
     }
 }
@@ -2117,7 +2119,7 @@ fn copy_after(
         include_slider_audio: false,
         files: Vec::new(),
         details: Vec::new(),
-        targets: Vec::new(),
+        targets: Vec::new(), moments: Vec::new(),
         hs_mode_targets: Vec::new(),
         sample_warnings: Vec::new(),
         export_index_schema: source.export_index_schema.clone(),
@@ -2188,6 +2190,7 @@ fn copy_after(
                     muted: target.muted,
                     fallback_applied: target.fallback_applied,
                 });
+                plan.moments.push((path.clone(), target.moments));
                 plan.details.push(format!(
                     "{}: {} matched, {} unmatched source moments",
                     display_file_name(&path),
@@ -2358,7 +2361,7 @@ pub(super) fn export_report(
         generated: Some(generated),
         include_slider_audio: base.include_slider_audio,
         details,
-        targets: plan.targets,
+        targets: plan.targets, moments: plan.moments,
         hs_mode_targets: base.hs_mode_targets,
         sample_warnings: Vec::new(),
         export_index_schema: merged_schema,
@@ -2409,7 +2412,7 @@ mod tests {
             generated: None,
             include_slider_audio: false,
             details: Vec::new(),
-            targets: Vec::new(),
+            targets: Vec::new(), moments: Vec::new(),
             hs_mode_targets: Vec::new(),
             sample_warnings: Vec::new(),
             export_index_schema: Default::default(),

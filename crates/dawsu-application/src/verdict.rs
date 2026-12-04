@@ -1,0 +1,164 @@
+//! Honest per-target Export verdict (P3-01 S2): did any source moment land in this target, and
+//! did its read-back pass? The summary card is green only when every included target is `Ok`.
+
+use crate::output::{FileVerificationReport, WritePlan};
+use dawsu_hitsounding::copy::{MomentOutcome, MomentReport};
+use std::path::PathBuf;
+
+/// Why no source moment landed in a target.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NothingLandedReason {
+    /// The target difficulty has no hit objects to land on.
+    TargetEmpty,
+    /// Every source moment missed Match within; `nearest_ms` is the smallest miss distance.
+    AllOutsideTolerance { nearest_ms: f64 },
+}
+
+/// One target's Export verdict, highest precedence first.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TargetVerdict {
+    ReadBackFailed,
+    Refused,
+    NotCopied,
+    NothingLanded(NothingLandedReason),
+    Ok,
+}
+
+/// Precedence: ReadBackFailed > Refused > NotCopied > NothingLanded > Ok. A moment has landed when
+/// it is Matched, displaced by a later moment, or placed on a slider body. An empty `moments`
+/// (the source has no moments, or Copy hitsounds is off) is `Ok`: there was nothing to copy.
+pub fn target_verdict(
+    moments: &[MomentReport],
+    refused: bool,
+    copied: bool,
+    verification: Option<&FileVerificationReport>,
+) -> TargetVerdict {
+    if verification.is_some_and(|v| !v.passed) {
+        return TargetVerdict::ReadBackFailed;
+    }
+    if refused {
+        return TargetVerdict::Refused;
+    }
+    if !copied {
+        return TargetVerdict::NotCopied;
+    }
+    let landed = moments.iter().any(|m| {
+        matches!(
+            m.outcome,
+            MomentOutcome::Matched { .. } | MomentOutcome::DisplacedByLaterMoment { .. } | MomentOutcome::OnSliderBody { .. }
+        )
+    });
+    if moments.is_empty() || landed {
+        return TargetVerdict::Ok;
+    }
+    let nearest = moments
+        .iter()
+        .filter_map(|m| match m.outcome {
+            MomentOutcome::OutsideTolerance { distance_ms, .. } => Some(distance_ms),
+            _ => None,
+        })
+        .reduce(f64::min);
+    TargetVerdict::NothingLanded(match nearest {
+        Some(nearest_ms) => NothingLandedReason::AllOutsideTolerance { nearest_ms },
+        None => NothingLandedReason::TargetEmpty,
+    })
+}
+
+impl WritePlan {
+    /// Copy's verdict per target, in target order. Refused and not-copied targets never reach a
+    /// plan (a refusal aborts the whole Export), so only read-back, nothing-landed and Ok show up.
+    pub fn target_verdicts(&self) -> Vec<(PathBuf, TargetVerdict)> {
+        self.moments
+            .iter()
+            .map(|(path, moments)| {
+                let verification = self.files.iter().find(|f| f.path == *path).and_then(|f| f.verification());
+                (path.clone(), target_verdict(moments, false, true, verification))
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dawsu_foundation::SongTime;
+
+    fn at(ms: i32, outcome: MomentOutcome) -> MomentReport {
+        MomentReport { source_time: SongTime::from_ms(f64::from(ms)), outcome }
+    }
+    fn matched(ms: i32) -> MomentReport {
+        at(ms, MomentOutcome::Matched { target_time: SongTime::from_ms(f64::from(ms)), distance_ms: 0.0 })
+    }
+    fn outside(ms: i32, distance_ms: f64) -> MomentReport {
+        at(ms, MomentOutcome::OutsideTolerance { nearest_target: SongTime::from_ms(f64::from(ms)), distance_ms })
+    }
+    fn report(passed: bool) -> FileVerificationReport {
+        FileVerificationReport { passed, ..Default::default() }
+    }
+
+    #[test]
+    fn read_back_failure_beats_every_other_verdict() {
+        let failed = report(false);
+        assert_eq!(target_verdict(&[outside(0, 9.0)], true, false, Some(&failed)), TargetVerdict::ReadBackFailed);
+        assert_eq!(target_verdict(&[matched(0)], false, true, Some(&failed)), TargetVerdict::ReadBackFailed);
+    }
+
+    #[test]
+    fn refused_beats_not_copied_and_nothing_landed() {
+        let passed = report(true);
+        assert_eq!(target_verdict(&[outside(0, 9.0)], true, false, Some(&passed)), TargetVerdict::Refused);
+        assert_eq!(target_verdict(&[matched(0)], true, true, None), TargetVerdict::Refused);
+    }
+
+    #[test]
+    fn not_copied_beats_nothing_landed() {
+        assert_eq!(target_verdict(&[outside(0, 9.0)], false, false, None), TargetVerdict::NotCopied);
+        assert_eq!(target_verdict(&[matched(0)], false, false, Some(&report(true))), TargetVerdict::NotCopied);
+    }
+
+    #[test]
+    fn an_empty_target_lands_nothing_even_when_read_back_passes() {
+        let moments = [at(0, MomentOutcome::NoTarget), at(500, MomentOutcome::NoTarget)];
+        assert_eq!(
+            target_verdict(&moments, false, true, Some(&report(true))),
+            TargetVerdict::NothingLanded(NothingLandedReason::TargetEmpty)
+        );
+    }
+
+    #[test]
+    fn all_outside_tolerance_reports_the_nearest_miss() {
+        let moments = [outside(0, 30.0), outside(500, 12.0), outside(1000, 250.0)];
+        assert_eq!(
+            target_verdict(&moments, false, true, Some(&report(true))),
+            TargetVerdict::NothingLanded(NothingLandedReason::AllOutsideTolerance { nearest_ms: 12.0 })
+        );
+    }
+
+    #[test]
+    fn landed_moments_give_ok() {
+        assert_eq!(target_verdict(&[matched(0)], false, true, Some(&report(true))), TargetVerdict::Ok);
+        let displaced = at(0, MomentOutcome::DisplacedByLaterMoment { target_time: SongTime::from_ms(0.0) });
+        assert_eq!(target_verdict(&[displaced], false, true, None), TargetVerdict::Ok);
+    }
+
+    #[test]
+    fn all_moments_on_slider_bodies_give_ok() {
+        let moments = [
+            at(0, MomentOutcome::OnSliderBody { target_time: SongTime::from_ms(0.0) }),
+            at(250, MomentOutcome::OnSliderBody { target_time: SongTime::from_ms(250.0) }),
+        ];
+        assert_eq!(target_verdict(&moments, false, true, Some(&report(true))), TargetVerdict::Ok);
+    }
+
+    #[test]
+    fn a_mix_of_landed_and_outside_tolerance_gives_ok() {
+        let moments = [outside(0, 40.0), matched(500), outside(1000, 7.0)];
+        assert_eq!(target_verdict(&moments, false, true, Some(&report(true))), TargetVerdict::Ok);
+    }
+
+    #[test]
+    fn no_moments_means_nothing_to_copy_and_is_ok() {
+        assert_eq!(target_verdict(&[], false, true, Some(&report(true))), TargetVerdict::Ok);
+        assert_eq!(target_verdict(&[], false, true, None), TargetVerdict::Ok);
+    }
+}
