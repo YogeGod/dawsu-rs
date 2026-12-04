@@ -958,5 +958,349 @@ mod tests {
             generic_members[0]
         );
     }
+
+    // Grouped editing fixture: rows 0+1 merge into one kick group, row 2 is a snare, row 3 the
+    // hitnormal. File lanes keep `choose_member_lane` on its preferred/primary fallback.
+    fn kick_a() -> SampleIdentity {
+        SampleIdentity::File("kick-a.wav".into())
+    }
+    fn kick_b() -> SampleIdentity {
+        SampleIdentity::File("kick-b.wav".into())
+    }
+    fn snare() -> SampleIdentity {
+        SampleIdentity::File("snare.wav".into())
+    }
+    fn normal() -> SampleIdentity {
+        std_id(SampleSet::Normal, Hitsound::Normal, 0)
+    }
+
+    fn grouped_fixture() -> (Composer, OsuFile, DrumRowGroups) {
+        let osu = "osu file format v14\n\n[General]\nMode:0\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n";
+        let (hits, file) = decompile_fixture(osu, &[]);
+        let mut composer = Composer::new(hits);
+        composer.lanes = vec![kick_a(), kick_b(), snare(), normal()];
+        composer.tempo = dawsu_editor::tempo::TempoMap::new(vec![dawsu_editor::tempo::TimingSection {
+            start: SongTime::from_ms(0.0),
+            beat_length_ms: 500.0,
+            beats_per_bar: 4,
+        }]);
+        let groups = DrumRowGroups {
+            groups: vec![vec![0, 1], vec![2], vec![3]],
+            group_of_lane: HashMap::from([(0, 0), (1, 0), (2, 1), (3, 2)]),
+        };
+        (composer, file, groups)
+    }
+
+    fn seed(composer: &mut Composer, at_ms: f64, lanes: &[SampleIdentity], volume: i32) -> usize {
+        // `add_moment` appends, so the new moment's index is the current length.
+        let id = composer.hitsounds().moments().len();
+        composer.history.update_external(|h| {
+            let m = h.add_moment(SongTime::from_ms(at_ms), volume);
+            for lane in lanes {
+                h.add_hit_with_volume(m, lane.clone(), volume);
+            }
+        });
+        id
+    }
+
+    fn moment_at(composer: &Composer, at_ms: f64) -> Option<usize> {
+        nearest_moment(composer.hitsounds(), at_ms, 0.5).map(|m| m.0)
+    }
+
+    fn has(composer: &Composer, at_ms: f64, lane: &SampleIdentity) -> bool {
+        moment_at(composer, at_ms).is_some_and(|m| composer.hitsounds().moments()[m].has_hit(lane))
+    }
+
+    #[test]
+    fn group_context_maps_visible_rows_to_coords_and_translates_grid_pointer() {
+        let (composer, _file, groups) = grouped_fixture();
+        // Only snare + kick rows visible, snare first: coord 0 = snare group, coord 1 = kick group.
+        let ctx = DrumGroupContext::new(&groups, &composer.lanes, Some(&[2, 0, 1]));
+        assert_eq!(ctx.coord_lanes, vec![vec![snare()], vec![kick_a(), kick_b()]]);
+        assert_eq!(ctx.all_group_lanes.len(), 3);
+        assert_eq!(ctx.translate_pointer(PointerInput::at(0.0, 0)).row, 1);
+        assert_eq!(ctx.translate_pointer(PointerInput::at(0.0, 1)).row, 1);
+        assert_eq!(ctx.translate_pointer(PointerInput::at(0.0, 2)).row, 0);
+        // Hidden group and negative rows map to "no row".
+        assert_eq!(ctx.translate_pointer(PointerInput::at(0.0, 3)).row, -1);
+        assert_eq!(ctx.translate_pointer(PointerInput::at(0.0, -1)).row, -1);
+        // Value-lane input passes through untouched.
+        let mut value = PointerInput::at(0.0, 7);
+        value.surface = PointerSurface::ValueLane;
+        assert_eq!(ctx.translate_pointer(value).row, 7);
+
+        // No (or empty) visible rows: every group, in group order.
+        let all = DrumGroupContext::new(&groups, &composer.lanes, Some(&[]));
+        assert_eq!(all.coord_lanes.len(), 3);
+        assert_eq!(all.coord_lanes[0], vec![kick_a(), kick_b()]);
+    }
+
+    #[test]
+    fn insert_hit_test_and_grouped_delete_with_undo_redo() {
+        let (mut composer, file, groups) = grouped_fixture();
+        let mut stroke = None;
+        let ctx = DrumGroupContext::new(&groups, &composer.lanes.clone(), None);
+        let mut target = DrumRowTarget { composer: &mut composer, file: &file, ctx, move_stroke: &mut stroke };
+
+        target.begin("Insert");
+        let key = target.insert(SongTime::from_ms(1000.0), 0).expect("inserted on kick group");
+        target.commit();
+        assert_eq!(key.lane, kick_a(), "new grouped hit lands on the primary member");
+        assert_eq!(target.composer.audition_requests, vec![kick_a()]);
+        // A second insert within 5 ms returns the occupied member instead of stacking.
+        let again = target.insert(SongTime::from_ms(1003.0), 0).unwrap();
+        assert_eq!(again, key);
+        assert!(target.insert(SongTime::from_ms(1000.0), 9).is_none());
+        assert!(target.insert(SongTime::from_ms(1000.0), -1).is_none());
+
+        assert_eq!(target.hit_test(&PointerInput::at(1008.0, 0)), Some(key.clone()));
+        assert_eq!(target.hit_test(&PointerInput::at(1020.0, 0)), None);
+        assert_eq!(target.hit_test(&PointerInput::at(1000.0, 1)), None);
+        assert_eq!(target.hit_test(&PointerInput::at(1000.0, -1)), None);
+        assert_eq!(target.item_time(&key).ms(), 1000.0);
+
+        // A sibling member on the same moment is removed together with the clicked one.
+        let m = moment_at(target.composer, 1000.0).expect("inserted moment exists");
+        assert_eq!(m, key.moment);
+        // `update_external` also rewrites undo snapshots, so add through a normal undo step.
+        target.composer.apply("Add sibling", |h| h.add_hit(MomentId(m), kick_b()));
+        target.composer.selected.replace([key.clone()]);
+        target.begin("Delete");
+        target.delete(&[key.clone(), HitKey { moment: 99, lane: kick_a() }]);
+        target.commit();
+        assert!(!has(target.composer, 1000.0, &kick_a()) && !has(target.composer, 1000.0, &kick_b()));
+        assert!(target.composer.selected.is_empty());
+        // Deleting nothing removable is a no-op (no transaction needed).
+        target.delete(&[key.clone()]);
+
+        composer.undo();
+        assert!(has(&composer, 1000.0, &kick_a()) && has(&composer, 1000.0, &kick_b()));
+        composer.redo();
+        assert!(!has(&composer, 1000.0, &kick_a()));
+    }
+
+    #[test]
+    fn delete_keeps_protected_hitnormals() {
+        let (mut composer, file, groups) = grouped_fixture();
+        let m = seed(&mut composer, 500.0, &[normal(), snare()], 80);
+        composer.protect_normals = true;
+        let mut stroke = None;
+        let ctx = DrumGroupContext::new(&groups, &composer.lanes.clone(), None);
+        let mut target = DrumRowTarget { composer: &mut composer, file: &file, ctx, move_stroke: &mut stroke };
+        target.begin("Delete");
+        target.delete(&[
+            HitKey { moment: m, lane: normal() },
+            HitKey { moment: m, lane: snare() },
+            // An ungrouped lane falls back to itself.
+            HitKey { moment: m, lane: SampleIdentity::File("loose.wav".into()) },
+        ]);
+        target.commit();
+        assert!(has(&composer, 500.0, &normal()), "protected hitnormal survives");
+        assert!(!has(&composer, 500.0, &snare()));
+    }
+
+    #[test]
+    fn in_range_filters_by_group_coords_and_time_window() {
+        let (mut composer, file, groups) = grouped_fixture();
+        seed(&mut composer, 1000.0, &[kick_b(), snare()], 100);
+        seed(&mut composer, 2000.0, &[normal()], 100);
+        let mut stroke = None;
+        let ctx = DrumGroupContext::new(&groups, &composer.lanes.clone(), None);
+        let target = DrumRowTarget { composer: &mut composer, file: &file, ctx, move_stroke: &mut stroke };
+        let lanes = |keys: Vec<HitKey>| keys.into_iter().map(|k| k.lane).collect::<HashSet<_>>();
+        let (t0, t1) = (SongTime::from_ms(0.0), SongTime::from_ms(3000.0));
+        assert_eq!(target.in_range(t0, t1, i32::MIN, i32::MAX).len(), 3);
+        assert_eq!(lanes(target.in_range(t1, t0, 0, 0)), HashSet::from([kick_b()]));
+        assert_eq!(lanes(target.in_range(t0, t1, -3, 1)), HashSet::from([kick_b(), snare()]));
+        assert_eq!(
+            lanes(target.in_range(SongTime::from_ms(1500.0), t1, 0, 9)),
+            HashSet::from([normal()])
+        );
+        assert!(target.in_range(t0, t1, 5, 9).is_empty());
+        assert!(target.in_range(t0, t1, 0, -1).is_empty());
+    }
+
+    #[test]
+    fn move_by_accumulates_stroke_switches_group_and_merges_into_existing_hit() {
+        let (mut composer, file, groups) = grouped_fixture();
+        let m = seed(&mut composer, 1000.0, &[kick_b()], 70);
+        seed(&mut composer, 1500.0, &[snare()], 100);
+        let key = HitKey { moment: m, lane: kick_b() };
+        composer.selected.replace([key.clone()]);
+        let mut stroke = None;
+        let ctx = DrumGroupContext::new(&groups, &composer.lanes.clone(), None);
+        let mut target = DrumRowTarget { composer: &mut composer, file: &file, ctx, move_stroke: &mut stroke };
+
+        target.begin("Move");
+        target.move_by(std::slice::from_ref(&key), 250.0, 0);
+        // Same row: the preferred member lane and the hit's own volume are kept.
+        assert!(has(target.composer, 1250.0, &kick_b()));
+        let moved = moment_at(target.composer, 1250.0).unwrap();
+        assert_eq!(target.composer.hitsounds().moments()[moved].hit_volume(&kick_b()), 70);
+        assert!(target.move_stroke.is_some());
+        assert!(target.composer.audition_requests.is_empty());
+
+        // The second step adds to the stroke: +500 ms, one group down onto the snare at 1500.
+        target.move_by(std::slice::from_ref(&key), 250.0, 1);
+        target.commit();
+        assert!(target.move_stroke.is_none());
+        assert!(!has(target.composer, 1250.0, &kick_b()) && !has(target.composer, 1000.0, &kick_b()));
+        let snare_m = moment_at(target.composer, 1500.0).unwrap();
+        assert!(target.composer.selected.contains(&HitKey { moment: snare_m, lane: snare() }));
+        assert_eq!(target.composer.audition_requests, vec![snare()]);
+
+        composer.undo();
+        assert!(has(&composer, 1000.0, &kick_b()));
+    }
+
+    #[test]
+    fn move_items_restores_selection_and_moves_clamp_at_zero() {
+        let (mut composer, file, groups) = grouped_fixture();
+        let m = seed(&mut composer, 100.0, &[snare()], 90);
+        let key = HitKey { moment: m, lane: snare() };
+        composer.selected.replace([key.clone()]);
+        let mut stroke = None;
+        let ctx = DrumGroupContext::new(&groups, &composer.lanes.clone(), None);
+        let mut target = DrumRowTarget { composer: &mut composer, file: &file, ctx, move_stroke: &mut stroke };
+        target.begin("Move");
+        let moved = target.move_items(std::slice::from_ref(&key), -400.0, -5);
+        target.commit();
+        assert_eq!(moved.len(), 1);
+        // Rows clamp to coord 0 (kick group) and time clamps to 0 ms.
+        assert_eq!(moved[0].lane, kick_a());
+        assert_eq!(target.item_time(&moved[0]).ms(), 0.0);
+        assert_eq!(target.composer.selected.items().iter().cloned().collect::<Vec<_>>(), vec![key.clone()]);
+
+        // Nothing to move: empty items and stale keys leave no stroke.
+        target.move_by(&[], 10.0, 0);
+        target.move_by(&[HitKey { moment: m, lane: kick_b() }], 10.0, 0);
+        assert!(target.move_stroke.is_none());
+        target.reset_move_anchor();
+        assert!(target.move_stroke.is_none());
+    }
+
+    #[test]
+    fn toggle_listen_mute_covers_co_timed_group_members() {
+        let (mut composer, file, groups) = grouped_fixture();
+        let m = seed(&mut composer, 1000.0, &[kick_a(), kick_b()], 100);
+        let mut stroke = None;
+        let ctx = DrumGroupContext::new(&groups, &composer.lanes.clone(), None);
+        let mut target = DrumRowTarget { composer: &mut composer, file: &file, ctx, move_stroke: &mut stroke };
+        let key = HitKey { moment: m, lane: kick_a() };
+        target.toggle_listen_mute(&key);
+        assert_eq!(target.composer.listen_muted.len(), 2);
+        assert_eq!(target.composer.listen_version, 1);
+        target.toggle_listen_mute(&key);
+        assert!(target.composer.listen_muted.is_empty());
+        // A key on a missing moment mutes just itself.
+        let stale = HitKey { moment: 42, lane: SampleIdentity::File("loose.wav".into()) };
+        target.toggle_listen_mute(&stale);
+        assert_eq!(target.composer.listen_muted, vec![stale]);
+    }
+
+    #[test]
+    fn delegated_tool_target_calls_reach_the_composer() {
+        let (mut composer, file, groups) = grouped_fixture();
+        let m = seed(&mut composer, 1000.0, &[snare()], 60);
+        let mut stroke = None;
+        let ctx = DrumGroupContext::new(&groups, &composer.lanes.clone(), None);
+        let mut target = DrumRowTarget { composer: &mut composer, file: &file, ctx, move_stroke: &mut stroke };
+        let key = HitKey { moment: m, lane: snare() };
+        assert_eq!(target.snap(SongTime::from_ms(1010.0)).ms(), 1000.0);
+        assert!(!target.snap_steps(SongTime::from_ms(0.0), SongTime::from_ms(500.0)).is_empty());
+        let _ = target.snap_offset(SongTime::from_ms(1000.0), 130.0);
+        let _ = target.snap_offset_relative(SongTime::from_ms(1000.0), 130.0);
+        assert_eq!(target.insert_value(), 100);
+        target.selection().replace([key.clone()]);
+        assert!(target.composer.selected.contains(&key));
+
+        target.begin("Volume");
+        target.set_hit_values(&[(key.clone(), 40)]);
+        target.set_values(&[(key.clone(), 40)]);
+        target.commit();
+        assert_eq!(target.composer.hitsounds().moments()[m].hit_volume(&snare()), 40);
+        target.begin("Abandoned");
+        target.cancel();
+        assert!(!target.composer.history.is_transaction_open());
+
+        target.audition(&key);
+        target.pan(10.0, 0.0);
+        target.set_range(None);
+        target.open_tool_picker(&PointerInput::at(0.0, 0));
+        assert!(target.composer.picker_requested);
+        target.show_preview(ToolPreview::None);
+    }
+
+    #[test]
+    fn paint_hits_on_group_skips_occupied_steps_in_one_undo_step() {
+        let (mut composer, file, _groups) = grouped_fixture();
+        seed(&mut composer, 1000.0, &[kick_b()], 100);
+        let steps = composer.paint_stroke_steps(1000.0, 1500.0).len();
+        assert!(steps > 1);
+        let placed = paint_hits_on_group(&mut composer, &file, &[0, 1], 1000.0, 1500.0);
+        assert_eq!(placed, steps - 1, "the occupied 1000 ms step is skipped");
+        assert!(has(&composer, 1500.0, &kick_a()));
+        assert!(!has(&composer, 1000.0, &kick_a()));
+        assert_eq!(composer.audition_requests, vec![kick_a()]);
+        // Repainting the same span places nothing; empty members place nothing.
+        assert_eq!(paint_hits_on_group(&mut composer, &file, &[0, 1], 1000.0, 1500.0), 0);
+        assert_eq!(paint_hits_on_group(&mut composer, &file, &[99], 1000.0, 1500.0), 0);
+        assert_eq!(paint_hits_on_group(&mut composer, &file, &[0], f64::NAN, 1500.0), 0);
+
+        composer.undo();
+        assert!(!has(&composer, 1500.0, &kick_a()));
+        assert!(has(&composer, 1000.0, &kick_b()));
+    }
+
+    #[test]
+    fn toggle_step_hit_group_adds_snapped_hit_then_removes_it() {
+        let (mut composer, file, _groups) = grouped_fixture();
+        assert!(toggle_step_hit_group(&mut composer, &file, &[0, 1], 1010.0));
+        assert!(has(&composer, 1000.0, &kick_a()), "grid snap moves the step onto 1000 ms");
+        assert_eq!(composer.audition_requests, vec![kick_a()]);
+        assert!(toggle_step_hit_group(&mut composer, &file, &[0, 1], 1002.0));
+        assert!(!has(&composer, 1000.0, &kick_a()));
+
+        composer.snap_mode = SnapMode::Objects;
+        assert!(toggle_step_hit_group(&mut composer, &file, &[2], 1010.0));
+        assert!(has(&composer, 1010.0, &snare()), "object snap keeps the raw time");
+
+        assert!(!toggle_step_hit_group(&mut composer, &file, &[0], f64::NAN));
+        assert!(!toggle_step_hit_group(&mut composer, &file, &[0], -1.0));
+        assert!(!toggle_step_hit_group(&mut composer, &file, &[99], 100.0));
+
+        composer.undo();
+        assert!(!has(&composer, 1010.0, &snare()));
+        composer.undo();
+        assert!(has(&composer, 1000.0, &kick_a()));
+    }
+
+    #[test]
+    fn select_across_drum_groups_steps_to_the_nearest_next_group() {
+        let (mut composer, _file, groups) = grouped_fixture();
+        let m = seed(&mut composer, 1000.0, &[kick_a()], 100);
+        let s = seed(&mut composer, 1010.0, &[snare()], 100);
+        let rows = [0, 1, 2, 3];
+        // Nothing selected: nothing happens.
+        select_across_drum_groups(&mut composer, &rows, &groups, 1, 50.0);
+        assert!(composer.selected.is_empty());
+
+        composer.selected.replace([HitKey { moment: m, lane: kick_a() }]);
+        select_across_drum_groups(&mut composer, &rows, &groups, 1, 50.0);
+        assert!(composer.selected.contains(&HitKey { moment: s, lane: snare() }));
+        assert_eq!(composer.selected.len(), 2);
+        // Out of reach: the selection stays.
+        composer.selected.replace([HitKey { moment: m, lane: kick_a() }]);
+        select_across_drum_groups(&mut composer, &rows, &groups, 1, 5.0);
+        assert_eq!(composer.selected.len(), 1);
+
+        // An anchor outside every group falls back to plain lane stepping.
+        let loose = DrumRowGroups { groups: vec![vec![2]], group_of_lane: HashMap::from([(2, 0)]) };
+        select_across_drum_groups(&mut composer, &rows, &loose, 1, 50.0);
+        // Anchor group not among the given rows: nothing happens.
+        let before = composer.selected.len();
+        select_across_drum_groups(&mut composer, &[2, 3], &groups, 1, 50.0);
+        assert_eq!(composer.selected.len(), before);
+    }
 }
 
