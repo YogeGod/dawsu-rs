@@ -4,24 +4,32 @@
 
 use eframe::egui::{self, Color32, CornerRadius, Sense, Vec2, vec2};
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 /// The black of Tauri's wells and chips (`#000`).
 pub const WELL: Color32 = Color32::BLACK;
 
-static TEXTURES: Mutex<Option<HashMap<&'static str, egui::TextureHandle>>> = Mutex::new(None);
-static APP_ICON: Mutex<Option<egui::TextureHandle>> = Mutex::new(None);
+/// The icon textures live in each egui Context's own temp data: a texture id only means
+/// something in the Context that made it, so a second Context (a test harness) loads its own.
+type IconTextures = HashMap<&'static str, egui::TextureHandle>;
 
-/// The bundled dawsu! `d!` app icon (`icons/icon.png`), loaded once.
+fn icon_textures_id() -> egui::Id {
+    egui::Id::new("chrome-icon-textures")
+}
+
+fn app_icon_id() -> egui::Id {
+    egui::Id::new("chrome-app-icon")
+}
+
+/// The bundled dawsu! `d!` app icon (`icons/icon.png`), loaded once per egui Context.
 pub fn app_icon(ctx: &egui::Context) -> Option<egui::TextureHandle> {
-    let mut guard = APP_ICON.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(t) = guard.as_ref() {
-        return Some(t.clone());
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(app_icon_id())) {
+        return Some(t);
     }
     let data = eframe::icon_data::from_png_bytes(include_bytes!("../icons/icon.png")).ok()?;
     let image = egui::ColorImage::from_rgba_unmultiplied([data.width as usize, data.height as usize], &data.rgba);
+    // Loaded outside `data_mut`: `load_texture` takes the Context's own lock.
     let texture = ctx.load_texture("dawsu-app-icon", image, egui::TextureOptions::LINEAR);
-    *guard = Some(texture.clone());
+    ctx.data_mut(|d| d.insert_temp(app_icon_id(), texture.clone()));
     Some(texture)
 }
 
@@ -49,18 +57,18 @@ pub fn dashed_rect(painter: &egui::Painter, rect: egui::Rect, stroke: egui::Stro
     draw_edge(r.left_bottom(), r.left_top());
 }
 
-/// An icon by its Tauri name (`Play`, `MousePointer2`), loaded once.
+/// An icon by its Tauri name (`Play`, `MousePointer2`), loaded once per egui Context.
 pub fn icon(ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
-    let mut guard = TEXTURES.lock().unwrap_or_else(|e| e.into_inner());
-    let map = guard.get_or_insert_with(HashMap::new);
-    if let Some(t) = map.get(name) {
-        return Some(t.clone());
+    // `get_temp` would clone the whole map; the mutable borrow clones only the one handle.
+    if let Some(t) = ctx.data_mut(|d| d.get_temp_mut_or_default::<IconTextures>(icon_textures_id()).get(name).cloned()) {
+        return Some(t);
     }
     let (key, bytes) = crate::icon_data::ICONS.iter().find(|(n, _)| *n == name)?;
     let data = eframe::icon_data::from_png_bytes(bytes).ok()?;
     let image = egui::ColorImage::from_rgba_unmultiplied([data.width as usize, data.height as usize], &data.rgba);
+    // Loaded outside `data_mut`: `load_texture` takes the Context's own lock.
     let texture = ctx.load_texture(format!("icon-{key}"), image, egui::TextureOptions::LINEAR);
-    map.insert(key, texture.clone());
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<IconTextures>(icon_textures_id()).insert(key, texture.clone()));
     Some(texture)
 }
 
