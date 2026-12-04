@@ -60,7 +60,16 @@ fn export_with_samples(
     id: &str,
     path: &Path,
 ) -> Result<String, String> {
-    let preset = crate::drum_sample_presets::read_preset(data_root, id)?;
+    // A preset over the `.dawsudrum` limits is refused by its reader ("… over 32 MB", "… over 96
+    // MB", "at most 64 MB"): say so plainly.
+    let preset = crate::drum_sample_presets::read_preset(data_root, id).map_err(|e| {
+        if e.contains(" over ") || e.contains("at most") {
+            "A sample in this preset is over 32 MB, or its samples are over 64 MB in all. Choose a smaller sample preset."
+                .to_string()
+        } else {
+            e
+        }
+    })?;
     let (audio, unused) = audio_for_rows(rows, preset.audio);
     if audio.is_empty() {
         return Err("This sample preset has no sample for the drum rows of this map.".into());
@@ -873,6 +882,25 @@ mod tests {
             .collect();
         let err = crate::drum_library::export_map_to_path(&map, f.app.data_root(), &file).unwrap_err();
         assert!(err.starts_with("The samples are over 64 MB"), "{err}");
+        assert!(!file.exists(), "nothing is written");
+    }
+
+    #[test]
+    fn export_with_a_preset_over_the_limits_gets_a_plain_message() {
+        let mut f = fixture("export-preset-limits", HITS);
+        let small = wav(8, 1);
+        let id = f.save(vec![audio("Skin|drum-hitnormal", small.clone())]);
+        // Swap in a sample over 32 MB on disk, as a hand-edited or foreign preset might hold.
+        let preset = f.app.data_root().join(format!("drum-maps/sample-presets/{id}.dawsudrum"));
+        let text = fs::read_to_string(&preset).unwrap();
+        let encode = dawsu_hitsounding::drums::base64_encode;
+        let big = text.replace(&encode(&small), &encode(&vec![7; 32 * 1024 * 1024 + 1]));
+        assert_ne!(big, text);
+        fs::write(&preset, big).unwrap();
+        let file = f._scratch.path("big.dawsudrum");
+        let err = export(&mut f, &id, &file).unwrap_err();
+        assert!(err.starts_with("A sample in this preset is over 32 MB"), "{err}");
+        assert_eq!(f.app.status, err);
         assert!(!file.exists(), "nothing is written");
     }
 
