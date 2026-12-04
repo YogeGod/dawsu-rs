@@ -65,6 +65,7 @@ mod quasimode;
 mod revert;
 mod ribbon;
 mod quick_start;
+mod repaint;
 mod roll;
 mod roll_tracks;
 pub mod schemes;
