@@ -102,7 +102,13 @@ pub fn sr_tier(stars: Option<f64>) -> Tier {
     }
 }
 
-/// Sorts rows: the `[Hitsounds]` difficulty first, then rated rows by star rating (highest
+/// Whether a difficulty is the mapset's `[Hitsounds]` difficulty: the value for
+/// `DiffSummary::is_hs`, from the app-wide rule `is_hs_version_name`.
+pub fn is_hs_row(version: &str, hit_count: usize) -> bool {
+    is_hs_version_name(version, hit_count > 0)
+}
+
+/// Sorts rows: the `[Hitsounds]` difficulty (`is_hs`) first, then rated rows by star rating (highest
 /// first), then unrated rows by hit count (highest first), then rows that could not be read.
 /// Ties go by version name, then path.
 pub fn order_rows(rows: &mut [DiffSummary], stars: &HashMap<PathBuf, Option<f64>>) {
@@ -110,7 +116,7 @@ pub fn order_rows(rows: &mut [DiffSummary], stars: &HashMap<PathBuf, Option<f64>
     let group = |row: &DiffSummary| -> u8 {
         if row.status != RowStatus::Ready {
             3
-        } else if is_hs_version_name(&row.version, !row.hits.is_empty()) {
+        } else if row.is_hs {
             0
         } else if star(row).is_some() {
             1
@@ -142,18 +148,26 @@ pub fn order_rows(rows: &mut [DiffSummary], stars: &HashMap<PathBuf, Option<f64>
 /// - a later, non-adjacent line at the same time replaces the earlier effect point
 ///   (`ControlPointGroup.Add` removes the existing point of the same type).
 ///
-/// Lazer also skips an effect point that repeats the kiai state before it (`IsRedundant`); that
-/// never changes the state, so it is not modelled.
+/// - a new time whose kiai equals the state just before it is skipped
+///   (`ControlPointInfo.CheckAlreadyExisting` / `EffectControlPoint.IsRedundant`, default off),
+///   which matters only for files whose timing lines are out of time order.
+///
+/// Only kiai is compared; lazer's taiko/mania scroll speed (not used here) is ignored.
 pub fn kiai_intervals(points: &[TimingPoint], song_end_ms: f64) -> Vec<(f64, f64)> {
-    // One entry per time: (time, kiai).
+    // One entry per time, kept sorted: (time, kiai).
     let mut effects: Vec<(f64, bool)> = Vec::new();
     // (time, first red line's kiai, last green line's kiai)
     let mut pending: Option<(f64, Option<bool>, Option<bool>)> = None;
     let flush = |effects: &mut Vec<(f64, bool)>, p: (f64, Option<bool>, Option<bool>)| {
         let Some(kiai) = p.2.or(p.1) else { return };
-        match effects.iter_mut().find(|e| e.0 == p.0) {
-            Some(e) => e.1 = kiai,
-            None => effects.push((p.0, kiai)),
+        // Sorted input appends at the end, so this stays linear overall.
+        let at = effects.partition_point(|e| e.0 < p.0);
+        if let Some(e) = effects.get_mut(at)
+            && e.0 == p.0
+        {
+            e.1 = kiai;
+        } else if at.checked_sub(1).is_some_and(|i| effects[i].1) != kiai {
+            effects.insert(at, (p.0, kiai));
         }
     };
     for tp in points {
@@ -174,8 +188,6 @@ pub fn kiai_intervals(points: &[TimingPoint], song_end_ms: f64) -> Vec<(f64, f64
     if let Some(p) = pending {
         flush(&mut effects, p);
     }
-    // Stable: equal times keep the order above.
-    effects.sort_by(|a, b| a.0.total_cmp(&b.0));
 
     let mut out = Vec::new();
     let mut open: Option<f64> = None;
@@ -243,6 +255,14 @@ mod tests {
     }
 
     #[test]
+    fn kiai_out_of_order_line_repeating_the_state_before_it_is_skipped() {
+        // Lazer drops the 1000 "off" line as redundant (nothing before it is on), so the
+        // later 500 "on" line runs to the song end.
+        let tps = points(&["1000,-100,4,2,0,60,0,0", "500,-100,4,2,0,60,0,1"]);
+        assert_eq!(kiai_intervals(&tps, 4000.0), vec![(500.0, 4000.0)]);
+    }
+
+    #[test]
     fn kiai_ignores_sections_starting_after_song_end() {
         let tps = points(&["0,500,4,2,0,60,1,0", "9000,-100,4,2,0,60,0,1"]);
         assert!(kiai_intervals(&tps, 8000.0).is_empty());
@@ -255,7 +275,7 @@ mod tests {
             creator: "m".into(),
             mode: 0,
             status,
-            is_hs: false,
+            is_hs: is_hs_row(version, hits),
             hits: (0..hits).map(|i| (i as f64 * 100.0, 70)).collect(),
             stamp: None,
             revision: 0,
