@@ -127,6 +127,8 @@ impl Native {
 
     /// Opens a row in the editor at `ms` (§ 8.2 M2). Busy: a toast, and the screen stays.
     pub(crate) fn overview_open(&mut self, path: PathBuf, ms: f64) {
+        // The open document's path is canonical; compare and wait on the same form.
+        let path = path.canonicalize().unwrap_or(path);
         if self.app.document().is_some_and(|d| d.path == path) {
             self.overview.pending = None;
             self.overview.centre = Some(ms);

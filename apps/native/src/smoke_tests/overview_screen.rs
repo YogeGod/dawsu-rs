@@ -14,11 +14,16 @@ fn open_overview(scratch: &Scratch) -> (Harness<'static, Native>, PathBuf) {
     let mut harness = build_harness(scratch);
     open_copied_map_to_overview(&mut harness, hard.clone());
     settle_overview(&mut harness);
-    (harness, hard)
+    (harness, canonical(&hard))
+}
+
+/// The path as the open document holds it (canonical, with the `\\?\` prefix on Windows).
+fn canonical(path: &std::path::Path) -> PathBuf {
+    fs::canonicalize(path).expect("canonical path")
 }
 
 fn diff_path(hard: &std::path::Path, version: &str) -> PathBuf {
-    hard.with_file_name(format!("dawsu! - Journey (Tests) [{version}].osu"))
+    canonical(&hard.with_file_name(format!("dawsu! - Journey (Tests) [{version}].osu")))
 }
 
 /// Every `.osu` file in the mapset folder with its bytes.
