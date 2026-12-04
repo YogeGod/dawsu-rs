@@ -38,8 +38,11 @@ fn preferences_every_tab_toggles_and_resets_on_scratch_data() {
     let reload = harness.state().app.preferences().reload_osu_after_save;
     click_first(&mut harness, "Reload osu! editor after Save");
     assert_ne!(harness.state().app.preferences().reload_osu_after_save, reload);
-    // shortcut: no assert, the switch's `.changed()` never fires (finding filed), assert once fixed.
+    let on_top = harness.state().app.preferences().vst3_always_on_top;
+    harness.get_by_label("Keep plugin windows always on top").scroll_to_me();
+    harness.run_steps(3);
     click_first(&mut harness, "Keep plugin windows always on top");
+    assert_ne!(harness.state().app.preferences().vst3_always_on_top, on_top);
 
     // Folders with a map open shows the mapset rows; Editor view flips every panel switch twice.
     harness.state_mut().prefs.show_tab("folders");
@@ -99,4 +102,22 @@ fn preferences_every_tab_toggles_and_resets_on_scratch_data() {
     click_first(&mut harness, "App");
     assert!(harness.state().prefs.open);
     assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
+}
+
+#[test]
+fn start_screen_songs_index_cache_lives_in_the_app_data_root() {
+    let scratch = Scratch::new("kittest-start-songs-cache");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let songs = source.parent().and_then(|mapset| mapset.parent()).expect("scratch root").to_path_buf();
+    let mut harness = build_harness(&scratch);
+    harness.state_mut().app.update_preferences(|p| p.songs_folder = songs);
+    let cache = harness.state().app.data_root().join("songs-index");
+    for _ in 0..100 {
+        harness.run_steps(2);
+        if cache.is_dir() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(cache.is_dir(), "the Songs index cache must be written under the app's data root, not the real LOCALAPPDATA");
 }
