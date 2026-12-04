@@ -2,7 +2,7 @@
 
 **Status:**
 - Rev 2 folds in the `/plan-review` result: **changes requested**, 0 Critical, 8 Major, 12 Minor. Every Major was checked against the code. Fixes are marked **[R-Mn / R-mn]**.
-- Waiting for owner approval, with decisions 6.1–6.3 open.
+- **Approved by the owner on 2026-12-04**, with decisions 6.1 and 6.2 settled; chain: S1–S5.
 - **Base:** `p2-04-s6-drop-watch` @ `eacc359`. P2-05 slices stack on P2-04, which merges into `phase-2-ui` after its GUI check.
 - **Review policy:** phase-batched; one catch-all `/ready-review` of `phase-2-ui` before the Phase 2 merge to `main`.
 
@@ -198,7 +198,9 @@ GUI checks: one after S2–S5, one after S6.
 | Jagged strokes or overview from raw meshes | `Path` tessellation with feathering |
 | Benchmark noise | Median timings, not gated; the shape guard is the deterministic check |
 
-## 6. Open decisions (owner) and assumptions
+## 6. Decisions (owner, 2026-12-04) and assumptions
+**Settled:** 6.1 keep `HighPerformance`; 6.2 drop the GL fallback by default (`PRIMARY`); 6.3 one PR `phase-2-ui → main` after S7.
+
 1. **GPU adapter.** Recommended: keep `HighPerformance` (smooth playback first); memory is cut through the hints and caches. Alternative: `LowPower`, which uses the integrated GPU on laptops: less memory and power, possibly lower FPS.
 2. **GL fallback backend.** Recommended: drop it by default (`PRIMARY` = DX12/Vulkan). `WGPU_BACKEND=gl` still works as an override, and the failure dialog names it. Alternative: keep `PRIMARY | GL`.
 3. **Phase 2 merge.** Recommended: one PR `phase-2-ui → main` after S7's catch-all review, which you merge.
