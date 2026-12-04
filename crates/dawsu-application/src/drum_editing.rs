@@ -1071,7 +1071,7 @@ mod tests {
         assert!(!has(target.composer, 1000.0, &kick_a()) && !has(target.composer, 1000.0, &kick_b()));
         assert!(target.composer.selected.is_empty());
         // Deleting nothing removable is a no-op (no transaction needed).
-        target.delete(&[key.clone()]);
+        target.delete(std::slice::from_ref(&key));
 
         composer.undo();
         assert!(has(&composer, 1000.0, &kick_a()) && has(&composer, 1000.0, &kick_b()));
