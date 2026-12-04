@@ -1,0 +1,5 @@
+matched,changed,kept_from_silent,merged,muted,fallback_applied: (4, 4, 0, 0, 0, 0)
+dropped SongTime(2071.4285714285716)
+dropped SongTime(4000.0)
+slider SliderCopyPlacement { time: SongTime(1357.142857142857), role: Slide, volume: 70, layers: [(Standard { set: Normal, sound: Hit(Finish), index: CustomIndex(0) }, 100), (Standard { set: Soft, sound: Hit(Normal), index: CustomIndex(0) }, 100)] }
+slider SliderCopyPlacement { time: SongTime(1714.2857142857142), role: Slide, volume: 70, layers: [(Standard { set: Soft, sound: Hit(Normal), index: CustomIndex(0) }, 100), (Standard { set: Soft, sound: Hit(Clap), index: CustomIndex(0) }, 100)] }
