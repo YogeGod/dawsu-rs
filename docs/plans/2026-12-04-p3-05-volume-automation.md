@@ -1,6 +1,6 @@
 # P3-05: Continuous volume automation, Group editing and the minimal green-line rasterizer (plan)
 
-Status: **decided 2026-12-04; /plan-review Changes requested, fixes folded in as section 8 (Revision 1). The owner settled OD1-OD10 as recommended (option A). One new owner question, OD11 (Export and Copy volumes, section 8.5), is open with a recommendation.** No code changes yet. Plan entry PL-P3-05. **Section 8 supersedes sections 2-5 and 7 where they differ.**
+Status: **decided 2026-12-04; /plan-review Changes requested, fixes folded in as section 8 (Revision 1). The owner settled OD1-OD10 as recommended (option A). The owner answered OD11 (Export and Copy volumes, section 8.5) on 2026-12-04: A, Copy keeps a curve target's own volumes.** No code changes yet. Plan entry PL-P3-05. **Section 8 supersedes sections 2-5 and 7 where they differ.**
 Date: 2026-12-04. Baseline: `main` @ `4254bb0`. Ledger: `roadmap-tasks.json` P3-05 (crates `dawsu-native`, `dawsu-osu-format`, `dawsu-application`; verify `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo check --workspace --no-default-features --message-format=short`; `passes: false`, no acceptance criteria yet, so this plan supplies them).
 Spec source: vault `research/dawsu-rs Polish Manifesto & Master Engineering Roadmap (Claude Code Edition).md`:
 - §8 FEAT-04, "Continuous Volume Automation & Group Editing (`G`)" (L401-404);
