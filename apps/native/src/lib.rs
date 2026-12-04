@@ -1072,7 +1072,7 @@ impl Native {
                     None => {}
                 }
             }
-            mapset_overview::show(ui, &mut self.app, !self.keys_mode);
+            mapset_overview::show(ui, &mut self.app, !self.keys_mode, &self.view);
             let playhead = self.app.visual_position_ms();
             let prev_follow = self.follow.mode;
             let width_px = ui.available_width() - timeline::header_width(ctx.content_rect().width());

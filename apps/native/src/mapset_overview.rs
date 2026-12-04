@@ -27,6 +27,11 @@ const MIN_H: f32 = SONG_H + DIFF_H;
 const MAX_H: f32 = SONG_H + 12.0 * DIFF_H;
 /// The largest share of the editor's height the panel may take.
 const MAX_SHARE: f32 = 0.25;
+/// Timeline geometry, private in `timeline.rs` (at its size cap): the overview strip at its
+/// bottom, the volume lane and the mixer's tallest height.
+const TL_OVERVIEW_H: f32 = 45.0;
+const TL_VOLUME_H: f32 = 160.0;
+const TL_MIXER_MAX_H: f32 = 300.0;
 /// Repaint while the summary job runs (M4).
 const JOB_REPAINT: Duration = Duration::from_millis(100);
 /// Repaint after an edit, just past the application's 300 ms open-row debounce (M4).
@@ -200,9 +205,10 @@ pub(crate) fn menu_row(ui: &mut egui::Ui, enabled: bool) -> bool {
     clicked
 }
 
-/// Draws the panel at the top of `ui`. `allowed` is false in Keysounds mode. While it is not
-/// drawn, no summary job and no star lookup runs (minor fix 6).
-pub fn show(ui: &mut egui::Ui, app: &mut Application, allowed: bool) {
+/// Draws the panel at the top of `ui`. `allowed` is false in Keysounds mode; `view` is the
+/// timeline's, whose room the panel keeps free. While it is not drawn, no summary job and no star
+/// lookup runs (minor fix 6).
+pub fn show(ui: &mut egui::Ui, app: &mut Application, allowed: bool, view: &crate::timeline::View) {
     let ctx = ui.ctx().clone();
     let shared = state(&ctx);
     let mut st = lock(&shared);
@@ -210,18 +216,42 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, allowed: bool) {
         app.request_mapset_overview(false, None);
         return;
     }
+    // The timeline keeps room for its lanes; the panel takes at most a quarter of what is left and
+    // gives way entirely when not even the Song row fits (PL-FINDING-18).
+    let floor = editor_floor(app.row_height(), view.song_height, app.preferences().show_controller, view.mixer);
+    let Some(max_h) = panel_max(ui.available_height(), floor) else {
+        app.request_mapset_overview(false, None);
+        return;
+    };
     // Star ratings need the Start screen's Songs index cache, which this module cannot reach yet.
     app.request_mapset_overview(true, None);
     st.schedule_repaints(&ctx, app);
     let p = crate::theme::palette();
-    // A small window keeps most of its height for the editor: at most a quarter goes here.
-    let max_h = (ui.available_height() * MAX_SHARE).clamp(MIN_H, MAX_H);
     egui::Panel::top("mapset-overview")
         .resizable(true)
         .default_size(DEFAULT_H.min(max_h))
-        .size_range(MIN_H..=max_h)
+        .size_range(MIN_H.min(max_h)..=max_h)
         .frame(egui::Frame::NONE.fill(p.panel))
         .show(ui, |ui| draw(ui, app, &mut st));
+}
+
+/// The least height the timeline below the panel needs to paint two whole lane rows (a folder
+/// header and a lane): ruler, Song bar, the lower lane (volume or mixer, when shown), two rows and
+/// the overview strip. Mirrors the layout in `timeline::show`.
+pub(crate) fn editor_floor(row_h: f32, song_height: f32, controller: bool, mixer: bool) -> f32 {
+    let lower = match (controller, mixer) {
+        (false, _) => 0.0,
+        (true, false) => TL_VOLUME_H,
+        (true, true) => TL_MIXER_MAX_H,
+    };
+    crate::timeline::RULER_H + crate::timeline_ux::clamp_song_height(song_height) + lower + 2.0 * row_h.max(0.0) + TL_OVERVIEW_H
+}
+
+/// The panel's largest height in `available` px with `floor` px kept for the timeline: at most a
+/// quarter of `available`, never into the floor. None when not even the Song row fits.
+pub(crate) fn panel_max(available: f32, floor: f32) -> Option<f32> {
+    let max_h = (available * MAX_SHARE).min(MAX_H).min(available - floor);
+    (max_h >= SONG_H).then_some(max_h)
 }
 
 fn draw(ui: &mut egui::Ui, app: &Application, st: &mut State) {
@@ -481,5 +511,47 @@ mod tests {
         textures.sync_row(&ctx, &summary(2), 8000.0);
         assert_eq!(textures.uploads, 3, "a new revision re-bakes the row");
         assert_eq!(textures.ids(), vec![id]);
+    }
+
+    #[test]
+    fn rasterize_song_draws_kiai_bands_and_red_lines() {
+        let lane = SongLane { red_lines: vec![3000.0, 5000.0, -10.0, 12_000.0], kiai: vec![(2000.0, 4000.0)] };
+        let image = rasterize_song(&[], None, &lane, 10_000.0);
+        assert_eq!(image.size, [TEX_W, SONG_TEX_H]);
+        let column = |x: usize| (0..SONG_TEX_H).map(|y| image[(x, y)]).collect::<Vec<_>>();
+        let red = Color32::from_rgba_unmultiplied(0xff, 0x4d, 0x4d, 220);
+        let kiai = Color32::from_rgba_unmultiplied(0xff, 0xaa, 0x28, 48);
+        // The kiai band covers columns 409..=819 (2000 and 4000 ms of 10 s), full height.
+        for x in [409, 500, 819] {
+            assert!(column(x).iter().all(|&c| c == kiai), "kiai column {x}");
+        }
+        assert!(column(408).iter().all(|&c| c == Color32::TRANSPARENT));
+        assert!(column(820).iter().all(|&c| c == Color32::TRANSPARENT));
+        // Red lines draw over the kiai band and outside it, full height.
+        assert!(column(614).iter().all(|&c| c == red), "red line at 3000 ms inside kiai");
+        assert!(column(1024).iter().all(|&c| c == red), "red line at 5000 ms");
+        // Nothing else: red lines before 0 or past the end are not drawn (no clamped edge column).
+        assert!(column(0).iter().all(|&c| c == Color32::TRANSPARENT));
+        assert!(column(TEX_W - 1).iter().all(|&c| c == Color32::TRANSPARENT));
+        let painted = (0..TEX_W).filter(|&x| column(x).iter().any(|&c| c != Color32::TRANSPARENT)).count();
+        assert_eq!(painted, (409..=819).count() + 1);
+        // No duration: an empty picture.
+        let empty = rasterize_song(&[], None, &lane, 0.0);
+        assert!(empty.pixels.iter().all(|&c| c == Color32::TRANSPARENT));
+    }
+
+    #[test]
+    fn panel_keeps_the_timeline_floor() {
+        // 1024x640 with default preferences: 464 px under the strip, the timeline needs 389.
+        let floor = editor_floor(30.0, crate::timeline_ux::SONG_H_DEFAULT, true, false);
+        assert_eq!(floor, 40.0 + 84.0 + 160.0 + 60.0 + 45.0);
+        assert_eq!(panel_max(464.0, floor), Some(75.0), "shrinks below the quarter share");
+        assert_eq!(panel_max(900.0, floor), Some(225.0), "a quarter in a roomy window");
+        assert_eq!(panel_max(4000.0, floor), Some(MAX_H));
+        assert_eq!(panel_max(floor + SONG_H - 1.0, floor), None, "gives way when not even the Song row fits");
+        assert_eq!(panel_max(floor + SONG_H, floor), Some(SONG_H));
+        // The mixer and a taller Song bar need more; no controller needs less.
+        assert!(editor_floor(30.0, 200.0, true, true) > floor);
+        assert!(editor_floor(30.0, crate::timeline_ux::SONG_H_DEFAULT, false, false) < floor);
     }
 }

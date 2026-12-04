@@ -172,3 +172,16 @@ fn mapset_overview_hidden_in_keysounds_mode() {
     harness.run_steps(3);
     assert!(harness.query_by_label("Mapset overview: Song").is_some());
 }
+
+#[test]
+fn mapset_overview_leaves_room_for_lanes_at_1024x640() {
+    // PL-FINDING-18: the app has no minimum window size; with the overview shown the timeline
+    // must still paint lane rows in a cramped window.
+    let scratch = Scratch::new("overview-cramped");
+    let (_, hard) = four_diff_mapset(&scratch);
+    let mut harness = build_harness_with_size(&scratch, egui::vec2(1024.0, 640.0));
+    open_copied_map(&mut harness, hard);
+    settle_overview(&mut harness);
+    assert!(harness.query_by_label("Mapset overview: Song").is_some(), "the overview is shown");
+    assert!(!harness.state().view.header_rects.is_empty(), "the timeline paints lane rows under the overview at 1024x640");
+}
