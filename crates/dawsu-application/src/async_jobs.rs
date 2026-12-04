@@ -104,6 +104,7 @@ pub(crate) struct AsyncJobsState {
     sound_set_save_result: Option<Result<(), SaveSetError>>,
     pub(crate) keysounds_preview_rx: Option<mpsc::Receiver<KeysoundPreviewMsg>>,
     pub(crate) drum_presets: crate::drum_preset_jobs::DrumPresetJobs,
+    pub(crate) mapset_overview: crate::mapset_overview::OverviewJobs,
 }
 
 impl AsyncJobsState {
@@ -657,6 +658,7 @@ impl Application {
 
     pub(crate) fn poll_async_jobs(&mut self) {
         self.poll_drum_preset_jobs();
+        self.poll_mapset_overview();
         if let Some(Ok((track_id, clip, gain))) =
             try_take_channel(&mut self.async_jobs.keysounds_preview_rx)
             && track_id.is_none_or(|tid| {
