@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
+mod cue_schedule;
+
 impl Application {
     pub fn is_playing(&self) -> bool {
         self.simulated_playing
