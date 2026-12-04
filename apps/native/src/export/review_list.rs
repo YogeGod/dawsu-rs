@@ -50,7 +50,9 @@ fn group(title: &'static str, open: bool, moments: &[MomentReport]) -> Group {
         .take(MAX_ROWS)
         .map(|m| {
             let time_ms = m.source_time.ms();
-            Row { time_ms, time: crate::transport::clock(time_ms), reason: reason(&m.outcome) }
+            // `clock` clamps to 0; a lead-in moment keeps its minus sign here.
+            let time = if time_ms < 0.0 { format!("-{}", crate::transport::clock(-time_ms)) } else { crate::transport::clock(time_ms) };
+            Row { time_ms, time, reason: reason(&m.outcome) }
         })
         .collect();
     Group { title, total: moments.len(), open, rows }
@@ -80,14 +82,19 @@ pub(super) struct ReviewList {
 impl ReviewList {
     /// Rebuilds the rows only when a different preview (or none) is shown.
     pub(super) fn refresh(&mut self, preview: Option<&ExportPreview>) {
-        let id = preview.map(|p| p.id);
+        self.rebuild_for(preview.map(|p| p.id), || {
+            let p = preview.expect("an id comes only from a preview");
+            p.plan.moment_groups().into_iter().map(|(path, groups)| target_review(path, &groups)).collect()
+        });
+    }
+
+    /// Runs `build` only when `id` differs from the last one; no preview clears the rows.
+    fn rebuild_for(&mut self, id: Option<u64>, build: impl FnOnce() -> Vec<TargetReview>) {
         if self.preview == id {
             return;
         }
         self.preview = id;
-        self.targets = preview.map_or_else(Vec::new, |p| {
-            p.plan.moment_groups().into_iter().map(|(path, groups)| target_review(path, &groups)).collect()
-        });
+        self.targets = if id.is_some() { build() } else { Vec::new() };
     }
 
     /// Draws every target's groups; returns the source time of a row the user picked.
@@ -173,6 +180,25 @@ mod tests {
         assert_eq!(titles, [("Unmatched", 1, true), ("Overridden", 0, false), ("On slider body", 0, false), ("Matched", 1, false)]);
         let row = &review.groups[0].rows[0];
         assert_eq!((row.time_ms, row.time.as_str(), row.reason.as_str()), (1500.0, "00:01.500", "Outside Match within · 6 ms"));
+    }
+
+    #[test]
+    fn a_moment_before_zero_shows_its_minus_sign() {
+        let g = group("Unmatched", true, &[at(-250.0, MomentOutcome::NoTarget)]);
+        assert_eq!((g.rows[0].time_ms, g.rows[0].time.as_str()), (-250.0, "-00:00.250"));
+    }
+
+    #[test]
+    fn rows_rebuild_only_for_a_different_preview() {
+        let mut list = ReviewList::default();
+        let mut builds = 0;
+        for id in [Some(1), Some(1), Some(2), None, None, Some(2)] {
+            list.rebuild_for(id, || {
+                builds += 1;
+                Vec::new()
+            });
+        }
+        assert_eq!(builds, 3, "built for 1, 2 and again for 2 after None; None itself builds nothing");
     }
 
     #[test]
