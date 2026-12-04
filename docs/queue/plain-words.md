@@ -12,7 +12,8 @@ words change. Say what it means for the map or the app, not how the code does it
 - No code words: no crate, struct, function, file paths, SHA, CI, clippy, nextest, worktree, branch, rebase.
   If one is unavoidable, explain it in five words or less.
 - Numbers stay exact ("62 seconds", "2 small notes"), but drop the ones the owner cannot act on.
-- osu! words are welcome when they fit (table below). Don't force them.
+- Plain English first. An osu! comparison only now and then, when it really helps (owner: "don't overdo
+  the mapper lingo"). The osu! column below is a reference, not a script: most reports use none of it.
 
 ## Queue words -> plain words
 
