@@ -27,6 +27,9 @@ Repo rules for coding agents. Cross-platform (Windows, macOS, Linux), LF line en
 - **Native GUI check (UI/workflow changes):** Automated headless smoke runs in `cargo test` via `egui_kittest` (`apps/native/src/smoke_tests.rs`). For real window/picker/audio/save flows, also run manual checklist on a copied map in built `dawsu-native` and paste results + commit SHA in PR.
 - **Merge gate:** Nothing merges into `main` without (1) green local gate (+ UI check on UI/workflow changes) on that exact commit and (2) independent pre-merge review (`/ready-review`) with a structured `READY` comment on the GitHub PR covering current head SHA (`Review skipped: docs/typo-only` allowed only for trivial docs/typos). Re-review after non-trivial code commits. Never merge in the same step that opens a PR.
 - **Git hygiene:** `git fetch origin` before committing/pushing `main`; merge `--ff-only`; never modify sibling worktrees or delete branches checked out elsewhere. Keep `AGENTS.md` in `caveman-compress` terse format.
+- **Pre-commit hook (opt-in):** `pwsh tools/install-git-hooks.ps1` copies `tools/git-hooks/pre-commit` into `.git/hooks` (`-Force` replaces other hook). Blocks `git diff --cached --check` errors (whitespace, conflict markers) + staged files >5 MB; skips Ravenseat track worktrees.
+- Never set `core.hooksPath` (kills Ravenseat pre-push block). After install, owner runs `ravenseat surface` then `ravenseat surface accept --by owner`.
+- Hook edited? Rerun installer with `-Force`.
 
 ## Context pointers
 

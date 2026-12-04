@@ -191,8 +191,6 @@ pub struct Native {
     drum_vst: drum_vst::DrumVstWindow,
     /// Revert mapset to original's question.
     revert: revert::Revert,
-    /// The status bar's Next problem position.
-    next_problem: usize,
     /// The overview's sibling-difficulty ribbon (Diffs).
     ribbon: diagnostics::Ribbon,
     /// View › Map preview (on at start, as Tauri's `mapPreview`), and what it shows.
@@ -298,7 +296,6 @@ impl Native {
             closing: closing::Closing::default(),
             drum_vst: drum_vst::DrumVstWindow::default(),
             revert: revert::Revert::default(),
-            next_problem: 0,
             zones: workspace_zones::ZoneRects::default(),
             ribbon: diagnostics::Ribbon::default(),
             map_preview: true,
@@ -1004,7 +1001,7 @@ impl Native {
         let right_tab = workspace_zones::RightZoneTab::from_pref(&self.app.preferences().right_zone_tab);
         let zone = workspace_zones::hover_zone(pointer, self.mixer_rect, self.zones, right_tab);
         // The status bar follows the active colour scheme (`#303036` in Obsidian).
-        let asked = egui::Panel::bottom("status").exact_size(32.0).frame(egui::Frame::new().fill(theme::palette().hover).inner_margin(egui::Margin::symmetric(12, 0))).show(ui, |ui| status::show(ui, &mut self.app, self.scene.as_ref(), zone, &mut self.next_problem, &mut self.musical_typing)).inner;
+        let asked = egui::Panel::bottom("status").exact_size(32.0).frame(egui::Frame::new().fill(theme::palette().hover).inner_margin(egui::Margin::symmetric(12, 0))).show(ui, |ui| status::show(ui, &mut self.app, self.scene.as_ref(), zone, &mut self.musical_typing)).inner;
         if let Some(status::Ask::Audio) = asked {
             self.prefs.show_tab("audio");
         }

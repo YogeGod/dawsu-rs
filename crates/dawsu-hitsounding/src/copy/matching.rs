@@ -2,6 +2,8 @@
 //! half to even, with the collision policy deciding what several nearby source moments do.
 
 use super::CopyCollisionPolicy;
+use crate::Moment;
+use dawsu_foundation::SongTime;
 use std::collections::{BTreeMap, HashMap};
 
 fn round(t: f64) -> f64 {
@@ -33,6 +35,56 @@ pub(super) struct Matches {
     pub(super) retained: HashMap<usize, Vec<usize>>,
     pub(super) displaced: BTreeMap<usize, Vec<usize>>,
     pub(super) dropped: Vec<usize>,
+    /// Per source moment: the target moment it matched, or the nearest one it missed, with the
+    /// rounded distance the match decision used. None when the target has no moments.
+    pub(super) nearest: Vec<Option<(usize, f64)>>,
+}
+
+/// Why one source moment did or did not land on the target.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MomentOutcome {
+    Matched { target_time: SongTime, distance_ms: f64 },
+    OutsideTolerance { nearest_target: SongTime, distance_ms: f64 },
+    /// The target difficulty has no moments.
+    NoTarget,
+    /// Under Later moment wins, a later source moment took this one's target moment.
+    DisplacedByLaterMoment { target_time: SongTime },
+    /// Unmatched, then placed on a slider tick or slide as timed slider audio.
+    OnSliderBody { target_time: SongTime },
+}
+
+/// One source moment and its outcome, in source time order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MomentReport {
+    pub source_time: SongTime,
+    pub outcome: MomentOutcome,
+}
+
+/// One report per source moment in `from` (empty when nothing was matched, e.g. hitsounds off).
+pub(super) fn reports(matches: &Matches, from: &[&Moment], before: &[Moment]) -> Vec<MomentReport> {
+    let mut outcomes: Vec<MomentOutcome> = matches.nearest.iter().map(|nearest| match *nearest {
+        None => MomentOutcome::NoTarget,
+        Some((t, distance_ms)) => MomentOutcome::OutsideTolerance { nearest_target: before[t].time(), distance_ms },
+    }).collect();
+    for (&t, sources) in &matches.retained {
+        for &s in sources {
+            let distance_ms = matches.nearest[s].map_or(0.0, |n| n.1);
+            outcomes[s] = MomentOutcome::Matched { target_time: before[t].time(), distance_ms };
+        }
+    }
+    for (&t, sources) in &matches.displaced {
+        for &s in sources {
+            outcomes[s] = MomentOutcome::DisplacedByLaterMoment { target_time: before[t].time() };
+        }
+    }
+    from.iter().zip(outcomes).map(|(m, outcome)| MomentReport { source_time: m.time(), outcome }).collect()
+}
+
+/// Marks the source moments `copy_slider::plan` placed on slider bodies.
+pub(super) fn mark_rescued(reports: &mut [MomentReport], rescued: Vec<(usize, SongTime)>) {
+    for (s, target_time) in rescued {
+        reports[s].outcome = MomentOutcome::OnSliderBody { target_time };
+    }
 }
 
 /// Matches source moments to target moments: each source moment goes to the target moment
@@ -50,19 +102,23 @@ pub(super) fn match_moments(source_times: &[f64], target_times: &[f64], leniency
     let mut taken: HashMap<(u64, u64), usize> = HashMap::new();
     for (s, &time) in source_times.iter().enumerate() {
         let Some(d) = nearest(&distinct, time) else {
+            matches.nearest.push(None);
             matches.dropped.push(s);
             continue;
         };
         let at = distinct[d];
-        if (round(time) - round(at)).abs() > leniency {
+        let distance = (round(time) - round(at)).abs();
+        let first = target_times.partition_point(|t| *t < at);
+        if distance > leniency {
+            matches.nearest.push(Some((first, distance)));
             matches.dropped.push(s);
             continue;
         }
-        let first = target_times.partition_point(|t| *t < at);
         let count = target_times[first..].iter().take_while(|t| **t == at).count();
         let k = taken.entry((time.to_bits(), at.to_bits())).or_insert(0);
         let target = first + (*k).min(count - 1);
         *k += 1;
+        matches.nearest.push(Some((target, distance)));
         let list = matches.retained.entry(target).or_default();
         // Under LaterWins, a later source moment at another time replaces what was there.
         if policy == CopyCollisionPolicy::LaterWins
@@ -103,6 +159,15 @@ mod tests {
         // A_hit_is_copied_only_within_the_leniency (old test, 4 and 5 ms in, 6 ms out).
         assert_eq!(pairs(&[1000.0], &[1005.0]).0.len(), 1);
         assert_eq!(pairs(&[1000.0], &[1006.0]), (vec![], vec![0]));
+    }
+
+    #[test]
+    fn each_source_moment_records_the_rounded_distance_the_decision_used() {
+        let matches = match_moments(&[1000.0, 2000.0], &[1005.4, 2006.0], 5.0, CopyCollisionPolicy::Merge);
+        assert_eq!(matches.nearest, [Some((0, 5.0)), Some((1, 6.0))], "1005.4 rounds to 1005: matched at 5");
+        assert_eq!(matches.retained[&0], [0]);
+        assert_eq!(matches.dropped, [1]);
+        assert_eq!(match_moments(&[1000.0], &[], 5.0, CopyCollisionPolicy::Merge).nearest, [None]);
     }
 
     #[test]

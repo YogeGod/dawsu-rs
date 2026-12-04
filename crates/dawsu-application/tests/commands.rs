@@ -89,3 +89,11 @@ fn imported_legacy_archive_library_and_export_keys_route_to_their_actions() {
     app.key(KeyChord::new(Key::F8, Mods::NONE));
     assert_eq!(app.requested_edit(), Some("reviewOutput"));
 }
+
+#[test]
+fn the_default_keymap_puts_next_and_previous_problem_on_f8_and_shift_f8() {
+    use dawsu_editor::keys::KeyCombination;
+    let app = Application::headless();
+    assert_eq!(app.keymap().command_for(KeyCombination::new(Key::F8, Mods::NONE)), Some("nextProblem"));
+    assert_eq!(app.keymap().command_for(KeyCombination::new(Key::F8, Mods::SHIFT)), Some("previousProblem"));
+}

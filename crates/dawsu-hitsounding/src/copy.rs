@@ -22,6 +22,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 mod slider;
 mod matching;
 use matching::{match_moments, Matches};
+pub use matching::{MomentOutcome, MomentReport};
 
 /// What happens to target moments the source has nothing for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -296,6 +297,8 @@ pub struct TargetPlan {
     pub fallback_applied: usize,
     /// Intended post-Copy hitsound state used for pre-write read-back verification.
     pub expected_hitsounds: Hitsounds,
+    /// One outcome per source moment, in source time order; empty with hitsounds off.
+    pub moments: Vec<MomentReport>,
 }
 
 #[derive(Debug, Clone)]
@@ -527,11 +530,13 @@ fn plan_target(ctx: &CopyContext<'_>, target: &OsuFile, is_silent: &mut dyn FnMu
     let target_times: Vec<f64> = before.iter().map(|m| file_time(m, target_offset)).collect();
 
     // Without copying hitsounds nothing is matched, and no source moment counts as dropped.
-    let Matches { retained: matched, displaced, dropped } = if options.copy_hitsounds {
+    let matches = if options.copy_hitsounds {
         match_moments(&source_times, &target_times, options.leniency, options.collision_policy)
     } else {
         Matches::default()
     };
+    let mut moments = matching::reports(&matches, &from, &before);
+    let Matches { retained: matched, displaced, dropped, .. } = matches;
     let matched_count = matched.values().chain(displaced.values()).map(Vec::len).sum();
     let collisions = displaced.into_iter().map(|(target, sources)| CopyCollision {
         target_time: before[target].time(),
@@ -739,7 +744,8 @@ fn plan_target(ctx: &CopyContext<'_>, target: &OsuFile, is_silent: &mut dyn FnMu
         copy_storyboard_samples(source_file, &mut file, &to, &target_times, folder_files, options);
     }
     problems.sort_by(|a, b| a.time.ms().total_cmp(&b.time.ms()));
-    let (dropped, slider_placements) = slider::plan(dropped, &from, to.bodies(), target_offset - source_offset, options, cancel)?;
+    let (dropped, slider_placements, rescued) = slider::plan(dropped, &from, to.bodies(), target_offset - source_offset, options, cancel)?;
+    matching::mark_rescued(&mut moments, rescued);
     let dropped = dropped.into_iter().map(|s| from[s].time()).collect();
     Some(TargetOutcome::Planned(Box::new(TargetPlan {
         file,
@@ -754,6 +760,7 @@ fn plan_target(ctx: &CopyContext<'_>, target: &OsuFile, is_silent: &mut dyn FnMu
         merged,
         fallback_applied,
         expected_hitsounds: to,
+        moments,
     })))
 }
 
