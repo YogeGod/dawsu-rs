@@ -4,6 +4,7 @@
 
 use crate::Application;
 use crate::drum_sample_presets::{self, SamplePresetItem};
+use crate::drum_view::{DrumRowGroups, DrumView};
 use crate::lane_edit::{StagedSample, sniff_audio_ext, stage_sample_bytes};
 use dawsu_foundation::{CustomIndex, SampleIdentity};
 use dawsu_hitsounding::drums::DrumMap;
@@ -53,6 +54,9 @@ pub(crate) struct DrumPresetJobs {
     presets: Vec<SamplePresetItem>,
     result: Option<Result<String, String>>,
     import: Option<FinishedImport>,
+    /// The drum row groups of the running Apply, built from the drum view's rows when it was
+    /// asked for: the app keeps none while the Drums view is off.
+    apply_groups: Option<DrumRowGroups>,
 }
 
 impl DrumPresetJobs {
@@ -111,7 +115,22 @@ fn stage_preset(data_root: &Path, id: &str, targets: Vec<ApplyTarget>) -> Result
     Ok(rows)
 }
 
+impl DrumView {
+    /// The drum row groups Apply replaces lanes by, from the shown drum rows whether or not the
+    /// Drums view is on.
+    pub(crate) fn apply_row_groups(&self, app: &Application) -> Option<DrumRowGroups> {
+        self.rows_even_when_off(app)?.1.drum_rows.map(|rows| DrumRowGroups::from_rows(&rows))
+    }
+}
+
 impl Application {
+    /// Keeps `groups` for the Apply job just started; [`Self::finish_apply`] uses them when the
+    /// app has no drum row groups of its own (the Drums view is off).
+    pub(crate) fn set_apply_row_groups(&mut self, groups: Option<DrumRowGroups>) {
+        let jobs = &mut self.async_jobs.drum_presets;
+        jobs.apply_groups = if jobs.rx.is_some() { groups } else { None };
+    }
+
     fn map_token(&self) -> Option<MapToken> {
         let document = self.document.as_ref()?;
         Some(MapToken {
@@ -222,10 +241,11 @@ impl Application {
             Err(mpsc::TryRecvError::Disconnected) => Err("The sample preset job stopped unexpectedly."),
         };
         self.async_jobs.drum_presets.rx = None;
+        let apply_groups = self.async_jobs.drum_presets.apply_groups.take();
         match done {
             Ok(Done::Refresh(presets)) => self.async_jobs.drum_presets.presets = presets,
             Ok(Done::Apply(token, staged)) => {
-                let result = staged.and_then(|rows| self.finish_apply(&token, rows));
+                let result = staged.and_then(|rows| self.finish_apply(&token, rows, apply_groups));
                 if let Err(e) = &result {
                     self.status = e.clone();
                 }
@@ -247,17 +267,25 @@ impl Application {
         self.bump_view_revision();
     }
 
-    /// Replaces each staged row's lanes in one undo step. A row that fails is named and skipped.
-    fn finish_apply(&mut self, token: &MapToken, rows: StagedRows) -> Result<String, String> {
+    /// Replaces each staged row's lanes in one undo step: every lane merged into its drum row, by
+    /// the app's drum row groups, else by `apply_groups` (the Drums view is off). A row that fails
+    /// is named and skipped.
+    fn finish_apply(
+        &mut self,
+        token: &MapToken,
+        rows: StagedRows,
+        apply_groups: Option<DrumRowGroups>,
+    ) -> Result<String, String> {
         if self.map_token().as_ref() != Some(token) || self.busy || self.is_stroke_open() {
             return Err(STALE.into());
         }
+        let groups = self.drum_row_groups.clone().or(apply_groups);
         let total = rows.len();
         let active_lane = self.active_lane;
         let mut skipped = Vec::new();
         self.document.as_mut().expect("token matched an open map").composer.history.begin("Apply sample preset");
         for (lane_row, name, sample) in rows {
-            if self.replace_lane_with_staged(lane_row, sample).is_err() {
+            if self.replace_lane_with_staged(lane_row, sample, groups.as_ref()).is_err() {
                 skipped.push(name);
             }
         }
@@ -271,5 +299,98 @@ impl Application {
             format!("Applied {applied} of {total} samples. Skipped: {}.", skipped.join(", "))
         };
         Ok(self.status.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Application;
+    use crate::drum_sample_presets::save_preset;
+    use crate::drum_view::{DrumMapAction, DrumView};
+    use crate::drum_view_presets::PresetAction;
+    use dawsu_foundation::SampleIdentity;
+    use dawsu_hitsounding::MomentId;
+    use dawsu_hitsounding::drums::DrumAudio;
+    use dawsu_test_support::Scratch;
+    use std::fs;
+    use std::time::{Duration, Instant};
+
+    /// One normal hit with a clap, both on index-1 beatmap files.
+    const MAP: &str = "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nArtist:Test\nTitle:Drums\nVersion:Hard\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1500,1,8,1:1:1:0:\n";
+
+    /// A 16-bit mono WAV of `n` samples at `level`.
+    fn wav(n: usize, level: i16) -> Vec<u8> {
+        let data = (n * 2) as u32;
+        let mut out = Vec::new();
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&44_100u32.to_le_bytes());
+        out.extend_from_slice(&88_200u32.to_le_bytes());
+        out.extend_from_slice(&2u16.to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data.to_le_bytes());
+        for _ in 0..n {
+            out.extend_from_slice(&level.to_le_bytes());
+        }
+        out
+    }
+
+    fn wait(app: &mut Application, done: impl Fn(&Application) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !done(app) {
+            app.poll();
+            assert!(Instant::now() < deadline, "timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// PR #249 review: Drum Map Setup applies from Hitsounds mode, where the app keeps no drum row
+    /// groups. An alias row (two lanes on one sample) must still replace every merged lane.
+    #[test]
+    fn apply_from_hitsounds_mode_replaces_every_merged_lane_of_an_alias_row() {
+        let scratch = Scratch::new("apply-preset-alias-drums-off");
+        let folder = scratch.path("mapset");
+        fs::create_dir_all(&folder).unwrap();
+        // The normal and the clap play the one sample: they merge into one drum row.
+        let shared = wav(64, 4321);
+        fs::write(folder.join("normal-hitnormal.wav"), &shared).unwrap();
+        fs::write(folder.join("normal-hitclap.wav"), &shared).unwrap();
+        let path = folder.join("Test - Drums (Me) [Hard].osu");
+        fs::write(&path, MAP).unwrap();
+        let root = scratch.path("data");
+        fs::create_dir_all(&root).unwrap();
+        let mut app = Application::headless_with_projects(root);
+        app.request_open(path);
+        wait(&mut app, |a| !a.busy);
+        assert!(app.error.is_none(), "{:?}", app.error);
+        let map = app.document().unwrap().path.clone();
+        let mut drums = DrumView::for_editor();
+        drums.sync_on_document_open(&mut app);
+        drums.ensure_initialized(&mut app, &map).unwrap();
+        drums.apply_action_and_sync(&mut app, &map, DrumMapAction::NewMap).unwrap();
+        let assign = DrumMapAction::AssignRow { row_index: 0, lane_key: Some("BeatmapFile|normal-hitclap.wav".into()) };
+        drums.apply_action_and_sync(&mut app, &map, assign).unwrap();
+        // Back to Hitsounds mode, as Window > Drum Map leaves it.
+        drums.toggle(&app, &map, false).unwrap();
+        drums.sync_app(&mut app);
+        assert!(app.drum_row_groups.is_none(), "the Drums view is off");
+        let rows = drums.rows_even_when_off(&app).unwrap().1.drum_rows.unwrap();
+        assert!(rows.iter().any(|r| r.rows.len() > 1), "an alias row merges two lanes: {rows:?}");
+        let before: Vec<SampleIdentity> = app.document().unwrap().composer.hitsounds().moment(MomentId(0)).hits().cloned().collect();
+        assert_eq!(before.len(), 2, "{before:?}");
+
+        let audio = DrumAudio { lane: "Skin|normal-hitclap".into(), slot: "Skin|normal-hitclap".into(), bytes: wav(32, 5000) };
+        let id = save_preset(app.data_root(), "Kit", &[], vec![audio]).unwrap().0;
+        drums.apply_action_and_sync(&mut app, &map, DrumMapAction::Preset(PresetAction::Apply { id })).unwrap();
+        wait(&mut app, |a| !a.sample_preset_job_running());
+        assert_eq!(app.take_sample_preset_result().expect("the job reports"), Ok("Applied 1 of 1 samples.".into()));
+        let hits: Vec<SampleIdentity> = app.document().unwrap().composer.hitsounds().moment(MomentId(0)).hits().cloned().collect();
+        assert_eq!(hits.len(), 1, "both merged lanes play the one new sample: {hits:?}");
+        assert!(!hits.iter().any(|h| before.contains(h)), "no merged lane keeps the old sample: {hits:?}");
     }
 }
