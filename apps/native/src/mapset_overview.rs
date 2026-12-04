@@ -237,19 +237,28 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, allowed: bool, view: &crat
 const PANEL_ID: &str = "mapset-overview";
 
 /// The no-room note's text.
-pub(crate) const NO_ROOM: &str = "Mapset overview needs more room";
+pub(crate) const NO_ROOM: &str = "Mapset overview needs more room: make the window taller or close the mixer";
 
-/// Ticked but no room (a small window, the mixer open): a short note over the top-right of the
-/// timeline instead of a silent gap. It floats, so it takes none of the timeline's height.
+/// Ticked but no room (a small window, the mixer open): a short note at the top-right of the
+/// timeline area (below the Base strip, where the panel would be) instead of a silent gap. It
+/// floats on a filled frame, so it takes none of the timeline's height.
 fn no_room_hint(ui: &egui::Ui) {
     let p = crate::theme::palette();
-    let at = pos2(ui.max_rect().right() - 8.0, ui.max_rect().top() + 4.0);
+    let area = ui.available_rect_before_wrap();
+    let at = pos2(area.right() - 8.0, area.top() + 4.0);
     egui::Area::new(egui::Id::unique("mapset-overview-no-room"))
         .fixed_pos(at)
         .pivot(egui::Align2::RIGHT_TOP)
         .interactable(false)
         .show(ui.ctx(), |ui| {
-            ui.label(egui::RichText::new(NO_ROOM).size(11.0).color(p.muted));
+            egui::Frame::new()
+                .fill(p.panel)
+                .stroke(egui::Stroke::new(1.0, p.border))
+                .corner_radius(4)
+                .inner_margin(egui::Margin::symmetric(6, 2))
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(NO_ROOM).size(11.0).color(p.muted));
+                });
         });
 }
 

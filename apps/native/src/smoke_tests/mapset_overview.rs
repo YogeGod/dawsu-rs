@@ -310,7 +310,12 @@ fn mapset_overview_says_when_it_needs_more_room() {
     harness.run_steps(4);
     assert!(harness.state().app.preferences().show_mapset_overview, "View › Mapset overview stays ticked");
     assert!(harness.query_by_label("Mapset overview: Song").is_none(), "no room for the panel");
-    assert!(harness.query_by_label(crate::mapset_overview::NO_ROOM).is_some(), "a short note says why");
+    let note = harness.get_by_label(crate::mapset_overview::NO_ROOM).rect();
+    // The note sits below the Base strip, never over its buttons.
+    for button in ["Base Studio…", "Capture"] {
+        let rect = harness.get_by_label(button).rect();
+        assert!(!note.intersects(rect), "the note {note:?} covers {button} {rect:?}");
+    }
     // Hidden by choice: no note.
     harness.state_mut().app.update_preferences(|p| p.show_mapset_overview = false);
     harness.run_steps(3);
