@@ -238,7 +238,7 @@ The independent review returned **Changes requested**: no critical findings, 10 
 5. The SR tier is computed from the same 2-decimal value the badge shows.
 6. No jobs and no SR lookup run while the panel is hidden (native passes `visible`).
 7. The manifesto's BPM/meter labels are a **non-goal** for P3-02 (deferred to P3-03 with the other Song-row markers). Red-line ticks are drawn.
-8. `kiai_intervals` stable-sorts by time and keeps file order at equal times. Test `kiai_same_time_red_green_uses_file_order`, with the expected result checked against pinned lazer's control-point handling before S1 merges.
+8. `kiai_intervals` stable-sorts by time. At equal times it follows pinned lazer (`LegacyBeatmapDecoder.cs` `addControlPoint`/`flushPendingPoints`): among adjacent same-time lines the last green line wins, else the first red line (checked in R-P3-02-S1a; the test keeps its fixed name `kiai_same_time_red_green_uses_file_order`).
 9. Kiai and red lines are computed for the open document only (`SongLane`), not per difficulty.
 10. S1 verify adds `cargo nextest run -p dawsu-songs`.
 11. Manual SR check: use a scratch `Songs/` folder holding the copied mapset folder (same folder name) plus a copied `osu!.db` next to it. Never open the real osu! install (AGENTS.md: test only on copies).
