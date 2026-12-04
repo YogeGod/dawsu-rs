@@ -383,3 +383,30 @@ fn alt_k_musical_typing_plays_visible_rows_in_hitsounds() {
     assert_eq!(harness.state().app.active_lane(), third, "D plays the third visible row");
     assert_eq!(harness.state().app.tap_recorded_count(), 0, "unarmed typing records nothing");
 }
+
+/// R-P2-FU-TYPING-UI: while Musical Typing is on in Hitsounds/Drums, the status bar shows a lit
+/// "Typing" chip; a click on it or Alt+K ends the mode, and Keysounds mode turns it off.
+#[test]
+fn musical_typing_chip_shows_state_and_keysounds_turns_it_off() {
+    let scratch = Scratch::new("kittest-hs-typing-chip");
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Typing Chip (Tests) [Test].osu");
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map_path);
+    harness.run_steps(3);
+    let chip = |h: &egui_kittest::Harness<'_, crate::Native>| h.query_by_role_and_label(egui::accesskit::Role::Button, "Typing").map(|n| n.accesskit_node().toggled());
+    assert_eq!(chip(&harness), None, "no chip while typing is off");
+    harness.key_press_modifiers(egui::Modifiers::ALT, egui::Key::K);
+    harness.run_steps(2);
+    assert!(harness.state().musical_typing);
+    assert_eq!(chip(&harness), Some(Some(egui::accesskit::Toggled::True)), "Alt+K shows the lit chip");
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Typing").click();
+    harness.run_steps(2);
+    assert!(!harness.state().musical_typing, "a click on the chip ends typing");
+    assert_eq!(chip(&harness), None, "the chip goes with it");
+    harness.key_press_modifiers(egui::Modifiers::ALT, egui::Key::K);
+    harness.run_steps(2);
+    assert!(harness.state().musical_typing, "Alt+K turns it back on");
+    harness.state_mut().keys_mode = true;
+    harness.run_steps(3);
+    assert!(!harness.state().musical_typing, "Keysounds mode turns Hitsounds typing off");
+}
