@@ -12,6 +12,7 @@ mod drums_io;
 mod drums_kits;
 pub mod error;
 pub mod generate;
+mod green_line_text;
 pub mod hs;
 pub mod index_packing;
 pub mod integrity;
