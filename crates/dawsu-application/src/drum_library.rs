@@ -6,7 +6,7 @@ use dawsu_foundation::{SampleIdentity, SampleSet};
 use dawsu_hitsounding::{
     Lane, LaneSource,
     drums::{
-        BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumAudio, DrumMap, DrumRow, INSTRUMENT_KIT_PRESETS,
+        BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumAudio, DrumFileRefusal, DrumMap, DrumRow, INSTRUMENT_KIT_PRESETS,
         MAX_DAWSUDRUM_BYTES, VALID_SNAP_DIVISORS, is_valid_drum_name, is_valid_guid,
         read_dawsudrum, write_dawsudrum,
     },
@@ -519,7 +519,18 @@ pub(crate) fn export_map_to_path(
     data_root: &Path,
     path: &Path,
 ) -> Result<(), String> {
-    let text = write_dawsudrum(kit).map_err(|e| e.to_string())?;
+    // The limits of `DrumMap::validate`, said plainly before its own wording can show.
+    let total: usize = kit.audio.iter().map(|a| a.bytes.len()).sum();
+    if kit.audio.iter().any(|a| a.bytes.len() > 32 * 1024 * 1024) {
+        return Err("A sample is over 32 MB. Choose a sample preset with smaller samples.".into());
+    }
+    if total > 64 * 1024 * 1024 || kit.audio.len() > 512 {
+        return Err("The samples are over 64 MB or 512 files in all. Choose a smaller sample preset.".into());
+    }
+    let text = write_dawsudrum(kit).map_err(|e| match e {
+        DrumFileRefusal::TooLarge { .. } => "The drum map with its samples is over 96 MB.".to_string(),
+        other => format!("This drum map cannot be saved: {other}."),
+    })?;
     let bytes = text.as_bytes();
     match fs::read(path) {
         Ok(expected) => {

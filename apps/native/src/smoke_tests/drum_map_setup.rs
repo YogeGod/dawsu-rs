@@ -410,3 +410,125 @@ fn musical_typing_chip_shows_state_and_keysounds_turns_it_off() {
     harness.run_steps(3);
     assert!(!harness.state().musical_typing, "Keysounds mode turns Hitsounds typing off");
 }
+
+/// A 16-bit mono WAV of `n` samples at `level`.
+fn smoke_wav(n: usize, level: i16) -> Vec<u8> {
+    let data = (n * 2) as u32;
+    let mut out = Vec::new();
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&44_100u32.to_le_bytes());
+    out.extend_from_slice(&88_200u32.to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data.to_le_bytes());
+    for _ in 0..n {
+        out.extend_from_slice(&level.to_le_bytes());
+    }
+    out
+}
+
+/// Issue #129 S4: a seeded sample preset shows in Drum Map Setup's "Sample presets" section with
+/// its size; Apply runs on the worker, shows a spinner meanwhile, and ends with a status line.
+#[test]
+fn drum_map_setup_applies_a_seeded_sample_preset() {
+    applies_a_seeded_sample_preset("kittest-drum-map-sample-presets", true);
+}
+
+/// Window > Drum Map opens Drum Map Setup while still in Hitsounds mode (lib.rs, `Ask::Window`):
+/// the presets still fit the drum rows and Apply still finds them.
+#[test]
+fn drum_map_setup_from_hitsounds_mode_applies_a_seeded_sample_preset() {
+    applies_a_seeded_sample_preset("kittest-drum-map-sample-presets-hs", false);
+}
+
+fn applies_a_seeded_sample_preset(scratch_name: &str, via_drums_mode: bool) {
+    use dawsu_hitsounding::drums::{DrumAudio, DrumMap, DrumRow, write_dawsudrum};
+    let scratch = Scratch::new(scratch_name);
+    let map_path = copy_fixture_map(
+        &scratch,
+        "synthetic/custom-samples-and-edges.osu",
+        "dawsu! - Sample Presets (Tests) [Test].osu",
+    );
+    // One sample for each hit sound of each set, so the preset fits whatever rows the kit has.
+    let mut rows = Vec::new();
+    let mut audio = Vec::new();
+    for (i, set) in ["normal", "soft", "drum"].into_iter().enumerate() {
+        for (j, sound) in ["hitnormal", "hitwhistle", "hitfinish", "hitclap"].into_iter().enumerate() {
+            let key = format!("Skin|{set}-{sound}");
+            let n = (i * 4 + j) as u64;
+            rows.push(DrumRow {
+                id: format!("e1000000-0000-4000-8000-{n:012x}"),
+                name: format!("{set} {sound}"),
+                lane: None,
+                slot: Some(key.clone()),
+                midi_note: None,
+                choke_group: None,
+                input_note: None,
+                midi_channel: None,
+                snap_divisor: None,
+                muted: false,
+            });
+            audio.push(DrumAudio { lane: key.clone(), slot: key, bytes: smoke_wav(64 + n as usize, 1000 + n as i16) });
+        }
+    }
+    let id = "e2000000-0000-4000-8000-000000000001";
+    let preset = DrumMap { id: id.into(), name: "Smoke kit".into(), rows, audio };
+    let dir = scratch.path("data").join("drum-maps").join("sample-presets");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(format!("{id}.dawsudrum"));
+    std::fs::write(&file, write_dawsudrum(&preset).unwrap()).unwrap();
+    let label = format!("Smoke kit ({})", crate::drum_setup::drum_setup_presets::size_label(std::fs::metadata(&file).unwrap().len()));
+
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map_path);
+    if via_drums_mode {
+        // Enter Drums mode, then open Drum Map Setup, as a user does.
+        harness.get_by_label("Drums").click();
+        harness.run_steps(3);
+        harness.get_by_label("Drums").click();
+        harness.run_steps(3);
+    } else {
+        // As Window > Drum Map does.
+        harness.state_mut().drum_ui.setup = true;
+        harness.run_steps(3);
+        assert!(!harness.state().drum_view.as_ref().is_some_and(|v| v.enabled), "still in Hitsounds mode");
+    }
+    assert!(harness.state().drum_ui.setup);
+    // The list is read on the worker when the window opens.
+    for _ in 0..400 {
+        harness.run_steps(1);
+        if harness.query_by_label(&label).is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    for text in ["Sample presets", "Apply", "Delete", "Save samples as preset…", label.as_str()] {
+        assert!(harness.query_all_by_label(text).next().is_some(), "Drum Map Setup should display {text:?}");
+    }
+    assert!(harness.get_by_label("Apply").accesskit_node().is_disabled(), "Apply waits for a choice");
+
+    harness.get_by_label(&label).click();
+    harness.run_steps(2);
+    harness.get_by_label("Apply").click();
+    harness.run_steps(1);
+    for _ in 0..400 {
+        harness.run_steps(1);
+        let state = harness.state();
+        if !state.app.sample_preset_job_running() && state.drum_ui.setup_ui.presets.status.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    harness.run_steps(2);
+    let status = harness.state().drum_ui.setup_ui.presets.status.clone();
+    let status = status.expect("Apply reports").expect("Apply succeeds");
+    assert!(status.starts_with("Applied "), "{status}");
+    assert!(harness.query_by_label(&status).is_some(), "the status line shows {status:?}");
+    assert!(harness.state().app.error().is_none());
+}

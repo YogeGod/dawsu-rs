@@ -19,7 +19,7 @@ const MAX_PRESETS: usize = 256;
 
 /// One preset in the light index: read without decoding its audio.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SamplePresetItem {
+pub struct SamplePresetItem {
     pub id: String,
     pub name: String,
     /// The `SlotKey` of each row, in file order.
@@ -202,17 +202,132 @@ fn row_name(rows: &[DrumRow], audio: &DrumAudio) -> String {
 }
 
 /// Reads a whole preset, audio included.
-// shortcut: no caller until S2 (Apply) and S4 (UI); drop the allow then.
-#[allow(dead_code)]
 pub(crate) fn read_preset(data_root: &Path, id: &str) -> Result<DrumMap, String> {
     let path = preset_file(data_root, id)?;
     let text = read_bounded(&path).ok_or("The sample preset could not be read.")?;
     read_dawsudrum(&text).map_err(|e| format!("The sample preset could not be read: {e}"))
 }
 
+/// Where Save as preset reads one lane's sample: a pending file's kept copy, or a file in the
+/// mapset folder (joined through `safe_child` on the worker).
+#[derive(Clone, Debug)]
+pub(crate) enum SourceFile {
+    Pending(PathBuf),
+    Mapset { folder: PathBuf, name: String },
+}
+
+/// One lane Save as preset keeps: the drum row's name, the slot key the preset stores the sample
+/// under, and where its bytes are.
+#[derive(Clone, Debug)]
+pub(crate) struct SaveSource {
+    pub name: String,
+    pub key: String,
+    pub file: SourceFile,
+}
+
+/// The sha256 of every default osu! sample: dawsu!'s own copies and the files in the configured
+/// default samples folder whose size is one of `sizes` (so a large folder is not read whole).
+fn default_hashes(defaults: &Path, sizes: &HashSet<u64>) -> HashSet<String> {
+    use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
+    let mut hashes = HashSet::new();
+    let sounds = [
+        Sound::Hit(Hitsound::Normal),
+        Sound::Hit(Hitsound::Whistle),
+        Sound::Hit(Hitsound::Finish),
+        Sound::Hit(Hitsound::Clap),
+        Sound::Slider(SliderSound::Slide),
+        Sound::Slider(SliderSound::Whistle),
+        Sound::Slider(SliderSound::Tick),
+    ];
+    for set in [SampleSet::Normal, SampleSet::Soft, SampleSet::Drum] {
+        for sound in sounds {
+            let lane = SampleIdentity::Standard { set, sound, index: dawsu_foundation::CustomIndex::new(0) };
+            if let Some(bytes) = crate::default_sounds::path(&format!("{}.wav", crate::lane_name(&lane)))
+                .and_then(|path| fs::read(path).ok())
+            {
+                hashes.insert(sha256_hex(&bytes));
+            }
+        }
+    }
+    if !defaults.as_os_str().is_empty() {
+        for name in crate::pending::sample_folder(defaults) {
+            let path = defaults.join(&name);
+            // NTFS-safe: the live size, never a cached directory entry.
+            if fs::metadata(&path).is_ok_and(|m| m.is_file() && sizes.contains(&m.len()))
+                && let Ok(bytes) = fs::read(&path)
+            {
+                hashes.insert(sha256_hex(&bytes));
+            }
+        }
+    }
+    hashes
+}
+
+/// Save as preset, on the worker: reads each source, skips the default osu! samples and names
+/// them, and saves the rest as preset `name`. `skipped` names the rows already left out (skin
+/// sounds). Returns the status line.
+pub(crate) fn save_kit_as_preset(
+    data_root: &Path,
+    defaults: &Path,
+    name: &str,
+    sources: Vec<SaveSource>,
+    mut skipped: Vec<String>,
+) -> Result<String, String> {
+    let mut read = Vec::with_capacity(sources.len());
+    for source in sources {
+        let bytes = match &source.file {
+            SourceFile::Pending(path) => fs::read(path).ok(),
+            SourceFile::Mapset { folder, name } => {
+                crate::safe_child(folder, name).ok().and_then(|path| fs::read(path).ok())
+            }
+        };
+        match bytes {
+            Some(bytes) if !bytes.is_empty() => read.push((source, bytes)),
+            _ => skipped.push(source.name),
+        }
+    }
+    let sizes: HashSet<u64> = read.iter().map(|(_, bytes)| bytes.len() as u64).collect();
+    let defaults = if read.is_empty() { HashSet::new() } else { default_hashes(defaults, &sizes) };
+    let mut rows = Vec::new();
+    let mut audio = Vec::new();
+    for (source, bytes) in read {
+        if defaults.contains(&sha256_hex(&bytes)) {
+            skipped.push(source.name);
+            continue;
+        }
+        rows.push(DrumRow {
+            id: guid_from_hex(&sha256_hex(source.key.as_bytes())),
+            name: source.name,
+            lane: Some(source.key.clone()),
+            slot: None,
+            midi_note: None,
+            choke_group: None,
+            input_note: None,
+            midi_channel: None,
+            snap_divisor: None,
+            muted: false,
+        });
+        audio.push(DrumAudio { lane: source.key.clone(), slot: source.key, bytes });
+    }
+    if audio.is_empty() {
+        return Err("No custom samples to save.".into());
+    }
+    let count = audio.len();
+    let (id, created) = save_preset(data_root, name, &rows, audio)?;
+    let saved_as = list(data_root).into_iter().find(|p| p.id == id).map(|p| p.name).unwrap_or_default();
+    let mut status = if created {
+        let samples = if count == 1 { "sample" } else { "samples" };
+        format!("Saved {count} {samples} as sample preset \"{saved_as}\".")
+    } else {
+        format!("These samples are already saved as sample preset \"{saved_as}\".")
+    };
+    if !skipped.is_empty() {
+        status.push_str(&format!(" Skipped (osu! default or skin sounds): {}.", skipped.join(", ")));
+    }
+    Ok(status)
+}
+
 /// Deletes a preset; `Ok(false)` when it was already gone.
-// shortcut: no caller until S4 (UI); drop the allow then.
-#[allow(dead_code)]
 pub(crate) fn delete_preset(data_root: &Path, id: &str) -> Result<bool, String> {
     let path = preset_file(data_root, id)?;
     match fs::remove_file(&path) {
@@ -333,7 +448,7 @@ mod tests {
         write_fixture(&file, "My kit", two_audio(1));
         let mut drums = DrumView::for_editor();
         drums.sync_on_document_open(&mut app);
-        drums.load(&app, &map, &file).unwrap();
+        drums.import_and_wait(&mut app, &map, &file, false).unwrap();
         // `load` keeps the map per mapset; an edit writes it into the session file.
         drums
             .apply_action_and_sync(&mut app, &map, DrumMapAction::RenameRow { row_index: 0, name: "Kick 2".into() })
@@ -352,7 +467,7 @@ mod tests {
         write_fixture(&file, "My kit", two_audio(1));
         let mut drums = DrumView::for_editor();
         drums.sync_on_document_open(&mut app);
-        drums.load_into_library_and_sync(&mut app, &map, &file).unwrap();
+        drums.import_and_wait(&mut app, &map, &file, true).unwrap();
         assert_session_has_no_audio(&app);
         assert_eq!(list(app.data_root()).len(), 1);
     }
@@ -420,15 +535,15 @@ mod tests {
         write_fixture(&file, "My kit", two_audio(1));
         let mut drums = DrumView::for_editor();
         drums.sync_on_document_open(&mut app);
-        drums.load_into_library_and_sync(&mut app, &map, &file).unwrap();
-        drums.load_into_library_and_sync(&mut app, &map, &file).unwrap();
-        drums.load(&app, &map, &file).unwrap();
+        drums.import_and_wait(&mut app, &map, &file, true).unwrap();
+        drums.import_and_wait(&mut app, &map, &file, true).unwrap();
+        drums.import_and_wait(&mut app, &map, &file, false).unwrap();
         // Same samples in another order and under another name are still the same preset.
         let mut reversed = two_audio(1);
         reversed.reverse();
         let other = scratch.path("other.dawsudrum");
         write_fixture(&other, "Renamed kit", reversed);
-        drums.load(&app, &map, &other).unwrap();
+        drums.import_and_wait(&mut app, &map, &other, false).unwrap();
         assert_eq!(list(app.data_root()).len(), 1);
     }
 

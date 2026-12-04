@@ -5,6 +5,8 @@ pub mod desktop_services;
 mod drum_editing;
 pub mod drum_library;
 pub mod drum_view;
+pub mod drum_view_presets;
+mod drum_preset_jobs;
 mod drum_sample_presets;
 mod drum_view_snapshot;
 pub mod export_manifest;
@@ -878,7 +880,8 @@ impl Application {
         self.revert_requested
     }
     pub fn is_busy(&self) -> bool {
-        self.busy
+        // A sample preset job writes into the data folder: closing must wait for it too.
+        self.busy || self.async_jobs.drum_presets.is_active()
     }
     pub fn is_song_loading(&self) -> bool {
         self.song_loading

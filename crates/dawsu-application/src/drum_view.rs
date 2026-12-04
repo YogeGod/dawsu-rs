@@ -89,6 +89,7 @@ pub enum DrumMapAction {
     ToggleRowMute {
         row_index: usize,
     },
+    Preset(crate::drum_view_presets::PresetAction),
 }
 
 pub type SceneLaneKeys<'a> = (&'a [usize], &'a [(String, String)]);
@@ -382,9 +383,8 @@ impl DrumView {
         kit.enabled.then_some(&kit.preset)
     }
 
-    pub fn load(&mut self, app: &Application, expected_map: &Path, path: &Path) -> Result<(), String> {
+    pub(crate) fn load_imported(&mut self, app: &Application, expected_map: &Path, preset: DrumMap) -> Result<(), String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
-        let preset = crate::drum_sample_presets::import_drum_file(app.data_root(), path)?;
         self.per_diff.remove(expected_map);
         self.mapsets.insert(
             folder,
@@ -398,16 +398,16 @@ impl DrumView {
         Ok(())
     }
 
-    /// Imports an external `.dawsudrum`/`.drm`/`.nka` file into the persistent user library,
-    /// binds lanes, activates it on the current diff, and persists via `safe_write`.
-    pub fn load_into_library_and_sync(
+    /// Takes an external `.dawsudrum`/`.drm`/`.nka` file read on the worker into the persistent
+    /// user library, binds lanes, activates it on the current diff, and persists via `safe_write`.
+    pub(crate) fn load_imported_into_library(
         &mut self,
         app: &mut Application,
         expected_map: &Path,
         path: &Path,
+        mut preset: DrumMap,
     ) -> Result<(), String> {
         current_mapset(app, expected_map)?;
-        let mut preset = crate::drum_sample_presets::import_drum_file(app.data_root(), path)?;
         let lanes = visible_lanes(app);
         bind_preset_lanes(&mut preset, &lanes);
         let saved = self.library.import_and_save(app.data_root(), preset)?;
@@ -438,11 +438,14 @@ impl DrumView {
         Ok(())
     }
 
-    pub fn load_and_sync(
+    /// Takes a drum file `path` read on the worker in as the mapset's drum map (Drums panel
+    /// Import), making virtual VST3 kit lanes for a `.nka`/`.drm` file when the map needs them.
+    pub(crate) fn load_imported_and_sync(
         &mut self,
         app: &mut Application,
         expected_map: &Path,
         path: &Path,
+        preset: DrumMap,
     ) -> Result<(), String> {
         let should_create_virtual = matches!(
             path.extension()
@@ -453,7 +456,7 @@ impl DrumView {
         ) && app.document().is_some_and(|d| {
             d.starter_mode == Some(HsStarterMode::Vst3Kit) || visible_lanes(app).is_empty()
         });
-        self.load(app, expected_map, path)?;
+        self.load_imported(app, expected_map, preset)?;
         if should_create_virtual {
             let folder = current_mapset(app, expected_map)?.to_path_buf();
             if let Some(mut kit) = self.mapsets.remove(&folder) {
@@ -880,7 +883,8 @@ impl DrumView {
         on: bool,
     ) -> Result<(), String> {
         match preset {
-            Some(path) => return self.load_and_sync(app, expected_map, path),
+            // The file is read on the worker; `finish_import` takes it in.
+            Some(path) => return self.request_import(app, expected_map, path, false),
             None => {
                 self.toggle(app, expected_map, on)?;
                 self.persist_per_diff(app);
@@ -1139,6 +1143,7 @@ impl DrumView {
                 self.toggle_row_mute(app, expected_map, row_index)?;
                 Ok(true)
             }
+            DrumMapAction::Preset(action) => self.preset_action(app, expected_map, action),
         })();
         let edited = match outcome {
             Ok(edited) => edited,
@@ -1165,12 +1170,21 @@ impl DrumView {
         app: &Application,
         scene_lanes: Option<SceneLaneKeys<'_>>,
     ) -> Option<DecoratedDrumView> {
+        self.decorated_view(app, scene_lanes, false)
+    }
+
+    fn decorated_view(
+        &self,
+        app: &Application,
+        scene_lanes: Option<SceneLaneKeys<'_>>,
+        even_when_off: bool,
+    ) -> Option<DecoratedDrumView> {
         let document = app.document()?;
         let kit = self.kit_for(document)?;
         crate::drum_view_snapshot::build_decorated_view(
             ViewBuildContext {
                 preset: &kit.preset,
-                enabled: kit.enabled,
+                enabled: kit.enabled || even_when_off,
                 auto_detect: self.auto_detect,
                 hide_unassigned: self.hide_unassigned,
                 library: &self.library,
@@ -1183,6 +1197,17 @@ impl DrumView {
     /// Convenience helper for UI shells (like `apps/native`) that render directly from `Application`
     /// without building a full JSON scene first.
     pub fn build_view(&self, app: &Application, include_scene: bool) -> Option<DecoratedDrumView> {
+        self.build_view_with(app, include_scene, false)
+    }
+
+    /// The drum map of this difficulty and its shown drum rows, whether or not the Drums view is
+    /// on: Drum Map Setup's sample presets work from Hitsounds mode too.
+    pub(crate) fn rows_even_when_off(&self, app: &Application) -> Option<(&DrumMap, DecoratedDrumView)> {
+        let kit = self.kit_for(app.document()?)?;
+        Some((&kit.preset, self.build_view_with(app, true, true)?))
+    }
+
+    fn build_view_with(&self, app: &Application, include_scene: bool, even_when_off: bool) -> Option<DecoratedDrumView> {
         let document = app.document()?;
         if !include_scene {
             return self.build_decorated_view(app, None);
@@ -1200,7 +1225,7 @@ impl DrumView {
                 (scene_lane_key(slot), scene_lane_key(lane))
             })
             .collect();
-        self.build_decorated_view(app, Some((&lane_order, &lane_keys)))
+        self.decorated_view(app, Some((&lane_order, &lane_keys)), even_when_off)
     }
 }
 

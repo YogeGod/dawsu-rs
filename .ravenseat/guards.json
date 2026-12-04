@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "guards": [
+    {
+      "id": "G-1",
+      "title": "Background jobs keep the window open",
+      "explain": "Every AsyncJobsState job slot must be read by Application::is_busy (the window-close guard) or be listed with a reason, so a new disk-writing job cannot let the app quit mid-write.",
+      "kind": "gate",
+      "against": {
+        "signature": null,
+        "lesson": "unchecked-state"
+      },
+      "command": "cargo test -p dawsu-application --test busy_guard",
+      "task": "GATE-1",
+      "built": "2026-12-04",
+      "status": "active",
+      "measures": {
+        "runs": null,
+        "redRuns": null,
+        "caughtSince": null,
+        "lastRed": null
+      }
+    }
+  ]
+}
