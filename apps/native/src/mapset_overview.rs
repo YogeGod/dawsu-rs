@@ -118,6 +118,8 @@ pub(crate) struct State {
     duration_ms: f64,
     /// The history version a repaint was last asked for.
     repaint_version: Option<u64>,
+    /// Repaint until this instant (egui forgets a delayed repaint after any other frame).
+    repaint_until: Option<std::time::Instant>,
 }
 
 impl State {
@@ -150,7 +152,16 @@ impl State {
         let version = app.document().map(|d| d.composer.history.version());
         if version != self.repaint_version {
             self.repaint_version = version;
-            ctx.request_repaint_after(EDIT_REPAINT);
+            self.repaint_until = Some(std::time::Instant::now() + EDIT_REPAINT);
+        }
+        if let Some(until) = self.repaint_until {
+            match until.checked_duration_since(std::time::Instant::now()) {
+                Some(left) => ctx.request_repaint_after(left),
+                None => {
+                    self.repaint_until = None;
+                    ctx.request_repaint();
+                }
+            }
         }
     }
 
@@ -239,11 +250,13 @@ fn draw(ui: &mut egui::Ui, app: &Application, st: &mut State) {
             painter.rect_filled(badge, 3.0, fill);
             let badge_text = stars.map_or_else(|| "–".to_string(), |s| format!("{s:.2}★"));
             painter.text(badge.center(), egui::Align2::CENTER_CENTER, badge_text, egui::FontId::proportional(11.0), ink);
+            // Header text stays inside the header column, never under the diamonds.
+            let header = painter.with_clip_rect(Rect::from_min_max(rect.min, pos2(rect.left() + header_w, rect.bottom())).intersect(painter.clip_rect()));
             let text_left = badge.right() + 6.0;
-            let galley = painter.layout_no_wrap(row.version.clone(), egui::FontId::proportional(12.0), p.text);
+            let galley = header.layout_no_wrap(row.version.clone(), egui::FontId::proportional(12.0), p.text);
             let version_w = galley.size().x;
-            painter.galley(pos2(text_left, rect.center().y - galley.size().y / 2.0), galley, p.text);
-            painter.text(pos2(text_left + version_w + 6.0, rect.center().y), egui::Align2::LEFT_CENTER, &row.creator, egui::FontId::proportional(11.0), p.secondary);
+            header.galley(pos2(text_left, rect.center().y - galley.size().y / 2.0), galley, p.text);
+            header.text(pos2(text_left + version_w + 6.0, rect.center().y), egui::Align2::LEFT_CENTER, &row.creator, egui::FontId::proportional(11.0), p.secondary);
             match &row.status {
                 RowStatus::Ready => {
                     let id = st.textures.sync_row(&ctx, row, duration);
