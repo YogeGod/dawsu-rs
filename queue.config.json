@@ -462,5 +462,6 @@
     "statistics": true,
     "cloud": false,
     "follow": false
-  }
+  },
+  "ownerQuestions": {"mode":"dialog"}
 }
