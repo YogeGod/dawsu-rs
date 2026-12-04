@@ -1,6 +1,6 @@
 # P3-05: Continuous volume automation, Group editing and the minimal green-line rasterizer (plan)
 
-Status: **draft for owner approval.** No code changes yet. Not yet in the plan register. Next: owner answers OD1-OD10 (section 6), then `/plan-review`.
+Status: **decided 2026-12-04; /plan-review Changes requested, fixes folded in as section 8 (Revision 1). The owner settled OD1-OD10 as recommended (option A). One new owner question, OD11 (Export and Copy volumes, section 8.5), is open with a recommendation.** No code changes yet. Plan entry PL-P3-05. **Section 8 supersedes sections 2-5 and 7 where they differ.**
 Date: 2026-12-04. Baseline: `main` @ `4254bb0`. Ledger: `roadmap-tasks.json` P3-05 (crates `dawsu-native`, `dawsu-osu-format`, `dawsu-application`; verify `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo check --workspace --no-default-features --message-format=short`; `passes: false`, no acceptance criteria yet, so this plan supplies them).
 Spec source: vault `research/dawsu-rs Polish Manifesto & Master Engineering Roadmap (Claude Code Edition).md`:
 - §8 FEAT-04, "Continuous Volume Automation & Group Editing (`G`)" (L401-404);
@@ -28,6 +28,8 @@ Builds on P3-02 (`docs/plans/2026-12-04-p3-02-mapset-overview.md`, §8 Revision 
 - Keysound (mania) velocity automation, taiko, catch and mania difficulties. Decompile refuses those modes (`rules.rs` `Answer::UnsupportedMode`, `rules.rs:129-136`), so their rows show no `Vol` lane.
 - Changing the existing Shared Base "Volume" tab and Export's "Apply volume envelope" option (the Scale meaning, section 2.2). OD9 decides whether it is fixed or retired later.
 - Slider tick volumes as a target. Ticks play whatever volume is in force (section 3.3).
+
+> Revision 1: a Write is one-way and clearing a curve restores nothing (section 8.1 M4); curve values have a 6 % floor (M1).
 
 ## 2. Current state (verified 2026-12-04 on `4254bb0`)
 
@@ -158,6 +160,8 @@ Each sound is placed in one class:
 | **Line-reading, in span** | reads the green line's volume | target = curve level at the **moment's** time |
 | **Line-reading, outside span** | reads the green line's volume | target = its current volume, so it is restored after the span |
 
+> Superseded in part by section 8.1 (M1 6 % floor, M2 sounds before the first timing line) and 8.2 (m4 own volume <= 5 and Hold objects are Frozen; m5 "silent" means "no samples" and is don't-care).
+
 ### 3.3 Minimal placement (pure, per difficulty)
 1. Collect the timing lines in lazer order (red before green at equal times, `cleanup.rs:24-28`). **Every** timing line, red or green, starts a **segment** that runs until the next timing line. A sound belongs to the segment of the last line at or before its lookup time (`ObjectAnswer.lookup_time`, `SliderAnswer.node_lookup_times`; these include the 5 ms leniency and the format offset, `offset_for`, so a written line's raw time is `x - offset`). A segment whose line is frozen (<= 5 %) is skipped whole.
 2. Inside each segment, take the line-reading sounds in time order and group them into **runs** of equal target.
@@ -170,6 +174,8 @@ Each sound is placed in one class:
    - before inserting at time `x`, if a green line already sits at `x`, that line starts its own segment, and step 3 edits it instead;
    - a green line on a red line's millisecond is allowed. This is the standard osu! pattern, pinned by oracle case `at-red-and-green-pair.osu`.
 7. Red lines are never written, which fixes defect 3. Lines of 1-4 % are never rewritten because they are frozen, which fixes defect 4.
+
+> Superseded in part by section 8.1 M2 (new step 0), M4 (fixed-point rules F1-F4) and 8.2 m1-m3 (step 4 placement, whole-ms times, head/body split).
 
 **Optimality claim (scoped).** With existing lines kept, every change of target between two consecutive line-reading sounds in a segment needs at least one line. Step 4 adds exactly one per change, and step 3 adds none where an existing green line can carry the run. So the rasterizer adds the fewest lines possible **without removing mapper lines**. Plateaus collapse because equal rounded targets form one run.
 
@@ -195,6 +201,8 @@ Then run `verify_envelope_preserved(pre, post)`. A failure returns `Err` and wri
   - **Relative** (OD5 = A): take `r = new / old` at the edited time on `source`, where `old` is `source.level_at(t)` (or 100 before any curve). Each other difficulty gets a point at that time with `clamp(round(its_level_at(t) * r), 5, 100)`. Its own other points stay. `Remove` and `Toggle` act only on rows that have a point at that time; `Clear` clears all rows.
 - The grouped rows are every row of the open mapset with a supported mode. Group state (on/off and mode) lasts for the session only.
 
+> Relative mode is redefined in section 8.1 M7; every clamp is 6..=100 (M1).
+
 ### 3.5 Application state and writing
 - **State.** `crates/dawsu-application/src/mapset_overview/volume_curves.rs` (new, about 350 LOC), declared from `mapset_overview.rs`. It adds no line to `lib.rs`. The struct that owns it must survive row refreshes, so it sits beside `MapsetOverview`, not inside a row. S4 step 0 picks the owner, the P3-02 overview state or another `pub(crate)` holder, and checks `async_jobs.rs` (ceiling 887) for room. If there is no room, extract first. It holds:
   - `VolumeCurvesState { folder, curves: BTreeMap<String, VolumeEnvelope>, group: Option<GroupMode>, history: Vec<BTreeMap<..>> (cap 100), redo, revision, loaded }`;
@@ -212,6 +220,8 @@ Then run `verify_envelope_preserved(pre, post)`. A failure returns `Err` and wri
 
   `export.rs` has a net line change of 0 or less.
 - **Overview read-only guard.** P3-02's `overview_never_edits` stays and is extended: curve edits write only `volume-curves-<hash>.json`, never an `.osu`.
+
+> Superseded in part by section 8.1 M3 (Export and Copy volumes, OD11), M5 (worker planning, coalesced background persist), M6 (file format and corrupt files), M8 (volume-only `WritePlan` in `output/volume_plan.rs`) and 8.2 m7.
 
 ### 3.6 RC guard, by construction
 1. Curve points come only from pointer gestures and typed values. No code path derives a point from audio, stems, waveform or onsets. A test scans `volume_raster.rs` and `volume_group.rs` and asserts they depend only on `rules`, `volume_envelope`, `lazer::control_points` and `dawsu_osu_format`.
@@ -243,7 +253,11 @@ Then run `verify_envelope_preserved(pre, post)`. A failure returns `Err` and wri
   - a "Write volume curves…" button, enabled when any curve is non-empty. If nothing would change, the plan step says "Nothing to write";
   - an AccessKit label on every control.
 
+> Native file paths, the 6..=100 lane range and the click rule changed in section 8.2 (m10) and 8.3 (S6, S7).
+
 ## 4. Tasks (queue-ready slices)
+
+> **Superseded by section 8.3.** Kept for the record.
 
 Every slice is one branch and one PR, done test-first. During the work, run the targeted tests. Before handoff, run `node tools/verify-handoff.mjs --auto` once, then `/ready-review` with a READY comment on the PR.
 
@@ -458,9 +472,11 @@ After S7 merges and the owner's GUI check passes, the orchestrator sets P3-05 `p
 | R8 | Stable differs from lazer | Saved volumes stay at or above 5 %, the only volume rule where they differ; the manual check opens the map in stable | S7 manual step 1 |
 | R9 | The open difficulty is rewritten under the editor | S5 step 0 decides: reload, or exclude with a message | `dirty_open_diff_is_refused` |
 | R10 | Ticks change volume inside a slider when a run boundary falls in it | Accepted (non-goal). The boundary sits after the previous sound's lookup, as osu! mappers place lines. Ticks are exempt from the self-check | `tick_volume_changes_do_not_fail_the_self_check` |
-| R11 | P3-03 interaction: after a curve is written into a child, every covered child moment differs from the master in volume. P3-03's check reports VolumeOnly (does not block Clean, P3-03 OD3) but `import_would_change()` is true, and Import overwrites the curve's volumes | The Write review and the Import review say so. After Import, write the curves again; this is idempotent, so it is safe. A follow-up could make P3-03 ignore volume inside a child's Level span; that is a P3-03 change, not done here | manual note in the S7 check; follow-up proposed to the owner |
+| R11 (see also section 8.4) | P3-03 interaction: after a curve is written into a child, every covered child moment differs from the master in volume. P3-03's check reports VolumeOnly (does not block Clean, P3-03 OD3) but `import_would_change()` is true, and Import overwrites the curve's volumes | The Write review and the Import review say so. After Import, write the curves again; this is idempotent, so it is safe. A follow-up could make P3-03 ignore volume inside a child's Level span; that is a P3-03 change, not done here | manual note in the S7 check; follow-up proposed to the owner |
 
-## 6. Open owner decisions
+## 6. Owner decisions
+
+**Decided 2026-12-04 by the owner: OD1-OD10 all taken as recommended (A).** A curve is a level; hits with their own volume get the curve value; curves reach `.osu` only through the reviewed "Write volume curves…" and Export; Group is a button plus a bindable command with no default key; Relative mode keeps dB offsets; no Bezier; rasterizer in `dawsu-hitsounding`; curves saved in `projects/volume-curves-<hash>.json`; the Shared Base Volume tab stays unchanged with a follow-up; no effect outside a curve's span. The options below are kept for the record.
 
 **OD1. What does a P3-05 curve mean?**
 - **A (recommended): a level.** Inside its span, sounds play at the curve's %.
@@ -551,3 +567,178 @@ After S7 merges and the owner's GUI check passes, the orchestrator sets P3-05 `p
 - Rows are keyed by lower-case file name, as Shared Base does (`base_layer.rs:1155-1160`). Renaming a difficulty file outside dawsu! loses its curve; the old key stays in the file and is shown as a missing difficulty.
 - P3-02's native panel keeps one time axis for all rows, so the lane can reuse its mapping.
 - Not verified: whether any current user has Shared Base envelopes saved. OD9-A leaves them working as today either way.
+
+> Added and changed assumptions and risks: section 8.4.
+
+## 8. Revision 1 after /plan-review (2026-12-04)
+
+**This section supersedes sections 2-5 and 7 where they differ.** Owner decisions OD1-OD10 (section 6) are settled: option A of each. They are not reopened here.
+
+The independent review returned **Changes requested**: no critical, 8 major (M1-M8) and 11 minor (m1-m11) findings. The orchestrator re-checked every finding against `main` @ `990cea7`, which now includes P3-02 S1b (the overview worker job). The S1b merge changed only `mapset_overview.rs`, `async_jobs.rs` (+3), `app_save_io.rs` (+1) and `tests/busy_guard.rs` (`git diff --stat ceddfb3 990cea7`), so the other line references in sections 2-7 still hold.
+
+- **Kept:** all 8 majors and 10 minors. Two majors are kept with a different fix than the review proposed (M3, M7), and one with a narrower one (M4).
+- **Dropped:** m11 as a code change (it is wording only, folded into the 3.6 note below). The review's test `volume_write_with_no_open_document_works` is dropped: the Write reuses the existing review job, which needs the open document (M5, M8).
+- **Erratum:** the green-line helpers are at `compile.rs:705-749` (the file has 749 lines), not `:705-760`. Section 2.5 is out of date: the P3-02 worker job is merged (`OverviewJobs` at `crates/dawsu-application/src/mapset_overview.rs:231`).
+- **3.6 note (m11):** the "reads no audio" tests scan `use` lines. They are a tripwire, not the enforcement. The guard is the post-conditions in 3.6 item 3, which the self-check and the pre-write verification enforce.
+
+### 8.1 Major findings
+
+| # | Review claim | Checked in code | Fix in Revision 1 | Tests |
+|---|---|---|---|---|
+| M1 | A curve at 5 % writes 5 % lines, which the next Write reads as mapper mutes (Frozen, `<= 5`) and never changes again. | **Confirmed.** `VolumeEnvelope::new` clamps to 5..=100 (`volume_envelope.rs:48-51`); Frozen is "in-force volume <= 5" (section 3.2). | Curve values have a **6 % floor**. New constant `LEVEL_MIN_VOLUME = 6` in `volume_envelope.rs` (S0). The lane input, the Group math and the rasterizer target all clamp to 6..=100. A stored point under 6 (an old or hand-edited file) loads as 6, is shown as 6 in the lane and is written as 6. Frozen stays `<= 5`, so only mapper mutes are frozen. The stored type stays `VolumeEnvelope`. | S0 `level_min_is_six`; S1a `curve_point_under_6_is_written_as_6`, `curve_never_writes_a_line_at_or_below_the_frozen_threshold`, `curve_lowered_to_6_then_raised_rewrites_those_sounds`; S4 `loaded_points_are_normalised`; S6 `lane_clamps_input_to_6` |
+| M2 | Sounds before the first timing line read the first line (`SamplePointAt`); the run model could put a green line before the first red line, which the ranking criteria forbid. | **Confirmed.** `sample_point_at` falls back to `self.sample.first()` (`lazer/control_points.rs:205-208`); compile treats this case (`compile.rs:681-686`). The repo's ranking-criteria rule reads: "no inherited point before first uninherited point". | New **step 0** of 3.3: sounds whose lookup is before the first timing line form a pre-first-line group that reads the first line. (1) The rasterizer **never inserts a green line strictly before the first red line**. A green line on the first red line's millisecond stays allowed (oracle case `at-red-and-green-pair.osu`). (2) An edit of the first line, or a line on its millisecond, reaches the pre-first-line sounds too. It is allowed only when every non-frozen, non-don't-care pre-first-line sound has the same target as the run it carries. (3) Otherwise the first line is left, and the run gets a line in the window `(first line time, run's first lookup]` (step 4 placement), or is `TooClose`. (4) Pre-first-line sounds whose target is not met keep their volume and are reported as `BeforeFirstLine`. They never make the self-check fail. (5) The self-check asserts that the output has no green line strictly before the first red line that the input did not have. | S1a `sounds_before_first_red_line_are_reported_not_lined`, `never_inserts_a_green_line_before_the_first_red_line`, `pre_first_line_sounds_keep_volume_when_first_line_cannot_carry_them`, `first_line_is_edited_when_pre_first_sounds_share_the_target`; S2 oracle case `raster-before-first-red.osu` |
+| M3 | In Export, Copy writes the master's volumes into a curve target first, then the rasterizer rewrites them; repeated Exports may not converge. | **Confirmed by reading, not yet measured.** `copy_volumes` defaults to `true` (`crates/dawsu-application/src/export.rs:137`). Trace for a circle that reads a line at 50 % under a curve, with the master at 80 %: Export 1 leaves the circle reading the line (own volume 0, line 50). Export 2: Copy sees 50 != 80 and writes 80 into the circle's own field (`compile.rs:445-449`), then the rasterizer (OD2-A) writes 50 there. The bytes differ from Export 1. For slider nodes, Copy adds a line pair once (`compile.rs:658-700`); from then on it reports `LookupWindowTaken` because its own pair fills the window (`:668-673`). One `CopyOptions` value applies to all targets (`output.rs:2021-2044`, `copy.rs:340-380`). | **Write path:** convergence holds by the Level meaning and fixed-point rules F1-F4 (M4). **Export path:** a target with a Level curve must not get Copy's volumes, or Export never gives the same bytes twice. This is new owner question **OD11** (section 8.5; recommendation A: Copy keeps that target's volumes). S5b step 0 measures Export x3 on save-pack maps with sliders and node volumes before the change, and records the numbers in the PR. With OD11-A, `CopyOptions` gets a per-target "keep volumes" list (target indexes, in `options.targets` order). `copy.rs` reads it once, where the per-target context is built (`copy.rs:372`). The logic lives in a new child module `crates/dawsu-hitsounding/src/copy/keep_volumes.rs`, so `copy.rs` grows by at most 3 lines (hotfix margin; step 0 measures; if the ratchet refuses, extract first). A target that Copy refuses (`TargetOutcome` other than `Planned`) gets no curve, and the Export review says so. | S5b `export_twice_with_level_curve_is_byte_identical_on_save_pack_sliders` (Export x3, runs 1-3 identical), `curve_target_keeps_its_volumes_from_copy`, `non_curve_targets_still_get_copied_volumes`, `export_target_refused_by_copy_gets_no_curve_and_review_says_so` |
+| M4 | Rewriting never undoes; lines pile up across curve edits; a cleared curve cannot be written. | **Confirmed by design** (section 1 non-goals: mapper lines are never removed; OD10-A keeps out-of-span volumes). | **Fixed-point rules** for the rasterizer, stated in 3.3 and tested: **F1** `rasterize(rasterize(f, c), c)` is byte-identical to `rasterize(f, c)`. **F2** An inserted line always changes the played volume of the next line-reading sound it reaches. It never repeats the volume in force before it, so no inserted line is redundant. **F3** Growth is bounded: after Writes with curves A, B, A, B, the green-line count equals the count after A, B. Lines go only where a curve has a change point, and a change point that already has a line adds none. **F4** A line made redundant by a later curve (an earlier line now equal to the one before it) is not removed by the rasterizer. When the existing preference `clean_redundant_greenlines` is on, the Write plan runs `WritePlan::clean_redundant_greenlines` (`output.rs:1361`), as Copy and Generate do (`app_save_io.rs:2316`, `:2572`). When it is off (the default), the review counts the lines: "N green lines no longer change any volume; turn on Clean redundant green lines to remove them on write". **One-way:** clearing or shrinking a curve does not restore earlier volumes. The Write review, the Write button tooltip and the section 1 non-goals say: "A Write is one-way. Clearing a curve does not restore earlier volumes; restore from the backup this Write makes, or use Revert." The Write button stays enabled only when any curve is non-empty; a Write with no change says "Nothing to write". | S1a `rasterize_twice_gives_identical_bytes`, `inserted_lines_never_repeat_the_volume_in_force`, `alternating_curves_line_count_is_pinned`, `empty_curve_changes_nothing`; S5a `second_write_changes_nothing`, `clearing_a_curve_and_writing_changes_nothing`, `redundant_lines_are_counted_with_cleanup_off_and_removed_with_cleanup_on` |
+| M5 | Write planning and the curves persist are not placed on a thread; `safe_write` calls `sync_all`. | **Confirmed.** `safe_write` calls `sync_all` (`dawsu-foundation/src/safe_write.rs:100`, `:313`, `:332`). Planning reads and rasterizes every difficulty. | **Write planning** reuses `Application::review_job` (`app_save_io.rs:2253-2286`). It runs the plan on a worker thread, sets `busy`, shows progress ("Preparing output review…"), and delivers `JobResult::Review` into `output_review` (`:1729-1740`). The existing review modal (`apps/native/src/prompts.rs:321-336`) shows it, and `apply_output` writes it on a thread (`write_reviewed`, `:2648`). **Persist:** a single background writer per curves state. An edit updates memory, bumps the view revision and marks the state dirty. The overview poll starts one write thread with a snapshot when none is in flight. Edits made while a write runs are coalesced into one more write when it finishes (latest snapshot wins). A folder change or reset flushes a dirty snapshot first. No disk I/O on the UI thread (R7 tightened). | S4 `curve_edit_returns_before_persist_completes`, `edits_during_inflight_write_are_coalesced_into_one_more_write`, `folder_change_flushes_dirty_curves`, `curves_load_off_the_ui_thread`; S5a `write_volume_curves_plans_off_the_ui_thread` |
+| M6 | A corrupt or newer curves file gives empty curves and is overwritten by the next edit; derive-deserialized points skip normalisation. | **Confirmed.** `CurveKind` is a closed serde enum (`volume_envelope.rs:15-24`); `VolumeEnvelope` derives `Deserialize`, which skips `new` (`:38-60`). `at` and `upsert` assume sorted, unique points. | File format `{ "version": 1, "curves": { "<lower-case file name>": VolumeEnvelope } }`. On load (on the loader thread): **parse failure** renames the file aside to `volume-curves-<hash>.corrupt-<unix seconds>.json` with `dawsu_foundation::safe_write::rename_waiting`, then starts empty with the status "Volume curves file was unreadable; kept as <name>". If the rename fails, the state is read-only. **`version` > 1** puts the state in read-only mode with the status "Volume curves were saved by a newer dawsu!; editing is off". The file is never written in that mode. Every loaded envelope goes through `VolumeEnvelope::new` and then the 6 % floor. Export reads the file the same way but never renames: an unreadable or newer file means no Level curves in that Export, and the review says so. | S4 `corrupt_file_is_kept_aside_before_first_write`, `newer_version_file_is_read_only_and_never_overwritten`, `loaded_points_are_normalised`; S5b `export_with_unreadable_curves_file_uses_no_level_curve_and_says_so` |
+| M7 | Relative Group math is undefined for Move, for edits outside a row's span, and for rows whose points differ. | **Confirmed** (section 3.4 has one ratio rule only). | Relative mode, exactly (it replaces the Relative bullet in 3.4): (1) **Ratio.** `r = new / old`, where `old` is the source row's value at the edited time **before** the edit: `at(t)` (held value outside its span), or 100 when the source has no points. (2) **Add** on another row: only if that row has points and `t` is inside its span `[first, last]`. The row gets a point at `t` with `clamp(round(row.at(t) * r), 6, 100)`, which replaces a point already at `t` and keeps that point's curve kind. Otherwise the new point takes the edit's kind. **Outside a row's span, or on a row with no points, the row is unchanged.** (3) **Move {from, to, volume}**: `r = volume / source.at(to)`, taken before the move. A row with a point at `from` moves that point to `to` with `clamp(round(row.at(to) * r), 6, 100)` (evaluated before the move), keeping its kind and replacing a point at `to`. This holds even when `to` is outside that row's span, because the row's own point moves. A row with no point at `from` is treated as Add at `to` (rule 2). (4) **Remove** and **Toggle** act only on rows with a point at `t`. **Clear** clears every grouped row. (5) **Limit, documented in the tooltip:** Relative keeps the dB offset between rows at the edited times only. Ramps between points that sit at different times on different rows are not kept. Absolute is unchanged (copy the source's whole curve). | S3 `relative_edit_outside_row_span_leaves_row_unchanged`, `relative_leaves_rows_without_points_unchanged`, `relative_source_without_points_uses_100_as_old_level`, `relative_move_keeps_offset_at_destination`, `relative_move_from_inside_to_outside_row_span_moves_that_rows_point`, `relative_only_adds_points_at_edited_time`, `relative_clamps_to_six_and_hundred` |
+| M8 | A volume-only `WritePlan` cannot be built outside `output.rs`; S5 is under-scoped. | **Confirmed.** `PlannedFile::new` is private (`output.rs:806`); `WritePlan.include_slider_audio` is private (`:1223`); `apply` runs `verify_planned_files_for_apply` (`:1615`, `:1646`), which uses `source.parent()` as the root (`:1400-1406`). `apply_output_in` refuses a plan whose `source` and `version` do not match the open document (`app_save_io.rs:2632-2640`). | S5 is split. **S5a (Write path)** adds `WritePlan::volume_only(source: &output::Source, files: Vec<(PathBuf, OsuFile, Vec<u8>)>, details)` in a new child module `crates/dawsu-application/src/output/volume_plan.rs`, declared by one `mod` line in `output.rs`. A child module can reach the private fields and `PlannedFile::new`. `expected` is the on-disk bytes read at plan time, and the baseline is the on-disk file, so the red-line and object signatures check the rasterizer's output. `source` and `version` come from the open document (`Source::from_document`), so `apply_output_in` accepts the plan. `mixes`, `pending` and `pending_snapshot` stay empty; `add_pending` is not called. `verify_planned_files_for_apply` is never skipped. **S5b (Export hook)** follows (section 8.3). | S5a `volume_write_runs_pre_write_verification`, `file_changed_on_disk_after_planning_is_refused`; architecture test for `output.rs` |
+
+### 8.2 Minor findings
+
+1. (m1) **Kept.** Step 4 placement: insert at the next run's first object time if it falls in the window `(prev lookup, next lookup]`. Otherwise insert at `floor(prev lookup) + 1` if that is `<=` the next lookup. Otherwise the later sound is `TooClose`. Earliest, so ticks and bodies change as late as possible. Pinned by `sounds_three_ms_apart_still_get_their_own_targets` (S1a).
+2. (m2) **Kept.** All "same millisecond" checks use `round(raw)` of the raw file times. The curve's time base is lazer time (raw time + `offset_for(format_version)`, `lazer/control_points.rs:66-72`), as `ObjectAnswer` uses. A written line's raw time is `x - offset`. Test `fractional_and_pre_v5_times_compare_as_whole_ms` (S1a).
+3. (m3) **Kept.** Head lookup is start + 5 and body lookup start + 6 (`rules.rs:308` with `i = 0`, `:303`). A mapper line in `(start + 5, start + 6]` splits them. The split is reported as `TooClose` and is not a self-check failure. Test `head_body_split_by_mapper_line_reports_too_close` (S1a).
+4. (m4) **Kept.** An own volume of 1-5 is Frozen: it plays at 5 (`rules.rs:37-39`), matching the R15 rule. A Hold object is answered like a spinner (`rules.rs:221`) but compile writes it through field 5 after an end prefix (`compile.rs:459-466`). The rasterizer treats Hold objects as Frozen and reports them; it never writes them. Tests `own_volume_three_percent_is_frozen`, `hold_object_is_frozen_and_reported` (S1b).
+5. (m5) **Kept.** "Silent" in the Frozen row of 3.2 is dropped. A sound with no samples in the rules answer is don't-care, like a tick. Test `sound_with_no_samples_is_dont_care` (S1b).
+6. (m6) **Kept.** Absolute replaces the other rows' whole curves on the first edit. The `Absolute` switch tooltip says so: "Absolute: an edit copies this row's whole curve to every row. Undo brings the old curves back." (S7).
+7. (m7) **Kept.** A Level target skips **both** the shared and the per-difficulty Scale envelope (`export.rs:722-738`). Test `level_curve_wins_over_shared_and_per_diff_scale_envelopes` (S5b).
+8. (m8) **Kept.** Header status updated. Registering the plan (PL-P3-05) is the orchestrator's step.
+9. (m9) **Kept.** Curves are keyed by the canonical mapset folder (hashed with `project::path_digest`, `project.rs:539`) and the lower-case file name. A rename or a folder move loses them, as for Shared Base. Listed in 8.4.
+10. (m10) **Kept.** The lane consumes its own clicks; the row header and the row's waveform keep theirs (P3-02 S3 seek and open). Test `lane_click_does_not_seek_or_open` (S6).
+11. (m11) **Dropped as a change.** Wording only; see the 3.6 note above.
+12. **Withdrawn or renamed tests.**
+    - `level_at_is_none_outside_the_span` moves from S1 to S0.
+    - `relative_before_any_curve_uses_100` becomes `relative_source_without_points_uses_100_as_old_level` and `relative_leaves_rows_without_points_unchanged` (M7).
+    - `relative_clamps_to_five_and_hundred` becomes `relative_clamps_to_six_and_hundred` (M1).
+    - The review's `relative_edit_outside_row_span_uses_held_value` becomes `relative_edit_outside_row_span_leaves_row_unchanged` (M7: the row is unchanged).
+    - The review's `curve_lowered_then_raised_rewrites_those_sounds` becomes `curve_lowered_to_6_then_raised_rewrites_those_sounds`.
+    - `export_with_level_curve_is_idempotent` becomes `export_twice_with_level_curve_is_byte_identical_on_save_pack_sliders` (M3).
+    - `missing_or_corrupt_file_gives_empty_curves_and_a_status` is split into `missing_file_gives_empty_curves`, `corrupt_file_is_kept_aside_before_first_write` and `newer_version_file_is_read_only_and_never_overwritten` (M6).
+    - `hold_object_field_is_handled_or_refused` becomes `hold_object_is_frozen_and_reported` (m4).
+    - The review's `volume_write_with_no_open_document_works` is dropped (M5, M8).
+13. **File layout changes.**
+    - The native lane is a child module of P3-02's panel, as P3-04 does it: `apps/native/src/mapset_overview/volume_lane.rs` (S6) and `apps/native/src/mapset_overview/volume_header.rs` (S7), not `apps/native/src/mapset_volume_lane.rs`.
+    - The rasterizer is split across `volume_raster.rs`, `volume_raster/place.rs` and `volume_raster/own_volume.rs`, so no file nears the 600 LOC target.
+    - Application tests go to standalone files under `crates/dawsu-application/src/tests/` (`volume_curves.rs`, `volume_write.rs`, `volume_export.rs`).
+14. **Save after Write.** `save_after_volume_write_with_no_edits_changes_no_byte` (S5a) pins that opening a written difficulty and saving it unchanged is byte-neutral.
+
+### 8.3 Revised slices (supersede section 4)
+
+Every slice is one branch and one PR, built test-first. Step 0 of each (about 10 min): measure the files it touches with `cargo test -p dawsu-application --test architecture` (the workspace-wide LOC and ratchet test), check the interfaces it builds on against `main`, record drift in the PR and follow the merged code. Never raise a cap. A `mod` line in a file at its ratchet uses the +25 hotfix margin; if the test refuses, report it instead of raising the cap. Each slice runs targeted tests during TDD, then `node tools/verify-handoff.mjs --auto` once before handoff, then `/ready-review` with a READY comment on the PR. Each also runs `cargo check --workspace --no-default-features --message-format=short`.
+
+Files shared with queued P3-04 slices (`crates/dawsu-application/src/mapset_overview.rs`, `apps/native/src/mapset_overview.rs`, `crates/dawsu-application/src/export.rs`, the two test `mod.rs` files): the queue's ownership guard serialises them. Each slice rebases onto whatever merged first and keeps its own hook lines.
+
+**S0: Level constant, `level_at`, green-line helper extraction and the legacy probe.** D, 55 min. Depends on: none.
+- Owned: `crates/dawsu-hitsounding/src/volume_envelope.rs`, `crates/dawsu-hitsounding/src/green_line_text.rs` (new), `crates/dawsu-hitsounding/src/compile.rs` (lines move out only), `crates/dawsu-hitsounding/src/lib.rs` (1 `mod` line), `crates/dawsu-application/src/tests/volume_curve_probe.rs` (new), `crates/dawsu-application/src/tests/mod.rs` (1 line).
+- Reads: `crates/dawsu-hitsounding/src/rules.rs`, `crates/dawsu-application/src/export.rs`, `crates/dawsu-hitsounding/tests/copy_snapshot.rs`.
+- Tests: `level_at_is_none_outside_the_span`, `level_at_matches_at_inside_the_span`, `level_min_is_six`, `green_line_text_copies_meter_effects_and_velocity_in_force`; the `#[ignore]` probe `legacy_envelope_export_twice_compounds`.
+- Acceptance: (1) compile output is byte-identical (existing compile tests and `copy_snapshot.rs` unchanged and green); (2) the probe's two volume lists are in the PR for the OD9 follow-up.
+- Done when: `cargo nextest run -p dawsu-hitsounding` passes.
+
+**S1a: rasterizer core (line-reading sounds).** K, 120 min. Depends on: S0.
+- Owned: `crates/dawsu-hitsounding/src/volume_raster.rs` (new: `rasterize`, `Raster`, `RasterError`, sound classes, self-check), `crates/dawsu-hitsounding/src/volume_raster/place.rs` (new: segments, runs, placement, pre-first-line rule), `crates/dawsu-hitsounding/src/volume_raster/tests.rs` (new), `crates/dawsu-hitsounding/src/lib.rs` (1 `pub mod` line).
+- Reads: `rules.rs`, `lazer/control_points.rs`, `green_line_text.rs`, `verify.rs`, `cleanup.rs`, `crates/dawsu-osu-format/src/file.rs`.
+- Scope: sections 3.2-3.3 for line-reading sounds, with 8.1 M1, M2, M4 (F1-F3) and 8.2 m1-m3. Every circle or spinner with an own volume > 0 is left unchanged and counted in `Raster.own_volume` (S1b writes them).
+- Tests: the S1 list of section 4 minus the own-volume, node-entry and slider-own-volume tests and minus `level_at_is_none_outside_the_span`, plus `curve_point_under_6_is_written_as_6`, `curve_never_writes_a_line_at_or_below_the_frozen_threshold`, `curve_lowered_to_6_then_raised_rewrites_those_sounds`, `sounds_before_first_red_line_are_reported_not_lined`, `never_inserts_a_green_line_before_the_first_red_line`, `pre_first_line_sounds_keep_volume_when_first_line_cannot_carry_them`, `first_line_is_edited_when_pre_first_sounds_share_the_target`, `head_body_split_by_mapper_line_reports_too_close`, `fractional_and_pre_v5_times_compare_as_whole_ms`, `inserted_lines_never_repeat_the_volume_in_force`, `alternating_curves_line_count_is_pinned`, `own_volume_objects_are_left_and_counted`.
+- Acceptance: (1) twice-rasterized output is byte-identical to once-rasterized output; (2) no green line is ever added strictly before the first red line, and no two green lines share a millisecond; (3) a curve value under 6 is written as 6, and lines at or under 5 % are never changed.
+- Done when: `cargo nextest run -p dawsu-hitsounding volume_raster` passes.
+
+**S1b: own-volume objects and the save-pack check.** K, 95 min. Depends on: S1a.
+- Owned: `crates/dawsu-hitsounding/src/volume_raster/own_volume.rs` (new), `crates/dawsu-hitsounding/src/volume_raster.rs`, `crates/dawsu-hitsounding/src/volume_raster/tests.rs`, `crates/dawsu-hitsounding/tests/volume_raster.rs` (new).
+- Reads: `compile.rs:417-470` (how compile writes field 5 and 6), `rules.rs`, `tests/fixtures/save-pack/`.
+- Scope: OD2-A (3.2 "Own volume" row) with 8.2 m4 and m5.
+- Tests: `own_volume_circle_gets_its_field_set_and_no_line`, `own_volume_spinner_gets_field_6_set`, `own_volume_outside_span_is_left`, `own_volume_three_percent_is_frozen`, `hold_object_is_frozen_and_reported`, `slider_own_hit_sample_volume_is_ignored_and_head_reads_the_line`, `node_entry_with_own_volume_is_frozen_and_reported`, `own_volume_rasterize_twice_gives_identical_bytes`, `sound_with_no_samples_is_dont_care`; integration `every_save_pack_map_rasterizes_and_self_checks`, `every_save_pack_map_rasterizes_twice_to_identical_bytes`.
+- Acceptance: (1) inside the span, every own-volume circle and spinner plays the curve value with no added line; (2) every save-pack map rasterizes under a test curve, passes the self-check and is byte-stable on a second run.
+- Done when: `cargo nextest run -p dawsu-hitsounding` passes.
+
+**S2: oracle cases for the rasterizer.** K, 100 min. Depends on: S1b.
+- Owned: `tests/fixtures/oracle-cases/raster-*.osu` (5 new: ramp over circles, slider with a 5 % tail mute, red line inside the span, own-volume circles, sounds before the first red line), `tests/fixtures/oracle-cases/README.md`, `tests/fixtures/lazer-oracle/oracle-cases/raster-*.osu.json` (generated), `crates/dawsu-hitsounding/tests/oracle.rs`, `crates/dawsu-hitsounding/tests/volume_raster.rs`.
+- Tests: `oracle_case_files().len()` goes from 5 to 10 (`oracle.rs:161`); new `rasterized_cases_play_curve_volumes_in_lazer`, `rasterizer_output_matches_committed_oracle_inputs`.
+- Acceptance: lazer agrees on every sample of the 5 cases; the JSON is regenerated and committed with the inputs.
+- Done when: `dotnet run -c Release --project tools/lazer-oracle -- tests/fixtures/lazer-oracle tests/fixtures/save-pack tests/fixtures/oracle-cases` then `cargo nextest run -p dawsu-hitsounding --test oracle` pass.
+
+**S3: Group editing math.** D, 55 min. Depends on: S0.
+- Owned: `crates/dawsu-hitsounding/src/volume_group.rs` (new, tests inline), `crates/dawsu-hitsounding/src/lib.rs` (1 `pub mod` line).
+- Scope: 3.4 with 8.1 M7 and the 6..=100 clamp.
+- Tests: `group_off_edits_only_the_source`, `absolute_gives_identical_curves`, `relative_keeps_the_db_offset_between_rows`, the seven M7 tests, `remove_and_toggle_skip_rows_without_that_point`, `clear_clears_every_grouped_row`, `volume_group_reads_no_audio`.
+- Acceptance: (1) one edit on one row gives the expected curves on every row in both modes; (2) no row leaves 6..=100; (3) a row is never changed outside its span by a Relative Add.
+- Done when: `cargo nextest run -p dawsu-hitsounding volume_group` passes.
+
+**S4: curve state, storage, undo and persist.** K, 120 min. Depends on: S3.
+- Owned: `crates/dawsu-application/src/mapset_overview/volume_curves.rs` (new), `crates/dawsu-application/src/mapset_overview.rs` (about 6 hook lines: `mod` line, `OverviewJobs` field and its `Default`, reset flush, poll call), `crates/dawsu-application/src/tests/volume_curves.rs` (new), `crates/dawsu-application/src/tests/mod.rs` (1 line).
+- Reads: `crates/dawsu-application/src/mapset_overview.rs` (`OverviewJobs` `:231`, `reset` `:294`, `request_mapset_overview` `:317`, `poll_mapset_overview` `:341`, `overview_follow_open_document` `:355`), `crates/dawsu-application/src/base_layer.rs:269-272` and `:514-518` (projects root), `crates/dawsu-application/src/project.rs:539`, `crates/dawsu-foundation/src/safe_write.rs`.
+- Scope: 3.5 "State" and "Storage" with 8.1 M5 (load thread, coalesced writer) and M6 (format, corrupt and newer files). `VolumeCurvesState` is a field of `OverviewJobs`, so `async_jobs.rs` and `lib.rs` do not change. The loader runs on its own thread when the panel is visible and the folder has no loaded state. It does not touch the S1b job (`run_job`, `JobMsg`).
+- Tests: `curves_load_once_per_folder_change_not_per_frame`, `curves_load_off_the_ui_thread`, `edits_refused_until_loaded`, `edit_bumps_view_revision`, `curve_edit_returns_before_persist_completes`, `edits_during_inflight_write_are_coalesced_into_one_more_write`, `one_gesture_is_one_undo_step`, `undo_redo_restore_all_grouped_rows`, `history_is_capped_at_100`, `folder_change_flushes_dirty_curves`, `folder_change_drops_state_and_history`, `missing_file_gives_empty_curves`, `corrupt_file_is_kept_aside_before_first_write`, `newer_version_file_is_read_only_and_never_overwritten`, `loaded_points_are_normalised`, `curve_edit_never_writes_an_osu_file`, `shared_base_envelopes_are_not_read_as_levels`, `state_survives_row_refresh`, `edit_for_unknown_or_unsupported_row_is_refused`.
+- Acceptance: (1) edits, undo and redo work without the UI and survive a row refresh; (2) the curves file is the only file written, always off the UI thread; (3) a corrupt or newer curves file is never overwritten.
+- Done when: `cargo nextest run -p dawsu-application volume_curves` passes.
+
+**S5a: reviewed "Write volume curves" path.** K, 120 min. Depends on: S2, S4.
+- Owned: `crates/dawsu-application/src/output/volume_plan.rs` (new), `crates/dawsu-application/src/output.rs` (1 `mod` line), `crates/dawsu-application/src/mapset_overview/volume_write.rs` (new), `crates/dawsu-application/src/mapset_overview.rs` (1 `mod` line), `crates/dawsu-application/src/tests/volume_write.rs` (new), `crates/dawsu-application/src/tests/mod.rs` (1 line).
+- Reads: `output.rs:800-860`, `:1210-1241`, `:1361-1376`, `:1400-1420`, `:1567-1700`; `app_save_io.rs:1118` (`reload_from_disk`), `:1729-1740`, `:2253-2286`, `:2624-2660`; `view.rs:740-760`; `apps/native/src/prompts.rs:157-200`.
+- Scope: 3.5 "Write" with 8.1 M4 (F4, one-way text), M5 (`review_job`) and M8 (`WritePlan::volume_only`). Step 0 decides what happens to the open difficulty when it is written: reload it after apply if it is clean (`reload_from_disk`), or exclude it with a review line. A dirty open difficulty is always refused.
+- Tests: `write_volume_curves_plans_off_the_ui_thread`, `write_volume_curves_shows_review_and_writes_nothing_before_apply`, `write_makes_backups_first`, `second_write_changes_nothing`, `clearing_a_curve_and_writing_changes_nothing`, `write_with_no_changes_says_nothing_to_write`, `dirty_open_diff_is_refused`, `failed_self_check_writes_nothing`, `write_never_adds_moves_or_removes_objects`, `volume_write_runs_pre_write_verification`, `file_changed_on_disk_after_planning_is_refused`, `redundant_lines_are_counted_with_cleanup_off_and_removed_with_cleanup_on`, `save_after_volume_write_with_no_edits_changes_no_byte`, `review_lists_lines_added_and_edited_per_difficulty`. Run the write tests with `clean_redundant_greenlines` on and off.
+- Acceptance: (1) nothing is written before the review is applied, and backups exist before the first write; (2) a second Write changes no byte; (3) the review says a Write is one-way.
+- Done when: `cargo nextest run -p dawsu-application volume_write` passes.
+
+**S5b: Export hook.** K, 90 min. Depends on: S5a. Waits on owner question OD11 (section 8.5).
+- Owned: `crates/dawsu-application/src/export/volume_curves.rs` (new), `crates/dawsu-application/src/export.rs` (the envelope block moves out; net lines <= 0), `crates/dawsu-hitsounding/src/copy/keep_volumes.rs` (new, OD11-A), `crates/dawsu-hitsounding/src/copy.rs` (at most 3 lines, OD11-A), `crates/dawsu-application/src/tests/volume_export.rs` (new), `crates/dawsu-application/src/tests/mod.rs` (1 line).
+- Reads: `export.rs:715-860`, `output.rs:2021-2110`, `:2283-2300`, `copy.rs:170-240`, `:340-380`, `:570-670`, `crates/dawsu-application/src/mapset_overview/volume_curves.rs`.
+- Scope: 3.5 "Export hook" with 8.1 M3 (OD11) and M6 (Export reads, never renames), 8.2 m7. Step 0 measures Export x3 with a Level curve on save-pack maps with sliders and node volumes, before the change, and records the bytes and green-line counts in the PR.
+- Tests: `export_twice_with_level_curve_is_byte_identical_on_save_pack_sliders`, `export_without_level_curve_is_byte_identical_to_before`, `export_reads_curves_file_itself_while_overview_hidden`, `level_curve_wins_over_shared_and_per_diff_scale_envelopes`, `apply_volume_envelope_off_skips_level_curves_too`, `curve_target_keeps_its_volumes_from_copy`, `non_curve_targets_still_get_copied_volumes`, `export_target_refused_by_copy_gets_no_curve_and_review_says_so`, `export_with_unreadable_curves_file_uses_no_level_curve_and_says_so`, `export_with_level_curve_never_adds_moves_or_removes_objects`.
+- Acceptance: (1) three Exports with a Level curve give identical bytes; (2) Export without a Level curve gives the same bytes as before S5b.
+- Done when: `cargo nextest run -p dawsu-application volume_export` and `cargo nextest run -p dawsu-hitsounding copy` pass.
+
+**S6: `Vol` lane.** K, 120 min. Labels: visual. Depends on: S4, R-P3-02-S2, R-P3-02-S3.
+- Owned: `apps/native/src/mapset_overview/volume_lane.rs` (new), `apps/native/src/mapset_overview.rs` (1-3 hook lines), `apps/native/src/smoke_tests/mapset_volume_lane.rs` (new), `apps/native/src/smoke_tests/mod.rs` (1 line).
+- Reads: `apps/native/src/snap.rs`, `apps/native/src/shared_base.rs:275-371`, `crates/dawsu-application/src/mapset_overview/volume_curves.rs`.
+- Scope: 3.7 "Lane", "Gestures" and "Undo" with the 6..=100 range (M1) and 8.2 m10. Read-only mode (M6) disables the lane gestures and shows the status.
+- Tests: unit `lane_maps_time_and_volume_both_ways`, `step_draws_hold_then_jump`; smoke `vol_toggle_unfolds_lane_for_that_row_only`, `click_adds_point_drag_moves_it_one_undo_step`, `right_click_removes_point`, `double_click_toggles_ramp_step`, `escape_cancels_drag`, `lane_hidden_for_taiko_row`, `lane_shows_loading_until_curves_load`, `lane_clamps_input_to_6`, `lane_click_does_not_seek_or_open`, `read_only_curves_refuse_gestures`; P3-02's `mapset_overview_draw_is_one_quad_per_row` and `overview_never_edits` stay green and unweakened.
+- Acceptance: (1) a mapper can draw, move, delete and switch points on any supported row, one undo step per gesture; (2) no `.osu` changes; (3) folded rows draw exactly as before.
+- Done when: `cargo nextest run -p dawsu-native` passes.
+
+**S7: Group header and the Write button.** D, 60 min (about 80 if the bindable command fits). Labels: visual. Depends on: S5a, S6.
+- Owned: `apps/native/src/mapset_overview/volume_header.rs` (new), `apps/native/src/mapset_overview.rs` (1-2 hook lines), `apps/native/src/smoke_tests/mapset_volume_lane.rs`; only if step 0 finds room for the command: `crates/dawsu-editor/src/editing_commands.rs`, `crates/dawsu-application/src/commands.rs`.
+- Reads: `crates/dawsu-editor/src/editing_commands.rs:93-97`, `apps/native/src/smoke_tests/zoom_sliders.rs:143-155`, `apps/native/src/prompts.rs:321-336`.
+- Scope: 3.7 "Header" with the m6 tooltip and the M4 one-way text. Commands run through `Application::command(id)`, so the dispatch arm goes in `commands.rs`; native `lib.rs` is not touched. Step 0 measures `commands.rs` (ratchet 868). If it has no room, ship the button only and propose the command as a follow-up.
+- Tests: smoke `group_absolute_edit_shows_on_every_row`, `group_relative_edit_keeps_row_offsets`, `write_volume_curves_opens_change_review`, `write_button_disabled_when_no_curve`, `g_still_zooms_out`; `zoom_keys_and_menu_zoom_the_timeline` unchanged.
+- Manual GUI check on a **copied** mapset with 3 difficulties, in the built `dawsu-native`, opened in osu! stable or lazer: (1) draw a ramp on Easy and write it; the circles in the ramp get quieter step by step; (2) Group Relative: an edit on Expert moves Easy by the same dB at that time; (3) write again: "Nothing to write"; (4) a 5 % slider-end mute inside the curve stays 5 %; (5) lower the curve to its minimum (6 %), write, raise it, write: the sounds come back up; (6) clear the curve: the Write button is disabled and its tooltip says a Write is one-way. Paste the results and the commit SHA in the PR.
+- Acceptance: (1) the smoke tests pass and `G` still zooms out; (2) the 6 manual steps pass.
+- Done when: `node tools/verify-handoff.mjs --auto` passes.
+
+**Estimate:** S0 55, S1a 120, S1b 95, S2 100, S3 55, S4 120, S5a 120, S5b 90, S6 120, S7 60 min: **about 15.6 h** plus reviews.
+
+**Order:**
+1. S0 now. S3 after S0, in parallel with S1a.
+2. S1a, then S1b, then S2.
+3. S4 after S3.
+4. S5a after S2 and S4; S5b after S5a and the OD11 answer.
+5. S6 after S4 and P3-02 S2 and S3.
+6. S7 after S5a and S6.
+
+After S7 merges and the owner's GUI check passes, the orchestrator sets P3-05 `passes: true`, fills `acceptance` and `tests` from this section and corrects the ledger's crate list (OD7).
+
+### 8.4 Remaining risks and assumptions (add to sections 5 and 7)
+
+- R7 is tightened: no disk read **or write** on the UI thread (M5).
+- R12 (M4): earlier Writes are not undone, and lines made redundant by a curve change stay unless `clean_redundant_greenlines` is on. The review counts them. Backups and Revert are the way back.
+- R13 (M3): until OD11 is answered, S5b cannot merge. With OD11-B, Export converges only from the second run, and every Export review shows Copy's volume changes on curve targets.
+- R11 (P3-03 Import) stands. Copy-related churn in Export is handled by OD11; Import is not.
+- Rename and move (m9): renaming a difficulty or moving the mapset folder loses its curves, as for Shared Base.
+- Stable parity: the oracle covers lazer only. Stable's 5 ms lookup for slider repeats, tails and spinner ends is taken from the project dictionary; S7 manual step 1 in stable is the only check.
+- Performance: `rules::answer` twice plus decompile per difficulty is assumed fine on the worker; S5a step 0 times a 10-difficulty set and records it.
+- P3-02 S2 and S3 are not merged. S6 and S7 file names under `apps/native/src/mapset_overview/` follow P3-04's layout; step 0 follows the merged code.
+- RC framing: placing green lines from a hand-drawn curve is an encoder, not generative hitsounding (AGENTS.md guardrail 2). This is a product judgement, not something code can prove.
+
+### 8.5 Owner question OD11 (open)
+
+**OD11. Export, for a target difficulty that has a volume curve: should Copy stop copying the master's volumes into that target?**
+
+Today Copy writes the master's volumes into every target. The curve then overwrites them inside its span. From reading the code, the second Export changes the file again: circles get their own volume field, and slider nodes may get one extra green-line pair. Every later Export review also lists Copy's volume changes on that target.
+
+- **A (recommended): yes.** For a target with a curve, Copy still copies the sounds but keeps that target's volumes. The curve sets volumes inside its span, and outside it the target keeps its own.
+  - Pros: Export twice gives the same bytes, no extra lines, and a quiet review.
+  - Cons: outside the curve's span, that target no longer follows the master's volumes. It costs one small Copy option (a child module plus at most 3 lines in `copy.rs`).
+- **B: no.** Keep copying volumes.
+  - Pros: outside the span, the target follows the master as today.
+  - Cons: the file changes on the second Export (predicted from the code: it converges from the second run; S5b step 0 measures it, and if runs 1-3 already match, OD11 is moot). There may be one extra line pair per slider node, and the Export review always shows volume changes on curve targets.
