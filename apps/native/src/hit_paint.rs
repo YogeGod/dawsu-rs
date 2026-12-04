@@ -71,8 +71,7 @@ pub fn paint_row_hits(
     row_h: f32,
     problem_times: &std::collections::HashSet<i64>,
 ) {
-    let radius = crate::timeline_paint::hit_diamond_radius(view.ms_per_px);
-    let height = radius.min(row_h / 2.0 - 1.0);
+    let (radius, height) = diamond_size(view.ms_per_px, row_h);
     let vis_min_ms = view.ms_of(-radius);
     let vis_max_ms = view.ms_of(right - time_left + radius);
     let lo = row.hits_ms.partition_point(|&ms| ms < vis_min_ms);
@@ -95,9 +94,28 @@ pub fn paint_row_hits(
     }
 }
 
+/// A diamond's half-width and half-height: square at every zoom, capped by the lane (PL-FINDING-2:
+/// capping only the height flattened diamonds on short lanes as the zoom grew).
+fn diamond_size(ms_per_px: f64, row_h: f32) -> (f32, f32) {
+    let r = crate::timeline_paint::hit_diamond_radius(ms_per_px).min(row_h / 2.0 - 1.0);
+    (r, r)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Mark, column_marks};
+    use super::{Mark, column_marks, diamond_size};
+
+    #[test]
+    fn diamonds_keep_their_ratio_at_every_zoom_and_lane_height() {
+        for row_h in [20.0, 24.0, 30.0, 65.0] {
+            for ms_per_px in [200.0, 5.0, 1.0, 0.05] {
+                let (rx, ry) = diamond_size(ms_per_px, row_h);
+                assert_eq!(rx, ry, "square at {ms_per_px} ms/px on a {row_h} px lane");
+                assert!(ry <= row_h / 2.0 - 1.0, "fits the lane");
+            }
+        }
+        assert_eq!(diamond_size(0.05, 30.0), (14.0, 14.0), "FIX-07 growth kept on default lanes");
+    }
     use crate::timeline_paint::DiamondBatch;
     use eframe::egui::{Color32, Pos2, Stroke};
 
