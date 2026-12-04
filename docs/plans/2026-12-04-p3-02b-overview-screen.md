@@ -290,3 +290,9 @@ Each Critical and Major finding was checked against `5ced885` code before foldin
 - R11 sticky job flag: `editor_screen_runs_no_overview_job`.
 - R12 harness breakage: unchanged pass count of the 26 editor smoke files.
 - Unchecked: modal dialogs (Copy, prompts) over the Overview central panel (SCR-2 step 0 checks the Copy dialog); job time for 12 difficulties; LINEAR aliasing at 1x on high-DPI (manual check).
+
+### 8.5 Owner grilling round 3 (2026-12-04)
+- **SD8 (M4):** the P3-03 integrity findings list and per-hit markers live only on the Overview rows; the editor shows none, and the check runs only while the Overview shows. P3-03 S6/S7 missions are re-targeted to the Overview before they are queued.
+- Up/Down select rows on the Overview and move hits in the editor (per-screen meaning, confirmed).
+- Unsupported-mode rows open in the editor like the diff strip does today; only unreadable rows refuse.
+- Ctrl+Z on the Overview does nothing until P3-05 S6 routes it to curve undo.
