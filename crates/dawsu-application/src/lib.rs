@@ -124,6 +124,7 @@ pub use mixer_fx::{
 mod preferences;
 mod shortcuts;
 mod problems;
+mod test_hooks;
 mod recovery;
 mod refusals;
 mod roll_back;
@@ -414,6 +415,8 @@ pub struct Application {
     pending_save_review: Option<PendingSave>,
     output_problems: Vec<OutputProblem>,
     output_problem_revision: Option<(u64, bool)>,
+    /// Where F8 / Shift+F8 last stopped in `output_problems()`.
+    pub(crate) problem_cursor: problems::ProblemCursor,
     save_problem_review: bool,
     tools: ToolBox<HitKey>,
     controller_stroke: Option<controller::ControllerStroke>,
@@ -660,6 +663,7 @@ impl Application {
             pending_save_review: None,
             output_problems: Vec::new(),
             output_problem_revision: None,
+            problem_cursor: problems::ProblemCursor::default(),
             save_problem_review: false,
             tools: ToolBox::new(),
             controller_stroke: None,
@@ -1121,16 +1125,6 @@ impl Application {
             self.bump_view_revision();
         }
         taken
-    }
-    #[doc(hidden)]
-    pub fn set_busy_for_test(&mut self, busy: bool) {
-        self.busy = busy;
-        self.bump_view_revision();
-    }
-    #[doc(hidden)]
-    pub fn set_song_loading_for_test(&mut self, loading: bool) {
-        self.song_loading = loading;
-        self.bump_view_revision();
     }
     #[doc(hidden)]
     pub fn install_drum_vst_for_test(&mut self, handle: drum_vst::DrumVstLiveHandle) {

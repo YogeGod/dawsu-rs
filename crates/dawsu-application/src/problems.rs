@@ -141,3 +141,58 @@ mod tests {
         assert_eq!(std::fs::read(&map).unwrap(), original);
     }
 }
+
+/// Where F8 / Shift+F8 (and the status bar's Next problem) last stopped in `output_problems()`.
+#[derive(Default)]
+pub(crate) struct ProblemCursor {
+    /// The index shown last, in the problem set below.
+    shown: Option<usize>,
+    /// The problem set `shown` points into; another set starts over.
+    set: Vec<(PathBuf, u64)>,
+}
+
+impl super::Application {
+    /// Seeks to the next (`step` 1) or previous (`step` -1) output problem, wrapping.
+    fn step_problem(&mut self, step: isize) {
+        let problems = self.output_problems();
+        if problems.is_empty() {
+            self.problem_cursor = ProblemCursor::default();
+            self.set_status("No problems to step through.");
+            return;
+        }
+        let set: Vec<(PathBuf, u64)> = problems.iter().map(|p| (p.target.clone(), p.time.to_bits())).collect();
+        let shown = if set == self.problem_cursor.set { self.problem_cursor.shown } else { None };
+        let len = problems.len() as isize;
+        let index = match shown {
+            Some(i) => (i as isize + step).rem_euclid(len),
+            None if step < 0 => len - 1,
+            None => 0,
+        } as usize;
+        self.problem_cursor = ProblemCursor { shown: Some(index), set };
+        self.seek(problems[index].time.max(0.0));
+        self.bump_view_revision();
+    }
+}
+
+pub(super) fn bind_commands(registry: &mut dawsu_editor::commands::CommandRegistry<super::Application>) {
+    use dawsu_editor::commands::{CommandDefinition, areas};
+    use dawsu_editor::keys::{Key, KeyCombination as K, Mods};
+    registry.bind(
+        &CommandDefinition::new("nextProblem", "Go to the next problem").keys(&[K::plain(Key::F8)]),
+        areas::HS_MAP_OUTPUT,
+        |app| {
+            app.step_problem(1);
+            Ok(())
+        },
+        Some(|app| !app.busy),
+    );
+    registry.bind(
+        &CommandDefinition::new("previousProblem", "Go to the previous problem").keys(&[K::new(Key::F8, Mods::SHIFT)]),
+        areas::HS_MAP_OUTPUT,
+        |app| {
+            app.step_problem(-1);
+            Ok(())
+        },
+        Some(|app| !app.busy),
+    );
+}

@@ -16,6 +16,7 @@ mod project_workflow_a;
 mod project_workflow_b;
 mod ruler_gesture;
 mod samples_and_stems;
+mod problem_cursor;
 mod track_event_colors;
 
 fn open(app: &mut Application, path: PathBuf) {

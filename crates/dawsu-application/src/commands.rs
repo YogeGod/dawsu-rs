@@ -850,6 +850,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         MouseAction { gesture: "Alt+drag in the volume lane", description: "Paint volumes." },
         MouseAction { gesture: "Shift+drag in the volume lane", description: "Draw a volume ramp." },
     ]);
+    crate::problems::bind_commands(&mut registry);
     CommandCatalog::build(registry)
         .expect("the application's command catalogue must have no clashes or unbound commands")
 }
