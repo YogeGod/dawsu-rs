@@ -245,7 +245,8 @@ pub(super) fn draw_review_pane(
     summary: &ExportSummary,
     diff_totals: Option<&ExportDiffTotals>,
     pane_w: f32,
-) {
+    moments: &mut super::review_list::ReviewList,
+) -> Option<f64> {
     let p = crate::theme::palette();
     let card_inner = (pane_w - 24.0).max(160.0);
 
@@ -409,6 +410,10 @@ pub(super) fn draw_review_pane(
         }
     }
 
+    // 2b. Per-moment review list (P3-01 S3); a picked row's source time goes back to the caller.
+    moments.refresh(preview);
+    let jump = moments.draw(ui);
+
     // 3. Write to summary card.
     ui.label(RichText::new("Write to").size(12.5).family(crate::theme::semi_family()).color(p.secondary));
     egui::Frame::new().fill(p.control).stroke(Stroke::new(1.0, p.accent)).corner_radius(8).inner_margin(12).show(ui, |ui| {
@@ -493,6 +498,7 @@ pub(super) fn draw_review_pane(
             ui.add(egui::Label::new(RichText::new(line).size(11.5).color(p.secondary)).wrap_mode(egui::TextWrapMode::Wrap));
         }
     }
+    jump
 }
 
 /// Tauri's `OsuDiffDrawer`: Compare `.osu` with section filter chips and monospace added/removed lines.
