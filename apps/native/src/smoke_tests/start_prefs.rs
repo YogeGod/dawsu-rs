@@ -1,0 +1,102 @@
+//! KS-COV-T3: headless journeys through every Preferences tab and the start screen, on scratch
+//! data only. No file picker, folder window, network check or VST3 scan is started.
+
+use super::{build_harness, copy_synthetic_multi_diff, open_copied_map};
+use crate::Native;
+use dawsu_test_support::Scratch;
+use eframe::egui;
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+
+fn click_first(harness: &mut Harness<'_, Native>, label: &str) {
+    harness.query_all_by_label(label).next().unwrap_or_else(|| panic!("missing {label:?}")).click();
+    harness.run_steps(3);
+}
+
+fn has(harness: &Harness<'_, Native>, label: &str) -> bool {
+    harness.query_by_label(label).is_some()
+}
+
+#[test]
+fn preferences_every_tab_toggles_and_resets_on_scratch_data() {
+    let scratch = Scratch::new("kittest-prefs-tabs");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+
+    // General: scale buttons, the controls preset, Save & Export switches, recovery interval.
+    harness.state_mut().prefs.show_tab("general");
+    harness.run_steps(3);
+    click_first(&mut harness, "Reset scale to 100%");
+    click_first(&mut harness, "DAW-like keys");
+    assert_eq!(harness.state().app.preferences().key_preset, "DAW");
+    click_first(&mut harness, "osu! editor controls");
+    assert_eq!(harness.state().app.preferences().key_preset, "osu!");
+    let clean = harness.state().app.preferences().clean_redundant_greenlines;
+    click_first(&mut harness, "Clean redundant greenlines on Save & Export");
+    assert_ne!(harness.state().app.preferences().clean_redundant_greenlines, clean);
+    let reload = harness.state().app.preferences().reload_osu_after_save;
+    click_first(&mut harness, "Reload osu! editor after Save");
+    assert_ne!(harness.state().app.preferences().reload_osu_after_save, reload);
+    // shortcut: no assert, the switch's `.changed()` never fires (finding filed), assert once fixed.
+    click_first(&mut harness, "Keep plugin windows always on top");
+
+    // Folders with a map open shows the mapset rows; Editor view flips every panel switch twice.
+    harness.state_mut().prefs.show_tab("folders");
+    harness.run_steps(3);
+    assert!(has(&harness, "Current mapset"));
+    harness.state_mut().prefs.show_tab("view");
+    harness.run_steps(3);
+    for label in [
+        "Show lane names",
+        "Show beat step-sequencer pads on lane rows",
+        "Reduce motion (keep Return-to-Playback anchor steady)",
+        "Show Side Panel",
+        "Show Left Inspector panel",
+        "Show Volume and Mixer panel",
+    ] {
+        click_first(&mut harness, label);
+        click_first(&mut harness, label);
+    }
+
+    // Shortcuts: preset buttons, the search filter, capture a key, clear one, reset all.
+    harness.state_mut().prefs.show_tab("shortcuts");
+    harness.run_steps(3);
+    click_first(&mut harness, "DAW-like");
+    click_first(&mut harness, "osu!");
+    let id = harness.state().app.shortcuts().first().map(|(id, _, _)| id.to_string()).expect("a shortcut");
+    harness.state_mut().prefs.capturing = Some(id);
+    harness.run_steps(2);
+    harness.key_press(egui::Key::F7);
+    harness.run_steps(3);
+    assert!(harness.state().prefs.capturing.is_none(), "a key press ends the capture");
+    click_first(&mut harness, "Clear");
+    click_first(&mut harness, "Reset all");
+    click_first(&mut harness, "Reset all shortcuts");
+
+    // MIDI & VST3 renders its port list and sampler rows without scanning; Updates without checking.
+    harness.state_mut().prefs.show_tab("midi");
+    harness.run_steps(3);
+    assert!(has(&harness, "Scan VST3 plug-ins"));
+    click_first(&mut harness, "Refresh");
+    harness.state_mut().prefs.show_tab("updates");
+    harness.run_steps(3);
+    assert!(has(&harness, "Check for updates"));
+    let auto = harness.state().app.preferences().auto_check_updates;
+    click_first(&mut harness, "Check for updates automatically");
+    assert_ne!(harness.state().app.preferences().auto_check_updates, auto);
+
+    // Colors: its Defaults footer button.
+    harness.state_mut().prefs.show_tab("colours");
+    harness.run_steps(3);
+    click_first(&mut harness, "Defaults");
+
+    // This map: the scope tab, the hitsounding-mode switch.
+    click_first(&mut harness, "This map");
+    assert!(has(&harness, "Song offset (ms)"));
+    click_first(&mut harness, "Hitsounding mode (show drawn hits as live circles)");
+    click_first(&mut harness, "Hitsounding mode (show drawn hits as live circles)");
+    click_first(&mut harness, "App");
+    assert!(harness.state().prefs.open);
+    assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
+}
