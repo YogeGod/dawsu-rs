@@ -15,3 +15,9 @@ NOW.md
 .claude/state/
 **/tests/snapshots/**/*.diff.png
 **/tests/snapshots/**/*.new.png
+
+# Ravenseat (the queue's data, the agents' worktrees and local secrets)
+scripts/.queue/
+.env
+.env.*
+!.env.example
