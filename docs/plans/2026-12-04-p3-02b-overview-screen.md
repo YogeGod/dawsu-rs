@@ -1,0 +1,247 @@
+# P3-02b: Mapset Overview screen (replaces the in-editor overview panel) — plan
+
+Status: **draft for /plan-review.** The owner approved it in advance on 2026-12-04 (Q-P3-02-SCREEN-PLAN: "Approve the screen plan once written"). No code changes yet.
+Date: 2026-12-04. Baseline: `main` @ `ccfbc8b`. Plan entry: PL-P3-02. Builds on P3-02 S1a/S1b/S2/S2b (merged) and changes the native slices of P3-04 and P3-05 (section 4.3).
+Owner input: mockup `F:/osu!/Songs/dawsu-rs__Mapset-as-Tracks_Overview_(Nunito_Sans___Automat.html` (read-only reference) and the owner's spec of 2026-12-04, with three answers:
+1. The Overview is **the first screen you see after opening a mapset, before you open an individual difficulty**.
+2. The in-editor overview panel is **removed**.
+3. Scope is **the whole spec** (pinned master, SR colours, compact headers with `S` / Import from HS / `Vol`, read-only diamonds on ruler and waveform with kiai, a Cubase-style Vol sub-lane that shows how it maps to green lines, and a transport with play, scrub, BPM, solo switcher and zoom). It is built **with the current design system**: dawsu's egui palette, Inter, and the existing sizes. Not Nunito Sans, not shadcn.
+
+## 1. Goal and non-goals
+
+**Goal.** A full-window **Overview screen**, shown when a mapset opens, that lays the whole mapset out as tracks:
+- **Transport header:** the existing transport (play/pause, time, position, BPM), a "Listening to" solo switcher, a horizontal zoom slider, and a small legend (read-only notice, volume colours, kiai swatch).
+- **Ruler:** bar numbers and section bands (lead-in, bookmarks, kiai).
+- **Song row:** the reference waveform with red lines and kiai.
+- **Master row, pinned:** the `[Hitsounds]` difficulty, with an amber left border and a "Master" badge.
+- **Difficulty rows:** sorted by star rating, highest first. Each header shows the SR badge, the name, the mapper, the hit count, `S` (solo), **Import from HS** and **Vol**.
+- **Lanes:** hits drawn as diamonds coloured by volume on the design system's continuous volume gradient, a playhead across every lane, and hover to inspect.
+- **Vol:** expands a volume-automation sub-lane under the row, with a count of the green lines it would write.
+- **Open in editor:** double-click a row (or Enter) to open that difficulty in the editor at the clicked time. An **Overview** button in the editor goes back.
+
+The screen is **read-only for hit objects**. It never places, moves or deletes a hit (osu! RC guardrail, AGENTS.md guardrail 2). Its only file writes are the two existing reviewed flows it calls: Import (the P3-03 Copy review, with backups) and Write volume curves (the P3-05 review, with backups).
+
+**Non-goals:**
+- A new font or a new widget kit. Nunito Sans and the shadcn look are explicitly out (owner).
+- Vol presets ("Chorus Swell", "Flat 100%", "Verse Dip"). They are not in the owner's spec, only in the mockup. Add them when asked.
+- Named song sections ("Intro", "Verse", "Kiai Drop"). The data has no names, so sections are labelled by kind and number ("Kiai 2", "Bookmark 3").
+- An "open straight into the editor" preference. Add it if the owner asks.
+- Our own star-rating calculator (P3-02 OD1 stands: SR comes from osu!.db only).
+- P3-04 S6 "Link Overview & Editor" and "Keep Editor Contents". Both only make sense for a panel above the editor (section 4.3, decision SD5).
+
+## 2. Current state (verified on `ccfbc8b`)
+
+- **No "mapset open, no difficulty open" state exists.** The Start screen is shown when `app.document().is_none() || self.start.home` (`apps/native/src/lib.rs:778`). Every open path (Start pills, Recent, `.osz`, drag-drop, `pick_and_open_map`) calls `Application::request_open(path)` (`crates/dawsu-application/src/app_save_io.rs:998`) with one concrete `.osu`. A new map is detected at `lib.rs:563` (`path != self.rows_for`).
+- **The overview domain needs an open document.** It takes the folder from the document path (`crates/dawsu-application/src/mapset_overview.rs:356-377`). The song waveform and audio are decoded only by the open job.
+- **Overview data exists** (`crates/dawsu-application/src/mapset_overview.rs`):
+  - `DiffSummary` (:42) with `hits: Vec<(f64, u8)>`;
+  - `MapsetOverview` (:69) with `rows`, `song: SongLane { red_lines, kiai }` and `stars`;
+  - `order_rows` (:125): HS pinned, then SR descending, then unrated by hit count;
+  - `sr_tier` (:100) and `rounded_stars` (:93);
+  - `request_mapset_overview(visible, songs)` (:318);
+  - the open row is rebuilt from memory with a 300 ms debounce (:415).
+  - Sections: `mapset_overview/sections.rs` (`section_regions` :34, `Application::overview_sections()` :84). There is no native caller yet.
+- **The native panel** (`apps/native/src/mapset_overview.rs`, 585 lines):
+  - `show` :201, called inside the editor's central panel;
+  - `draw` :284;
+  - per-row textures keyed by (path, revision, duration bits, `TEX_W` = 2048 at :19);
+  - `rasterize_row` :388 uses the three-band `timeline::overview_colour`;
+  - `rasterize_song` :417;
+  - `tier_colors` :367.
+  - The panel's prefs are `show_mapset_overview` and `mapset_overview_height` (`crates/dawsu-application/src/preferences.rs:116,120`). The View row `mapsetOverview` is at `menus_data.rs:110`, handled at `menus.rs:70,123`. Smoke tests are in `apps/native/src/smoke_tests/mapset_overview.rs` (9 tests).
+- **Design system:**
+  - `apps/native/src/theme.rs`: `Palette` with accent `#5ac8fa`, `warning` and `cycle` amber `#ffd60a`, and the rest;
+  - `volume_colour(v)` :130, a continuous blue to purple to red gradient;
+  - Inter body, Inter SemiBold via `semibold()`, Roboto Mono;
+  - text 11/13/20 and mono 12; a 56 px transport;
+  - `docs/DESIGN.md`: dark slate, 1 px dividers, cyan active, no decorative cards.
+- **Transport:** `transport::show(ui, app, state, selection, playback_start)` (`apps/native/src/transport.rs:117`). Playback API: `play_pause` / `seek` / `visual_position_ms` (`crates/dawsu-application/src/app_playback.rs:446,539,23`).
+- **Tempo:** `TempoMap::ruler_ticks` / `bar_beat_at` (`crates/dawsu-editor/src/tempo.rs:255,286`). The native grid's `marks()` (`apps/native/src/grid.rs:121`) needs a `Document`, which the anchor provides.
+- **Planned but not built:**
+  - solo of one difficulty: P3-04 S3a/S3b, `PlaybackTarget`;
+  - Import master hitsounds: P3-03 S4 (write path) and S7 (native);
+  - the Vol lane and the green-line rasterizer: P3-05 S1a/S1b/S4/S6/S7.
+  - `volume_envelope::level_at` (P3-05 S0) and `volume_group` (P3-05 S3) are built.
+- **Size caps** (`crates/dawsu-application/tests/architecture.rs`): `apps/native/src/lib.rs` has about 45 lines of room and `start.rs` about 18. `timeline.rs` is frozen, so do not touch it. New files stay ≤ 800 non-test LOC.
+
+## 3. Design
+
+```mermaid
+flowchart TD
+  O["Any open path: Start pill / Recent / .osz / drop / File › Open"] -->|"request_open(picked .osu) — unchanged"| A["Application opens the anchor difficulty (audio + waveform decode, overview job)"]
+  A --> N{"lib.rs: new mapset folder?"}
+  N -->|yes| S["screen = Overview"]
+  N -->|"no (same-folder switch)"| E["screen unchanged"]
+  S --> V["overview_screen::show: header · ruler · Song row · Master row · diff rows · Vol sub-lanes"]
+  V -->|"double-click row / Enter / Open in editor"| R["request_open(row path) if not the anchor; screen = Editor; centre clicked ms"]
+  V -->|"S"| P["P3-04 set_overview_solo(path)"]
+  V -->|"Import from HS"| I["P3-03 Import review (Copy, backups)"]
+  V -->|"Vol lane gestures"| C["P3-05 curve edits (undo) → Write volume curves review"]
+  Ed["Editor"] -->|"Overview button / View › Overview / shortcut"| S
+```
+
+### 3.1 Screen state and entry (decisions SD1-SD3)
+- **SD1. The anchor difficulty.** The Overview needs an open document (section 2), so opening a mapset still opens one concrete `.osu`, exactly as today. That `.osu` is the **anchor**: the one the user picked, or the `[Hitsounds]` one that `resolve_dropped_path` already prefers for a dropped folder. The anchor feeds the waveform, audio, tempo and ruler, and its row is outlined. No new "no document" state is built. That would touch every `document()` caller. The anchor is free: the file is never edited by being open.
+- **SD2. When the Overview shows.** A native-only `screen: Screen { Overview, Editor }` field (in `overview_screen::State`, not in `Application`).
+  - It is set to `Overview` in the one place that already detects a new map (`lib.rs:563`) **when the mapset folder changes**. That covers every open path without touching `start.rs`.
+  - A same-folder difficulty switch (from the Overview or the diff strip) leaves it as it is.
+  - The Start screen still wins: `showing_start` is unchanged.
+  - The frame order in `lib.rs` becomes Start, else Overview, else Editor. That is about 8 lines, and the screen code lives in `apps/native/src/overview_screen.rs` plus submodules.
+- **SD3. Moving between screens.**
+  - Overview to Editor: double-click a row, Enter on the selected row, or the "Open in editor" button.
+    - If the row is not the anchor, this calls `request_open(path)`. The existing save prompt shows when the anchor is dirty, and the existing busy toast when busy (P3-02 M8 pattern).
+    - Then `screen = Editor`, and the clicked time is centred with the P3-02 `pending_centre` logic, applied after the new-map view reset and cleared on cancel or failure.
+  - Editor to Overview: an **Overview** button in the editor's top bar, and the View row `mapsetOverview` (relabelled "Overview", a command instead of a check). Plus one free shortcut, chosen in step 0 of SCR-1a against the keymap in `menus_data.rs`.
+  - The Overview is hidden in Keysounds mode. Entering Keysounds mode from the Overview goes to the editor.
+- **Prefs:** `show_mapset_overview` and `mapset_overview_height` stay in `Preferences` for serde compatibility with saved files. They are no longer read, and each gets a `// unused since P3-02b` comment. The panel, its call site and its View check are removed.
+
+### 3.2 Layout (all `apps/native/src/overview_screen/`)
+- **Header (56 px):**
+  - `transport::show` as in the editor (play/pause, time, position, BPM);
+  - the "Listening to" switcher. Before P3-04 S3a this is a plain label, "All: <anchor>". After it, a combo of the rows that calls `set_overview_solo`;
+  - a zoom slider (1× to 8×);
+  - a legend: "Read-only: hits can't be placed here", a 5-stop volume swatch (20/40/60/80/100) and a kiai swatch.
+- **Header column:** 220 px fixed. Rows are 32 px, the Song row 40 px and the ruler 24 px.
+- **Ruler:**
+  - Bar numbers come from `grid::marks` / `TempoMap` of the anchor. Only Bar marks are drawn, thinned to at least 48 px apart.
+  - Section bands come from `overview_sections()`: kiai in `palette().cycle_tint`, bookmark sections as 1 px dividers with "Bookmark n" labels.
+  - Click or drag seeks the playhead (`seek`). It never sets the cycle region (P3-04's section double-click arrives in its S5, re-targeted).
+- **Song row:** the existing `rasterize_song` texture (waveform, red lines, kiai). Label: "Song".
+- **Master row:** the `[Hitsounds]` row (`is_hs`), always first, with a 3 px `palette().warning` left border and a "Master" badge in `semibold()`. Its header shows "Hitsounds", the mapper, the hit count and `S`. It shows no Import button.
+- **Difficulty rows:**
+  - The SR badge uses the existing `tier_colors`, so osu!'s tier colours stay, and shows "–" when unrated.
+  - Then the name (`semibold`), "Mapper: <creator>" in secondary text, and the hit count.
+  - Buttons on the right: `S` (toggle), **Import from HS**, and **Vol** (a chevron toggle).
+  - Problem rows (unsupported mode, unreadable) show the reason in muted text, with every button disabled and a reason on hover.
+  - Single-click selects a row, with an accent outline. Up and Down move the selection.
+- **Lanes:**
+  - Each row is still **one textured quad**: the P3-02 per-row texture with the colour changed (SD4).
+  - Zoom shows a UV sub-rectangle of the same texture. `TEX_W` rises from 2048 to 4096 so 8× zoom still has about 512 texture columns on screen. At 32 px rows that is 4096×32×4 = 512 KB per row, so a 12-row mapset holds about 6 MB.
+  - Horizontal scroll: the wheel with Shift, or drag on the ruler with the middle button. The view follows the playhead while playing, unless the user scrolled in the last 2 s.
+- **Playhead:** a 1 px `palette().playhead` line across the ruler and every lane.
+- **Hover inspect:** over a lane, the nearest hit within 6 px (by `partition_point` on that row's sorted `hits`) shows a tooltip: time (`transport::clock`), volume %, and "Double-click to open at this time". On the ruler it shows bar:beat.
+- **Vol sub-lane:** 64 px under the row when its `Vol` is open (section 4.3, P3-05 S6 re-targeted). It shows a badge with "N green lines". The count comes from P3-05's rasterizer dry run once S1b is merged; before that, the badge is hidden.
+- **Info strip (bottom, 28 px):** for the selected row it shows the hit count, average volume, and the volume at the playhead (`level_at` when the row has a curve, else the green-line volume at the playhead from the row's summary). "HS coverage" joins when P3-03 S3 publishes it.
+- **Empty and loading states:**
+  - While the overview job runs and no rows exist yet, the screen shows "Reading difficulties…" with a spinner.
+  - A mapset with one difficulty shows its row and the Song row.
+  - Rows without SR show "–" and sort by hit count (P3-02 OD1).
+
+### 3.3 Colour (decision SD4)
+- **SD4.** Diamonds use the design system's continuous `theme::volume_colour(v)` (blue to purple to red), which fits the owner's "cool to hot" spec within the current palette.
+  - The three-band `timeline::overview_colour` stays for the editor's own overview row, which `timeline.rs` owns and which is frozen.
+  - This supersedes P3-02 OD3 for the Overview screen only.
+  - `rasterize_row` takes the colour function as a parameter, so its tests keep their meaning.
+
+### 3.4 Why this shape
+- The anchor approach reuses every built piece (audio, waveform, the overview job, the save prompt and busy guard) and changes no domain contract.
+- One quad per row is kept, so the manifesto's "8 textured quads for 8 difficulties" and the existing quad test still hold, with zoom done by UV.
+- The new code lives in a new native module tree, so `lib.rs` and `start.rs`, which are near their caps, get only a few lines.
+
+## 4. Tasks
+
+Every slice is one branch and one PR, built test-first. Step 0 of each: run `cargo test -p dawsu-application --test architecture` and record the room in touched files. Each runs its targeted tests during TDD, then `node tools/verify-handoff.mjs --auto` once before handoff.
+
+### 4.1 New slices (P3-02b)
+
+**SCR-1a: the Overview screen shell, entry and exit, and panel removal (`dawsu-native`), K, about 110 min.** Replaces R-P3-02-S3.
+- Add `apps/native/src/overview_screen.rs` (`State`, `Screen`, `show`, `Ask`) and move the textures and rasterizers out of `mapset_overview.rs` into `overview_screen/rows.rs`. `mapset_overview.rs` (the panel) is deleted.
+- `lib.rs`: frame order (SD2), the `screen = Overview` set on folder change, the "Overview" top-bar button, and the `Ask` handling (open with centre, seek). About 15 lines; shrink elsewhere if step 0 shows less room.
+- Menus: `mapsetOverview` becomes the "Overview" command, plus the shortcut. Prefs comments as in 3.1.
+- The layout as in 3.2 **without** zoom, ruler sections, `S`, Import, Vol and the info strip. It has the Song row, the Master row and the diff rows with the existing colours, the playhead, selection, double-click and Enter to open.
+- Tests (red first; the P3-02 smoke tests move to `smoke_tests/overview_screen.rs` with the same assertions, never weakened):
+  - `opening_a_mapset_shows_the_overview_screen`
+  - `same_folder_diff_switch_keeps_the_editor`
+  - `start_screen_wins_over_overview`
+  - `double_click_row_opens_it_in_editor_and_centres_time`
+  - `enter_opens_selected_row`
+  - `double_click_anchor_row_opens_editor_without_reopen`
+  - `dirty_anchor_shows_save_prompt_and_cancel_stays_on_overview`
+  - `busy_open_shows_toast_and_stays`
+  - `overview_button_returns_from_editor`
+  - `overview_hidden_in_keysounds_mode`
+  - `overview_never_edits` (`.osu` bytes and the undo history are unchanged after every click on the screen)
+  - moved and kept: `lists_every_diff_in_order`, `textures_upload_once_per_change`, `draw_is_one_quad_per_row`, `orders_rows_by_osu_db_stars_after_the_start_screen`, `leaves_room_at_1024x640` (the screen fits 1024×640 with 4 rows visible and the rest scrolling)
+  - deleted with the panel, as their behaviour no longer exists: `is_shown_by_default_and_hides_from_view_menu`, `choice_and_height_survive_a_restart`, `says_when_it_needs_more_room`. Each deletion is listed in the PR with its reason.
+- Acceptance:
+  1. Opening any mapset shows the Overview screen first.
+  2. Double-click on a row opens that difficulty in the editor at the clicked time, and the Overview button comes back.
+  3. No click on the screen changes a file.
+
+**SCR-1b: ruler, colours, zoom, hover and info strip (`dawsu-native`), K, about 110 min.** Needs SCR-1a.
+- The ruler (bars and sections), the SD4 colours, the master row styling, the header legend, zoom with UV and `TEX_W` 4096, horizontal scroll and follow, hover inspect, and the info strip without HS coverage.
+- Tests:
+  - `rasterize_row_uses_volume_colour_gradient` (centre columns at 20/60/100)
+  - `zoom_draws_uv_subrect_still_one_quad_per_row`
+  - `zoom_8x_keeps_hits_within_2px_of_their_time`
+  - `ruler_bar_labels_never_overlap_at_any_zoom`
+  - `ruler_click_seeks_without_editing`
+  - `kiai_band_spans_kiai_section`
+  - `hover_shows_nearest_hit_time_and_volume`
+  - `info_strip_shows_selected_row_stats`
+  - `follow_keeps_playhead_visible_unless_user_scrolled`
+  - `master_row_has_amber_border_and_badge`
+  - `unrated_row_shows_dash_and_sorts_by_hits`
+- Acceptance:
+  1. At 8× zoom a hit's diamond stays within 2 px of its time.
+  2. The rows still draw as one quad each.
+  3. Hover names the hit's time and volume.
+
+**SCR-2: Import from HS button (`dawsu-native`), K, about 60 min.** Needs SCR-1a and P3-03 S4 (closed master and the Import write path). It replaces the row-entry part of P3-03 S7; S7 keeps the findings list and markers.
+- Import from HS on a non-master row starts P3-03's Import review with that row ticked. Nothing is written before the user applies the review, and backups come first (P3-03 §3.4).
+- The button is disabled with a reason when there is no `[Hitsounds]` row, or on a problem row.
+- Tests:
+  - `import_from_hs_opens_review_with_that_row_ticked`
+  - `import_without_master_is_disabled_with_reason`
+  - `import_cancel_writes_nothing`
+
+### 4.2 Queue changes
+- **R-P3-02-S3** (panel clicks): **cancelled**, replaced by SCR-1a. The plan note says "superseded by P3-02b SCR-1a".
+- **R-P3-02-CHROME-CACHE** stays as is. It owns `smoke_tests/mapset_overview.rs`, so it runs **before** SCR-1a moves that file. SCR-1a `depends_on` it.
+
+### 4.3 Re-targeted slices of other plans
+- **P3-04 S3a / S3b** (domain): unchanged, except the "overview hidden" signal now means "the Overview screen is not showing". Leaving the Overview clears the solo (S3b `hiding_overview_clears_solo`, same test name, new trigger).
+- **P3-04 S5** (`S`, "Listening to", sections): drawn on the Overview screen: `S` in row headers, the switcher in the header, section bands on the ruler. A section click scrolls the Overview, and a double-click sets the cycle to the section. It depends on SCR-1b instead of R-P3-02-S3.
+- **P3-04 S6** (Link and Pin): **cancelled (SD5).** Link lined the panel up under the editor, which no longer exists. Keep Editor Contents is covered by the Overview screen, which never changes the editor's difficulty until a row is opened.
+- **P3-05 S6** (Vol lane): the sub-lane is drawn under Overview rows, with the gestures and undo as in P3-05 §3.7 and the "N green lines" badge. It depends on SCR-1b instead of R-P3-02-S3.
+- **P3-05 S7** (Group header and Write button): placed in the Overview header, depending on P3-05 S6.
+- **P3-03 S6** (badges, markers, findings list): the badges and markers go on Overview rows, and HS coverage joins the info strip. It depends on SCR-1b instead of P3-02's native slices.
+
+### 4.4 Order
+1. R-P3-02-CHROME-CACHE
+2. SCR-1a
+3. SCR-1b
+4. In any order as their domain slices land: P3-04 S5, P3-05 S6 → S7, P3-03 S6, SCR-2
+
+Estimate for the new work: SCR-1a 110 + SCR-1b 110 + SCR-2 60 min, about 4.7 h plus reviews.
+
+## 5. Risks and mitigations
+
+| # | Risk | Mitigation | Check |
+|---|---|---|---|
+| R1 | The screen switch misses an open path, so a mapset opens straight into the editor | Set `screen` on the folder change at the single new-map point (`lib.rs:563`), not per open path | `opening_a_mapset_shows_the_overview_screen` for Start pill, Recent, drop and `.osz` |
+| R2 | Opening another row while the anchor is dirty loses edits | Reuse `request_open`, which brings up the save prompt; stay on the Overview on cancel | `dirty_anchor_shows_save_prompt_and_cancel_stays_on_overview` |
+| R3 | Removing the panel weakens tests | Move the tests with the same assertions; list each deleted test with the removed behaviour in the PR | review checklist; `draw_is_one_quad_per_row` kept |
+| R4 | `TEX_W` 4096 costs memory and upload time | 512 KB per row and uploads only on change (P3-02 M2); measure in the manual F12 check | `textures_upload_once_per_change`; manual F12 |
+| R5 | A 4096 texture minified to about 1000 px aliases | Linear filtering, plus diamonds at least 3 columns wide; manual high-DPI check | manual check at 1× and 8× |
+| R6 | `lib.rs` goes over its cap | Step 0 measures; the `Ask` match moves into `overview_screen::apply` if needed | architecture test |
+| R7 | Follow on the Overview fights the user's scrolling | The 2 s user-scroll hold-off | `follow_keeps_playhead_visible_unless_user_scrolled` |
+| R8 | P3-04 and P3-05 slices were written against the panel | Their missions are edited before they start (section 4.3), and step 0 of each reads this plan | the missions' text, checked at queue time |
+| R9 | The anchor's red lines and kiai differ from another difficulty's | Accepted, as in P3-02 assumption 7.4; P3-03 diagnostics report it | — |
+
+## 6. Decisions (orchestrator, under the owner's delegation and advance approval; the owner can overturn any)
+
+| # | Decision |
+|---|---|
+| SD1 | Anchor difficulty instead of a new "no document" state |
+| SD2 | A native-only `screen` state, set on folder change |
+| SD3 | Double-click, Enter or button to open; Overview button, View row and a shortcut to go back; hidden in Keysounds mode |
+| SD4 | Diamonds use `theme::volume_colour` (continuous) on the screen; the editor's overview row keeps its bands |
+| SD5 | P3-04 S6 (Link and Pin) cancelled; R-P3-02-S3 cancelled and replaced by SCR-1a |
+| SD6 | No Vol presets, no section names, no "open straight into the editor" preference for now |
+
+## 7. Open assumptions
+1. A free shortcut exists for "Overview". If not, the button and the View row are enough, and SCR-1a says so.
+2. `transport::show` can be drawn outside the editor's top bar unchanged. If it assumes editor state, SCR-1a draws a slim copy (play/pause, clock, BPM) from the same `Application` calls.
+3. `grid::marks` gives correct bar numbers for the anchor at whole-song zoom. If the thinning is not enough, the ruler uses `TempoMap::ruler_ticks` directly.
+4. The overview job finishes in under about 1 s for a 12-difficulty mapset. If not, rows appear as they arrive (they already do), and the spinner shows until the first row.
