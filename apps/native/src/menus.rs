@@ -167,7 +167,7 @@ pub fn enabled(id: &str, has_map: bool, r: &Rules) -> bool {
     if !has_map {
         return false;
     }
-    if r.overview && edit_menu_row(id) {
+    if r.overview && (edit_menu_row(id) || OVERVIEW_OFF.contains(&id)) {
         return false;
     }
     let edit = !busy_any;
@@ -188,6 +188,9 @@ pub fn enabled(id: &str, has_map: bool, r: &Rules) -> bool {
         _ => edit && (!r.keys_mode || KEYSOUNDS_SAFE.contains(&id)),
     }
 }
+
+/// Rows outside the Edit menu that change the map, off on the Overview (bookmarks save into the `.osu`).
+const OVERVIEW_OFF: &[&str] = &["addBookmark", "addLane", "tapRecord"];
 
 /// Whether `id` is a row of the Edit menu.
 fn edit_menu_row(id: &str) -> bool {

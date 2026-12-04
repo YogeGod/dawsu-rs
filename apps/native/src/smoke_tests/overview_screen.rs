@@ -206,6 +206,28 @@ fn enter_opens_selected_row() {
 }
 
 #[test]
+fn rows_take_no_keyboard_focus() {
+    // A focused row would draw no ring and block Up/Down/Enter/F2 (review M1).
+    let scratch = Scratch::new("ovs-focus");
+    let (mut harness, hard) = open_overview(&scratch);
+    let at = lane_point(&harness, "Normal", 0.3);
+    click_at(&mut harness, at, 1);
+    let normal = diff_path(&hard, "Normal");
+    assert_eq!(harness.state().overview.selected.as_ref(), Some(&normal));
+    harness.key_press(egui::Key::ArrowDown);
+    harness.run_steps(2);
+    let moved = harness.state().overview.selected.clone();
+    assert!(moved.is_some() && moved.as_ref() != Some(&normal), "Down moves the selection after a click: {moved:?}");
+    for _ in 0..40 {
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(2);
+        for label in ["Song", "Hitsounds", "Hard", "Normal", "Easy"] {
+            assert!(!harness.get_by_label(&format!("Overview: {label}")).is_focused(), "{label} row took focus");
+        }
+    }
+}
+
+#[test]
 fn double_click_anchor_row_opens_editor_without_reopen() {
     let scratch = Scratch::new("ovs-anchor");
     let (mut harness, _) = open_overview(&scratch);
@@ -321,6 +343,10 @@ fn overview_never_edits() {
         let header = row_rect(&harness, label).left_center() + egui::vec2(100.0, 0.0);
         click_at(&mut harness, header, 1);
     }
+    let bookmarks = harness.state().app.document().unwrap().bookmarks().len();
+    click_menu_item(&mut harness, "Map", "Add bookmark");
+    harness.run_steps(2);
+    assert_eq!(harness.state().app.document().unwrap().bookmarks().len(), bookmarks, "Map > Add bookmark is off on the Overview");
     assert_eq!(screen(&harness), Screen::Overview);
     assert_eq!(osu_bytes(&hard), before, "no .osu file changed");
     assert_eq!(history_version(&harness), version, "the undo history is unchanged");
@@ -379,7 +405,7 @@ fn overview_audio_drop_is_ignored() {
 #[test]
 fn overview_edit_menu_disabled() {
     let rules = crate::menus::Rules { overview: true, selection: 3, history_position: 1, history_len: 2, ..Default::default() };
-    for id in ["undo", "redo", "cut", "copy", "delete", "paste", "duplicate"] {
+    for id in ["undo", "redo", "cut", "copy", "delete", "paste", "duplicate", "addBookmark", "addLane", "tapRecord"] {
         assert!(!crate::menus::enabled(id, true, &rules), "{id} is off on the Overview");
     }
     assert!(crate::menus::enabled("save", true, &rules));

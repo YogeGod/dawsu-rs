@@ -231,7 +231,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
         ui.label(egui::RichText::new("Kiai").size(11.0).color(p.secondary));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let can = selected.is_some_and(openable);
-            if ui.add_enabled(can, egui::Button::new("Open in editor")).on_hover_text("Open the selected difficulty in the editor (Enter)").clicked()
+            if ui.add_enabled(can, egui::Button::new("Open in editor")).on_hover_text("Open the selected difficulty in the editor (Enter)").on_disabled_hover_text("Select a difficulty first").clicked()
                 && let Some(row) = selected
             {
                 ask = Some(Ask::Open { path: row.path.clone(), ms: app.visual_position_ms() });
@@ -260,7 +260,8 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
         paint_texture(&painter, rect, HEADER_W, song);
         paint_playhead(&painter, rect, playhead, duration);
         for (i, diff) in ov.rows.iter().enumerate() {
-            let (rect, response) = row(ui, ROW_H, &format!("Overview: {}", diff.version), Sense::click());
+            // Not focusable: a focused row draws no ring and would block the screen's keys.
+            let (rect, response) = row(ui, ROW_H, &format!("Overview: {}", diff.version), Sense::CLICK);
             let painter = ui.painter_at(rect);
             let is_master = master == Some(i);
             if is_master {
