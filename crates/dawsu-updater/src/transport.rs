@@ -22,7 +22,11 @@ fn format_curl_error(
     }
 }
 
-fn build_curl_command(timeout_secs: u64, max_filesize: u64, accept: Option<&str>) -> Command {
+pub(super) fn build_curl_command(
+    timeout_secs: u64,
+    max_filesize: u64,
+    accept: Option<&str>,
+) -> Command {
     let user_agent = format!("dawsu-updater/{CURRENT_VERSION}");
     let mut cmd = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
     let timeout = timeout_secs.to_string();
