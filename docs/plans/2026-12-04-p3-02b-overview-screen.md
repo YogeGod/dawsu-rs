@@ -86,6 +86,7 @@ flowchart TD
 - **SD2. When the Overview shows.** A native-only `screen: Screen { Overview, Editor }` field (in `overview_screen::State`, not in `Application`).
   - It is set to `Overview` in the one place that already detects a new map (`lib.rs:563`) **when the mapset folder changes**. That covers every open path without touching `start.rs`.
   - A same-folder difficulty switch (from the Overview or the diff strip) leaves it as it is.
+  - **Owner, 2026-12-04 (grilling):** a preference `open_mapset_in_overview: bool` (`#[serde(default = "true")]` in `Preferences`, a checkbox in Settings) decides it. On (default): a new mapset lands on the Overview. Off: a new mapset opens straight into the editor; the Overview stays reachable by button, View row and shortcut.
   - The Start screen still wins: `showing_start` is unchanged.
   - The frame order in `lib.rs` becomes Start, else Overview, else Editor. That is about 8 lines, and the screen code lives in `apps/native/src/overview_screen.rs` plus submodules.
 - **SD3. Moving between screens.**
@@ -147,6 +148,7 @@ Every slice is one branch and one PR, built test-first. Step 0 of each: run `car
 - Add `apps/native/src/overview_screen.rs` (`State`, `Screen`, `show`, `Ask`) and move the textures and rasterizers out of `mapset_overview.rs` into `overview_screen/rows.rs`. `mapset_overview.rs` (the panel) is deleted.
 - `lib.rs`: frame order (SD2), the `screen = Overview` set on folder change, the "Overview" top-bar button, and the `Ask` handling (open with centre, seek). About 15 lines; shrink elsewhere if step 0 shows less room.
 - Menus: `mapsetOverview` becomes the "Overview" command, plus the shortcut. Prefs comments as in 3.1.
+- Preference `open_mapset_in_overview` (SD2, default on) in `crates/dawsu-application/src/preferences.rs` plus its Settings checkbox; tests: an old prefs file without the field loads as on, and with it off a new mapset opens in the editor.
 - The layout as in 3.2 **without** zoom, ruler sections, `S`, Import, Vol and the info strip. It has the Song row, the Master row and the diff rows with the existing colours, the playhead, selection, double-click and Enter to open.
 - Tests (red first; the P3-02 smoke tests move to `smoke_tests/overview_screen.rs` with the same assertions, never weakened):
   - `opening_a_mapset_shows_the_overview_screen`
@@ -233,11 +235,11 @@ Estimate for the new work: SCR-1a 110 + SCR-1b 110 + SCR-2 60 min, about 4.7 h p
 | # | Decision |
 |---|---|
 | SD1 | Anchor difficulty instead of a new "no document" state |
-| SD2 | A native-only `screen` state, set on folder change |
-| SD3 | Double-click, Enter or button to open; Overview button, View row and a shortcut to go back; hidden in Keysounds mode |
+| SD2 | A native-only `screen` state, set on folder change; owner: preference `open_mapset_in_overview` (default on) can skip it |
+| SD3 | Double-click, Enter or button to open; Overview button, View row and a shortcut to go back; hidden in Keysounds mode (owner confirmed) |
 | SD4 | Diamonds keep P3-02 OD3 (the three `overview_colour` bands); no new gradient |
-| SD5 | P3-04 S6 (Link and Pin) cancelled; R-P3-02-S3 cancelled and replaced by SCR-1a |
-| SD6 | No Vol presets, no section names, no "open straight into the editor" preference for now |
+| SD5 | P3-04 S6 (Link and Pin) cancelled (owner confirmed); R-P3-02-S3 cancelled and replaced by SCR-1a |
+| SD6 | No Vol presets and no section names for now (the "open straight into the editor" preference moved into SD2 by owner answer) |
 
 ## 7. Open assumptions
 1. A free shortcut exists for "Overview". If not, the button and the View row are enough, and SCR-1a says so.
