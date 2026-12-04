@@ -12,6 +12,7 @@ mod top_bar;
 mod chrome;
 mod crash;
 pub mod debug_drawer;
+mod gpu_memory;
 mod grid;
 mod wave;
 mod header;
@@ -114,9 +115,9 @@ pub fn run_app() -> eframe::Result {
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../icons/icon.png")) {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }
-    let options = eframe::NativeOptions { viewport, ..Default::default() };
+    let options = eframe::NativeOptions { viewport, wgpu_options: gpu_memory::wgpu_options(), ..Default::default() };
     let update_state = std::sync::Arc::new(updater::StagedUpdate::default());
-    eframe::run_native("dawsu!", options, Box::new(|cc| {
+    let result = eframe::run_native("dawsu!", options, Box::new(|cc| {
         theme::apply(&cc.egui_ctx);
         theme::set_palette(&cc.egui_ctx, schemes::native_palette(&schemes::read()));
         let initial_zoom = prefs::read_scale();
@@ -125,8 +126,13 @@ pub fn run_app() -> eframe::Result {
         // has no quit key.
         cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
         debug_drawer::bind_main_window_hwnd(cc, &mut app);
+        gpu_memory::bind(cc);
         Ok(Box::new(Native::new(app, update_state, initial_zoom)))
-    }))
+    }));
+    if let Err(err) = &result {
+        gpu_memory::report_start_failure(err);
+    }
+    result
 }
 
 pub struct Native {

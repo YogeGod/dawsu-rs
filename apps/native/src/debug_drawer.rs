@@ -122,6 +122,8 @@ impl DebugDrawer {
             .default_width(340.0)
             .resizable(true)
             .show(ctx, |ui| {
+                crate::gpu_memory::allocator_ui(ui);
+                ui.separator();
                 ui.heading("egui DebugOptions");
                 let mut debug = ui.style().debug;
                 let mut changed = false;
