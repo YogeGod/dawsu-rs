@@ -61,7 +61,16 @@ Append-LinesIfMissing ".gitattributes" @("*.sh text eol=lf")
 Write-FileUtf8 ".claude/settings.json" @'
 {
   "enabledPlugins": {
-    "rust-analyzer-lsp@claude-plugins-official": true
+    "rust-analyzer-lsp@claude-plugins-official": true,
+    "ravenseat@ravenseat": true
+  },
+  "extraKnownMarketplaces": {
+    "ravenseat": {
+      "source": {
+        "source": "github",
+        "repo": "vegardjorg/ravenseat"
+      }
+    }
   },
   "permissions": {
     "denyInsteadOfPrompting": true,
