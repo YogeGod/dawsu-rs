@@ -20,6 +20,7 @@ mod inspector_entry;
 mod lane_select;
 mod mapset_volume_lane;
 mod overview_screen;
+mod overview_listen_sections;
 mod overview_ruler_zoom;
 mod media_browser;
 mod palette_menus_prefs_modes;
