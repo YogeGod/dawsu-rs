@@ -369,11 +369,15 @@ impl LiveAudioSource for DrumVstLiveSource {
             let block_ms = frames as f64 * eff_speed * 1000.0 / rate;
             let latency_ms = f64::from(self.processor.latency_samples()) * eff_speed * 1000.0 / rate;
             let lookahead_pos = position_ms + latency_ms;
-            let window_start = match self.last_block_end_ms {
-                Some(prev) if (lookahead_pos - prev).abs() <= block_ms => prev,
-                _ => lookahead_pos,
+            // A fresh window (play start, seek, cycle wrap or skip) reaches back to the play
+            // position, so hits in `[position, position + latency)` fire at offset 0 instead of
+            // never (IDEA-11). Offsets stay relative to the lookahead position.
+            let (window_start, offset_origin) = match self.last_block_end_ms {
+                Some(prev) if (lookahead_pos - prev).abs() <= block_ms => (prev, prev),
+                Some(_) => (lookahead_pos, lookahead_pos),
+                None => (position_ms.min(lookahead_pos), lookahead_pos),
             };
-            let window_end = window_start + block_ms;
+            let window_end = offset_origin + block_ms;
             self.last_block_end_ms = Some(window_end);
 
             let schedule = self.schedule.clone();
@@ -383,7 +387,7 @@ impl LiveAudioSource for DrumVstLiveSource {
                     if cue.at_ms >= window_end {
                         break;
                     }
-                    let rel_ms = (cue.at_ms - window_start).max(0.0);
+                    let rel_ms = (cue.at_ms - offset_origin).max(0.0);
                     let offset = ((rel_ms * rate / (eff_speed * 1000.0)).round() as usize)
                         .min(frames.saturating_sub(1));
                     self.trigger_note(offset, cue.note, cue.velocity, release_frames, sample_rate);
@@ -543,6 +547,74 @@ mod tests {
         // `enforce_same_pitch_note_off_gap` puts Note Offs first at a shared offset, so only the
         // pedal and the note need to come before the CC 123 / CC 120 safety resets.
         assert!(pedal < notes_off && off < notes_off && notes_off < sound_off, "flush order: {kinds:?}");
+    }
+
+    /// Records every block's events and reports a fixed plug-in latency.
+    struct LatentRecorder {
+        latency: u32,
+        calls: Arc<Mutex<Vec<Vec<ShmEvent>>>>,
+    }
+
+    impl DrumBlockProcessor for LatentRecorder {
+        fn process_block(&mut self, _rate: f64, events: &[ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
+            self.calls.lock().unwrap().push(events.to_vec());
+            left.fill(0.0);
+            right.fill(0.0);
+            true
+        }
+        fn latency_samples(&self) -> u32 {
+            self.latency
+        }
+    }
+
+    /// Plays `cues` through a `Mixer` with `cycle` from `start_ms` for `blocks` × 128 frames at
+    /// 48 kHz, with a 480-sample (10 ms) plug-in latency, and counts Note Ons per note.
+    fn note_ons_through_cycle(cycle: (f64, f64), start_ms: f64, blocks: usize, cues: Vec<DrumMidiCue>) -> HashMap<u8, usize> {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let proc = LatentRecorder { latency: 480, calls: calls.clone() };
+        let (handle, source) =
+            DrumVstLiveHandle::new("vst3-wrap-lat".into(), "Latent Kit".into(), "kit.vst3".into(), None, true, Box::new(proc));
+        handle.set_schedule(cues);
+        let mut mixer = dawsu_audio::Mixer::new(48_000);
+        mixer.limiter_enabled = false;
+        mixer.cycle = Some(cycle);
+        mixer.set_live_source(Some(Box::new(source)));
+        mixer.seek(start_ms);
+        mixer.playing = true;
+        let mut out = vec![0.0f32; 128 * 2];
+        for _ in 0..blocks {
+            mixer.render(&mut out, 2);
+        }
+        let mut counts = HashMap::new();
+        for ev in calls.lock().unwrap().iter().flatten() {
+            if ev.status == NOTE_ON_CH10 {
+                *counts.entry(ev.data1).or_insert(0) += 1;
+            }
+        }
+        counts
+    }
+
+    #[test]
+    fn hits_just_after_loop_start_trigger_after_a_wrap_or_skip_with_plugin_latency() {
+        // IDEA-11 probe: hits at L and L + latency/2 used to stay silent after the jump to L,
+        // because the first window after `reset()` started at L + latency. L + 15 ms is a control.
+        let cues = |l: f64| {
+            vec![
+                DrumMidiCue { at_ms: l, note: 36, velocity: 100 },
+                DrumMidiCue { at_ms: l + 5.0, note: 38, velocity: 100 },
+                DrumMidiCue { at_ms: l + 15.0, note: 40, velocity: 100 },
+            ]
+        };
+        // Wrap: loop 100..200 from 50 ms, 72 × 128 frames = 192 ms: one full pass, then 100..142.
+        let wrap = note_ons_through_cycle((100.0, 200.0), 50.0, 72, cues(100.0));
+        for note in [36, 38, 40] {
+            assert_eq!(wrap.get(&note), Some(&2), "wrap: note {note} must fire once per pass: {wrap:?}");
+        }
+        // Skip: 200..300 skipped from 150 ms, 34 × 128 frames = 90.7 ms: 150..200, then 300..340.
+        let skip = note_ons_through_cycle((300.0, 200.0), 150.0, 34, cues(300.0));
+        for note in [36, 38, 40] {
+            assert_eq!(skip.get(&note), Some(&1), "skip: note {note} must fire once: {skip:?}");
+        }
     }
 
     #[test]
