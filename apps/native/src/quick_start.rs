@@ -48,6 +48,14 @@ impl QuickStart {
         self.step = 1;
     }
 
+    /// Closed, with the one automatic check already done: the tour never opens by itself.
+    /// Headless tests use it, because the "done" marker lives in the real data folder, so a
+    /// fresh machine (CI) would otherwise open the tour over the editor and swallow test input.
+    #[cfg(test)]
+    pub(crate) fn without_auto_open() -> Self {
+        Self { step: 0, checked: true }
+    }
+
     fn finish(&mut self) {
         let _ = dawsu_foundation::safe_write::write_new(&done_marker(), b"1");
         self.step = 0;

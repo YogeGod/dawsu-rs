@@ -296,7 +296,13 @@ impl Native {
             key_bounce: bounce::KeyBounce::default(),
             prefs,
             start: start::Start::default(),
+            // Test builds never auto-open the first-run tour: its "done" marker is in the real
+            // %LOCALAPPDATA%, so on a fresh machine (the release CI runner) it covered the editor
+            // and swallowed the headless tests' clicks and drags.
+            #[cfg(not(test))]
             quick: quick_start::QuickStart::default(),
+            #[cfg(test)]
+            quick: quick_start::QuickStart::without_auto_open(),
             closing: closing::Closing::default(),
             drum_vst: drum_vst::DrumVstWindow::default(),
             revert: revert::Revert::default(),
