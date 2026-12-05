@@ -4,6 +4,19 @@
 
 Nothing yet.
 
+## 1.7.0-alpha.2 (2026-12-05)
+
+### Changed
+- **Mapset Overview** looks like a DAW arrangement now: each difficulty is a see-through block in its star-rating
+  color, with that difficulty's lanes and hits drawn small inside it (only the lanes that have hits). The
+  hitsound difficulty stays on top, under a thicker line that comes down from the ruler. The Song waveform row is
+  gone; red lines show on the ruler. Expert+ rows get a violet border so they stand out on the dark background.
+  The Master row shows its hit count, and Bookmark labels no longer overlap.
+
+### Fixed
+- The v1.7.0-alpha.1 release build failed its tests because the Quick Start guide opened inside them; it no longer
+  does, so this release ships an installer and portable ZIP.
+
 ## 1.7.0-alpha.1 (2026-12-05)
 
 ### Added

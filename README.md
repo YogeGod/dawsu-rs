@@ -3,7 +3,7 @@
 A desktop hitsound and keysound editor built for osu! mappers. **dawsu!** turns every sample in your mapset into a timeline lane right under the song waveform and gameplay objects so you can draw, balance, share across difficulties, and export safely.
 
 > [!NOTE]
-> **v1.7.0-alpha.1** — Alpha, Windows 10/11 (x64). Download the Setup installer or Portable ZIP from the [GitHub Releases page](https://github.com/YogeGod/dawsu-rs/releases) and verify it against `SHA256SUMS.txt`. To build from source instead: `cargo run -p dawsu-native --release` (prerequisites: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)).
+> **v1.7.0-alpha.2** — Alpha, Windows 10/11 (x64). Download the Setup installer or Portable ZIP from the [GitHub Releases page](https://github.com/YogeGod/dawsu-rs/releases) and verify it against `SHA256SUMS.txt`. To build from source instead: `cargo run -p dawsu-native --release` (prerequisites: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)).
 
 ![dawsu! hitsound timeline editor](docs/screenshots/timeline-editor.png)
 
