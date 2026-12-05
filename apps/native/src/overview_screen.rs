@@ -6,8 +6,10 @@
 //! open and seek. The row marks are in `rows`, the ruler in `ruler`, and the zoom, scroll,
 //! follow and time mapping in `view` (P3-02b SCR-1b).
 
+pub(crate) mod listen;
 pub(crate) mod rows;
 pub(crate) mod ruler;
+pub(crate) mod sections_ui;
 pub(crate) mod view;
 pub(crate) mod volume_header;
 pub(crate) mod volume_lane;
@@ -62,6 +64,12 @@ pub(crate) enum Ask {
     Curve(volume_lane::Act),
     /// Group editing or the reviewed Write (P3-05 S7); never the document.
     Volume(volume_header::Ask),
+    /// Plays only this difficulty (`None`: the open one again; P3-04 S5). Never the document.
+    Solo(Option<PathBuf>),
+    /// Puts a song section's start 10 % in from the left; the playhead stays (OD3-A).
+    SectionScroll { start: f64, duration: f64 },
+    /// Sets the Cycle region to a song section (session state, never the document).
+    SectionCycle { start: f64, end: f64 },
 }
 
 /// The screen's state (native only, never in `Application`).
@@ -87,6 +95,8 @@ pub(crate) struct State {
     pub(crate) vol: volume_lane::LaneState,
     /// The width the volume curve controls took last frame (P3-05 S7).
     vol_controls_w: f32,
+    /// The song sections, read again only when the view state changes (P3-04 S5).
+    sections: sections_ui::Cache,
 }
 
 impl State {
@@ -205,7 +215,8 @@ impl Native {
             };
             self.overview.selected = Some(paths[next].clone());
         }
-        let mut ask = None;
+        // S, A and L listen and cycle (P3-04 S5); taken before the keymap below sees them.
+        let mut ask = listen::keys(ctx, &self.app, self.overview.selected.as_deref(), &mut self.overview.sections);
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
             && let Some(row) = self.overview.selected.as_ref().and_then(|s| ov.rows.iter().find(|r| &r.path == s)).filter(|r| openable(r))
         {
@@ -255,6 +266,20 @@ impl Native {
                 volume_lane::apply(&mut self.app, &mut self.overview.vol, act);
             }
             Some(Ask::Volume(header)) => volume_header::apply(&mut self.app, header),
+            Some(Ask::Solo(path)) => {
+                if let Err(body) = self.app.set_overview_solo(path) {
+                    crate::toasts::show(crate::toasts::Input { tone: "warning", title: "Listen".into(), body, ..Default::default() });
+                }
+            }
+            Some(Ask::SectionScroll { start, duration }) => {
+                sections_ui::align(&mut self.overview.view, start, duration, ui.ctx().input(|i| i.time));
+                self.follow.suspend_if_playing(self.app.is_playing());
+            }
+            Some(Ask::SectionCycle { start, end }) => {
+                if let Err(body) = self.app.set_cycle_to_section(start, end) {
+                    crate::toasts::show(crate::toasts::Input { tone: "warning", title: "Cycle".into(), body, ..Default::default() });
+                }
+            }
             None => {}
         }
     }
@@ -286,7 +311,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
     ui.horizontal(|ui| {
         ui.set_height(32.0);
         ui.add_space(8.0);
-        ui.label(egui::RichText::new(format!("Listening to: All: {anchor_name}")).size(12.0).color(p.text));
+        ask = listen::header(ui, app, &ov.rows, anchor.as_deref(), &anchor_name);
         ui.add_space(16.0);
         ui.label(egui::RichText::new("Read-only: hits can't be placed here").size(11.0).color(p.muted));
         for (volume, text) in LEGEND {
@@ -377,7 +402,10 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
     }
     ui.spacing_mut().item_spacing.y = 0.0;
     ask = ask.or(ruler::show(ui, app, &mut st.view, duration, now));
-    let cx = RowCx { duration, playhead, anchor: anchor.as_ref(), stars: &ov.stars };
+    let (section_ask, band) = sections_ui::strip(ui, app, &st.view, &mut st.sections, duration);
+    ask = section_ask.or(ask);
+    let rows_top = ui.cursor().top();
+    let cx = RowCx { app, duration, playhead, anchor: anchor.as_ref(), stars: &ov.stars };
     st.drawn_hits = 0;
     // The hitsound difficulty stays pinned under the ruler, in the top bar's color, and a thicker
     // divider closes the top bar under it (R-OVX-REGIONS).
@@ -396,6 +424,9 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
             ask = volume_lane::under_row(ui, app, &st.view, &mut st.vol, diff, duration).or(ask.take());
         }
     });
+    if let Some(band) = band {
+        sections_ui::paint_row_band(ui, band, rows_top, &st.view.mapping(lanes.left(), lane_w, duration));
+    }
     ask
 }
 
@@ -419,6 +450,7 @@ fn volume_controls(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
 
 /// What every row of one frame shares.
 struct RowCx<'a> {
+    app: &'a Application,
     duration: f64,
     playhead: f64,
     anchor: Option<&'a PathBuf>,
@@ -440,7 +472,9 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
         painter.rect_filled(rect, 0.0, p.ruler);
         painter.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), 0.0, p.warning);
     }
-    let badge = Rect::from_min_size(pos2(rect.left() + 8.0, rect.center().y - 10.0), vec2(46.0, 20.0));
+    // The `S` button sits left of the star badge (P3-04 S5).
+    let solo = listen::s_button(ui, cx.app, rect, diff, cx.anchor == Some(&diff.path));
+    let badge = Rect::from_min_size(pos2(rect.left() + 12.0 + listen::S_SIZE, rect.center().y - 10.0), vec2(46.0, 20.0));
     painter.rect_filled(badge, 3.0, fill);
     painter.text(badge.center(), egui::Align2::CENTER_CENTER, stars.map_or_else(|| "–".to_string(), |s| format!("{s:.2}★")), egui::FontId::proportional(11.0), ink);
     let text_right = rect.left() + HEADER_W - 8.0;
@@ -498,7 +532,7 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
         let ms = response.interact_pointer_pos().filter(|at| lane.contains(*at) && m.valid()).map_or(cx.playhead, |at| m.ms_at(at.x));
         return Some(Ask::Open { path: diff.path.clone(), ms });
     }
-    None
+    solo
 }
 
 /// The header's second line: the hit count, then the mapper.

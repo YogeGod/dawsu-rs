@@ -33,6 +33,7 @@ mod volume_handles;
 mod wave1_bugs;
 mod wave2_layout;
 mod zoom_sliders;
+mod overview_listen_sections;
 
 use crate::{Native, theme, updater};
 use dawsu_application::Application;
