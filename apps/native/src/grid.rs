@@ -171,6 +171,21 @@ pub fn marks(spec: &Spec, start: f64, end: f64, zoom: f64, ruler: bool) -> Vec<M
     out
 }
 
+/// The grid lines of `marks` (from `marks(.., ruler: false)`) down `band`, in the colour scheme's
+/// grid tokens: the editor's lane grid, shared with the Overview rows (R-OVX-SHARED-RULER).
+pub(crate) fn paint_lines(painter: &eframe::egui::Painter, band: eframe::egui::Rect, marks: &[Mark], time_left: f32, p: &crate::theme::Palette) {
+    let band_painter = painter.with_clip_rect(band);
+    for mark in marks {
+        let grid_col = match mark.kind {
+            Kind::Sub(_) => p.grid_sub,
+            Kind::Beat => p.grid_beat,
+            _ => p.grid_bar,
+        };
+        let x = time_left + mark.x.round() + 0.5;
+        band_painter.vline(x, band.top()..=band.bottom(), eframe::egui::Stroke::new(1.0, grid_col));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

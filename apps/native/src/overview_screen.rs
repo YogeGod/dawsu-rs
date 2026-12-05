@@ -3,8 +3,9 @@
 //! `open_mapset_in_overview`); double-click, Enter or "Open in editor" opens a row in the editor.
 //!
 //! Nothing here edits: the screen has its own key path (plan § 8.1 C1) and the rows only select,
-//! open and seek. The row marks are in `rows`, the ruler in `ruler`, and the zoom, scroll,
-//! follow and time mapping in `view` (P3-02b SCR-1b).
+//! open and seek. The row marks are in `rows`, the ruler in `ruler`, and the zoom, scroll and
+//! time mapping in `view` (P3-02b SCR-1b). The ruler, grid lines, playhead, cycle and follow are
+//! the editor's own (R-OVX-SHARED-RULER).
 
 pub(crate) mod listen;
 pub(crate) mod rows;
@@ -58,8 +59,6 @@ pub(crate) struct PendingOpen {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Ask {
     Open { path: PathBuf, ms: f64 },
-    /// Moves the playhead only (the ruler; never the cycle region).
-    Seek(f64),
     /// A volume curve gesture, undo or redo (P3-05 S6); never the document.
     Curve(volume_lane::Act),
     /// Group editing or the reviewed Write (P3-05 S7); never the document.
@@ -86,8 +85,11 @@ pub(crate) struct State {
     /// The document (path, generation) and its normalised folder last seen.
     seen: Option<(PathBuf, u64)>,
     folder: Option<String>,
-    /// Zoom, scroll and follow (P3-02b SCR-1b).
+    /// Zoom and scroll (P3-02b SCR-1b).
     pub(crate) view: view::View,
+    /// The same window as the editor's `timeline::View`, which the editor's ruler, grid, playhead
+    /// and cycle code read; it keeps their drags between frames (R-OVX-SHARED-RULER).
+    pub(crate) editor_view: crate::timeline::View,
     hits: view::HitIndex,
     /// How many hit marks the last frame drew (after culling and merging per pixel column).
     pub(crate) drawn_hits: usize,
@@ -258,10 +260,18 @@ impl Native {
 
     /// Draws the screen in the central panel and runs its asks.
     pub(crate) fn show_overview(&mut self, ui: &mut egui::Ui, keys: Option<Ask>) {
-        let asked = egui::CentralPanel::default().frame(egui::Frame::new().fill(crate::theme::palette().canvas)).show(ui, |ui| show(ui, &self.app, &mut self.overview)).inner;
+        let (asked, actions) = egui::CentralPanel::default().frame(egui::Frame::new().fill(crate::theme::palette().canvas)).show(ui, |ui| show(ui, &self.app, &mut self.overview, &mut self.follow)).inner;
+        // The editor's ruler actions, applied as the editor applies them (`editor_screen`).
+        for action in actions {
+            match action {
+                crate::timeline::Action::Seek(ms) => self.app.seek_timeline(ms),
+                crate::timeline::Action::Ruler { gesture, from, to, bypass } => gesture.apply(&mut self.app, from, to, bypass),
+                crate::timeline::Action::TimelineInteract => self.follow.suspend_if_playing(self.app.is_playing()),
+                _ => {}
+            }
+        }
         match asked.or(keys) {
             Some(Ask::Open { path, ms }) => self.overview_open(path, ms),
-            Some(Ask::Seek(ms)) => self.app.seek(ms),
             Some(Ask::Curve(act)) => {
                 volume_lane::apply(&mut self.app, &mut self.overview.vol, act);
             }
@@ -272,7 +282,7 @@ impl Native {
                 }
             }
             Some(Ask::SectionScroll { start, duration }) => {
-                sections_ui::align(&mut self.overview.view, start, duration, ui.ctx().input(|i| i.time));
+                sections_ui::align(&mut self.overview.view, start, duration);
                 self.follow.suspend_if_playing(self.app.is_playing());
             }
             Some(Ask::SectionCycle { start, end }) => {
@@ -291,8 +301,9 @@ fn openable(row: &DiffSummary) -> bool {
 }
 
 /// The screen: header (Listening to, legend, zoom, Open in editor), ruler, the pinned Master row
-/// and its divider, the difficulty rows and the info strip.
-pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Option<Ask> {
+/// and its divider, the difficulty rows and the info strip. Returns its ask and the editor's ruler
+/// actions; `follow` is the editor's playhead follow.
+pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State, follow: &mut crate::follow_ui::FollowState) -> (Option<Ask>, Vec<crate::timeline::Action>) {
     let ctx = ui.ctx().clone();
     let shared = rows::state(&ctx);
     let mut tex = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -302,7 +313,6 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
     tex.prune(&ov);
     st.hits.retain(|path| ov.rows.iter().any(|r| &r.path == path));
     volume_lane::retain(&mut st.vol, |path| ov.rows.iter().any(|r| r.path == path));
-    let now = ctx.input(|i| i.time);
     let anchor = app.document().map(|d| d.path.clone());
     let anchor_name = ov.rows.iter().find(|r| Some(&r.path) == anchor.as_ref()).map_or_else(|| anchor.as_ref().and_then(|a| a.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), |r| r.version.clone());
     let selected = st.selected.as_ref().and_then(|s| ov.rows.iter().find(|r| &r.path == s));
@@ -365,7 +375,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
             }
             ui.label(egui::RichText::new("Reading difficulties…").color(p.muted));
         });
-        return ask;
+        return (ask, Vec::new());
     }
     let duration = tex.duration(app, ov.revision);
     let playhead = app.visual_position_ms();
@@ -375,12 +385,18 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
             ui.label(egui::RichText::new(text).size(11.0).color(p.secondary));
         });
     });
-    if app.is_playing() && duration > 0.0 {
-        st.view.follow(playhead / duration, now);
-    }
     // Shift + wheel over the ruler and lanes scrolls the view sideways.
     let lanes = Rect::from_min_max(pos2(ui.max_rect().left() + HEADER_W, ui.cursor().top()), ui.max_rect().max);
     let lane_w = (ui.available_width() - HEADER_W).max(0.0);
+    let mut actions = Vec::new();
+    // The editor's follow, in the Overview's window (`editor_screen` does the same for the editor).
+    let window = st.view.mapping(0.0, lane_w, duration);
+    if window.valid() {
+        let (start, end) = window.window();
+        if let Some(ms) = follow.sync_and_scroll(app.preferences().follow, app.is_playing(), app.playhead_seek_revision(), start, end - start, playhead) {
+            st.view.scroll_to_ms(ms, duration);
+        }
+    }
     if ui.rect_contains_pointer(lanes) {
         let wheel: f32 = ctx.input(|i| {
             i.events
@@ -396,16 +412,18 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
                 .sum()
         });
         if wheel != 0.0 {
-            st.view.scroll_by(-wheel, lane_w, now);
+            st.view.scroll_by(-wheel, lane_w);
+            actions.push(crate::timeline::Action::TimelineInteract);
             ctx.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
         }
     }
     ui.spacing_mut().item_spacing.y = 0.0;
-    ask = ask.or(ruler::show(ui, app, &mut st.view, duration, now));
-    let (section_ask, band) = sections_ui::strip(ui, app, &st.view, &mut st.sections, duration);
-    ask = section_ask.or(ask);
+    let ruler = ruler::show(ui, app, &mut st.view, &mut st.editor_view, &mut st.sections, duration);
+    ask = ruler.ask.or(ask);
+    actions.extend(ruler.actions);
     let rows_top = ui.cursor().top();
-    let cx = RowCx { app, duration, playhead, anchor: anchor.as_ref(), stars: &ov.stars };
+    let grid = ruler::grid_marks(app, &st.editor_view, lane_w);
+    let cx = RowCx { app, duration, playhead, anchor: anchor.as_ref(), stars: &ov.stars, grid: &grid };
     st.drawn_hits = 0;
     // The hitsound difficulty stays pinned under the ruler, in the top bar's color, and a thicker
     // divider closes the top bar under it (R-OVX-REGIONS).
@@ -424,10 +442,12 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
             ask = volume_lane::under_row(ui, app, &st.view, &mut st.vol, diff, duration).or(ask.take());
         }
     });
-    if let Some(band) = band {
+    if let Some(band) = ruler.band {
         sections_ui::paint_row_band(ui, band, rows_top, &st.view.mapping(lanes.left(), lane_w, duration));
     }
-    ask
+    let rows = Rect::from_min_max(pos2(ruler.ruler_band.left(), rows_top), pos2(ruler.ruler_band.right(), ui.min_rect().bottom()));
+    ruler::paint_over(ui, app, &st.editor_view, ruler.ruler_band, rows, playhead);
+    (ask, actions)
 }
 
 /// The volume curve controls, right to left: one Undo and Redo pair while any Vol lane is open
@@ -455,6 +475,8 @@ struct RowCx<'a> {
     playhead: f64,
     anchor: Option<&'a PathBuf>,
     stars: &'a std::collections::HashMap<PathBuf, Option<f64>>,
+    /// The editor's lane grid marks for this frame (x from the lane's left).
+    grid: &'a [crate::grid::Mark],
 }
 
 /// One difficulty row: the header (star badge, name, hit count and mapper, the Master tag) and the
@@ -497,6 +519,8 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
             let (region_fill, rim) = if is_master { (p.warning.gamma_multiply(rows::REGION_ALPHA), p.warning) } else { region_colors(sr_tier(stars)) };
             let lane_painter = painter.with_clip_rect(lane.intersect(painter.clip_rect()));
             let inside = paint_region(&lane_painter, lane, &m, region_fill, rim);
+            // The editor's grid lines through the row, under the hits.
+            crate::grid::paint_lines(&lane_painter, lane, cx.grid, lane.left(), &p);
             // One crisp mesh per row, painted live (R-OVX-REGIONS fix round).
             let (mesh, drawn) = rows::row_mesh(tex.marks(diff), inside, &m, ui.ctx().pixels_per_point(), st.view.zoom);
             if !mesh.is_empty() {
@@ -505,10 +529,10 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
             st.drawn_hits += drawn;
         }
         status => {
+            crate::grid::paint_lines(&painter, lane, cx.grid, lane.left(), &p);
             painter.text(pos2(rect.left() + HEADER_W + 8.0, rect.center().y), egui::Align2::LEFT_CENTER, status_note(status), egui::FontId::proportional(11.0), p.muted);
         }
     }
-    paint_playhead(&painter, rect, cx.playhead, &m);
     if cx.anchor == Some(&diff.path) {
         painter.rect_stroke(rect.shrink(0.5), 0.0, egui::Stroke::new(1.0, p.secondary), egui::StrokeKind::Inside);
     }
@@ -583,14 +607,6 @@ fn row(ui: &mut egui::Ui, height: f32, label: &str, sense: Sense) -> (Rect, egui
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     (rect, response)
-}
-
-/// The 1 px playhead over a row's time area; hidden while it is outside the zoomed view.
-fn paint_playhead(painter: &egui::Painter, rect: Rect, playhead: f64, m: &view::Mapping) {
-    if m.valid() && m.shows(playhead) {
-        let x = m.x_of(playhead);
-        painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], egui::Stroke::new(1.0, crate::theme::palette().playhead));
-    }
 }
 
 #[cfg(test)]
