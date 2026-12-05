@@ -594,24 +594,29 @@ mod tests {
         counts
     }
 
+    /// IDEA-11 probe cues: hits at L and L + latency/2 used to stay silent after the jump to L,
+    /// because the first window after `reset()` started at L + latency. L + 15 ms is a control.
+    fn cues_after_loop_start(l: f64) -> Vec<DrumMidiCue> {
+        vec![
+            DrumMidiCue { at_ms: l, note: 36, velocity: 100 },
+            DrumMidiCue { at_ms: l + 5.0, note: 38, velocity: 100 },
+            DrumMidiCue { at_ms: l + 15.0, note: 40, velocity: 100 },
+        ]
+    }
+
     #[test]
-    fn hits_just_after_loop_start_trigger_after_a_wrap_or_skip_with_plugin_latency() {
-        // IDEA-11 probe: hits at L and L + latency/2 used to stay silent after the jump to L,
-        // because the first window after `reset()` started at L + latency. L + 15 ms is a control.
-        let cues = |l: f64| {
-            vec![
-                DrumMidiCue { at_ms: l, note: 36, velocity: 100 },
-                DrumMidiCue { at_ms: l + 5.0, note: 38, velocity: 100 },
-                DrumMidiCue { at_ms: l + 15.0, note: 40, velocity: 100 },
-            ]
-        };
+    fn hits_just_after_loop_start_trigger_after_a_wrap_with_plugin_latency() {
         // Wrap: loop 100..200 from 50 ms, 72 × 128 frames = 192 ms: one full pass, then 100..142.
-        let wrap = note_ons_through_cycle((100.0, 200.0), 50.0, 72, cues(100.0));
+        let wrap = note_ons_through_cycle((100.0, 200.0), 50.0, 72, cues_after_loop_start(100.0));
         for note in [36, 38, 40] {
             assert_eq!(wrap.get(&note), Some(&2), "wrap: note {note} must fire once per pass: {wrap:?}");
         }
+    }
+
+    #[test]
+    fn hits_just_after_skip_target_trigger_with_plugin_latency() {
         // Skip: 200..300 skipped from 150 ms, 34 × 128 frames = 90.7 ms: 150..200, then 300..340.
-        let skip = note_ons_through_cycle((300.0, 200.0), 150.0, 34, cues(300.0));
+        let skip = note_ons_through_cycle((300.0, 200.0), 150.0, 34, cues_after_loop_start(300.0));
         for note in [36, 38, 40] {
             assert_eq!(skip.get(&note), Some(&1), "skip: note {note} must fire once: {skip:?}");
         }
