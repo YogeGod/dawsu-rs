@@ -23,6 +23,8 @@ pub(crate) const ROW_TEX_H: usize = 40;
 pub(crate) const MAX_LANE_ROWS: usize = 10;
 /// Texels above the first and below the last lane row.
 const LANE_PAD: usize = 4;
+/// A mark reaches this many columns either side of its centre: 7 columns, about 3 px at 1x.
+const MARK_REACH: isize = 3;
 /// The faint lane guide lines.
 pub(crate) const GUIDE: Color32 = Color32::from_rgba_unmultiplied_const(0xff, 0xff, 0xff, 26);
 /// Repaint while the summary job runs (M4).
@@ -250,7 +252,7 @@ pub(crate) fn lane_marks(hits: &[OverviewHit], duration_ms: f64, width: usize) -
 }
 
 /// A difficulty row's texture (R-OVX-REGIONS): the lanes in miniature, a faint guide line per lane
-/// row and a 5-column diamond per hit per lane in its volume color (OD3). Where hits share a lane
+/// row and a 7-column diamond per hit per lane in its volume color (OD3). Where hits share a lane
 /// row and column the loudest wins. A row without lanes stays empty.
 pub(crate) fn rasterize_row(hits: &[OverviewHit], duration_ms: f64, width: usize) -> ColorImage {
     let mut image = ColorImage::filled([width, ROW_TEX_H], Color32::TRANSPARENT);
@@ -269,12 +271,12 @@ pub(crate) fn rasterize_row(hits: &[OverviewHit], duration_ms: f64, width: usize
     for (col, row, _, volume) in marks {
         let color = crate::timeline::overview_colour(i32::from(volume));
         let cy = ys[row] as isize;
-        for dx in -2isize..=2 {
+        for dx in -MARK_REACH..=MARK_REACH {
             let x = col as isize + dx;
             if !(0..width as isize).contains(&x) {
                 continue;
             }
-            let h = half * (3 - dx.abs()) / 3;
+            let h = half * (MARK_REACH + 1 - dx.abs()) / (MARK_REACH + 1);
             for y in (cy - h)..=(cy + h) {
                 if (0..ROW_TEX_H as isize).contains(&y) {
                     image[(x as usize, y as usize)] = color;
@@ -325,10 +327,10 @@ mod tests {
         assert_eq!(rows_at(5000.0), vec![2]);
         assert_eq!(rows_at(7000.0), vec![0, 2]);
         assert!(marks_in(&image, centre(5000.0)).iter().all(|(_, c)| *c == crate::timeline::overview_colour(90)));
-        // A diamond: tallest in the centre column, shorter at the edges, nothing past 2 columns.
+        // A diamond: tallest in the centre column, shorter at the edges, nothing past 3 columns.
         let tall = |x: usize| marks_in(&image, x).len();
         let c = centre(3000.0);
-        assert!(tall(c) > tall(c + 2) && tall(c + 2) > 0 && tall(c + 3) == 0, "{} {} {}", tall(c), tall(c + 2), tall(c + 3));
+        assert!(tall(c) > tall(c + 2) && tall(c + 2) > tall(c + 3) && tall(c + 3) > 0 && tall(c + 4) == 0, "{} {} {} {}", tall(c), tall(c + 2), tall(c + 3), tall(c + 4));
         // No lanes, no duration: an empty picture.
         assert!(rasterize_row(&[], duration, TEX_W).pixels.iter().all(|&c| c == Color32::TRANSPARENT));
         assert!(rasterize_row(&hits, 0.0, TEX_W).pixels.iter().all(|&c| c == Color32::TRANSPARENT || c == GUIDE));

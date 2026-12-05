@@ -640,3 +640,83 @@ fn bookmark_labels_never_overlap_at_1x() {
         assert!(line, "divider line at {ms} ms");
     }
 }
+
+/// Writes a CPU preview of the Overview rows at 1x (ruler band, the pinned Master row, its
+/// divider, each row's tier-colored region and its baked lane texture) to the PNG path in
+/// `DAWSU_OVERVIEW_PREVIEW`, for the owner's visual QA. Not a wgpu render: no text, nearest-texel
+/// sampling. Run: `cargo test -p dawsu-native overview_preview_png -- --ignored`.
+#[test]
+#[ignore = "writes a preview PNG for visual QA"]
+fn overview_preview_png() {
+    let Ok(out) = std::env::var("DAWSU_OVERVIEW_PREVIEW") else { return };
+    let scratch = Scratch::new("overview-preview");
+    let (harness, _) = open(&scratch);
+    let p = theme::palette();
+    let ov = harness.state().app.mapset_overview().clone();
+    let d = duration(&harness);
+    let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
+    let last = ov.rows.iter().map(|r| row_rect(&harness, &r.version).bottom()).fold(0.0, f32::max);
+    let (w, h) = (ruler_rect.width() as u32, (last - ruler_rect.top() + 4.0) as u32);
+    let top = ruler_rect.top();
+    let mut img = image::RgbaImage::from_pixel(w, h, image::Rgba(p.canvas.to_array()));
+    let blend = |img: &mut image::RgbaImage, x: u32, y: u32, c: egui::Color32| {
+        if x < w && y < h {
+            let [r, g, b, a] = c.to_srgba_unmultiplied();
+            let px = img.get_pixel_mut(x, y);
+            let k = f32::from(a) / 255.0;
+            for (dst, src) in px.0.iter_mut().zip([r, g, b]) {
+                *dst = (f32::from(*dst) * (1.0 - k) + f32::from(src) * k).round() as u8;
+            }
+        }
+    };
+    let fill = |img: &mut image::RgbaImage, r: egui::Rect, c: egui::Color32| {
+        for y in (r.top() - top).max(0.0) as u32..(r.bottom() - top).max(0.0) as u32 {
+            for x in (r.left() - ruler_rect.left()).max(0.0) as u32..(r.right() - ruler_rect.left()).max(0.0) as u32 {
+                blend(img, x, y, c);
+            }
+        }
+    };
+    fill(&mut img, ruler_rect, p.ruler);
+    for (start, end) in &ov.song.kiai {
+        let lane = lane(&harness, "Hard");
+        let m = harness.state().overview.view.mapping(lane.left(), lane.width(), d);
+        fill(&mut img, egui::Rect::from_x_y_ranges(m.x_of(*start)..=m.x_of(*end), ruler_rect.y_range()), crate::overview_screen::rows::KIAI);
+    }
+    for r in dividers(&harness) {
+        fill(&mut img, r, p.border);
+    }
+    let width = crate::overview_screen::rows::TEX_W;
+    for row in &ov.rows {
+        let rect = row_rect(&harness, &row.version);
+        let lane = lane(&harness, &row.version);
+        if row.is_hs {
+            fill(&mut img, rect, p.ruler);
+            fill(&mut img, egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())), p.warning);
+        }
+        let stars = dawsu_application::mapset_overview::rounded_stars(ov.stars.get(&row.path).copied().flatten());
+        let (tier, _) = crate::overview_screen::rows::tier_colors(dawsu_application::mapset_overview::sr_tier(stars));
+        let color = if row.is_hs { p.warning } else { tier };
+        fill(&mut img, egui::Rect::from_min_size(egui::pos2(rect.left() + 8.0, rect.center().y - 10.0), egui::vec2(46.0, 20.0)), tier);
+        let region = lane.shrink2(egui::vec2(0.0, 3.0));
+        fill(&mut img, region, color.gamma_multiply(0.3));
+        for x in [region.left(), region.right() - 1.0] {
+            fill(&mut img, egui::Rect::from_min_size(egui::pos2(x, region.top()), egui::vec2(1.0, region.height())), color);
+        }
+        for y in [region.top(), region.bottom() - 1.0] {
+            fill(&mut img, egui::Rect::from_min_size(egui::pos2(region.left(), y), egui::vec2(region.width(), 1.0)), color);
+        }
+        let tex = crate::overview_screen::rows::rasterize_row(&row.hits, d, width);
+        let inside = region.shrink2(egui::vec2(0.0, 1.0));
+        for py in 0..inside.height() as u32 {
+            let ty = (py as usize * crate::overview_screen::rows::ROW_TEX_H) / inside.height() as usize;
+            for px in 0..inside.width() as u32 {
+                // Max over the columns under this pixel, as a mipmapped GPU sample would keep marks.
+                let a = px as usize * width / inside.width() as usize;
+                let b = ((px as usize + 1) * width / inside.width() as usize).max(a + 1);
+                let c = (a..b).map(|x| tex[(x, ty)]).max_by_key(|c| c.a()).unwrap_or_default();
+                blend(&mut img, (inside.left() - ruler_rect.left()) as u32 + px, (inside.top() - top) as u32 + py, c);
+            }
+        }
+    }
+    img.save(&out).expect("write the preview PNG");
+}
