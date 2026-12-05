@@ -3,13 +3,13 @@
 A desktop hitsound and keysound editor built for osu! mappers. **dawsu!** turns every sample in your mapset into a timeline lane right under the song waveform and gameplay objects so you can draw, balance, share across difficulties, and export safely.
 
 > [!NOTE]
-> **Alpha, Windows 10/11 (x64). A new release is on the way.** The last published pre-release, v1.6.0-alpha.1, is older than the current app and still contains features that have since been removed, so it is not recommended. Until the next release is out, build the current version from source: `cargo run -p dawsu-native --release` (prerequisites: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)). New releases appear on the [GitHub Releases page](https://github.com/YogeGod/dawsu-rs/releases) as a Setup installer and Portable ZIP (always verified against `SHA256SUMS.txt`).
+> **v1.7.0-alpha.1** — Alpha, Windows 10/11 (x64). Download the Setup installer or Portable ZIP from the [GitHub Releases page](https://github.com/YogeGod/dawsu-rs/releases) and verify it against `SHA256SUMS.txt`. To build from source instead: `cargo run -p dawsu-native --release` (prerequisites: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)).
 
 ![dawsu! hitsound timeline editor](docs/screenshots/timeline-editor.png)
 
 ## Quick Start
 
-1. Build and open **dawsu!** from source (see the note above). Once the next release is out, download the Setup installer or Portable ZIP from the [Releases page](https://github.com/YogeGod/dawsu-rs/releases) instead.
+1. Download the Setup installer or Portable ZIP from the [Releases page](https://github.com/YogeGod/dawsu-rs/releases), or build from source (see the note above).
 2. Complete the **Ready** checklist on the Start screen (**Audio**, **Songs folder**, **Shortcuts** — pick **osu! editor controls** or **DAW-like keys** — and **First map**).
 3. Click **Try practice mapset** to explore a built-in 2-difficulty sandbox without touching any of your maps, or pick any mapset from your **Songs folder** search.
 
