@@ -37,8 +37,8 @@ pub fn guard(
     update_armed: &mut bool,
 ) -> bool {
     if state.pending_close_after_save && !state.allowed {
-        if app.is_busy() || app.save_problem_review() || app.save_review_files().is_some() {
-            // Wait for the async save (and any Save review prompt) to finish.
+        if app.is_busy() || app.has_disk_write_in_flight() || app.save_problem_review() || app.save_review_files().is_some() {
+            // Wait for the async save, any Save review prompt and any file-writing job to finish.
         } else if !app.is_dirty() && app.error().is_none() {
             state.pending_close_after_save = false;
             tidy(app);
@@ -53,7 +53,8 @@ pub fn guard(
         }
     }
     if ctx.input(|i| i.viewport().close_requested()) && !state.allowed {
-        if app.is_busy() {
+        // A bounce or sound set save still writes files: `is_busy` does not count them.
+        if app.is_busy() || app.has_disk_write_in_flight() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             update_state.clear();
             *update_armed = false;
