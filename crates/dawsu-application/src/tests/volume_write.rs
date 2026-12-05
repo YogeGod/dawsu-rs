@@ -154,9 +154,9 @@ fn open_set(scratch: Scratch, folder: PathBuf, paths: Vec<PathBuf>, clean: bool)
 /// `(x, y, time, type)` of every hit object, in file order.
 fn objects(bytes: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(bytes);
-    text.lines()
-        .skip_while(|l| l.trim() != "[HitObjects]")
-        .skip(1)
+    let objects = text.split_once("[HitObjects]").map_or("", |(_, rest)| rest);
+    objects
+        .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| l.split(',').take(4).collect::<Vec<_>>().join(","))
         .collect()
@@ -485,4 +485,23 @@ fn write_volume_curves_plans_ten_copied_difficulties() {
     let elapsed = start.elapsed();
     eprintln!("planning a Write over 10 copied difficulties took {elapsed:?}");
     assert!(s.app.output_review.as_ref().is_some_and(|p| p.files.len() == 10), "{:?}", s.app.error);
+}
+
+#[test]
+fn own_volume_circle_is_written_through_verification() {
+    for clean in [false, true] {
+        let scratch = Scratch::new("volume-write-own");
+        let folder = scratch.path("Songs/Set");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(diff_name("A"));
+        let text = map("A", false).replace("256,192,2000,1,0,0:0:0:0:", "256,192,2000,1,0,0:0:0:60:");
+        std::fs::write(&path, &text).unwrap();
+        let mut s = open_set(scratch, folder, vec![path], clean);
+        s.curve(0, &[(1000, 50), (3000, 50)]);
+        s.write();
+        let after = String::from_utf8(s.bytes()[0].clone()).unwrap();
+        assert!(!after.contains("256,192,2000,1,0,0:0:0:60:"), "the own volume follows the curve");
+        assert_eq!(objects(after.as_bytes()), objects(text.as_bytes()));
+        s.nothing_to_write();
+    }
 }
