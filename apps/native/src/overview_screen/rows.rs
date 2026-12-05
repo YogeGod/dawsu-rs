@@ -1,14 +1,15 @@
-//! The Overview screen's row pictures (P3-02 S2, moved from the old panel in P3-02b SCR-1a): a Song
-//! row (waveform, red lines, kiai) and one row per difficulty, its hits drawn as volume-colored
-//! diamonds. The rows come from `Application::mapset_overview` (built off-thread).
+//! The Overview screen's row pictures (P3-02 S2, moved from the old panel in P3-02b SCR-1a; regions
+//! in R-OVX-REGIONS): one row per difficulty, drawn as a region with the difficulty's lanes in
+//! miniature (thin lane guides, one volume-colored mark per hit per lane), as the editor's Objects
+//! overview strip lays them out (`timeline::overview_dots`: first-sounding order, at most 10
+//! rows). The rows come from `Application::mapset_overview` (built off-thread).
 //!
 //! Each row is one baked texture (`egui::TextureHandle`), uploaded again only when its key changes
 //! (plan § 8.1 M2, M7), so a frame draws one textured quad per row.
 
 use dawsu_application::Application;
-use dawsu_application::WaveBin;
-use dawsu_application::mapset_overview::{DiffSummary, MapsetOverview, RowStatus, SongLane, Tier};
-use eframe::egui::{self, Color32, ColorImage, Rect, TextureHandle, TextureId, TextureOptions, pos2};
+use dawsu_application::mapset_overview::{DiffSummary, MapsetOverview, OverviewHit, RowStatus, Tier};
+use eframe::egui::{self, Color32, ColorImage, Rect, TextureHandle, TextureId, TextureOptions};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -16,16 +17,19 @@ use std::time::Duration;
 
 /// Largest texture width in columns (P3-02b § 8.2 M7): 8x zoom still shows about 512 columns.
 pub(crate) const TEX_W: usize = 4096;
-/// Difficulty row texture height.
-pub(crate) const ROW_TEX_H: usize = 24;
-const SONG_TEX_H: usize = 28;
+/// Difficulty row texture height: one texel per point of the region's inside.
+pub(crate) const ROW_TEX_H: usize = 40;
+/// The most lane rows a region shows (as the editor's `overview_dots`).
+pub(crate) const MAX_LANE_ROWS: usize = 10;
+/// Texels above the first and below the last lane row.
+const LANE_PAD: usize = 4;
+/// The faint lane guide lines.
+pub(crate) const GUIDE: Color32 = Color32::from_rgba_unmultiplied_const(0xff, 0xff, 0xff, 26);
 /// Repaint while the summary job runs (M4).
 const JOB_REPAINT: Duration = Duration::from_millis(100);
 /// Repaint after an edit, just past the application's 300 ms open-row debounce (M4).
 const EDIT_REPAINT: Duration = Duration::from_millis(320);
-/// Diamond half-heights by column distance from the centre (0, 1, 2): a 5-column diamond.
-pub(crate) const DIAMOND: [usize; 3] = [9, 6, 3];
-/// The Song row's kiai colour, also the ruler's kiai bands (P3-02b § 8.3 m3).
+/// The ruler's kiai bands and the header legend's kiai swatch (P3-02b § 8.3 m3).
 pub(crate) const KIAI: Color32 = Color32::from_rgba_unmultiplied_const(0xff, 0xaa, 0x28, 48);
 
 /// The texture width this context can hold: `min(TEX_W, max_texture_side)`.
@@ -36,22 +40,11 @@ pub(crate) fn tex_w(ctx: &egui::Context) -> usize {
 /// A difficulty texture's key (M2): path, row revision, duration bits, texture width.
 type RowKey = (PathBuf, u64, u64, usize);
 
-/// The Song row texture's key (M7): waveform (pointer, length, revision), duration bits, texture
-/// width and the red lines and kiai it shows.
-#[derive(Clone, Debug, PartialEq)]
-struct SongKey {
-    wave: (usize, usize, u64),
-    duration: u64,
-    width: usize,
-    lane: SongLane,
-}
-
-/// The screen's textures: one per difficulty row plus the Song row.
+/// The screen's textures: one per difficulty row.
 #[derive(Default)]
 pub(crate) struct Textures {
     folder: PathBuf,
     rows: HashMap<PathBuf, (RowKey, TextureHandle)>,
-    song: Option<(SongKey, TextureHandle)>,
     /// How many textures were uploaded (`load_texture` or `set`), for the smoke tests.
     pub(crate) uploads: usize,
 }
@@ -80,29 +73,10 @@ impl Textures {
         }
     }
 
-    fn sync_song(&mut self, ctx: &egui::Context, key: SongKey, image: impl FnOnce() -> ColorImage) -> TextureId {
-        match &mut self.song {
-            Some((old, handle)) if *old == key => handle.id(),
-            Some((old, handle)) => {
-                handle.set(image(), TextureOptions::LINEAR);
-                *old = key;
-                self.uploads += 1;
-                handle.id()
-            }
-            None => {
-                let handle = ctx.load_texture("mapset-overview-song", image(), TextureOptions::LINEAR);
-                let id = handle.id();
-                self.song = Some((key, handle));
-                self.uploads += 1;
-                id
-            }
-        }
-    }
-
-    /// Every texture id the screen draws with (Song row included).
+    /// Every texture id the screen draws with.
     #[cfg(test)]
     pub(crate) fn ids(&self) -> Vec<TextureId> {
-        self.song.iter().map(|(_, h)| h.id()).chain(self.rows.values().map(|(_, h)| h.id())).collect()
+        self.rows.values().map(|(_, h)| h.id()).collect()
     }
 }
 
@@ -110,7 +84,6 @@ impl Textures {
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) textures: Textures,
-    mipmap: Option<((usize, usize, u64), crate::wave::WaveMipmap)>,
     /// The overview revision and history version the row duration was taken at.
     seen: Option<(u64, Option<u64>)>,
     duration_ms: f64,
@@ -172,17 +145,6 @@ impl State {
         }
     }
 
-    pub(crate) fn song_texture(&mut self, ctx: &egui::Context, app: &Application, lane: &SongLane, duration_ms: f64) -> TextureId {
-        let bins = app.active_waveform();
-        let wave = (bins.as_ptr() as usize, bins.len(), app.waveform_revision());
-        if self.mipmap.as_ref().is_none_or(|(k, _)| *k != wave) {
-            self.mipmap = Some((wave, crate::wave::WaveMipmap::build(bins)));
-        }
-        let width = tex_w(ctx);
-        let key = SongKey { wave, duration: duration_ms.to_bits(), width, lane: lane.clone() };
-        let mipmap = self.mipmap.as_ref().map(|(_, m)| m);
-        self.textures.sync_song(ctx, key, || rasterize_song(bins, mipmap, lane, duration_ms, width))
-    }
 }
 
 #[derive(Clone, Default)]
@@ -193,10 +155,9 @@ pub(crate) fn state(ctx: &egui::Context) -> Arc<Mutex<State>> {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Shared>(egui::Id::unique("mapset-overview-state")).0.clone())
 }
 
-/// One textured quad over the row's time area, showing the `uv` part of the song (the zoom).
-pub(crate) fn paint_texture(painter: &egui::Painter, rect: Rect, header_w: f32, id: TextureId, uv: Rect) {
-    let area = Rect::from_min_max(pos2(rect.left() + header_w, rect.top()), rect.max);
-    if area.width() > 0.0 {
+/// One textured quad over `area` (the row's lanes), showing the `uv` part of the song (the zoom).
+pub(crate) fn paint_texture(painter: &egui::Painter, area: Rect, id: TextureId, uv: Rect) {
+    if area.width() > 0.0 && area.height() > 0.0 {
         painter.image(id, area, uv, Color32::WHITE);
     }
 }
@@ -238,74 +199,86 @@ pub(crate) fn column_of(ms: f64, duration_ms: f64, width: usize) -> usize {
     ((ms / duration_ms).clamp(0.0, 1.0) * width as f64).floor().min((width - 1) as f64) as usize
 }
 
-/// A difficulty row's texture: one 5-column diamond per hit in its volume color (OD3). Where hits
-/// share columns the loudest wins.
-pub(crate) fn rasterize_row(hits: &[(f64, u8)], duration_ms: f64, width: usize) -> ColorImage {
+/// The lane row (from 0) and the row count a lane slot draws on, of `lanes` lanes: the editor's
+/// `overview_dots` spread, at most `MAX_LANE_ROWS` rows.
+pub(crate) fn lane_row(slot: usize, lanes: usize) -> (usize, usize) {
+    let count = lanes.min(MAX_LANE_ROWS);
+    let row = if count > 1 { slot.min(lanes - 1) * (count - 1) / (lanes - 1).max(1) } else { 0 };
+    (row, count)
+}
+
+/// The distinct lane rows a hit draws on, of `lanes` lanes.
+pub(crate) fn mark_rows(hit: &OverviewHit, lanes: usize) -> Vec<usize> {
+    let mut rows: Vec<usize> = hit.lanes().map(|slot| lane_row(slot, lanes).0).collect();
+    rows.dedup();
+    rows
+}
+
+/// A lane row's centre, from the top of the `height`-tall inside of a region, of `count` rows.
+pub(crate) fn lane_y(row: usize, count: usize, height: f32) -> f32 {
+    let pad = LANE_PAD as f32 * height / ROW_TEX_H as f32;
+    if count > 1 { pad + row as f32 * (height - 2.0 * pad) / (count - 1) as f32 } else { height / 2.0 }
+}
+
+/// A mark's half-height in texels on a lane of `count` rows: half the lane spacing, 1 to 4.
+fn mark_half(count: usize) -> usize {
+    let spacing = (ROW_TEX_H - 2 * LANE_PAD) as f32 / count.saturating_sub(1).max(1) as f32;
+    ((spacing / 2.0).floor() as usize).clamp(1, 4)
+}
+
+/// The marks a row texture draws: `(column, lane row, row count, volume)`, quiet first, one per
+/// lane row and column (the loudest wins). Hits outside the song are not drawn (as `overview_dots`).
+pub(crate) fn lane_marks(hits: &[OverviewHit], duration_ms: f64, width: usize) -> Vec<(usize, usize, usize, u8)> {
+    if duration_ms <= 0.0 || !duration_ms.is_finite() || width == 0 {
+        return Vec::new();
+    }
+    let lanes = dawsu_application::mapset_overview::lane_count(hits);
+    let mut order: Vec<&OverviewHit> = hits.iter().filter(|h| h.0 >= 0.0 && h.0 <= duration_ms).collect();
+    order.sort_by_key(|h| std::cmp::Reverse(h.1));
+    let mut seen = std::collections::HashSet::new();
+    let mut marks = Vec::new();
+    for hit in order {
+        let col = column_of(hit.0, duration_ms, width);
+        for row in mark_rows(hit, lanes) {
+            if seen.insert((col, row)) {
+                marks.push((col, row, lanes.min(MAX_LANE_ROWS), hit.1));
+            }
+        }
+    }
+    marks.reverse();
+    marks
+}
+
+/// A difficulty row's texture (R-OVX-REGIONS): the lanes in miniature, a faint guide line per lane
+/// row and a 5-column diamond per hit per lane in its volume color (OD3). Where hits share a lane
+/// row and column the loudest wins. A row without lanes stays empty.
+pub(crate) fn rasterize_row(hits: &[OverviewHit], duration_ms: f64, width: usize) -> ColorImage {
     let mut image = ColorImage::filled([width, ROW_TEX_H], Color32::TRANSPARENT);
-    if duration_ms <= 0.0 || !duration_ms.is_finite() {
+    let marks = lane_marks(hits, duration_ms, width);
+    let count = dawsu_application::mapset_overview::lane_count(hits).min(MAX_LANE_ROWS);
+    if count == 0 {
         return image;
     }
-    // Quiet hits first, so a louder hit paints over them.
-    let mut order: Vec<&(f64, u8)> = hits.iter().filter(|h| h.0.is_finite()).collect();
-    order.sort_by_key(|h| h.1);
-    let mid = ROW_TEX_H as f32 / 2.0;
-    for &&(ms, volume) in &order {
-        let centre = column_of(ms, duration_ms, width) as isize;
+    let ys: Vec<usize> = (0..count).map(|row| lane_y(row, count, ROW_TEX_H as f32).floor() as usize).collect();
+    for &y in &ys {
+        for x in 0..width {
+            image[(x, y)] = GUIDE;
+        }
+    }
+    let half = mark_half(count) as isize;
+    for (col, row, _, volume) in marks {
         let color = crate::timeline::overview_colour(i32::from(volume));
+        let cy = ys[row] as isize;
         for dx in -2isize..=2 {
-            let x = centre + dx;
+            let x = col as isize + dx;
             if !(0..width as isize).contains(&x) {
                 continue;
             }
-            let half = DIAMOND[dx.unsigned_abs()] as f32;
-            for y in 0..ROW_TEX_H {
-                if (y as f32 + 0.5 - mid).abs() <= half {
-                    image[(x as usize, y)] = color;
+            let h = half * (3 - dx.abs()) / 3;
+            for y in (cy - h)..=(cy + h) {
+                if (0..ROW_TEX_H as isize).contains(&y) {
+                    image[(x as usize, y as usize)] = color;
                 }
-            }
-        }
-    }
-    image
-}
-
-/// The Song row's texture: kiai bands, the waveform and red-line ticks (M7).
-fn rasterize_song(bins: &[WaveBin], mipmap: Option<&crate::wave::WaveMipmap>, lane: &SongLane, duration_ms: f64, width: usize) -> ColorImage {
-    let mut image = ColorImage::filled([width, SONG_TEX_H], Color32::TRANSPARENT);
-    if duration_ms <= 0.0 || !duration_ms.is_finite() {
-        return image;
-    }
-    let kiai = KIAI;
-    for &(start, end) in &lane.kiai {
-        for x in column_of(start, duration_ms, width)..=column_of(end, duration_ms, width) {
-            for y in 0..SONG_TEX_H {
-                image[(x, y)] = kiai;
-            }
-        }
-    }
-    if let Some(mipmap) = mipmap.filter(|_| !bins.is_empty()) {
-        let mid = SONG_TEX_H as f32 / 2.0;
-        let per_col = bins.len() as f64 / width as f64;
-        for x in 0..width {
-            let a = (x as f64 * per_col).floor() as usize;
-            if a >= bins.len() {
-                break;
-            }
-            let b = (((x + 1) as f64 * per_col).ceil() as usize).max(a + 1).min(bins.len());
-            let Some(c) = mipmap.column_range(bins, a, b, mid) else { continue };
-            for y in 0..SONG_TEX_H {
-                let dy = y as f32 + 0.5 - mid;
-                if (dy < 0.0 && -dy <= c.peak_l) || (dy >= 0.0 && dy <= c.peak_r) {
-                    image[(x, y)] = c.colour;
-                }
-            }
-        }
-    }
-    let red = Color32::from_rgba_unmultiplied(0xff, 0x4d, 0x4d, 220);
-    for &ms in &lane.red_lines {
-        if ms >= 0.0 && ms <= duration_ms {
-            let x = column_of(ms, duration_ms, width);
-            for y in 0..SONG_TEX_H {
-                image[(x, y)] = red;
             }
         }
     }
@@ -320,52 +293,78 @@ mod tests {
     /// The width these tests were written at (P3-02); the screen uses `tex_w`.
     const TEX_W: usize = 2048;
 
-    fn color_at(image: &ColorImage, x: usize) -> Color32 {
-        image[(x, ROW_TEX_H / 2)]
+    fn hit(ms: f64, volume: u8, mask: u64) -> OverviewHit {
+        OverviewHit(ms, volume, mask)
+    }
+
+    /// The painted (not guide, not empty) texels of column `x`, top to bottom.
+    fn marks_in(image: &ColorImage, x: usize) -> Vec<(usize, Color32)> {
+        (0..ROW_TEX_H).map(|y| (y, image[(x, y)])).filter(|(_, c)| *c != Color32::TRANSPARENT && *c != GUIDE).collect()
     }
 
     #[test]
-    fn rasterize_puts_one_diamond_per_hit_in_its_volume_color() {
+    fn hits_on_three_lanes_draw_on_three_lane_rows() {
         let duration = 10_000.0;
-        let image = rasterize_row(&[(0.0, 30), (duration / 2.0, 60), (duration, 90)], duration, TEX_W);
+        // Lanes 0, 1 and 2, one hit each; a fourth hit sounds lanes 0 and 2 together.
+        let hits = [hit(1000.0, 30, 0b001), hit(3000.0, 60, 0b010), hit(5000.0, 90, 0b100), hit(7000.0, 60, 0b101)];
+        let image = rasterize_row(&hits, duration, TEX_W);
         assert_eq!(image.size, [TEX_W, ROW_TEX_H]);
-        let (blue, purple, pink) = (crate::timeline::overview_colour(30), crate::timeline::overview_colour(60), crate::timeline::overview_colour(90));
-        // Start: centre column 0, two columns to the right.
-        for x in 0..=2 {
-            assert_eq!(color_at(&image, x), blue, "column {x}");
-        }
-        assert_eq!(color_at(&image, 3), Color32::TRANSPARENT);
-        // Middle: centre column 1024 (1023-1024), ±2 columns.
-        for x in 1022..=1026 {
-            assert_eq!(color_at(&image, x), purple, "column {x}");
-        }
-        assert_eq!(color_at(&image, 1021), Color32::TRANSPARENT);
-        assert_eq!(color_at(&image, 1027), Color32::TRANSPARENT);
-        // End: centre column 2047, two columns to the left.
-        for x in 2045..=2047 {
-            assert_eq!(color_at(&image, x), pink, "column {x}");
-        }
-        assert_eq!(color_at(&image, 2044), Color32::TRANSPARENT);
-        // A diamond: tallest in the centre column, shorter at the edges.
-        let height = |x: usize| (0..ROW_TEX_H).filter(|&y| image[(x, y)] != Color32::TRANSPARENT).count();
-        assert!(height(1024) > height(1025) && height(1025) > height(1026) && height(1026) > 0);
-        // Nothing else is painted.
-        let painted = image.pixels.iter().filter(|c| **c != Color32::TRANSPARENT).count();
-        let per_diamond: usize = (1022..=1026).map(height).sum();
-        assert_eq!(painted, (0..=2).map(height).sum::<usize>() + per_diamond + (2045..=2047).map(height).sum::<usize>());
+        // Three guide lines, one per lane row, the full width.
+        let guides: Vec<usize> = (0..ROW_TEX_H).filter(|&y| image[(TEX_W / 3, y)] == GUIDE).collect();
+        assert_eq!(guides.len(), 3, "{guides:?}");
+        let ys: Vec<usize> = (0..3).map(|row| lane_y(row, 3, ROW_TEX_H as f32).floor() as usize).collect();
+        assert_eq!(guides, ys);
+        // Each hit's diamond centres on its lane row, in its volume color.
+        let centre = |ms: f64| column_of(ms, duration, TEX_W);
+        let rows_at = |ms: f64| {
+            let marks = marks_in(&image, centre(ms));
+            ys.iter().enumerate().filter(|(_, y)| marks.iter().any(|(my, _)| my == *y)).map(|(row, _)| row).collect::<Vec<_>>()
+        };
+        assert_eq!(rows_at(1000.0), vec![0]);
+        assert_eq!(rows_at(3000.0), vec![1]);
+        assert_eq!(rows_at(5000.0), vec![2]);
+        assert_eq!(rows_at(7000.0), vec![0, 2]);
+        assert!(marks_in(&image, centre(5000.0)).iter().all(|(_, c)| *c == crate::timeline::overview_colour(90)));
+        // A diamond: tallest in the centre column, shorter at the edges, nothing past 2 columns.
+        let tall = |x: usize| marks_in(&image, x).len();
+        let c = centre(3000.0);
+        assert!(tall(c) > tall(c + 2) && tall(c + 2) > 0 && tall(c + 3) == 0, "{} {} {}", tall(c), tall(c + 2), tall(c + 3));
+        // No lanes, no duration: an empty picture.
+        assert!(rasterize_row(&[], duration, TEX_W).pixels.iter().all(|&c| c == Color32::TRANSPARENT));
+        assert!(rasterize_row(&hits, 0.0, TEX_W).pixels.iter().all(|&c| c == Color32::TRANSPARENT || c == GUIDE));
+    }
+
+    /// The region's marks land where the editor's Objects overview strip puts its dots: the same
+    /// lane order, the same 10-row cap.
+    #[test]
+    fn lane_marks_match_the_editor_overview_dots() {
+        let duration = 20_000.0;
+        // 14 lanes, so the 10-row cap spreads them; each lane first sounds at its own time.
+        let hits: Vec<OverviewHit> = (0..14u64)
+            .map(|lane| hit(500.0 + lane as f64 * 1000.0, 40 + lane as u8, 1 << lane))
+            .chain([hit(15_000.0, 80, 0b11_0000_0000_0101)])
+            .collect();
+        let mut ours: Vec<(usize, usize, usize)> = lane_marks(&hits, duration, 300).into_iter().map(|(c, r, n, _)| (c, r, n)).collect();
+        let moments: Vec<(f64, i32, Vec<usize>)> = hits.iter().map(|h| (h.0, i32::from(h.1), h.lanes().collect())).collect();
+        let mut editor: Vec<(usize, usize, usize)> = crate::timeline::overview_dots(&moments, duration, 300).into_iter().map(|(c, r, n, _)| (c, r, n)).collect();
+        ours.sort_unstable();
+        editor.sort_unstable();
+        assert_eq!(ours, editor);
+        assert!(ours.iter().all(|m| m.2 == MAX_LANE_ROWS && m.1 < MAX_LANE_ROWS));
     }
 
     #[test]
-    fn rasterize_keeps_the_loudest_when_hits_share_a_column() {
+    fn the_loudest_hit_wins_a_shared_lane_and_column() {
         let loud = crate::timeline::overview_colour(90);
-        for hits in [[(5000.0, 90), (5000.0, 20)], [(5000.0, 20), (5000.0, 90)]] {
+        for hits in [[hit(5000.0, 90, 1), hit(5000.0, 20, 1)], [hit(5000.0, 20, 1), hit(5000.0, 90, 1)]] {
             let image = rasterize_row(&hits, 10_000.0, TEX_W);
-            assert_eq!(color_at(&image, 1024), loud);
+            assert!(marks_in(&image, 1024).iter().all(|(_, c)| *c == loud));
         }
-        // Overlapping diamonds one column apart: the loud one covers the shared columns.
-        let image = rasterize_row(&[(5000.0, 90), (5005.0, 20)], 10_000.0, TEX_W);
-        assert_eq!(color_at(&image, 1024), loud);
-        assert_eq!(color_at(&image, 1025), loud);
+        // Overlapping diamonds one column apart: the loud one covers the shared columns on the lane.
+        let image = rasterize_row(&[hit(5000.0, 90, 1), hit(5005.0, 20, 1)], 10_000.0, TEX_W);
+        let y = lane_y(0, 1, ROW_TEX_H as f32).floor() as usize;
+        assert_eq!(image[(1024, y)], loud);
+        assert_eq!(image[(1025, y)], loud);
     }
 
     fn summary(revision: u64) -> DiffSummary {
@@ -376,7 +375,7 @@ mod tests {
             mode: 0,
             status: RowStatus::Ready,
             is_hs: false,
-            hits: vec![(1000.0, 70)],
+            hits: vec![hit(1000.0, 70, 1)],
             stamp: None,
             revision,
             source: RowSource::Disk,
@@ -397,32 +396,5 @@ mod tests {
         textures.sync_row(&ctx, &summary(2), 8000.0);
         assert_eq!(textures.uploads, 3, "a new revision re-bakes the row");
         assert_eq!(textures.ids(), vec![id]);
-    }
-
-    #[test]
-    fn rasterize_song_draws_kiai_bands_and_red_lines() {
-        let lane = SongLane { red_lines: vec![3000.0, 5000.0, -10.0, 12_000.0], kiai: vec![(2000.0, 4000.0)] };
-        let image = rasterize_song(&[], None, &lane, 10_000.0, TEX_W);
-        assert_eq!(image.size, [TEX_W, SONG_TEX_H]);
-        let column = |x: usize| (0..SONG_TEX_H).map(|y| image[(x, y)]).collect::<Vec<_>>();
-        let red = Color32::from_rgba_unmultiplied(0xff, 0x4d, 0x4d, 220);
-        let kiai = Color32::from_rgba_unmultiplied(0xff, 0xaa, 0x28, 48);
-        // The kiai band covers columns 409..=819 (2000 and 4000 ms of 10 s), full height.
-        for x in [409, 500, 819] {
-            assert!(column(x).iter().all(|&c| c == kiai), "kiai column {x}");
-        }
-        assert!(column(408).iter().all(|&c| c == Color32::TRANSPARENT));
-        assert!(column(820).iter().all(|&c| c == Color32::TRANSPARENT));
-        // Red lines draw over the kiai band and outside it, full height.
-        assert!(column(614).iter().all(|&c| c == red), "red line at 3000 ms inside kiai");
-        assert!(column(1024).iter().all(|&c| c == red), "red line at 5000 ms");
-        // Nothing else: red lines before 0 or past the end are not drawn (no clamped edge column).
-        assert!(column(0).iter().all(|&c| c == Color32::TRANSPARENT));
-        assert!(column(TEX_W - 1).iter().all(|&c| c == Color32::TRANSPARENT));
-        let painted = (0..TEX_W).filter(|&x| column(x).iter().any(|&c| c != Color32::TRANSPARENT)).count();
-        assert_eq!(painted, (409..=819).count() + 1);
-        // No duration: an empty picture.
-        let empty = rasterize_song(&[], None, &lane, 0.0, TEX_W);
-        assert!(empty.pixels.iter().all(|&c| c == Color32::TRANSPARENT));
     }
 }

@@ -132,21 +132,26 @@ impl Mapping {
 }
 
 /// Each row's hits sorted by time, rebuilt only when the row's revision changes (`moments()` is
-/// in decompile order, then additions).
+/// in decompile order, then additions): `(time, volume)` and, side by side, each hit's lane mask.
 #[derive(Debug, Default)]
 pub(crate) struct HitIndex {
-    rows: HashMap<PathBuf, (u64, Vec<(f64, u8)>)>,
+    rows: HashMap<PathBuf, ((u64, usize), Vec<(f64, u8)>, Vec<u64>)>,
 }
 
 impl HitIndex {
     pub(crate) fn sorted(&mut self, row: &DiffSummary) -> &[(f64, u8)] {
-        let entry = self.rows.entry(row.path.clone()).or_insert_with(|| (u64::MAX, Vec::new()));
-        if entry.0 != row.revision || entry.1.len() != row.hits.len() {
-            let mut hits: Vec<(f64, u8)> = row.hits.iter().copied().filter(|h| h.0.is_finite()).collect();
+        self.sorted_with_lanes(row).0
+    }
+
+    /// The sorted hits and their lane masks (same order, same length).
+    pub(crate) fn sorted_with_lanes(&mut self, row: &DiffSummary) -> (&[(f64, u8)], &[u64]) {
+        let entry = self.rows.entry(row.path.clone()).or_insert_with(|| ((u64::MAX, 0), Vec::new(), Vec::new()));
+        if entry.0 != (row.revision, row.hits.len()) {
+            let mut hits: Vec<_> = row.hits.iter().copied().filter(|h| h.0.is_finite()).collect();
             hits.sort_by(|a, b| a.0.total_cmp(&b.0));
-            *entry = (row.revision, hits);
+            *entry = ((row.revision, row.hits.len()), hits.iter().map(|h| (h.0, h.1)).collect(), hits.iter().map(|h| h.2).collect());
         }
-        &entry.1
+        (&entry.1, &entry.2)
     }
 
     /// Drops the rows that left the overview.
@@ -155,11 +160,11 @@ impl HitIndex {
     }
 }
 
-/// The hits between `start` and `end` (inclusive) of time-sorted `hits`.
-pub(crate) fn visible(hits: &[(f64, u8)], start: f64, end: f64) -> &[(f64, u8)] {
+/// The indices of the hits between `start` and `end` (inclusive) of time-sorted `hits`.
+pub(crate) fn visible(hits: &[(f64, u8)], start: f64, end: f64) -> std::ops::Range<usize> {
     let a = hits.partition_point(|h| h.0 < start);
     let b = hits.partition_point(|h| h.0 <= end).max(a);
-    &hits[a..b]
+    a..b
 }
 
 /// The hit nearest `ms` within `radius` ms, in time-sorted `hits`.
