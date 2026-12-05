@@ -1,18 +1,13 @@
-//! Mapset overview row pictures (P3-02 S2): a Song row (waveform, red lines, kiai) and one row per
-//! difficulty, its hits drawn as volume-colored diamonds. The rows come from
-//! `Application::mapset_overview` (built off-thread).
+//! The Overview screen's row pictures (P3-02 S2, moved from the old panel in P3-02b SCR-1a): a Song
+//! row (waveform, red lines, kiai) and one row per difficulty, its hits drawn as volume-colored
+//! diamonds. The rows come from `Application::mapset_overview` (built off-thread).
 //!
 //! Each row is one baked texture (`egui::TextureHandle`), uploaded again only when its key changes
 //! (plan § 8.1 M2, M7), so a frame draws one textured quad per row.
-//!
-//! The old in-editor panel that drew these rows is deleted (R-OVX-DEL-OLDPANEL, 2026-12-05). The
-//! helpers stay for the Overview screen (P3-02b SCR-1a), which moves them to
-//! `overview_screen/rows.rs` and calls them again; until it lands they have no caller.
-#![allow(dead_code)]
 
 use dawsu_application::Application;
 use dawsu_application::WaveBin;
-use dawsu_application::mapset_overview::{DiffSummary, RowStatus, SongLane, Tier};
+use dawsu_application::mapset_overview::{DiffSummary, MapsetOverview, RowStatus, SongLane, Tier};
 use eframe::egui::{self, Color32, ColorImage, Rect, TextureHandle, TextureId, TextureOptions, pos2};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -44,7 +39,7 @@ struct SongKey {
     lane: SongLane,
 }
 
-/// The row textures: one per difficulty row plus the Song row.
+/// The screen's textures: one per difficulty row plus the Song row.
 #[derive(Default)]
 pub(crate) struct Textures {
     folder: PathBuf,
@@ -96,7 +91,7 @@ impl Textures {
         }
     }
 
-    /// Every texture id the rows draw with (Song row included).
+    /// Every texture id the screen draws with (Song row included).
     #[cfg(test)]
     pub(crate) fn ids(&self) -> Vec<TextureId> {
         self.song.iter().map(|(_, h)| h.id()).chain(self.rows.values().map(|(_, h)| h.id())).collect()
@@ -118,10 +113,19 @@ pub(crate) struct State {
 }
 
 impl State {
+    /// Drops every texture when another mapset shows, and the textures of rows that left this one.
+    pub(crate) fn prune(&mut self, ov: &MapsetOverview) {
+        if self.textures.folder != ov.folder {
+            let uploads = self.textures.uploads;
+            self.textures = Textures { folder: ov.folder.clone(), uploads, ..Default::default() };
+        }
+        self.textures.rows.retain(|path, _| ov.rows.iter().any(|r| &r.path == path));
+    }
+
     /// The duration the rows are baked against. It moves with the overview revision, so an edit
     /// that also moves the song end re-bakes each row once, after the open row's debounce. Without
     /// a pending edit (the song finished decoding) it follows the app at once.
-    fn duration(&mut self, app: &Application, revision: u64) -> f64 {
+    pub(crate) fn duration(&mut self, app: &Application, revision: u64) -> f64 {
         let version = app.document().map(|d| d.composer.history.version());
         let now = app.duration_ms();
         match self.seen {
@@ -140,7 +144,7 @@ impl State {
 
     /// Repaints while the summary job runs and once after an edit's debounce (M4), so nothing
     /// waits for the mouse to move.
-    fn schedule_repaints(&mut self, ctx: &egui::Context, app: &Application) {
+    pub(crate) fn schedule_repaints(&mut self, ctx: &egui::Context, app: &Application) {
         if app.mapset_overview_in_flight() {
             ctx.request_repaint_after(JOB_REPAINT);
         }
@@ -160,7 +164,7 @@ impl State {
         }
     }
 
-    fn song_texture(&mut self, ctx: &egui::Context, app: &Application, lane: &SongLane, duration_ms: f64) -> TextureId {
+    pub(crate) fn song_texture(&mut self, ctx: &egui::Context, app: &Application, lane: &SongLane, duration_ms: f64) -> TextureId {
         let bins = app.active_waveform();
         let wave = (bins.as_ptr() as usize, bins.len(), app.waveform_revision());
         if self.mipmap.as_ref().is_none_or(|(k, _)| *k != wave) {
@@ -181,14 +185,14 @@ pub(crate) fn state(ctx: &egui::Context) -> Arc<Mutex<State>> {
 }
 
 /// One textured quad over the row's time area, which lines up with the timeline's.
-fn paint_texture(painter: &egui::Painter, rect: Rect, header_w: f32, id: TextureId) {
+pub(crate) fn paint_texture(painter: &egui::Painter, rect: Rect, header_w: f32, id: TextureId) {
     let area = Rect::from_min_max(pos2(rect.left() + header_w, rect.top()), rect.max);
     if area.width() > 0.0 {
         painter.image(id, area, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
 }
 
-fn status_note(status: &RowStatus) -> String {
+pub(crate) fn status_note(status: &RowStatus) -> String {
     match status {
         RowStatus::Ready => String::new(),
         RowStatus::UnsupportedMode { mode } => {
@@ -206,7 +210,7 @@ fn status_note(status: &RowStatus) -> String {
 
 /// Badge fill and text color per star-rating tier (osu! difficulty colors; dark ink up to Insane,
 /// white on Expert, Expert+ and Unrated).
-fn tier_colors(tier: Tier) -> (Color32, Color32) {
+pub(crate) fn tier_colors(tier: Tier) -> (Color32, Color32) {
     let ink = Color32::from_rgb(0x09, 0x09, 0x0b);
     match tier {
         Tier::Easy => (Color32::from_rgb(0x4f, 0xc0, 0xff), ink),

@@ -111,6 +111,10 @@ pub struct Preferences {
     /// Keep floating VST3 plugin editor windows always on top (`FIX-10`, default `false`).
     #[serde(default)]
     pub vst3_always_on_top: bool,
+    /// A newly opened mapset lands on the Overview screen (P3-02b SD2, default `true`); off opens
+    /// it straight in the editor.
+    #[serde(default = "default_true")]
+    pub open_mapset_in_overview: bool,
 }
 
 /// Colour scheme preset and optional per-token HSB overrides stored in preferences.
@@ -224,6 +228,7 @@ impl Default for Preferences {
             custom_media_folders: Vec::new(),
             media_auto_play: true,
             vst3_always_on_top: false,
+            open_mapset_in_overview: true,
         }
     }
 }
@@ -566,6 +571,29 @@ mod tests {
         app.save_preferences();
         let reloaded = crate::Application::headless_persistent(save_root);
         assert_eq!(reloaded.preferences().right_zone_tab, "bookmarks");
+    }
+
+    #[test]
+    fn mapset_overview_preferences_default_and_round_trip() {
+        let old: Preferences = serde_json::from_str(r#"{"show_browser":true}"#).unwrap();
+        assert!(old.open_mapset_in_overview, "old files without the field open mapsets in the Overview (P3-02b SD2)");
+        assert!(Preferences::default().open_mapset_in_overview);
+        // A file from the old panel (P3-02) still loads; its two keys are dropped (P3-02b m5).
+        let panel: Preferences = serde_json::from_str(r#"{"show_browser":false,"show_mapset_overview":false,"mapset_overview_height":150.0}"#).unwrap();
+        assert!(!panel.show_browser, "the other keys still load");
+        assert!(panel.open_mapset_in_overview);
+        let saved = serde_json::to_string(&panel).unwrap();
+        assert!(!saved.contains("show_mapset_overview") && !saved.contains("mapset_overview_height"), "{saved}");
+
+        let fixture = Scratch::new("prefs_mapset_overview");
+        let root = fixture.path("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut app = crate::Application::headless_persistent(root.clone());
+        assert!(app.preferences().open_mapset_in_overview);
+        app.update_preferences(|p| p.open_mapset_in_overview = false);
+        app.save_preferences();
+        let reloaded = crate::Application::headless_persistent(root);
+        assert!(!reloaded.preferences().open_mapset_in_overview, "the choice survives a restart");
     }
 
     #[test]

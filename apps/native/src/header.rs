@@ -80,12 +80,16 @@ pub fn map_chip(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSn
 #[derive(Default)]
 pub struct Right {
     pub export: bool,
+    /// The Overview button (P3-02b): back to the Overview screen.
+    pub overview: bool,
 }
 
 /// Export… (filled with the accent) and Save, laid out right to left.
 /// Zone switches (`Left Inspector`, `Volume and Mixer`, `Right Zone`) live on the pinned right
 /// edge of `ribbon.rs` (`W2-Q4`) to prevent duplicate controls and give Transport more room.
-pub fn right(ui: &mut egui::Ui, app: &mut Application) -> Right {
+/// `editor` is false on the Overview screen, which hides Export…; `overview` shows the Overview
+/// button (the editor outside Keysounds mode).
+pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: bool) -> Right {
     let p = crate::theme::palette();
     let mut asked = Right::default();
     let open = app.document().is_some();
@@ -98,6 +102,9 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application) -> Right {
             app.command("save");
         }
     });
+    if !editor {
+        return asked;
+    }
     ui.add_space(8.0);
     chrome::divider(ui);
     ui.add_space(8.0);
@@ -115,6 +122,13 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application) -> Right {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, open, "Export…"));
     if response.on_hover_text("Export… (copy the hitsounds into the mapset's other difficulties)").clicked() {
         asked.export = true;
+    }
+    if overview {
+        ui.add_space(8.0);
+        let back = chrome::pill(ui, chrome::Pill { height: 32.0, ..chrome::Pill::new(None, "Overview", false) });
+        if back.on_hover_text("Every difficulty of this mapset (F2)").clicked() {
+            asked.overview = true;
+        }
     }
     asked
 }

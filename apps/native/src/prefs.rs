@@ -784,6 +784,13 @@ fn editor_view(ui: &mut egui::Ui, app: &mut Application) {
         app.update_preferences(|p| p.show_controller = show_controller);
         app.save_preferences();
     }
+    let mut in_overview = app.preferences().open_mapset_in_overview;
+    let was_overview = in_overview;
+    crate::chrome::switch_row(ui, &mut in_overview, "Open new mapsets in the Overview", true);
+    if in_overview != was_overview {
+        app.update_preferences(|p| p.open_mapset_in_overview = in_overview);
+        app.save_preferences();
+    }
 }
 
 /// `scanSummary`: what a VST3 scan found, in one line.
