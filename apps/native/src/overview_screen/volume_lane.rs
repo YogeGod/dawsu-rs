@@ -34,7 +34,12 @@ const HINT: &str = "Click to add a point · drag to move it (Shift keeps its tim
 pub(crate) struct LaneState {
     pub(crate) open: HashSet<PathBuf>,
     pub(crate) drag: Option<Drag>,
+    /// The last click on a point `(row, point time, input time)`, for the Ramp/Step double-click.
+    last_click: Option<(PathBuf, i64, f64)>,
 }
+
+/// Two clicks on one point within this many seconds switch Ramp and Step.
+const DOUBLE_CLICK_S: f64 = 0.3;
 
 /// A point being moved: the preview stays here until release, then one `Move` is sent.
 #[derive(Clone, Debug, PartialEq)]
@@ -219,9 +224,8 @@ pub(crate) fn show(ui: &mut egui::Ui, curves: &VolumeCurvesState, view: &View, l
         }
     }
     if let Some(note) = note {
-        let at = if state == CurveLoad::Loading { pos2(area.left() + 8.0, area.center().y) } else { pos2(rect.left() + 8.0, rect.center().y) };
-        let clip = if state == CurveLoad::Loading { area } else { Rect::from_min_max(rect.min, pos2(area.left() - 4.0, rect.bottom())) };
-        painter.with_clip_rect(clip.intersect(painter.clip_rect())).text(at, egui::Align2::LEFT_CENTER, note, egui::FontId::proportional(10.0), p.muted);
+        // In the time area's top left, where a long status has room.
+        painter.with_clip_rect(area.intersect(painter.clip_rect())).text(pos2(area.left() + 8.0, area.top() + 9.0), egui::Align2::LEFT_CENTER, note, egui::FontId::proportional(10.0), p.muted);
     }
     let response = response.on_hover_text(if editable { HINT } else { "The volume curve can't be edited right now" });
     if !editable {
@@ -260,12 +264,20 @@ pub(crate) fn show(ui: &mut egui::Ui, curves: &VolumeCurvesState, view: &View, l
         return act;
     }
     let at = response.interact_pointer_pos().filter(in_area);
-    if response.double_clicked() {
-        if let Some(pt) = at.and_then(|at| point_near(points, at, &m, &axis)) {
-            act = Some(Act::Edit(diff.path.clone(), CurveEdit::Toggle { time_ms: pt.time_ms }));
-        }
-    } else if response.clicked() {
-        if let Some(at) = at.filter(|at| point_near(points, *at, &m, &axis).is_none()) {
+    if response.clicked()
+        && let Some(at) = at
+    {
+        let now = ui.input(|i| i.time);
+        if let Some(pt) = point_near(points, at, &m, &axis) {
+            // Two clicks on the same point (egui's count would include the click that added it).
+            let again = lanes.last_click.take().is_some_and(|(path, ms, t)| path == diff.path && ms == pt.time_ms && now - t <= DOUBLE_CLICK_S);
+            if again {
+                act = Some(Act::Edit(diff.path.clone(), CurveEdit::Toggle { time_ms: pt.time_ms }));
+            } else {
+                lanes.last_click = Some((diff.path.clone(), pt.time_ms, now));
+            }
+        } else {
+            lanes.last_click = None;
             let time_ms = snap(m.ms_at(at.x), exact).round() as i64;
             act = Some(Act::Edit(diff.path.clone(), CurveEdit::Add { time_ms, volume: axis.volume_at(at.y), curve: CurveKind::Linear }));
         }

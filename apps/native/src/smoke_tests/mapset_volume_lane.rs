@@ -194,15 +194,37 @@ fn double_click_toggles_ramp_step() {
     let added = add_point(&mut harness, &hard);
     assert_eq!(added.curve, CurveKind::Linear, "a new point is a Ramp");
     let at = point_pos(&harness, "Hard", added);
-    harness.run_steps(30); // past egui's double-click window after the adding click
+    // Straight after the click that added it, as a mapper does.
     click_at(&mut harness, at, 2);
     let points = curve(&harness, &hard);
     assert_eq!(points.len(), 1, "a double-click on a point adds none: {points:?}");
     assert_eq!(points[0].curve, CurveKind::Step, "a double-click switches it to Step");
-    harness.run_steps(30);
     click_at(&mut harness, at, 2);
     assert_eq!(curve(&harness, &hard)[0].curve, CurveKind::Linear, "and back to Ramp");
     assert_eq!(harness.state().overview.screen, Screen::Overview, "the double-click opened nothing");
+    // Two quick clicks on two empty spots add two points (no switch).
+    let (a, b) = (lane_at(&harness, "Hard", 0.6, 40.0), lane_at(&harness, "Hard", 0.85, 70.0));
+    click_at(&mut harness, a, 1);
+    click_at(&mut harness, b, 1);
+    // The second click is egui's double-click; on an empty spot it still adds.
+    assert!(curve(&harness, &hard).iter().any(|p| (68..=72).contains(&p.volume)), "the second fast click adds a point: {:?}", curve(&harness, &hard));
+}
+
+#[test]
+fn pinned_hitsound_row_lane_adds_and_moves() {
+    let scratch = Scratch::new("vol-lane-pinned");
+    let (mut harness, hard) = open(&scratch, 4);
+    let hs = hard.with_file_name("dawsu! - Journey (Tests) [Hitsounds].osu");
+    unfold(&mut harness, "Hitsounds");
+    let at = lane_at(&harness, "Hitsounds", 0.3, 50.0);
+    click_at(&mut harness, at, 1);
+    let added = curve(&harness, &hs);
+    assert_eq!(added.len(), 1, "the pinned row's lane adds a point");
+    let from = point_pos(&harness, "Hitsounds", added[0]);
+    let to = lane_at(&harness, "Hitsounds", 0.6, 80.0);
+    drag(&mut harness, from, to, false);
+    let moved = curve(&harness, &hs);
+    assert!(moved.len() == 1 && moved[0].time_ms > added[0].time_ms, "and moves it: {moved:?}");
 }
 
 #[test]
@@ -375,6 +397,11 @@ fn read_only_curves_refuse_gestures() {
     right_click(&mut harness, at);
     click_at(&mut harness, at, 2);
     assert!(curve(&harness, &hard).is_empty(), "no gesture edits read-only curves");
+    let texts: Vec<String> = harness.output().shapes.iter().filter_map(|c| match &c.shape {
+        egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+        _ => None,
+    }).collect();
+    assert!(texts.iter().any(|t| t.starts_with("Read-only: Volume curves were saved by a newer dawsu!")), "the status shows: {texts:?}");
     assert!(harness.get_by_label("Undo volume curve: Hard").accesskit_node().is_disabled(), "Undo is off");
     harness.run_steps(5);
     assert_eq!(fs::read(&file).unwrap(), newer, "the newer file is never overwritten");
