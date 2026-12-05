@@ -21,6 +21,52 @@ pub(super) fn container_issue(path: &Path) -> Option<SampleHealthIssue> {
         .then_some(SampleHealthIssue::Mp3ActiveHitsound)
 }
 
+/// Lower-case, forward-slash form of a mapset-relative path, for case-insensitive comparison.
+pub(super) fn normalize_relative(relative: &str) -> String {
+    relative.trim().replace('\\', "/").to_ascii_lowercase()
+}
+
+/// Song audio of every `.osu` difficulty in `files` (their `[General] AudioFilename`), normalized
+/// with `normalize_relative`. Reads only the `[General]` section; unreadable files are skipped.
+pub(super) fn song_audio_files(root: &Path, files: &[String]) -> Vec<String> {
+    files
+        .iter()
+        .filter(|relative| relative.to_ascii_lowercase().ends_with(".osu"))
+        .filter_map(|relative| crate::safe_child(root, &relative.replace('\\', "/")).ok())
+        .filter_map(|path| audio_filename(&path))
+        .map(|song| normalize_relative(&song))
+        .collect()
+}
+
+fn audio_filename(path: &Path) -> Option<String> {
+    use std::io::BufRead;
+    let mut reader = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+    let mut raw = Vec::new();
+    let mut in_general = false;
+    loop {
+        raw.clear();
+        if reader.read_until(b'\n', &mut raw).ok()? == 0 {
+            return None;
+        }
+        let line = String::from_utf8_lossy(&raw);
+        let line = line.trim_start_matches('\u{feff}').trim();
+        if line.starts_with('[') {
+            if in_general {
+                return None;
+            }
+            in_general = line.eq_ignore_ascii_case("[General]");
+            continue;
+        }
+        if in_general
+            && let Some((key, value)) = line.split_once(':')
+            && key.trim() == "AudioFilename"
+        {
+            let value = value.trim();
+            return (!value.is_empty()).then(|| value.to_owned());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{encode_pcm16_wav, inspect_file, inspect_pcm, inspect_wav_bytes};
@@ -53,10 +99,9 @@ mod tests {
         let wav = encode_pcm16_wav(&hit_pcm(96_000), 96_000, 1).unwrap();
         let report = inspect_wav_bytes("soft-hitclap.wav", &wav).unwrap();
         assert_eq!(report.issues, vec![SampleHealthIssue::SampleRateTooHigh { hz: 96_000 }]);
-        let warning = report.warnings().join(" ");
-        assert!(
-            warning.contains("soft-hitclap.wav") && warning.contains("96 kHz") && warning.contains("48 kHz"),
-            "{warning}"
+        assert_eq!(
+            report.warnings(),
+            ["soft-hitclap.wav uses a 96 kHz sample rate (above 48 kHz) — osu! plays it, but it may fail osu! Ranking Criteria. Resample it to 44.1 or 48 kHz."]
         );
     }
 
@@ -85,10 +130,9 @@ mod tests {
         let report = inspect_file(&path).unwrap();
         assert!(has_mp3_issue(&report.issues), "{:?}", report.issues);
         assert!(!has_rate_issue(&report.issues), "{:?}", report.issues);
-        let warning = report.warnings().join(" ");
-        assert!(
-            warning.contains("soft-hitwhistle.MP3") && warning.contains("MP3") && warning.contains("WAV or OGG"),
-            "{warning}"
+        assert_eq!(
+            report.warnings(),
+            ["soft-hitwhistle.MP3 is an MP3 — osu! plays it, but the Ranking Criteria allow only WAV or OGG hitsounds. Convert it to WAV or OGG."]
         );
     }
 
@@ -98,7 +142,43 @@ mod tests {
         let path = scratch.path("normal-hitfinish.mp3");
         fs::write(&path, vec![0x55_u8; 4_096]).unwrap();
         let report = inspect_file(&path).unwrap();
-        assert_eq!(report.issues, vec![SampleHealthIssue::Mp3ActiveHitsound]);
+        assert_eq!(
+            report.issues,
+            vec![SampleHealthIssue::Mp3ActiveHitsound, SampleHealthIssue::Unreadable]
+        );
+        // Nothing was measured, so no length or peak is reported.
+        assert_eq!((report.duration_ms, report.peak, report.impact_ms), (None, None, None));
+        assert_eq!(
+            report.warnings()[1],
+            "normal-hitfinish.mp3 could not be read — its length, timing and loudness were not checked."
+        );
+    }
+
+    #[test]
+    fn audit_skips_the_song_audio_of_every_difficulty_in_the_folder() {
+        let scratch = dawsu_test_support::Scratch::new("rc-format-two-songs");
+        let osu = |song: &str, version: &str| {
+            format!(
+                "\u{feff}osu file format v14\r\n[General]\r\nAudioFilename: {song}\r\nMode: 0\r\n[Metadata]\r\nVersion:{version}\r\n[TimingPoints]\r\n0,500,4,1,0,100,1,0\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n"
+            )
+        };
+        let normal = scratch.path("Artist - Song (Mapper) [Normal].osu");
+        fs::write(&normal, osu("audio.mp3", "Normal")).unwrap();
+        fs::write(scratch.path("Artist - Song (Mapper) [Cut].osu"), osu("Audio-Cut.MP3", "Cut")).unwrap();
+        let song = encode_pcm16_wav(&hit_pcm(96_000), 96_000, 2).unwrap();
+        fs::write(scratch.path("audio.mp3"), &song).unwrap();
+        fs::write(scratch.path("audio-cut.mp3"), &song).unwrap();
+        fs::write(
+            scratch.path("soft-hitclap.mp3"),
+            encode_pcm16_wav(&hit_pcm(44_100), 44_100, 1).unwrap(),
+        )
+        .unwrap();
+
+        let mut app = crate::Application::headless();
+        app.document = Some(crate::Document::read(&normal).unwrap());
+        let reports = app.audit_mapset_samples().unwrap();
+        let names: Vec<&str> = reports.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["soft-hitclap.mp3"], "{reports:?}");
     }
 
     #[test]
