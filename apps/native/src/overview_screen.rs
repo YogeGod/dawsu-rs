@@ -215,7 +215,8 @@ impl Native {
             };
             self.overview.selected = Some(paths[next].clone());
         }
-        let mut ask = None;
+        // S, A and L listen and cycle (P3-04 S5); taken before the keymap below sees them.
+        let mut ask = listen::keys(ctx, &self.app, self.overview.selected.as_deref(), &mut self.overview.sections);
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
             && let Some(row) = self.overview.selected.as_ref().and_then(|s| ov.rows.iter().find(|r| &r.path == s)).filter(|r| openable(r))
         {
@@ -310,12 +311,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
     ui.horizontal(|ui| {
         ui.set_height(32.0);
         ui.add_space(8.0);
-        match listen::label_text(app) {
-            Some(text) => ask = listen::label(ui, &text),
-            None => {
-                ui.label(egui::RichText::new(format!("Listening to: All: {anchor_name}")).size(12.0).color(p.text));
-            }
-        }
+        ask = listen::header(ui, app, &ov.rows, anchor.as_deref(), &anchor_name);
         ui.add_space(16.0);
         ui.label(egui::RichText::new("Read-only: hits can't be placed here").size(11.0).color(p.muted));
         for (volume, text) in LEGEND {

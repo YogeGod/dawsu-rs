@@ -18,6 +18,10 @@ pub(crate) const LABEL: &str = "Overview sections";
 const MIN_FILL_PX: f32 = 2.0;
 /// Where a clicked section's start lands, as a fraction of the visible width.
 pub(crate) const LEAD: f64 = 0.1;
+/// Sets the cycle to the section under the playhead (the editor's Cycle key).
+pub(crate) const CYCLE_KEY: egui::Key = egui::Key::L;
+/// The strip's hover text.
+pub(crate) const TOOLTIP: &str = "Click to show this section · Double-click to cycle it · L cycles the section under the playhead";
 
 /// The open document's sections, read again only when the view state changes (no per-frame scan).
 #[derive(Debug, Default)]
@@ -51,6 +55,13 @@ pub(crate) fn section_at(sections: &[Section], ms: f64) -> Option<usize> {
     let i = after.checked_sub(1)?;
     let last = i + 1 == sections.len();
     (ms < sections[i].end || (last && ms <= sections[i].end)).then_some(i)
+}
+
+/// The cycle ask for the section under the playhead (`L` on the Overview); `None` without one.
+pub(crate) fn cycle_ask(app: &Application, cache: &mut Cache) -> Option<Ask> {
+    let sections = cache.get(app);
+    let s = section_at(sections, app.visual_position_ms()).map(|i| sections[i])?;
+    Some(Ask::SectionCycle { start: s.start, end: s.end })
 }
 
 /// Scrolls `view` so `start` sits `LEAD` in from the left, keeping the zoom. Counts as a manual
@@ -104,7 +115,7 @@ pub(crate) fn strip(ui: &mut egui::Ui, app: &Application, view: &View, cache: &m
             lane_painter.rect_stroke(r, 2.0, egui::Stroke::new(1.5, p.cycle), egui::StrokeKind::Inside);
         }
     }
-    let response = response.on_hover_text("Click to show this section · Double-click to cycle it");
+    let response = response.on_hover_text(TOOLTIP);
     let at = response.interact_pointer_pos().filter(|at| lane.contains(*at)).and_then(|at| section_at(sections, m.ms_at(at.x))).map(|i| sections[i]);
     let ask = match at {
         // egui also reports the second click of a double-click as a click: the cycle wins then.

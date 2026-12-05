@@ -228,7 +228,129 @@ fn overview_never_edits_with_solo_label_and_sections() {
     let at = strip_at(&harness, 2000.0);
     click_at(&mut harness, at, 1);
     click_at(&mut harness, at, 2);
+    // The keys and the combo too.
+    harness.state_mut().overview.selected = Some(row_path(&harness, "Normal"));
+    press(&mut harness, listen::SOLO_KEY);
+    wait_for_solo(&mut harness, "Normal");
+    press(&mut harness, listen::ALL_KEY);
+    harness.state_mut().app.seek(2000.0);
+    press(&mut harness, sections_ui::CYCLE_KEY);
+    pick(&mut harness, "All: Hard", "Easy");
+    wait_for_solo(&mut harness, "Easy");
+    pick(&mut harness, "Easy", "All: Hard");
     assert_eq!(harness.state().overview.screen, Screen::Overview);
     assert_eq!(osu_bytes(&hard), before, "no .osu file changed");
     assert_eq!(history_version(&harness), version, "the undo history is unchanged");
+}
+
+fn press(harness: &mut Harness<'_, Native>, key: egui::Key) {
+    harness.key_press(key);
+    harness.run_steps(2);
+}
+
+/// Waits until `version`'s cues play.
+fn wait_for_solo(harness: &mut Harness<'_, Native>, version: &str) {
+    let want = PlaybackTarget::Soloed(row_path(harness, version));
+    step_until(harness, Duration::from_secs(10), |n| n.app.playback_target() == want);
+    harness.run_steps(2);
+}
+
+/// Opens the "Listening to" combo that shows `current` and picks `item`.
+fn pick(harness: &mut Harness<'_, Native>, current: &str, item: &str) {
+    harness.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().as_deref() == Some(current)).click();
+    harness.run_steps(2);
+    harness.get_by_label(item).click();
+    harness.run_steps(2);
+}
+
+#[test]
+fn solo_button_is_off_on_the_open_row() {
+    let scratch = Scratch::new("ovl-solo-open");
+    let (mut harness, _) = open_with(&scratch, |t| t);
+    let hard = listen::s_label("Hard");
+    assert!(harness.get_by_label(&hard).accesskit_node().is_disabled(), "S is off on the open row");
+    click_label(&mut harness, &hard);
+    assert_eq!(harness.state().app.overview_solo(), None, "the open row is never soloed");
+    assert_eq!(harness.state().app.playback_target(), PlaybackTarget::Open);
+    solo(&mut harness, "Easy");
+    assert!(harness.get_by_label(&hard).accesskit_node().is_disabled(), "still off while another row is soloed");
+    click_label(&mut harness, &hard);
+    assert_eq!(harness.state().app.overview_solo(), Some(row_path(&harness, "Easy").as_path()));
+}
+
+#[test]
+fn keys_solo_the_selected_row_and_go_back() {
+    let scratch = Scratch::new("ovl-keys-solo");
+    let (mut harness, _) = open_with(&scratch, |t| t);
+    // S with no row selected does nothing.
+    press(&mut harness, listen::SOLO_KEY);
+    assert_eq!(harness.state().app.overview_solo(), None);
+    let easy = row_path(&harness, "Easy");
+    harness.state_mut().overview.selected = Some(easy.clone());
+    press(&mut harness, listen::SOLO_KEY);
+    wait_for_solo(&mut harness, "Easy");
+    assert!(harness.query_by_label("Listening to: Easy").is_some());
+    // S again on the soloed row goes back.
+    press(&mut harness, listen::SOLO_KEY);
+    assert_eq!(harness.state().app.overview_solo(), None);
+    press(&mut harness, listen::SOLO_KEY);
+    wait_for_solo(&mut harness, "Easy");
+    press(&mut harness, listen::ALL_KEY);
+    assert_eq!(harness.state().app.overview_solo(), None, "A goes back to the open difficulty");
+    assert_eq!(harness.state().app.playback_target(), PlaybackTarget::Open);
+    // S on the open row never solos it.
+    harness.state_mut().overview.selected = Some(row_path(&harness, "Hard"));
+    press(&mut harness, listen::SOLO_KEY);
+    assert_eq!(harness.state().app.overview_solo(), None);
+    // A modified S is not the solo key.
+    harness.state_mut().overview.selected = Some(easy);
+    harness.key_press_modifiers(egui::Modifiers::CTRL, listen::SOLO_KEY);
+    harness.run_steps(2);
+    assert_eq!(harness.state().app.overview_solo(), None, "Ctrl+S does not solo");
+}
+
+#[test]
+fn l_key_cycles_the_section_under_the_playhead() {
+    let scratch = Scratch::new("ovl-keys-cycle");
+    let (mut harness, _) = open_with(&scratch, with_bookmarks);
+    harness.state_mut().app.seek(2000.0);
+    harness.run_steps(2);
+    let playhead = harness.state().app.position_ms();
+    press(&mut harness, sections_ui::CYCLE_KEY);
+    assert_eq!(cycle(&harness), (1000.0, 3000.0, true), "the cycle is the section under the playhead");
+    assert_eq!(harness.state().app.position_ms(), playhead, "the playhead stays");
+}
+
+#[test]
+fn l_key_without_sections_changes_nothing() {
+    let scratch = Scratch::new("ovl-keys-cycle-none");
+    let (mut harness, _) = open_with(&scratch, |t| t);
+    let before = cycle(&harness);
+    press(&mut harness, sections_ui::CYCLE_KEY);
+    assert_eq!(cycle(&harness), before);
+}
+
+#[test]
+fn listening_combo_picks_a_row_all_or_the_open_row() {
+    let scratch = Scratch::new("ovl-combo");
+    let (mut harness, _) = open_with(&scratch, |t| t);
+    pick(&mut harness, "All: Hard", "Easy");
+    wait_for_solo(&mut harness, "Easy");
+    assert!(harness.query_by_label("Listening to: Easy").is_some(), "the amber label shows with the combo");
+    // The combo keeps no focus: Up/Down still select rows.
+    let selected = harness.state().overview.selected.clone();
+    press(&mut harness, egui::Key::ArrowDown);
+    assert_ne!(harness.state().overview.selected, selected, "Down still moves the selection");
+    pick(&mut harness, "Easy", "All: Hard");
+    assert_eq!(harness.state().app.overview_solo(), None, "All goes back to the open difficulty");
+    pick(&mut harness, "All: Hard", "Normal");
+    wait_for_solo(&mut harness, "Normal");
+    pick(&mut harness, "Normal", "Hard");
+    assert_eq!(harness.state().app.overview_solo(), None, "the open row goes back to the open difficulty");
+    assert_eq!(harness.state().app.playback_target(), PlaybackTarget::Open);
+    // The amber label still clears a solo.
+    pick(&mut harness, "All: Hard", "Easy");
+    wait_for_solo(&mut harness, "Easy");
+    click_label(&mut harness, "Listening to: Easy");
+    assert_eq!(harness.state().app.overview_solo(), None);
 }
