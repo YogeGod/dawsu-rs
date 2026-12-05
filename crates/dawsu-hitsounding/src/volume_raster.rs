@@ -43,6 +43,9 @@ pub struct Raster {
     /// play the first target of their cluster, or keep their volume when the cluster cannot take
     /// a line or holds a sound pinned to its old volume.
     pub too_close: Vec<f64>,
+    /// The volume each sound in `too_close` plays instead, in the same order: `Some(v)` plays the
+    /// first target `v` of its cluster, `None` keeps its volume.
+    pub too_close_plays: Vec<Option<i32>>,
     /// Raw file times of sounds before the first timing line (or the first red line) whose
     /// target could not be met; they keep their volume.
     pub before_first_line: Vec<f64>,
@@ -191,17 +194,20 @@ pub fn rasterize(file: &OsuFile, curve: &VolumeEnvelope, folder_files: &[String]
             return Err(fail(None, "an object's own volume could not be written"));
         }
     }
-    let (mut too_close, mut before_first_line) = (Vec::new(), Vec::new());
+    let (mut too_close, mut too_close_plays, mut before_first_line) = (Vec::new(), Vec::new(), Vec::new());
     for (i, kind, plays) in &placed.reported {
         expect[*i] = plays.map_or(Expect::Old, Expect::Target);
         let raw = pre[*i].time - offset;
         match kind {
-            place::Report::TooClose => too_close.push(raw),
+            place::Report::TooClose => {
+                too_close.push(raw);
+                too_close_plays.push(*plays);
+            }
             place::Report::BeforeFirstLine => before_first_line.push(raw),
         }
     }
     self_check(file, &out, folder_files, &objects, &pre, &expect, offset)?;
-    Ok(Raster { file: out, added: placed.added, edited_lines: placed.edited, edited_objects: writes.len(), too_close, before_first_line, frozen, frozen_objects, own_volume })
+    Ok(Raster { file: out, added: placed.added, edited_lines: placed.edited, edited_objects: writes.len(), too_close, too_close_plays, before_first_line, frozen, frozen_objects, own_volume })
 }
 
 /// The volume a curve level writes: rounded and clamped to 6..=100 (plan § 8.1 M1).
