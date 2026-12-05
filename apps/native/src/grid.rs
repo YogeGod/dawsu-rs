@@ -226,6 +226,26 @@ mod tests {
         assert_eq!((snap_tick_height(2), snap_tick_height(4), snap_colour(2)), (9.0, 7.0, Color32::from_rgb(0xed, 0x11, 0x21)));
     }
 
+    /// A 3-minute 180 BPM song over 1000 px (the Overview at 1x): the ruler and the lane grid both
+    /// draw marks, left to right, inside the window, at least 24 px apart; numbered bars at least
+    /// 60 px apart.
+    #[test]
+    fn whole_song_over_1000_px_keeps_sane_spacing() {
+        let s = spec(vec![(0.0, 60_000.0 / 180.0, 4)]);
+        let (end, width) = (180_000.0, 1000.0);
+        for ruler in [true, false] {
+            let m = marks(&s, 0.0, end, width / end, ruler);
+            assert!(m.len() >= 10, "ruler {ruler}: {} marks", m.len());
+            assert!(m.iter().all(|m| (0.0..=width as f32 + 0.5).contains(&m.x)), "ruler {ruler}: inside the window");
+            for pair in m.windows(2) {
+                assert!(pair[1].x - pair[0].x >= 24.0, "ruler {ruler}: {:?} then {:?}", pair[0], pair[1]);
+            }
+            let labels: Vec<f32> = m.iter().filter(|m| m.label.is_some()).map(|m| m.x).collect();
+            assert!(!ruler || labels.len() >= 2, "the ruler numbers bars");
+            assert!(labels.windows(2).all(|w| w[1] - w[0] >= 60.0), "ruler {ruler}: labels {labels:?}");
+        }
+    }
+
     /// A second tempo section starts its own bar count; a bar too close to it is not numbered.
     #[test]
     fn sections_number_on_and_leave_room() {

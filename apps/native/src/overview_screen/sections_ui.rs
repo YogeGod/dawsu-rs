@@ -15,6 +15,8 @@ use eframe::egui::{self, Rect, pos2};
 pub(crate) const LANE_H: f32 = 16.0;
 /// Bands narrower than this are not filled (plan § 3.4).
 const MIN_FILL_PX: f32 = 2.0;
+/// Space left of a section's name and kept free right of it.
+const NAME_PAD: f32 = 4.0;
 /// Where a clicked section's start lands, as a fraction of the visible width.
 pub(crate) const LEAD: f64 = 0.1;
 /// Sets the cycle to the section under the playhead (the editor's Cycle key).
@@ -77,10 +79,29 @@ pub(crate) fn align(view: &mut View, start: f64, duration: f64) {
     view.scroll = (start / duration - span * LEAD).clamp(0.0, (1.0 - span).max(0.0));
 }
 
+/// A section's fill on the lane: kiai in the kiai colour, the others in two clearly different
+/// shades in turn, so neighbours never read as one bar.
+pub(crate) fn fill(kind: SectionKind, i: usize, p: &crate::theme::Palette) -> egui::Color32 {
+    match kind {
+        SectionKind::Kiai => super::rows::KIAI,
+        _ => p.text.gamma_multiply(if i % 2 == 0 { 0.08 } else { 0.18 }),
+    }
+}
+
+/// A section's name on the lane: "Start" before the first marker, "Kiai", else "Section n"
+/// (n counts every section from 1).
+pub(crate) fn name(kind: SectionKind, i: usize) -> String {
+    match kind {
+        SectionKind::Lead => "Start".to_owned(),
+        SectionKind::Kiai => "Kiai".to_owned(),
+        SectionKind::Bookmark => format!("Section {}", i + 1),
+    }
+}
+
 /// The section lane `rect` (the lane's time area only) on the ruler's `response`: paints the
-/// sections (kiai in the kiai colour, the others in turn faintly, a divider at each start, the
-/// hovered one brighter, the cycled one outlined) and returns a click's ask and the hovered
-/// section's x range, for the faint band over the rows.
+/// sections (`fill`, a divider at each start, the name when it fits, the hovered one brighter,
+/// the cycled one outlined) and returns a click's ask and the hovered section's x range, for the
+/// faint band over the rows.
 pub(crate) fn lane(ui: &egui::Ui, response: &egui::Response, rect: Rect, app: &Application, cache: &mut Cache, m: &Mapping) -> (Option<Ask>, Option<(f32, f32)>) {
     cache.refresh(app);
     let sections = &cache.sections;
@@ -95,12 +116,16 @@ pub(crate) fn lane(ui: &egui::Ui, response: &egui::Response, rect: Rect, app: &A
     let mut band = None;
     for (i, s) in sections.iter().enumerate() {
         let (left, right) = (m.x_of(s.start), m.x_of(s.end));
-        let r = Rect::from_min_max(pos2(left, rect.top() + 2.0), pos2(right, rect.bottom() - 2.0));
+        // A 1 px gap after the divider keeps neighbours apart.
+        let r = Rect::from_min_max(pos2(left + 1.0, rect.top() + 1.0), pos2(right, rect.bottom() - 1.0));
         let wide = right - left >= MIN_FILL_PX;
         if wide {
-            let fill = if s.kind == SectionKind::Kiai { super::rows::KIAI } else { p.text.gamma_multiply(if i % 2 == 0 { 0.06 } else { 0.1 }) };
-            painter.rect_filled(r, 2.0, fill);
+            painter.rect_filled(r, 2.0, fill(s.kind, i, &p));
             painter.line_segment([pos2(left, rect.top()), pos2(left, rect.bottom())], egui::Stroke::new(1.0, p.secondary));
+            let galley = painter.layout_no_wrap(name(s.kind, i), egui::FontId::proportional(10.0), p.secondary);
+            if galley.size().x + 2.0 * NAME_PAD <= right - left {
+                painter.galley(pos2(left + NAME_PAD, rect.center().y - galley.size().y / 2.0), galley, p.secondary);
+            }
         }
         if hovered == Some(i) {
             band = Some((left, right));
@@ -165,6 +190,19 @@ mod tests {
         assert_eq!(section_at(&sections, 600_001.0), None);
         assert_eq!(section_at(&sections, f64::NAN), None);
         assert_eq!(section_at(&[], 5.0), None);
+    }
+
+    #[test]
+    fn neighbour_sections_get_different_shades_and_names() {
+        let p = crate::theme::palette();
+        let (a, b) = (fill(SectionKind::Bookmark, 1, &p), fill(SectionKind::Bookmark, 2, &p));
+        assert_ne!(a, b, "neighbours never share a shade");
+        // Clearly apart, not a near-identical grey (the r1 render read as one plain bar).
+        assert!(a.a().abs_diff(b.a()) >= 20 || a.r().abs_diff(b.r()) >= 20, "{a:?} vs {b:?}");
+        assert_eq!(fill(SectionKind::Kiai, 3, &p), super::super::rows::KIAI);
+        assert_eq!(name(SectionKind::Lead, 0), "Start");
+        assert_eq!(name(SectionKind::Kiai, 2), "Kiai");
+        assert_eq!(name(SectionKind::Bookmark, 4), "Section 5");
     }
 
     #[test]

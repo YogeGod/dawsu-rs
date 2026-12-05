@@ -226,6 +226,18 @@ fn ruler_draws_the_editors_bar_numbers_at_every_zoom() {
             for (x, text) in expected.iter().filter(|(x, _)| *x < ruler_rect.right() - 40.0) {
                 assert!(drawn.iter().any(|(dx, dt)| dt == text && (dx - x).abs() < 0.5), "editor label {text} at {x} drawn: {drawn:?}");
             }
+            // The drawn bar numbers never overlap each other.
+            let mut boxes: Vec<(egui::Rect, String)> = shapes(&harness)
+                .iter()
+                .filter_map(|s| match s {
+                    egui::Shape::Text(t) if ruler_rect.contains(t.visual_bounding_rect().center()) && t.galley.text().parse::<i64>().is_ok() => Some((t.visual_bounding_rect(), t.galley.text().to_string())),
+                    _ => None,
+                })
+                .collect();
+            boxes.sort_by(|a, b| a.0.left().total_cmp(&b.0.left()));
+            for w in boxes.windows(2) {
+                assert!(!w[0].0.shrink(0.5).intersects(w[1].0.shrink(0.5)), "bar numbers {} and {} overlap at {zoom}x from {start}: {:?} {:?}", w[0].1, w[1].1, w[0].0, w[1].0);
+            }
         }
     }
 }
@@ -455,6 +467,42 @@ fn bookmark_at_or_inside_kiai_keeps_its_pin_and_divider() {
     }
 }
 
+/// The sections lane shows each section on its own: neighbours in different shades, a divider
+/// at each start and the name where it fits.
+#[test]
+fn sections_lane_shows_separate_named_sections() {
+    let _palette = palette_lock();
+    let scratch = Scratch::new("overview-sections-look");
+    let (harness, _) = open_with(&scratch, DEFAULT_SIZE, |t| t.replace("[Metadata]", "[Editor]\nBookmarks: 1000,2000,3000\n\n[Metadata]"));
+    let sections = harness.state().app.overview_sections();
+    assert!(sections.len() >= 3, "{sections:?}");
+    let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
+    let lane = egui::Rect::from_min_max(egui::pos2(ruler_rect.left() + HEADER_W, ruler_rect.top() + crate::timeline::RULER_H), ruler_rect.max);
+    let m = harness.state().overview.view.mapping(lane.left(), lane.width(), duration(&harness));
+    let p = theme::palette();
+    let all = shapes(&harness);
+    let fill_at = |ms: f64| {
+        let x = m.x_of(ms);
+        all.iter().rev().find_map(|s| match s {
+            egui::Shape::Rect(r) if lane.contains(r.rect.center()) && r.rect.left() <= x && x <= r.rect.right() && r.fill != p.canvas => Some(r.fill),
+            _ => None,
+        })
+    };
+    for w in sections.windows(2).filter(|w| w.iter().all(|s| s.kind != SectionKind::Kiai && m.x_of(s.end) - m.x_of(s.start) >= 4.0)) {
+        let (a, b) = (fill_at((w[0].start + w[0].end) / 2.0), fill_at((w[1].start + w[1].end) / 2.0));
+        assert!(a.is_some() && a != b, "neighbour sections {:?} and {:?} differ: {a:?} {b:?}", w[0], w[1]);
+        let x = m.x_of(w[1].start);
+        let divider = all.iter().any(|s| matches!(s, egui::Shape::LineSegment { points, stroke } if stroke.color == p.secondary && (points[0].x - x).abs() < 0.5 && points[0].y >= lane.top() - 0.5));
+        assert!(divider, "divider at {} ms", w[1].start);
+    }
+    let names = texts_in(&harness, lane);
+    for (i, s) in sections.iter().enumerate().filter(|(_, s)| m.x_of(s.end) - m.x_of(s.start) >= 80.0) {
+        let name = crate::overview_screen::sections_ui::name(s.kind, i);
+        assert!(names.iter().any(|(x, t)| *t == name && *x >= m.x_of(s.start)), "{name} drawn in its section: {names:?}");
+    }
+    assert!(!names.is_empty(), "wide sections are named");
+}
+
 #[test]
 fn zoom_keys_change_the_zoom() {
     let scratch = Scratch::new("overview-zoom-keys");
@@ -507,6 +555,41 @@ fn drag(harness: &mut Harness<'_, Native>, button: egui::PointerButton, from: eg
     }
     harness.input_mut().events.push(egui::Event::PointerButton { pos: to, button, pressed: false, modifiers: egui::Modifiers::NONE });
     harness.run_steps(2);
+}
+
+/// A zoom drag whose release frame also moves the pointer down (press, then move and release in
+/// one step, with and without moves before) zooms in and keeps the time under the press point.
+#[test]
+fn zoom_drag_released_while_moving_keeps_its_anchor() {
+    let scratch = Scratch::new("overview-zoom-release");
+    let (mut harness, _) = open(&scratch);
+    let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
+    let lane_left = ruler_rect.left() + HEADER_W;
+    let lane_w = ruler_rect.width() - HEADER_W;
+    let d = duration(&harness);
+    for moves_before in [0, 2] {
+        set_view(&mut harness, 1.0, 0.0);
+        let from = egui::pos2(lane_left + lane_w * 0.4, ruler_rect.top() + 20.0);
+        let anchor_ms = harness.state().overview.view.mapping(lane_left, lane_w, d).ms_at(from.x);
+        harness.input_mut().events.push(egui::Event::PointerMoved(from));
+        harness.step();
+        harness.input_mut().events.push(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+        harness.step();
+        let mut to = from;
+        for _ in 0..moves_before {
+            to += egui::vec2(0.0, 20.0);
+            harness.input_mut().events.push(egui::Event::PointerMoved(to));
+            harness.step();
+        }
+        to += egui::vec2(0.0, 40.0);
+        harness.input_mut().events.push(egui::Event::PointerMoved(to));
+        harness.input_mut().events.push(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+        harness.run_steps(2);
+        let v = harness.state().overview.view;
+        assert!(v.zoom > 1.0, "a down drag zooms in ({moves_before} moves before the release): {}", v.zoom);
+        let x = v.mapping(lane_left, lane_w, d).x_of(anchor_ms);
+        assert!((x - from.x).abs() <= 2.0, "the press point keeps its time ({moves_before} moves before): {x} vs {}", from.x);
+    }
 }
 
 #[test]
