@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 pub mod sections;
+mod playback_target;
+pub use playback_target::{ListeningTo, PlaybackTarget, resolve_target};
 
 /// Same limit as `preview_diff::MAX_SIBLING_OSU_BYTES`: larger `.osu` files get no row.
 const MAX_SIBLING_OSU_BYTES: u64 = 32 * 1024 * 1024;
@@ -249,6 +251,7 @@ pub(crate) struct OverviewJobs {
     pending_key: Option<((u64, u64), Instant)>,
     song_end: f64,
     pub(crate) debounce: Duration,
+    pub(crate) playback: playback_target::PlaybackState,
     /// Test gate: how many jobs may publish their rows.
     #[cfg(test)]
     pub(crate) permits: Arc<std::sync::atomic::AtomicUsize>,
@@ -273,6 +276,7 @@ impl Default for OverviewJobs {
             pending_key: None,
             song_end: 0.0,
             debounce: OPEN_ROW_DEBOUNCE,
+            playback: Default::default(),
             #[cfg(test)]
             permits: Arc::new(usize::MAX.into()),
             #[cfg(test)]
@@ -310,7 +314,7 @@ impl Application {
 
     /// A summary job is running (native repaints while it does).
     pub fn mapset_overview_in_flight(&self) -> bool {
-        self.async_jobs.mapset_overview.job.is_some()
+        self.async_jobs.mapset_overview.job.is_some() || self.async_jobs.mapset_overview.playback.job_running()
     }
 
     /// Called by the panel every frame: `visible` false runs no job and no star lookup; `songs`
@@ -345,6 +349,7 @@ impl Application {
         }
         self.overview_follow_open_document();
         self.receive_overview_msgs();
+        self.poll_overview_listen();
         if !self.async_jobs.mapset_overview.visible {
             return;
         }
