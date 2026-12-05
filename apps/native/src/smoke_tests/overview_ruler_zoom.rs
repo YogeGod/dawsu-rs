@@ -428,6 +428,7 @@ fn zoom_keys_change_the_zoom() {
     let (mut harness, _) = open(&scratch);
     let zoom = |harness: &Harness<'_, Native>| harness.state().overview.view.zoom;
     assert_eq!(zoom(&harness), view::MIN_ZOOM);
+    let editor_zoom = harness.state().app.zoom();
     // The editor's zoom keys: zoomIn (H) and zoomOut (G).
     harness.key_press(egui::Key::H);
     harness.run_steps(2);
@@ -442,6 +443,7 @@ fn zoom_keys_change_the_zoom() {
     }
     harness.run_steps(2);
     assert_eq!(zoom(&harness), view::MIN_ZOOM, "zoom out stops at the minimum");
+    assert_eq!(harness.state().app.zoom(), editor_zoom, "the editor's own zoom never changes");
     assert_eq!(harness.state().overview.screen, Screen::Overview);
 }
 
@@ -507,7 +509,12 @@ fn dragging_zoom_slider_zooms_and_keeps_screen_keys() {
     let zoom = harness.state().overview.view.zoom;
     assert!(zoom > 7.0, "dragging to the right end zooms in: {zoom}");
     assert!(harness.query_by_label(&format!("{zoom:.1}×")).is_some(), "the value label shows {zoom:.1}×");
-    // The screen keys still work after the drag: Down selects a row, Enter opens it.
+    // The screen keys still work after the drag: Space plays, Down selects a row, Enter opens it.
+    harness.state_mut().app.set_simulated_playing_for_tests(Some(false));
+    harness.key_press(egui::Key::Space);
+    harness.step();
+    assert!(harness.state().app.is_playing(), "Space plays after the slider drag");
+    harness.state_mut().app.set_simulated_playing_for_tests(None);
     let before = harness.state().overview.selected.clone();
     harness.key_press(egui::Key::ArrowDown);
     harness.run_steps(2);
