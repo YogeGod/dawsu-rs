@@ -109,12 +109,18 @@ impl Rig {
     }
 
     fn with(name: &str, targets: &[&str], target_fixture: &str) -> Rig {
+        let circles = circle_times(&std::fs::read(fixture("catalyst-impetus-std.osu")).unwrap());
+        let source = louder(&std::fs::read(fixture("catalyst-hitsound-diff.osu")).unwrap(), &circles);
+        Rig::with_source(name, targets, &source, target_fixture)
+    }
+
+    /// Like [`Rig::with`], with the given bytes as the Copy source.
+    fn with_source(name: &str, targets: &[&str], source_bytes: &[u8], target_fixture: &str) -> Rig {
         let scratch = Scratch::new(name);
         let folder = scratch.path("Songs/Set");
         std::fs::create_dir_all(&folder).unwrap();
         let source = folder.join("Source.osu");
-        let circles = circle_times(&std::fs::read(fixture("catalyst-impetus-std.osu")).unwrap());
-        std::fs::write(&source, louder(&std::fs::read(fixture("catalyst-hitsound-diff.osu")).unwrap(), &circles)).unwrap();
+        std::fs::write(&source, source_bytes).unwrap();
         let targets: Vec<PathBuf> = targets
             .iter()
             .map(|t| {
@@ -401,4 +407,98 @@ fn export_with_level_curve_never_adds_moves_or_removes_objects() {
     let options = rig.options(true);
     rig.export(&options);
     assert_eq!(objects(&rig.bytes()[0]), before);
+}
+
+/// `normalSet:additionSet:index` of every hit object, in file order.
+fn object_sets(bytes: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(bytes);
+    let objects = text.split_once("[HitObjects]").map_or("", |(_, rest)| rest);
+    objects
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.rsplit(',').next().unwrap_or("").split(':').take(3).collect::<Vec<_>>().join(":"))
+        .collect()
+}
+
+/// The same `.osu` file with every hit object's `normalSet:additionSet:index` set to `0:0:0`
+/// (volume and file name kept), so sample-set Copy has to write every hit's sets back.
+fn without_sets(bytes: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    let (head, objects) = text.split_once("[HitObjects]").unwrap();
+    let objects: Vec<String> = objects
+        .split('\n')
+        .map(|line| {
+            let mut fields: Vec<String> = line.split(',').map(str::to_string).collect();
+            if fields.len() >= 6
+                && let Some(last) = fields.last_mut()
+            {
+                let mut sample: Vec<String> = last.split(':').map(str::to_string).collect();
+                for field in sample.iter_mut().take(3) {
+                    "0".clone_into(field);
+                }
+                *last = sample.join(":");
+            }
+            fields.join(",")
+        })
+        .collect();
+    format!("{head}[HitObjects]{}", objects.join("\n")).into_bytes()
+}
+
+/// Three Exports with the default Copy options (sample sets copied too) from `master` (volumes
+/// raised on circles) into a target with the master's hits but no object sample sets, so Copy
+/// refuses nothing and must write every hit's sets back: sample-set Copy must not fight the
+/// curve's green lines. Returns `(target before, the three runs)`.
+fn three_default_exports(name: &str, master_fixture: &str, curve: VolumeEnvelope) -> (Vec<u8>, Vec<Vec<u8>>) {
+    let master = std::fs::read(fixture(master_fixture)).unwrap();
+    let circles = circle_times(&master);
+    let mut rig = Rig::with_source(name, &["Target"], &louder(&master, &circles), master_fixture);
+    std::fs::write(&rig.targets[0], without_sets(&master)).unwrap();
+    rig.curves(&[(0, curve.clone())]);
+    let before = rig.bytes().remove(0);
+    assert_ne!(object_sets(&before), object_sets(&master), "the target starts without the master's sets");
+    let options = crate::ExportOptions {
+        targets: rig.targets.clone(),
+        apply_volume_envelope: true,
+        copy: dawsu_hitsounding::copy::CopyOptions::default(),
+        ..crate::ExportOptions::default()
+    };
+    assert!(options.copy.copy_sample_sets && options.copy.copy_volumes, "the default Copy copies sets and volumes");
+    let mut runs = Vec::new();
+    for run in 1..=3 {
+        let details = rig.export(&options);
+        assert!(says(&details, "Level curve written"), "{details:?}");
+        let bytes = rig.bytes().remove(0);
+        eprintln!("{name} run {run}: digest {} green lines {}", digest(&bytes), green_lines(&bytes));
+        runs.push(bytes);
+    }
+    eprintln!("{name} before: digest {} green lines {}", digest(&before), green_lines(&before));
+    assert_ne!(runs[0], before, "the curve reached the target");
+    assert_ne!(object_sets(&runs[0]), object_sets(&before), "sample-set Copy wrote the master's sets");
+
+    // Control: the same Export with sample-set Copy off gives other bytes, so the runs above
+    // really had sample-set Copy and the Level curve on the same green lines.
+    let mut control = Rig::with_source(&format!("{name}-control"), &["Target"], &louder(&master, &circles), master_fixture);
+    std::fs::write(&control.targets[0], &before).unwrap();
+    control.curves(&[(0, curve)]);
+    let mut off = options.clone();
+    off.targets = control.targets.clone();
+    off.copy.copy_sample_sets = false;
+    control.export(&off);
+    assert_ne!(control.bytes().remove(0), runs[0], "sample-set Copy changed the Export");
+    (before, runs)
+}
+
+#[test]
+fn export_three_times_with_level_curve_and_default_copy_is_byte_identical_on_circles() {
+    let curve = level(&[(10_000, 40), (80_000, 90), (160_000, 30), (300_000, 70)]);
+    let (before, runs) = three_default_exports("volume-export-three-default-circles", "catalyst-hitsound-diff.osu", curve);
+    assert!(green_lines(&runs[0]) > green_lines(&before), "the curve added green lines");
+    assert!(runs[0] == runs[1] && runs[1] == runs[2], "Exports 1-3 differ");
+}
+
+#[test]
+fn export_three_times_with_level_curve_and_default_copy_is_byte_identical_on_sliders() {
+    let (before, runs) = three_default_exports("volume-export-three-default-sliders", "catalyst-impetus-std.osu", impetus_curve());
+    assert_ne!(green_lines(&runs[0]), 0, "{}", green_lines(&before));
+    assert!(runs[0] == runs[1] && runs[1] == runs[2], "Exports 1-3 differ");
 }
