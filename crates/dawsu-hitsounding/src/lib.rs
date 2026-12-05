@@ -12,6 +12,7 @@ mod drums_io;
 mod drums_kits;
 pub mod error;
 pub mod generate;
+mod green_line_text;
 pub mod hs;
 pub mod index_packing;
 pub mod integrity;
@@ -24,6 +25,8 @@ pub mod sound_sets;
 pub mod tick_render;
 pub mod verify;
 pub mod volume_envelope;
+pub mod volume_group;
+pub mod volume_raster;
 
 pub use compile::{compile, Compiled, Placement, ProblemKind, SaveProblem};
 pub use cues::{cue_list, cue_list_filtered};

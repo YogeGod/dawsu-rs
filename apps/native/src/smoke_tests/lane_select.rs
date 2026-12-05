@@ -1,7 +1,7 @@
 //! Headless `egui_kittest` journeys for lane selection on the headers (P2-04 S1, seam 3):
 //! Click / Ctrl-click / Shift-click pick lanes, and a header drag still reorders lanes.
 
-use super::{build_harness, copy_synthetic_multi_diff, open_copied_map, CTRL};
+use super::{build_harness_with_size, copy_synthetic_multi_diff, open_copied_map, CTRL};
 use crate::Native;
 use dawsu_foundation::SampleIdentity;
 use dawsu_test_support::Scratch;
@@ -14,7 +14,7 @@ type H = Harness<'static, Native>;
 fn setup(name: &str) -> (Scratch, H) {
     let scratch = Scratch::new(name);
     let (source, _) = copy_synthetic_multi_diff(&scratch);
-    let mut harness = build_harness(&scratch);
+    let mut harness = build_harness_with_size(&scratch, super::DEFAULT_WITH_OVERVIEW);
     open_copied_map(&mut harness, source);
     harness.state_mut().app.reset_fresh_open_for_tests();
     harness.run_steps(2);
