@@ -72,6 +72,7 @@ pub const MENUS: [(&str, &[Row]); 6] = [
         Row::Item { id: "speed", label: "Speed · pitch stays the same", command: None },
         Row::Separator,
         Row::Item { id: "muteSong", label: "Mute song", command: None },
+        Row::Item { id: "skinSoundsOnly", label: "Skin sounds only", command: None },
         Row::Item { id: "toggleStemMonitor", label: "Monitor drum stem", command: Some("toggleStemMonitor") },
         Row::Item { id: "separateDrumsAi", label: "Separate drums (AI)…", command: None },
         Row::Item { id: "attachDrumStem", label: "Attach drum stem…", command: None },

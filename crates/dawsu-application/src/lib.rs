@@ -142,6 +142,7 @@ pub mod spectrum;
 mod unwritten;
 mod osu_watch;
 mod sample_watch;
+mod skin_only;
 pub mod waveform;
 use dawsu_editor::commands::CommandCatalog;
 pub use dawsu_editor::commands::KeyMap;
@@ -407,6 +408,7 @@ pub struct Application {
     stem_separation: stem_separation::StemSeparationManager,
     waveform_revision: u64,
     view_revision: u64,
+    skin_only: skin_only::SkinOnly,
     /// Locators as loaded (clamped pre-decode), then as saved (L, R, cycle), for `SongReady`.
     pending_locators: Option<PendingLocators>,
     #[cfg(test)]
@@ -738,6 +740,7 @@ impl Application {
             keysounds_playback: false,
             bounce_cancel: bounce_plan::BounceCancelToken::new(),
             view_revision: 0,
+            skin_only: skin_only::SkinOnly::default(),
             drum_vst: None,
             drum_vst_loading: false,
             drum_row_groups: None,

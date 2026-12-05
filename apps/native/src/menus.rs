@@ -60,6 +60,8 @@ pub(crate) fn toggle(app: &Application, id: &str) -> Option<bool> {
         "returnOnStop" => p.return_on_stop,
         "follow" => p.follow,
         "muteSong" => p.song_muted,
+        // Playback › Skin sounds only: hear the map as players who ignore beatmap hitsounds.
+        "skinSoundsOnly" => app.skin_sounds_only(),
         "objectLines" => p.object_lines,
         "hsMode" => app.document().is_some_and(|d| d.hs_mode),
         "browser" => p.show_browser,
@@ -90,6 +92,7 @@ pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
             app.update_preferences(|p| p.song_muted = on);
             app.gains_changed();
         }
+        "skinSoundsOnly" => app.set_skin_sounds_only(on),
         "objectLines" => {
             app.update_preferences(|p| p.object_lines = on);
             app.save_preferences();
@@ -419,7 +422,8 @@ mod tests {
         });
         let ids: Vec<&str> = ids.collect();
         // 11: View › Overview became a command (P3-02b SCR-1a), no longer a toggle row.
-        assert_eq!(ids.len(), 11, "{ids:?}");
+        // 12: Playback › Skin sounds only (IDEA-7).
+        assert_eq!(ids.len(), 12, "{ids:?}");
         for id in ids {
             for on in [true, false, true] {
                 set_toggle(&mut app, id, on);
@@ -524,6 +528,24 @@ mod tests {
         for id in ["importMidi", "importManiaHitsounds", "copyHitsounds", "timeSignatures", "generate", "addBookmark", "addLane", "tapRecord", "undo", "paste"] {
             assert!(!enabled(id, true, &Rules { overview: true, ..most }), "{id} edits the map");
         }
+    }
+
+    /// Playback › Skin sounds only is a checkbox that switches the session flag both ways (IDEA-7).
+    #[test]
+    fn kittest_playback_skin_sounds_only_menu_item_toggles_the_flag() {
+        use crate::smoke_tests::{build_harness, click_menu_item, copy_fixture_map, open_copied_map};
+        let scratch = Scratch::new("kittest-skin-sounds-only");
+        let map = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Skin Only (Tests) [Test].osu");
+        let mut harness = build_harness(&scratch);
+        open_copied_map(&mut harness, map);
+        assert!(!harness.state().app.skin_sounds_only());
+        click_menu_item(&mut harness, "Playback", "Skin sounds only");
+        assert!(harness.state().app.skin_sounds_only(), "the item switches it on");
+        assert!(harness.state().app.error().is_none());
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        click_menu_item(&mut harness, "Playback", "Skin sounds only");
+        assert!(!harness.state().app.skin_sounds_only(), "and off again");
     }
 
     #[test]
