@@ -84,7 +84,7 @@ fn opening_a_mapset_shows_the_overview_screen() {
     let scratch = Scratch::new("ovs-open");
     let (harness, _) = open_overview(&scratch);
     assert_eq!(screen(&harness), Screen::Overview);
-    for label in ["Overview: Hitsounds", "Overview: Hitsounds", "Overview: Hard", "Overview: Normal", "Overview: Easy"] {
+    for label in ["Overview: Hitsounds", "Overview: Hard", "Overview: Normal", "Overview: Easy"] {
         assert!(harness.query_by_label(label).is_some(), "{label}");
     }
     assert!(harness.state().view.header_rects.is_empty(), "the editor's lanes are not drawn");
@@ -771,7 +771,7 @@ fn leaves_room_at_1024x640() {
     let mut harness = build_harness_with_size(&scratch, egui::vec2(1024.0, 640.0));
     open_copied_map_to_overview(&mut harness, hard);
     settle_overview(&mut harness);
-    for label in ["Overview: Hitsounds", "Overview: Hitsounds", "Overview: Hard", "Overview: Normal", "Overview: Easy"] {
+    for label in ["Overview: Hitsounds", "Overview: Hard", "Overview: Normal", "Overview: Easy"] {
         let rect = harness.get_by_label(label).rect();
         assert!(rect.bottom() <= 640.0, "{label} is inside the window: {rect:?}");
     }
