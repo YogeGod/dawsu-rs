@@ -126,6 +126,7 @@ pub fn inspect_pcm(
 ) -> SampleHealthReport {
     let name = name.into();
     let channels = channels.max(1);
+    let mut issues: Vec<SampleHealthIssue> = format_rules::sample_rate_issue(sample_rate).into_iter().collect();
     let sample_rate = sample_rate.max(1);
     let frames = samples.len() / channels;
     let duration_ms = frames as f64 * 1000.0 / f64::from(sample_rate);
@@ -134,7 +135,6 @@ pub fn inspect_pcm(
         if s.is_finite() { acc.max(s.abs()) } else { acc }
     });
 
-    let mut issues = Vec::new();
     let is_silent = frames == 0 || peak < SILENCE_PEAK_THRESHOLD;
     if is_silent {
         if !(is_wav && file_bytes == STANDARD_SILENT_WAV_BYTES) {
@@ -224,16 +224,32 @@ pub fn inspect_file(path: &Path) -> Result<SampleHealthReport, String> {
             return Ok(report);
         }
 
-    let clip = dawsu_audio::decode(path)
-        .map_err(|error| format!("Could not decode {name}: {error}"))?;
-    Ok(inspect_pcm(
+    let container_issue = format_rules::container_issue(path);
+    let clip = match dawsu_audio::decode(path) {
+        Ok(clip) => clip,
+        // An MP3 is flagged even when it cannot be decoded, so the audit never drops it.
+        Err(_) if let Some(issue) = container_issue => {
+            return Ok(SampleHealthReport {
+                name,
+                bytes: file_bytes,
+                duration_ms: 0.0,
+                peak: 0.0,
+                impact_ms: None,
+                issues: vec![issue],
+            });
+        }
+        Err(error) => return Err(format!("Could not decode {name}: {error}")),
+    };
+    let mut report = inspect_pcm(
         name,
         &clip.samples,
         clip.sample_rate,
         clip.channels,
         file_bytes,
         is_wav,
-    ))
+    );
+    report.issues.extend(container_issue);
+    Ok(report)
 }
 
 /// Audits all hitsound audio files (`.wav`, `.ogg`, `.mp3`) in `root`, skipping `ignore_song_audio`
