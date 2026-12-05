@@ -19,6 +19,7 @@ mod fix09_transport_center;
 mod inspector_entry;
 mod lane_select;
 mod overview_screen;
+mod overview_ruler_zoom;
 mod media_browser;
 mod palette_menus_prefs_modes;
 mod perf_timeline;

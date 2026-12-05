@@ -29,7 +29,7 @@ fn diff_path(hard: &std::path::Path, version: &str) -> PathBuf {
 }
 
 /// Every `.osu` file in the mapset folder with its bytes.
-fn osu_bytes(hard: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+pub(super) fn osu_bytes(hard: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut files: Vec<_> = fs::read_dir(hard.parent().unwrap())
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -40,15 +40,15 @@ fn osu_bytes(hard: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
     files
 }
 
-fn history_version(harness: &Harness<'_, Native>) -> u64 {
+pub(super) fn history_version(harness: &Harness<'_, Native>) -> u64 {
     harness.state().app.document().unwrap().composer.history.version()
 }
 
-fn row_rect(harness: &Harness<'_, Native>, version: &str) -> egui::Rect {
+pub(super) fn row_rect(harness: &Harness<'_, Native>, version: &str) -> egui::Rect {
     harness.get_by_label(&format!("Overview: {version}")).rect()
 }
 
-fn click_at(harness: &mut Harness<'_, Native>, pos: egui::Pos2, clicks: usize) {
+pub(super) fn click_at(harness: &mut Harness<'_, Native>, pos: egui::Pos2, clicks: usize) {
     harness.input_mut().events.push(egui::Event::PointerMoved(pos));
     harness.step();
     for _ in 0..clicks {
@@ -485,7 +485,7 @@ fn editor_screen_runs_no_overview_job() {
 
 /// The synthetic `[Hitsounds]` + `[Hard]` mapset plus `[Easy]` and `[Normal]`; returns the folder
 /// and the `[Hard]` path.
-fn four_diff_mapset(scratch: &Scratch) -> (PathBuf, PathBuf) {
+pub(super) fn four_diff_mapset(scratch: &Scratch) -> (PathBuf, PathBuf) {
     let (_, hard) = copy_synthetic_multi_diff(scratch);
     let text = fs::read_to_string(&hard).expect("read Hard");
     for (version, hits) in [("Easy", 2), ("Normal", 3)] {
@@ -501,7 +501,7 @@ fn four_diff_mapset(scratch: &Scratch) -> (PathBuf, PathBuf) {
 }
 
 /// Steps until the overview lists all 4 difficulties and no summary job runs.
-fn settle_overview(harness: &mut Harness<'_, Native>) {
+pub(super) fn settle_overview(harness: &mut Harness<'_, Native>) {
     step_until(harness, Duration::from_secs(10), |n| n.app.mapset_overview().rows.len() == 4 && !n.app.mapset_overview_in_flight());
     harness.run_steps(3);
 }
@@ -519,7 +519,7 @@ fn uploads(harness: &Harness<'_, Native>) -> usize {
 }
 
 /// The overview rows top to bottom, by their screen-reader labels.
-fn row_labels(harness: &Harness<'_, Native>) -> Vec<String> {
+pub(super) fn row_labels(harness: &Harness<'_, Native>) -> Vec<String> {
     let mut rows: Vec<(f32, String)> = harness
         .query_all_by_label_contains("Overview: ")
         .map(|n| (n.rect().top(), {
@@ -532,7 +532,7 @@ fn row_labels(harness: &Harness<'_, Native>) -> Vec<String> {
     rows.into_iter().map(|(_, l)| l).collect()
 }
 
-fn set_stars(harness: &mut Harness<'_, Native>, stars: &[(&str, f64)]) {
+pub(super) fn set_stars(harness: &mut Harness<'_, Native>, stars: &[(&str, f64)]) {
     let ov = harness.state().app.mapset_overview().clone();
     let by_path: HashMap<PathBuf, f64> = stars
         .iter()
