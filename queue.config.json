@@ -23,7 +23,7 @@
       "cargo test -p dawsu-application --test busy_guard --locked --quiet"
     ],
     "full": [
-      "node tools/verify-handoff.mjs --auto --nextest"
+      "node tools/verify-handoff.mjs --nextest"
     ],
     "precheck": null,
     "precheckBudgetSec": 120,
@@ -307,7 +307,8 @@
     "roadmapLayout": "auto",
     "roadmapFoldAfter": 8,
     "leadFromDocument": true,
-    "searchDocuments": true
+    "searchDocuments": true,
+    "inboxTriage": "idle"
   },
   "planBackup": null,
   "documentFolders": [
@@ -461,14 +462,18 @@
   "features": {
     "plans": true,
     "plans.legal": false,
-    "plans.launch": false,
+    "plans.launch": true,
     "plans.documents": true,
     "focus": true,
     "statistics": true,
     "cloud": false,
     "follow": false
   },
-  "ownerQuestions": {"mode":"remind"},
+  "ownerQuestions": {"mode":"remind", "format": "plain", "reminder": "ladder"},
   "learning": {"proposals":true},
-  "processGuard": {"autoKill":true}
+  "processGuard": {"autoKill":true},
+  "awayLoop": {"offer":true},
+  "issues": {"onPush":"comment"},
+  "shape": {"nudge":"always-shape"},
+  "contextGuard": {"stopOrchestratorK":550, "windDownK": 350}
 }
