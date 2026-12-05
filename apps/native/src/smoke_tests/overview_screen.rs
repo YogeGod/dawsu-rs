@@ -356,8 +356,18 @@ fn overview_never_edits() {
 fn overview_keys_never_edit() {
     let scratch = Scratch::new("ovs-keys");
     let (mut harness, hard) = open_overview(&scratch);
+    // In the editor first: an edit to undo and a copy to paste, so Ctrl+Z / Ctrl+V would act there.
+    harness.key_press(egui::Key::F2);
+    harness.run_steps(2);
+    assert_eq!(screen(&harness), Screen::Editor);
+    add_hit(&mut harness);
     harness.state_mut().app.command("selectAll");
     harness.run_steps(2);
+    harness.state_mut().app.command("copy");
+    harness.run_steps(2);
+    harness.key_press(egui::Key::F2);
+    harness.run_steps(2);
+    assert_eq!(screen(&harness), Screen::Overview);
     let selected = selection_count(harness.state());
     assert!(selected > 0, "a live selection");
     let before = osu_bytes(&hard);
@@ -373,6 +383,33 @@ fn overview_keys_never_edit() {
     assert_eq!(osu_bytes(&hard), before);
     assert_eq!(history_version(&harness), version);
     assert_eq!(selection_count(harness.state()), selected, "the selected hits are unchanged");
+    // The same keys do act in the editor, so the checks above are not empty.
+    harness.key_press(egui::Key::F2);
+    harness.run_steps(2);
+    assert_eq!(screen(&harness), Screen::Editor);
+    harness.key_press_modifiers(CTRL, egui::Key::V);
+    harness.run_steps(2);
+    let pasted = history_version(&harness);
+    assert_ne!(pasted, version, "Ctrl+V pastes in the editor");
+    harness.key_press_modifiers(CTRL, egui::Key::Z);
+    harness.run_steps(2);
+    assert_ne!(history_version(&harness), pasted, "Ctrl+Z undoes in the editor");
+}
+
+#[test]
+fn second_open_of_the_same_row_keeps_the_first() {
+    // Enter twice (or double-click then Enter) while the open runs: one open, it lands in the editor (review M1).
+    let scratch = Scratch::new("ovs-open-twice");
+    let (mut harness, hard) = open_overview(&scratch);
+    let easy = diff_path(&hard, "Easy");
+    harness.state_mut().overview_open(easy.clone(), 500.0);
+    assert!(harness.state().app.is_busy() || harness.state().app.has_pending_open(), "the first open runs");
+    harness.state_mut().overview_open(easy.clone(), 500.0);
+    assert!(harness.state().overview.pending.is_some(), "the second request keeps the pending open");
+    harness.run_steps(2);
+    assert!(harness.query_by_label_contains("Busy").is_none(), "no busy toast for our own open");
+    wait_open(&mut harness, &easy);
+    assert_eq!(screen(&harness), Screen::Editor);
 }
 
 #[derive(Debug)]

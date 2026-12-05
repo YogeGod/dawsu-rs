@@ -160,14 +160,14 @@ pub struct Rules {
 
 /// Whether a menu row is enabled (Tauri `menuRules`, `keysoundsSafe` and `keysoundsOff` in `menus.js` / `commands.js`).
 pub fn enabled(id: &str, has_map: bool, r: &Rules) -> bool {
+    if r.overview && !overview_allows(id) {
+        return false;
+    }
     let busy_any = r.busy || r.busy_job;
     if id == "openMap" || WITHOUT_MAP.contains(&id) {
         return !busy_any;
     }
     if !has_map {
-        return false;
-    }
-    if r.overview && (edit_menu_row(id) || OVERVIEW_OFF.contains(&id)) {
         return false;
     }
     let edit = !busy_any;
@@ -189,12 +189,27 @@ pub fn enabled(id: &str, has_map: bool, r: &Rules) -> bool {
     }
 }
 
-/// Rows outside the Edit menu that change the map, off on the Overview (bookmarks save into the `.osu`).
-const OVERVIEW_OFF: &[&str] = &["addBookmark", "addLane", "tapRecord"];
+/// The only menu rows the Overview screen leaves on (plan P3-02b § 8.1 C1): rows that never
+/// change an `.osu` file or the undo history. Every other row is off there, new rows included.
+/// Bookmarks save into the `.osu`, so Add bookmark stays off; Save writes only what the editor
+/// already changed; Keysounds goes to the editor.
+const OVERVIEW_ON: &[&str] = &[
+    // File
+    "openMap", "openFromOsu", "importOsz", "openFolder", "save", "export", "startScreen", "folders", "preferences",
+    // Playback
+    "play", "stop", "goToStart", "goToEnd", "playbackStart", "returnOnStop", "follow", "speed", "muteSong", "audioOutput",
+    // Map
+    "difficulty", "keysounds", "previousBookmark", "nextBookmark",
+    // View
+    "inspector", "browser", "volumePanel", "mapPreview", "laneNames", "compactToolbar", "songWaveform", "mapsetOverview",
+    "soundFirst", "objectLines", "usedOnly", "viewSettings",
+    // Help
+    "quickStart", "shortcuts", "helpWiki", "helpFaq", "helpBugReport", "openCrashLogs",
+];
 
-/// Whether `id` is a row of the Edit menu.
-fn edit_menu_row(id: &str) -> bool {
-    MENUS.iter().filter(|(title, _)| *title == "Edit").flat_map(|(_, rows)| rows.iter()).any(|row| matches!(row, Row::Item { id: row_id, .. } if *row_id == id))
+/// Whether a menu row may run while the Overview screen shows (the handlers check it too).
+pub(crate) fn overview_allows(id: &str) -> bool {
+    OVERVIEW_ON.contains(&id)
 }
 
 /// Exact width of the top-level menu labels + 14 px gaps so `egui::MenuBar` hugs its content cleanly.
@@ -256,7 +271,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                         }
                     }
                     Row::Item { id, label, command: None } if WINDOWS.contains(&id) => {
-                        if ui.add_enabled(enabled(id, has_map, &checks.rules), egui::Button::new(label)).clicked() {
+                        let mut button = egui::Button::new(label);
+                        if id == "mapsetOverview" {
+                            button = button.shortcut_text("F2");
+                        }
+                        if ui.add_enabled(enabled(id, has_map, &checks.rules), button).clicked() {
                             ask = Some(Ask::Window(id));
                             ui.close();
                         }
@@ -356,7 +375,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
             }
             if title == "View" {
                 ui.separator();
-                if ui.add(egui::Button::new("Command palette…").shortcut_text("Ctrl+K")).clicked() {
+                // The palette runs editor commands, so it is off on the Overview.
+                if ui.add_enabled(!checks.rules.overview, egui::Button::new("Command palette…").shortcut_text("Ctrl+K")).clicked() {
                     ask = Some(Ask::Palette);
                     ui.close();
                 }
@@ -474,6 +494,36 @@ mod tests {
         assert!(!enabled("mapPreview", false, &idle), "mapPreview off without map");
         assert!(enabled("mapPreview", true, &Rules { keys_mode: true, ..idle }), "mapPreview stays on in Keysounds");
         assert!(!WINDOWS.contains(&"mapPreview"), "mapPreview renders as a Checkbox, not a plain WINDOWS button");
+    }
+
+    /// On the Overview every menu row is off except the read-only ones (plan P3-02b § 8.1 C1):
+    /// each row is checked with every rule that could turn it on.
+    #[test]
+    fn overview_leaves_only_read_only_rows_on() {
+        let allowed = [
+            "openMap", "openFromOsu", "importOsz", "openFolder", "save", "export", "startScreen", "folders", "preferences",
+            "play", "stop", "goToStart", "goToEnd", "playbackStart", "returnOnStop", "follow", "speed", "muteSong", "audioOutput",
+            "difficulty", "keysounds", "previousBookmark", "nextBookmark",
+            "inspector", "browser", "volumePanel", "mapPreview", "laneNames", "compactToolbar", "songWaveform", "mapsetOverview",
+            "soundFirst", "objectLines", "usedOnly", "viewSettings",
+            "quickStart", "shortcuts", "helpWiki", "helpFaq", "helpBugReport", "openCrashLogs",
+        ];
+        let most = Rules {
+            selection: 3, range: true, placement: true, history_position: 1, history_len: 2, stem_loaded: true,
+            active_lane_deletable: true, original_snapshot: true, undo_revert: true, ..Rules::default()
+        };
+        let rows = MENUS.iter().flat_map(|(_, rows)| rows.iter()).filter_map(|row| match row {
+            Row::Item { id, .. } => Some(*id),
+            Row::Separator => None,
+        });
+        for id in rows {
+            let on = enabled(id, true, &Rules { overview: true, ..most });
+            assert_eq!(on, allowed.contains(&id), "{id} on the Overview");
+            assert_eq!(overview_allows(id), allowed.contains(&id), "{id} handler guard");
+        }
+        for id in ["importMidi", "importManiaHitsounds", "copyHitsounds", "timeSignatures", "generate", "addBookmark", "addLane", "tapRecord", "undo", "paste"] {
+            assert!(!enabled(id, true, &Rules { overview: true, ..most }), "{id} edits the map");
+        }
     }
 
     #[test]

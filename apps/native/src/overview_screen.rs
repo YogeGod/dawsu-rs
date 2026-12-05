@@ -137,6 +137,13 @@ impl Native {
             self.overview.screen = Screen::Editor;
             return;
         }
+        // A second Enter / double-click on the row already opening: keep that open, no toast.
+        if self.overview.pending.as_ref().is_some_and(|p| p.path == path) && (self.app.is_busy() || self.app.has_pending_open()) {
+            if let Some(p) = self.overview.pending.as_mut() {
+                p.ms = ms;
+            }
+            return;
+        }
         if self.app.is_busy() {
             crate::toasts::show(crate::toasts::Input { tone: "warning", title: "Busy".into(), body: "Wait for the current job to finish, then open the difficulty again.".into(), ..Default::default() });
             self.overview.pending = None;

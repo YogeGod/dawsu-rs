@@ -861,6 +861,12 @@ impl Native {
         if (header_right.overview || matches!(asked, Some(menus::Ask::Window("mapsetOverview")))) && !self.keys_mode {
             self.overview.screen = overview_screen::Screen::Overview;
         }
+        // Defence in depth for the menu rows the Overview turns off (plan P3-02b § 8.1 C1).
+        let asked = asked.filter(|a| editor || match a {
+            menus::Ask::Window(id) => menus::overview_allows(id),
+            menus::Ask::KeysHistory(_) => false,
+            _ => true,
+        });
         {
                 match asked {
                     Some(menus::Ask::OpenMap) => self.pick_and_open_map(),
@@ -1041,8 +1047,12 @@ impl Native {
         }
         bounce::kit_window(&ctx, &mut self.app, &mut self.drums, &mut self.kit_bounce);
         prefs::window(&ctx, &mut self.app, &mut self.prefs, &self.update_state);
-        self.add_lane.show(&ctx, &mut self.app);
-        self.time_sig.show(&ctx, &mut self.app);
+        // Dialogs that change the map stay closed on the Overview (§ 8.1 C1); they come back in the editor.
+        let editing = self.overview.is_editor();
+        if editing {
+            self.add_lane.show(&ctx, &mut self.app);
+            self.time_sig.show(&ctx, &mut self.app);
+        }
         if self.app.take_shortcut_open_request() {
             self.pick_and_open_map();
         }
@@ -1072,11 +1082,13 @@ impl Native {
             }
             _ => {}
         }
-        self.inspector.dialogs(&ctx, &mut self.app);
-        self.edit_dialog.show(&ctx, &mut self.app, self.scene.as_ref());
-        self.copy.show(&ctx, &mut self.app);
-        self.generate.show(&ctx, &mut self.app);
-        sound_sets::show(&ctx, &mut self.app, &mut self.sound_sets);
+        if editing {
+            self.inspector.dialogs(&ctx, &mut self.app);
+            self.edit_dialog.show(&ctx, &mut self.app, self.scene.as_ref());
+            self.copy.show(&ctx, &mut self.app);
+            self.generate.show(&ctx, &mut self.app);
+            sound_sets::show(&ctx, &mut self.app, &mut self.sound_sets);
+        }
         // The map preview in its own OS window; closing it brings the preview back to the Inspector.
         if self.preview_window && self.map_preview {
             let builder = egui::ViewportBuilder::default().with_title("Map preview").with_inner_size([560.0, 440.0]);
