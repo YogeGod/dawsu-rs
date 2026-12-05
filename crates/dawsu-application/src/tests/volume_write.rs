@@ -211,6 +211,8 @@ fn write_makes_backups_first() {
         for original in &before {
             assert!(backups.contains(original), "every written difficulty has a backup of its old bytes");
         }
+        // The order (backup before the target changes) is pinned by
+        // `write_without_a_backup_changes_no_file`.
     }
 }
 
@@ -503,5 +505,181 @@ fn own_volume_circle_is_written_through_verification() {
         assert!(!after.contains("256,192,2000,1,0,0:0:0:60:"), "the own volume follows the curve");
         assert_eq!(objects(after.as_bytes()), objects(text.as_bytes()));
         s.nothing_to_write();
+    }
+}
+
+/// Every raw line (`\n` kept, so a lost `\r` shows) outside `[TimingPoints]` and `[HitObjects]`,
+/// section headers included, in file order.
+fn lines_outside_timing_and_objects(bytes: &[u8]) -> Vec<Vec<u8>> {
+    let mut kept = Vec::new();
+    let mut skip = false;
+    for line in bytes.split_inclusive(|b| *b == b'\n') {
+        let text = String::from_utf8_lossy(line);
+        let trimmed = text.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            skip = trimmed == "[TimingPoints]" || trimmed == "[HitObjects]";
+            kept.push(line.to_vec());
+            continue;
+        }
+        if !skip {
+            kept.push(line.to_vec());
+        }
+    }
+    kept
+}
+
+#[test]
+fn lines_outside_timing_points_and_hit_objects_are_byte_identical_after_a_write() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/save-pack/owner/catalyst-impetus-std.osu");
+    for clean in [false, true] {
+        let scratch = Scratch::new("volume-write-other-lines");
+        let folder = scratch.path("Songs/Set");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("catalyst.osu");
+        std::fs::copy(&fixture, &path).unwrap();
+        let mut s = open_set(scratch, folder, vec![path], clean);
+        let before = s.bytes();
+        let text = String::from_utf8_lossy(&before[0]);
+        for section in ["[General]", "[Editor]", "[Metadata]", "[Difficulty]", "[Events]", "[Colours]"] {
+            assert!(text.contains(section), "the fixture has {section}");
+        }
+        assert!(text.contains("\r\n"), "the fixture has CRLF line ends");
+        s.curve(0, &[(4480, 30), (60_000, 80), (120_000, 40), (200_000, 100)]);
+        s.write();
+        let after = s.bytes();
+        assert_ne!(after[0], before[0], "the Write changed the file");
+        let (old, new) = (lines_outside_timing_and_objects(&before[0]), lines_outside_timing_and_objects(&after[0]));
+        assert!(old.len() > 40, "the comparison covers the other sections");
+        for (i, (a, b)) in old.iter().zip(&new).enumerate() {
+            assert_eq!(a, b, "line {i} outside [TimingPoints]/[HitObjects] changed");
+        }
+        assert_eq!(old.len(), new.len(), "no line added or removed outside [TimingPoints]/[HitObjects]");
+    }
+}
+
+#[test]
+fn unreadable_folder_entry_stops_planning() {
+    use crate::mapset_overview::volume_write::osu_paths;
+    let ok = |name: &str| Ok((PathBuf::from(name), Ok(true)));
+    // A good listing keeps the `.osu` files only.
+    let found = osu_paths([ok("a.osu"), ok("b.wav"), Ok((PathBuf::from("dir.osu"), Ok(false))), ok("C.OSU")]).unwrap();
+    assert_eq!(found, vec![PathBuf::from("a.osu"), PathBuf::from("C.OSU")]);
+    // An entry the listing cannot read stops the plan; it is never skipped.
+    let error = osu_paths([ok("a.osu"), Err(std::io::Error::other("entry gone"))]).unwrap_err();
+    assert!(error.contains("entry gone") && error.contains("Nothing was written"), "{error}");
+    // An `.osu` entry whose type cannot be read stops it too.
+    let error = osu_paths([Ok((PathBuf::from("x.osu"), Err(std::io::Error::other("no type"))))]).unwrap_err();
+    assert!(error.contains("x.osu") && error.contains("no type") && error.contains("Nothing was written"), "{error}");
+}
+
+#[test]
+fn failure_in_the_middle_of_a_write_restores_the_files_already_written() {
+    for clean in [false, true] {
+        let mut s = set("volume-write-midway", &["A", "B"], clean, false);
+        let before = s.bytes();
+        s.curve(0, &[(1000, 50), (3000, 50)]);
+        s.curve(1, &[(1000, 70), (3000, 70)]);
+        s.plan();
+        let plan = s.app.output_review.take().expect("a review");
+        assert_eq!(plan.files.len(), 2);
+        let (paths, originals) = (s.paths.clone(), before.clone());
+        let one_written = || paths.iter().zip(&originals).any(|(p, b)| std::fs::read(p).unwrap() != *b);
+        // The write stops once the first difficulty is on disk, before the second.
+        let error = plan.apply(&s.backups(), &one_written).unwrap_err();
+        assert!(error.contains("Previous targets were restored"), "{error}");
+        assert!(s.backup_count() > 0, "the first difficulty was written before the stop");
+        assert_eq!(s.bytes(), before, "the difficulty already written is restored");
+    }
+}
+
+#[test]
+fn failure_in_the_middle_of_a_write_names_a_file_it_could_not_restore() {
+    for clean in [false, true] {
+        let mut s = set("volume-write-midway-kept", &["A", "B"], clean, false);
+        let before = s.bytes();
+        s.curve(0, &[(1000, 50), (3000, 50)]);
+        s.curve(1, &[(1000, 70), (3000, 70)]);
+        s.plan();
+        let plan = s.app.output_review.take().expect("a review");
+        let first = plan.files[0].path.clone();
+        let first_index = s.paths.iter().position(|p| p.file_name() == first.file_name()).unwrap();
+        let first_before = before[first_index].clone();
+        let newer = b"edited by another program".to_vec();
+        // Once the first difficulty is written, another program changes it; then the write stops.
+        let stop = || {
+            let now = std::fs::read(&first).unwrap();
+            if now == first_before {
+                return false;
+            }
+            if now != newer {
+                std::fs::write(&first, &newer).unwrap();
+            }
+            true
+        };
+        let error = plan.apply(&s.backups(), &stop).unwrap_err();
+        let name = dawsu_foundation::display_path(&first);
+        assert!(error.contains("were kept") && error.contains(&name), "{error}");
+        assert_eq!(std::fs::read(&first).unwrap(), newer, "the newer change is kept");
+        let second = 1 - first_index;
+        assert_eq!(s.bytes()[second], before[second], "the second difficulty was never written");
+    }
+}
+
+#[test]
+fn file_that_does_not_decompile_fails_verification_closed() {
+    for clean in [false, true] {
+        let s = set("volume-write-new-empty", &["A", "B"], clean, false);
+        let before = s.bytes();
+        // A volume-only plan whose file parses as taiko: it does not decompile, so the plan
+        // expects an empty difficulty (`NewEmptyDiff`); the read-back decompiles as an
+        // unsupported game mode, which fails that check.
+        let taiko = String::from_utf8(before[1].clone()).unwrap().replace("Mode:0", "Mode:1");
+        let source = crate::output::Source::from_document(s.app.document().unwrap());
+        let plan = crate::output::WritePlan::volume_only(
+            &source,
+            vec![(s.paths[1].clone(), dawsu_osu_format::OsuFile::read(taiko.into_bytes()).file, before[1].clone())],
+            Vec::new(),
+        );
+        let error = plan.apply(&s.backups(), &|| false).unwrap_err();
+        assert!(error.contains("Save verification stopped before writing"), "{error}");
+        assert!(error.contains("unsupported game mode 1"), "{error}");
+        assert_eq!(s.bytes(), before);
+        assert_eq!(s.backup_count(), 0);
+    }
+}
+
+#[test]
+fn nothing_to_write_keeps_the_not_written_lines() {
+    for clean in [false, true] {
+        let mut s = set("volume-write-unsupported", &["A", "B"], clean, false);
+        let before = s.bytes();
+        s.curve(1, &[(1000, 50), (3000, 50)]);
+        s.app.error = None;
+        s.app.write_volume_curves_with(|_, _, _| Err(RasterError::UnsupportedMode { mode: 1 }));
+        wait(&mut s.app);
+        let error = s.app.error.clone().unwrap_or_default();
+        let line = format!("{}: not written; volume curves are not supported for game mode 1.", diff_name("B"));
+        assert!(error.starts_with(&format!("{NOTHING_TO_WRITE}.")), "{error}");
+        assert!(error.contains(&line), "{error}");
+        assert!(s.app.output_review.is_none());
+        assert_eq!(s.bytes(), before);
+    }
+}
+
+#[test]
+fn write_without_a_backup_changes_no_file() {
+    for clean in [false, true] {
+        let mut s = set("volume-write-no-backup", &["A", "B"], clean, false);
+        let before = s.bytes();
+        s.curve(0, &[(1000, 50), (3000, 50)]);
+        s.curve(1, &[(1000, 70), (3000, 70)]);
+        s.plan();
+        // The backups root is a file, so no backup can be made: the backup comes first, so no
+        // difficulty is written.
+        std::fs::write(s.backups(), b"not a folder").unwrap();
+        s.apply();
+        let error = s.app.error.clone().unwrap_or_default();
+        assert!(error.contains("creating the backup folder failed"), "a Write without a backup fails: {error}");
+        assert_eq!(s.bytes(), before, "no difficulty changes before its backup exists");
     }
 }
