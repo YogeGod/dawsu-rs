@@ -109,6 +109,7 @@ const ONLY_DEFINED: CopyOptions = CopyOptions {
     fallback_sound: None,
     addition_only_normal: dawsu_hitsounding::index_packing::AdditionOnlyNormal::Difficulty,
     silent_normal_index: None,
+    keep_volumes: Vec::new(),
 };
 
 // ---------------------------------------------------------------- the identity and the invariants
