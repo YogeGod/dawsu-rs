@@ -26,9 +26,15 @@ fn settle_overview(harness: &mut Harness<'_, Native>) {
     harness.run_steps(3);
 }
 
+/// Turns View › Mapset overview on: the panel ships hidden (R-FIX-EMAIN owner decision).
+fn show_overview(harness: &mut Harness<'_, Native>) {
+    harness.state_mut().app.update_preferences(|p| p.show_mapset_overview = true);
+}
+
 fn open_four_diffs(scratch: &Scratch) -> Harness<'static, Native> {
     let (_, hard) = four_diff_mapset(scratch);
     let mut harness = build_harness(scratch);
+    show_overview(&mut harness);
     open_copied_map(&mut harness, hard);
     settle_overview(&mut harness);
     harness
@@ -149,10 +155,19 @@ fn mapset_overview_draw_is_one_quad_per_row() {
 }
 
 #[test]
-fn mapset_overview_is_shown_by_default_and_hides_from_view_menu() {
+fn mapset_overview_is_hidden_by_default_and_shows_from_view_menu() {
     let scratch = Scratch::new("overview-view-menu");
-    let mut harness = open_four_diffs(&scratch);
-    assert!(harness.query_by_label("Mapset overview: Song").is_some(), "shown by default");
+    let (_, hard) = four_diff_mapset(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, hard);
+    harness.run_steps(3);
+    assert!(!harness.state().app.preferences().show_mapset_overview, "hidden by default");
+    assert!(harness.query_by_label("Mapset overview: Song").is_none(), "no panel by default");
+    assert!(harness.query_by_label("Mapset overview: Hard").is_none());
+    click_menu_item(&mut harness, "View", "Mapset overview");
+    settle_overview(&mut harness);
+    assert!(harness.state().app.preferences().show_mapset_overview, "the choice is a preference");
+    assert!(harness.query_by_label("Mapset overview: Song").is_some(), "View › Mapset overview shows it");
     let in_menus = crate::menus_data::MENUS.iter().find(|(title, _)| *title == "View").unwrap().1.iter().any(|row| {
         matches!(row, crate::menus_data::Row::Item { id: "mapsetOverview", label: "Mapset overview", command: None })
     });
@@ -190,6 +205,8 @@ fn mapset_overview_choice_and_height_survive_a_restart() {
         harness
     };
     let mut harness = open(&data);
+    // Hidden by default: View › Mapset overview turns it on (and saves the choice).
+    click_menu_item(&mut harness, "View", "Mapset overview");
     settle_overview(&mut harness);
     // Drag the panel's bottom edge (2 px inside it; the timeline's ruler takes the press below) 40 px down and let go: the height is written then.
     let song = harness.get_by_label("Mapset overview: Song").rect();
@@ -288,6 +305,7 @@ fn mapset_overview_orders_rows_by_osu_db_stars_after_the_start_screen() {
     fs::write(scratch.path("osu!.db"), osu_db(&[("Set", &easy, 4.8), ("Set", &normal, 2.3), ("Set", &hard, 3.4)])).unwrap();
 
     let mut harness = build_harness(&scratch);
+    show_overview(&mut harness);
     harness.state_mut().app.update_preferences(|p| p.songs_folder = songs.clone());
     // The Start screen's Songs list fills the one Songs index cache.
     step_until(&mut harness, Duration::from_secs(10), |n| n.start.songs_cache().is_some());
@@ -308,6 +326,7 @@ fn mapset_overview_says_when_it_needs_more_room() {
     let (_, hard) = four_diff_mapset(&scratch);
     // The mixer's floor plus a short window: not even the Song row fits.
     let mut harness = build_harness_with_size(&scratch, egui::vec2(1024.0, 600.0));
+    show_overview(&mut harness);
     open_copied_map(&mut harness, hard);
     harness.state_mut().mixer.open = true;
     harness.run_steps(4);
@@ -347,6 +366,7 @@ fn mapset_overview_leaves_room_for_lanes_at_1024x640() {
     let scratch = Scratch::new("overview-cramped");
     let (_, hard) = four_diff_mapset(&scratch);
     let mut harness = build_harness_with_size(&scratch, egui::vec2(1024.0, 640.0));
+    show_overview(&mut harness);
     open_copied_map(&mut harness, hard);
     settle_overview(&mut harness);
     assert!(harness.query_by_label("Mapset overview: Song").is_some(), "the overview is shown");

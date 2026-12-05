@@ -157,7 +157,10 @@ and `docs/research/*`.
 6. `CLAUDE.md`: add 48ad040's "Ravenseat: hold the owner's hand" section? (Keep `main`'s GitHub repo line.)
 7. `queue.config.json`: E: main changed reviewers (3c20061), an away loop (0888f81) and settings resets
    (646b715, 2305f53). Compare with `main` and pick.
-8. The old in-editor overview panel is back and shown by default (P3-02 S2/S2b). Plan
-   `2026-12-05-p3-02c-overview-export.md` §7.1 C1 (Q0) has OVX-0 delete `apps/native/src/mapset_overview.rs`. To hide
-   it again: remove `mod mapset_overview;` and the `mapset_overview::show(...)` line in `apps/native/src/lib.rs` and
-   `mod mapset_overview;` in `apps/native/src/smoke_tests/mod.rs` (the harness sizes can stay).
+8. The old in-editor overview panel code is back (P3-02 S2/S2b). Decided in fix round 1 (owner answer relayed by the
+   orchestrator): it ships **hidden by default** (`Preferences::show_mapset_overview` default `false`, also for old
+   preference files); View › Mapset overview still shows it. The tests assert hidden by default and shown after the
+   toggle. Plan `2026-12-05-p3-02c-overview-export.md` §7.1 C1 (Q0) has OVX-0 delete
+   `apps/native/src/mapset_overview.rs` later: remove `mod mapset_overview;` and the `mapset_overview::show(...)` line
+   in `apps/native/src/lib.rs`, the View row (`menus.rs`, `menus_data.rs`) and `mod mapset_overview;` in
+   `apps/native/src/smoke_tests/mod.rs`.
