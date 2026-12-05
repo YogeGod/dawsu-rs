@@ -102,6 +102,7 @@ fn a_mix_source_layer_stays_out_of_the_mapset_and_comes_back_on_reopen() {
     let kept = stored(&app).pending_samples.expect("the project lists the mix source");
     assert_eq!(kept.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), ["normal-hitnormal2.wav"]);
     let mut reopened = Application::headless();
+    reopened.data_root = app.data_root.clone();
     reopened.project_root = app.project_root.clone();
     reopened.preferences.default_samples = app.preferences.default_samples.clone();
     open(&mut reopened, map);
@@ -1004,6 +1005,7 @@ Sample,0,0,\"{story}\",100
 ")).unwrap();
     // A stopped session's recovery copy lists it as one of its pending files.
     let mut crashed = Application::headless();
+    crashed.data_root = app.data_root.clone();
     crashed.project_root = Some(scratch.path("projects"));
     open(&mut crashed, folder.join("other.osu"));
     crashed.document.as_mut().unwrap().pending.add(&copied, &copied_bytes).unwrap();
