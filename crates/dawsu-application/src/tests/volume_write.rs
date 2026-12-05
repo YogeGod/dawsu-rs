@@ -587,6 +587,7 @@ fn failure_in_the_middle_of_a_write_restores_the_files_already_written() {
         // The write stops once the first difficulty is on disk, before the second.
         let error = plan.apply(&s.backups(), &one_written).unwrap_err();
         assert!(error.contains("Previous targets were restored"), "{error}");
+        assert!(s.backup_count() > 0, "the first difficulty was written before the stop");
         assert_eq!(s.bytes(), before, "the difficulty already written is restored");
     }
 }
@@ -677,7 +678,7 @@ fn write_without_a_backup_changes_no_file() {
         std::fs::write(s.backups(), b"not a folder").unwrap();
         s.apply();
         let error = s.app.error.clone().unwrap_or_default();
-        assert!(error.contains("backup"), "a Write without a backup fails: {error}");
+        assert!(error.contains("creating the backup folder failed"), "a Write without a backup fails: {error}");
         assert_eq!(s.bytes(), before, "no difficulty changes before its backup exists");
     }
 }
