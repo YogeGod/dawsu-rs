@@ -2,7 +2,7 @@
 //! sorted by time, so only the visible ones are found with `partition_point`.
 
 use dawsu_editor::transport::Bookmark;
-use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke};
+use eframe::egui::{self, Color32, Painter, Pos2, Rect, Shape, Stroke};
 
 /// Half-width of a pin's flag, and how near a click must land to pick it, in px.
 const PIN_HALF_W: f32 = 5.0;
@@ -48,9 +48,43 @@ pub fn paint_pins(painter: &Painter, ruler: Rect, marks: &[Bookmark], x_of: impl
     }
 }
 
+/// The tip a pin shows on hover: its time as osu! writes it, its label if it has one, and what a
+/// click does (UX review L5: the pins could be clicked with nothing to say so).
+pub fn pin_tip(mark: &Bookmark) -> String {
+    let ms = mark.time.ms().max(0.0).round() as u64;
+    let time = format!("{:02}:{:02}:{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000);
+    match mark.label.as_deref().filter(|l| !l.trim().is_empty()) {
+        Some(label) => format!("Bookmark {time}: {label}\nClick to jump here"),
+        None => format!("Bookmark {time}\nClick to jump here"),
+    }
+}
+
+/// While the pointer is over a pin in `ruler`, a hand cursor and the pin's tip. Hover only: the
+/// click itself stays with the ruler (`follow_ui`), which seeks to the pin.
+pub fn hover_pin(ui: &egui::Ui, ruler: Rect, marks: &[Bookmark], x_of: impl Fn(f64) -> f32) {
+    let Some(pos) = ui.input(|i| i.pointer.hover_pos()) else { return };
+    if !(ruler.x_range().contains(pos.x) && pos.y >= ruler.bottom() - 16.0 && pos.y < ruler.bottom()) || ui.ctx().layer_id_at(pos).is_some_and(|l| l != ui.layer_id()) {
+        return;
+    }
+    let Some(ms) = pin_at(marks, pos.x, &x_of) else { return };
+    let Some(mark) = marks.iter().find(|m| m.time.ms() == ms) else { return };
+    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    let tip = pin_tip(mark);
+    let at = Pos2::new(x_of(ms), ruler.bottom());
+    egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), ui.scope_id().with(("bookmark-pin", ms.to_bits())), at).show(|ui| ui.label(tip));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pin_tip_names_the_time_label_and_click() {
+        let plain = Bookmark { time: SongTime::from_ms(61_234.0), label: None };
+        assert_eq!(pin_tip(&plain), "Bookmark 01:01:234\nClick to jump here");
+        let named = Bookmark { time: SongTime::from_ms(500.0), label: Some("Kiai".into()) };
+        assert_eq!(pin_tip(&named), "Bookmark 00:00:500: Kiai\nClick to jump here");
+    }
     use dawsu_foundation::SongTime;
 
     fn marks(ms: &[f64]) -> Vec<Bookmark> {
