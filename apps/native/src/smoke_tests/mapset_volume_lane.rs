@@ -15,12 +15,17 @@ use dawsu_hitsounding::volume_group::GroupMode;
 /// The 4-difficulty mapset on the Overview with all rows read; returns the `[Hard]` path as
 /// the documents and rows hold it.
 fn open(scratch: &Scratch, rows: usize) -> (Harness<'static, Native>, PathBuf) {
+    open_at(scratch, rows, DEFAULT_SIZE)
+}
+
+/// `open` at an explicit window size.
+fn open_at(scratch: &Scratch, rows: usize, size: egui::Vec2) -> (Harness<'static, Native>, PathBuf) {
     let (_, hard) = four_diff_mapset(scratch);
     if rows == 5 {
         let text = fs::read_to_string(&hard).unwrap().replace("Mode: 0", "Mode: 1").replace("Version:Hard", "Version:Taiko");
         fs::write(hard.with_file_name("dawsu! - Journey (Tests) [Taiko].osu"), text).unwrap();
     }
-    let mut harness = build_harness(scratch);
+    let mut harness = build_harness_with_size(scratch, size);
     open_copied_map_to_overview(&mut harness, hard.clone());
     step_until(&mut harness, Duration::from_secs(10), |n| n.app.mapset_overview().rows.len() == rows && !n.app.mapset_overview_in_flight());
     harness.run_steps(3);
@@ -631,4 +636,51 @@ fn g_still_zooms_out() {
     assert_eq!(group(&harness), None);
     harness.state_mut().app.command("toggleGroupEditing");
     assert_eq!(group(&harness), Some(volume_header::GROUP_START));
+}
+
+#[test]
+fn bound_group_key_toggles_group_on_the_overview() {
+    use dawsu_editor::keys::{Key, KeyCombination, Mods};
+    let scratch = Scratch::new("vol-group-bound-key");
+    let (mut harness, _) = open(&scratch, 4);
+    let ctrl_alt = egui::Modifiers::CTRL | egui::Modifiers::ALT;
+    harness.key_press_modifiers(ctrl_alt, egui::Key::K);
+    harness.run_steps(2);
+    assert_eq!(group(&harness), None, "an unbound key leaves Group off");
+    // A user binds a key to the command (it has no default key).
+    harness.state_mut().app.keymap_mut().change("toggleGroupEditing", &[KeyCombination::new(Key::K, Mods::CTRL.union(Mods::ALT))]);
+    harness.key_press_modifiers(ctrl_alt, egui::Key::K);
+    harness.run_steps(2);
+    assert_eq!(group(&harness), Some(volume_header::GROUP_START), "the bound key reaches the command on the Overview");
+    harness.key_press_modifiers(ctrl_alt, egui::Key::K);
+    harness.run_steps(2);
+    assert_eq!(group(&harness), None, "the bound key turns Group off again");
+    assert_eq!(harness.state().overview.screen, Screen::Overview, "the Overview stays");
+}
+
+#[test]
+fn header_controls_clear_the_legend_in_a_cramped_window() {
+    let scratch = Scratch::new("vol-header-cramped");
+    let (mut harness, _) = open_at(&scratch, 4, CRAMPED_SIZE);
+    // A control clears the legend when it starts right of it or sits below the header row.
+    let clear = |harness: &Harness<'_, Native>, label: &str| {
+        let (kiai, rect) = (harness.get_by_label("Kiai").rect(), harness.get_by_label(label).rect());
+        assert!(rect.left() > kiai.right() || rect.top() > kiai.bottom(), "{label} {rect:?} clears the legend {kiai:?}");
+    };
+    clear(&harness, volume_header::WRITE);
+    unfold(&mut harness, "Hard");
+    click_label(&mut harness, "Group");
+    harness.run_steps(2);
+    for label in ["Undo volume change", "Group", "Relative", "Absolute", volume_header::WRITE] {
+        clear(&harness, label);
+    }
+    // The lane still takes a point under a header with two rows.
+    let hard = row_path(&harness, "Hard");
+    let at = lane_at(&harness, "Hard", 0.5, 50.0);
+    click_at(&mut harness, at, 1);
+    assert_eq!(curve(&harness, &hard).len(), 1, "a click in the lane adds a point");
+    // The default window keeps every control on the header row.
+    let (wide, _) = open(&Scratch::new("vol-header-wide"), 4);
+    let (kiai, write) = (wide.get_by_label("Kiai").rect(), wide.get_by_label(volume_header::WRITE).rect());
+    assert!((write.center().y - kiai.center().y).abs() < 8.0, "one header row at the default size: {write:?} {kiai:?}");
 }
