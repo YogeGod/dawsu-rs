@@ -817,7 +817,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                     }
                 }
                 if reread {
-                    start.disk = None;
+                    start.disk.iter_mut().for_each(|d| d.at = f64::NEG_INFINITY); // read again, keep the HS flags
                 }
                 if !songs_folder.trim().is_empty() {
                     songs(ui, app, start, Path::new(&songs_folder), col_w);

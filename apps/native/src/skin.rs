@@ -131,7 +131,12 @@ impl Skin {
         }
         let entries = self.entries.as_deref().unwrap_or_default();
         let name = entries.iter().find(|e| e.id == id).map_or_else(
-            || id.strip_prefix("dir:").and_then(|d| std::path::Path::new(d).file_name()).map_or("Custom skin".into(), |n| n.to_string_lossy().into_owned()),
+            // Until the list is in, a built-in pick is not yet a "Custom skin".
+            || match id.strip_prefix("dir:").and_then(|d| std::path::Path::new(d).file_name()) {
+                Some(folder) => folder.to_string_lossy().into_owned(),
+                None if self.listing.is_some() => "Finding skins…".into(),
+                None => "Custom skin".into(),
+            },
             |e| e.name.clone(),
         );
         let mut picked = None;
@@ -290,6 +295,21 @@ mod tests {
             egui::Shape::Text(t) => Some(t.galley.text().to_string()),
             _ => None,
         }).collect()
+    }
+
+    /// While the skin folders are still being listed, a built-in pick is not shown as
+    /// "Custom skin", and Argon (nothing to read) shows no loading line.
+    #[test]
+    fn the_skin_row_waits_for_the_list_without_calling_argon_custom() {
+        let scratch = dawsu_test_support::Scratch::new("native-skin-listing");
+        let app = dawsu_application::Application::headless_with_projects(scratch.path("data"));
+        let ctx = egui::Context::default();
+        let mut skin = Skin { id: Some("argon".into()), ..Skin::default() };
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| skin.picker(ui, &app));
+        output.textures_delta.clear();
+        let shown = texts(&output);
+        assert!(shown.iter().any(|t| t == "Finding skins…"), "{shown:?}");
+        assert!(!shown.iter().any(|t| t == "Custom skin" || t == "Loading skin…"), "{shown:?}");
     }
 
     /// R-UX-UITHREAD-2 (M4): choosing a skin never reads or decodes it in the frame. The frame
