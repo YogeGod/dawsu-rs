@@ -384,3 +384,15 @@ fn unrated_row_shows_dash_and_sorts_by_hits() {
     assert!(!dash(&harness, "Easy"));
     assert!(dash(&harness, "Hard") && dash(&harness, "Normal"));
 }
+
+#[test]
+fn header_with_zoom_fits_at_1024x640() {
+    let scratch = Scratch::new("overview-header-cramped");
+    let (harness, _) = open_with(&scratch, CRAMPED_SIZE, |t| t);
+    let viewport = harness.ctx.content_rect();
+    assert_label_in_viewport(&harness, "Open in editor", "Overview header at 1024x640");
+    let zoom = harness.query_all_by_label_contains("Zoom").next().expect("zoom slider").rect();
+    assert_rect_in_viewport(zoom, viewport, "zoom slider at 1024x640");
+    let info = harness.query_by_label_contains("Hard: 4 hits").expect("info strip for the anchor row").rect();
+    assert_rect_in_viewport(info, viewport, "info strip at 1024x640");
+}
