@@ -242,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn a_kiai_shorter_than_min_cycle_keeps_its_kind_on_the_merged_section() {
+    fn a_kiai_shorter_than_min_cycle_gets_no_kiai_section_of_its_own() {
         use SectionKind::*;
         let short = MIN_CYCLE_MS / 2.0;
         // A kiai shorter than a cycle gets no section of its own: its end merges into the next

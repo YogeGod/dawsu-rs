@@ -10,7 +10,8 @@ use std::sync::Arc;
 /// The audio and drum VST MIDI cues for `hits` under the transport solos, lane mute, solo and
 /// gain, mixer strips and drum VST routing of `app`. `listen_muted` holds the per-hit mutes to
 /// leave out and `clip_for` gives the clip a played sample uses; a sample without a clip is not
-/// scheduled.
+/// scheduled. Keysound cues come from the open document (`scheduled_keysound_cues`), whatever
+/// `hits` is, when `transport_cue_visibility` includes keysounds.
 pub(crate) fn build_cues(
     app: &Application,
     hits: &Hitsounds,
