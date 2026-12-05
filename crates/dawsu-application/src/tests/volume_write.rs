@@ -627,7 +627,7 @@ fn failure_in_the_middle_of_a_write_names_a_file_it_could_not_restore() {
 #[test]
 fn file_that_does_not_decompile_fails_verification_closed() {
     for clean in [false, true] {
-        let mut s = set("volume-write-new-empty", &["A", "B"], clean, false);
+        let s = set("volume-write-new-empty", &["A", "B"], clean, false);
         let before = s.bytes();
         // A volume-only plan whose file parses as taiko: it does not decompile, so the plan
         // expects an empty difficulty (`NewEmptyDiff`) and the hit objects fail that check.
