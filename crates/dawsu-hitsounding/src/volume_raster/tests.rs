@@ -317,6 +317,21 @@ fn first_line_is_left_when_pre_first_sounds_share_a_target_the_run_does_not() {
 }
 
 #[test]
+fn a_mapper_green_line_after_the_first_line_does_not_hide_the_next_sound_s_target() {
+    // Pins the plan § 8.1 M2 divergence: the first (red) line's segment holds only the early
+    // sounds, a mapper's green line at 1200 starts the next segment, and the next sound (1500)
+    // wants 60. `next_after_first` still compares the early sounds' 40 with that 60, so the first
+    // line is left and the early sounds keep its 80 and are reported, as on a second pass.
+    let curve = VolumeEnvelope::new(vec![pt(400, 40, CurveKind::Step), pt(1400, 60, CurveKind::Step), pt(1600, 60, CurveKind::Step)]);
+    let file = map(&["1000,500,4,2,0,80,1,0", "1200,-100,4,2,0,70,0,0"], &refs(&circles(&[500.0, 700.0, 1500.0])));
+    let r = run(&file, &curve);
+    assert_eq!(r.before_first_line, vec![500.0, 700.0]);
+    assert_eq!(played(&r.file), vec![(500.0, 80), (700.0, 80), (1500.0, 60)]);
+    assert_eq!(greens(&r.file), vec![(1200.0, 60)], "the mapper's line is edited, none is added");
+    assert_eq!(rasterize(&r.file, &curve, &[]).expect("again").file.to_bytes(), r.file.to_bytes(), "a second pass converges");
+}
+
+#[test]
 fn first_line_is_edited_when_pre_first_sounds_share_the_target() {
     let objs = circles(&[500.0, 700.0, 1500.0]);
     let pair = map(&["1000,500,4,2,0,80,1,0", "1000,-100,4,2,0,70,0,0"], &refs(&objs));

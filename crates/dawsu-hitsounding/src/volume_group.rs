@@ -51,7 +51,8 @@ pub enum GroupMode {
 ///
 /// - `None`: only `source` changes.
 /// - [`GroupMode::Absolute`]: the edit applies to `source`, then `source`'s whole curve is copied
-///   to every other row.
+///   to every other row. A Move, Remove or Toggle with no source point at its time changes no
+///   row; a Clear with no source row clears every row.
 /// - [`GroupMode::Relative`]: `r = new / old` at the edited time, where `old` is the source's
 ///   value there before the edit (100 when the source has no points). Another row gets a point at
 ///   that time only when it has points and the time is inside its span; it is then
@@ -75,6 +76,11 @@ pub fn apply_group(
         }
         Some(GroupMode::Absolute) => {
             let Some(src) = source_curve(edit, source, curves) else {
+                // A missing source row is an empty curve: Clear clears every row. Any other edit
+                // with nothing to act on leaves every row as it is.
+                if edit == CurveEdit::Clear {
+                    curves.values_mut().for_each(|env| env.points.clear());
+                }
                 return;
             };
             apply_single(edit, src);
@@ -93,7 +99,8 @@ pub fn apply_group(
 }
 
 /// The source row's curve for an edit, or `None` when the edit has nothing to act on there.
-/// Add creates a missing source row; Move needs the source's point at `from`.
+/// Add creates a missing source row; Move, Remove and Toggle need the source's point at their
+/// time, so Absolute never copies an unchanged source curve over the other rows.
 fn source_curve<'a>(
     edit: CurveEdit,
     source: &str,
@@ -101,12 +108,12 @@ fn source_curve<'a>(
 ) -> Option<&'a mut VolumeEnvelope> {
     match edit {
         CurveEdit::Add { .. } => Some(curves.entry(source.to_owned()).or_default()),
-        CurveEdit::Move { from_ms, .. } => curves
+        CurveEdit::Move { from_ms: time_ms, .. }
+        | CurveEdit::Remove { time_ms }
+        | CurveEdit::Toggle { time_ms } => curves
             .get_mut(source)
-            .filter(|env| point_at(env, from_ms).is_some()),
-        CurveEdit::Remove { .. } | CurveEdit::Toggle { .. } | CurveEdit::Clear => {
-            curves.get_mut(source)
-        }
+            .filter(|env| point_at(env, time_ms).is_some()),
+        CurveEdit::Clear => curves.get_mut(source),
     }
 }
 
@@ -363,6 +370,81 @@ mod tests {
             Some(GroupMode::Relative),
         );
         assert_eq!(vols(&curves["easy"]), vec![(1000, 30), (2000, 60)]);
+        // The span's last point is inside too; one past it is outside.
+        apply_group(add(2001, 20), "expert", &mut curves, Some(GroupMode::Relative));
+        assert_eq!(vols(&curves["easy"]), vec![(1000, 30), (2000, 60)]);
+        let expert_at_end = curves["expert"].at(2000.0);
+        apply_group(add(2000, 20), "expert", &mut curves, Some(GroupMode::Relative));
+        let expected = clamp_level(60.0 * 20.0 / expert_at_end);
+        assert_eq!(vols(&curves["easy"]), vec![(1000, 30), (2000, expected)]);
+    }
+
+    /// An edit with nothing to act on on the source (no source row, or no point at its time)
+    /// changes no row, in every mode; Absolute never copies the unchanged source over the rest.
+    #[test]
+    fn an_edit_on_a_missing_source_point_changes_no_row() {
+        let start = rows(&[
+            ("easy", env(&[(0, 50), (2000, 40)])),
+            ("hard", env(&[(0, 80), (1000, 80)])),
+        ]);
+        let edits = [
+            CurveEdit::Move { from_ms: 500, to_ms: 700, volume: 30 },
+            CurveEdit::Remove { time_ms: 500 },
+            CurveEdit::Toggle { time_ms: 500 },
+        ];
+        for group in [None, Some(GroupMode::Absolute), Some(GroupMode::Relative)] {
+            for edit in edits {
+                for source in ["hard", "missing"] {
+                    let mut curves = start.clone();
+                    apply_group(edit, source, &mut curves, group);
+                    assert_eq!(curves, start, "{group:?} {edit:?} on {source}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn absolute_clear_on_a_missing_source_row_clears_every_row() {
+        let mut curves = rows(&[
+            ("easy", env(&[(0, 50), (2000, 40)])),
+            ("hard", env(&[(0, 80), (1000, 80)])),
+        ]);
+        apply_group(CurveEdit::Clear, "missing", &mut curves, Some(GroupMode::Absolute));
+        assert!(curves.values().all(VolumeEnvelope::is_empty), "{curves:?}");
+        assert!(!curves.contains_key("missing"));
+    }
+
+    #[test]
+    fn relative_vertical_drag_scales_every_row_at_that_time() {
+        let mut curves = rows(&[
+            ("hard", env(&[(0, 80), (500, 40), (1000, 80)])),
+            ("easy", env(&[(0, 40), (500, 20), (1000, 40)])),
+        ]);
+        let edit = CurveEdit::Move { from_ms: 500, to_ms: 500, volume: 80 };
+        apply_group(edit, "hard", &mut curves, Some(GroupMode::Relative));
+        assert_eq!(vols(&curves["hard"]), vec![(0, 80), (500, 80), (1000, 80)]);
+        assert_eq!(vols(&curves["easy"]), vec![(0, 40), (500, 40), (1000, 40)]);
+    }
+
+    #[test]
+    fn relative_move_onto_a_rows_own_point_and_rule_2_takes_the_moved_kind() {
+        let hard = VolumeEnvelope::new(vec![pt(0, 80, Linear), pt(500, 40, Step), pt(1000, 80, Linear)]);
+        let mut curves = rows(&[
+            ("hard", hard.clone()),
+            // Points at both `from` and `to`.
+            ("both", env(&[(0, 40), (500, 20), (700, 30), (1000, 40)])),
+            // No point at `from`: rule 2 adds one at `to`.
+            ("plain", env(&[(0, 40), (1000, 40)])),
+        ]);
+        let r = 60.0 / hard.at(700.0);
+        let edit = CurveEdit::Move { from_ms: 500, to_ms: 700, volume: 60 };
+        apply_group(edit, "hard", &mut curves, Some(GroupMode::Relative));
+        assert_eq!(curves["hard"].points[1], pt(700, 60, Step), "the moved point keeps its kind");
+        // `both`: its own point at 500 moves onto 700, replacing the one there, read before the move.
+        assert_eq!(vols(&curves["both"]), vec![(0, 40), (700, clamp_level(30.0 * r)), (1000, 40)]);
+        assert_eq!(curves["both"].points[1].curve, Linear, "a row's own point keeps its own kind");
+        // `plain`: a new point at 700 takes the moved point's Step kind.
+        assert_eq!(curves["plain"].points[1], pt(700, clamp_level(40.0 * r), Step));
     }
 
     #[test]

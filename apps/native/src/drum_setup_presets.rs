@@ -10,6 +10,9 @@ use dawsu_application::{
 };
 use eframe::egui::{self, RichText};
 
+/// Hover text of a button that waits for the running preset job.
+const WAIT_FOR_JOB: &str = "Wait for the current sample preset job to finish";
+
 /// Session state of the section.
 #[derive(Default)]
 pub struct PresetsUi {
@@ -18,6 +21,11 @@ pub struct PresetsUi {
     selected: Option<String>,
     /// The name field of Save samples as preset…, when shown.
     save_name: Option<String>,
+    /// The name field was just shown and takes keyboard focus on its first frame.
+    focus_name: bool,
+    /// The name field had keyboard focus at the end of the last frame. egui drops a widget's
+    /// focus on Escape before the frame's widgets run, so `has_focus` alone cannot see it.
+    name_had_focus: bool,
     /// The preset waiting for the user to confirm Delete.
     confirm_delete: Option<String>,
     /// The last job's outcome, shown under the list.
@@ -33,6 +41,8 @@ impl PresetsUi {
     pub fn reset(&mut self) {
         self.refreshed = false;
         self.save_name = None;
+        self.focus_name = false;
+        self.name_had_focus = false;
         self.confirm_delete = None;
         self.fitting = None;
         self.status = None;
@@ -138,15 +148,17 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
     let chosen = state.selected.clone().filter(|_| !running);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
+        let pick_first = if running { WAIT_FOR_JOB } else { "Pick a sample preset first" };
         let apply = crate::drum_setup::sidebar_btn(ui, "Apply", 68.0, chosen.is_some(), false)
-            .on_hover_text("Use the preset's samples on this map's drum rows (one Undo step)");
+            .on_hover_text("Use the preset's samples on this map's drum rows (one Undo step)")
+            .on_disabled_hover_text(pick_first);
         if apply.clicked()
             && let Some(id) = chosen.clone()
         {
             send(app, drums, state, PresetAction::Apply { id });
         }
         let delete = crate::drum_setup::sidebar_btn(ui, "Delete", 68.0, chosen.is_some(), true);
-        if delete.on_hover_text("Delete the selected sample preset").clicked() {
+        if delete.on_hover_text("Delete the selected sample preset").on_disabled_hover_text(pick_first).clicked() {
             state.confirm_delete = chosen.clone();
         }
     });
@@ -171,19 +183,33 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
         None => {
             if crate::drum_setup::sidebar_btn(ui, "Save samples as preset…", 178.0, !running, false)
                 .on_hover_text("Keep this map's own samples as a sample preset (osu! default sounds are left out)")
+                .on_disabled_hover_text(WAIT_FOR_JOB)
                 .clicked()
             {
                 state.save_name = Some(String::new());
+                state.focus_name = true;
             }
         }
         Some(name) => {
-            let field = ui.add(egui::TextEdit::singleline(name).hint_text("Preset name").desired_width(178.0));
+            let id = ui.make_persistent_id("drum-setup-preset-name");
+            // Escape in the field cancels, as Cancel does. Consumed before the field takes the key,
+            // so the Drum Map Setup window stays open.
+            let escape = (state.name_had_focus || ui.memory(|m| m.has_focus(id)))
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            let field = ui.add(egui::TextEdit::singleline(name).id(id).hint_text("Preset name").desired_width(178.0));
+            if std::mem::take(&mut state.focus_name) {
+                field.request_focus();
+            }
+            state.name_had_focus = field.has_focus();
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let name = name.trim().to_owned();
             let mut save = false;
             ui.horizontal(|ui| {
-                save = crate::drum_setup::sidebar_btn(ui, "Save", 68.0, !running && !name.is_empty(), false).clicked();
-                if crate::drum_setup::sidebar_btn(ui, "Cancel", 68.0, true, false).clicked() {
+                let why = if running { WAIT_FOR_JOB } else { "Type a preset name first" };
+                save = crate::drum_setup::sidebar_btn(ui, "Save", 68.0, !running && !name.is_empty(), false)
+                    .on_disabled_hover_text(why)
+                    .clicked();
+                if crate::drum_setup::sidebar_btn(ui, "Cancel", 68.0, true, false).clicked() || escape {
                     state.save_name = None;
                 }
             });

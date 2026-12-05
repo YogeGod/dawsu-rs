@@ -647,6 +647,22 @@ mod tests {
         let document = f.app.document().unwrap();
         assert!(document.pending.is_empty());
         assert_eq!(document.composer.history.position(), steps);
+
+        // Another difficulty of the mapset is opened before the result is taken.
+        let mut f = fixture("stale-diff", HITS);
+        let id = f.save(vec![audio("Skin|drum-hitnormal", wav(32, 1000))]);
+        let other_text = format!("{HEAD}{HITS}").replace("Version:Hard", "Version:Normal");
+        assert!(other_text.contains("Version:Normal"));
+        let other = f.folder.join("Test - Drums (Me) [Normal].osu");
+        fs::write(&other, other_text).unwrap();
+        f.request(&id).unwrap();
+        f.app.request_open(other);
+        wait(&mut f.app, |a| !a.busy);
+        assert_ne!(f.app.document().unwrap().path, f.map, "the other difficulty is open");
+        assert_eq!(f.finish().unwrap_err(), "The map changed while the preset loaded. Apply again.");
+        let document = f.app.document().unwrap();
+        assert!(document.pending.is_empty(), "nothing pending on the other difficulty");
+        assert!(!document.composer.history.can_undo(), "no undo step on the other difficulty");
     }
 
     #[test]
@@ -752,9 +768,11 @@ mod tests {
         let again = f.save_as("Other").unwrap();
         assert_eq!(again, "These samples are already saved as sample preset \"Mine\".");
 
-        // Other samples under a taken name get a unique name.
-        let other = save_preset(f.app.data_root(), "Mine", &[], vec![audio("Skin|normal-hitclap", wav(16, 9))]).unwrap();
-        assert!(other.1);
+        // Other samples saved through Save samples as preset… under a taken name get a unique name.
+        fs::write(f.folder.join("drum-hitnormal.wav"), wav(64, -4321)).unwrap();
+        let status = f.save_as("Mine").unwrap();
+        assert!(status.starts_with("Saved 1 sample as sample preset \"Mine"), "{status}");
+        assert!(!status.starts_with("Saved 1 sample as sample preset \"Mine\"."), "a unique name: {status}");
         let names: Vec<String> = crate::drum_sample_presets::list(f.app.data_root()).into_iter().map(|p| p.name).collect();
         assert_eq!(names.len(), 2);
         assert_ne!(names[0], names[1]);

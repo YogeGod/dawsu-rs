@@ -95,6 +95,13 @@ mod tests {
         let pair = file("0,500,3,1,0,100,1,0\r\n0,-25,5,1,0,80,0,1");
         assert_eq!(beat_length_text(&pair, 0.0, 10.0), "-25");
         assert_eq!(meter_and_effects(&pair, 0.0, 10.0), ("5".to_string(), "1".to_string()));
+        // The same pair with the green line listed first: only the red-before-green sort (lazer
+        // R7) keeps the green line last, so file order alone cannot pass this case.
+        let green_first = file("0,-25,5,1,0,80,0,1\r\n0,500,3,1,0,100,1,0");
+        let order: Vec<bool> = points_at_or_before(&green_first, 0.0, 10.0).iter().map(|t| t.uninherited()).collect();
+        assert_eq!(order, [true, false], "red before green");
+        assert_eq!(beat_length_text(&green_first, 0.0, 10.0), "-25");
+        assert_eq!(meter_and_effects(&green_first, 0.0, 10.0), ("5".to_string(), "1".to_string()));
 
         // The format offset shifts lazer time against raw time in both directions.
         assert_eq!(beat_length_text(&trial, 24.0, 1023.0), "-100", "raw 999 is before the green line");

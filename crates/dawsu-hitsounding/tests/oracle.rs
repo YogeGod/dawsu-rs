@@ -186,6 +186,25 @@ fn raster_cases() -> Vec<RasterCase> {
     ]
 }
 
+/// Ties the copies together: each curve above must be written the same way in
+/// `tests/volume_raster.rs`, whose `raster_cases` produced the committed outputs. A curve changed
+/// in one file only fails here, even where no sound sits on the changed part.
+#[test]
+fn raster_case_curves_match_the_ones_that_wrote_the_outputs() {
+    let writer = include_str!("volume_raster.rs").replace("\r\n", "\n");
+    let cases = raster_cases();
+    for (name, curve, _, _) in &cases {
+        let quoted = format!("\"{name}\"");
+        let start = writer.find(&quoted).unwrap_or_else(|| panic!("{name} is not in tests/volume_raster.rs"));
+        let rest = &writer[start + quoted.len()..];
+        let block = &rest[..rest.find("\n        ),").unwrap_or(rest.len())];
+        let points: Vec<String> = curve.points.iter().map(|p| format!("pt({}, {}, CurveKind::{:?})", p.time_ms, p.volume, p.curve)).collect();
+        let expected = format!("VolumeEnvelope::new(vec![{}])", points.join(", "));
+        assert!(block.contains(&expected), "{name}: tests/volume_raster.rs does not hold {expected}");
+    }
+    assert_eq!(writer.matches("\"raster-").count(), cases.len(), "every written case is checked here");
+}
+
 /// Every sound lazer plays for one hit object: `(time, sample volumes)`. A slider's head, body and
 /// sliding samples are one sound at its start; repeats and the tail are their own. Ticks are not
 /// sounds the rasterizer sets. A slider's `auxiliary_samples` are its sliding and tail samples

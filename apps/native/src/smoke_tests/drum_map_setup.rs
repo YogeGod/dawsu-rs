@@ -449,7 +449,7 @@ fn drum_map_setup_applies_a_seeded_sample_preset() {
     applies_a_seeded_sample_preset("kittest-drum-map-sample-presets", true);
 }
 
-/// Window > Drum Map opens Drum Map Setup while still in Hitsounds mode (lib.rs, `Ask::Window`):
+/// View > Open drum map… opens Drum Map Setup while still in Hitsounds mode (lib.rs, `Ask::Window`):
 /// the presets still fit the drum rows and Apply still finds them.
 #[test]
 fn drum_map_setup_from_hitsounds_mode_applies_a_seeded_sample_preset() {
@@ -503,8 +503,8 @@ fn applies_a_seeded_sample_preset(scratch_name: &str, via_drums_mode: bool) {
         harness.get_by_label("Drums").click();
         harness.run_steps(3);
     } else {
-        // As Window > Drum Map does.
-        harness.state_mut().drum_ui.setup = true;
+        // Through the menu: View > Open drum map… (lib.rs, `Ask::Window("drumMap")`).
+        super::click_menu_item(&mut harness, "View", "Open drum map…");
         harness.run_steps(3);
         assert!(!harness.state().drum_view.as_ref().is_some_and(|v| v.enabled), "still in Hitsounds mode");
     }
@@ -533,4 +533,15 @@ fn applies_a_seeded_sample_preset(scratch_name: &str, via_drums_mode: bool) {
     assert!(status.starts_with("Applied "), "{status}");
     assert!(harness.query_by_label(&status).is_some(), "the status line shows {status:?}");
     assert!(harness.state().app.error().is_none());
+
+    // Save samples as preset… puts the keyboard in its name field; Escape cancels it.
+    // The section sits low in the scrolling left pane: click it through accesskit.
+    harness.get_by_label("Save samples as preset…").click_accesskit();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Save samples as preset…").is_none(), "the name field replaces the button");
+    assert!(harness.ctx.memory(|m| m.focused()).is_some(), "the name field takes focus");
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Save samples as preset…").is_some(), "Escape cancels the name field");
+    assert!(harness.state().drum_ui.setup, "Escape in the field leaves Drum Map Setup open");
 }
