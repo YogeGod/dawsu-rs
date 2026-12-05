@@ -9,6 +9,7 @@
 pub(crate) mod rows;
 pub(crate) mod ruler;
 pub(crate) mod view;
+pub(crate) mod volume_lane;
 
 use crate::Native;
 use rows::{region_colors, status_note, tier_colors};
@@ -56,6 +57,8 @@ pub(crate) enum Ask {
     Open { path: PathBuf, ms: f64 },
     /// Moves the playhead only (the ruler; never the cycle region).
     Seek(f64),
+    /// A volume curve gesture, undo or redo (P3-05 S6); never the document.
+    Curve(volume_lane::Act),
 }
 
 /// The screen's state (native only, never in `Application`).
@@ -77,6 +80,8 @@ pub(crate) struct State {
     hits: view::HitIndex,
     /// How many hit marks the last frame drew (after culling and merging per pixel column).
     pub(crate) drawn_hits: usize,
+    /// The unfolded `Vol` lanes and the curve drag (P3-05 S6).
+    pub(crate) vol: volume_lane::LaneState,
 }
 
 impl State {
@@ -207,6 +212,16 @@ impl Native {
         }).collect());
         for chord in presses {
             // The editor's zoom keys (keymap `zoomIn` / `zoomOut`) zoom the Overview here.
+            // Undo and Redo reach only the volume curves here (P3-05 S6), never the document.
+            let curve = self.app.keymap().commands_for(chord.combination()).find_map(|id| match id {
+                "undo" => Some(volume_lane::Act::Undo),
+                "redo" => Some(volume_lane::Act::Redo),
+                _ => None,
+            });
+            if let Some(act) = curve {
+                ask = ask.or(Some(Ask::Curve(act)));
+                continue;
+            }
             let zoom = self.app.keymap().commands_for(chord.combination()).find_map(|id| match id {
                 "zoomIn" => Some(view::ZOOM_STEP),
                 "zoomOut" => Some(1.0 / view::ZOOM_STEP),
@@ -231,6 +246,9 @@ impl Native {
         match asked.or(keys) {
             Some(Ask::Open { path, ms }) => self.overview_open(path, ms),
             Some(Ask::Seek(ms)) => self.app.seek(ms),
+            Some(Ask::Curve(act)) => {
+                volume_lane::apply(&mut self.app, act);
+            }
             None => {}
         }
     }
@@ -252,6 +270,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
     let ov = app.mapset_overview().clone();
     tex.prune(&ov);
     st.hits.retain(|path| ov.rows.iter().any(|r| &r.path == path));
+    volume_lane::retain(&mut st.vol, |path| ov.rows.iter().any(|r| r.path == path));
     let now = ctx.input(|i| i.time);
     let anchor = app.document().map(|d| d.path.clone());
     let anchor_name = ov.rows.iter().find(|r| Some(&r.path) == anchor.as_ref()).map_or_else(|| anchor.as_ref().and_then(|a| a.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), |r| r.version.clone());
@@ -344,6 +363,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
     let master = ov.rows.first().filter(|r| r.is_hs);
     if let Some(diff) = master {
         ask = diff_row(ui, &cx, st, &mut tex, diff, true).or(ask);
+        ask = volume_lane::under_row(ui, app, &st.view, &mut st.vol, diff, duration).or(ask);
         let (gap, _) = ui.allocate_exact_size(vec2(ui.available_width(), DIVIDER_H + DIVIDER_GAP), Sense::hover());
         ui.painter().rect_filled(Rect::from_min_size(gap.min, vec2(gap.width(), DIVIDER_H)), 0.0, p.border);
     }
@@ -351,6 +371,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
         ui.spacing_mut().item_spacing.y = ROW_GAP;
         for diff in ov.rows.iter().skip(usize::from(master.is_some())) {
             ask = diff_row(ui, &cx, st, &mut tex, diff, false).or(ask.take());
+            ask = volume_lane::under_row(ui, app, &st.view, &mut st.vol, diff, duration).or(ask.take());
         }
     });
     ask
@@ -392,8 +413,10 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
     }
     let clip = |right: f32| painter.with_clip_rect(Rect::from_min_max(rect.min, pos2(right, rect.bottom())).intersect(painter.clip_rect()));
     clip(name_right).text(pos2(badge.right() + 6.0, rect.top() + 14.0), egui::Align2::LEFT_CENTER, diff.version.clone(), crate::theme::semibold(12.0), p.text);
+    // The `Vol` toggle (P3-05 S6) at the header's bottom right; the detail line stops before it.
+    let detail_right = if volume_lane::supported(diff) { volume_lane::toggle(ui, rect, diff, &mut st.vol).left() - 4.0 } else { text_right };
     // The hit count first, so a long mapper name never hides it (the Master row too).
-    clip(text_right).text(pos2(badge.right() + 6.0, rect.bottom() - 14.0), egui::Align2::LEFT_CENTER, header_detail(diff), egui::FontId::proportional(11.0), p.secondary);
+    clip(detail_right).text(pos2(badge.right() + 6.0, rect.bottom() - 14.0), egui::Align2::LEFT_CENTER, header_detail(diff), egui::FontId::proportional(11.0), p.secondary);
     let hits = st.hits.sorted(diff);
     match &diff.status {
         RowStatus::Ready => {
