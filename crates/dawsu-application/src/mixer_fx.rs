@@ -598,7 +598,7 @@ impl MixerFxManager {
                 if let Some(saved) = active_state
                     && !saved.is_empty()
                 {
-                    let _ = vst3.set_plugin_state(&summary.id, saved);
+                    plugin_warnings::apply_fx_state(vst3.set_plugin_state(&summary.id, saved), Path::new(&slot.plugin_path));
                 }
                 let _ = vst3.set_plugin_bypass(&summary.id, slot.bypassed);
                 let processor = vst3
@@ -748,7 +748,7 @@ impl MixerFxManager {
                     && let Some(state) = desired_state
                     && !state.is_empty()
                 {
-                    plugin_warnings::apply_state(vst3.set_plugin_state(instance_id, state), Path::new(&live.plugin_path));
+                    plugin_warnings::apply_fx_state(vst3.set_plugin_state(instance_id, state), Path::new(&live.plugin_path));
                 }
             }
             #[cfg(test)]
@@ -777,7 +777,7 @@ impl MixerFxManager {
     fn capture_live_state(&mut self, slot_id: &str, vst3: &mut Vst3Manager) -> Option<String> {
         let live = self.live.get(slot_id)?;
         match &live.backend {
-            LiveBackend::Vst3 { instance_id } => plugin_warnings::state_or_warn(vst3.get_plugin_state(instance_id), Path::new(&live.plugin_path)),
+            LiveBackend::Vst3 { instance_id } => plugin_warnings::fx_state_or_warn(vst3.get_plugin_state(instance_id), Path::new(&live.plugin_path)),
             #[cfg(test)]
             LiveBackend::Mock { id, state, .. } => {
                 if let Some(host) = &mut self.test_host {
@@ -1032,7 +1032,7 @@ pub(crate) fn spawn_effect_session(params: SpawnEffectParams) -> SpawnedEffectRe
     if let Some(saved) = params.active_state.as_deref()
         && !saved.is_empty()
     {
-        plugin_warnings::apply_state(session.set_state(saved), &config.plugin_path);
+        plugin_warnings::apply_fx_state(session.set_state(saved), &config.plugin_path);
     }
     let _ = session.set_bypass(params.bypassed);
     let initial_state = session.get_state().ok();
