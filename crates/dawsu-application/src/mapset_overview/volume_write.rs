@@ -141,14 +141,7 @@ pub(crate) fn plan_volume_write(
         if !changed && !(clean_redundant_greenlines && removable > 0) {
             continue;
         }
-        details.push(format!(
-            "{name}: {} green lines added, {} green lines edited, {} object lines changed; {} sounds too close to the sound before and {} sounds before the first timing line keep their volume.",
-            out.added,
-            out.edited_lines,
-            out.edited_objects,
-            out.too_close.len(),
-            out.before_first_line.len(),
-        ));
+        details.push(raster_detail(&name, &out));
         redundant += removable;
         files.push((path, out.file, bytes));
     }
@@ -171,6 +164,38 @@ pub(crate) fn plan_volume_write(
         return Err(nothing_to_write(&not_written));
     }
     Ok(plan)
+}
+
+/// The review line of one written difficulty: its counts, then every sound too close to the
+/// sound before by raw time, split into those that play their cluster's first volume and those
+/// that keep their volume (owner decision 2026-12-05, R-RV-PACK1 choice 2).
+fn raster_detail(name: &str, out: &Raster) -> String {
+    let mut line = format!(
+        "{name}: {} green lines added, {} green lines edited, {} object lines changed; {} sounds before the first timing line keep their volume.",
+        out.added,
+        out.edited_lines,
+        out.edited_objects,
+        out.before_first_line.len(),
+    );
+    let sounds = out.too_close.iter().zip(&out.too_close_plays);
+    let plays: Vec<String> = sounds.clone().filter_map(|(t, p)| p.map(|v| format!("{} ms ({v}%)", ms_text(*t)))).collect();
+    let keeps: Vec<String> = sounds.filter(|(_, p)| p.is_none()).map(|(t, _)| format!("{} ms", ms_text(*t))).collect();
+    if !plays.is_empty() {
+        line.push_str(&format!(
+            " Too close to the sound before for their own volume, these play the volume of the first sound in their group: {}.",
+            plays.join(", ")
+        ));
+    }
+    if !keeps.is_empty() {
+        line.push_str(&format!(" Too close to the sound before for their own volume, these keep their volume: {}.", keeps.join(", ")));
+    }
+    line
+}
+
+/// A raw file time without float noise (`999.2000000000001` shows as `999.2`, `1000.0` as `1000`).
+fn ms_text(raw: f64) -> String {
+    let t = (raw * 1000.0).round() / 1000.0;
+    format!("{}", if t == 0.0 { 0.0 } else { t })
 }
 
 /// "Nothing to write.", followed by the line of each difficulty that was left out.

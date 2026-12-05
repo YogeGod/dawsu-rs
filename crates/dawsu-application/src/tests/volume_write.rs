@@ -439,12 +439,13 @@ fn review_lists_lines_added_and_edited_per_difficulty() {
             let curve = &curves[&name.to_lowercase()];
             let raster = rasterize(&dawsu_osu_format::OsuFile::read(before[i].clone()).file, curve, &disk).unwrap();
             assert!(raster.added + raster.edited_lines > 0);
+            // A second apart, no sound is too close: the line names none.
+            assert!(raster.too_close.is_empty());
             let line = format!(
-                "{name}: {} green lines added, {} green lines edited, {} object lines changed; {} sounds too close to the sound before and {} sounds before the first timing line keep their volume.",
+                "{name}: {} green lines added, {} green lines edited, {} object lines changed; {} sounds before the first timing line keep their volume.",
                 raster.added,
                 raster.edited_lines,
                 raster.edited_objects,
-                raster.too_close.len(),
                 raster.before_first_line.len()
             );
             assert!(plan.details.contains(&line), "missing {line:?} in {:?}", plan.details);
@@ -455,6 +456,69 @@ fn review_lists_lines_added_and_edited_per_difficulty() {
         let shown = serde_json::to_value(&view).unwrap();
         assert!(shown["details"].as_array().unwrap().iter().any(|d| d == ONE_WAY), "{shown}");
     }
+}
+
+/// One difficulty `A` with these timing lines and circles, its curve set to `points` (step
+/// points), and the review planned. Returns the review lines.
+fn plan_cluster(name: &str, timing: &[&str], circles: &[&str], points: &[(i64, u32)]) -> Vec<String> {
+    let scratch = Scratch::new(name);
+    let folder = scratch.path("Songs/Set");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(diff_name("A"));
+    let text = map("A", false);
+    let head = text.split_once("[TimingPoints]").unwrap().0;
+    let objects: Vec<String> = circles.iter().map(|t| format!("256,192,{t},1,0,0:0:0:0:")).collect();
+    std::fs::write(&path, format!("{head}[TimingPoints]\n{}\n[HitObjects]\n{}\n", timing.join("\n"), objects.join("\n"))).unwrap();
+    let mut s = open_set(scratch, folder, vec![path.clone()], false);
+    for &(time_ms, volume) in points {
+        assert!(s.app.volume_curve_edit(&path, CurveEdit::Add { time_ms, volume, curve: CurveKind::Step }));
+    }
+    s.plan();
+    assert!(s.app.error.is_none(), "{:?}", s.app.error);
+    s.app.output_review.as_ref().expect("a review").details.clone()
+}
+
+/// A too-close cluster plays its first sound's target: the review names the sound by its time
+/// and the volume it plays, and no longer says it keeps its volume (R-RV-PACK1 choice 2).
+#[test]
+fn review_names_too_close_sounds_that_play_the_first_sound_s_volume() {
+    // The green line at 1005.4 holds millisecond 1005, the only one between the lookups 1004.2
+    // and 1005, while the 1000 ms sound still reads the line before it: one cluster.
+    let details = plan_cluster(
+        "volume-write-cluster-plays",
+        &["0,500,4,2,0,80,1,0", "1005.4,-100,4,2,0,80,0,0"],
+        &["999.2", "1000"],
+        &[(999, 50), (1000, 100), (1001, 100)],
+    );
+    let line = details.iter().find(|d| d.starts_with(&diff_name("A"))).expect("the difficulty's line");
+    assert_eq!(
+        line,
+        &format!(
+            "{}: 1 green lines added, 0 green lines edited, 0 object lines changed; 0 sounds before the first timing line keep their volume. Too close to the sound before for their own volume, these play the volume of the first sound in their group: 1000 ms (50%).",
+            diff_name("A")
+        )
+    );
+}
+
+/// A cluster with no free millisecond keeps the volume in force: the review names that sound as
+/// keeping its volume.
+#[test]
+fn review_names_too_close_sounds_that_keep_their_volume() {
+    // A green line at 1000.3 holds millisecond 1000: the red line's own time is taken.
+    let details = plan_cluster(
+        "volume-write-cluster-keeps",
+        &["0,500,4,2,0,80,1,0", "1000,500,4,2,0,80,1,0", "1000.3,-100,4,2,0,70,0,0"],
+        &["995.1", "1500"],
+        &[(0, 50), (2000, 50)],
+    );
+    let line = details.iter().find(|d| d.starts_with(&diff_name("A"))).expect("the difficulty's line");
+    assert_eq!(
+        line,
+        &format!(
+            "{}: 0 green lines added, 1 green lines edited, 0 object lines changed; 0 sounds before the first timing line keep their volume. Too close to the sound before for their own volume, these keep their volume: 995.1 ms.",
+            diff_name("A")
+        )
+    );
 }
 
 /// Step 0 measurement: planning a Write over ten copied save-pack difficulties.
