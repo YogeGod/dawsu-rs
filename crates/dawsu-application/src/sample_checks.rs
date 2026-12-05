@@ -8,6 +8,9 @@ use serde::Serialize;
 use std::fs;
 use std::path::Path;
 
+mod format_rules;
+pub use format_rules::MAX_SAMPLE_RATE_HZ;
+
 /// osu! Ranking Criteria minimum length for non-silent hitsound samples.
 pub const MIN_DURATION_MS: f64 = 25.0;
 /// Maximum delay from sample start to 50% of peak amplitude before a hit feels noticeably late.
@@ -41,6 +44,12 @@ pub enum SampleHealthIssue {
     NonStandardSilence { bytes: usize },
     /// BS.1770 4x oversampled true peak exceeds -0.3 dBTP.
     TruePeakHot { true_peak_dbtp: f32 },
+    /// Active hitsound stored as MP3 (osu! Ranking Criteria allow WAV or OGG only).
+    Mp3ActiveHitsound,
+    /// Sample rate above 48 kHz.
+    SampleRateTooHigh { hz: u32 },
+    /// The file could not be decoded, so length, timing and loudness were not checked.
+    Unreadable,
 }
 
 impl SampleHealthIssue {
@@ -62,6 +71,16 @@ impl SampleHealthIssue {
             Self::TruePeakHot { true_peak_dbtp } => format!(
                 "{name} reaches {true_peak_dbtp:+.1} dBTP (above -0.3 dBTP) — inter-sample clipping risk in lossy decode or playback."
             ),
+            Self::Mp3ActiveHitsound => format!(
+                "{name} is an MP3 — osu! plays it, but the Ranking Criteria allow only WAV or OGG hitsounds. Convert it to WAV or OGG."
+            ),
+            Self::SampleRateTooHigh { hz } => format!(
+                "{name} uses a {} kHz sample rate (above 48 kHz) — osu! plays it, but it may fail osu! Ranking Criteria. Resample it to 44.1 or 48 kHz.",
+                f64::from(hz) / 1000.0
+            ),
+            Self::Unreadable => format!(
+                "{name} could not be read — its length, timing and loudness were not checked."
+            ),
         }
     }
 }
@@ -71,8 +90,10 @@ impl SampleHealthIssue {
 pub struct SampleHealthReport {
     pub name: String,
     pub bytes: usize,
-    pub duration_ms: f64,
-    pub peak: f32,
+    /// `None` when the file could not be decoded (nothing was measured).
+    pub duration_ms: Option<f64>,
+    /// `None` when the file could not be decoded (nothing was measured).
+    pub peak: Option<f32>,
     pub impact_ms: Option<f64>,
     pub issues: Vec<SampleHealthIssue>,
 }
@@ -112,6 +133,7 @@ pub fn inspect_pcm(
 ) -> SampleHealthReport {
     let name = name.into();
     let channels = channels.max(1);
+    let mut issues: Vec<SampleHealthIssue> = format_rules::sample_rate_issue(sample_rate).into_iter().collect();
     let sample_rate = sample_rate.max(1);
     let frames = samples.len() / channels;
     let duration_ms = frames as f64 * 1000.0 / f64::from(sample_rate);
@@ -120,7 +142,6 @@ pub fn inspect_pcm(
         if s.is_finite() { acc.max(s.abs()) } else { acc }
     });
 
-    let mut issues = Vec::new();
     let is_silent = frames == 0 || peak < SILENCE_PEAK_THRESHOLD;
     if is_silent {
         if !(is_wav && file_bytes == STANDARD_SILENT_WAV_BYTES) {
@@ -129,8 +150,8 @@ pub fn inspect_pcm(
         return SampleHealthReport {
             name,
             bytes: file_bytes,
-            duration_ms,
-            peak,
+            duration_ms: Some(duration_ms),
+            peak: Some(peak),
             impact_ms: None,
             issues,
         };
@@ -168,8 +189,8 @@ pub fn inspect_pcm(
     SampleHealthReport {
         name,
         bytes: file_bytes,
-        duration_ms,
-        peak,
+        duration_ms: Some(duration_ms),
+        peak: Some(peak),
         impact_ms: Some(impact_ms),
         issues,
     }
@@ -210,33 +231,48 @@ pub fn inspect_file(path: &Path) -> Result<SampleHealthReport, String> {
             return Ok(report);
         }
 
-    let clip = dawsu_audio::decode(path)
-        .map_err(|error| format!("Could not decode {name}: {error}"))?;
-    Ok(inspect_pcm(
+    let container_issue = format_rules::container_issue(path);
+    let clip = match dawsu_audio::decode(path) {
+        Ok(clip) => clip,
+        // An MP3 is flagged even when it cannot be decoded, so the audit never drops it.
+        Err(_) if let Some(issue) = container_issue => {
+            return Ok(SampleHealthReport {
+                name,
+                bytes: file_bytes,
+                duration_ms: None,
+                peak: None,
+                impact_ms: None,
+                issues: vec![issue, SampleHealthIssue::Unreadable],
+            });
+        }
+        Err(error) => return Err(format!("Could not decode {name}: {error}")),
+    };
+    let mut report = inspect_pcm(
         name,
         &clip.samples,
         clip.sample_rate,
         clip.channels,
         file_bytes,
         is_wav,
-    ))
+    );
+    report.issues.extend(container_issue);
+    Ok(report)
 }
 
-/// Audits all hitsound audio files (`.wav`, `.ogg`, `.mp3`) in `root`, skipping `ignore_song_audio`
-/// (case-insensitive) when provided. Returns only samples that have at least one RC health issue.
+/// Audits all hitsound audio files (`.wav`, `.ogg`, `.mp3`) in `root`, skipping song audio
+/// (case-insensitive): `ignore_song_audio` when provided, plus the `AudioFilename` of every `.osu`
+/// difficulty in `files`. Returns only samples that have at least one RC health issue.
 pub fn audit_folder(
     root: &Path,
     files: &[String],
     ignore_song_audio: Option<&str>,
 ) -> Vec<SampleHealthReport> {
-    let ignore = ignore_song_audio.map(|s| s.replace('\\', "/").to_ascii_lowercase());
+    let mut songs = format_rules::song_audio_files(root, files);
+    songs.extend(ignore_song_audio.map(format_rules::normalize_relative));
     let mut reports = Vec::new();
     for relative in files {
         let normalized = relative.replace('\\', "/");
-        if ignore
-            .as_deref()
-            .is_some_and(|song| normalized.eq_ignore_ascii_case(song))
-        {
+        if songs.contains(&normalized.to_ascii_lowercase()) {
             continue;
         }
         let lower = normalized.to_ascii_lowercase();
@@ -520,7 +556,7 @@ mod tests {
         assert!(wav.len() >= MIN_STABLE_BYTES);
         let report = inspect_wav_bytes("normal-hitnormal2.wav", &wav).unwrap();
         assert!(report.is_healthy(), "expected healthy, got {:?}", report.issues);
-        assert!(report.duration_ms >= MIN_DURATION_MS);
+        assert!(report.duration_ms.unwrap() >= MIN_DURATION_MS);
         assert!(report.impact_ms.unwrap() <= MAX_IMPACT_DELAY_MS);
     }
 
@@ -555,7 +591,7 @@ mod tests {
         assert!(fixed.wav.len() >= MIN_STABLE_BYTES);
         let after = inspect_wav_bytes("short-clap.wav", &fixed.wav).unwrap();
         assert!(after.is_healthy(), "fixed sample still has issues: {:?}", after.issues);
-        assert!(after.duration_ms >= MIN_DURATION_MS);
+        assert!(after.duration_ms.unwrap() >= MIN_DURATION_MS);
     }
 
     #[test]
@@ -582,7 +618,8 @@ mod tests {
         assert!(after.is_healthy(), "fixed sample still has issues: {:?}", after.issues);
         assert!(after.impact_ms.unwrap() <= MAX_IMPACT_DELAY_MS);
         // Transient peak (~0.9) must not be clipped away.
-        assert!(after.peak >= 0.85, "transient peak was clipped: {}", after.peak);
+        let after_peak = after.peak.unwrap();
+        assert!(after_peak >= 0.85, "transient peak was clipped: {after_peak}");
     }
 
     #[test]
@@ -748,11 +785,8 @@ mod tests {
             .map(|n| amp * (std::f32::consts::FRAC_PI_2 * n as f32 - std::f32::consts::FRAC_PI_4).cos())
             .collect();
         let report = inspect_pcm("hot-cymbal.wav", &samples, RATE, 1, 64_000, true);
-        assert!(
-            report.peak < 0.80,
-            "discrete sample peak should stay well below 0 dBFS, got {}",
-            report.peak
-        );
+        let peak = report.peak.unwrap();
+        assert!(peak < 0.80, "discrete sample peak should stay well below 0 dBFS, got {peak}");
         assert!(
             report
                 .issues
