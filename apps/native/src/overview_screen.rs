@@ -3,7 +3,7 @@
 //! `open_mapset_in_overview`); double-click, Enter or "Open in editor" opens a row in the editor.
 //!
 //! Nothing here edits: the screen has its own key path (plan § 8.1 C1) and the rows only select,
-//! open and seek. The row textures are in `rows`, the ruler in `ruler`, and the zoom, scroll,
+//! open and seek. The row marks are in `rows`, the ruler in `ruler`, and the zoom, scroll,
 //! follow and time mapping in `view` (P3-02b SCR-1b).
 
 pub(crate) mod rows;
@@ -11,7 +11,7 @@ pub(crate) mod ruler;
 pub(crate) mod view;
 
 use crate::Native;
-use rows::{paint_texture, status_note, tier_colors};
+use rows::{region_colors, status_note, tier_colors};
 use dawsu_application::Application;
 use dawsu_application::mapset_overview::{DiffSummary, RowStatus, rounded_stars, sr_tier};
 use eframe::egui::{self, Rect, Sense, pos2, vec2};
@@ -23,8 +23,15 @@ pub(crate) const SHORTCUT: egui::Key = egui::Key::F2;
 pub(crate) const HEADER_W: f32 = 220.0;
 /// The info strip under the rows (plan § 3.2).
 const INFO_H: f32 = 28.0;
-const SONG_H: f32 = 40.0;
-const ROW_H: f32 = 32.0;
+/// A difficulty row: the region's 40 px of lanes plus its inset and border.
+const ROW_H: f32 = 48.0;
+/// Space between difficulty rows.
+const ROW_GAP: f32 = 2.0;
+/// The region's inset from the row's top and bottom.
+const REGION_INSET: f32 = 3.0;
+/// The divider under the pinned hitsound row: thickness and the gap below it.
+pub(crate) const DIVIDER_H: f32 = 3.0;
+const DIVIDER_GAP: f32 = 6.0;
 /// Frames an armed open origin or a pending open waits with nothing under way before it is dropped.
 const IDLE_FRAMES: u8 = 3;
 
@@ -68,7 +75,7 @@ pub(crate) struct State {
     /// Zoom, scroll and follow (P3-02b SCR-1b).
     pub(crate) view: view::View,
     hits: view::HitIndex,
-    /// How many hit shapes the last frame drew over the textures (zoom above 2x).
+    /// How many hit marks the last frame drew (after culling and merging per pixel column).
     pub(crate) drawn_hits: usize,
 }
 
@@ -234,8 +241,8 @@ fn openable(row: &DiffSummary) -> bool {
     !matches!(row.status, RowStatus::Unreadable { .. })
 }
 
-/// The screen: header (Listening to, legend, zoom, Open in editor), ruler, Song row, Master row,
-/// difficulty rows and the info strip.
+/// The screen: header (Listening to, legend, zoom, Open in editor), ruler, the pinned Master row
+/// and its divider, the difficulty rows and the info strip.
 pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Option<Ask> {
     let ctx = ui.ctx().clone();
     let shared = rows::state(&ctx);
@@ -327,85 +334,127 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
             ctx.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
         }
     }
+    ui.spacing_mut().item_spacing.y = 0.0;
     ask = ask.or(ruler::show(ui, app, &mut st.view, duration, now));
-    let uv = st.view.uv();
-    let shapes = st.view.zoom > view::SHAPES_ABOVE;
+    let cx = RowCx { duration, playhead, anchor: anchor.as_ref(), stars: &ov.stars };
     st.drawn_hits = 0;
-    let master = ov.rows.iter().position(|r| r.is_hs);
+    // The hitsound difficulty stays pinned under the ruler, in the top bar's color, and a thicker
+    // divider closes the top bar under it (R-OVX-REGIONS).
+    // `order_rows` puts it first; a second hitsound-like row stays with the others.
+    let master = ov.rows.first().filter(|r| r.is_hs);
+    if let Some(diff) = master {
+        ask = diff_row(ui, &cx, st, &mut tex, diff, true).or(ask);
+        let (gap, _) = ui.allocate_exact_size(vec2(ui.available_width(), DIVIDER_H + DIVIDER_GAP), Sense::hover());
+        ui.painter().rect_filled(Rect::from_min_size(gap.min, vec2(gap.width(), DIVIDER_H)), 0.0, p.border);
+    }
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let song = tex.song_texture(&ctx, app, &ov.song, duration);
-        let (rect, _) = row(ui, SONG_H, "Overview: Song", Sense::hover());
-        let m = st.view.mapping(rect.left() + HEADER_W, rect.width() - HEADER_W, duration);
-        let painter = ui.painter_at(rect);
-        painter.text(pos2(rect.left() + 8.0, rect.center().y), egui::Align2::LEFT_CENTER, "Song", egui::FontId::proportional(12.0), p.text);
-        paint_texture(&painter, rect, HEADER_W, song, uv);
-        paint_playhead(&painter, rect, playhead, &m);
-        for (i, diff) in ov.rows.iter().enumerate() {
-            // Not focusable: a focused row draws no ring and would block the screen's keys.
-            let (rect, response) = row(ui, ROW_H, &format!("Overview: {}", diff.version), Sense::CLICK);
-            let lane = Rect::from_min_max(pos2(rect.left() + HEADER_W, rect.top()), rect.max);
-            let m = st.view.mapping(lane.left(), lane.width(), duration);
-            let painter = ui.painter_at(rect);
-            let is_master = master == Some(i);
-            if is_master {
-                painter.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), 0.0, p.warning);
-            }
-            let stars = rounded_stars(ov.stars.get(&diff.path).copied().flatten());
-            let badge = Rect::from_min_size(pos2(rect.left() + 8.0, rect.top() + 6.0), vec2(46.0, rect.height() - 12.0));
-            let (fill, ink) = tier_colors(sr_tier(stars));
-            painter.rect_filled(badge, 3.0, fill);
-            painter.text(badge.center(), egui::Align2::CENTER_CENTER, stars.map_or_else(|| "–".to_string(), |s| format!("{s:.2}★")), egui::FontId::proportional(11.0), ink);
-            let mut header_right = rect.left() + HEADER_W;
-            if is_master {
-                let tag = Rect::from_min_size(pos2(header_right - 56.0, rect.top() + 8.0), vec2(48.0, 16.0));
-                painter.rect_filled(tag, 3.0, p.warning);
-                painter.text(tag.center(), egui::Align2::CENTER_CENTER, MASTER, crate::theme::semibold(10.0), p.accent_ink);
-                header_right = tag.left() - 4.0;
-            }
-            let header = painter.with_clip_rect(Rect::from_min_max(rect.min, pos2(header_right, rect.bottom())).intersect(painter.clip_rect()));
-            header.text(pos2(badge.right() + 6.0, rect.top() + 9.0), egui::Align2::LEFT_CENTER, diff.version.clone(), crate::theme::semibold(12.0), p.text);
-            header.text(pos2(badge.right() + 6.0, rect.bottom() - 9.0), egui::Align2::LEFT_CENTER, format!("Mapper: {} · {} hits", diff.creator, diff.hits.len()), egui::FontId::proportional(11.0), p.secondary);
-            let hits = st.hits.sorted(diff);
-            match &diff.status {
-                RowStatus::Ready => {
-                    let id = tex.textures.sync_row(&ctx, diff, duration);
-                    paint_texture(&painter, rect, HEADER_W, id, uv);
-                    if shapes && m.valid() {
-                        st.drawn_hits += paint_hits(&painter.with_clip_rect(lane.intersect(painter.clip_rect())), lane, hits, &m);
-                    }
-                }
-                status => {
-                    painter.text(pos2(rect.left() + HEADER_W + 8.0, rect.center().y), egui::Align2::LEFT_CENTER, status_note(status), egui::FontId::proportional(11.0), p.muted);
-                }
-            }
-            paint_playhead(&painter, rect, playhead, &m);
-            if anchor.as_ref() == Some(&diff.path) {
-                painter.rect_stroke(rect.shrink(0.5), 0.0, egui::Stroke::new(1.0, p.secondary), egui::StrokeKind::Inside);
-            }
-            if st.selected.as_ref() == Some(&diff.path) {
-                painter.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(2.0, p.accent), egui::StrokeKind::Inside);
-            }
-            // Hover inspect: the nearest hit within 6 px names its time and volume.
-            let near = response.hover_pos().filter(|at| at.x >= lane.left() && m.valid()).and_then(|at| view::nearest(hits, m.ms_at(at.x), f64::from(view::HOVER_PX) * m.ms_per_px()));
-            let response = match near {
-                Some(hit) if openable(diff) => {
-                    response.show_tooltip_text(hover_text(hit));
-                    response
-                }
-                _ if openable(diff) => response.on_hover_text(OPEN_HINT),
-                _ => response.on_hover_text("Could not read this difficulty, so it can't be opened"),
-            };
-            if response.clicked() || response.double_clicked() {
-                st.selected = Some(diff.path.clone());
-            }
-            if response.double_clicked() && openable(diff) {
-                let ms = response.interact_pointer_pos().filter(|at| lane.contains(*at) && m.valid()).map_or(playhead, |at| m.ms_at(at.x));
-                ask = Some(Ask::Open { path: diff.path.clone(), ms });
-            }
+        ui.spacing_mut().item_spacing.y = ROW_GAP;
+        for diff in ov.rows.iter().skip(usize::from(master.is_some())) {
+            ask = diff_row(ui, &cx, st, &mut tex, diff, false).or(ask.take());
         }
     });
     ask
+}
+
+/// What every row of one frame shares.
+struct RowCx<'a> {
+    duration: f64,
+    playhead: f64,
+    anchor: Option<&'a PathBuf>,
+    stars: &'a std::collections::HashMap<PathBuf, Option<f64>>,
+}
+
+/// One difficulty row: the header (star badge, name, hit count and mapper, the Master tag) and the
+/// region with the difficulty's lanes in miniature. Returns an open.
+fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::State, diff: &DiffSummary, is_master: bool) -> Option<Ask> {
+    let p = crate::theme::palette();
+    // Not focusable: a focused row draws no ring and would block the screen's keys.
+    let (rect, response) = row(ui, ROW_H, &format!("Overview: {}", diff.version), Sense::CLICK);
+    let lane = Rect::from_min_max(pos2(rect.left() + HEADER_W, rect.top()), rect.max);
+    let m = st.view.mapping(lane.left(), lane.width(), cx.duration);
+    let painter = ui.painter_at(rect);
+    let stars = rounded_stars(cx.stars.get(&diff.path).copied().flatten());
+    let (fill, ink) = tier_colors(sr_tier(stars));
+    if is_master {
+        painter.rect_filled(rect, 0.0, p.ruler);
+        painter.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), 0.0, p.warning);
+    }
+    let badge = Rect::from_min_size(pos2(rect.left() + 8.0, rect.center().y - 10.0), vec2(46.0, 20.0));
+    painter.rect_filled(badge, 3.0, fill);
+    painter.text(badge.center(), egui::Align2::CENTER_CENTER, stars.map_or_else(|| "–".to_string(), |s| format!("{s:.2}★")), egui::FontId::proportional(11.0), ink);
+    let text_right = rect.left() + HEADER_W - 8.0;
+    let mut name_right = text_right;
+    if is_master {
+        let tag = Rect::from_min_size(pos2(text_right - 48.0, rect.top() + 6.0), vec2(48.0, 16.0));
+        painter.rect_filled(tag, 3.0, p.warning);
+        painter.text(tag.center(), egui::Align2::CENTER_CENTER, MASTER, crate::theme::semibold(10.0), p.accent_ink);
+        name_right = tag.left() - 4.0;
+    }
+    let clip = |right: f32| painter.with_clip_rect(Rect::from_min_max(rect.min, pos2(right, rect.bottom())).intersect(painter.clip_rect()));
+    clip(name_right).text(pos2(badge.right() + 6.0, rect.top() + 14.0), egui::Align2::LEFT_CENTER, diff.version.clone(), crate::theme::semibold(12.0), p.text);
+    // The hit count first, so a long mapper name never hides it (the Master row too).
+    clip(text_right).text(pos2(badge.right() + 6.0, rect.bottom() - 14.0), egui::Align2::LEFT_CENTER, header_detail(diff), egui::FontId::proportional(11.0), p.secondary);
+    let hits = st.hits.sorted(diff);
+    match &diff.status {
+        RowStatus::Ready => {
+            let (region_fill, rim) = if is_master { (p.warning.gamma_multiply(rows::REGION_ALPHA), p.warning) } else { region_colors(sr_tier(stars)) };
+            let lane_painter = painter.with_clip_rect(lane.intersect(painter.clip_rect()));
+            let inside = paint_region(&lane_painter, lane, &m, region_fill, rim);
+            // One crisp mesh per row, painted live (R-OVX-REGIONS fix round).
+            let (mesh, drawn) = rows::row_mesh(tex.marks(diff), inside, &m, ui.ctx().pixels_per_point(), st.view.zoom);
+            if !mesh.is_empty() {
+                lane_painter.add(egui::Shape::mesh(mesh));
+            }
+            st.drawn_hits += drawn;
+        }
+        status => {
+            painter.text(pos2(rect.left() + HEADER_W + 8.0, rect.center().y), egui::Align2::LEFT_CENTER, status_note(status), egui::FontId::proportional(11.0), p.muted);
+        }
+    }
+    paint_playhead(&painter, rect, cx.playhead, &m);
+    if cx.anchor == Some(&diff.path) {
+        painter.rect_stroke(rect.shrink(0.5), 0.0, egui::Stroke::new(1.0, p.secondary), egui::StrokeKind::Inside);
+    }
+    if st.selected.as_ref() == Some(&diff.path) {
+        painter.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(2.0, p.accent), egui::StrokeKind::Inside);
+    }
+    // Hover inspect: the nearest hit within 6 px names its time and volume.
+    let near = response.hover_pos().filter(|at| at.x >= lane.left() && m.valid()).and_then(|at| view::nearest(hits, m.ms_at(at.x), f64::from(view::HOVER_PX) * m.ms_per_px()));
+    let response = match near {
+        Some(hit) if openable(diff) => {
+            response.show_tooltip_text(hover_text(hit));
+            response
+        }
+        _ if openable(diff) => response.on_hover_text(OPEN_HINT),
+        _ => response.on_hover_text("Could not read this difficulty, so it can't be opened"),
+    };
+    if response.clicked() || response.double_clicked() {
+        st.selected = Some(diff.path.clone());
+    }
+    if response.double_clicked() && openable(diff) {
+        let ms = response.interact_pointer_pos().filter(|at| lane.contains(*at) && m.valid()).map_or(cx.playhead, |at| m.ms_at(at.x));
+        return Some(Ask::Open { path: diff.path.clone(), ms });
+    }
+    None
+}
+
+/// The header's second line: the hit count, then the mapper.
+pub(crate) fn header_detail(diff: &DiffSummary) -> String {
+    format!("{} hits · Mapper: {}", diff.hits.len(), diff.creator)
+}
+
+/// The row's region (R-OVX-REGIONS): the song from start to end as a rounded block, `fill` with a
+/// 1 px `rim` (`region_colors`). Returns the region's inside (the lanes' height).
+fn paint_region(painter: &egui::Painter, lane: Rect, m: &view::Mapping, fill: egui::Color32, rim: egui::Color32) -> Rect {
+    let top = lane.top() + REGION_INSET;
+    let bottom = lane.bottom() - REGION_INSET;
+    let inside = Rect::from_min_max(pos2(lane.left(), top + 1.0), pos2(lane.right(), bottom - 1.0));
+    if !m.valid() {
+        return inside;
+    }
+    let region = Rect::from_min_max(pos2(m.x_of(0.0), top), pos2(m.x_of(m.duration), bottom));
+    painter.rect(region, 4.0, fill, egui::Stroke::new(1.0, rim), egui::StrokeKind::Inside);
+    inside
 }
 
 /// The header legend: the three `overview_colour` bands (OD3, SD4).
@@ -430,22 +479,6 @@ pub(crate) fn info_text(row: &DiffSummary, hits: &[(f64, u8)], playhead: f64) ->
         percent(view::average_volume(hits)),
         percent(view::volume_at(hits, playhead).map(u32::from)),
     )
-}
-
-/// Above 2x zoom: the visible hits as diamonds at their exact time over the texture (plan § 8.2
-/// M7), quiet first so the loudest wins. Returns how many it drew.
-fn paint_hits(painter: &egui::Painter, lane: Rect, hits: &[(f64, u8)], m: &view::Mapping) -> usize {
-    let (start, end) = m.window();
-    let mut shown: Vec<(f64, u8)> = view::visible(hits, start, end).to_vec();
-    shown.sort_by_key(|h| h.1);
-    let half_h = lane.height() * rows::DIAMOND[0] as f32 / rows::ROW_TEX_H as f32;
-    let cy = lane.center().y;
-    for &(ms, volume) in &shown {
-        let x = m.x_of(ms);
-        let points = vec![pos2(x, cy - half_h), pos2(x + 4.0, cy), pos2(x, cy + half_h), pos2(x - 4.0, cy)];
-        painter.add(egui::Shape::convex_polygon(points, crate::timeline::overview_colour(i32::from(volume)), egui::Stroke::NONE));
-    }
-    shown.len()
 }
 
 /// Allocates one full-width row and names it for screen readers.
