@@ -675,7 +675,39 @@ mod tests {
         assert!(harness.state().app.error().is_none());
     }
 
+    /// UX review L5: a typed note that does not parse is named, not dropped without a word.
+    #[test]
+    fn a_note_that_does_not_parse_says_why() {
+        use crate::drum_setup_table::note_input_error;
+        assert_eq!(note_input_error("C1"), None);
+        assert_eq!(note_input_error(" 36 "), None);
+        assert_eq!(note_input_error(""), None);
+        assert_eq!(note_input_error("—"), None);
+        assert_eq!(
+            note_input_error("H3").as_deref(),
+            Some("\"H3\" is not a MIDI note. Type 0 to 127, or a note name such as C1 or F#1.")
+        );
+        assert!(note_input_error("128").is_some());
+    }
+
     type Harness = egui_kittest::Harness<'static, crate::Native>;
+
+    /// UX review L5: Rename is on the instrument name's right-click menu too.
+    #[test]
+    fn kittest_rename_from_the_right_click_menu() {
+        use dawsu_test_support::Scratch;
+        use egui_kittest::kittest::Queryable;
+
+        let scratch = Scratch::new("kittest-drum-map-rename-menu");
+        let mut harness = open_setup(&scratch, "dawsu! - Rename Menu (Tests) [Test].osu");
+        let row = harness.state().drum_view.as_ref().unwrap().rows[0].clone();
+        harness.query_all_by_label(&row.name).last().expect("the row's name").click_secondary();
+        harness.run_steps(2);
+        harness.get_by_label("Rename").click();
+        harness.run_steps(2);
+        let renaming = harness.state().drum_ui.setup_ui.rename_row.clone();
+        assert_eq!(renaming.map(|(index, _)| index), Some(row.index), "Rename opens the name field");
+    }
 
     /// Opens a copied map with Drum Map Setup open and its first jobs settled.
     fn open_setup(scratch: &dawsu_test_support::Scratch, file_name: &str) -> Harness {

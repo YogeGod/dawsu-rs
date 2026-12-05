@@ -420,7 +420,17 @@ fn instrument_cell(
     job.wrap = egui::text::TextWrapping::truncate_at_width(118.0);
     let galley = ui.fonts_mut(|f| f.layout_job(job));
     ui.painter().galley(Pos2::new(nr.left() + 2.0, nr.center().y - galley.size().y * 0.5), galley, ink);
-    if n_resp.on_hover_text("Double-click to rename instrument").double_clicked() {
+    n_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &row.name));
+    // UX review L5: Rename is also on the right-click menu, not only on a double-click.
+    let mut rename = false;
+    let n_resp = n_resp.on_hover_text("Double-click or right-click to rename instrument");
+    n_resp.context_menu(|ui| {
+        if ui.button("Rename").clicked() {
+            rename = true;
+            ui.close();
+        }
+    });
+    if rename || n_resp.double_clicked() {
         state.setup_ui.rename_row = Some((row.index, row.name.clone()));
         state.setup_ui.rename_just_started = true;
     }
@@ -445,6 +455,15 @@ fn mute_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, row
     if m_resp.on_hover_text(format!("Mute {}", row.name)).clicked() {
         act(app, drums, DrumMapAction::ToggleRowMute { row_index: row.index });
     }
+}
+
+/// Why a typed In note or Out note is refused, or `None` when it is a note or empty (no note).
+pub(crate) fn note_input_error(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    if typed.is_empty() || typed == "—" || parse_midi_note_input(typed).is_some() {
+        return None;
+    }
+    Some(format!("\"{typed}\" is not a MIDI note. Type 0 to 127, or a note name such as C1 or F#1."))
 }
 
 #[expect(clippy::too_many_arguments, reason = "shared I-Note / O-Note inline editor cell")]
@@ -476,6 +495,10 @@ fn note_cell(
             } else {
                 parse_midi_note_input(&typed)
             };
+            // UX review L5: a note that does not parse no longer reverts without a word.
+            if let Some(message) = note_input_error(&typed) {
+                crate::toasts::show(crate::toasts::Input { tone: "warning", title: "Not a MIDI note".into(), body: message, ..Default::default() });
+            }
             if next != stored && (typed.is_empty() || typed == "—" || next.is_some()) {
                 let action = if is_output {
                     DrumMapAction::SetMidiNote { row_index, midi_note: next }
