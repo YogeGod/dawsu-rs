@@ -121,6 +121,14 @@ impl AsyncJobsState {
             || self.mapset_overview.is_active()
     }
 
+    /// Jobs that write files (bounces, sound set save, sample presets): closing waits for them.
+    pub(crate) fn has_disk_write_in_flight(&self) -> bool {
+        self.drum_vst_bounce.is_some()
+            || self.keysounds_bounce.is_some()
+            || self.sound_set_save.is_some()
+            || self.drum_presets.is_active()
+    }
+
     /// Both bounces share `Application::bounce_cancel`: a second one would reset a pending
     /// cancel and replace the first one's receiver, dropping its result.
     fn refuse_second_bounce(&self) -> Result<(), String> {
@@ -1093,6 +1101,33 @@ Version: Normal
         assert!(app.has_active_background_jobs());
         app.set_song_loading_for_test(false);
         assert!(!app.has_active_background_jobs());
+    }
+
+    /// PL-FINDING-11: each file-writing job keeps the window open, while `is_busy` stays narrow.
+    #[test]
+    fn has_disk_write_in_flight_counts_bounces_and_sound_set_saves() {
+        let mut app = Application::headless();
+        assert!(!app.has_disk_write_in_flight());
+
+        let (_drum_send, drum_recv) = mpsc::channel();
+        app.async_jobs.drum_vst_bounce = Some(drum_recv);
+        assert!(app.has_disk_write_in_flight(), "Drum VST3 bounce writes renders");
+        assert!(!app.is_busy());
+        app.async_jobs.drum_vst_bounce = None;
+
+        let (_keys_send, keys_recv) = mpsc::channel();
+        app.async_jobs.keysounds_bounce = Some(keys_recv);
+        assert!(app.has_disk_write_in_flight(), "keysound bounce writes WAVs into the mapset");
+        assert!(!app.is_busy());
+        app.async_jobs.keysounds_bounce = None;
+
+        let (_set_send, set_recv) = mpsc::channel();
+        app.async_jobs.sound_set_save = Some(set_recv);
+        assert!(app.has_disk_write_in_flight(), "sound set save writes the set");
+        assert!(!app.is_busy());
+        app.async_jobs.sound_set_save = None;
+
+        assert!(!app.has_disk_write_in_flight());
     }
 
     #[test]

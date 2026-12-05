@@ -5,6 +5,10 @@
 //! slot that `is_busy` never reads (R-I129-S2: the sample preset job, `lib.rs:882`) lets the
 //! app quit while the worker still writes into the data folder or the mapset.
 //!
+//! Jobs that write files but stay out of `is_busy` (so editing buttons keep working) must be
+//! read by `AsyncJobsState::has_disk_write_in_flight`, which `closing.rs` also checks
+//! (PL-FINDING-11).
+//!
 //! The check scans `src/async_jobs.rs` and `src/lib.rs` as text, like `tests/architecture.rs`.
 //! Scope: `AsyncJobsState` only (not `sweep`, `export`, `autosave_job`, `stem_separation`).
 
@@ -36,15 +40,15 @@ const NOT_IN_IS_BUSY: &[(&str, &str)] = &[
     ),
     (
         "drum_vst_bounce",
-        "not in is_busy when this gate was added (writes under data_root/renders); see PL-FINDING-11",
+        "writes under data_root/renders; the close guard waits through has_disk_write_in_flight (PL-FINDING-11)",
     ),
     (
         "keysounds_bounce",
-        "not in is_busy when this gate was added (writes WAVs into the mapset); see PL-FINDING-11",
+        "writes WAVs into the mapset; the close guard waits through has_disk_write_in_flight (PL-FINDING-11)",
     ),
     (
         "sound_set_save",
-        "not in is_busy when this gate was added (writes a sound set); see PL-FINDING-11",
+        "writes a sound set; the close guard waits through has_disk_write_in_flight (PL-FINDING-11)",
     ),
     (
         "mapset_overview",
@@ -173,6 +177,38 @@ fn every_job_slot_counts_in_async_jobs_is_active() {
     assert!(
         missing.is_empty(),
         "AsyncJobsState::is_active does not read: {missing:?}"
+    );
+}
+
+/// Job slots that write files: the close guard must wait for each (PL-FINDING-11).
+const WRITES_FILES: &[&str] = &[
+    "drum_vst_bounce",
+    "keysounds_bounce",
+    "sound_set_save",
+    "drum_presets",
+];
+
+#[test]
+fn the_close_guard_waits_for_every_job_that_writes_files() {
+    let async_jobs = read("crates/dawsu-application/src/async_jobs.rs");
+    let disk = fn_body(&async_jobs, "pub(crate) fn has_disk_write_in_flight(&self)");
+    let missing: Vec<_> = WRITES_FILES
+        .iter()
+        .filter(|slot| !reads_slot(disk, slot))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "AsyncJobsState::has_disk_write_in_flight does not read: {missing:?}"
+    );
+    let closing = read("apps/native/src/closing.rs");
+    let guard = fn_body(&closing, "pub fn guard(");
+    let code: String = guard
+        .lines()
+        .map(|line| line.split_once("//").map_or(line, |(code, _)| code))
+        .collect();
+    assert!(
+        code.matches("has_disk_write_in_flight()").count() >= 2,
+        "closing.rs guard must check has_disk_write_in_flight() for both the close request and the close after Save"
     );
 }
 
