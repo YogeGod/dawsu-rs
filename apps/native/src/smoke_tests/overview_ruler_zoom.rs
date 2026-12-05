@@ -398,6 +398,54 @@ fn follow_is_the_editors_and_a_manual_scroll_suspends_it() {
     harness.state_mut().app.set_simulated_playing_for_tests(None);
 }
 
+/// The editor's Follow button sits in the Overview header: a click flips the shared preference,
+/// a manual scroll while playing turns it amber (suspended), and a click resumes following.
+#[test]
+fn overview_header_has_the_editors_follow_toggle() {
+    let _palette = palette_lock();
+    let scratch = Scratch::new("overview-follow-toggle");
+    let (mut harness, _) = open(&scratch);
+    set_view(&mut harness, 8.0, 0.0);
+    let d = duration(&harness);
+    let shows = |harness: &Harness<'_, Native>, ms: f64| {
+        let v = harness.state().overview.view;
+        let f = ms / d;
+        v.scroll <= f && f <= v.scroll + v.span()
+    };
+    let follow_pref = |harness: &Harness<'_, Native>| harness.state().app.preferences().follow;
+    let click_follow = |harness: &mut Harness<'_, Native>| {
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Follow").click();
+        harness.run_steps(2);
+    };
+    assert!(!follow_pref(&harness), "follow starts off");
+    click_follow(&mut harness);
+    assert!(follow_pref(&harness), "a click switches follow on (the editor's preference)");
+    click_follow(&mut harness);
+    assert!(!follow_pref(&harness), "and off again");
+    click_follow(&mut harness);
+    assert!(follow_pref(&harness));
+    harness.state_mut().app.seek_timeline(4000.0);
+    harness.state_mut().app.set_simulated_playing_for_tests(Some(true));
+    harness.run_steps(2);
+    assert!(shows(&harness, 4000.0), "following the playhead");
+    // A manual scroll suspends follow: the button turns amber, as in the editor.
+    let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
+    shift_wheel(&mut harness, ruler_rect.center(), 100_000.0);
+    harness.run_steps(2);
+    assert_eq!(harness.state().follow.mode, FollowMode::Suspended);
+    assert!(!shows(&harness, 4000.0), "held after the manual scroll");
+    let button = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Follow").rect();
+    let warning = theme::palette().warning;
+    let amber = shapes(&harness).iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill == warning && button.contains(r.rect.center())));
+    assert!(amber, "the suspended Follow button is amber");
+    assert!(follow_pref(&harness), "suspending keeps the preference");
+    // A click resumes following and the playhead comes back into view.
+    click_follow(&mut harness);
+    assert_eq!(harness.state().follow.mode, FollowMode::Active(FollowStyle::PageScroll));
+    assert!(shows(&harness, 4000.0), "resumed: the playhead is in view again");
+    harness.state_mut().app.set_simulated_playing_for_tests(None);
+}
+
 #[test]
 fn master_row_has_amber_border_and_badge() {
     let _palette = palette_lock();

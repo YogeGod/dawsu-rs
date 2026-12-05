@@ -260,7 +260,7 @@ impl Native {
 
     /// Draws the screen in the central panel and runs its asks.
     pub(crate) fn show_overview(&mut self, ui: &mut egui::Ui, keys: Option<Ask>) {
-        let (asked, actions) = egui::CentralPanel::default().frame(egui::Frame::new().fill(crate::theme::palette().canvas)).show(ui, |ui| show(ui, &self.app, &mut self.overview, &mut self.follow)).inner;
+        let (asked, actions) = egui::CentralPanel::default().frame(egui::Frame::new().fill(crate::theme::palette().canvas)).show(ui, |ui| show(ui, &mut self.app, &mut self.overview, &mut self.follow)).inner;
         // The editor's ruler actions, applied as the editor applies them (`editor_screen`).
         for action in actions {
             match action {
@@ -302,8 +302,9 @@ fn openable(row: &DiffSummary) -> bool {
 
 /// The screen: header (Listening to, legend, zoom, Open in editor), ruler, the pinned Master row
 /// and its divider, the difficulty rows and the info strip. Returns its ask and the editor's ruler
-/// actions; `follow` is the editor's playhead follow.
-pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State, follow: &mut crate::follow_ui::FollowState) -> (Option<Ask>, Vec<crate::timeline::Action>) {
+/// actions; `follow` is the editor's playhead follow, with the editor's own Follow, Centre and
+/// Return on stop buttons in the header (they only change preferences, never the map).
+pub(crate) fn show(ui: &mut egui::Ui, app: &mut Application, st: &mut State, follow: &mut crate::follow_ui::FollowState) -> (Option<Ask>, Vec<crate::timeline::Action>) {
     let ctx = ui.ctx().clone();
     let shared = rows::state(&ctx);
     let mut tex = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -322,7 +323,11 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State, follow:
         ui.set_height(32.0);
         ui.add_space(8.0);
         ask = listen::header(ui, app, &ov.rows, anchor.as_deref(), &anchor_name);
-        ui.add_space(16.0);
+        ui.add_space(12.0);
+        // The editor ribbon's own playhead group: Follow (amber while suspended), Centre, Return
+        // on stop, on the shared preferences.
+        crate::transport::playhead_group_compact(ui, app, follow, true);
+        ui.add_space(12.0);
         ui.label(egui::RichText::new("Read-only: hits can't be placed here").size(11.0).color(p.muted));
         for (volume, text) in LEGEND {
             let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
@@ -357,6 +362,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State, follow:
             }
         });
     });
+    let app: &Application = app;
     if !inline {
         ui.horizontal(|ui| {
             ui.set_height(28.0);
