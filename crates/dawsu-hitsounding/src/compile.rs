@@ -763,4 +763,38 @@ mod tests {
             assert_eq!(index_of(&back, 1), [1], "v{version}: the next circle keeps index 1");
         }
     }
+
+    /// The slider velocity, meter and effects copied into dawsu!'s green lines come from the lines
+    /// in force at their lazer time. A mapper's kiai line 10 ms after the circle is within the
+    /// 24 ms pre-v5 offset, so passing the wrong offset to the helpers would copy its kiai and
+    /// velocity into the lines placed before it.
+    #[test]
+    fn green_lines_on_a_pre_v5_target_copy_the_line_in_force_not_a_later_mapper_line() {
+        for version in [14, 4] {
+            let raw = format!("osu file format v{version}\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,1,70,1,0\r\n1010,-50,4,1,1,70,0,1\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n");
+            let file = OsuFile::read(raw.into_bytes()).file;
+            let mut h = dec(&file);
+            let hits: Vec<SampleIdentity> = h.moments()[0].hits().cloned().collect();
+            for hit in hits {
+                h.remove_hit(MomentId(0), &hit);
+                if let SampleIdentity::Standard { set, sound, .. } = hit {
+                    h.add_hit(MomentId(0), SampleIdentity::Standard { set, sound, index: CustomIndex::new(0) });
+                }
+            }
+            let Compiled::Done { file: out, problems } = compile(&file, &h, Placement::GreenLines, &|| false, &mut |_, _| {}) else {
+                panic!("cancelled")
+            };
+            assert!(problems.is_empty(), "v{version}: {problems:?}");
+            let ours: Vec<_> = out
+                .timing_points()
+                .into_iter()
+                .filter(|t| !t.uninherited() && t.time() >= 1000.0 && t.time() < 1010.0)
+                .collect();
+            assert_eq!(ours.len(), 2, "v{version}: one line on the circle and one restoring line");
+            for line in &ours {
+                assert_eq!(line.beat_length(), -100.0, "v{version} at {}: velocity of the red line", line.time());
+                assert_eq!(line.effects(), Some(0), "v{version} at {}: no kiai yet", line.time());
+            }
+        }
+    }
 }

@@ -23,9 +23,6 @@ pub struct PresetsUi {
     save_name: Option<String>,
     /// The name field was just shown and takes keyboard focus on its first frame.
     focus_name: bool,
-    /// The frame whose Escape cancelled the name field: a later pass of that frame consumes the
-    /// key again, so the Drum Map Setup window does not close on it.
-    escaped_on: Option<u64>,
     /// The name field had keyboard focus at the end of the last frame. egui drops a widget's
     /// focus on Escape before the frame's widgets run, so `has_focus` alone cannot see it.
     name_had_focus: bool,
@@ -46,7 +43,6 @@ impl PresetsUi {
         self.save_name = None;
         self.focus_name = false;
         self.name_had_focus = false;
-        self.escaped_on = None;
         self.confirm_delete = None;
         self.fitting = None;
         self.status = None;
@@ -183,9 +179,6 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
         });
     }
 
-    if state.escaped_on == Some(ui.ctx().cumulative_frame_nr()) {
-        ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-    }
     match state.save_name.as_mut() {
         None => {
             if crate::drum_setup::sidebar_btn(ui, "Save samples as preset…", 178.0, !running, false)
@@ -218,9 +211,6 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
                     .clicked();
                 if crate::drum_setup::sidebar_btn(ui, "Cancel", 68.0, true, false).clicked() || escape {
                     state.save_name = None;
-                }
-                if escape {
-                    state.escaped_on = Some(ui.ctx().cumulative_frame_nr());
                 }
             });
             if (save || enter) && !running && !name.is_empty() {
