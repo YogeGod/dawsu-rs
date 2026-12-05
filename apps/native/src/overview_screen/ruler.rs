@@ -33,7 +33,8 @@ pub(crate) fn marks(sections: &[(f64, f64, u32)], m: &Mapping) -> (Vec<f32>, Vec
 /// Draws the ruler row and returns a seek.
 pub(crate) fn show(ui: &mut egui::Ui, app: &Application, view: &mut View, duration: f64, now: f64) -> Option<Ask> {
     let p = crate::theme::palette();
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), RULER_H), Sense::click_and_drag());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), RULER_H), Sense::CLICK | Sense::DRAG);
+    // Not focusable (like the rows): Tab never lands on the ruler, which has no keyboard action.
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, LABEL));
     let lane = Rect::from_min_max(pos2(rect.left() + HEADER_W, rect.top()), rect.max);
     let painter = ui.painter_at(rect);
@@ -45,21 +46,22 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, view: &mut View, durati
     }
     let lane_painter = painter.with_clip_rect(lane.intersect(painter.clip_rect()));
     // Kiai bands (the Song texture's kiai colour) and bookmark dividers.
+    let mut dividers = Vec::new();
     let bookmarks: Vec<f64> = app.document().map_or_else(Vec::new, |d| d.bookmarks().iter().map(|b| b.time.ms()).collect());
     for section in app.overview_sections() {
-        match section.kind {
-            SectionKind::Kiai => {
-                let band = Rect::from_min_max(pos2(m.x_of(section.start), rect.top()), pos2(m.x_of(section.end), rect.bottom()));
-                lane_painter.rect_filled(band, 0.0, super::rows::KIAI);
-            }
-            SectionKind::Bookmark => {
-                let Some(n) = bookmarks.iter().position(|b| (b.clamp(0.0, duration) - section.start).abs() < 0.5) else { continue };
-                let x = m.x_of(section.start);
-                lane_painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], egui::Stroke::new(1.0, p.accent));
-                lane_painter.text(pos2(x + 3.0, rect.top() + 2.0), egui::Align2::LEFT_TOP, format!("Bookmark {}", n + 1), egui::FontId::proportional(9.0), p.accent);
-            }
-            SectionKind::Lead => {}
+        if section.kind == SectionKind::Kiai {
+            let band = Rect::from_min_max(pos2(m.x_of(section.start), rect.top()), pos2(m.x_of(section.end), rect.bottom()));
+            lane_painter.rect_filled(band, 0.0, super::rows::KIAI);
         }
+        // Every section that starts on a real bookmark gets its divider, a kiai one too.
+        let Some(n) = bookmarks.iter().position(|b| (b.clamp(0.0, duration) - section.start).abs() < 0.5) else { continue };
+        let x = m.x_of(section.start);
+        dividers.push((x, n + 1));
+    }
+    // Dividers above the kiai bands, so a band never covers a bookmark that starts or sits in it.
+    for (x, n) in dividers {
+        lane_painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], egui::Stroke::new(1.0, p.accent));
+        lane_painter.text(pos2(x + 3.0, rect.top() + 2.0), egui::Align2::LEFT_TOP, format!("Bookmark {n}"), egui::FontId::proportional(9.0), p.accent);
     }
     let tempo = sections(app);
     let (ticks, labels) = marks(&tempo, &m);

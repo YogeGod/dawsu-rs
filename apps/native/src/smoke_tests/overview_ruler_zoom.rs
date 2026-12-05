@@ -396,3 +396,123 @@ fn header_with_zoom_fits_at_1024x640() {
     let info = harness.query_by_label_contains("Hard: 4 hits").expect("info strip for the anchor row").rect();
     assert_rect_in_viewport(info, viewport, "info strip at 1024x640");
 }
+
+#[test]
+fn bookmark_at_or_inside_kiai_keeps_its_divider() {
+    let scratch = Scratch::new("overview-kiai-bookmark");
+    // Bookmark 1 at the kiai start, Bookmark 2 inside the kiai.
+    let (harness, _) = open_with(&scratch, DEFAULT_SIZE, |t| {
+        t.replace("0,500,4,1,0,100,1,0", "0,500,4,1,0,100,1,0\n1000,-100,4,1,0,100,0,1\n2000,-100,4,1,0,100,0,0")
+            .replace("[Metadata]", "[Editor]\nBookmarks: 1000,1500\n\n[Metadata]")
+    });
+    let sections = harness.state().app.overview_sections();
+    let starts: Vec<_> = sections.iter().filter(|s| s.start == 1000.0 || s.start == 1500.0).collect();
+    assert!(starts.len() == 2 && starts.iter().all(|s| s.kind == SectionKind::Kiai), "both bookmarks start kiai sections: {sections:?}");
+    let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
+    let m = harness.state().overview.view.mapping(ruler_rect.left() + HEADER_W, ruler_rect.width() - HEADER_W, duration(&harness));
+    let texts = texts_in(&harness, ruler_rect);
+    let all = shapes(&harness);
+    let accent = theme::palette().accent;
+    for (label, ms) in [("Bookmark 1", 1000.0), ("Bookmark 2", 1500.0)] {
+        let x = m.x_of(ms);
+        let found = texts.iter().find(|(_, t)| t == label).unwrap_or_else(|| panic!("{label} divider label: {texts:?}"));
+        assert!((found.0 - x).abs() < 5.0, "{label} at {ms} ms: {found:?}");
+        let divider = all.iter().any(|s| matches!(s, egui::Shape::LineSegment { points, stroke } if stroke.color == accent && (points[0].x - x).abs() < 0.5 && (points[1].x - x).abs() < 0.5));
+        assert!(divider, "{label} divider line at x {x}");
+    }
+}
+
+#[test]
+fn zoom_keys_change_the_zoom() {
+    let scratch = Scratch::new("overview-zoom-keys");
+    let (mut harness, _) = open(&scratch);
+    let zoom = |harness: &Harness<'_, Native>| harness.state().overview.view.zoom;
+    assert_eq!(zoom(&harness), view::MIN_ZOOM);
+    // The editor's zoom keys: zoomIn (H) and zoomOut (G).
+    harness.key_press(egui::Key::H);
+    harness.run_steps(2);
+    assert!((zoom(&harness) - view::ZOOM_STEP).abs() < 1e-4, "zoom in: {}", zoom(&harness));
+    for _ in 0..20 {
+        harness.key_press(egui::Key::H);
+    }
+    harness.run_steps(2);
+    assert_eq!(zoom(&harness), view::MAX_ZOOM, "zoom in stops at the maximum");
+    for _ in 0..20 {
+        harness.key_press(egui::Key::G);
+    }
+    harness.run_steps(2);
+    assert_eq!(zoom(&harness), view::MIN_ZOOM, "zoom out stops at the minimum");
+    assert_eq!(harness.state().overview.screen, Screen::Overview);
+}
+
+#[test]
+fn tab_never_focuses_the_ruler() {
+    let scratch = Scratch::new("overview-ruler-focus");
+    let (mut harness, _) = open(&scratch);
+    let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
+    click_at(&mut harness, egui::pos2(ruler_rect.left() + HEADER_W + 40.0, ruler_rect.center().y), 1);
+    for _ in 0..40 {
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(2);
+        assert!(!harness.get_by_label(ruler::LABEL).is_focused(), "the ruler took keyboard focus");
+    }
+}
+
+/// Presses `button` at `from`, moves to `to` in four steps and releases.
+fn drag(harness: &mut Harness<'_, Native>, button: egui::PointerButton, from: egui::Pos2, to: egui::Pos2) {
+    harness.input_mut().events.push(egui::Event::PointerMoved(from));
+    harness.step();
+    harness.input_mut().events.push(egui::Event::PointerButton { pos: from, button, pressed: true, modifiers: egui::Modifiers::NONE });
+    harness.step();
+    for f in [0.25, 0.5, 0.75, 1.0] {
+        harness.input_mut().events.push(egui::Event::PointerMoved(from + (to - from) * f));
+        harness.step();
+    }
+    harness.input_mut().events.push(egui::Event::PointerButton { pos: to, button, pressed: false, modifiers: egui::Modifiers::NONE });
+    harness.run_steps(2);
+}
+
+#[test]
+fn middle_drag_on_ruler_scrolls_and_holds_follow() {
+    let scratch = Scratch::new("overview-ruler-middle");
+    let (mut harness, _) = open(&scratch);
+    set_view(&mut harness, 8.0, 0.0);
+    let position = harness.state().app.position_ms();
+    let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
+    let lane_w = ruler_rect.width() - HEADER_W;
+    let from = egui::pos2(ruler_rect.left() + HEADER_W + lane_w * 0.75, ruler_rect.center().y);
+    drag(&mut harness, egui::PointerButton::Middle, from, from - egui::vec2(200.0, 0.0));
+    let v = harness.state().overview.view;
+    let moved = v.scroll * f64::from(lane_w) * 8.0;
+    assert!(moved > 150.0 && moved <= 200.5, "dragging 200 px left scrolls about 200 px later: {moved}");
+    assert!(v.user_at.is_some(), "the drag holds the follow");
+    assert_eq!(harness.state().app.position_ms(), position, "middle-drag never seeks");
+    // While playing, the held view does not jump to the playhead at once.
+    harness.state_mut().app.set_simulated_playing_for_tests(Some(true));
+    harness.run_steps(2);
+    assert_eq!(harness.state().overview.view.scroll, v.scroll, "held after the middle-drag");
+    harness.state_mut().app.set_simulated_playing_for_tests(None);
+}
+
+#[test]
+fn dragging_zoom_slider_zooms_and_keeps_screen_keys() {
+    let scratch = Scratch::new("overview-zoom-slider");
+    let (mut harness, _) = open_with(&scratch, CRAMPED_SIZE, |t| t);
+    let slider = harness.get_by_role_and_label(egui::accesskit::Role::Slider, "Zoom").rect();
+    let kiai = harness.get_by_label("Kiai").rect();
+    assert!(!slider.intersects(kiai), "the slider {slider:?} never covers the Kiai legend {kiai:?}");
+    drag(&mut harness, egui::PointerButton::Primary, egui::pos2(slider.left() + 1.0, slider.center().y), egui::pos2(slider.right() - 1.0, slider.center().y));
+    let zoom = harness.state().overview.view.zoom;
+    assert!(zoom > 7.0, "dragging to the right end zooms in: {zoom}");
+    assert!(harness.query_by_label(&format!("{zoom:.1}×")).is_some(), "the value label shows {zoom:.1}×");
+    // The screen keys still work after the drag: Down selects a row, Enter opens it.
+    let before = harness.state().overview.selected.clone();
+    harness.key_press(egui::Key::ArrowDown);
+    harness.run_steps(2);
+    let selected = harness.state().overview.selected.clone();
+    assert!(selected.is_some() && selected != before, "Down moves the selection after the slider drag: {selected:?}");
+    let path = selected.unwrap();
+    harness.key_press(egui::Key::Enter);
+    step_until(&mut harness, Duration::from_secs(10), |n| n.overview.screen == Screen::Editor && n.app.document().is_some_and(|d| d.path == path) && !n.app.is_busy());
+    assert_eq!(harness.state().overview.screen, Screen::Editor, "Enter opens the selected row");
+}

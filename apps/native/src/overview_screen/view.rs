@@ -10,6 +10,8 @@ use std::path::PathBuf;
 
 pub(crate) const MIN_ZOOM: f32 = 1.0;
 pub(crate) const MAX_ZOOM: f32 = 8.0;
+/// One press of the editor's zoom keys (`zoomIn` / `zoomOut`), the editor's own 1.3 step.
+pub(crate) const ZOOM_STEP: f32 = 1.3;
 /// Above this zoom the visible hits are drawn as shapes over the texture (plan § 8.2 M7).
 pub(crate) const SHAPES_ABOVE: f32 = 2.0;
 /// Seconds after a manual scroll during which the view does not follow the playhead.

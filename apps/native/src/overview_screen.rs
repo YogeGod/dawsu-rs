@@ -166,8 +166,8 @@ impl Native {
         self.app.request_open(path);
     }
 
-    /// The Overview's keys (§ 8.1 C1): Up/Down select, Enter opens, and only the Space, Save,
-    /// Open and Help commands of the keymap run. Nothing else reaches the editor's keymap.
+    /// The Overview's keys (§ 8.1 C1): Up/Down select, Enter opens, the editor's zoom keys zoom,
+    /// and only the Space, Save, Open and Help commands of the keymap run. Nothing else reaches the editor's keymap.
     pub(crate) fn overview_keys(&mut self, ctx: &egui::Context) -> Option<Ask> {
         let ov = self.app.mapset_overview();
         let paths: Vec<PathBuf> = ov.rows.iter().map(|r| r.path.clone()).collect();
@@ -199,6 +199,17 @@ impl Native {
             _ => None,
         }).collect());
         for chord in presses {
+            // The editor's zoom keys (keymap `zoomIn` / `zoomOut`) zoom the Overview here.
+            let zoom = self.app.keymap().commands_for(chord.combination()).find_map(|id| match id {
+                "zoomIn" => Some(view::ZOOM_STEP),
+                "zoomOut" => Some(1.0 / view::ZOOM_STEP),
+                _ => None,
+            });
+            if let Some(factor) = zoom {
+                let v = &mut self.overview.view;
+                v.set_zoom(v.zoom * factor);
+                continue;
+            }
             let safe = self.app.keymap().commands_for(chord.combination()).any(|id| matches!(id, "play" | "stop" | "save" | "open" | "help" | "importOsz"));
             if safe {
                 self.app.key(chord);
@@ -349,7 +360,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
             if is_master {
                 let tag = Rect::from_min_size(pos2(header_right - 56.0, rect.top() + 8.0), vec2(48.0, 16.0));
                 painter.rect_filled(tag, 3.0, p.warning);
-                painter.text(tag.center(), egui::Align2::CENTER_CENTER, MASTER, crate::theme::semibold(10.0), egui::Color32::from_rgb(0x09, 0x09, 0x0b));
+                painter.text(tag.center(), egui::Align2::CENTER_CENTER, MASTER, crate::theme::semibold(10.0), p.accent_ink);
                 header_right = tag.left() - 4.0;
             }
             let header = painter.with_clip_rect(Rect::from_min_max(rect.min, pos2(header_right, rect.bottom())).intersect(painter.clip_rect()));
