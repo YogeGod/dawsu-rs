@@ -8,6 +8,9 @@ use serde::Serialize;
 use std::fs;
 use std::path::Path;
 
+mod format_rules;
+pub use format_rules::MAX_SAMPLE_RATE_HZ;
+
 /// osu! Ranking Criteria minimum length for non-silent hitsound samples.
 pub const MIN_DURATION_MS: f64 = 25.0;
 /// Maximum delay from sample start to 50% of peak amplitude before a hit feels noticeably late.
@@ -41,6 +44,10 @@ pub enum SampleHealthIssue {
     NonStandardSilence { bytes: usize },
     /// BS.1770 4x oversampled true peak exceeds -0.3 dBTP.
     TruePeakHot { true_peak_dbtp: f32 },
+    /// Active hitsound stored as MP3 (osu! Ranking Criteria allow WAV or OGG only).
+    Mp3ActiveHitsound,
+    /// Sample rate above 48 kHz.
+    SampleRateTooHigh { hz: u32 },
 }
 
 impl SampleHealthIssue {
@@ -61,6 +68,13 @@ impl SampleHealthIssue {
             ),
             Self::TruePeakHot { true_peak_dbtp } => format!(
                 "{name} reaches {true_peak_dbtp:+.1} dBTP (above -0.3 dBTP) — inter-sample clipping risk in lossy decode or playback."
+            ),
+            Self::Mp3ActiveHitsound => format!(
+                "{name} is an MP3 — osu! wants hitsounds as WAV or OGG, never MP3. Convert it before you submit."
+            ),
+            Self::SampleRateTooHigh { hz } => format!(
+                "{name} uses a {} kHz sample rate — osu! wants hitsounds at 48 kHz or lower. Resample it to 44.1 or 48 kHz.",
+                f64::from(hz) / 1000.0
             ),
         }
     }
