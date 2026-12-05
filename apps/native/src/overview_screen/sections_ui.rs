@@ -101,7 +101,7 @@ pub(crate) fn strip(ui: &mut egui::Ui, app: &Application, view: &View, cache: &m
             }
         }
         if cycle.is_some_and(|(a, b)| (a - s.start).abs() < 0.5 && (b - s.end).abs() < 0.5) {
-            lane_painter.rect_stroke(r, 2.0, egui::Stroke::new(1.5, super::listen::AMBER), egui::StrokeKind::Inside);
+            lane_painter.rect_stroke(r, 2.0, egui::Stroke::new(1.5, p.cycle), egui::StrokeKind::Inside);
         }
     }
     let response = response.on_hover_text("Click to show this section · Double-click to cycle it");

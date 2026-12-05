@@ -20,7 +20,6 @@ mod inspector_entry;
 mod lane_select;
 mod mapset_volume_lane;
 mod overview_screen;
-mod overview_listen_sections;
 mod overview_ruler_zoom;
 mod media_browser;
 mod palette_menus_prefs_modes;
@@ -34,6 +33,7 @@ mod volume_handles;
 mod wave1_bugs;
 mod wave2_layout;
 mod zoom_sliders;
+mod overview_listen_sections;
 
 use crate::{Native, theme, updater};
 use dawsu_application::Application;

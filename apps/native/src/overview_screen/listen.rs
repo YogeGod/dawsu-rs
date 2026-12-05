@@ -10,8 +10,6 @@ use eframe::egui::{self, Rect, Sense, pos2, vec2};
 
 /// The `S` button's size (plan § 3.4).
 pub(crate) const S_SIZE: f32 = 16.0;
-/// The Cycle amber (`#ffd60a`, vault `design/ui-spec.md`).
-pub(crate) const AMBER: egui::Color32 = egui::Color32::from_rgb(0xff, 0xd6, 0x0a);
 /// The `S` button's hover text.
 pub(crate) const S_TOOLTIP: &str = "Listen to this difficulty only. Plays the saved file. A lane solo in the editor also silences its other lanes.";
 
@@ -57,8 +55,8 @@ pub(crate) fn s_button(ui: &egui::Ui, app: &Application, row: Rect, diff: &DiffS
         info
     });
     let (fill, ink) = match look {
-        Look::Lit => (AMBER, egui::Color32::BLACK),
-        Look::Heard => (AMBER.gamma_multiply(0.25), p.text),
+        Look::Lit => (p.warning, p.accent_ink),
+        Look::Heard => (p.warning.gamma_multiply(0.25), p.text),
         Look::Plain if response.hovered() => (p.hover, p.text),
         Look::Plain => (p.canvas, p.text),
         Look::Off => (p.canvas, p.disabled),
@@ -95,12 +93,13 @@ pub(crate) fn label_text(app: &Application) -> Option<String> {
 /// The amber label in the header (named by its text); a click asks to go back to the open
 /// difficulty.
 pub(crate) fn label(ui: &mut egui::Ui, text: &str) -> Option<Ask> {
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::proportional(12.0), AMBER);
+    let amber = crate::theme::palette().warning;
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::proportional(12.0), amber);
     let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(8.0, 4.0), Sense::CLICK);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
     if response.hovered() {
         ui.painter().rect_filled(rect, 3.0, crate::theme::palette().hover);
     }
-    ui.painter().galley(rect.min + vec2(4.0, 2.0), galley, AMBER);
+    ui.painter().galley(rect.min + vec2(4.0, 2.0), galley, amber);
     response.on_hover_text("Go back to the open difficulty").clicked().then_some(Ask::Solo(None))
 }
