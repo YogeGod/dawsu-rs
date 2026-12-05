@@ -1,0 +1,507 @@
+//! P3-05 S5a: the reviewed "Write volume curves" path (`mapset_overview/volume_write.rs`,
+//! `output/volume_plan.rs`). Copied fixtures in a scratch folder only. The write tests run with
+//! `clean_redundant_greenlines` off and on.
+
+use super::*;
+use crate::mapset_overview::volume_curves::CurveLoad;
+use crate::mapset_overview::volume_write::{NOTHING_TO_WRITE, ONE_WAY, SAVE_FIRST};
+use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope};
+use dawsu_hitsounding::volume_group::CurveEdit;
+use dawsu_hitsounding::volume_raster::{RasterError, rasterize};
+
+/// Four circles and a slider; a red line at 100 % and a green line at 90 %. `redundant` adds a green line after every
+/// object that repeats the values in force.
+fn map(version: &str, redundant: bool) -> String {
+    let extra = if redundant { "6000,-100,4,1,0,90,0,0\n" } else { "" };
+    format!(
+        "osu file format v14\n[General]\nMode:0\nSampleSet:Normal\n[Metadata]\nVersion:{version}\nCreator:m\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n[TimingPoints]\n0,500,4,1,0,100,1,0\n900,-100,4,1,0,90,0,0\n{extra}[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n256,192,3000,1,0,0:0:0:0:\n256,192,4000,1,0,0:0:0:0:\n100,100,5000,2,0,L|200:100,1,140\n"
+    )
+}
+
+fn diff_name(version: &str) -> String {
+    format!("Artist - Song (m) [{version}].osu")
+}
+
+fn poll_until(app: &mut Application, what: &str, mut done: impl FnMut(&mut Application) -> bool) {
+    for _ in 0..5000 {
+        app.poll();
+        if done(app) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+struct Set {
+    scratch: Scratch,
+    folder: PathBuf,
+    paths: Vec<PathBuf>,
+    app: Application,
+}
+
+impl Set {
+    fn backups(&self) -> PathBuf {
+        self.scratch.path("backups")
+    }
+
+    fn bytes(&self) -> Vec<Vec<u8>> {
+        self.paths.iter().map(|p| std::fs::read(p).unwrap()).collect()
+    }
+
+    fn backup_count(&self) -> usize {
+        backup_files(&self.backups()).len()
+    }
+
+    /// Sets the curve of `paths[i]` to `points` (`(time, volume)`, linear).
+    fn curve(&mut self, i: usize, points: &[(i64, u32)]) {
+        for &(time_ms, volume) in points {
+            assert!(self.app.volume_curve_edit(&self.paths[i], CurveEdit::Add { time_ms, volume, curve: CurveKind::Linear }));
+        }
+    }
+
+    fn clear(&mut self, i: usize) {
+        let times: Vec<i64> = self.app.volume_curves().curve(&self.paths[i]).map(|c| c.points.iter().map(|p| p.time_ms).collect()).unwrap_or_default();
+        for time_ms in times {
+            assert!(self.app.volume_curve_edit(&self.paths[i], CurveEdit::Remove { time_ms }));
+        }
+        assert!(self.app.volume_curves().curve(&self.paths[i]).is_none_or(VolumeEnvelope::is_empty));
+    }
+
+    /// Plans a Write and waits for the review (or the refusal).
+    fn plan(&mut self) {
+        self.app.error = None;
+        self.app.write_volume_curves();
+        wait(&mut self.app);
+    }
+
+    fn apply(&mut self) {
+        let backups = self.backups();
+        self.app.apply_output_in(backups);
+        wait(&mut self.app);
+    }
+
+    /// Plans, checks the review, applies, and waits until the open difficulty shows the disk.
+    fn write(&mut self) {
+        self.plan();
+        assert!(self.app.error.is_none(), "{:?}", self.app.error);
+        assert!(self.app.output_review.is_some());
+        self.apply();
+        assert!(self.app.error.is_none(), "{:?}", self.app.error);
+        self.settle();
+    }
+
+    /// Waits until the open difficulty holds the bytes on disk (the watcher reloads it).
+    fn settle(&mut self) {
+        let open = self.paths[0].clone();
+        poll_until(&mut self.app, "the open difficulty to reload", |a| {
+            !a.busy && a.document.as_ref().is_some_and(|d| d.file.original_bytes() == std::fs::read(&open).unwrap().as_slice())
+        });
+    }
+
+    fn nothing_to_write(&mut self) {
+        self.plan();
+        assert_eq!(self.app.error.as_deref(), Some(format!("{NOTHING_TO_WRITE}.").as_str()));
+        assert!(self.app.output_review.is_none());
+    }
+}
+
+/// The bytes of every backup under `root` (backups sit in one folder per mapset folder).
+fn backup_files(root: &Path) -> Vec<Vec<u8>> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() {
+            found.extend(backup_files(&entry.path()));
+        } else if kind.is_file() {
+            found.push(std::fs::read(entry.path()).unwrap());
+        }
+    }
+    found
+}
+
+/// A mapset `Songs/Set` with one difficulty per version (the first is opened), the panel shown
+/// and the curves loaded.
+fn set(name: &str, versions: &[&str], clean: bool, redundant: bool) -> Set {
+    let scratch = Scratch::new(name);
+    let folder = scratch.path("Songs/Set");
+    std::fs::create_dir_all(&folder).unwrap();
+    let paths: Vec<PathBuf> = versions
+        .iter()
+        .map(|v| {
+            let path = folder.join(diff_name(v));
+            std::fs::write(&path, map(v, redundant)).unwrap();
+            path
+        })
+        .collect();
+    open_set(scratch, folder, paths, clean)
+}
+
+fn open_set(scratch: Scratch, folder: PathBuf, paths: Vec<PathBuf>, clean: bool) -> Set {
+    let prefs = Preferences { clean_redundant_greenlines: clean, ..Preferences::default() };
+    let mut app = Application::create(prefs, false, None, None, false, scratch.path("data"));
+    app.open_now(OpenSource::Map(paths[0].clone()));
+    poll_until(&mut app, "the open", |a| !a.busy);
+    assert!(app.error.is_none(), "{:?}", app.error);
+    let rows = paths.len();
+    poll_until(&mut app, "the curves to load", |a| {
+        a.request_mapset_overview(true, None);
+        a.volume_curves().load_state() == CurveLoad::Ready && a.mapset_overview().rows.len() == rows
+    });
+    Set { scratch, folder, paths, app }
+}
+
+/// `(x, y, time, type)` of every hit object, in file order.
+fn objects(bytes: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(bytes);
+    let objects = text.split_once("[HitObjects]").map_or("", |(_, rest)| rest);
+    objects
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.split(',').take(4).collect::<Vec<_>>().join(","))
+        .collect()
+}
+
+#[test]
+fn write_volume_curves_plans_off_the_ui_thread() {
+    for clean in [false, true] {
+        let mut s = set("volume-write-thread", &["A", "B"], clean, false);
+        s.curve(0, &[(1000, 50), (3000, 50)]);
+        s.app.write_volume_curves();
+        // The call returns at once: the plan is built on the review worker and only a poll
+        // delivers it.
+        assert!(s.app.busy, "planning runs on a worker");
+        assert!(s.app.output_review.is_none(), "no review before the worker finishes");
+        wait(&mut s.app);
+        assert!(s.app.output_review.is_some(), "{:?}", s.app.error);
+    }
+}
+
+#[test]
+fn write_volume_curves_shows_review_and_writes_nothing_before_apply() {
+    for clean in [false, true] {
+        let mut s = set("volume-write-review", &["A", "B"], clean, false);
+        let before = s.bytes();
+        s.curve(0, &[(1000, 50), (3000, 50)]);
+        s.curve(1, &[(1000, 70), (3000, 70)]);
+        s.plan();
+        let plan = s.app.output_review.as_ref().expect("a review");
+        assert_eq!(plan.label, "Write volume curves");
+        assert_eq!(plan.files.len(), 2);
+        assert!(plan.details.iter().any(|d| d == ONE_WAY), "{:?}", plan.details);
+        assert_eq!(s.bytes(), before, "nothing is written before the review is applied");
+        assert_eq!(s.backup_count(), 0);
+        s.apply();
+        assert!(s.app.error.is_none(), "{:?}", s.app.error);
+        let after = s.bytes();
+        assert_ne!(after[0], before[0]);
+        assert_ne!(after[1], before[1]);
+    }
+}
+
+#[test]
+fn write_makes_backups_first() {
+    for clean in [false, true] {
+        let mut s = set("volume-write-backups", &["A", "B"], clean, false);
+        let before = s.bytes();
+        s.curve(0, &[(1000, 50), (3000, 50)]);
+        s.curve(1, &[(1000, 70), (3000, 70)]);
+        s.write();
+        let backups = backup_files(&s.backups());
+        for original in &before {
+            assert!(backups.contains(original), "every written difficulty has a backup of its old bytes");
+        }
+    }
+}
+
+#[test]
+fn second_write_changes_nothing() {
+    for clean in [false, true] {
+        let mut s = set("volume-write-twice", &["A", "B"], clean, false);
+        s.curve(0, &[(1000, 50), (3000, 50)]);
+        s.curve(1, &[(1000, 70), (2000, 30), (3000, 90)]);
+        s.write();
+        let first = s.bytes();
+        s.nothing_to_write();
+        assert_eq!(s.bytes(), first, "a second Write with the same curves changes no byte");
+    }
+}
+
+#[test]
+fn second_write_changes_nothing_on_a_copied_save_pack_map() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/save-pack/owner/catalyst-impetus-std.osu");
+    for clean in [false, true] {
+        let scratch = Scratch::new("volume-write-twice-catalyst");
+        let folder = scratch.path("Songs/Set");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("catalyst.osu");
+        std::fs::copy(&fixture, &path).unwrap();
+        let mut s = open_set(scratch, folder, vec![path], clean);
+        s.curve(0, &[(4480, 30), (60_000, 80), (120_000, 40), (200_000, 100)]);
+        let before = s.bytes();
+        s.write();
+        let first = s.bytes();
+        assert_ne!(first, before);
+        assert_eq!(objects(&first[0]), objects(&before[0]));
+        s.nothing_to_write();
+        assert_eq!(s.bytes(), first);
+    }
+}
+
+#[test]
+fn clearing_a_curve_and_writing_changes_nothing() {
+    for clean in [false, true] {
+        let mut s = set("volume-write-clear", &["A", "B"], clean, false);
+        s.curve(0, &[(1000, 50), (3000, 50)]);
+        s.curve(1, &[(1000, 70), (3000, 70)]);
+        s.write();
+        let written = s.bytes();
+        // One curve cleared: the other is already written, so nothing changes.
+        s.clear(0);
+        s.nothing_to_write();
+        assert_eq!(s.bytes(), written, "clearing a curve restores nothing (a Write is one-way)");
+        s.clear(1);
+        s.nothing_to_write();
+        assert_eq!(s.bytes(), written);
+    }
+}
+
+#[test]
+fn write_with_no_changes_says_nothing_to_write() {
+    for clean in [false, true] {
+        let mut s = set("volume-write-nothing", &["A", "B"], clean, false);
+        let before = s.bytes();
+        // No curves at all.
+        s.nothing_to_write();
+        // A curve at the volume already in force changes no line.
+        s.curve(0, &[(1000, 90), (3000, 90)]);
+        s.nothing_to_write();
+        assert_eq!(s.bytes(), before);
+        assert_eq!(s.backup_count(), 0);
+    }
+}
+
+#[test]
+fn dirty_open_diff_is_refused() {
+    for clean in [false, true] {
+        let mut s = set("volume-write-dirty", &["A", "B"], clean, false);
+        let before = s.bytes();
+        s.curve(1, &[(1000, 50), (3000, 50)]);
+        s.app.document.as_mut().unwrap().composer.apply("Draw a clap", |hits| {
+            hits.add_hit(dawsu_hitsounding::MomentId(0), skin(SampleSet::Soft, Hitsound::Clap));
+        });
+        assert!(s.app.is_dirty());
+        s.app.write_volume_curves();
+        assert!(!s.app.busy, "refused before planning");
+        assert_eq!(s.app.error.as_deref(), Some(format!("{SAVE_FIRST}.").as_str()));
+        assert!(s.app.output_review.is_none());
+        assert_eq!(s.bytes(), before);
+    }
+}
+
+#[test]
+fn failed_self_check_writes_nothing() {
+    for clean in [false, true] {
+        let mut s = set("volume-write-selfcheck", &["A", "B"], clean, false);
+        let before = s.bytes();
+        s.curve(0, &[(1000, 50), (3000, 50)]);
+        s.curve(1, &[(1000, 50), (3000, 50)]);
+        s.app.write_volume_curves_with(|_, _, _| {
+            Err(RasterError::SelfCheck { time_ms: Some(1000.0), detail: "test failure".into() })
+        });
+        wait(&mut s.app);
+        let error = s.app.error.clone().unwrap_or_default();
+        assert!(error.contains("self-check failed") && error.contains("Nothing was written"), "{error}");
+        assert!(s.app.output_review.is_none(), "no plan after a failed self-check");
+        assert_eq!(s.bytes(), before);
+        assert_eq!(s.backup_count(), 0);
+    }
+}
+
+#[test]
+fn write_never_adds_moves_or_removes_objects() {
+    for clean in [false, true] {
+        let mut s = set("volume-write-objects", &["A", "B"], clean, true);
+        let before = s.bytes();
+        s.curve(0, &[(1000, 20), (2000, 90), (5000, 40)]);
+        s.curve(1, &[(500, 60), (6000, 60)]);
+        s.write();
+        for (old, new) in before.iter().zip(s.bytes()) {
+            assert_ne!(old, &new);
+            assert_eq!(objects(old), objects(&new), "same objects at the same times and places");
+        }
+    }
+}
+
+#[test]
+fn volume_write_runs_pre_write_verification() {
+    for clean in [false, true] {
+        let mut s = set("volume-write-verify", &["A", "B"], clean, false);
+        let before = s.bytes();
+        s.curve(0, &[(1000, 50), (3000, 50)]);
+        s.curve(1, &[(1000, 50), (3000, 50)]);
+        s.plan();
+        // Tamper with the reviewed plan: drop a hit object from the second file.
+        let mut plan = s.app.output_review.take().expect("a review");
+        let text = String::from_utf8(plan.files[1].file.to_bytes()).unwrap();
+        let cut = text.replace("256,192,4000,1,0,0:0:0:0:\n", "");
+        assert_ne!(cut, text);
+        plan.files[1].replace_file(dawsu_osu_format::OsuFile::read(cut.into_bytes()).file);
+        s.app.output_review = Some(plan);
+        s.apply();
+        let error = s.app.error.clone().unwrap_or_default();
+        assert!(error.contains("Save verification stopped before writing"), "{error}");
+        assert_eq!(s.bytes(), before, "no file is written when one fails verification");
+        assert_eq!(s.backup_count(), 0);
+    }
+}
+
+#[test]
+fn file_changed_on_disk_after_planning_is_refused() {
+    for clean in [false, true] {
+        let mut s = set("volume-write-changed", &["A", "B"], clean, false);
+        s.curve(0, &[(1000, 50), (3000, 50)]);
+        s.curve(1, &[(1000, 50), (3000, 50)]);
+        s.plan();
+        assert!(s.app.output_review.is_some());
+        let changed = map("B", true);
+        std::fs::write(&s.paths[1], &changed).unwrap();
+        let before = s.bytes();
+        s.apply();
+        let error = s.app.error.clone().unwrap_or_default();
+        assert!(error.contains("changed since this review"), "{error}");
+        assert_eq!(s.bytes(), before);
+        assert_eq!(std::fs::read(&s.paths[1]).unwrap(), changed.as_bytes());
+    }
+}
+
+#[test]
+fn redundant_lines_are_counted_with_cleanup_off_and_removed_with_cleanup_on() {
+    let cleanup = |bytes: &[u8]| {
+        dawsu_hitsounding::cleanup::clean_up_green_lines(&dawsu_osu_format::OsuFile::read(bytes.to_vec()).file).removed
+    };
+    // Off: the review counts the lines and the Write keeps them.
+    let mut s = set("volume-write-redundant-off", &["A"], false, true);
+    s.curve(0, &[(1000, 50), (3000, 50)]);
+    s.plan();
+    let plan = s.app.output_review.as_ref().expect("a review");
+    let n = cleanup(&plan.files[0].file.to_bytes());
+    assert!(n > 0);
+    let expected = format!(
+        "{n} green lines no longer change any volume; turn on Clean redundant green lines to remove them on write."
+    );
+    assert!(plan.details.contains(&expected), "{:?}", plan.details);
+    s.apply();
+    s.settle();
+    assert_eq!(cleanup(&s.bytes()[0]), n, "cleanup off keeps them");
+    // On: the Write removes them and the review says so.
+    let mut s = set("volume-write-redundant-on", &["A"], true, true);
+    s.curve(0, &[(1000, 50), (3000, 50)]);
+    s.plan();
+    let plan = s.app.output_review.as_ref().expect("a review");
+    assert!(plan.details.iter().any(|d| d.starts_with("Removed ") && d.contains("redundant")), "{:?}", plan.details);
+    assert!(!plan.details.iter().any(|d| d.contains("no longer change any volume")));
+    s.apply();
+    s.settle();
+    assert_eq!(cleanup(&s.bytes()[0]), 0, "cleanup on removes them");
+}
+
+#[test]
+fn save_after_volume_write_with_no_edits_changes_no_byte() {
+    for clean in [false, true] {
+        let mut s = set("volume-write-save", &["A", "B"], clean, false);
+        s.curve(0, &[(1000, 50), (3000, 50)]);
+        s.curve(1, &[(1000, 70), (3000, 70)]);
+        s.write();
+        let written = s.bytes();
+        assert!(!s.app.is_dirty(), "the open difficulty is reloaded, not dirty");
+        let backups = s.backups();
+        save_through_summary(&mut s.app, backups);
+        assert_eq!(s.bytes(), written, "Save after a Write with no edits changes no byte");
+    }
+}
+
+#[test]
+fn review_lists_lines_added_and_edited_per_difficulty() {
+    for clean in [false, true] {
+        let mut s = set("volume-write-lines", &["A", "B"], clean, false);
+        let before = s.bytes();
+        s.curve(0, &[(1000, 50), (3000, 50)]);
+        s.curve(1, &[(1000, 30), (2000, 80), (4000, 60)]);
+        let curves = s.app.volume_curves().curves().clone();
+        s.plan();
+        let plan = s.app.output_review.as_ref().expect("a review");
+        let disk = crate::pending::listing(&s.folder, &crate::pending::Pending::default()).unwrap();
+        for (i, path) in s.paths.iter().enumerate() {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let curve = &curves[&name.to_lowercase()];
+            let raster = rasterize(&dawsu_osu_format::OsuFile::read(before[i].clone()).file, curve, &disk).unwrap();
+            assert!(raster.added + raster.edited_lines > 0);
+            let line = format!(
+                "{name}: {} green lines added, {} green lines edited, {} object lines changed; {} sounds too close to the sound before and {} sounds before the first timing line keep their volume.",
+                raster.added,
+                raster.edited_lines,
+                raster.edited_objects,
+                raster.too_close.len(),
+                raster.before_first_line.len()
+            );
+            assert!(plan.details.contains(&line), "missing {line:?} in {:?}", plan.details);
+        }
+        assert_eq!(plan.details.iter().filter(|d| *d == ONE_WAY).count(), 1);
+        // The review the native app shows lists the same lines.
+        let view = crate::view::snapshot_view(&s.app, false).review.expect("a review snapshot");
+        let shown = serde_json::to_value(&view).unwrap();
+        assert!(shown["details"].as_array().unwrap().iter().any(|d| d == ONE_WAY), "{shown}");
+    }
+}
+
+/// Step 0 measurement: planning a Write over ten copied save-pack difficulties.
+#[test]
+fn write_volume_curves_plans_ten_copied_difficulties() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/save-pack/owner/catalyst-impetus-std.osu");
+    let scratch = Scratch::new("volume-write-ten");
+    let folder = scratch.path("Songs/Set");
+    std::fs::create_dir_all(&folder).unwrap();
+    let paths: Vec<PathBuf> = (0..10)
+        .map(|i| {
+            let path = folder.join(format!("catalyst-{i}.osu"));
+            std::fs::copy(&fixture, &path).unwrap();
+            path
+        })
+        .collect();
+    let mut s = open_set(scratch, folder, paths, false);
+    for i in 0..10 {
+        s.curve(i, &[(4480, 30), (120_000, 90)]);
+    }
+    let start = Instant::now();
+    s.app.write_volume_curves();
+    for _ in 0..60_000 {
+        s.app.poll();
+        if !s.app.busy {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let elapsed = start.elapsed();
+    eprintln!("planning a Write over 10 copied difficulties took {elapsed:?}");
+    assert!(s.app.output_review.as_ref().is_some_and(|p| p.files.len() == 10), "{:?}", s.app.error);
+}
+
+#[test]
+fn own_volume_circle_is_written_through_verification() {
+    for clean in [false, true] {
+        let scratch = Scratch::new("volume-write-own");
+        let folder = scratch.path("Songs/Set");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(diff_name("A"));
+        let text = map("A", false).replace("256,192,2000,1,0,0:0:0:0:", "256,192,2000,1,0,0:0:0:60:");
+        std::fs::write(&path, &text).unwrap();
+        let mut s = open_set(scratch, folder, vec![path], clean);
+        s.curve(0, &[(1000, 50), (3000, 50)]);
+        s.write();
+        let after = String::from_utf8(s.bytes()[0].clone()).unwrap();
+        assert!(!after.contains("256,192,2000,1,0,0:0:0:60:"), "the own volume follows the curve");
+        assert_eq!(objects(after.as_bytes()), objects(text.as_bytes()));
+        s.nothing_to_write();
+    }
+}
