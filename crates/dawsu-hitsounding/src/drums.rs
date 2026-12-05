@@ -101,9 +101,12 @@ fn invalid(why: impl Into<String>) -> DrumFileRefusal {
 
 const MAX_NAME_UTF16: usize = 128;
 const MAX_ROWS: usize = 4096;
-const MAX_AUDIO: usize = 512;
-const MAX_AUDIO_BYTES: usize = 32 * 1024 * 1024;
-const MAX_AUDIO_TOTAL: usize = 64 * 1024 * 1024;
+/// Most samples a `.dawsudrum` file may carry.
+pub const MAX_AUDIO: usize = 512;
+/// Largest single sample a `.dawsudrum` file may carry.
+pub const MAX_AUDIO_BYTES: usize = 32 * 1024 * 1024;
+/// Largest total of all samples a `.dawsudrum` file may carry.
+pub const MAX_AUDIO_TOTAL: usize = 64 * 1024 * 1024;
 const MAX_KEY_UTF16: usize = 1100;
 const MAX_MAPS: usize = 64;
 const MAX_MAPSET_ROWS: usize = 16384;

@@ -182,6 +182,14 @@ fn mix_plan(m: &Moment) -> ProblemKind {
     ProblemKind::NeedsSampleMix(m.hits().map(|h| (h.clone(), saved_volume(m.hit_volume(h)))).collect())
 }
 
+/// Whether Save or Copy can write `problem` as a rendered sample mix under `placement`: a
+/// non-empty mix plan on a circle, a spinner end or (with green lines) a slider node.
+pub fn problem_is_mixable(problem: &SaveProblem, placement: Placement) -> bool {
+    (matches!(problem.place, Place::Circle(_) | Place::SpinnerEnd(_))
+        || placement == Placement::GreenLines && matches!(problem.place, Place::SliderNode { .. }))
+        && matches!(&problem.kind, ProblemKind::NeedsSampleMix(layers) if !layers.is_empty())
+}
+
 /// The save problem for layers one moment cannot hold, each at its own volume (more than one
 /// volume, or a lane twice): the sample mix that would play them, as data (ADR 0037 point 4).
 /// Generate and Copy call this for their groups and pile-ups, so mix planning stays here.

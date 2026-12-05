@@ -21,6 +21,8 @@ pub(crate) struct OsuWatch {
     pending_since: Option<(Instant, (u64, SystemTime))>,
     dismissed_bytes: Option<Vec<u8>>,
     sibling_stamps: BTreeMap<PathBuf, (u64, SystemTime)>,
+    /// `sibling_stamps` holds a real snapshot (it may be empty for a one-difficulty set).
+    siblings_initialised: bool,
     siblings_dirty: bool,
 }
 
@@ -34,6 +36,7 @@ impl Default for OsuWatch {
             pending_since: None,
             dismissed_bytes: None,
             sibling_stamps: BTreeMap::new(),
+            siblings_initialised: false,
             siblings_dirty: false,
         }
     }
@@ -52,6 +55,7 @@ impl OsuWatch {
         self.pending_since = None;
         self.dismissed_bytes = None;
         self.sibling_stamps.clear();
+        self.siblings_initialised = false;
         self.siblings_dirty = false;
         self.next_check = Instant::now() + self.check_interval;
     }
@@ -61,6 +65,7 @@ impl OsuWatch {
         self.pending_since = None;
         self.dismissed_bytes = None;
         self.sibling_stamps = snapshot_sibling_stamps(path);
+        self.siblings_initialised = true;
         self.siblings_dirty = false;
         self.next_check = Instant::now() + self.check_interval;
     }
@@ -92,11 +97,12 @@ impl OsuWatch {
         // Also watch sibling `.osu` difficulties in the same mapset folder so live difficulty tabs
         // re-project automatically when the mapper edits another difficulty in osu!.
         let current_siblings = snapshot_sibling_stamps(path);
-        if !self.sibling_stamps.is_empty() && current_siblings != self.sibling_stamps {
+        if !self.siblings_initialised {
+            self.sibling_stamps = current_siblings;
+            self.siblings_initialised = true;
+        } else if current_siblings != self.sibling_stamps {
             self.sibling_stamps = current_siblings;
             self.siblings_dirty = true;
-        } else if self.sibling_stamps.is_empty() {
-            self.sibling_stamps = current_siblings;
         }
 
         let Some(current_stamp) = file_stamp(path) else {
@@ -168,4 +174,27 @@ fn snapshot_sibling_stamps(active_path: &Path) -> BTreeMap<PathBuf, (u64, System
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dawsu_test_support::Scratch;
+
+    #[test]
+    fn osu_watch_flags_first_sibling_added_to_single_diff_set() {
+        let scratch = Scratch::new("osu-watch-first-sibling");
+        let open = scratch.path("Open.osu");
+        std::fs::write(&open, b"osu file format v14\n").unwrap();
+        let mut watch = OsuWatch::default();
+        watch.reset_for(&open);
+        watch.set_timings(Duration::ZERO, Duration::ZERO);
+        assert!(!watch.poll(&open, b"osu file format v14\n"));
+        assert!(!watch.take_siblings_changed());
+
+        std::fs::write(scratch.path("Hitsounds.osu"), b"osu file format v14\n").unwrap();
+        watch.set_timings(Duration::ZERO, Duration::ZERO);
+        assert!(!watch.poll(&open, b"osu file format v14\n"));
+        assert!(watch.take_siblings_changed(), "the first sibling of a one-difficulty set is a change");
+    }
 }

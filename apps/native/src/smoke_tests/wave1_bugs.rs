@@ -981,6 +981,8 @@ fn wave1_item6_color_scheme_preferences_roundtrip_and_live_theme() {
         }
     }
 
+    // Taken before `RestoreDark`, so Dark is back before the next palette test runs.
+    let _palette = super::palette_lock();
     let scratch = Scratch::new("kittest-wave1-color-schemes");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let mut harness = build_harness(&scratch);
@@ -1051,6 +1053,7 @@ fn wave1_item6_color_scheme_preferences_roundtrip_and_live_theme() {
 
 #[test]
 fn wave1_item10_keysound_track_solo_mute_ui_dimming_and_audio() {
+    let _palette = super::palette_lock();
     let scratch = Scratch::new("kittest-wave1-keysound-solo-mute");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let mut harness = build_harness(&scratch);
