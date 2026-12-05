@@ -567,4 +567,68 @@ mod tests {
         assert!(presets.iter().all(|p| p.slots == ["Skin|drum-hitnormal"] && p.size_bytes > 5_000_000));
         assert!(read_preset(&root, &guid(1)).is_err(), "a full read decodes, and refuses");
     }
+
+    #[test]
+    fn i_the_257th_preset_is_refused_and_an_import_with_samples_fails_plainly() {
+        let scratch = Scratch::new("presets-cap");
+        let root = data_root("cap");
+        let dir = presets_dir(&root);
+        fs::create_dir_all(&dir).unwrap();
+        for n in 0..MAX_PRESETS as u64 {
+            let text = format!(
+                "{{\"Id\":\"{id}\",\"Name\":\"P{n}\",\"Rows\":[],\"Audio\":[]}}",
+                id = guid(n + 1),
+            );
+            fs::write(dir.join(format!("{}.dawsudrum", guid(n + 1))), text).unwrap();
+        }
+        assert_eq!(list(&root).len(), MAX_PRESETS);
+        let err = save_preset(&root, "One more", &[], two_audio(1)).unwrap_err();
+        assert_eq!(err, "There are 256 sample presets already. Delete one first.");
+        // An import whose samples cannot be kept fails whole, naming why; nothing is written.
+        let file = scratch.path("kit.dawsudrum");
+        write_fixture(&file, "My kit", two_audio(2));
+        let err = import_drum_file(&root, &file).unwrap_err();
+        assert_eq!(err, "Keeping the drum map's samples: There are 256 sample presets already. Delete one first.");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), MAX_PRESETS);
+        // A map without samples still imports.
+        let plain = scratch.path("plain.dawsudrum");
+        write_fixture(&plain, "Plain", Vec::new());
+        assert_eq!(import_drum_file(&root, &plain).unwrap().rows.len(), 2);
+        // Samples that already are a preset are not refused by the cap.
+        fs::remove_file(dir.join(format!("{}.dawsudrum", guid(1)))).unwrap();
+        let (id, created) = save_preset(&root, "Last", &[], two_audio(3)).unwrap();
+        assert!(created);
+        assert_eq!(save_preset(&root, "Again", &[], two_audio(3)).unwrap(), (id, false));
+    }
+
+    #[test]
+    fn j_a_sample_matching_a_file_in_the_default_samples_folder_is_skipped() {
+        let scratch = Scratch::new("presets-defaults-folder");
+        let root = data_root("defaults-folder");
+        let (defaults, mapset) = (scratch.path("defaults"), scratch.path("mapset"));
+        fs::create_dir_all(&defaults).unwrap();
+        fs::create_dir_all(&mapset).unwrap();
+        let skin_kick = vec![b'R', b'I', b'F', b'F', 42, 0, 1, 2, 3, 4];
+        let own_clap = vec![b'R', b'I', b'F', b'F', 43, 9, 8, 7];
+        fs::write(defaults.join("drum-hitnormal.wav"), &skin_kick).unwrap();
+        fs::write(mapset.join("drum-hitnormal.wav"), &skin_kick).unwrap();
+        fs::write(mapset.join("normal-hitclap.wav"), &own_clap).unwrap();
+        let source = |name: &str, file: &str| SaveSource {
+            name: name.into(),
+            key: format!("BeatmapFile|{file}"),
+            file: SourceFile::Mapset { folder: mapset.clone(), name: file.into() },
+        };
+        let sources = vec![source("Kick", "drum-hitnormal.wav"), source("Clap", "normal-hitclap.wav")];
+        let status = save_kit_as_preset(&root, &defaults, "Mine", sources.clone(), Vec::new()).unwrap();
+        assert!(status.ends_with("Skipped (osu! default or skin sounds): Kick."), "{status}");
+        let presets = list(&root);
+        assert_eq!(presets.len(), 1);
+        let preset = read_preset(&root, &presets[0].id).unwrap();
+        assert_eq!(preset.audio.len(), 1);
+        assert_eq!(preset.audio[0].bytes, own_clap);
+        // Without the folder configured, the same kick is kept.
+        let other = data_root("defaults-folder-off");
+        save_kit_as_preset(&other, Path::new(""), "Mine", sources, Vec::new()).unwrap();
+        assert_eq!(read_preset(&other, &list(&other)[0].id).unwrap().audio.len(), 2);
+    }
 }

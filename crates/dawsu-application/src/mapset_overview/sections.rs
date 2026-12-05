@@ -242,6 +242,30 @@ mod tests {
     }
 
     #[test]
+    fn a_kiai_shorter_than_min_cycle_keeps_its_kind_on_the_merged_section() {
+        use SectionKind::*;
+        let short = MIN_CYCLE_MS / 2.0;
+        // A kiai shorter than a cycle gets no section of its own: its end merges into the next
+        // boundary, and the merged section's middle lies outside the kiai, so it is a Bookmark.
+        let sections = section_regions(&[], &[(2_000.0, 2_000.0 + short)], 5_000.0);
+        assert_eq!(
+            kinds(&sections),
+            vec![(0.0, 2_000.0, Lead), (2_000.0, 5_000.0, Bookmark)]
+        );
+        // A short kiai right before a bookmark: the kiai end merges away, the bookmark stays.
+        let sections =
+            section_regions(&[2_000.0 + MIN_CYCLE_MS], &[(2_000.0, 2_000.0 + short)], 5_000.0);
+        assert_eq!(
+            kinds(&sections),
+            vec![
+                (0.0, 2_000.0, Lead),
+                (2_000.0, 2_000.0 + MIN_CYCLE_MS, Bookmark),
+                (2_000.0 + MIN_CYCLE_MS, 5_000.0, Bookmark)
+            ]
+        );
+    }
+
+    #[test]
     fn markers_past_duration_are_clamped_and_dropped() {
         use SectionKind::*;
         // A kiai running past the end is cut at the end; a bookmark past the end is dropped.
@@ -395,9 +419,11 @@ mod tests {
         // Too short only after clamping to the song length.
         let end = app.duration_ms();
         assert!(app.set_cycle_to_section(end - 1.0, end + 5_000.0).is_err());
-        let err = app.set_cycle_to_section(f64::NAN, 4_000.0).unwrap_err();
-        assert!(!err.is_empty());
-        assert_eq!(unchanged(&app), before);
+        for (start, end) in [(f64::NAN, 4_000.0), (2_000.0, f64::INFINITY), (f64::NEG_INFINITY, 4_000.0)] {
+            let err = app.set_cycle_to_section(start, end).unwrap_err();
+            assert!(err.contains("valid"), "{start}..{end}: {err}");
+            assert_eq!(unchanged(&app), before);
+        }
     }
 
     #[test]
@@ -421,7 +447,9 @@ mod tests {
         let (_scratch, path, mut app) = open_map("sections-bytes");
         let bytes = std::fs::read(&path).unwrap();
         let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
-        for section in app.overview_sections() {
+        let sections = app.overview_sections();
+        assert_eq!(sections.len(), 5, "the loop below must set real cycles: {sections:?}");
+        for section in sections {
             app.set_cycle_to_section(section.start, section.end)
                 .unwrap();
             app.poll();

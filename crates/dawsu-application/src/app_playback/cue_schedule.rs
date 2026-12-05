@@ -308,4 +308,67 @@ mod tests {
         let (_, open_midi) = cues_from_open(&app, &[]);
         assert_eq!(open_midi.iter().map(|c| c.at_ms).collect::<Vec<_>>(), [3000.0]);
     }
+
+    #[test]
+    fn build_cues_filters_midi_by_mute_solo_and_listen_mute() {
+        let scratch = Scratch::new("cue-schedule-midi-filter");
+        let mut app = fixture(&scratch);
+        let hits = app.document().unwrap().composer.hitsounds().clone();
+        let at = hits.moments().iter().position(|m| m.hits().any(|l| *l == whistle())).unwrap();
+        let midi_at = |app: &Application, muted: &[HitKey]| -> Vec<f64> {
+            super::build_cues(app, &hits, muted, |id| app.samples.get(id).cloned()).1.iter().map(|c| c.at_ms).collect()
+        };
+        assert_eq!(midi_at(&app, &[]), [3000.0], "audible and not listen-muted");
+        assert!(midi_at(&app, &[HitKey { moment: at, lane: whistle() }]).is_empty(), "a listen-muted hit sends no note");
+        assert_eq!(midi_at(&app, &[HitKey { moment: at, lane: clap() }]), [3000.0], "another lane's listen mute is not this one's");
+        app.muted.push(whistle());
+        assert!(midi_at(&app, &[]).is_empty(), "a muted lane sends no note");
+        app.muted.clear();
+        app.solo.push(clap());
+        assert!(midi_at(&app, &[]).is_empty(), "a solo outside the lane sends no note");
+        app.solo.push(whistle());
+        assert_eq!(midi_at(&app, &[]), [3000.0], "a soloed lane sends its note");
+    }
+
+    #[test]
+    fn build_cues_scales_midi_velocity_by_hit_volume_and_lane_gain() {
+        let scratch = Scratch::new("cue-schedule-midi-velocity");
+        let mut app = fixture(&scratch);
+        let mut hits = app.document().unwrap().composer.hitsounds().clone();
+        let at = hits.moments().iter().position(|m| m.hits().any(|l| *l == whistle())).unwrap();
+        let velocity = |app: &Application, hits: &dawsu_hitsounding::Hitsounds| -> u8 {
+            let (_, midi) = super::build_cues(app, hits, &[], |id| app.samples.get(id).cloned());
+            assert_eq!(midi.len(), 1, "{midi:?}");
+            midi[0].velocity
+        };
+        assert_eq!(velocity(&app, &hits), 127);
+        hits.set_hit_volume(dawsu_hitsounding::MomentId(at), &whistle(), 40);
+        assert_eq!(velocity(&app, &hits), drum_vst::gain_to_midi_velocity(0.4));
+        app.set_lane_gain(whistle(), 0.5);
+        assert_eq!(velocity(&app, &hits), drum_vst::gain_to_midi_velocity(0.2), "hit volume times lane gain");
+        // A hit volume under 5 % plays as 5 %.
+        hits.set_hit_volume(dawsu_hitsounding::MomentId(at), &whistle(), 1);
+        assert_eq!(velocity(&app, &hits), drum_vst::gain_to_midi_velocity(0.025));
+        assert!(drum_vst::gain_to_midi_velocity(0.025) > drum_vst::gain_to_midi_velocity(0.005));
+    }
+
+    #[test]
+    fn build_cues_routes_a_lane_through_the_sample_it_plays_as() {
+        let scratch = Scratch::new("cue-schedule-plays-as");
+        let app = fixture(&scratch);
+        let mut hits = app.document().unwrap().composer.hitsounds().clone();
+        // A skin whistle on custom index 2 plays the skin's whistle, which is routed to note 42.
+        let whistle2 = SampleIdentity::Standard {
+            set: SampleSet::Normal,
+            sound: Sound::Hit(Hitsound::Whistle),
+            index: dawsu_foundation::CustomIndex::new(2),
+        };
+        hits.ensure_virtual_lane(&whistle2);
+        let moment = hits.add_moment(dawsu_foundation::SongTime::from_ms(5000.0), 100);
+        hits.add_hit(moment, whistle2.clone());
+        assert_eq!(hits.lane(&whistle2).map(|l| l.plays_as()), Some(whistle()));
+        let (sounds, midi) = super::build_cues(&app, &hits, &[], |id| app.samples.get(id).cloned());
+        assert_eq!(midi.iter().map(|c| (c.at_ms, c.note)).collect::<Vec<_>>(), [(3000.0, 42), (5000.0, 42)]);
+        assert!(!sounds.iter().any(|s| s.at_ms == 5000.0), "a routed hit is MIDI, not audio");
+    }
 }

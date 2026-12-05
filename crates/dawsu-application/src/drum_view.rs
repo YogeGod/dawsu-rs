@@ -875,6 +875,8 @@ impl DrumView {
         Ok(())
     }
 
+    /// Turns the Drums view on or off. With `Some(path)` it only asks the worker to read the drum
+    /// file: `Ok` means the import was requested, not done; `finish_import` reports the outcome.
     pub fn open_or_toggle_and_sync(
         &mut self,
         app: &mut Application,
