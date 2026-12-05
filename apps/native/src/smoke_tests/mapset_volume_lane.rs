@@ -137,12 +137,12 @@ fn click_adds_point_drag_moves_it_one_undo_step() {
     let moved = curve(&harness, &hard);
     assert_eq!(moved.len(), 1, "the drag moves the point, it adds none: {moved:?}");
     assert!(moved[0].time_ms > added.time_ms && (78..=82).contains(&moved[0].volume), "moved later and louder: {moved:?}");
-    let undo = harness.get_by_label("Undo volume curve: Hard").rect().center();
+    let undo = harness.get_by_label("Undo volume change").rect().center();
     click_at(&mut harness, undo, 1);
     assert_eq!(curve(&harness, &hard), vec![added], "one Undo takes back the whole drag");
     click_at(&mut harness, undo, 1);
     assert!(curve(&harness, &hard).is_empty() && !can_undo(&harness), "the next Undo takes back the click");
-    let redo = harness.get_by_label("Redo volume curve: Hard").rect().center();
+    let redo = harness.get_by_label("Redo volume change").rect().center();
     click_at(&mut harness, redo, 1);
     assert_eq!(curve(&harness, &hard), vec![added]);
     // Ctrl+Z on the Overview reaches only the curves (plan P3-02b § 8.1 C1, P3-05 S6).
@@ -151,6 +151,32 @@ fn click_adds_point_drag_moves_it_one_undo_step() {
     assert!(curve(&harness, &hard).is_empty(), "Ctrl+Z undoes the curve on the Overview");
     assert_eq!(osu_bytes(&hard), before, "no .osu file changed");
     assert_eq!(history_version(&harness), version, "the document's undo history is unchanged");
+}
+
+#[test]
+fn one_undo_for_all_lanes_reverts_the_last_edit_and_names_its_row() {
+    let scratch = Scratch::new("vol-lane-one-undo");
+    let (mut harness, hard) = open(&scratch, 4);
+    let normal = hard.with_file_name("dawsu! - Journey (Tests) [Normal].osu");
+    assert!(harness.query_by_label("Undo volume change").is_none(), "no curve Undo while every lane is folded");
+    unfold(&mut harness, "Hard");
+    unfold(&mut harness, "Normal");
+    let at = lane_at(&harness, "Hard", 0.3, 50.0);
+    click_at(&mut harness, at, 1);
+    let at = lane_at(&harness, "Normal", 0.5, 70.0);
+    click_at(&mut harness, at, 1);
+    assert_eq!((curve(&harness, &hard).len(), curve(&harness, &normal).len()), (1, 1));
+    // One pair for the whole Overview (get_by_label panics on two), naming the row it changes.
+    assert_eq!(volume_lane::next_name(&harness.state().overview.vol, true), Some("Normal"), "Undo names Normal");
+    let undo = harness.get_by_label("Undo volume change").rect().center();
+    click_at(&mut harness, undo, 1);
+    assert!(curve(&harness, &normal).is_empty(), "Undo reverts the last edit (Normal)");
+    assert_eq!(curve(&harness, &hard).len(), 1, "and leaves Hard");
+    assert_eq!(volume_lane::next_name(&harness.state().overview.vol, true), Some("Hard"), "the next Undo names Hard");
+    assert_eq!(volume_lane::next_name(&harness.state().overview.vol, false), Some("Normal"), "Redo names Normal");
+    let redo = harness.get_by_label("Redo volume change").rect().center();
+    click_at(&mut harness, redo, 1);
+    assert_eq!(curve(&harness, &normal).len(), 1, "Redo brings Normal's point back");
 }
 
 #[test]
@@ -402,7 +428,7 @@ fn read_only_curves_refuse_gestures() {
         _ => None,
     }).collect();
     assert!(texts.iter().any(|t| t.starts_with("Read-only: Volume curves were saved by a newer dawsu!")), "the status shows: {texts:?}");
-    assert!(harness.get_by_label("Undo volume curve: Hard").accesskit_node().is_disabled(), "Undo is off");
+    assert!(harness.get_by_label("Undo volume change").accesskit_node().is_disabled(), "Undo is off");
     harness.run_steps(5);
     assert_eq!(fs::read(&file).unwrap(), newer, "the newer file is never overwritten");
 }

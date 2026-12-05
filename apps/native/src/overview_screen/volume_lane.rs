@@ -10,7 +10,7 @@
 use super::view::{Mapping, View};
 use super::{Ask, HEADER_W};
 use dawsu_application::Application;
-use dawsu_application::mapset_overview::volume_curves::{CurveLoad, VolumeCurvesState};
+use dawsu_application::mapset_overview::volume_curves::{CURVE_HISTORY_CAP, CurveLoad, VolumeCurvesState};
 use dawsu_application::mapset_overview::{DiffSummary, RowStatus};
 use dawsu_hitsounding::volume_envelope::{CurveKind, LEVEL_MIN_VOLUME, MAX_ENVELOPE_VOLUME, VolumeEnvelope, VolumePoint};
 use dawsu_hitsounding::volume_group::CurveEdit;
@@ -27,6 +27,8 @@ const POINT_R: f32 = 4.0;
 const HIT_PX: f32 = 7.0;
 /// The small header buttons (Vol, Undo, Redo).
 const BUTTON: egui::Vec2 = vec2(34.0, 16.0);
+/// The Overview header's curve Undo and Redo buttons.
+const HEADER_BUTTON: egui::Vec2 = vec2(76.0, 18.0);
 const HINT: &str = "Click to add a point · drag to move it (Shift keeps its time, Esc cancels) · right-click to delete · double-click to switch Ramp and Step";
 
 /// Which rows show their lane, and the drag in progress (native only).
@@ -36,6 +38,10 @@ pub(crate) struct LaneState {
     pub(crate) drag: Option<Drag>,
     /// The last click on a point `(row, point time, input time)`, for the Ramp/Step double-click.
     last_click: Option<(PathBuf, i64, f64)>,
+    /// The difficulty each curve undo / redo step belongs to (the history is mapset-wide), so
+    /// the one Undo and Redo pair can name it.
+    undo_names: Vec<String>,
+    redo_names: Vec<String>,
 }
 
 /// Two clicks on one point within this many seconds switch Ramp and Step.
@@ -59,13 +65,73 @@ pub(crate) enum Act {
     Redo,
 }
 
-/// Runs one lane ask: one curve edit (one undo step), or a curve undo or redo.
-pub(crate) fn apply(app: &mut Application, act: Act) -> bool {
+/// Runs one lane ask: one curve edit (one undo step), or a curve undo or redo. Keeps the names
+/// of the difficulties the undo and redo steps belong to.
+pub(crate) fn apply(app: &mut Application, lanes: &mut LaneState, act: Act) -> bool {
     match act {
-        Act::Edit(path, edit) => app.volume_curve_edit(&path, edit),
-        Act::Undo => app.volume_curve_undo(),
-        Act::Redo => app.volume_curve_redo(),
+        Act::Edit(path, edit) => {
+            let name = app.mapset_overview().rows.iter().find(|r| r.path == path).map(|r| r.version.clone()).unwrap_or_default();
+            let done = app.volume_curve_edit(&path, edit);
+            if done {
+                lanes.undo_names.push(name);
+                if lanes.undo_names.len() > CURVE_HISTORY_CAP {
+                    lanes.undo_names.remove(0);
+                }
+                lanes.redo_names.clear();
+            }
+            done
+        }
+        Act::Undo => {
+            let done = app.volume_curve_undo();
+            if done && let Some(name) = lanes.undo_names.pop() {
+                lanes.redo_names.push(name);
+            }
+            done
+        }
+        Act::Redo => {
+            let done = app.volume_curve_redo();
+            if done && let Some(name) = lanes.redo_names.pop() {
+                lanes.undo_names.push(name);
+            }
+            done
+        }
     }
+}
+
+/// The one Undo and Redo pair for the curve history of the whole mapset, in the Overview header
+/// (right to left) while any lane is open. The hover names the difficulty the step changes.
+pub(crate) fn header_buttons(ui: &mut egui::Ui, curves: &VolumeCurvesState, lanes: &mut LaneState) -> Option<Act> {
+    if !curves.can_undo() {
+        lanes.undo_names.clear();
+    }
+    if !curves.can_redo() {
+        lanes.redo_names.clear();
+    }
+    if lanes.open.is_empty() {
+        return None;
+    }
+    let hover = |what: &str, name: Option<&String>| match name.filter(|n| !n.is_empty()) {
+        Some(name) => format!("{what} the last volume change ({name})"),
+        None => format!("{what} the last volume change"),
+    };
+    let mut act = None;
+    for (text, label, enabled, tip, ask) in [
+        ("Redo volume", "Redo volume change", curves.can_redo(), hover("Redo", lanes.redo_names.last()), Act::Redo),
+        ("Undo volume", "Undo volume change", curves.can_undo(), hover("Undo", lanes.undo_names.last()), Act::Undo),
+    ] {
+        let (rect, _) = ui.allocate_exact_size(HEADER_BUTTON, Sense::hover());
+        let response = small_button(ui, rect, egui::Id::unique(("overview-vol-history", label)), text, label, false, enabled);
+        if response.on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
+            act = Some(ask);
+        }
+    }
+    act
+}
+
+/// The difficulty the next curve undo (`undo`) or redo changes.
+#[cfg(test)]
+pub(crate) fn next_name(lanes: &LaneState, undo: bool) -> Option<&str> {
+    if undo { lanes.undo_names.last() } else { lanes.redo_names.last() }.map(String::as_str)
 }
 
 /// Rows whose curve can be edited: readable osu!standard rows (no lane for taiko, catch, mania).
@@ -140,7 +206,7 @@ fn small_button(ui: &egui::Ui, rect: Rect, id: egui::Id, text: &str, label: &str
     let response = ui.interact(rect, id, if enabled { Sense::CLICK } else { Sense::hover() });
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     let fill = if on { p.accent } else if response.hovered() && enabled { p.hover } else { p.canvas };
-    let ink = if on { p.accent_ink } else if enabled { p.text } else { p.muted };
+    let ink = if on { p.accent_ink } else if enabled { p.text } else { p.disabled };
     let painter = ui.painter_at(rect);
     painter.rect(rect, 3.0, fill, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     painter.text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(10.0), ink);
@@ -184,24 +250,17 @@ pub(crate) fn show(ui: &mut egui::Ui, curves: &VolumeCurvesState, view: &View, l
     let state = curves.load_state();
     let editable = state == CurveLoad::Ready && m.valid();
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, p.hover);
-    let mut act = None;
-    // The header column: name, status, Undo and Redo.
+    // The same fill as the editor's volume lanes.
+    painter.rect_filled(rect, 0.0, p.volume);
+    // The header column names the lane; Undo and Redo are in the Overview header (one pair for
+    // the mapset-wide curve history).
     painter.text(pos2(rect.left() + 8.0, rect.top() + 12.0), egui::Align2::LEFT_CENTER, "Volume curve", crate::theme::semibold(11.0), p.secondary);
     let note = match state {
         CurveLoad::Loading => Some("Loading volume curves…".to_string()),
         CurveLoad::ReadOnly => Some(format!("Read-only: {}", curves.status().unwrap_or("editing is off"))),
         CurveLoad::Ready => curves.status().map(str::to_string),
     };
-    let buttons_top = rect.bottom() - 6.0 - BUTTON.y;
-    let undo = Rect::from_min_size(pos2(rect.left() + 8.0, buttons_top), BUTTON);
-    let redo = undo.translate(vec2(BUTTON.x + 4.0, 0.0));
-    if small_button(ui, undo, egui::Id::unique(("overview-vol-undo", &diff.path)), "Undo", &format!("Undo volume curve: {}", diff.version), false, curves.can_undo()).on_hover_text("Undo the last volume curve change").clicked() {
-        act = Some(Act::Undo);
-    }
-    if small_button(ui, redo, egui::Id::unique(("overview-vol-redo", &diff.path)), "Redo", &format!("Redo volume curve: {}", diff.version), false, curves.can_redo()).on_hover_text("Redo the volume curve change").clicked() {
-        act = Some(Act::Redo);
-    }
+    let mut act = None;
     // The time area: grid at 0/50/100, the span band, the curve and its points.
     let lane_painter = painter.with_clip_rect(area.intersect(painter.clip_rect()));
     for pct in [0.0, 50.0, 100.0] {
@@ -224,8 +283,14 @@ pub(crate) fn show(ui: &mut egui::Ui, curves: &VolumeCurvesState, view: &View, l
         }
     }
     if let Some(note) = note {
-        // In the time area's top left, where a long status has room.
-        painter.with_clip_rect(area.intersect(painter.clip_rect())).text(pos2(area.left() + 8.0, area.top() + 9.0), egui::Align2::LEFT_CENTER, note, egui::FontId::proportional(10.0), p.muted);
+        // In the time area's top left, where a long status has room, on the lane's own fill so
+        // no grid line runs through it. A load or write problem reads in the error color.
+        let ink = if state == CurveLoad::Loading { p.muted } else { p.error };
+        let galley = painter.layout_no_wrap(note, egui::FontId::proportional(10.0), ink);
+        let at = pos2(area.left() + 8.0, area.top() + 2.0);
+        let clipped = painter.with_clip_rect(area.intersect(painter.clip_rect()));
+        clipped.rect_filled(Rect::from_min_size(at, galley.size()).expand(2.0), 2.0, p.volume);
+        clipped.galley(at, galley, ink);
     }
     let response = response.on_hover_text(if editable { HINT } else { "The volume curve can't be edited right now" });
     if !editable {

@@ -247,7 +247,7 @@ impl Native {
             Some(Ask::Open { path, ms }) => self.overview_open(path, ms),
             Some(Ask::Seek(ms)) => self.app.seek(ms),
             Some(Ask::Curve(act)) => {
-                volume_lane::apply(&mut self.app, act);
+                volume_lane::apply(&mut self.app, &mut self.overview.vol, act);
             }
             None => {}
         }
@@ -307,6 +307,10 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
             // A focused slider would take Up/Down/Enter from the screen's own keys (§ 8.1 C1).
             if slider.has_focus() {
                 slider.surrender_focus();
+            }
+            // One Undo and Redo pair for the volume curves while any Vol lane is open (P3-05 S6).
+            if let Some(act) = volume_lane::header_buttons(ui, app.volume_curves(), &mut st.vol) {
+                ask = Some(Ask::Curve(act));
             }
         });
     });
