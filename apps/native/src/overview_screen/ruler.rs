@@ -68,15 +68,17 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, view: &mut View, proxy:
     view::editor_view(&m, proxy);
     let before = (proxy.start_ms, proxy.ms_per_px);
     let hovered = response.hovered();
+    // The zoom anchor before the scrub runs: on the release frame it zooms, then resets the axis.
+    let anchor_x = match proxy.ruler_axis {
+        crate::follow_ui::RulerAxis::Zoom { anchor_x, .. } => anchor_x,
+        crate::follow_ui::RulerAxis::Pending(at) => at.x - time_left,
+        crate::follow_ui::RulerAxis::Scrub => 0.0,
+    };
     crate::cycle_ruler::update_cycle_band(ui, app, proxy, hovered, false, time_left, rect.right(), rect.top(), &mut out.actions);
     crate::follow_ui::update_ruler_scrub(ui, app, proxy, hovered, false, time_left, rect.right(), rect.top(), band.bottom(), &mut out.actions);
     crate::follow_ui::detect_timeline_canvas_press(ui, hovered, rect, time_left, &mut out.actions);
     if (proxy.start_ms, proxy.ms_per_px) != before {
         // The editor's up or down drag zoomed the proxy around its anchor: the Overview zooms too.
-        let anchor_x = match proxy.ruler_axis {
-            crate::follow_ui::RulerAxis::Zoom { anchor_x, .. } => anchor_x,
-            _ => 0.0,
-        };
         view.zoom_to(proxy.ms_per_px, before.0 + f64::from(anchor_x) * before.1, anchor_x, width, duration);
     }
     // Middle-drag scrolls the view.
