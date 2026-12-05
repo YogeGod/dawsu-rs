@@ -341,10 +341,12 @@ impl Application {
                 || pb.closed.as_ref().is_some_and(|c| same_path(&c.path, p))),
             "a soloed closed difficulty must have its cues"
         );
-        let target = resolve_target(&st.overview.rows, Some(&d.path), pb.applied_path(), self.keysounds_playback, st.visible);
-        if let PlaybackTarget::Soloed(p) = target
-            && !same_path(&p, &d.path)
-            && let Some(c) = pb.closed.as_ref().filter(|c| same_path(&c.path, &p))
+        // From `applied` only (MJ3): a soloed row briefly missing from the rows keeps playing.
+        if !self.keysounds_playback
+            && st.visible
+            && let Some(p) = pb.applied_path()
+            && !same_path(p, &d.path)
+            && let Some(c) = pb.closed.as_ref().filter(|c| same_path(&c.path, p))
         {
             return build_cues(self, &c.hitsounds, &[], |id| c.clips.get(id).cloned());
         }

@@ -646,3 +646,20 @@ fn build_cues_filters_routed_vst_lane_by_listen_mute_lane_mute_and_gain() {
     app.muted.push(clap());
     assert_eq!(midi(&app, &[]), [(500.0, 36, full), (1500.0, 36, full)]);
 }
+
+#[test]
+fn soloed_row_briefly_missing_keeps_playing_applied_closed_cues() {
+    let s = Fixture::new("overview-playback-row-missing");
+    let mut app = s.app;
+    let (open, hard) = (app.document().unwrap().path.clone(), row_path(&app, "Hard"));
+    app.set_overview_solo(Some(hard.clone())).unwrap();
+    wait_listen(&mut app);
+    // Hold overview re-runs: opening Hard and then Open drops Hard's row until a re-run publishes.
+    app.async_jobs.mapset_overview.permits.store(0, SeqCst);
+    super::open(&mut app, hard.clone());
+    super::open(&mut app, open);
+    app.poll();
+    assert!(app.mapset_overview().rows.iter().all(|r| r.path != hard), "Hard's row is missing");
+    assert_eq!(times(&app), HARD_TIMES, "cues come from applied, not from the rows");
+    app.async_jobs.mapset_overview.permits.store(usize::MAX, SeqCst);
+}
