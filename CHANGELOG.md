@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Nothing yet.
+
 ## 1.7.0-alpha.1 (2026-12-05)
 
 ### Added
@@ -15,13 +17,16 @@
   and volume.
 - **Cycle Region** on the ruler: drag to set a loop, drag backwards to skip a range, click inside to toggle it.
   Playback wraps sample-accurately. Dragging the lower ruler up or down zooms.
-- **Multi-lane editing** and **Musical Typing** (Alt+K): play your drum rows from the keyboard without recording;
-  arm a row to tap-record into it.
+- **Multi-lane editing**: select several lanes with Click, Ctrl+click or Shift+click, then mute, solo, color or
+  remove them all at once.
+- **Musical Typing** (Alt+K): play your drum rows from the keyboard without recording; arm a row to tap-record
+  into it.
 - **Drum map sample presets**: save, apply and export sample sets for the drum map.
 - **Export review across difficulties**: before Export, a review lists what changes in each difficulty.
 
 ### Fixed
-- Timeline drawing is faster and uses less GPU memory; the Start screen uses about half the memory it did.
+- Timeline drawing is faster and uses less GPU memory; an idle Start screen
+  dropped from about 683 MB to 291 MB of memory (GPU 256 MB to 74 MB) on the test machine.
 
 ### Changed (since 1.6.0-alpha.1)
 
