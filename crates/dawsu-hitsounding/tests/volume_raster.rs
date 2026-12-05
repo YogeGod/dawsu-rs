@@ -75,7 +75,9 @@ fn every_save_pack_map_rasterizes_twice_to_identical_bytes() {
 /// objects, curve)`. Their rasterized outputs are committed as `tests/fixtures/oracle-cases/<name>.osu`
 /// and checked against osu!lazer in `tests/oracle.rs` (`rasterized_cases_play_curve_volumes_in_lazer`,
 /// which repeats each curve).
-fn raster_cases() -> Vec<(&'static str, &'static [&'static str], &'static [&'static str], VolumeEnvelope)> {
+type RasterCase = (&'static str, &'static [&'static str], &'static [&'static str], VolumeEnvelope);
+
+fn raster_cases() -> Vec<RasterCase> {
     let pt = |time_ms, volume, curve| VolumePoint { time_ms, volume, curve };
     vec![
         (

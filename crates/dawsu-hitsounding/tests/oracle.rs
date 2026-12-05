@@ -168,7 +168,9 @@ fn the_hand_made_slider_velocity_cases_match_lazer() {
 /// The rasterizer oracle cases: `(name, curve, kept sounds, covered sound count)`. The curves repeat
 /// those in `tests/volume_raster.rs` (`raster_cases`), which writes the committed outputs. A kept
 /// sound is `(lazer time, volume it played before rasterizing)`: frozen, reported or outside the span.
-fn raster_cases() -> Vec<(&'static str, VolumeEnvelope, &'static [(f64, i64)], usize)> {
+type RasterCase = (&'static str, VolumeEnvelope, &'static [(f64, i64)], usize);
+
+fn raster_cases() -> Vec<RasterCase> {
     let pt = |time_ms, volume, curve| VolumePoint { time_ms, volume, curve };
     vec![
         // 8 circles under a ramp 100 -> 40.
