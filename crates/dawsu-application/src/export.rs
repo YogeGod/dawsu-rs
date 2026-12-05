@@ -432,6 +432,7 @@ impl Application {
             a.gains(self.playback_song_gain(), self.preferences.master_gain);
             a.hitsound_gain(self.playback_hitsound_gain());
         }
+        self.async_jobs.mapset_overview.playback.export_preview = true;
         self.play_from(self.position_ms());
         Ok(())
     }
@@ -441,6 +442,7 @@ impl Application {
         if self.is_playing() {
             self.stop();
         }
+        self.async_jobs.mapset_overview.playback.export_preview = false;
         self.sync_audio();
     }
 

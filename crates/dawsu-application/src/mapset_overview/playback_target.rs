@@ -75,6 +75,9 @@ pub(crate) struct PlaybackState {
     /// Test gate: while set, a listen job waits before it reads anything.
     #[cfg(test)]
     pub(crate) hold: Arc<AtomicBool>,
+    /// Test count: listen jobs started.
+    #[cfg(test)]
+    pub(crate) jobs_started: usize,
 }
 
 impl PlaybackState {
@@ -279,6 +282,10 @@ impl Application {
         pb.job = Some(recv);
         #[cfg(test)]
         let hold = pb.hold.clone();
+        #[cfg(test)]
+        {
+            pb.jobs_started += 1;
+        }
         std::thread::spawn(move || {
             #[cfg(test)]
             while hold.load(Ordering::SeqCst) && !cancel.load(Ordering::Relaxed) {
@@ -351,6 +358,142 @@ impl Application {
             return build_cues(self, &c.hitsounds, &[], |id| c.clips.get(id).cloned());
         }
         self.scheduled_audio_and_midi(d)
+    }
+}
+
+/// The solo lifecycle (P3-04 S3b, plan § 8.1 MJ1 and MJ2, § 8.2 items 11 and 17): when a solo
+/// clears, when a soloed difficulty is read again, and the Export target preview guard.
+impl Application {
+    /// An Export target preview plays its own cues (test seam for native tests).
+    #[doc(hidden)]
+    pub fn overview_export_preview(&self) -> bool {
+        self.async_jobs.mapset_overview.playback.export_preview
+    }
+
+    /// P3-04's own reloads leave an Export target preview alone (MJ1).
+    fn resync_overview_playback(&mut self) {
+        if !self.async_jobs.mapset_overview.playback.export_preview {
+            self.sync_audio();
+        }
+    }
+
+    /// Back to the open difficulty: the solo, the listen job and the cached closed cues go.
+    /// A no-op when nothing is requested, applied, cached or loading (the hide hook runs every
+    /// frame while the panel is hidden). `reason` is shown as a warning.
+    pub(crate) fn clear_overview_solo(&mut self, reason: Option<String>) {
+        let pb = &mut self.async_jobs.mapset_overview.playback;
+        if pb.requested.is_none() && pb.applied == PlaybackTarget::Open && pb.closed.is_none() && pb.job.is_none() {
+            return;
+        }
+        pb.cancel_job();
+        pb.requested = None;
+        pb.applied = PlaybackTarget::Open;
+        pb.closed = None;
+        if let Some(reason) = reason {
+            self.warnings.push(reason);
+        }
+        self.bump_view_revision();
+        self.resync_overview_playback();
+    }
+
+    /// Before an opened map replaces the document: a soloed difficulty that stops being the open
+    /// one and has no closed cues (or lies in another folder) falls back to `Open`, so the open's
+    /// own resync never meets a soloed closed difficulty without cues (MJ3). The cues are the same.
+    pub(super) fn overview_solo_before_open(&mut self, result: &crate::JobResult) {
+        let crate::JobResult::Open(_, _, _, Ok(loaded)) = result else { return };
+        let next = &loaded.document.path;
+        let pb = &mut self.async_jobs.mapset_overview.playback;
+        let PlaybackTarget::Soloed(p) = &pb.applied else { return };
+        let cached = pb.closed.as_ref().is_some_and(|c| same_path(&c.path, p));
+        let same_folder = p.parent().zip(next.parent()).is_some_and(|(a, b)| same_path(a, b));
+        if !same_path(p, next) && (!cached || !same_folder) {
+            pb.applied = PlaybackTarget::Open;
+            self.bump_view_revision();
+        }
+    }
+
+    /// The open path changed. `reset` (another folder, or the map closed) clears the solo, the
+    /// cache, the listen job and the Export preview flag. In the same folder the solo stays:
+    /// a soloed difficulty that is open now plays from memory (`closed` is kept); a soloed one that
+    /// was open and has no closed cues plays `Open` until the next publish starts its listen job.
+    pub(super) fn overview_playback_follow_open(&mut self, reset: bool) {
+        if reset {
+            self.async_jobs.mapset_overview.playback.export_preview = false;
+            self.clear_overview_solo(None);
+            return;
+        }
+        let open = self.document.as_ref().map(|d| d.path.clone());
+        let pb = &mut self.async_jobs.mapset_overview.playback;
+        let Some(p) = pb.requested.clone() else { return };
+        let changed = if open.as_deref().is_some_and(|o| same_path(o, &p)) {
+            let loading = pb.job.is_some();
+            if loading {
+                pb.cancel_job();
+            }
+            let applied = pb.applied_path().is_some_and(|a| same_path(a, &p));
+            pb.applied = PlaybackTarget::Soloed(p);
+            loading || !applied
+        } else if pb.applied_path().is_some_and(|a| same_path(a, &p))
+            && !pb.closed.as_ref().is_some_and(|c| same_path(&c.path, &p))
+        {
+            pb.applied = PlaybackTarget::Open;
+            true
+        } else {
+            false
+        };
+        if changed {
+            self.bump_view_revision();
+            self.resync_overview_playback();
+        }
+    }
+
+    /// The publish hook (MJ2), run by `apply_overview_rows` for the current generation only.
+    /// `dropped` holds the rows this publish removed. A soloed closed difficulty that is gone
+    /// from a completed job's rows (and not the path the job skipped), or is no longer `Ready`,
+    /// clears the solo with a reason. A newer row revision starts one re-run; what plays now
+    /// keeps playing until it delivers. Stamps are never compared across jobs.
+    pub(super) fn overview_solo_after_publish(&mut self, dropped: &HashMap<PathBuf, DiffSummary>) {
+        let open = self.document.as_ref().map(|d| d.path.clone());
+        let st = &self.async_jobs.mapset_overview;
+        let Some(p) = st.playback.requested.clone() else { return };
+        if open.as_deref().is_some_and(|o| same_path(o, &p)) {
+            return; // the open difficulty plays from memory
+        }
+        let reason = match st.overview.rows.iter().find(|r| same_path(&r.path, &p)) {
+            None if st.job_skipped.as_deref().is_some_and(|s| same_path(s, &p)) => return,
+            None => {
+                let version = dropped
+                    .values()
+                    .find(|r| same_path(&r.path, &p))
+                    .map(|r| r.version.clone())
+                    .unwrap_or_else(|| dawsu_foundation::display_path(&p));
+                format!("{version} can't be played: the file is no longer in the mapset folder")
+            }
+            Some(row) if row.status != RowStatus::Ready => solo_refusal(&st.overview.rows, &p, false, true),
+            Some(row) => {
+                let pb = &st.playback;
+                let loaded = if pb.job.is_some() {
+                    Some(pb.job_row_revision)
+                } else {
+                    pb.closed.as_ref().filter(|c| same_path(&c.path, &p)).map(|c| c.row_revision)
+                };
+                if row.stale || loaded.is_some_and(|l| row.revision <= l) {
+                    return;
+                }
+                let revision = row.revision;
+                self.async_jobs.mapset_overview.playback.cancel_job();
+                self.start_listen_job(p, revision);
+                self.bump_view_revision();
+                return;
+            }
+        };
+        self.clear_overview_solo(Some(reason));
+    }
+
+    /// Test seam: asks the overview for a re-run (as a Save or a sibling change does).
+    #[cfg(test)]
+    pub(crate) fn rerun_mapset_overview(&mut self) {
+        self.async_jobs.mapset_overview.rerun_requested = true;
     }
 }
 

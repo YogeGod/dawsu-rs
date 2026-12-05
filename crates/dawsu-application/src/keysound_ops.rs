@@ -111,7 +111,9 @@ impl Application {
             return;
         }
         self.keysounds_playback = enabled;
-        if !enabled {
+        if enabled {
+            self.clear_overview_solo(None); // m11: Keysounds mode ends an overview solo
+        } else {
             self.async_jobs.keysounds_preview_rx = None;
             if let Some(audio) = self.audio.as_ref() {
                 audio.stop_auditions();
