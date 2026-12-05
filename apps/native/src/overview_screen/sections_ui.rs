@@ -84,7 +84,7 @@ pub(crate) fn align(view: &mut View, start: f64, duration: f64) {
 pub(crate) fn fill(kind: SectionKind, i: usize, p: &crate::theme::Palette) -> egui::Color32 {
     match kind {
         SectionKind::Kiai => super::rows::KIAI,
-        _ => p.text.gamma_multiply(if i % 2 == 0 { 0.08 } else { 0.18 }),
+        _ => p.text.gamma_multiply(if i.is_multiple_of(2) { 0.08 } else { 0.18 }),
     }
 }
 
