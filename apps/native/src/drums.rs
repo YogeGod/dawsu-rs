@@ -216,6 +216,10 @@ impl DrumVstLoad {
         let (generation, _) = self.pending.as_ref()?;
         let result = app.poll_drum_vst_load(*generation)?;
         let (_, build_from) = self.pending.take()?;
+        // A newer load (another picker, or a session restore) took over: that one reports.
+        if result.as_ref().is_err_and(|e| e.ends_with("superseded.") || e.ends_with("cancelled.")) {
+            return None;
+        }
         if let Err(error) = result {
             return Some(Err(format!("Load VST3 instrument: {error}")));
         }

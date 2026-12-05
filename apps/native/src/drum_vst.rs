@@ -32,7 +32,9 @@ pub struct DrumVstWindow {
 
 impl DrumVstWindow {
     pub fn show(&mut self) {
-        *self = DrumVstWindow { open: true, ..DrumVstWindow::default() };
+        // A load still running when the window was closed is kept, so its result is taken in.
+        let load = std::mem::take(&mut self.load);
+        *self = DrumVstWindow { open: true, load, ..DrumVstWindow::default() };
     }
 }
 
@@ -99,6 +101,8 @@ fn poll_installed_scan(state: &mut DrumVstWindow) -> bool {
 }
 
 pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, state: &mut DrumVstWindow) {
+    // Taken in even while the window is closed, so a load started here always reaches the rows.
+    let polled = state.load.poll(app, drums);
     if !state.open {
         return;
     }
@@ -108,7 +112,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
     if poll_installed_scan(state) {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
-    match state.load.poll(app, drums) {
+    match polled {
         Some(Ok(())) => state.status.clear(),
         Some(Err(error)) => set_status(state, Err(error)),
         None => {}

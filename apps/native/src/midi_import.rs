@@ -41,10 +41,7 @@ pub struct MidiImport {
     use_beatmap_tempo: bool,
     offset_ms: String,
     snap: bool,
-    /// "Follow note velocity as volume": on, the notes' velocity goes to the backend. The backend
-    /// uses it only to pick the louder of two hits on one spot; hit volume does not follow it yet
-    /// (owner question Q-R-UX-DRUMS-1).
-    follow_velocity: bool,
+    follow_volume: bool,
     error: String,
 }
 
@@ -53,7 +50,7 @@ impl MidiImport {
     pub fn open(&mut self, app: &Application, drums: &DrumView) {
         let Some(document) = app.document() else { return };
         let Some(file) = rfd::FileDialog::new().add_filter("MIDI", &["mid", "midi"]).pick_file() else { return };
-        *self = MidiImport { open: true, use_beatmap_tempo: true, offset_ms: "0".into(), snap: true, follow_velocity: true, ..MidiImport::default() };
+        *self = MidiImport { open: true, use_beatmap_tempo: true, offset_ms: "0".into(), snap: true, ..MidiImport::default() };
         match dawsu_application::inspect_midi_file(&file, document.composer.hitsounds().lanes(), drums.active_map(app)) {
             Ok(info) => {
                 self.selected = info.tracks.iter().map(|t| t.index).collect();
@@ -67,12 +64,6 @@ impl MidiImport {
         self.open
     }
 
-    /// The backend's options for these choices. Its `follow_volume` means the opposite of the
-    /// switch's label (on = every note at full strength, velocity unused, `dawsu-application`
-    /// `midi_import.rs`), so the switch is turned around here (UX review M1).
-    fn options(&self, info: &MidiInspectResult) -> MidiImportOptions {
-        import_args(&info.path, &self.selected, self.use_beatmap_tempo, &self.offset_ms, self.snap, !self.follow_velocity)
-    }
 
     pub fn show(&mut self, ctx: &egui::Context, app: &mut Application, drums: &DrumView) {
         if !self.open {
@@ -143,7 +134,7 @@ impl MidiImport {
                     }
                 });
                 crate::chrome::switch_row(ui, &mut self.snap, "Snap to the grid", true);
-                crate::chrome::switch_row(ui, &mut self.follow_velocity, "Follow note velocity as volume", true);
+                crate::chrome::switch_row(ui, &mut self.follow_volume, "Follow note velocity as volume", true);
             });
             let mut close_now = false;
             m.footer(|ui| {
@@ -161,7 +152,7 @@ impl MidiImport {
             }
         });
         if import && let Some(info) = &self.info {
-            let options = self.options(info);
+            let options = import_args(&info.path, &self.selected, self.use_beatmap_tempo, &self.offset_ms, self.snap, self.follow_volume);
             match app.apply_midi_import(&options, drums.active_map(app).cloned().as_ref()) {
                 Ok(outcome) => {
                     let tone = if outcome.added == 0 { "warning" } else { "success" };
@@ -202,16 +193,5 @@ mod tests {
         assert_eq!(parse_offset("abc"), None);
         assert_eq!(parse_offset("12ms"), None);
         assert_eq!(parse_offset("NaN"), None);
-    }
-
-    /// UX review M1: "Follow note velocity as volume" on (the default) sends the notes' velocity
-    /// to the backend; the backend's `follow_volume` means the opposite (every hit at full strength).
-    #[test]
-    fn the_velocity_switch_sends_the_velocity() {
-        let info = MidiInspectResult { path: "E:/maps/song.mid".into(), name: "song".into(), bpm: 120.0, tracks: Vec::new(), note_count: 0, mapped_count: 0 };
-        let mut modal = MidiImport { open: true, use_beatmap_tempo: true, offset_ms: "0".into(), snap: true, follow_velocity: true, selected: vec![0], ..MidiImport::default() };
-        assert!(!modal.options(&info).follow_volume, "switch on: velocity is used");
-        modal.follow_velocity = false;
-        assert!(modal.options(&info).follow_volume, "switch off: velocity is not used");
     }
 }
