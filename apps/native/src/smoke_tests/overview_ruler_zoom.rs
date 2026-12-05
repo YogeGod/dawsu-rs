@@ -31,17 +31,22 @@ fn texts_in(harness: &Harness<'_, Native>, rect: egui::Rect) -> Vec<(f32, String
         .collect()
 }
 
-/// The hit diamonds drawn over `rect` (4-point polygons in an `overview_colour` band): centre x.
-fn diamonds_in(harness: &Harness<'_, Native>, rect: egui::Rect) -> Vec<f32> {
+/// The hit marks drawn over `rect`: the rects (4 vertices each) of the row meshes in an
+/// `overview_colour` band, with their left edge.
+fn marks_in(harness: &Harness<'_, Native>, rect: egui::Rect) -> Vec<egui::Rect> {
     let bands: Vec<_> = LEGEND.iter().map(|(v, _)| crate::timeline::overview_colour(*v)).collect();
     shapes(harness)
         .iter()
         .filter_map(|s| match s {
-            egui::Shape::Path(path) if path.points.len() == 4 && bands.contains(&path.fill) => {
-                let bounds = egui::Rect::from_points(&path.points);
-                rect.contains(bounds.center()).then_some(bounds.center().x)
-            }
+            egui::Shape::Mesh(mesh) if rect.contains(mesh.calc_bounds().center()) => Some(mesh.clone()),
             _ => None,
+        })
+        .flat_map(|mesh| {
+            mesh.vertices
+                .chunks(4)
+                .filter(|v| bands.contains(&v[0].color))
+                .map(|v| egui::Rect::from_points(&v.iter().map(|v| v.pos).collect::<Vec<_>>()))
+                .collect::<Vec<_>>()
         })
         .collect()
 }
@@ -127,40 +132,35 @@ fn legend_bands_match_overview_colour() {
     assert!(swatches.contains(&crate::overview_screen::rows::KIAI), "kiai swatch in the ruler's kiai colour");
 }
 
+/// At every zoom each row is one mesh holding one mark per visible hit per lane row, the mark's
+/// left edge on the hit's time (snapped to the pixel).
 #[test]
-fn zoom_draws_one_textured_quad_per_row_plus_visible_hits_above_2x() {
+fn zoom_draws_one_mesh_per_row_with_the_visible_hits() {
     let scratch = Scratch::new("overview-zoom-quads");
     let (mut harness, _) = open(&scratch);
     let versions = ["Hitsounds", "Hard", "Normal", "Easy"];
     for zoom in [1.0, 2.0, 4.0, 8.0] {
         set_view(&mut harness, zoom, 900.0);
-        let ids = crate::overview_screen::rows::state(&harness.ctx).lock().unwrap().textures.ids();
-        assert_eq!(ids.len(), 4, "4 difficulties");
-        let meshes: Vec<_> = shapes(&harness).into_iter().filter_map(|s| match s {
-            egui::Shape::Mesh(mesh) if ids.contains(&mesh.texture_id) => Some(mesh),
-            _ => None,
-        }).collect();
-        assert_eq!(meshes.len(), 4, "one textured quad per row at {zoom}x");
-        let view = harness.state().overview.view;
-        for mesh in &meshes {
-            let u = mesh.vertices.iter().map(|v| v.uv.x);
-            let (lo, hi) = (u.clone().fold(f32::MAX, f32::min), u.fold(f32::MIN, f32::max));
-            assert!((lo - view.scroll as f32).abs() < 1e-4 && (hi - lo - 1.0 / zoom).abs() < 1e-4, "UV sub-rectangle at {zoom}x: {lo}..{hi}");
+        for v in versions {
+            let row = row_rect(&harness, v);
+            let meshes = shapes(&harness).into_iter().filter(|s| matches!(s, egui::Shape::Mesh(mesh) if row.contains(mesh.calc_bounds().center()))).count();
+            assert_eq!(meshes, 1, "one mesh in the {v} row at {zoom}x");
         }
+        let view = harness.state().overview.view;
         let lane_rect = lane(&harness, "Hard");
         let m = view.mapping(lane_rect.left(), lane_rect.width(), duration(&harness));
         let (start, end) = m.window();
-        let expected: usize = if zoom > view::SHAPES_ABOVE {
-            // One diamond per visible hit per lane row it sounds on.
-            versions.iter().map(|v| marks_of(&harness, v).iter().filter(|(ms, _)| start <= *ms && *ms <= end).map(|(_, rows)| rows).sum::<usize>()).sum()
-        } else {
-            0
-        };
-        let drawn: usize = versions.iter().map(|v| diamonds_in(&harness, row_rect(&harness, v)).len()).sum();
-        assert_eq!(drawn, expected, "visible-hit shapes at {zoom}x");
+        // One mark per visible hit per lane row it sounds on (the fixture's hits are far apart).
+        let expected: usize = versions.iter().map(|v| marks_of(&harness, v).iter().filter(|(ms, _)| start <= *ms && *ms <= end).map(|(_, rows)| rows).sum::<usize>()).sum();
+        let drawn: usize = versions.iter().map(|v| marks_in(&harness, row_rect(&harness, v)).len()).sum();
+        assert_eq!(drawn, expected, "visible marks at {zoom}x");
         assert_eq!(harness.state().overview.drawn_hits, expected);
-        if zoom > view::SHAPES_ABOVE {
-            assert!(expected > 0, "the view at {zoom}x shows hits");
+        assert!(expected > 0, "the view at {zoom}x shows hits");
+        let ppp = harness.ctx.pixels_per_point();
+        let lefts: Vec<f32> = marks_in(&harness, row_rect(&harness, "Hard")).iter().map(|r| r.left()).collect();
+        for (ms, _) in hits_of(&harness, "Hard").into_iter().filter(|(ms, _)| start <= *ms && *ms <= end) {
+            let x = (m.x_of(ms) * ppp).round() / ppp;
+            assert!(lefts.iter().any(|l| (l - x).abs() < 1e-3), "mark of {ms} ms starts at its time ({x}) at {zoom}x: {lefts:?}");
         }
     }
 }
@@ -179,8 +179,7 @@ fn zoom_8x_keeps_hits_within_2px_of_their_time() {
     set_view(&mut harness, 8.0, 950.0);
     let d = duration(&harness);
     let scroll = harness.state().overview.view.scroll;
-    let tex_w = crate::overview_screen::rows::tex_w(&harness.ctx) as f64;
-    let diamonds = diamonds_in(&harness, row_rect(&harness, "Hard"));
+    let marks: Vec<f32> = marks_in(&harness, row_rect(&harness, "Hard")).iter().map(|r| r.left()).collect();
     let mut checked = 0;
     for (ms, _) in hits_of(&harness, "Hard") {
         let x = lane_rect.left() as f64 + (ms / d - scroll) * 8.0 * 1024.0;
@@ -188,12 +187,8 @@ fn zoom_8x_keeps_hits_within_2px_of_their_time() {
             continue;
         }
         checked += 1;
-        let nearest = diamonds.iter().map(|c| (f64::from(*c) - x).abs()).fold(f64::MAX, f64::min);
-        assert!(nearest <= 2.0, "diamond of {ms} ms is {nearest} px from its time");
-        // The baked column under the quad: its centre is on screen within 2 px too.
-        let column = ((ms / d) * tex_w).floor();
-        let centre = lane_rect.left() as f64 + ((column + 0.5) / tex_w - scroll) * 8.0 * 1024.0;
-        assert!((centre - x).abs() <= 2.0, "texture column of {ms} ms is {} px off", (centre - x).abs());
+        let nearest = marks.iter().map(|l| (f64::from(*l) - x).abs()).fold(f64::MAX, f64::min);
+        assert!(nearest <= 2.0, "mark of {ms} ms starts {nearest} px from its time");
     }
     assert!(checked >= 2, "the 8x view shows at least two hits ({checked})");
 }
@@ -639,84 +634,4 @@ fn bookmark_labels_never_overlap_at_1x() {
         let line = all.iter().any(|s| matches!(s, egui::Shape::LineSegment { points, stroke } if stroke.color == accent && (points[0].x - x).abs() < 0.5 && ruler_rect.contains(points[0])));
         assert!(line, "divider line at {ms} ms");
     }
-}
-
-/// Writes a CPU preview of the Overview rows at 1x (ruler band, the pinned Master row, its
-/// divider, each row's tier-colored region and its baked lane texture) to the PNG path in
-/// `DAWSU_OVERVIEW_PREVIEW`, for the owner's visual QA. Not a wgpu render: no text, nearest-texel
-/// sampling. Run: `cargo test -p dawsu-native overview_preview_png -- --ignored`.
-#[test]
-#[ignore = "writes a preview PNG for visual QA"]
-fn overview_preview_png() {
-    let Ok(out) = std::env::var("DAWSU_OVERVIEW_PREVIEW") else { return };
-    let scratch = Scratch::new("overview-preview");
-    let (harness, _) = open(&scratch);
-    let p = theme::palette();
-    let ov = harness.state().app.mapset_overview().clone();
-    let d = duration(&harness);
-    let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
-    let last = ov.rows.iter().map(|r| row_rect(&harness, &r.version).bottom()).fold(0.0, f32::max);
-    let (w, h) = (ruler_rect.width() as u32, (last - ruler_rect.top() + 4.0) as u32);
-    let top = ruler_rect.top();
-    let mut img = image::RgbaImage::from_pixel(w, h, image::Rgba(p.canvas.to_array()));
-    let blend = |img: &mut image::RgbaImage, x: u32, y: u32, c: egui::Color32| {
-        if x < w && y < h {
-            let [r, g, b, a] = c.to_srgba_unmultiplied();
-            let px = img.get_pixel_mut(x, y);
-            let k = f32::from(a) / 255.0;
-            for (dst, src) in px.0.iter_mut().zip([r, g, b]) {
-                *dst = (f32::from(*dst) * (1.0 - k) + f32::from(src) * k).round() as u8;
-            }
-        }
-    };
-    let fill = |img: &mut image::RgbaImage, r: egui::Rect, c: egui::Color32| {
-        for y in (r.top() - top).max(0.0) as u32..(r.bottom() - top).max(0.0) as u32 {
-            for x in (r.left() - ruler_rect.left()).max(0.0) as u32..(r.right() - ruler_rect.left()).max(0.0) as u32 {
-                blend(img, x, y, c);
-            }
-        }
-    };
-    fill(&mut img, ruler_rect, p.ruler);
-    for (start, end) in &ov.song.kiai {
-        let lane = lane(&harness, "Hard");
-        let m = harness.state().overview.view.mapping(lane.left(), lane.width(), d);
-        fill(&mut img, egui::Rect::from_x_y_ranges(m.x_of(*start)..=m.x_of(*end), ruler_rect.y_range()), crate::overview_screen::rows::KIAI);
-    }
-    for r in dividers(&harness) {
-        fill(&mut img, r, p.border);
-    }
-    let width = crate::overview_screen::rows::TEX_W;
-    for row in &ov.rows {
-        let rect = row_rect(&harness, &row.version);
-        let lane = lane(&harness, &row.version);
-        if row.is_hs {
-            fill(&mut img, rect, p.ruler);
-            fill(&mut img, egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())), p.warning);
-        }
-        let stars = dawsu_application::mapset_overview::rounded_stars(ov.stars.get(&row.path).copied().flatten());
-        let (tier, _) = crate::overview_screen::rows::tier_colors(dawsu_application::mapset_overview::sr_tier(stars));
-        let color = if row.is_hs { p.warning } else { tier };
-        fill(&mut img, egui::Rect::from_min_size(egui::pos2(rect.left() + 8.0, rect.center().y - 10.0), egui::vec2(46.0, 20.0)), tier);
-        let region = lane.shrink2(egui::vec2(0.0, 3.0));
-        fill(&mut img, region, color.gamma_multiply(0.3));
-        for x in [region.left(), region.right() - 1.0] {
-            fill(&mut img, egui::Rect::from_min_size(egui::pos2(x, region.top()), egui::vec2(1.0, region.height())), color);
-        }
-        for y in [region.top(), region.bottom() - 1.0] {
-            fill(&mut img, egui::Rect::from_min_size(egui::pos2(region.left(), y), egui::vec2(region.width(), 1.0)), color);
-        }
-        let tex = crate::overview_screen::rows::rasterize_row(&row.hits, d, width);
-        let inside = region.shrink2(egui::vec2(0.0, 1.0));
-        for py in 0..inside.height() as u32 {
-            let ty = (py as usize * crate::overview_screen::rows::ROW_TEX_H) / inside.height() as usize;
-            for px in 0..inside.width() as u32 {
-                // Max over the columns under this pixel, as a mipmapped GPU sample would keep marks.
-                let a = px as usize * width / inside.width() as usize;
-                let b = ((px as usize + 1) * width / inside.width() as usize).max(a + 1);
-                let c = (a..b).map(|x| tex[(x, ty)]).max_by_key(|c| c.a()).unwrap_or_default();
-                blend(&mut img, (inside.left() - ruler_rect.left()) as u32 + px, (inside.top() - top) as u32 + py, c);
-            }
-        }
-    }
-    img.save(&out).expect("write the preview PNG");
 }

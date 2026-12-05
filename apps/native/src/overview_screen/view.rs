@@ -1,10 +1,9 @@
 //! The Overview's time view (P3-02b SCR-1b): zoom (1x to 8x), horizontal scroll, follow, and the
-//! one mapping from song time to lane x that the textures, diamonds, playhead, ruler, hover and
-//! clicks all share. Plus the sorted-hit lookups (`partition_point`) for hover, the visible-hit
-//! overdraw and the info strip. Pure: nothing here draws or edits.
+//! one mapping from song time to lane x that the lane marks, playhead, ruler, hover and clicks all
+//! share. Plus the sorted-hit lookups (`partition_point`) for hover, the visible marks and the info
+//! strip. Pure: nothing here draws or edits.
 
 use dawsu_application::mapset_overview::DiffSummary;
-use eframe::egui::{Rect, pos2};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -12,8 +11,6 @@ pub(crate) const MIN_ZOOM: f32 = 1.0;
 pub(crate) const MAX_ZOOM: f32 = 8.0;
 /// One press of the editor's zoom keys (`zoomIn` / `zoomOut`), the editor's own 1.3 step.
 pub(crate) const ZOOM_STEP: f32 = 1.3;
-/// Above this zoom the visible hits are drawn as shapes over the texture (plan § 8.2 M7).
-pub(crate) const SHAPES_ABOVE: f32 = 2.0;
 /// Seconds after a manual scroll during which the view does not follow the playhead.
 pub(crate) const FOLLOW_HOLD_S: f64 = 2.0;
 /// Hover finds the nearest hit within this many pixels.
@@ -79,11 +76,6 @@ impl View {
         }
     }
 
-    /// The texture's sub-rectangle for this view (one quad per row, zoomed by UV).
-    pub(crate) fn uv(&self) -> Rect {
-        Rect::from_min_max(pos2(self.scroll as f32, 0.0), pos2((self.scroll + self.span()) as f32, 1.0))
-    }
-
     pub(crate) fn mapping(&self, left: f32, width: f32, duration: f64) -> Mapping {
         Mapping { left, width, duration, scroll: self.scroll, zoom: f64::from(self.zoom) }
     }
@@ -132,29 +124,21 @@ impl Mapping {
 }
 
 /// Each row's hits sorted by time, rebuilt only when the row's revision changes (`moments()` is
-/// in decompile order, then additions): `(time, volume)` and, side by side, each hit's lane mask.
+/// in decompile order, then additions).
 #[derive(Debug, Default)]
 pub(crate) struct HitIndex {
-    rows: HashMap<PathBuf, SortedRow>,
+    rows: HashMap<PathBuf, (u64, Vec<(f64, u8)>)>,
 }
-
-/// One row's sorted hits: key `(revision, hit count)`, `(time, volume)` and the lane masks.
-type SortedRow = ((u64, usize), Vec<(f64, u8)>, Vec<u64>);
 
 impl HitIndex {
     pub(crate) fn sorted(&mut self, row: &DiffSummary) -> &[(f64, u8)] {
-        self.sorted_with_lanes(row).0
-    }
-
-    /// The sorted hits and their lane masks (same order, same length).
-    pub(crate) fn sorted_with_lanes(&mut self, row: &DiffSummary) -> (&[(f64, u8)], &[u64]) {
-        let entry = self.rows.entry(row.path.clone()).or_insert_with(|| ((u64::MAX, 0), Vec::new(), Vec::new()));
-        if entry.0 != (row.revision, row.hits.len()) {
-            let mut hits: Vec<_> = row.hits.iter().copied().filter(|h| h.0.is_finite()).collect();
+        let entry = self.rows.entry(row.path.clone()).or_insert_with(|| (u64::MAX, Vec::new()));
+        if entry.0 != row.revision || entry.1.len() != row.hits.len() {
+            let mut hits: Vec<(f64, u8)> = row.hits.iter().map(|h| (h.0, h.1)).filter(|h| h.0.is_finite()).collect();
             hits.sort_by(|a, b| a.0.total_cmp(&b.0));
-            *entry = ((row.revision, row.hits.len()), hits.iter().map(|h| (h.0, h.1)).collect(), hits.iter().map(|h| h.2).collect());
+            *entry = (row.revision, hits);
         }
-        (&entry.1, &entry.2)
+        &entry.1
     }
 
     /// Drops the rows that left the overview.
@@ -163,11 +147,11 @@ impl HitIndex {
     }
 }
 
-/// The indices of the hits between `start` and `end` (inclusive) of time-sorted `hits`.
-pub(crate) fn visible(hits: &[(f64, u8)], start: f64, end: f64) -> std::ops::Range<usize> {
+/// The hits between `start` and `end` (inclusive) of time-sorted `hits`.
+pub(crate) fn visible(hits: &[(f64, u8)], start: f64, end: f64) -> &[(f64, u8)] {
     let a = hits.partition_point(|h| h.0 < start);
     let b = hits.partition_point(|h| h.0 <= end).max(a);
-    a..b
+    &hits[a..b]
 }
 
 /// The hit nearest `ms` within `radius` ms, in time-sorted `hits`.
@@ -248,8 +232,7 @@ mod tests {
         }
         assert!((m.x_of(5000.0) - (100.0 + 512.0)).abs() < 1e-3);
         assert!(!m.shows(1000.0));
-        let uv = view.uv();
-        assert!((uv.width() - 0.125).abs() < 1e-6);
+        assert!((view.span() - 0.125).abs() < 1e-9);
     }
 
     #[test]

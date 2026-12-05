@@ -3,7 +3,7 @@
 //! `open_mapset_in_overview`); double-click, Enter or "Open in editor" opens a row in the editor.
 //!
 //! Nothing here edits: the screen has its own key path (plan § 8.1 C1) and the rows only select,
-//! open and seek. The row textures are in `rows`, the ruler in `ruler`, and the zoom, scroll,
+//! open and seek. The row marks are in `rows`, the ruler in `ruler`, and the zoom, scroll,
 //! follow and time mapping in `view` (P3-02b SCR-1b).
 
 pub(crate) mod rows;
@@ -11,7 +11,7 @@ pub(crate) mod ruler;
 pub(crate) mod view;
 
 use crate::Native;
-use rows::{status_note, tier_colors};
+use rows::{region_colors, status_note, tier_colors};
 use dawsu_application::Application;
 use dawsu_application::mapset_overview::{DiffSummary, RowStatus, rounded_stars, sr_tier};
 use eframe::egui::{self, Rect, Sense, pos2, vec2};
@@ -29,8 +29,6 @@ const ROW_H: f32 = 48.0;
 const ROW_GAP: f32 = 2.0;
 /// The region's inset from the row's top and bottom.
 const REGION_INSET: f32 = 3.0;
-/// The region fill's opacity over the tier color.
-const REGION_ALPHA: f32 = 0.3;
 /// The divider under the pinned hitsound row: thickness and the gap below it.
 pub(crate) const DIVIDER_H: f32 = 3.0;
 const DIVIDER_GAP: f32 = 6.0;
@@ -77,7 +75,7 @@ pub(crate) struct State {
     /// Zoom, scroll and follow (P3-02b SCR-1b).
     pub(crate) view: view::View,
     hits: view::HitIndex,
-    /// How many hit shapes the last frame drew over the textures (zoom above 2x).
+    /// How many hit marks the last frame drew (after culling and merging per pixel column).
     pub(crate) drawn_hits: usize,
 }
 
@@ -338,7 +336,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
     }
     ui.spacing_mut().item_spacing.y = 0.0;
     ask = ask.or(ruler::show(ui, app, &mut st.view, duration, now));
-    let cx = RowCx { uv: st.view.uv(), shapes: st.view.zoom > view::SHAPES_ABOVE, duration, playhead, anchor: anchor.as_ref(), stars: &ov.stars };
+    let cx = RowCx { duration, playhead, anchor: anchor.as_ref(), stars: &ov.stars };
     st.drawn_hits = 0;
     // The hitsound difficulty stays pinned under the ruler, in the top bar's color, and a thicker
     // divider closes the top bar under it (R-OVX-REGIONS).
@@ -360,8 +358,6 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
 
 /// What every row of one frame shares.
 struct RowCx<'a> {
-    uv: Rect,
-    shapes: bool,
     duration: f64,
     playhead: f64,
     anchor: Option<&'a PathBuf>,
@@ -372,7 +368,6 @@ struct RowCx<'a> {
 /// region with the difficulty's lanes in miniature. Returns an open.
 fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::State, diff: &DiffSummary, is_master: bool) -> Option<Ask> {
     let p = crate::theme::palette();
-    let ctx = ui.ctx().clone();
     // Not focusable: a focused row draws no ring and would block the screen's keys.
     let (rect, response) = row(ui, ROW_H, &format!("Overview: {}", diff.version), Sense::CLICK);
     let lane = Rect::from_min_max(pos2(rect.left() + HEADER_W, rect.top()), rect.max);
@@ -399,17 +394,18 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
     clip(name_right).text(pos2(badge.right() + 6.0, rect.top() + 14.0), egui::Align2::LEFT_CENTER, diff.version.clone(), crate::theme::semibold(12.0), p.text);
     // The hit count first, so a long mapper name never hides it (the Master row too).
     clip(text_right).text(pos2(badge.right() + 6.0, rect.bottom() - 14.0), egui::Align2::LEFT_CENTER, header_detail(diff), egui::FontId::proportional(11.0), p.secondary);
-    let (hits, masks) = st.hits.sorted_with_lanes(diff);
+    let hits = st.hits.sorted(diff);
     match &diff.status {
         RowStatus::Ready => {
-            let accent = if is_master { p.warning } else { fill };
+            let (region_fill, rim) = if is_master { (p.warning.gamma_multiply(rows::REGION_ALPHA), p.warning) } else { region_colors(sr_tier(stars)) };
             let lane_painter = painter.with_clip_rect(lane.intersect(painter.clip_rect()));
-            let inside = paint_region(&lane_painter, lane, &m, accent);
-            let id = tex.textures.sync_row(&ctx, diff, cx.duration);
-            rows::paint_texture(&lane_painter, Rect::from_x_y_ranges(lane.x_range(), inside.y_range()), id, cx.uv);
-            if cx.shapes && m.valid() {
-                st.drawn_hits += paint_hits(&lane_painter, inside, hits, masks, diff.lane_count(), &m);
+            let inside = paint_region(&lane_painter, lane, &m, region_fill, rim);
+            // One crisp mesh per row, painted live (R-OVX-REGIONS fix round).
+            let (mesh, drawn) = rows::row_mesh(tex.marks(diff), inside, &m, ui.ctx().pixels_per_point(), st.view.zoom);
+            if !mesh.is_empty() {
+                lane_painter.add(egui::Shape::mesh(mesh));
             }
+            st.drawn_hits += drawn;
         }
         status => {
             painter.text(pos2(rect.left() + HEADER_W + 8.0, rect.center().y), egui::Align2::LEFT_CENTER, status_note(status), egui::FontId::proportional(11.0), p.muted);
@@ -447,9 +443,9 @@ pub(crate) fn header_detail(diff: &DiffSummary) -> String {
     format!("{} hits · Mapper: {}", diff.hits.len(), diff.creator)
 }
 
-/// The row's region (R-OVX-REGIONS): the song from start to end as a rounded block in the tier
-/// color, semi-transparent, with a 1 px border. Returns the region's inside (the lanes' height).
-fn paint_region(painter: &egui::Painter, lane: Rect, m: &view::Mapping, color: egui::Color32) -> Rect {
+/// The row's region (R-OVX-REGIONS): the song from start to end as a rounded block, `fill` with a
+/// 1 px `rim` (`region_colors`). Returns the region's inside (the lanes' height).
+fn paint_region(painter: &egui::Painter, lane: Rect, m: &view::Mapping, fill: egui::Color32, rim: egui::Color32) -> Rect {
     let top = lane.top() + REGION_INSET;
     let bottom = lane.bottom() - REGION_INSET;
     let inside = Rect::from_min_max(pos2(lane.left(), top + 1.0), pos2(lane.right(), bottom - 1.0));
@@ -457,7 +453,7 @@ fn paint_region(painter: &egui::Painter, lane: Rect, m: &view::Mapping, color: e
         return inside;
     }
     let region = Rect::from_min_max(pos2(m.x_of(0.0), top), pos2(m.x_of(m.duration), bottom));
-    painter.rect(region, 4.0, color.gamma_multiply(REGION_ALPHA), egui::Stroke::new(1.0, color), egui::StrokeKind::Inside);
+    painter.rect(region, 4.0, fill, egui::Stroke::new(1.0, rim), egui::StrokeKind::Inside);
     inside
 }
 
@@ -483,30 +479,6 @@ pub(crate) fn info_text(row: &DiffSummary, hits: &[(f64, u8)], playhead: f64) ->
         percent(view::average_volume(hits)),
         percent(view::volume_at(hits, playhead).map(u32::from)),
     )
-}
-
-/// Above 2x zoom: the visible hits as diamonds at their exact time over the texture (plan § 8.2
-/// M7), one per hit per lane row, quiet first so the loudest wins. `inside` is the region's lanes;
-/// `masks` are the hits' lane masks. Returns how many it drew.
-fn paint_hits(painter: &egui::Painter, inside: Rect, hits: &[(f64, u8)], masks: &[u64], lanes: usize, m: &view::Mapping) -> usize {
-    let (start, end) = m.window();
-    let mut shown: Vec<usize> = view::visible(hits, start, end).collect();
-    shown.sort_by_key(|&i| hits[i].1);
-    let count = lanes.min(rows::MAX_LANE_ROWS);
-    let half_h = if count > 1 { (inside.height() / (count - 1) as f32 / 2.0).clamp(1.5, 5.0) } else { 5.0 };
-    let mut drawn = 0;
-    for i in shown {
-        let (ms, volume) = hits[i];
-        let x = m.x_of(ms);
-        let hit = dawsu_application::mapset_overview::OverviewHit(ms, volume, masks.get(i).copied().unwrap_or(0));
-        for row in rows::mark_rows(&hit, lanes) {
-            let cy = inside.top() + rows::lane_y(row, count, inside.height());
-            let points = vec![pos2(x, cy - half_h), pos2(x + 4.0, cy), pos2(x, cy + half_h), pos2(x - 4.0, cy)];
-            painter.add(egui::Shape::convex_polygon(points, crate::timeline::overview_colour(i32::from(volume)), egui::Stroke::NONE));
-            drawn += 1;
-        }
-    }
-    drawn
 }
 
 /// Allocates one full-width row and names it for screen readers.

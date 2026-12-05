@@ -1,6 +1,6 @@
 //! P3-02b SCR-1a: the Overview screen (entry, exit, open sequencing, input isolation).
 //! Also the P3-02 S2 rows (moved from `smoke_tests/mapset_overview.rs`, P3-02b SCR-1a2): one
-//! row per difficulty (the Song row went in R-OVX-REGIONS), baked textures, star order.
+//! row per difficulty (the Song row went in R-OVX-REGIONS), live lane marks, star order.
 
 use super::*;
 use crate::overview_screen::Screen;
@@ -514,8 +514,8 @@ fn open_four_diffs(scratch: &Scratch) -> Harness<'static, Native> {
     harness
 }
 
-fn uploads(harness: &Harness<'_, Native>) -> usize {
-    crate::overview_screen::rows::state(&harness.ctx).lock().unwrap().textures.uploads
+fn builds(harness: &Harness<'_, Native>) -> usize {
+    crate::overview_screen::rows::state(&harness.ctx).lock().unwrap().builds
 }
 
 /// The overview rows top to bottom, by their screen-reader labels.
@@ -579,54 +579,54 @@ fn lists_every_diff_in_order() {
 }
 
 #[test]
-fn textures_upload_once_per_change() {
+fn row_marks_rebuild_only_when_the_row_changes() {
     let scratch = Scratch::new("overview-uploads");
     let mut harness = open_four_diffs(&scratch);
-    assert_eq!(uploads(&harness), 4, "4 difficulties at open (no Song row texture)");
+    assert_eq!(builds(&harness), 4, "4 difficulties at open (no Song row)");
     harness.run_steps(10);
-    assert_eq!(uploads(&harness), 4, "no upload without a change");
+    assert_eq!(builds(&harness), 4, "no rebuild per frame");
 
-    // An edit inside the song: only the open row re-bakes, after the debounce.
+    // An edit inside the song: only the open row rebuilds, after the debounce.
     let revision = open_row_revision(harness.state());
     add_hit_at(&mut harness, 0.0);
     harness.run_steps(2);
-    assert_eq!(uploads(&harness), 4, "nothing inside the debounce");
+    assert_eq!(builds(&harness), 4, "nothing inside the debounce");
     wait_debounce(&mut harness, |n| open_row_revision(n) != revision);
-    assert_eq!(uploads(&harness), 5, "+1 after the edit and the debounce");
+    assert_eq!(builds(&harness), 5, "+1 after the edit and the debounce");
 
-    // An edit past the song end moves the duration: every row re-bakes once.
+    // An edit past the song end moves the duration: the marks are drawn against the new
+    // duration live, so only the edited row rebuilds.
     let duration = harness.state().app.duration_ms();
     let revision = open_row_revision(harness.state());
     add_hit_at(&mut harness, duration + 1000.0);
     assert!(harness.state().app.duration_ms() > duration);
     wait_debounce(&mut harness, |n| open_row_revision(n) != revision);
-    assert_eq!(uploads(&harness), 9, "+4 after the duration changes");
+    assert_eq!(builds(&harness), 6, "+1: a new duration alone rebuilds nothing");
     harness.run_steps(10);
-    assert_eq!(uploads(&harness), 9);
+    assert_eq!(builds(&harness), 6);
 }
 
+/// Every row's marks are one mesh (no texture), whatever the hit count.
 #[test]
-fn draw_is_one_quad_per_row() {
+fn draw_is_one_mesh_per_row() {
     let scratch = Scratch::new("overview-quads");
     let mut harness = open_four_diffs(&scratch);
     harness.run_steps(1);
-    let ids = crate::overview_screen::rows::state(&harness.ctx).lock().unwrap().textures.ids();
-    assert_eq!(ids.len(), 4, "4 difficulties, no Song row texture");
-    // Every mesh in the whole frame counts: `chrome.rs` keeps its icon textures per egui
-    // Context, so no other texture in this frame can share a row texture's `Managed(n)` id.
-    let mut counts: HashMap<egui::TextureId, usize> = HashMap::new();
-    for clipped in &harness.output().shapes {
-        if let egui::Shape::Mesh(mesh) = &clipped.shape
-            && ids.contains(&mesh.texture_id)
-        {
-            *counts.entry(mesh.texture_id).or_default() += 1;
-        }
+    for version in ["Hitsounds", "Hard", "Normal", "Easy"] {
+        let row = row_rect(&harness, version);
+        let meshes: Vec<&egui::Mesh> = harness
+            .output()
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Mesh(mesh) if row.contains(mesh.calc_bounds().center()) => Some(&**mesh),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(meshes.len(), 1, "one mesh in the {version} row");
+        assert_eq!(meshes[0].texture_id, egui::TextureId::default(), "untextured: no stretched picture");
+        assert!(meshes[0].vertices.len() >= 8, "guides and marks in the one mesh");
     }
-    for id in &ids {
-        assert_eq!(counts.get(id), Some(&1), "one quad per row: {counts:?}");
-    }
-    assert_eq!(counts.values().sum::<usize>(), 4, "four quads on the screen: {counts:?}");
-    assert!(ids.iter().all(|id| matches!(id, egui::TextureId::Managed(_))));
 }
 
 #[test]
