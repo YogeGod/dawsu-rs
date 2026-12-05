@@ -7,6 +7,7 @@
 use dawsu_audio_instruments::host::{
     HostError, HostSession, ProcessTransport, RenderResult, Vst3HostConfig,
 };
+use super::Vst3Error;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
@@ -52,9 +53,11 @@ pub(crate) fn apply_state<E>(result: Result<(), E>, plugin_path: &Path) {
 }
 
 /// Returns the plug-in state, or queues a warning when the plug-in could not hand it over.
-pub(crate) fn state_or_warn<E>(result: Result<String, E>, plugin_path: &Path) -> Option<String> {
+/// An instance that is not loaded (the caller falls back to a saved state) gives no warning.
+pub(crate) fn state_or_warn(result: Result<String, Vst3Error>, plugin_path: &Path) -> Option<String> {
     match result {
         Ok(state) => Some(state),
+        Err(Vst3Error::PluginNotFound(_)) => None,
         Err(_) => {
             push(state_unreadable_message(&plugin_name(plugin_path)));
             None
@@ -223,6 +226,15 @@ mod tests {
         let failed: Result<(), String> = Err("host crashed".into());
         assert!(silence.finish(failed, path).is_err());
         assert!(!PENDING.lock().unwrap().iter().any(|m| m.starts_with("silence-check-failed-render-only")));
+    }
+
+    #[test]
+    fn a_state_that_cannot_be_read_warns_but_an_unloaded_instance_does_not() {
+        let path = Path::new("state-or-warn-test-plugin.vst3");
+        let unloaded = state_or_warn(Err(Vst3Error::PluginNotFound("vst3-9".into())), path);
+        assert_eq!(unloaded, None);
+        assert_eq!(state_or_warn(Ok("blob".into()), path).as_deref(), Some("blob"));
+        assert!(state_unreadable_message("Kontakt 7").starts_with("Kontakt 7 did not hand over its settings"));
     }
 
     #[test]
