@@ -1,5 +1,6 @@
 #!/bin/sh
-# dawsu-rs pre-commit hygiene: whitespace errors and conflict markers, plus a 5 MB cap on staged files.
+# dawsu-rs pre-commit hygiene: whitespace errors and conflict markers, a 5 MB cap on staged files,
+# and cargo fmt --all -- --check when Rust files are staged.
 # Install with tools/install-git-hooks.ps1 (copies into .git/hooks; never set core.hooksPath).
 
 git_dir=$(git rev-parse --absolute-git-dir) || exit 1
