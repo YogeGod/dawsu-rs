@@ -337,7 +337,15 @@ fn folder_change_flushes_dirty_curves() {
     open_map(&mut s.app, &other_map);
     assert!(s.app.volume_curves().curves().is_empty());
     gates.write_permits.store(usize::MAX, SeqCst);
-    wait_for("the flush", || path.exists() && file_curves(&path) == latest);
+    // The file may be mid-replace while polled: a failed read or parse just means "not yet".
+    wait_for("the flush", || {
+        std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .and_then(|value| serde_json::from_value::<Curves>(value["curves"].clone()).ok())
+            .is_some_and(|curves| curves == latest)
+    });
+    assert_eq!(file_curves(&path), latest, "the flushed file is version 1 with the latest curves");
     let threads = gates.threads.lock().unwrap().clone();
     let flush: Vec<_> = threads.iter().filter(|(w, _)| *w == "flush").collect();
     assert_eq!(flush.len(), 1);
@@ -466,17 +474,37 @@ fn loaded_points_are_normalised() {
 fn curve_edit_never_writes_an_osu_file() {
     let mut s = set("vc-no-osu-write", THREE);
     let root = s.scratch.dir().to_path_buf();
-    // The open's own background work (the original-file snapshots) finishes first.
+    // The open's own background work (the original-file snapshots) finishes first. Its
+    // `snapshot-meta.json` is written last, so wait for it, then for a stable tree.
+    let snapshots = root.join("data/original-snapshots");
+    let snapshot_done = || {
+        std::fs::read_dir(&snapshots)
+            .map(|dirs| dirs.flatten().any(|d| d.path().join("snapshot-meta.json").is_file()))
+            .unwrap_or(false)
+    };
+    let mut ready = false;
+    for _ in 0..200 {
+        s.app.poll();
+        if snapshot_done() {
+            ready = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(ready, "timed out waiting for the original-file snapshot");
     let mut before = tree(&root);
+    let mut stable = false;
     for _ in 0..100 {
         std::thread::sleep(Duration::from_millis(50));
         s.app.poll();
         let now = tree(&root);
-        if now == before && root.join("data/original-snapshots").exists() {
+        if now == before {
+            stable = true;
             break;
         }
         before = now;
     }
+    assert!(stable, "timed out waiting for the scratch tree to settle");
     let (hard, easy) = (s.path("Hard"), s.path("Easy"));
     s.app.set_group_editing(Some(GroupMode::Relative));
     assert!(s.app.volume_curve_edit(&easy, add(1000, 50)));
