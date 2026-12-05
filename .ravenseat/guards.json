@@ -20,6 +20,70 @@
         "caughtSince": null,
         "lastRed": null
       }
+    },
+    {
+      "id": "G-2",
+      "title": "Drum Map Setup reads drum rows even when the Drums view is off",
+      "explain": "Drum Map Setup preset code must read drum rows through rows_even_when_off, never build_view or drum_row_groups, which see no rows in Hitsounds mode; the lane replacement helpers (lane_members, replace_lane_with_staged) must take the drum row groups from their caller (GATE-6).",
+      "kind": "gate",
+      "against": {
+        "signature": null,
+        "lesson": "Drum row lookups for Drum Map Setup must not depend on the Drums view being on (build_view drops drum rows when the kit is off). Lane replacement read merged drum rows only from app state that is empty while the Drums view is off (R-S1, GATE-6)."
+      },
+      "command": "cargo test -p dawsu-application --test drum_rows_when_off",
+      "task": "GATE-2",
+      "built": "2026-12-04",
+      "status": "active",
+      "measures": {
+        "runs": null,
+        "redRuns": null,
+        "caughtSince": null,
+        "lastRed": null
+      }
+    },
+    {
+      "id": "G-3",
+      "title": "A reopened window never shows a closed job's status",
+      "explain": "A new sample preset job clears the previous job's unread status, so a reopened Drum Map Setup that refreshes first cannot show an old job's status line.",
+      "kind": "gate",
+      "against": {
+        "signature": null,
+        "lesson": null,
+        "class": "ui-state",
+        "area": "apps/native/src"
+      },
+      "command": "cargo test -p dawsu-application --test stale_job_status --locked --quiet",
+      "task": "GATE-7",
+      "built": "2026-12-04",
+      "status": "active",
+      "measures": {
+        "runs": null,
+        "redRuns": null,
+        "caughtSince": null,
+        "lastRed": null
+      }
+    },
+    {
+      "id": "G-4",
+      "title": "Drum preset rows in Hitsounds mode (covered by G-2)",
+      "explain": "No new gate: finding F-37 (drum_view_presets.rs row_lanes found no rows outside Drums mode) is the bug G-2 already stops; GATE-8 showed G-2 red on it, then green.",
+      "kind": "none",
+      "against": {
+        "signature": null,
+        "lesson": null,
+        "class": "ui-state",
+        "area": "crates/dawsu-application/src"
+      },
+      "command": null,
+      "task": "GATE-8",
+      "built": "2026-12-04",
+      "status": "active",
+      "measures": {
+        "runs": null,
+        "redRuns": null,
+        "caughtSince": null,
+        "lastRed": null
+      }
     }
   ]
 }
