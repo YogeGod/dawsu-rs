@@ -277,13 +277,14 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
             let sr = search_resp.response.rect;
             ui.painter().line_segment([egui::pos2(sr.left(), sr.bottom() - 0.5), egui::pos2(sr.right(), sr.bottom() - 0.5)], egui::Stroke::new(1.0, p.border));
 
-            // Command list (padding 6, gap 2, 34 px rows, active #084266 + 1 px #5ac8fa + 6x6 dot).
+            // Command list (padding 6, gap 2, 34 px rows, active accent-tinted panel + 1 px #5ac8fa + 6x6 dot).
             egui::Frame::NONE.inner_margin(egui::Margin::same(6)).show(ui, |ui| {
                 ui.set_width((width - 12.0).max(160.0));
                 egui::ScrollArea::vertical().max_height(list_max_h).auto_shrink([false, true]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     let row_w = ui.available_width();
-                    let active_bg = egui::Color32::from_rgb(0x08, 0x42, 0x66);
+                    let active_bg = active_row_fill(&p);
+                    let active_group = crate::schemes::readable_ink(active_bg, &[p.muted, p.secondary, p.text]);
                     for (i, entry) in ranked.iter().take(40).enumerate() {
                         let active = i == palette.selected;
                         let is_recent = palette.recent.contains(&entry.id);
@@ -317,9 +318,10 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
                             painter.galley(egui::pos2(kr.center().x - kg.size().x * 0.5, kr.center().y - kg.size().y * 0.5), kg, p.secondary);
                             rx = kr.left() - 8.0;
                         }
-                        let gg = painter.layout_no_wrap(entry.group.clone(), egui::FontId::proportional(11.0), p.muted);
+                        let group_ink = if active { active_group } else { p.muted };
+                        let gg = painter.layout_no_wrap(entry.group.clone(), egui::FontId::proportional(11.0), group_ink);
                         if rx - gg.size().x > x + 8.0 {
-                            painter.galley(egui::pos2(rx - gg.size().x, rect.center().y - gg.size().y * 0.5), gg, p.muted);
+                            painter.galley(egui::pos2(rx - gg.size().x, rect.center().y - gg.size().y * 0.5), gg, group_ink);
                         }
                         if active && (up || down) {
                             resp.scroll_to_me(None);
@@ -358,9 +360,38 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
     }
 }
 
+/// The active command row: the panel tinted toward the scheme's accent (Obsidian: close to #084266).
+fn active_row_fill(p: &crate::theme::Palette) -> egui::Color32 {
+    p.panel.lerp_to_gamma(p.accent, 0.3)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn contrast(a: egui::Color32, b: egui::Color32) -> f32 {
+        let lum = |c: egui::Color32| {
+            let lin = |v: u8| {
+                let v = f32::from(v) / 255.0;
+                if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+        };
+        let (la, lb) = (lum(a), lum(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    /// The 11 px group label on the active row reads at 4.5:1 in every scheme (was 3.70:1 on #084266).
+    #[test]
+    fn the_active_row_group_label_is_readable_in_every_scheme() {
+        for (scheme, _, _) in crate::schemes::SCHEMES {
+            let p = crate::schemes::native_palette(&crate::schemes::ColorConfig { scheme: scheme.into(), ..Default::default() });
+            let fill = active_row_fill(&p);
+            let ink = crate::schemes::readable_ink(fill, &[p.muted, p.secondary, p.text]);
+            assert!(contrast(ink, fill) >= 4.5, "{scheme}: group {ink:?} on active row {fill:?}");
+            assert!(contrast(p.text, fill) >= 4.5, "{scheme}: label {:?} on active row {fill:?}", p.text);
+        }
+    }
 
     /// `filterAndRank` with recent commands and `recordRecent`, recorded with Node.
     #[test]

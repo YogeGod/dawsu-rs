@@ -411,7 +411,7 @@ pub fn native_palette(config: &ColorConfig) -> Palette {
             .and_then(|value| parse_css_color(value))
             .unwrap_or(fallback)
     };
-    Palette {
+    let mut palette = Palette {
         canvas: c(chrome_src, "canvas", DARK.canvas),
         panel: c(chrome_src, "panel", DARK.panel),
         chrome: c(chrome_src, "chrome", DARK.chrome),
@@ -447,7 +447,32 @@ pub fn native_palette(config: &ColorConfig) -> Palette {
         reverse: c(&r, "reverse", DARK.reverse),
         cycle_tint: c(&r, "loop", DARK.cycle_tint),
         ..DARK
+    };
+    // Custom Accent and Reverse Cycle colors read as text on the panel: keep them at 4.5:1 and
+    // give the accent the ink that reads on it. Built-in schemes keep their hand-tuned colors.
+    let panel = &chrome_src["panel"];
+    if config.rows.contains_key("accent") {
+        let accent = text_floor(&chrome_src["accent"], panel);
+        palette.accent = swatch(&accent);
+        palette.accent_ink = swatch(ink_for(&accent));
     }
+    if config.rows.contains_key("rulerReverse") {
+        palette.error = swatch(&text_floor(&chrome_src["reverse"], panel));
+    }
+    palette
+}
+
+/// The first of `inks` that reads at 4.5:1 on `bg`, else the one with the most contrast.
+pub(crate) fn readable_ink(bg: Color32, inks: &[Color32]) -> Color32 {
+    let hex = |c: Color32| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
+    let score = |c: Color32| contrast(&hex(c), &hex(bg));
+    inks.iter().copied().find(|c| score(*c) >= 4.5).or_else(|| inks.iter().copied().max_by(|a, b| score(*a).total_cmp(&score(*b)))).unwrap_or(bg)
+}
+
+/// `fg` moved toward the panel's ink just far enough to read at 4.5:1 on `panel`.
+fn text_floor(fg: &str, panel: &str) -> String {
+    let ink = ink_for(panel);
+    (0..=20).map(|step| mix_hex(fg, ink, f64::from(step) / 20.0)).find(|c| contrast(c, panel) >= 4.5).unwrap_or_else(|| ink.into())
 }
 
 fn sanitize_config(mut config: ColorConfig) -> ColorConfig {
@@ -484,10 +509,11 @@ pub fn write_in(data_root: &std::path::Path, config: &ColorConfig) -> Result<(),
         .map_err(|e| e.to_string())
 }
 
-/// Persists `config` into `data_root` and applies its palette immediately to `ctx`.
-pub fn apply_in(ctx: &egui::Context, data_root: &std::path::Path, config: &ColorConfig) {
-    let _ = write_in(data_root, config);
+/// Applies `config`'s palette immediately to `ctx`, then persists it into `data_root`.
+/// The palette applies even when the save fails; the save error is returned.
+pub fn apply_in(ctx: &egui::Context, data_root: &std::path::Path, config: &ColorConfig) -> Result<(), String> {
     crate::theme::set_palette(ctx, native_palette(config));
+    write_in(data_root, config)
 }
 
 /// `readColorConfig`: the saved choice in the default data folder, Obsidian when missing/unreadable.
@@ -629,6 +655,48 @@ mod tests {
         }
         let swatches: Vec<(String, String, String)> = serde_json::from_value(cases["swatches"].clone()).unwrap();
         assert_eq!(swatches, SCHEMES.map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string())));
+    }
+
+    fn css(c: Color32) -> String {
+        format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+    }
+
+    /// A dark custom Accent still gets readable ink, and reads as text on the panel.
+    #[test]
+    fn a_dark_custom_accent_gets_readable_ink_and_text() {
+        for (scheme, _, _) in SCHEMES {
+            for b in [0.05, 0.2, 0.35, 0.6, 1.0] {
+                let mut config = ColorConfig { scheme: scheme.into(), ..ColorConfig::default() };
+                config.rows.insert("accent".into(), Hsb { h: 220.0, s: 0.9, b });
+                let p = native_palette(&config);
+                assert!(contrast(&css(p.accent_ink), &css(p.accent)) >= 4.5, "{scheme} b={b}: ink {:?} on {:?}", p.accent_ink, p.accent);
+                assert!(contrast(&css(p.accent), &css(p.panel)) >= 4.5, "{scheme} b={b}: accent {:?} on panel {:?}", p.accent, p.panel);
+            }
+        }
+    }
+
+    /// The Reverse Cycle row also sets the error text: a dark pick still reads on the panel.
+    #[test]
+    fn a_dark_custom_reverse_keeps_error_text_readable() {
+        for (scheme, _, _) in SCHEMES {
+            let mut config = ColorConfig { scheme: scheme.into(), ..ColorConfig::default() };
+            config.rows.insert("rulerReverse".into(), Hsb { h: 0.0, s: 1.0, b: 0.2 });
+            let p = native_palette(&config);
+            assert!(contrast(&css(p.error), &css(p.panel)) >= 4.5, "{scheme}: error {:?} on panel {:?}", p.error, p.panel);
+            assert_eq!(css(p.reverse), hsb_to_hex(Hsb { h: 0.0, s: 1.0, b: 0.2 }, None), "the ruler keeps the picked color");
+        }
+    }
+
+    /// Built-in schemes without custom rows keep their hand-tuned accent ink and error color.
+    #[test]
+    fn built_in_schemes_keep_their_accent_ink_and_error() {
+        for (scheme, _, _) in SCHEMES {
+            let config = ColorConfig { scheme: scheme.into(), ..ColorConfig::default() };
+            let p = native_palette(&config);
+            assert_eq!(p.accent_ink, DARK.accent_ink, "{scheme}");
+            assert_eq!(Some(p.error), parse_css_color(&resolve_palette(&config)["reverse"]), "{scheme}");
+            assert_eq!(Some(p.accent), parse_css_color(&resolve_palette(&config)["accent"]), "{scheme}");
+        }
     }
 
     /// The default choice draws exactly the tokens.css palette the app drew before schemes.
