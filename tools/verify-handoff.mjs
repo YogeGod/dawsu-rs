@@ -8,7 +8,12 @@
 //   2. cargo clippy --workspace --all-targets --locked -- -D warnings
 //   3. cargo test --workspace --locked --no-fail-fast (or cargo nextest with --nextest)
 //   4. cargo build -p dawsu-native --locked (the editor binary)
-//      Steps 2-4 are skipped with --ui-only, or with --auto when no Rust/Cargo file changed.
+//   4b. cargo check --workspace --no-default-features --locked, and
+//       cargo check -p dawsu-native --no-default-features --locked (the editor without osu!'s
+//       CC BY-NC default sounds; the workspace check alone still gets them through ui-workbench)
+//      Steps 2-4b are skipped with --ui-only, or with --auto when no Rust/Cargo file changed.
+//   4c. node --test tools/verify-handoff.test.mjs and node --test tools/mv-oracle/oracle.test.mjs
+//       (skipped with --ui-only only: the first file runs this script with --ui-only)
 //   5. --with-everyday: reports SKIP (headless UI smoke runs via egui_kittest inside cargo test;
 //      real OS window/audio/picker flows use the manual checklist on a copied map).
 //   6. git diff --stat origin/main...HEAD with risk flags for Cargo.toml / Cargo.lock edits
@@ -59,6 +64,27 @@ export function isRustAffectingPath(filePath) {
   return false;
 }
 
+// The builds without default features (step 4b). The workspace check alone is not enough: apps/ui-workbench
+// turns on dawsu-application's defaults, so only the dawsu-native check compiles the editor without
+// osu!'s CC BY-NC default sounds (assets/osu-defaults-cc-by-nc/).
+export const FEATURE_OFF_CHECKS = [
+  {
+    label: "Feature-off check (cargo check --workspace --no-default-features --locked)",
+    args: ["check", "--workspace", "--no-default-features", "--locked"],
+  },
+  {
+    label: "Editor without osu! default sounds (cargo check -p dawsu-native --no-default-features --locked)",
+    args: ["check", "-p", "dawsu-native", "--no-default-features", "--locked"],
+  },
+];
+
+// The tool tests (step 4c), run with `node --test <file>` from the repo root.
+export const NODE_TEST_FILES = ["tools/verify-handoff.test.mjs", "tools/mv-oracle/oracle.test.mjs"];
+
+export function nodeTestLabel(file) {
+  return `Node tests (node --test ${file})`;
+}
+
 // An empty change set means HEAD is the base itself (e.g. the full gate on main): check everything.
 export function autoSkipsRustChecks(changedPaths) {
   return changedPaths.length > 0 && !changedPaths.some(isRustAffectingPath);
@@ -106,8 +132,8 @@ function printHelp() {
   console.log(`Usage: node tools/verify-handoff.mjs [options]
 
 Options:
-  --auto           Skip Clippy, Rust tests and the editor build when no Rust/Cargo files changed
-  --ui-only        Unconditionally skip Clippy, Rust tests and the editor build
+  --auto           Skip Clippy, Rust tests, the editor build and the feature-off checks when no Rust/Cargo files changed
+  --ui-only        Unconditionally skip Clippy, Rust tests, the editor build, the feature-off checks and the node tests
   --with-everyday  Report SKIP reminder for manual native checklist (egui_kittest runs in cargo test)
   --nextest        Use cargo nextest run --workspace --locked --no-fail-fast for Rust tests
   --help, -h       Show this help and exit`);
@@ -309,7 +335,7 @@ function main() {
   const buildLabel = "Editor build (cargo build -p dawsu-native --locked)";
   if (skipRustChecks) {
     section("Rust Clippy, Workspace Tests & Editor Build");
-    for (const label of [clippyLabel, testLabel, buildLabel]) {
+    for (const label of [clippyLabel, testLabel, buildLabel, ...FEATURE_OFF_CHECKS.map(check => check.label)]) {
       console.log(`SKIP: ${label} (${skipReason})`);
       results.push({ label, status: "SKIP", seconds: "0.0" });
     }
@@ -328,6 +354,22 @@ function main() {
       : ["test", "--workspace", "--locked", "--no-fail-fast"];
     results.push(runCommand(testLabel, "cargo", testArgs, { env: rustEnv }));
     results.push(runCommand(buildLabel, "cargo", ["build", "-p", "dawsu-native", "--locked"], { env: rustEnv }));
+    for (const check of FEATURE_OFF_CHECKS) {
+      results.push(runCommand(check.label, "cargo", check.args, { env: rustEnv }));
+    }
+  }
+
+  // 4c. The tool tests. Never with --ui-only: tools/verify-handoff.test.mjs runs this script with
+  // --ui-only, so running them there would start this script again without end.
+  for (const file of NODE_TEST_FILES) {
+    const label = nodeTestLabel(file);
+    if (opts.uiOnly) {
+      section(label);
+      console.log(`SKIP: ${label} (--ui-only passed)`);
+      results.push({ label, status: "SKIP", seconds: "0.0" });
+    } else {
+      results.push(runCommand(label, process.execPath, ["--test", file]));
+    }
   }
 
   // 5. Built-editor smoke check (--with-everyday): headless UI smoke runs inside cargo test
