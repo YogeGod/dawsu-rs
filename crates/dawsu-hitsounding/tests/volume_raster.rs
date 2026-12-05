@@ -40,11 +40,12 @@ fn rasterized() -> Vec<(String, OsuFile, Result<Raster, RasterError>)> {
 
 #[test]
 fn every_save_pack_map_rasterizes_and_self_checks() {
-    let (mut osu, mut changed) = (0, 0);
+    let (mut osu, mut changed, mut objects_written) = (0, 0, 0);
     for (name, file, result) in rasterized() {
         match result {
             Ok(r) => {
                 osu += 1;
+                objects_written += r.edited_objects;
                 if r.file.to_bytes() != file.to_bytes() {
                     changed += 1;
                 }
@@ -56,6 +57,7 @@ fn every_save_pack_map_rasterizes_and_self_checks() {
     }
     assert!(osu > 0, "no osu!-mode map in the save pack");
     assert!(changed > 0, "the test curve changed no save-pack map");
+    assert!(objects_written > 0, "the test curve wrote no own-volume object");
 }
 
 #[test]
