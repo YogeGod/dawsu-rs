@@ -135,8 +135,11 @@ impl Mapping {
 /// in decompile order, then additions): `(time, volume)` and, side by side, each hit's lane mask.
 #[derive(Debug, Default)]
 pub(crate) struct HitIndex {
-    rows: HashMap<PathBuf, ((u64, usize), Vec<(f64, u8)>, Vec<u64>)>,
+    rows: HashMap<PathBuf, SortedRow>,
 }
+
+/// One row's sorted hits: key `(revision, hit count)`, `(time, volume)` and the lane masks.
+type SortedRow = ((u64, usize), Vec<(f64, u8)>, Vec<u64>);
 
 impl HitIndex {
     pub(crate) fn sorted(&mut self, row: &DiffSummary) -> &[(f64, u8)] {
