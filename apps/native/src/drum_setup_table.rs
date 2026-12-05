@@ -112,7 +112,12 @@ pub(crate) fn right_sound_table(
             }
             let mut auto = view.auto_detect;
             if ui.checkbox(&mut auto, "Auto-detect on open").changed() {
-                act(app, drums, DrumMapAction::SetAutoDetect { on: auto });
+                if auto {
+                    // Turning it on detects at once, which replaces the rows: ask first.
+                    state.setup_ui.confirm_auto_detect = Some(AutoDetectAsk::TurnOn);
+                } else {
+                    act(app, drums, DrumMapAction::SetAutoDetect { on: false });
+                }
             }
             ui.checkbox(&mut state.setup_ui.show_midi_columns, "Show MIDI columns")
                 .on_hover_text("Show In note, Out note and Channel, for playing the map from a MIDI drum kit or a drum VST");
@@ -125,9 +130,44 @@ pub(crate) fn right_sound_table(
                 .on_hover_text("Match the drum rows to this mapset's samples by their sound")
                 .clicked()
             {
-                act(app, drums, DrumMapAction::AutoDetect);
+                state.setup_ui.confirm_auto_detect = Some(AutoDetectAsk::Now);
             }
         });
+        confirm_auto_detect(ui, app, drums, state);
+    });
+}
+
+/// What waits for "Yes, replace rows": auto-detect replaces the kit and drops this difficulty's
+/// own row edits (UX review M3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AutoDetectAsk {
+    /// "Auto-detect now".
+    Now,
+    /// "Auto-detect on open" switched on (it detects at once).
+    TurnOn,
+}
+
+fn confirm_auto_detect(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, state: &mut DrumUi) {
+    let Some(ask) = state.setup_ui.confirm_auto_detect else { return };
+    let p = crate::theme::palette();
+    ui.label(
+        RichText::new("Replace the drum rows with auto-detected ones? Your row edits for this difficulty are lost.")
+            .size(11.5)
+            .color(p.warning),
+    );
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if sidebar_btn(ui, "Yes, replace rows", 120.0, true, true).clicked() {
+            state.setup_ui.confirm_auto_detect = None;
+            let action = match ask {
+                AutoDetectAsk::Now => DrumMapAction::AutoDetect,
+                AutoDetectAsk::TurnOn => DrumMapAction::SetAutoDetect { on: true },
+            };
+            act(app, drums, action);
+        }
+        if sidebar_btn(ui, "Cancel", 68.0, true, false).clicked() {
+            state.setup_ui.confirm_auto_detect = None;
+        }
     });
 }
 

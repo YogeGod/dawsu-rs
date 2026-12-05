@@ -111,6 +111,10 @@ pub struct SetupState {
     pub show_midi_columns: bool,
     /// The "Sample presets" section (issue #129).
     pub presets: drum_setup_presets::PresetsUi,
+    /// The custom drum map (id, name) the trash button asked to remove, waiting for "Yes, remove".
+    pub confirm_remove: Option<(String, String)>,
+    /// "Auto-detect now" (or turning "Auto-detect on open" on) waits for "Yes, replace rows".
+    pub confirm_auto_detect: Option<crate::drum_setup_table::AutoDetectAsk>,
     /// The file Save writes in a test, in place of the native save dialog.
     #[cfg(test)]
     pub save_path_for_test: Option<std::path::PathBuf>,
@@ -124,6 +128,8 @@ impl SetupState {
             self.onote_edits.clear();
             self.rename_row = None;
             self.rename_just_started = false;
+            self.confirm_remove = None;
+            self.confirm_auto_detect = None;
             self.rev = rev;
         }
     }
@@ -200,6 +206,8 @@ pub fn show_setup_window(
     });
     if !open {
         state.setup_ui.drag_from = None;
+        state.setup_ui.confirm_remove = None;
+        state.setup_ui.confirm_auto_detect = None;
     }
     state.setup = open;
 }
@@ -325,9 +333,12 @@ fn left_maps_pane(
                         })
                         .clicked()
                     {
-                        act(app, drums, DrumMapAction::RemoveMap { id: view.active_id.clone() });
+                        // Removing deletes the map's file from disk: ask first (UX review H1).
+                        let name = view.maps.iter().find(|m| m.active).map_or_else(|| view.name.clone(), |m| m.name.clone());
+                        state.setup_ui.confirm_remove = Some((view.active_id.clone(), name));
                     }
                 });
+                confirm_remove(ui, app, drums, &mut state.setup_ui);
                 ui.add_space(4.0);
                 drum_setup_presets::export_samples_picker(ui, app, drums, &mut state.setup_ui.presets);
 
@@ -343,6 +354,25 @@ fn left_maps_pane(
             });
                 });
         });
+}
+
+/// "Remove \"name\"?" with Yes, remove and Cancel, while the trash button's question is open.
+/// Removes the map that was asked about, even when another one is active by now.
+fn confirm_remove(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, setup: &mut SetupState) {
+    let Some((id, name)) = setup.confirm_remove.clone() else { return };
+    let p = crate::theme::palette();
+    ui.add_space(4.0);
+    ui.label(RichText::new(format!("Remove \"{name}\"? Its file is deleted from disk.")).size(11.5).color(p.warning));
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if sidebar_btn(ui, "Yes, remove", 84.0, true, true).clicked() {
+            setup.confirm_remove = None;
+            act(app, drums, DrumMapAction::RemoveMap { id });
+        }
+        if sidebar_btn(ui, "Cancel", 68.0, true, false).clicked() {
+            setup.confirm_remove = None;
+        }
+    });
 }
 
 pub(crate) fn sidebar_btn(
@@ -642,6 +672,107 @@ mod tests {
         assert!(status.starts_with("Saved drum map "), "{status}");
         let saved = read_dawsudrum(&std::fs::read_to_string(&out).unwrap()).unwrap();
         assert!(!saved.audio.is_empty(), "the saved drum map carries the preset's samples");
+        assert!(harness.state().app.error().is_none());
+    }
+
+    type Harness = egui_kittest::Harness<'static, crate::Native>;
+
+    /// Opens a copied map with Drum Map Setup open and its first jobs settled.
+    fn open_setup(scratch: &dawsu_test_support::Scratch, file_name: &str) -> Harness {
+        use crate::smoke_tests::{build_harness, copy_fixture_map, open_copied_map, settle_jobs};
+        let map_path = copy_fixture_map(scratch, "synthetic/custom-samples-and-edges.osu", file_name);
+        let mut harness = build_harness(scratch);
+        open_copied_map(&mut harness, map_path);
+        harness.state_mut().drum_ui.setup = true;
+        harness.run_steps(3);
+        settle_jobs(&mut harness, "after opening Drum Map Setup");
+        harness
+    }
+
+    fn custom_map_count(harness: &Harness) -> usize {
+        harness.state().drum_view.as_ref().unwrap().maps.iter().filter(|m| !m.builtin).count()
+    }
+
+    /// UX review H1: the trash button deletes the map's file from disk, so it asks first; Cancel
+    /// keeps the map and "Yes, remove" removes it.
+    #[test]
+    fn kittest_removing_a_custom_drum_map_asks_first() {
+        use crate::smoke_tests::settle_jobs;
+        use dawsu_test_support::Scratch;
+        use egui_kittest::kittest::Queryable;
+
+        let scratch = Scratch::new("kittest-drum-map-remove-asks");
+        let mut harness = open_setup(&scratch, "dawsu! - Remove Asks (Tests) [Test].osu");
+        harness.get_by_label("+ New Map").click();
+        harness.run_steps(3);
+        assert_eq!(custom_map_count(&harness), 1);
+
+        settle_jobs(&mut harness, "before Remove drum map");
+        harness.get_by_label("Remove drum map").click();
+        harness.run_steps(3);
+        assert_eq!(custom_map_count(&harness), 1, "one click on the trash button removes nothing");
+        assert!(harness.query_by_label("Yes, remove").is_some(), "the trash button asks first");
+
+        harness.query_all_by_label("Cancel").last().expect("the question's Cancel").click();
+        harness.run_steps(3);
+        assert_eq!(custom_map_count(&harness), 1, "Cancel keeps the map");
+        assert!(harness.query_by_label("Yes, remove").is_none());
+
+        harness.get_by_label("Remove drum map").click();
+        harness.run_steps(3);
+        settle_jobs(&mut harness, "before Yes, remove");
+        harness.get_by_label("Yes, remove").click();
+        harness.run_steps(3);
+        assert_eq!(custom_map_count(&harness), 0, "Yes, remove removes the map");
+        assert!(harness.state().app.error().is_none());
+    }
+
+    /// UX review M3: "Auto-detect now" and switching "Auto-detect on open" on replace the drum rows
+    /// and drop this difficulty's row edits, so both ask first.
+    #[test]
+    fn kittest_auto_detect_asks_before_replacing_rows() {
+        use crate::smoke_tests::settle_jobs;
+        use dawsu_test_support::Scratch;
+        use egui_kittest::kittest::Queryable;
+
+        let scratch = Scratch::new("kittest-drum-map-auto-detect-asks");
+        let mut harness = open_setup(&scratch, "dawsu! - Auto Detect Asks (Tests) [Test].osu");
+        let rows = |h: &Harness| h.state().drum_view.as_ref().unwrap().rows.len();
+        let before = rows(&harness);
+        harness.get_by_label("+ Add Sound").click();
+        harness.run_steps(3);
+        let edited = rows(&harness);
+        assert_eq!(edited, before + 1, "the row edit lands");
+
+        settle_jobs(&mut harness, "before Auto-detect now");
+        harness.get_by_label("Auto-detect now").click();
+        harness.run_steps(3);
+        assert_eq!(rows(&harness), edited, "one click on Auto-detect now replaces nothing");
+        assert!(harness.query_by_label("Yes, replace rows").is_some(), "Auto-detect now asks first");
+        harness.query_all_by_label("Cancel").last().expect("the question's Cancel").click();
+        harness.run_steps(3);
+        assert_eq!(rows(&harness), edited, "Cancel keeps the edited rows");
+        assert!(harness.query_by_label("Yes, replace rows").is_none());
+
+        if harness.state().drum_view.as_ref().unwrap().auto_detect {
+            // Switching it off replaces nothing, so it does not ask.
+            settle_jobs(&mut harness, "before switching Auto-detect on open off");
+            harness.get_by_label("Auto-detect on open").click();
+            harness.run_steps(3);
+            assert!(harness.query_by_label("Yes, replace rows").is_none(), "switching it off does not ask");
+            assert!(!harness.state().drum_view.as_ref().unwrap().auto_detect);
+        }
+        let edited = rows(&harness);
+        harness.get_by_label("Auto-detect on open").click();
+        harness.run_steps(3);
+        assert!(!harness.state().drum_view.as_ref().unwrap().auto_detect, "switching it on waits for the answer");
+        assert_eq!(rows(&harness), edited);
+        assert!(harness.query_by_label("Yes, replace rows").is_some(), "switching it on asks first");
+        settle_jobs(&mut harness, "before Yes, replace rows");
+        harness.get_by_label("Yes, replace rows").click();
+        harness.run_steps(3);
+        assert!(harness.state().drum_view.as_ref().unwrap().auto_detect, "Yes turns it on");
+        assert!(harness.query_by_label("Yes, replace rows").is_none());
         assert!(harness.state().app.error().is_none());
     }
 }
