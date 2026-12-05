@@ -183,7 +183,7 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
                     }
                     Ok(dawsu_application::DrumVstBounceOutcome::Rendered { plan, outputs }) => {
                         drums.sync_app(app);
-                        app.set_status(format!("Bounced VST3 drums: staged {} samples across {} hits.", outputs.len(), plan.assignments.len()));
+                        app.set_status_after_plugin_render(format!("Bounced VST3 drums: staged {} samples across {} hits.", outputs.len(), plan.assignments.len()));
                         state.open = false;
                         return;
                     }

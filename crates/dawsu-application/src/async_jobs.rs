@@ -862,6 +862,7 @@ impl Application {
             });
             self.bump_view_revision();
         }
+        self.apply_plugin_warnings();
     }
 }
 
