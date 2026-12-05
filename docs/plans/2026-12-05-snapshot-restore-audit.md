@@ -97,3 +97,67 @@ PR #254 test in `drum_preset_jobs.rs`.
 3. `tests/architecture.rs` cap for `app_playback.rs`: back to 763?
 4. `queue.config.json`: restore the G-2/G-3 quick-gate lines; `tools/git-hooks/pre-commit` exec bit.
 5. Uncompiled snapshot additions (volume_* drafts, `volume_curve_probe.rs`, old native overview panel).
+
+## E: main (remotes/e/rewindmain)
+
+Track R-FIX-EMAIN, 2026-12-05. Owner decision 2026-12-05 (chat, "Also restore E: main"). The old E: checkout's main
+(tip `1700a94`, 2026-12-04 23:05) forked from GitHub `main` at `e0b64ac` and holds 51 commits (8 merges) that `main`
+lacks. Base of this track: `main` @ `74a4173`.
+
+### Method
+
+1. `git log --no-merges main..remotes/e/rewindmain` (43 commits) and `git diff --name-only main remotes/e/rewindmain`
+   (40 paths).
+2. For each differing path, compare the blobs at the fork `e0b64ac`, `main` and E: main.
+   - `main` equals the fork: only E: changed the file, so E's version is taken whole. Nothing newer on `main` can be
+     reverted this way.
+   - E: equals the fork: `main` is newer (R-FIX-DRUMROWS, R-FIX-SNAPSHOT, R-OVX-WIRE, R-P3-04-S3a/b,
+     R-FIX-SNAPSHOT-2, #252, #253). `main` kept.
+   - Both changed: decided by hand (below).
+3. A commit whose files are not in the `main`-to-E: diff is already on `main` by content: the F snapshot `a1a8bc7`
+   brought those files in, but the snapshot did not declare the modules (see "Added by the snapshot" above). This
+   section supersedes the "not declared" lines above for `volume_group.rs`, `volume_raster*`, `green_line_text.rs`,
+   `volume_curve_probe.rs` and the old native overview panel: they are now declared and their tests run.
+
+### Commits
+
+| Commit | What | Verdict | Done |
+|---|---|---|---|
+| 9a009dc | P3-05 S0 Level floor, `level_at`, green-line text helpers | a | `mod green_line_text;`, `LEVEL_MIN_VOLUME`, `level_at` + 3 tests, `compile.rs` uses the shared helpers |
+| b320bca | P3-05 S0 ignored probe (legacy envelope Export x2) | a | `mod volume_curve_probe;` in `crates/dawsu-application/src/tests/mod.rs`, next to `main`'s `overview_playback` |
+| 7f0671d | P3-05 S0 plan note | b | Plan file identical on `main` |
+| c3d08e5, b32efbf, 981b384 | P3-04 S1 exclusivity tests | b | `crates/dawsu-audio/tests/exclusive_schedule.rs` identical on `main` |
+| e28b91e | P3-04 S1 plan note | b | Identical on `main` |
+| 4ea60cc, 70ce18b | P3-05 S3 group editing math | a | `pub mod volume_group;`; its tests compile and run |
+| 0daebb5, 53a74b4 | P3-05 S1a volume-curve rasterizer (+ r1 fix) | a | `pub mod volume_raster;`; 35 `volume_raster` tests listed and green |
+| e3bf32c, 20d8f0a, 2c78c39, 4289da6 | P3-02 S2 in-editor mapset overview panel | a | `mod mapset_overview;` + `mapset_overview::show(...)` in `apps/native/src/lib.rs`, smoke test module, `OVERVIEW_H` / `DEFAULT_WITH_OVERVIEW` harness sizes (E's merged test changes, taken verbatim) |
+| 0112ba9, 49c474f | P3-02 S2b star ratings, remembered on/off and height, View row | a | `show_mapset_overview` / `mapset_overview_height` preferences + round-trip test, `Start::songs_cache`, View › Mapset overview toggle (menus test 11 -> 12 ids) |
+| a688557 | P3-02 FLAKY-QUAD quad test fix | a | Smoke test file identical on `main`; compiled again via the smoke test module |
+| 3abb93c, 2aa5f05 | P3-02 CHROME-CACHE icon textures per egui Context | a | `apps/native/src/chrome.rs` taken from E: |
+| aa7088a | F12 drawer compiles in release builds | b | `main`'s 87c79ba makes the same `cfg(debug_assertions)` fix; E's version is that fix plus rustfmt. `main` kept |
+| e4cd1f6 | Guard G-3 narrowed to its stale-job-status lesson | a | `.ravenseat/guards.json` taken from E: (`main` equalled the fork) |
+| 5ced885, 93aa2c8, c750114, ac30aff, 4b25599 | P3-02b Overview screen plan | b | `docs/plans/2026-12-04-p3-02b-overview-screen.md` identical on `main` |
+| 0425414 | dawsu 2.0 scope | b | Identical on `main` |
+| 97e5b4d, c314437, 5f40072, 07db5dc, cfb5a41 | Gander feed, roadmap page | b | Identical on `main` |
+| c989bb9, 79a7ad7 | `docs/queue/plain-words.md` | b | Identical on `main` |
+| 50a6cd4, cd1f80e | `.claude/agents/*`, `CLAUDE.queue.md` | b | Identical on `main` (PR #255 area) |
+| 1700a94 | Revert "Ravenseat 0.21.0" (`docs/queue/*`) | b | Files identical on `main` |
+| 48ad040 | `CLAUDE.md` "hold the owner's hand" section | c | Not owned; `main` also has a newer repo line. Owner list item 6 |
+| 0888f81, 646b715, 2305f53, 3c20061 | `queue.config.json` | c | Not owned, protected. Owner list item 7 |
+| (no commit) | `.obsidian/*` | c | Exist on `main` only; not touched |
+
+Paths where `main` is newer and was kept: `AGENTS.md`, `README.md`, `apps/native/src/export.rs`,
+`apps/native/src/debug_drawer.rs`, `assets/osu-defaults-cc-by-nc/LICENSE.txt`, application `app_playback.rs`,
+`drum_preset_jobs.rs`, `export.rs`, `keysound_ops.rs`, `mapset_overview.rs`, `mapset_overview/playback_target.rs`,
+`tests/overview_playback.rs`, `tools/setup-roadmap-harness.ps1`, and the docs `p3-02c-overview-export.md`, this audit,
+and `docs/research/*`.
+
+### Owner list (E: main)
+
+6. `CLAUDE.md`: add 48ad040's "Ravenseat: hold the owner's hand" section? (Keep `main`'s GitHub repo line.)
+7. `queue.config.json`: E: main changed reviewers (3c20061), an away loop (0888f81) and settings resets
+   (646b715, 2305f53). Compare with `main` and pick.
+8. The old in-editor overview panel is back and shown by default (P3-02 S2/S2b). Plan
+   `2026-12-05-p3-02c-overview-export.md` §7.1 C1 (Q0) has OVX-0 delete `apps/native/src/mapset_overview.rs`. To hide
+   it again: remove `mod mapset_overview;` and the `mapset_overview::show(...)` line in `apps/native/src/lib.rs` and
+   `mod mapset_overview;` in `apps/native/src/smoke_tests/mod.rs` (the harness sizes can stay).
