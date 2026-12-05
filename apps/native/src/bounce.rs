@@ -450,4 +450,109 @@ mod tests {
         let toast = generated_text(&json!({ "fileName": "a [Keysounds].osu", "syncedCount": 1, "unsyncedCount": 2 }));
         assert_eq!(toast.as_deref(), Some("[Keysounds] generated: wrote a [Keysounds].osu with 1 synced note (2 not on an object)."));
     }
+
+    use crate::Native;
+    use crate::smoke_tests::{build_harness, copy_synthetic_multi_diff, open_copied_map};
+    use dawsu_test_support::Scratch;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    fn two_samples() -> Vec<Value> {
+        vec![
+            json!({ "filename": "ks-a.wav", "durationMs": 100, "usageCount": 3 }),
+            json!({ "filename": "ks-b.wav", "durationMs": 120, "usageCount": 1 }),
+        ]
+    }
+
+    /// A map open with a `[Keysounds]` difficulty already in its folder.
+    fn harness_with_keysounds_diff(scratch: &Scratch) -> Harness<'static, Native> {
+        let (source, target) = copy_synthetic_multi_diff(scratch);
+        let keysounds = source.with_file_name("dawsu! - Journey (Tests) [Keysounds].osu");
+        std::fs::copy(&target, &keysounds).expect("copy a [Keysounds] difficulty");
+        let mut harness = build_harness(scratch);
+        open_copied_map(&mut harness, source);
+        harness
+    }
+
+    fn disabled(harness: &Harness<'_, Native>, label: &str) -> bool {
+        harness.get_by_label(label).accesskit_node().is_disabled()
+    }
+
+    /// Puts a rendered preview into the Keysounds dialog, as a finished Render preview does.
+    fn put_keys_preview(native: &mut Native) {
+        let state = &mut native.key_bounce;
+        state.open = true;
+        state.job = None;
+        state.preview = Some(json!({ "sourceNotes": 4, "baseBytes": 1000, "bouncedBytes": 2000, "samples": two_samples() }));
+    }
+
+    #[test]
+    fn kittest_keys_commit_names_keysounds_and_warns_it_is_replaced() {
+        let scratch = Scratch::new("bounce-keys-target");
+        let mut harness = harness_with_keysounds_diff(&scratch);
+        put_keys_preview(harness.state_mut());
+        harness.run_steps(2);
+        let label = "Commit 2 Keysounds to [Keysounds] →";
+        assert!(!disabled(&harness, label), "a fresh preview can be committed to [Keysounds]");
+        assert!(harness.query_by_label_contains("to [Hitsounds]").is_none(), "the keys commit writes [Keysounds], not [Hitsounds]");
+        assert!(
+            harness.query_by_label_contains("dawsu! - Journey (Tests) [Keysounds].osu already exists").is_some(),
+            "the dialog warns that Commit replaces the [Keysounds] file"
+        );
+    }
+
+    #[test]
+    fn kittest_keys_changed_setting_disables_commit_until_a_new_preview() {
+        let scratch = Scratch::new("bounce-keys-stale");
+        let mut harness = harness_with_keysounds_diff(&scratch);
+        put_keys_preview(harness.state_mut());
+        harness.run_steps(2);
+        harness.state_mut().key_bounce.velocity_buckets = 8;
+        harness.run_steps(2);
+        assert!(disabled(&harness, "Commit 2 Keysounds to [Keysounds] →"), "the preview was rendered with other settings");
+    }
+
+    #[test]
+    fn kittest_kit_changed_setting_disables_commit_until_a_new_preview() {
+        let scratch = Scratch::new("bounce-kit-stale");
+        let mut harness = harness_with_keysounds_diff(&scratch);
+        {
+            let state = &mut harness.state_mut().kit_bounce;
+            state.open = true;
+            state.job = None;
+            state.samples = two_samples();
+        }
+        harness.run_steps(2);
+        harness.state_mut().kit_bounce.format = "wav16";
+        harness.run_steps(2);
+        assert!(disabled(&harness, "Commit 2 Samples to [Hitsounds] →"), "the preview was rendered as Ogg Vorbis");
+    }
+
+    #[test]
+    fn kittest_kit_bounce_error_is_a_toast() {
+        let scratch = Scratch::new("bounce-kit-toast");
+        let mut harness = harness_with_keysounds_diff(&scratch);
+        // No Drum VST3 is loaded, so the preview render is refused.
+        harness.state_mut().kit_bounce.show();
+        harness.run_steps(3);
+        assert_eq!(harness.state().app.error(), None, "bounce errors go to a toast, not the error line");
+        assert!(harness.query_by_label_contains("Load a Drum VST3 instrument first.").is_some(), "the toast says why");
+    }
+
+    #[test]
+    fn kittest_keys_render_can_be_cancelled() {
+        let scratch = Scratch::new("bounce-keys-cancel");
+        let mut harness = harness_with_keysounds_diff(&scratch);
+        {
+            let state = &mut harness.state_mut().key_bounce;
+            state.open = true;
+            // A render running on the worker: its answer has not come back yet.
+            state.job = Some((Job::Render, true));
+        }
+        harness.run_steps(2);
+        harness.get_by_label("Cancel").click();
+        harness.run_steps(2);
+        assert!(harness.state().app.bounce_cancel.is_cancelled(), "Cancel stops the running bounce");
+        assert!(harness.query_by_label_contains("Cancelling").is_some());
+    }
 }
