@@ -2175,6 +2175,9 @@ mod tests {
     /// FIX-08: a press on a bookmark's ruler pin seeks to the bookmark's exact time, unsnapped.
     #[test]
     fn bookmark_pin_click_seeks() {
+        // `pins_frame` compares against the process-global palette: a smoke test switching the
+        // scheme mid-test would hide the pin (F-201).
+        let _palette = crate::smoke_tests::palette_lock();
         let (_scratch, mut app) = opened("native-bookmark-pin-seek", "256,192,1000,1,0,0:0:0:0:\n256,192,3000,1,0,0:0:0:0:\n");
         app.add_bookmark_at(1037.0, None).expect("bookmark inside the map");
         let ctx = egui::Context::default();
