@@ -214,6 +214,7 @@ bug or a minimal reproduction (the commit before the fix, or a fixture kept next
 fixed code. `track-result.md` has a "Red first" section with both runs: the command and its result line, red then green. A
 gate task without both runs is not DONE. When the track block has **Acceptance criteria (fixed, do not change)**, `track-result.md`
 says for each one how it is met (file:line or test).
+Gate tasks: tracks cannot run `ravenseat guards add` (the push guard refuses it), so put the exact command in a "Guard registry" section of `track-result.md` for the orchestrator to run, and leave `.ravenseat/guards.json` unchanged.
 **QA evidence:** when the task has a label that needs evidence (`qa.evidenceLabels` in `queue.config.json`, default
 `visual`; see `ravenseat info <TRACK> --field labels`), `track-result.md` has one line `EVIDENCE <type>[=<ref>[,<ref>...]]` saying how
 the owner sees that the delivery works. The types are `qa.evidenceTypes` (default `screenshot=<route or screen>`,
