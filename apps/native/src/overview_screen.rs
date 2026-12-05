@@ -342,7 +342,8 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
     st.drawn_hits = 0;
     // The hitsound difficulty stays pinned under the ruler, in the top bar's color, and a thicker
     // divider closes the top bar under it (R-OVX-REGIONS).
-    let master = ov.rows.iter().find(|r| r.is_hs);
+    // `order_rows` puts it first; a second hitsound-like row stays with the others.
+    let master = ov.rows.first().filter(|r| r.is_hs);
     if let Some(diff) = master {
         ask = diff_row(ui, &cx, st, &mut tex, diff, true).or(ask);
         let (gap, _) = ui.allocate_exact_size(vec2(ui.available_width(), DIVIDER_H + DIVIDER_GAP), Sense::hover());
@@ -350,7 +351,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
     }
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = ROW_GAP;
-        for diff in ov.rows.iter().filter(|r| !r.is_hs) {
+        for diff in ov.rows.iter().skip(usize::from(master.is_some())) {
             ask = diff_row(ui, &cx, st, &mut tex, diff, false).or(ask.take());
         }
     });
