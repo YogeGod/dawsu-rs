@@ -262,8 +262,14 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
             }
             let mut zoom = st.view.zoom;
             ui.spacing_mut().slider_width = 80.0;
-            if ui.add(egui::Slider::new(&mut zoom, view::MIN_ZOOM..=view::MAX_ZOOM).text("Zoom").suffix("×").fixed_decimals(1)).changed() {
+            ui.label(egui::RichText::new(format!("{zoom:.1}×")).size(11.0).color(p.secondary));
+            let slider = ui.add(egui::Slider::new(&mut zoom, view::MIN_ZOOM..=view::MAX_ZOOM).text("Zoom").show_value(false));
+            if slider.changed() {
                 st.view.set_zoom(zoom);
+            }
+            // A focused slider would take Up/Down/Enter from the screen's own keys (§ 8.1 C1).
+            if slider.has_focus() {
+                slider.surrender_focus();
             }
         });
     });
