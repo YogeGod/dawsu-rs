@@ -5,9 +5,10 @@
 
 use crate::Application;
 use crate::desktop_services::is_hs_version_name;
-use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
+use dawsu_hitsounding::{Decompiled, decompile};
 use dawsu_osu_format::{OsuFile, TimingPoint, list_folder};
 use dawsu_songs::SongsIndexCache;
+use lanes::hits_of;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -15,10 +16,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
+pub mod lanes;
 pub mod sections;
 mod playback_target;
 pub mod volume_curves;
 pub mod volume_write;
+pub use lanes::{OverviewHit, lane_count};
 pub use playback_target::{ListeningTo, PlaybackTarget, resolve_target};
 
 /// Same limit as `preview_diff::MAX_SIBLING_OSU_BYTES`: larger `.osu` files get no row.
@@ -50,8 +53,8 @@ pub struct DiffSummary {
     pub mode: i32,
     pub status: RowStatus,
     pub is_hs: bool,
-    /// `(time ms, volume 0-100)` per hit.
-    pub hits: Vec<(f64, u8)>,
+    /// `(time ms, volume 0-100, lane slots)` per hit (`lanes::OverviewHit`).
+    pub hits: Vec<OverviewHit>,
     /// `(len, mtime)` of the file when the row was read (as `sample_watch::file_stamp`).
     pub stamp: Option<(u64, SystemTime)>,
     /// Rises on every rebuild of this row.
@@ -676,12 +679,7 @@ fn read_row(path: &Path, files: &[String], cancel: &AtomicBool) -> Result<Option
     Ok(Some(summary(path, &file, status, hits)))
 }
 
-/// `(time ms, volume clamped to 0-100)` per moment.
-fn hits_of(h: &Hitsounds) -> Vec<(f64, u8)> {
-    h.moments().iter().map(|m| (m.time().ms(), m.volume().clamp(0, 100) as u8)).collect()
-}
-
-fn summary(path: &Path, file: &OsuFile, status: RowStatus, hits: Vec<(f64, u8)>) -> DiffSummary {
+fn summary(path: &Path, file: &OsuFile, status: RowStatus, hits: Vec<OverviewHit>) -> DiffSummary {
     let stem = || path.file_stem().and_then(|s| s.to_str()).unwrap_or("Difficulty").to_string();
     let version = file.value("Metadata", "Version").filter(|s| !s.is_empty()).unwrap_or_else(stem);
     let mode = match status {
@@ -769,7 +767,7 @@ mod tests {
             mode: 0,
             status,
             is_hs: is_hs_row(version, hits),
-            hits: (0..hits).map(|i| (i as f64 * 100.0, 70)).collect(),
+            hits: (0..hits).map(|i| OverviewHit(i as f64 * 100.0, 70, 1)).collect(),
             stamp: None,
             revision: 0,
             source: RowSource::Disk,
@@ -925,6 +923,45 @@ mod job_tests {
         app.request_mapset_overview(true, None);
         settle(&mut app);
         Set { scratch, folder, app }
+    }
+
+    /// R-OVX-REGIONS: each hit carries its lane slots, and a row's lane count is the editor's
+    /// lane count (the scene rows with hits, as the Objects overview strip counts them).
+    #[test]
+    fn hits_carry_lane_slots_and_the_lane_count_matches_the_editor() {
+        // Normal, whistle, finish, clap: four lanes, each first heard at its own time.
+        let objects: String = [(1000, 0), (1500, 2), (2000, 4), (2500, 8), (3000, 2)].iter().map(|(t, h)| format!("256,192,{t},1,{h},0:0:0:0:
+")).collect();
+        let text = map("Hard", &[]) + &objects;
+        let scratch = Scratch::new("overview-lanes");
+        let folder = scratch.path("Songs/Set");
+        std::fs::create_dir_all(&folder).unwrap();
+        let hard = folder.join("Artist - Song (m) [Hard].osu");
+        std::fs::write(&hard, &text).unwrap();
+        std::fs::write(folder.join("Artist - Song (m) [Easy].osu"), text.replace("Version:Hard", "Version:Easy")).unwrap();
+        let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
+        open(&mut app, &hard);
+        app.request_mapset_overview(true, None);
+        settle(&mut app);
+        let scene = crate::view::snapshot_view(&app, true).scene.unwrap();
+        let mut editor_rows: Vec<usize> = Vec::new();
+        for (_, _, hits) in scene.moments.hits_by_time() {
+            for hit in hits {
+                if !editor_rows.contains(&hit.row) {
+                    editor_rows.push(hit.row);
+                }
+            }
+        }
+        assert_eq!(editor_rows.len(), 4, "the fixture has four lanes with hits");
+        for version in ["Hard", "Easy"] {
+            let row = row(&app, version);
+            assert_eq!(row.lane_count(), editor_rows.len(), "{version}: lane count");
+            let mut hits = row.hits.clone();
+            hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let masks: Vec<u64> = hits.iter().map(|h| h.2).collect();
+            // Slot 0 (hitnormal) on every hit; whistle is slot 1, finish 2, clap 3.
+            assert_eq!(masks, vec![0b0001, 0b0011, 0b0101, 0b1001, 0b0011], "{version}: lane slots");
+        }
     }
 
     #[test]
