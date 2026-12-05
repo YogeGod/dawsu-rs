@@ -22,7 +22,7 @@ For each tactic, search what already exists before calling it new. Check in this
 1. `docs/research/idea-mining-ledger.md` (already mined from an earlier source → mark `dup-of <SRC/T>`).
 2. Agent rules: `AGENTS.md`, `CLAUDE.md`, `CLAUDE.queue.md`, `crates/*/AGENTS.md`, `apps/native/AGENTS.md`, `.claude/rules/`.
 3. Skills and agents: `.claude/skills/`, `.agents/skills/`, `.agents/agents/`, `.claude/agents/`.
-4. Tooling and gates: `tools/`, `tests/architecture.rs`, `.config/nextest.toml`, `queue.config.json`, `.ravenseat/`.
+4. Tooling and gates: `tools/`, `crates/*/tests/architecture.rs`, `.config/nextest.toml`, `queue.config.json`, `.ravenseat/`.
 5. Plans and queue: `ravenseat plan show --search "<keywords>"`, `ravenseat show`, `docs/plans/`, `docs/research/`.
 6. Code, only when the tactic is about product behaviour: Grep for the feature name.
 
