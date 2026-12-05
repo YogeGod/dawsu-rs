@@ -651,15 +651,14 @@ mod tests {
         assert!(in_lane_reorder_zone(&geom, &row, 150.0, false));
         // VST tag (176..206) must not start a reorder drag.
         assert!(!in_lane_reorder_zone(&geom, &row, 185.0, false));
-        // With step pads on, a 250 px header has no room for them beside the VST tag, so they give
-        // way (UX review M1) and the name zone stays as it was.
+        // A VST row at 250 px has no room for the pads beside the tag: they give way (UX review
+        // M1), the name zone stays and the tag stays excluded.
         assert!(in_lane_reorder_zone(&geom, &row, 150.0, true));
         assert!(!in_lane_reorder_zone(&geom, &row, 185.0, true));
-        // On a header wide enough for both (right = 350-4-22-18 = 306, pads 238..306, VST 208..238),
-        // the step-pad region must not start a reorder drag.
-        let wide = LaneDropGeometry { time_left: 350.0, ..geom };
-        assert!(!in_lane_reorder_zone(&wide, &row, 250.0, true));
-        assert!(!in_lane_reorder_zone(&wide, &row, 220.0, true));
-        assert!(in_lane_reorder_zone(&wide, &row, 180.0, true));
+        // Without the VST tag the pads fit (right = 250-4-22-18-68 = 138): the step-pad region
+        // must not start a reorder drag.
+        row.vst = None;
+        assert!(!in_lane_reorder_zone(&geom, &row, 150.0, true));
+        assert!(in_lane_reorder_zone(&geom, &row, 135.0, true));
     }
 }

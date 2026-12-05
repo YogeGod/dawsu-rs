@@ -8,7 +8,7 @@ use dawsu_application::lane_selection::LaneClick;
 use dawsu_test_support::Scratch;
 use eframe::egui::{self, Event, Modifiers, PointerButton};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 type H = Harness<'static, Native>;
 
@@ -77,9 +77,8 @@ fn bulk_remove_lanes_dialog_names_the_lanes_and_closes_on_escape() {
     }
     h.run_steps(3);
     let hits = total_hits(h.state());
-    let text = h.state().bulk_delete.as_ref().expect("the dialog is open").question();
-    assert!(h.query_by_label(&text).is_some(), "the dialog shows {text}");
-    assert!(text.starts_with("Remove 2 lanes and "), "the counts read as a sentence: {text}");
+    // A Label keeps its text in AccessKit's value.
+    let text = h.get_by_label_contains("Remove 2 lanes and ").accesskit_node().value().unwrap_or_default();
     for (_, name) in &picked {
         assert!(text.contains(name.as_str()), "the dialog names {name}: {text}");
     }
