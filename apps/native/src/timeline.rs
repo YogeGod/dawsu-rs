@@ -1231,18 +1231,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     // The timing grid over the lanes and ruler, driven by the active colour scheme's grid tokens.
     if let Some(spec) = app.document().map(crate::grid::Spec::of) {
         let (start, end, zoom) = (view.start_ms, view.ms_of(width), 1.0 / view.ms_per_px);
-        for (band, top) in [(lanes, lanes.top())] {
-            let band_painter = painter.with_clip_rect(band);
-            for mark in crate::grid::marks(&spec, start, end, zoom, false) {
-                let grid_col = match mark.kind {
-                    crate::grid::Kind::Sub(_) => p.grid_sub,
-                    crate::grid::Kind::Beat => p.grid_beat,
-                    _ => p.grid_bar,
-                };
-                let x = time_left + mark.x.round() + 0.5;
-                band_painter.vline(x, top..=band.bottom(), Stroke::new(1.0, grid_col));
-            }
-        }
+        crate::grid::paint_lines(&painter, lanes, &crate::grid::marks(&spec, start, end, zoom, false), time_left, p);
         crate::cycle_ruler::paint_ruler(&painter, ruler_band, &spec, start, end, zoom, time_left, p);
     }
     crate::cycle_ruler::paint_cycle_band(ui, &painter, ruler_band, lanes, app, view, time_left, p);
