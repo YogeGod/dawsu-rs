@@ -84,6 +84,28 @@
         "caughtSince": null,
         "lastRed": null
       }
+    },
+    {
+      "id": "G-5",
+      "title": "New job slot outside the close guard (covered by G-1)",
+      "explain": "No new gate: finding F-88 (async_jobs.rs:107, the mapset_overview job slot neither read by is_busy nor listed in NOT_IN_IS_BUSY) is the bug G-1 already stops; GATE-11 showed G-1 red on it, then green.",
+      "kind": "none",
+      "against": {
+        "signature": null,
+        "lesson": null,
+        "class": "config-env",
+        "area": "crates/dawsu-application/src"
+      },
+      "command": null,
+      "task": "GATE-11",
+      "built": "2026-12-05",
+      "status": "active",
+      "measures": {
+        "runs": null,
+        "redRuns": null,
+        "caughtSince": null,
+        "lastRed": null
+      }
     }
   ]
 }
