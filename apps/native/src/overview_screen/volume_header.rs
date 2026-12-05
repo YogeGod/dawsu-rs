@@ -7,6 +7,7 @@
 //! refusal and "Nothing to write"; this module only draws and asks.
 
 use dawsu_application::Application;
+use dawsu_application::mapset_overview::volume_curves::CurveLoad;
 use dawsu_hitsounding::volume_group::GroupMode;
 use eframe::egui;
 
@@ -36,32 +37,48 @@ pub(crate) fn apply(app: &mut Application, ask: Ask) {
     }
 }
 
-/// The Write button is enabled when any curve has a point and nothing is busy.
-pub(crate) fn can_write(app: &Application) -> bool {
-    !app.is_busy() && app.volume_curves().curves().values().any(|c| !c.is_empty())
+pub(crate) const BUSY_FIRST: &str = "Wait until the current task finishes.";
+pub(crate) const LOADING_FIRST: &str = "Wait until the volume curves finish loading.";
+pub(crate) const POINT_FIRST: &str = "Add a volume point first.";
+
+/// Why the Write button is disabled, or `None` when it is enabled (any curve has a point and
+/// nothing is busy).
+pub(crate) fn write_blocked(app: &Application) -> Option<&'static str> {
+    let curves = app.volume_curves();
+    if app.is_busy() {
+        Some(BUSY_FIRST)
+    } else if curves.load_state() == CurveLoad::Loading {
+        Some(LOADING_FIRST)
+    } else if curves.curves().values().all(|c| c.is_empty()) {
+        Some(POINT_FIRST)
+    } else {
+        None
+    }
 }
 
-/// Draws the controls right to left (Write, then the switch, then Group). Group and the switch
-/// show while any `Vol` lane is open; the Write button always shows.
+/// Draws the controls right to left: Write, Group, then the switch on the far side. Group and
+/// the switch show while any `Vol` lane is open; the Write button always shows. The switch keeps
+/// its space while Group is off, so Group never moves away from the pointer when it is clicked.
 pub(crate) fn show(ui: &mut egui::Ui, app: &Application, lanes_open: bool) -> Option<Ask> {
     let mut ask = None;
-    let write = unfocused(ui.add_enabled(can_write(app), egui::Button::new(WRITE)));
-    if write.on_hover_text(WRITE_TIP).on_disabled_hover_text(WRITE_TIP).clicked() {
+    let blocked = write_blocked(app);
+    let write = unfocused(ui.add_enabled(blocked.is_none(), egui::Button::new(WRITE)));
+    let disabled_tip = format!("{}\n{WRITE_TIP}", blocked.unwrap_or_default());
+    if write.on_hover_text(WRITE_TIP).on_disabled_hover_text(disabled_tip).clicked() {
         ask = Some(Ask::Write);
     }
     if !lanes_open {
         return ask;
     }
     let group = app.volume_curves().group();
-    if let Some(mode) = group {
-        for (text, tip, value) in [("Relative", RELATIVE_TIP, GroupMode::Relative), ("Absolute", ABSOLUTE_TIP, GroupMode::Absolute)] {
-            if unfocused(ui.add(egui::Button::selectable(mode == value, text))).on_hover_text(tip).clicked() && mode != value {
-                ask = Some(Ask::Group(Some(value)));
-            }
-        }
-    }
     if unfocused(ui.add(egui::Button::selectable(group.is_some(), "Group"))).on_hover_text(GROUP_TIP).clicked() {
         ask = Some(Ask::Group(group.xor(Some(GROUP_START))));
+    }
+    for (text, tip, value) in [("Relative", RELATIVE_TIP, GroupMode::Relative), ("Absolute", ABSOLUTE_TIP, GroupMode::Absolute)] {
+        let button = egui::Button::selectable(group == Some(value), text);
+        if unfocused(ui.add_visible(group.is_some(), button)).on_hover_text(tip).clicked() && group.is_some_and(|m| m != value) {
+            ask = Some(Ask::Group(Some(value)));
+        }
     }
     ask
 }

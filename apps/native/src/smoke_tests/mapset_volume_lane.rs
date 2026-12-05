@@ -9,6 +9,7 @@ use crate::overview_screen::volume_header;
 use crate::overview_screen::volume_lane::{self, Act, LaneState};
 use dawsu_application::mapset_overview::DiffSummary;
 use dawsu_application::mapset_overview::volume_curves::{CurveLoad, VolumeCurvesState};
+use dawsu_application::mapset_overview::volume_write::ONE_WAY;
 use dawsu_hitsounding::volume_envelope::{CurveKind, VolumePoint};
 use dawsu_hitsounding::volume_group::GroupMode;
 
@@ -525,6 +526,10 @@ fn group_absolute_edit_shows_on_every_row() {
     assert_eq!(group(&harness), Some(volume_header::GROUP_START), "Group turns on in Relative");
     click_label(&mut harness, "Absolute");
     assert_eq!(group(&harness), Some(GroupMode::Absolute));
+    click_label(&mut harness, "Relative");
+    assert_eq!(group(&harness), Some(GroupMode::Relative), "the switch goes back to Relative");
+    click_label(&mut harness, "Absolute");
+    assert_eq!(group(&harness), Some(GroupMode::Absolute));
     let added = add_point(&mut harness, &hard);
     for v in ["Hitsounds", "Normal", "Easy"] {
         assert_eq!(curve(&harness, &row_path(&harness, v)), vec![added], "Absolute copies Hard's curve to {v}");
@@ -593,7 +598,7 @@ fn write_volume_curves_opens_change_review() {
     let error = harness.state().app.error().map(str::to_string);
     assert!(harness.state().app.output_review().is_some(), "the Write opens the change review: {error:?}");
     assert!(harness.query_by_label("Write volume curves").is_some(), "the review is drawn on the Overview");
-    assert!(harness.query_by_label_contains("A Write is one-way").is_some(), "the review says a Write is one-way");
+    assert!(harness.query_by_label_contains(ONE_WAY).is_some(), "the review says a Write is one-way");
     assert_eq!(harness.state().overview.screen, Screen::Overview, "the Overview stays");
     assert_eq!(osu_bytes(&hard), before, "nothing is written before the review is applied");
 }
@@ -608,6 +613,9 @@ fn write_button_disabled_when_no_curve() {
     assert!(write_disabled(&harness), "still no curve");
     hover_label(&mut harness, volume_header::WRITE);
     assert!(harness.query_by_label_contains("A Write is one-way").is_some(), "the disabled button's tooltip says a Write is one-way");
+    let node = harness.get_by_label_contains(volume_header::POINT_FIRST);
+    let tip = node.accesskit_node().label().or_else(|| node.accesskit_node().value()).unwrap_or_default().to_string();
+    assert!(tip.starts_with(volume_header::POINT_FIRST) && tip.contains("A Write is one-way"), "the tooltip says why first, then that a Write is one-way: {tip:?}");
     let added = add_point(&mut harness, &hard);
     assert!(!write_disabled(&harness), "a point enables the Write");
     let at = point_pos(&harness, "Hard", added);
@@ -680,7 +688,29 @@ fn header_controls_clear_the_legend_in_a_cramped_window() {
     click_at(&mut harness, at, 1);
     assert_eq!(curve(&harness, &hard).len(), 1, "a click in the lane adds a point");
     // The default window keeps every control on the header row.
-    let (wide, _) = open(&Scratch::new("vol-header-wide"), 4);
+    let wide_scratch = Scratch::new("vol-header-wide");
+    let (wide, _) = open(&wide_scratch, 4);
     let (kiai, write) = (wide.get_by_label("Kiai").rect(), wide.get_by_label(volume_header::WRITE).rect());
     assert!((write.center().y - kiai.center().y).abs() < 8.0, "one header row at the default size: {write:?} {kiai:?}");
+}
+
+#[test]
+fn group_button_stays_under_the_pointer() {
+    for (name, size) in [("vol-group-still-wide", DEFAULT_SIZE), ("vol-group-still-cramped", CRAMPED_SIZE)] {
+        let scratch = Scratch::new(name);
+        let (mut harness, _) = open_at(&scratch, 4, size);
+        unfold(&mut harness, "Hard");
+        harness.run_steps(2);
+        let before = harness.get_by_label("Group").rect();
+        click_label(&mut harness, "Group");
+        harness.run_steps(2);
+        assert_eq!(group(&harness), Some(volume_header::GROUP_START));
+        let on = harness.get_by_label("Group").rect();
+        assert_eq!(on, before, "{size:?}: turning Group on leaves the Group button in place");
+        click_label(&mut harness, "Group");
+        harness.run_steps(2);
+        assert_eq!(group(&harness), None);
+        assert_eq!(harness.get_by_label("Group").rect(), before, "{size:?}: turning Group off leaves it in place too");
+        assert!(harness.query_by_label("Absolute").is_none(), "{size:?}: the switch hides while Group is off");
+    }
 }
