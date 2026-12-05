@@ -17,6 +17,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 pub mod sections;
 mod playback_target;
+pub mod volume_curves;
 pub use playback_target::{ListeningTo, PlaybackTarget, resolve_target};
 
 /// Same limit as `preview_diff::MAX_SIBLING_OSU_BYTES`: larger `.osu` files get no row.
@@ -252,6 +253,7 @@ pub(crate) struct OverviewJobs {
     song_end: f64,
     pub(crate) debounce: Duration,
     pub(crate) playback: playback_target::PlaybackState,
+    pub(crate) volume_curves: volume_curves::VolumeCurvesState,
     /// Test gate: how many jobs may publish their rows.
     #[cfg(test)]
     pub(crate) permits: Arc<std::sync::atomic::AtomicUsize>,
@@ -277,6 +279,7 @@ impl Default for OverviewJobs {
             song_end: 0.0,
             debounce: OPEN_ROW_DEBOUNCE,
             playback: Default::default(),
+            volume_curves: Default::default(),
             #[cfg(test)]
             permits: Arc::new(usize::MAX.into()),
             #[cfg(test)]
@@ -297,6 +300,7 @@ impl OverviewJobs {
 
     /// Drops the overview and any in-flight job (another folder opened, or the map closed).
     fn reset(&mut self, folder: PathBuf) {
+        self.volume_curves.reset(&folder);
         self.cancel.store(true, AtomicOrdering::Relaxed);
         self.job = None;
         self.job_skipped = None;
@@ -314,7 +318,7 @@ impl Application {
 
     /// A summary job is running (native repaints while it does).
     pub fn mapset_overview_in_flight(&self) -> bool {
-        self.async_jobs.mapset_overview.job.is_some() || self.async_jobs.mapset_overview.playback.job_running()
+        self.async_jobs.mapset_overview.job.is_some() || self.async_jobs.mapset_overview.playback.job_running() || self.volume_curves_in_flight()
     }
 
     /// Called by the panel every frame: `visible` false runs no job and no star lookup; `songs`
@@ -354,6 +358,7 @@ impl Application {
         self.overview_follow_open_document();
         self.receive_overview_msgs();
         self.poll_overview_listen();
+        self.poll_volume_curves();
         if !self.async_jobs.mapset_overview.visible {
             return;
         }
