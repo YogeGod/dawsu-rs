@@ -18,7 +18,6 @@ mod fix06_drumstick_cursor;
 mod fix09_transport_center;
 mod inspector_entry;
 mod lane_select;
-mod mapset_overview;
 mod media_browser;
 mod palette_menus_prefs_modes;
 mod perf_timeline;
