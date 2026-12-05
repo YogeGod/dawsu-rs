@@ -2,7 +2,29 @@
 
 ## Unreleased
 
-### Changed
+## 1.7.0-alpha.1 (2026-12-05)
+
+### Added
+- **Mapset Overview** (**View › Overview**, F2): every difficulty of the mapset as one row under the song, sorted
+  by star rating (read from your osu! `osu!.db`) with star-rating colors, a Master badge, a legend and an info
+  strip. It is read-only: menu commands that would change a `.osu` file or the undo history are off while it is
+  shown. Double-click a row, press Enter or use **Open in editor** to edit that difficulty.
+- The Overview has a ruler with bar numbers, kiai bands and **Bookmark n** dividers. Click or drag it to seek;
+  the view follows the playhead. Zoom from 1x to 8x with the slider or the editor's zoom keys (**G** / **H**);
+  above 2x every hit is drawn as its own shape. Shift+wheel or middle-drag scrolls. Hover a hit to see its time
+  and volume.
+- **Cycle Region** on the ruler: drag to set a loop, drag backwards to skip a range, click inside to toggle it.
+  Playback wraps sample-accurately. Dragging the lower ruler up or down zooms.
+- **Multi-lane editing** and **Musical Typing** (Alt+K): play your drum rows from the keyboard without recording;
+  arm a row to tap-record into it.
+- **Drum map sample presets**: save, apply and export sample sets for the drum map.
+- **Export review across difficulties**: before Export, a review lists what changes in each difficulty.
+
+### Fixed
+- Timeline drawing is faster and uses less GPU memory; the Start screen uses about half the memory it did.
+
+### Changed (since 1.6.0-alpha.1)
+
 - The Side Panel (Media, Mixer and the other right-hand tabs) now starts closed, so the timeline gets the
   width. Open it from the **Side Panel** button in the top bar. If you had it open before, it stays open.
 - The Inspector's **Batch Volume & Scale** section shows only when hits are selected or a range is marked.
