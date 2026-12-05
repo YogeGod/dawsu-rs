@@ -156,7 +156,7 @@ Dropped:
 ### 3.4 Runner (`run-roadmap.ps1`)
 
 **Preflight.** All of these must hold:
-1. The runner is running inside the dedicated harness worktree (`E:/GitHub/dawsu-rs-roadmap`, created with `tools/setup-worktree.ps1`). It refuses to run in the main checkout.
+1. The runner is running inside the dedicated harness worktree (`F:/GitHub/dawsu-rs-roadmap`, created with `tools/setup-worktree.ps1`). It refuses to run in the main checkout.
 2. It is on `roadmap/phase-N`, and `git status --porcelain` is empty.
 3. Each `roadmap/phase-N` is cut from `main` only after the previous phase's PR has merged. For phase ≥ 1: `git merge-base --is-ancestor <PR #206 merge sha> HEAD`.
 4. Pinned harness: `gate.mjs`, `validate-ledger.mjs`, `tools/verify-handoff.mjs`, `tools/roadmap/claude-settings.json`, `AGENT-PROTOCOL.md` and `tasks.json` are copied from `roadmap/phase-N` (`git show`) into `.claude/state/harness/`. **Everything below runs from that copy.**
