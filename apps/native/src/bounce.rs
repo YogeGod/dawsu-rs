@@ -347,9 +347,20 @@ pub struct KeyBounce {
     previewed: Option<KeySettings>,
     /// Cancel was pressed on the running render.
     cancelling: bool,
-    /// The `[Keysounds]` file Commit writes, and whether it is already in the folder (looked up
-    /// once per opening and after each render, never per frame).
-    target: Option<(String, bool)>,
+    /// The `[Keysounds]` file Commit writes, and what is there now (looked up once per opening
+    /// and after each render, never per frame).
+    target: Option<(String, Target)>,
+}
+
+/// What Commit finds at the `[Keysounds]` file.
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    /// No such file yet.
+    New,
+    /// A file Commit replaces (the application backs it up first).
+    Replaces,
+    /// The open difficulty itself, which Commit refuses to overwrite.
+    IsOpen,
 }
 
 /// The settings a keysound preview was rendered with: velocity buckets, duration step, flatten, format.
@@ -362,14 +373,19 @@ impl Default for KeyBounce {
 }
 
 /// The file Generate writes (`spawn_keysounds_bounce` names it with `file_name_for` and the
-/// default `[Keysounds]` version, as the dialog sends no `targetVersion`) and whether it exists.
-fn keysounds_target(app: &Application) -> Option<(String, bool)> {
+/// default `[Keysounds]` version, as the dialog sends no `targetVersion`) and what is there now.
+fn keysounds_target(app: &Application) -> Option<(String, Target)> {
     let doc = app.document()?;
     let source = doc.path.file_name()?.to_str()?;
     let name = dawsu_hitsounding::generate::file_name_for(&doc.file, source, "Keysounds");
-    let listed = doc.difficulties.iter().any(|p| p.file_name().and_then(|f| f.to_str()).is_some_and(|f| f.eq_ignore_ascii_case(&name)));
-    let exists = listed || doc.path.with_file_name(&name).exists();
-    Some((name, exists))
+    let target = if source.eq_ignore_ascii_case(&name) {
+        Target::IsOpen
+    } else if doc.difficulties.iter().any(|p| p.file_name().and_then(|f| f.to_str()).is_some_and(|f| f.eq_ignore_ascii_case(&name))) || doc.path.with_file_name(&name).exists() {
+        Target::Replaces
+    } else {
+        Target::New
+    };
+    Some((name, target))
 }
 
 impl KeyBounce {
@@ -506,8 +522,13 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
             if stale {
                 stale_note(ui);
             }
-            if let Some((name, true)) = &state.target {
-                ui.label(RichText::new(format!("{name} already exists: Commit replaces it (the old file is backed up).")).small().color(crate::theme::palette().warning));
+            let warning = match &state.target {
+                Some((name, Target::Replaces)) => Some(format!("{name} already exists: Commit replaces it (the old file is backed up).")),
+                Some((name, Target::IsOpen)) => Some(format!("{name} is the open difficulty: open another difficulty to commit.")),
+                _ => None,
+            };
+            if let Some(warning) = warning {
+                ui.label(RichText::new(warning).small().color(crate::theme::palette().warning));
             }
             gauge(ui, preview["baseBytes"].as_f64().unwrap_or(0.0), preview["bouncedBytes"].as_f64().unwrap_or(0.0));
             if let Some(sample) = sample_bank(ui, samples) {
@@ -519,8 +540,9 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
         m.footer(|ui| {
             let n = samples.len();
             let label = format!("Commit {n} {} to [Keysounds] →", if n == 1 { "Keysound" } else { "Keysounds" });
-            let can_commit = n > 0 && state.previewed == Some(state.settings());
-            let hover = state.target.as_ref().map(|(name, exists)| if *exists { format!("Replaces {name}") } else { format!("Writes {name}") });
+            let is_open = matches!(state.target, Some((_, Target::IsOpen)));
+            let can_commit = n > 0 && state.previewed == Some(state.settings()) && !is_open;
+            let hover = state.target.as_ref().map(|(name, target)| if *target == Target::New { format!("Writes {name}") } else { format!("Replaces {name}") });
             match footer(ui, app, busy, &mut state.cancelling, &label, can_commit, hover.as_deref()) {
                 Some(Ask::Render) => state.job = Some((Job::Render, false)),
                 Some(Ask::Commit) => state.job = Some((Job::Commit, false)),
@@ -616,6 +638,42 @@ mod tests {
             harness.query_by_label_contains("dawsu! - Journey (Tests) [Keysounds].osu already exists").is_some(),
             "the dialog warns that Commit replaces the [Keysounds] file"
         );
+    }
+
+    /// The `[Keysounds]` difficulty itself open: Commit would overwrite the open file.
+    fn harness_on_keysounds_diff(scratch: &Scratch) -> Harness<'static, Native> {
+        let (source, target) = copy_synthetic_multi_diff(scratch);
+        let keysounds = source.with_file_name("dawsu! - Journey (Tests) [Keysounds].osu");
+        std::fs::copy(&target, &keysounds).expect("copy a [Keysounds] difficulty");
+        let mut harness = build_harness(scratch);
+        open_copied_map(&mut harness, keysounds);
+        harness
+    }
+
+    #[test]
+    fn kittest_keys_commit_on_the_open_keysounds_diff_is_off_and_its_error_names_the_button() {
+        let scratch = Scratch::new("bounce-keys-open-target");
+        let mut harness = harness_on_keysounds_diff(&scratch);
+        put_keys_preview(harness.state_mut());
+        harness.run_steps(2);
+        assert!(disabled(&harness, "Commit 2 Keysounds to [Keysounds] →"), "Commit cannot overwrite the open difficulty");
+        assert!(harness.query_by_label_contains("is the open difficulty").is_some(), "the dialog says why");
+        // The application refuses it too; its toast is titled as the button.
+        harness.state_mut().key_bounce.job = Some((Job::Commit, false));
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Commit to [Keysounds]").is_some(), "the error toast names the Commit button");
+        assert!(harness.query_by_label("Generate [Keysounds]").is_none());
+    }
+
+    #[test]
+    fn kittest_keys_finished_preview_stands_for_its_settings() {
+        let scratch = Scratch::new("bounce-keys-real-preview");
+        let mut harness = harness_with_keysounds_diff(&scratch);
+        harness.state_mut().key_bounce.show();
+        crate::smoke_tests::step_until(&mut harness, std::time::Duration::from_secs(20), |n| n.key_bounce.job.is_none());
+        let state = &harness.state().key_bounce;
+        assert!(state.preview.is_some(), "the preview render came back");
+        assert!(state.previewed == Some(state.settings()), "a finished preview records the settings it was rendered with");
     }
 
     #[test]
