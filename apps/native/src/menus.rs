@@ -67,7 +67,6 @@ pub(crate) fn toggle(app: &Application, id: &str) -> Option<bool> {
         "volumePanel" => p.show_controller,
         "laneNames" => p.lane_names,
         "compactToolbar" => p.compact_toolbar,
-        "mapsetOverview" => p.show_mapset_overview,
         // Playback › Tap record: A–L tap and record lanes 1–9 while armed.
         "tapRecord" => app.tap_recording_armed(),
         _ => return None,
@@ -120,10 +119,6 @@ pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
             app.save_preferences();
         }
         "compactToolbar" => app.set_compact_toolbar(on),
-        "mapsetOverview" => {
-            app.update_preferences(|p| p.show_mapset_overview = on);
-            app.save_preferences();
-        }
         _ => {}
     }
 }
@@ -389,7 +384,8 @@ mod tests {
             _ => None,
         });
         let ids: Vec<&str> = ids.collect();
-        assert_eq!(ids.len(), 12, "{ids:?}");
+        // 11: View › Mapset overview (the old in-editor panel) is gone (R-OVX-DEL-OLDPANEL).
+        assert_eq!(ids.len(), 11, "{ids:?}");
         for id in ids {
             for on in [true, false, true] {
                 set_toggle(&mut app, id, on);
