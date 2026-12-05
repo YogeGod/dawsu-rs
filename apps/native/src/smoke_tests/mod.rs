@@ -18,6 +18,7 @@ mod fix06_drumstick_cursor;
 mod fix09_transport_center;
 mod inspector_entry;
 mod lane_select;
+mod mapset_volume_lane;
 mod overview_screen;
 mod overview_ruler_zoom;
 mod media_browser;
