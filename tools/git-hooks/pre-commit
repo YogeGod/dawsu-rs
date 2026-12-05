@@ -22,4 +22,16 @@ if [ -n "$big" ]; then
     echo "$big" >&2
     exit 1
 fi
+
+# rustfmt, only when the commit touches Rust code or the format config. It checks the working
+# tree (not the staged blobs), so unstaged edits to .rs files count too.
+if git diff --cached --name-only --diff-filter=ACMR | grep -Eq '(\.rs|(^|/)\.?rustfmt\.toml)$'; then
+    if ! command -v cargo >/dev/null 2>&1; then
+        echo "pre-commit: cargo not found; skipped cargo fmt --all -- --check" >&2
+    elif ! unformatted=$(cargo fmt --all -- --check -l 2>&1); then
+        echo "pre-commit: Rust code is not formatted; run cargo fmt --all, then stage the result:" >&2
+        echo "$unformatted" >&2
+        exit 1
+    fi
+fi
 exit 0

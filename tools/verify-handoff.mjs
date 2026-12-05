@@ -5,6 +5,7 @@
 //
 // Checks (the editor is the native egui app, apps/native, since the W5-3 cutover):
 //   1. Git working tree cleanliness (warns if dirty)
+//   1b. cargo fmt --all -- --check (also runs under --auto when no Rust file changed; skipped with --ui-only)
 //   2. cargo clippy --workspace --all-targets --locked -- -D warnings
 //   3. cargo test --workspace --locked --no-fail-fast (or cargo nextest with --nextest)
 //   4. cargo build -p dawsu-native --locked (the editor binary)
@@ -78,6 +79,12 @@ export const FEATURE_OFF_CHECKS = [
   },
 ];
 
+// The format check (step 1b). Cheap, so --auto runs it even when it skips the other Rust checks.
+export const FMT_CHECK = {
+  label: "Format check (cargo fmt --all -- --check)",
+  args: ["fmt", "--all", "--", "--check"],
+};
+
 // The tool tests (step 4c), run with `node --test <file>` from the repo root.
 export const NODE_TEST_FILES = ["tools/verify-handoff.test.mjs", "tools/mv-oracle/oracle.test.mjs"];
 
@@ -132,8 +139,8 @@ function printHelp() {
   console.log(`Usage: node tools/verify-handoff.mjs [options]
 
 Options:
-  --auto           Skip Clippy, Rust tests, the editor build and the feature-off checks when no Rust/Cargo files changed
-  --ui-only        Unconditionally skip Clippy, Rust tests, the editor build, the feature-off checks and the node tests
+  --auto           Run the format check, but skip Clippy, Rust tests, the editor build and the feature-off checks when no Rust/Cargo files changed
+  --ui-only        Unconditionally skip the format check, Clippy, Rust tests, the editor build, the feature-off checks and the node tests
   --with-everyday  Report SKIP reminder for manual native checklist (egui_kittest runs in cargo test)
   --nextest        Use cargo nextest run --workspace --locked --no-fail-fast for Rust tests
   --help, -h       Show this help and exit`);
@@ -316,6 +323,16 @@ function main() {
       skipRustChecks = true;
       skipReason = "no Rust/Cargo files changed vs base";
     }
+  }
+
+  // 1b. The format check. Never with --ui-only: tools/verify-handoff.test.mjs runs this script with
+  // --ui-only and expects a pass whatever the formatting of the tree.
+  if (opts.uiOnly) {
+    section(FMT_CHECK.label);
+    console.log(`SKIP: ${FMT_CHECK.label} (--ui-only passed)`);
+    results.push({ label: FMT_CHECK.label, status: "SKIP", seconds: "0.0" });
+  } else {
+    results.push(runCommand(FMT_CHECK.label, "cargo", FMT_CHECK.args, { env: rustEnv }));
   }
 
   // 2-4. Rust Clippy, workspace tests and the editor build
