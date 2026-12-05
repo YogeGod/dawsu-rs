@@ -249,6 +249,8 @@ pub struct Start {
     result: Option<SongsSearchResult>,
     /// What the screen read from disk, and when: read again every 2 s, not every frame.
     disk: Option<Disk>,
+    /// The recent maps being checked on a worker (R-UX-UITHREAD-2: never a .osu read in the frame).
+    recent_job: Option<mpsc::Receiver<Vec<(PathBuf, bool, bool)>>>,
     /// LRU-capped (128) mapset background thumbnails decoded on a background worker thread.
     thumbs: std::collections::HashMap<String, (u64, Option<egui::TextureHandle>)>,
     thumb_tick: u64,
@@ -296,6 +298,7 @@ impl Default for Start {
             asked: None,
             result: None,
             disk: None,
+            recent_job: None,
             thumbs: std::collections::HashMap::new(),
             thumb_tick: 0,
             thumbs_in_flight: std::collections::HashSet::new(),
@@ -571,12 +574,27 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
     let busy = app.is_busy();
     let now = ui.input(|i| i.time);
     let recent_now = app.preferences().recent.clone();
+    if let Some(answer) = start.recent_job.as_ref().map(|rx| rx.try_recv()).filter(|r| !matches!(r, Err(mpsc::TryRecvError::Empty))) {
+        start.recent_job = None;
+        if let (Ok(rows), Some(d)) = (answer, start.disk.as_mut()) { d.recent = rows; }
+    }
     if start.disk.as_ref().is_none_or(|d| now - d.at > 2.0 || d.recent.len() != recent_now.len() || d.recent.iter().zip(&recent_now).any(|(a, b)| a.0 != *b)) {
-        let recent = recent_now.into_iter().map(|path| {
-            let hs = dawsu_application::view::recent_osu_meta(&path).1;
-            let missing = !path.is_file();
-            (path, hs, missing)
-        }).collect();
+        // The last known flags until the worker answers: the UI thread never reads a .osu.
+        let known = start.disk.take().map(|d| d.recent).unwrap_or_default();
+        let recent = recent_now.iter().map(|p| known.iter().find(|r| r.0 == *p).cloned().unwrap_or((p.clone(), false, false))).collect();
+        if start.recent_job.is_none() {
+            let ((tx, rx), ctx) = (mpsc::channel(), ui.ctx().clone());
+            std::thread::spawn(move || {
+                let rows: Vec<_> = recent_now.into_iter().map(|p| {
+                    let missing = !p.is_file();
+                    let hs = !missing && dawsu_application::desktop_services::is_osu_hs_diff(&p);
+                    (p, hs, missing)
+                }).collect();
+                let _ = tx.send(rows);
+                ctx.request_repaint();
+            });
+            start.recent_job = Some(rx);
+        }
         let recovery = if app.document().is_none() { app.recovery_offers() } else { Ok(Vec::new()) };
         start.disk = Some(Disk { at: now, recovery, recent });
     }
