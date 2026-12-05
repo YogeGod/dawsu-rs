@@ -11,6 +11,7 @@ mod lane_selection;
 mod lane_bulk;
 mod lane_drop;
 mod lane_folders;
+mod overview_playback;
 mod live_reload_and_paint;
 mod project_workflow_a;
 mod project_workflow_b;

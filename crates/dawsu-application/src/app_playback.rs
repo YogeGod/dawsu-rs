@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
-mod cue_schedule;
+pub(crate) mod cue_schedule;
 
 impl Application {
     pub fn is_playing(&self) -> bool {
@@ -767,7 +767,7 @@ impl Application {
         if let Some(d) = &self.document {
             self.cached_version = d.composer.history.version();
             self.cached_listen_version = d.composer.listen_version;
-            let (cues, midi_cues) = self.scheduled_audio_and_midi(d);
+            let (cues, midi_cues) = self.playback_cues(d);
             if let Some(vst) = &self.drum_vst {
                 vst.set_schedule(midi_cues);
             }
