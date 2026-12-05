@@ -316,7 +316,6 @@ impl Start {
 
     /// The Songs index cache the Songs list filled, or `None` when the Start screen never searched
     /// (the Mapset overview's star ratings; reads only, never builds or scans).
-    #[allow(dead_code)] // no caller until the Overview screen (P3-02b SCR-1a) lands
     pub(crate) fn songs_cache(&self) -> Option<SongsIndexCache> {
         self.cache.clone()
     }

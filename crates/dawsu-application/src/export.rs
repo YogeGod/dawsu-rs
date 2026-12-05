@@ -4,7 +4,6 @@ use crate::{Application, OutputProblem, output};
 use dawsu_hitsounding::copy::CopyOptions;
 use dawsu_hitsounding::index_packing::AdditionOnlyNormal;
 use dawsu_hitsounding::tick_render::TickPolicy;
-use dawsu_hitsounding::volume_envelope::{VolumeEnvelope, apply_envelope_to_osu};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -13,6 +12,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
 mod hitsound_only;
+pub(crate) mod volume_curves;
 
 fn default_true() -> bool {
     true
@@ -721,24 +721,7 @@ impl Application {
         let settings = document.export_settings.clone();
         let projects = self.project_root.clone();
         let thread_settings = settings.clone();
-        let shared_envelope = if options.apply_volume_envelope {
-            self.shared_base_volume_envelope(None)
-        } else {
-            VolumeEnvelope::default()
-        };
-        let diff_envelopes: BTreeMap<String, VolumeEnvelope> = if options.apply_volume_envelope {
-            options
-                .targets
-                .iter()
-                .filter_map(|t| {
-                    let name = t.file_name()?.to_string_lossy().to_ascii_lowercase();
-                    let env = self.shared_base_volume_envelope(Some(&name));
-                    (!env.is_empty()).then_some((name, env))
-                })
-                .collect()
-        } else {
-            BTreeMap::new()
-        };
+        let envelopes = self.export_envelopes(&options);
         let prev_schema_len = document.export_index_schema.len();
         let manifest_history = source
             .path
@@ -754,6 +737,7 @@ impl Application {
         let (thread_cancel, thread_progress) = (cancel.clone(), progress.clone());
         let handle = std::thread::spawn(move || {
             let (cancel, progress) = (thread_cancel, thread_progress);
+            let (envelopes, thread_options) = volume_curves::read_levels(envelopes, thread_options);
             let mut problems = Vec::new();
             let result = output::export_report(
                 &source,
@@ -771,6 +755,7 @@ impl Application {
                     }
                 },
             )
+            .map_err(|e| envelopes.refused(e))
             .and_then(|mut plan| {
                 if !thread_options.allow_schema_growth
                     && prev_schema_len > 0
@@ -781,98 +766,8 @@ impl Application {
                             .into(),
                     );
                 }
-                let mut pre_envelope_errors: std::collections::HashMap<PathBuf, (Option<f64>, String)> =
-                    std::collections::HashMap::new();
-                if thread_options.apply_volume_envelope {
-                    let mut total_env_changes = 0usize;
-                    let folder_with_writes = plan.folder_listing_after_writes();
-                    for planned_file in &mut plan.files {
-                        let key = planned_file
-                            .path
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_ascii_lowercase())
-                            .unwrap_or_default();
-                        let env = diff_envelopes
-                            .get(&key)
-                            .filter(|e| !e.is_empty())
-                            .unwrap_or(&shared_envelope);
-                        if !env.is_empty() {
-                            let (patched, changed) = apply_envelope_to_osu(&planned_file.file, env);
-                            if changed > 0 {
-                                let pre_bytes = planned_file.file.to_bytes();
-                                let pre_expected = planned_file.expected_hitsounds().cloned();
-                                if let Some(ref pre_exp) = pre_expected
-                                    && let Err(mismatch) = dawsu_hitsounding::verify_compiled_osu(
-                                        &pre_bytes,
-                                        pre_exp,
-                                        &folder_with_writes,
-                                    )
-                                {
-                                    let msg = mismatch.time_ms.map_or_else(
-                                        || mismatch.detail.clone(),
-                                        |t| format!("Pre-curve mismatch at {t:.0} ms: {}", mismatch.detail),
-                                    );
-                                    pre_envelope_errors
-                                        .insert(planned_file.path.clone(), (mismatch.time_ms, msg));
-                                }
-                                planned_file.replace_file(patched);
-                                total_env_changes += changed;
-                                let post_bytes = planned_file.file.to_bytes();
-                                let post_read = dawsu_osu_format::OsuFile::read(post_bytes);
-                                match dawsu_hitsounding::decompile(
-                                    &post_read.file,
-                                    &folder_with_writes,
-                                    &|| cancel.load(Ordering::Relaxed),
-                                    &mut |_, _| {},
-                                ) {
-                                    dawsu_hitsounding::Decompiled::Done(post_hits) => {
-                                        if let Some(ref pre_exp) = pre_expected
-                                            && let Err(mismatch) =
-                                                dawsu_hitsounding::verify_envelope_preserved(
-                                                    pre_exp,
-                                                    &post_hits,
-                                                )
-                                        {
-                                            let msg = mismatch.time_ms.map_or_else(
-                                                || mismatch.detail.clone(),
-                                                |t| {
-                                                    format!(
-                                                        "Volume curve mismatch at {t:.0} ms: {}",
-                                                        mismatch.detail
-                                                    )
-                                                },
-                                            );
-                                            pre_envelope_errors
-                                                .entry(planned_file.path.clone())
-                                                .or_insert((mismatch.time_ms, msg));
-                                        }
-                                        planned_file.set_verify_hitsounds(post_hits);
-                                    }
-                                    dawsu_hitsounding::Decompiled::UnsupportedMode { mode } => {
-                                        pre_envelope_errors
-                                            .entry(planned_file.path.clone())
-                                            .or_insert_with(|| {
-                                                (
-                                                    None,
-                                                    format!(
-                                                        "Volume curve output parsed as unsupported game mode {mode}."
-                                                    ),
-                                                )
-                                            });
-                                    }
-                                    dawsu_hitsounding::Decompiled::Cancelled => {
-                                        return Err("Export preview cancelled.".into());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if total_env_changes > 0 {
-                        plan.details.push(format!(
-                            "Applied master volume curve ({total_env_changes} green-line update(s), 0 extra sample mixes)."
-                        ));
-                    }
-                }
+                let pre_envelope_errors =
+                    volume_curves::apply(&mut plan, &envelopes, &thread_options, &|| cancel.load(Ordering::Relaxed))?;
                 if thread_options.addition_only_normal != AdditionOnlyNormal::Difficulty {
                     plan.details.push(format!(
                         "Addition-only hitnormal policy: {:?}.",
@@ -1041,6 +936,7 @@ impl Application {
 mod tests {
     use super::*;
     use dawsu_foundation::SampleIdentity;
+    use dawsu_hitsounding::volume_envelope::VolumeEnvelope;
     use dawsu_test_support::Scratch;
     use std::time::{Duration, Instant};
 

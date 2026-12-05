@@ -18,6 +18,8 @@ mod fix06_drumstick_cursor;
 mod fix09_transport_center;
 mod inspector_entry;
 mod lane_select;
+mod overview_screen;
+mod overview_ruler_zoom;
 mod media_browser;
 mod palette_menus_prefs_modes;
 mod perf_timeline;
@@ -166,6 +168,8 @@ fn fix03_hitsound_mode_draws_on_initial_open_and_survives_zero_size_and_mode_swi
     zero.state_mut().app.request_open(source);
     zero.state_mut().start.home = false;
     step_until(&mut zero, Duration::from_secs(5), |n| n.app.document().is_some());
+    // The editor screen draws the timeline (a new mapset lands on the Overview, P3-02b).
+    zero.state_mut().overview.screen = crate::overview_screen::Screen::Editor;
     zero.step();
     assert!(
         zero.state().view.zero_rect_retried,
@@ -322,7 +326,18 @@ pub(crate) fn step_until(
 }
 
 /// Opens a copied fixture map through `Native` and steps until the document & scene settle.
+/// Ends on the editor screen, as before the Overview screen (P3-02b § 8.2 M6).
 pub(crate) fn open_copied_map(harness: &mut Harness<'_, Native>, path: PathBuf) {
+    harness.state_mut().app.request_open(path);
+    step_until(harness, Duration::from_secs(10), |n| {
+        n.app.document().is_some() && !n.app.is_busy() && n.scene.is_some()
+    });
+    harness.state_mut().overview.screen = crate::overview_screen::Screen::Editor;
+    harness.run_steps(2);
+}
+
+/// Opens a copied fixture map and stays on the screen it lands on (the Overview by default).
+pub(crate) fn open_copied_map_to_overview(harness: &mut Harness<'_, Native>, path: PathBuf) {
     harness.state_mut().app.request_open(path);
     step_until(harness, Duration::from_secs(10), |n| {
         n.app.document().is_some() && !n.app.is_busy() && n.scene.is_some()

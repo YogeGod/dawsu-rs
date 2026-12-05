@@ -21,6 +21,8 @@ mod problem_cursor;
 mod track_event_colors;
 mod volume_curve_probe;
 mod volume_curves;
+mod volume_write;
+mod volume_export;
 
 fn open(app: &mut Application, path: PathBuf) {
     app.request_open(path);

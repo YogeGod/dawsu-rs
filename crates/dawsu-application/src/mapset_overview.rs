@@ -18,6 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 pub mod sections;
 mod playback_target;
 pub mod volume_curves;
+pub mod volume_write;
 pub use playback_target::{ListeningTo, PlaybackTarget, resolve_target};
 
 /// Same limit as `preview_diff::MAX_SIBLING_OSU_BYTES`: larger `.osu` files get no row.
