@@ -450,6 +450,8 @@ fn tab_never_focuses_the_ruler() {
     let scratch = Scratch::new("overview-ruler-focus");
     let (mut harness, _) = open(&scratch);
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
+    // Not focusable at all: egui offers the Focus action only for focusable senses.
+    assert!(!harness.get_by_label(ruler::LABEL).accesskit_node().data().supports_action(egui::accesskit::Action::Focus), "the ruler is not focusable");
     click_at(&mut harness, egui::pos2(ruler_rect.left() + HEADER_W + 40.0, ruler_rect.center().y), 1);
     for _ in 0..40 {
         harness.key_press(egui::Key::Tab);
