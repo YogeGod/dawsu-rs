@@ -426,7 +426,7 @@ fn output_selector(ui: &mut egui::Ui, app: &mut Application, state: &mut DrumUi)
     } else if let Some((name, _, _, true)) = &live {
         name.clone()
     } else {
-        "Hitsound Bank".to_string()
+        crate::drums::LANE_SAMPLES.to_string()
     };
     ui.horizontal(|ui| {
         ui.label(RichText::new("Output").size(11.5).color(p.muted));
@@ -439,7 +439,7 @@ fn output_selector(ui: &mut egui::Ui, app: &mut Application, state: &mut DrumUi)
                     poll_scan(app, state);
                 }
                 let bank_on = !loading && !live.as_ref().is_some_and(|l| l.3);
-                if ui.selectable_label(bank_on, "Hitsound Bank").clicked() && live.is_some() {
+                if ui.selectable_label(bank_on, crate::drums::LANE_SAMPLES).clicked() && live.is_some() {
                     app.set_drum_vst_enabled(false);
                 }
                 let plugins = state.scanned_plugins().to_vec();
@@ -458,9 +458,9 @@ fn output_selector(ui: &mut egui::Ui, app: &mut Application, state: &mut DrumUi)
                             if same {
                                 app.set_drum_vst_enabled(true);
                             } else {
-                                // Non-blocking async load (M1: never block 60 Hz UI thread).
-                                let uid = (!choice.uid.is_empty()).then_some(choice.uid.clone());
-                                app.spawn_load_drum_vst(choice.path.clone(), uid);
+                                // Non-blocking async load (M1: never block 60 Hz UI thread), the
+                                // same load path as the instrument slot's; `drums::windows` reports it.
+                                state.load.start(app, choice.path.clone(), Some(choice.uid.clone()), None);
                             }
                         }
                     }

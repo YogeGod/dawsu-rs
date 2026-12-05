@@ -184,6 +184,59 @@ pub struct DrumUi {
     sidecar: bool,
     pub(crate) scanning: bool,
     pub(crate) setup_ui: crate::drum_setup::SetupState,
+    /// The VST3 the instrument slot or Drum Map Setup's Output asked to load.
+    pub(crate) load: DrumVstLoad,
+}
+
+/// What every drum instrument picker calls the lanes' own samples playing (no VST3 instrument):
+/// one name in the instrument slot, Drum Map Setup's Output and VST3 Settings & State (Q-REV-4).
+pub(crate) const LANE_SAMPLES: &str = "Lane samples";
+
+/// The one way the three drum instrument pickers load a VST3 (Q-REV-4): on the worker, never on
+/// the UI thread; `poll` takes the result in.
+#[derive(Default)]
+pub(crate) struct DrumVstLoad {
+    /// The load's generation and, for the instrument slot, the instrument to build the drum map from.
+    pending: Option<(u64, Option<String>)>,
+}
+
+impl DrumVstLoad {
+    pub(crate) fn start(&mut self, app: &mut Application, path: PathBuf, uid: Option<String>, build_from: Option<String>) {
+        let generation = app.spawn_load_drum_vst(path, uid.filter(|u| !u.is_empty()));
+        self.pending = Some((generation, build_from));
+    }
+
+    pub(crate) fn is_running(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// The finished load's outcome, once: the drum rows take the new instrument and, when asked,
+    /// the drum map is built from it. `None` while it loads or when nothing was asked.
+    pub(crate) fn poll(&mut self, app: &mut Application, drums: &mut DrumView) -> Option<Result<(), String>> {
+        let (generation, _) = self.pending.as_ref()?;
+        let result = app.poll_drum_vst_load(*generation)?;
+        let (_, build_from) = self.pending.take()?;
+        if let Err(error) = result {
+            return Some(Err(format!("Load VST3 instrument: {error}")));
+        }
+        drums.sync_app(app);
+        let (Some(name), Some(map)) = (build_from, app.document().map(|d| d.path.clone())) else {
+            return Some(Ok(()));
+        };
+        Some(match drums.build_from_instrument(app, &map, Some(&name), false, None, false) {
+            Ok(summary) => {
+                crate::toasts::show(crate::toasts::Input {
+                    tone: "success",
+                    title: format!("Built {} drum map", summary.kit_name),
+                    body: format!("{} kit pieces mapped to MIDI.", summary.row_count),
+                    ..Default::default()
+                });
+                Ok(())
+            }
+            // UX review L1: this error was dropped.
+            Err(error) => Err(format!("Build the drum map from {name}: {error}")),
+        })
+    }
 }
 
 impl DrumUi {
@@ -344,7 +397,7 @@ fn rebuild_from_instrument(app: &mut Application, drums: &mut DrumView) {
 /// it opens the loaded VST3's own window.
 fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, live: Option<(String, String, String, bool, usize)>, state: &mut DrumUi) {
     let active = live.as_ref().filter(|l| l.3);
-    let name = active.map_or("Samples".to_string(), |l| l.0.clone());
+    let name = active.map_or(LANE_SAMPLES.to_string(), |l| l.0.clone());
     // Tauri's instrument chip: the piano icon and the name in 12 px semibold accent, cut at about
     // 140 px, then ▾; lit while an instrument plays the kit.
     let p = crate::theme::palette();
@@ -372,14 +425,13 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
         ui.label(RichText::new(status).weak().small());
         ui.separator();
         ui.label(RichText::new("Built-in").strong().small());
-        for kit in ["dawsu! Stock Kit", "Custom Multi-Sampler"] {
-            // Either kit means the lanes' own samples play: the loaded VST3 is switched off, not unloaded.
-            if ui.add(egui::Button::selectable(active.is_none() && kit == "dawsu! Stock Kit", kit)).clicked() {
-                if live.is_some() {
-                    app.set_drum_vst_enabled(false);
-                }
-                ui.close();
+        // The lanes' own samples play: the loaded VST3 is switched off, not unloaded. (UX review M7:
+        // "Custom Multi-Sampler" was the same thing under a second name and is gone.)
+        if ui.add(egui::Button::selectable(active.is_none(), LANE_SAMPLES)).clicked() {
+            if live.is_some() {
+                app.set_drum_vst_enabled(false);
             }
+            ui.close();
         }
         ui.label(RichText::new("VST3 instruments").strong().small());
         let plugins = state.plugins.clone().unwrap_or_default();
@@ -397,21 +449,8 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
                 if same {
                     app.set_drum_vst_enabled(true);
                 } else {
-                    let loaded = app.load_drum_vst(choice.path.clone(), Some(choice.uid.clone()).filter(|u| !u.is_empty())).map_err(|e| e.to_string());
-                    if loaded.is_ok() {
-                        drums.sync_app(app);
-                        if let Some(map) = app.document().map(|d| d.path.clone())
-                            && let Ok(summary) = drums.build_from_instrument(app, &map, Some(&choice.name), false, None, false)
-                        {
-                            crate::toasts::show(crate::toasts::Input {
-                                tone: "success",
-                                title: format!("Built {} drum map", summary.kit_name),
-                                body: format!("{} kit pieces mapped to MIDI.", summary.row_count),
-                                ..Default::default()
-                            });
-                        }
-                    }
-                    report(app, loaded.map(|_| ()));
+                    // Loads on the worker; `windows` takes the result in and builds the drum map.
+                    state.load.start(app, choice.path.clone(), Some(choice.uid.clone()), Some(choice.name.clone()));
                 }
                 ui.close();
             }
@@ -459,6 +498,12 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
 
 /// Drum Map Setup and the Drum Map Editor, when open.
 pub fn windows(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, view: Option<&DrumViewSnapshot>, scene: Option<&SceneSnapshot>, state: &mut DrumUi) {
+    if let Some(result) = state.load.poll(app, drums) {
+        report(app, result);
+    }
+    if state.load.is_running() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    }
     crate::drum_setup::show_setup_window(ctx, app, drums, view, scene, state);
     let Some(view) = view else {
         state.editor = false;
@@ -539,10 +584,20 @@ fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, vi
             for row in &view.rows {
                 ui.label(&row.name);
                 ui.label(format_midi_note_label(row.midi_note));
-                if ui.button("▶ Test").clicked()
+                // UX review M4: Test plays through the drum VST3 only, and only a drum with a MIDI note.
+                let why_not = if app.drum_vst().is_none() {
+                    Some("Load a Drum VST3 instrument first")
+                } else if row.midi_note.is_none() {
+                    Some("Give this drum a MIDI note first")
+                } else {
+                    None
+                };
+                let test = ui.add_enabled(why_not.is_none(), egui::Button::new("▶ Test")).on_hover_text("Play this drum's MIDI note on the drum VST3");
+                if test.on_disabled_hover_text(why_not.unwrap_or_default()).clicked()
                     && let Some(vst) = app.drum_vst()
+                    && let Some(note) = row.midi_note
                 {
-                    vst.preview(row.midi_note.unwrap_or(36), 110);
+                    vst.preview(note, 110);
                 }
                 egui::ComboBox::from_id_salt(("drum-choke", row.index)).selected_text(format_choke_group(row.choke_group)).show_ui(ui, |ui| {
                     for group in [None, Some(1), Some(2)] {
@@ -857,5 +912,54 @@ mod tests {
         assert!(is_same_drum_vst("", "/p/ggd.vst3", "", "/p/ggd.vst3"));
         assert!(!is_same_drum_vst("uid-ggd", "/p/ggd.vst3", "uid-sd3", "/p/sd3.vst3"));
         assert!(!is_same_drum_vst("", "", "", ""));
+    }
+
+    type Harness = egui_kittest::Harness<'static, crate::Native>;
+
+    /// A copied map in Drums mode, with its first jobs settled.
+    fn drums_mode(scratch: &Scratch, file_name: &str) -> Harness {
+        use crate::smoke_tests::{build_harness, copy_fixture_map, open_copied_map, settle_jobs};
+        use egui_kittest::kittest::Queryable;
+        let map_path = copy_fixture_map(scratch, "synthetic/custom-samples-and-edges.osu", file_name);
+        let mut harness = build_harness(scratch);
+        open_copied_map(&mut harness, map_path);
+        harness.get_by_label("Drums").click();
+        harness.run_steps(3);
+        settle_jobs(&mut harness, "after entering Drums mode");
+        assert!(harness.state().drum_view.as_ref().is_some_and(|v| v.enabled));
+        harness
+    }
+
+    /// UX review M4: with no drum VST3 loaded, Test plays nothing, so it is off (with the reason
+    /// on hover) instead of a button that does nothing.
+    #[test]
+    fn kittest_test_is_off_without_a_drum_vst() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let scratch = Scratch::new("kittest-drum-editor-test-off");
+        let mut harness = drums_mode(&scratch, "dawsu! - Test Off (Tests) [Test].osu");
+        harness.state_mut().drum_ui.editor = true;
+        harness.run_steps(3);
+        let tests: Vec<_> = harness.query_all_by_label("▶ Test").collect();
+        assert!(!tests.is_empty(), "the Drum Map Editor lists its rows");
+        assert!(tests.iter().all(|t| t.accesskit_node().is_disabled()), "Test is off without a drum VST3");
+    }
+
+    /// UX review M7 and Q-REV-4: the instrument slot names the off state as Drum Map Setup's
+    /// Output does, and lists it once ("Custom Multi-Sampler" played the same samples).
+    #[test]
+    fn kittest_the_slot_names_the_lane_samples_once() {
+        use egui_kittest::kittest::Queryable;
+        let scratch = Scratch::new("kittest-drum-slot-lane-samples");
+        let mut harness = drums_mode(&scratch, "dawsu! - Lane Samples (Tests) [Test].osu");
+        harness.get_by_label_contains(&format!("{LANE_SAMPLES} ▾")).click();
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Custom Multi-Sampler").is_none(), "no second name for the lane samples");
+        assert!(harness.query_by_label("dawsu! Stock Kit").is_none());
+        assert_eq!(harness.query_all_by_label(LANE_SAMPLES).count(), 1, "the list has one Lane samples entry");
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        harness.state_mut().drum_ui.setup = true;
+        harness.run_steps(3);
+        assert!(harness.query_by_value(LANE_SAMPLES).is_some() || harness.query_by_label(LANE_SAMPLES).is_some(), "Drum Map Setup's Output uses the same name");
     }
 }
