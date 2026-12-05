@@ -631,7 +631,8 @@ fn file_that_does_not_decompile_fails_verification_closed() {
         let s = set("volume-write-new-empty", &["A", "B"], clean, false);
         let before = s.bytes();
         // A volume-only plan whose file parses as taiko: it does not decompile, so the plan
-        // expects an empty difficulty (`NewEmptyDiff`) and the hit objects fail that check.
+        // expects an empty difficulty (`NewEmptyDiff`); the read-back decompiles as an
+        // unsupported game mode, which fails that check.
         let taiko = String::from_utf8(before[1].clone()).unwrap().replace("Mode:0", "Mode:1");
         let source = crate::output::Source::from_document(s.app.document().unwrap());
         let plan = crate::output::WritePlan::volume_only(
