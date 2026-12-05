@@ -14,8 +14,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// Texture width in columns (plan § 7.5: raise to 4096 here if 2048 looks soft).
-pub(crate) const TEX_W: usize = 2048;
+/// Largest texture width in columns (P3-02b § 8.2 M7): 8x zoom still shows about 512 columns.
+pub(crate) const TEX_W: usize = 4096;
 /// Difficulty row texture height.
 pub(crate) const ROW_TEX_H: usize = 24;
 const SONG_TEX_H: usize = 28;
@@ -24,7 +24,14 @@ const JOB_REPAINT: Duration = Duration::from_millis(100);
 /// Repaint after an edit, just past the application's 300 ms open-row debounce (M4).
 const EDIT_REPAINT: Duration = Duration::from_millis(320);
 /// Diamond half-heights by column distance from the centre (0, 1, 2): a 5-column diamond.
-const DIAMOND: [usize; 3] = [9, 6, 3];
+pub(crate) const DIAMOND: [usize; 3] = [9, 6, 3];
+/// The Song row's kiai colour, also the ruler's kiai bands (P3-02b § 8.3 m3).
+pub(crate) const KIAI: Color32 = Color32::from_rgba_unmultiplied_const(0xff, 0xaa, 0x28, 48);
+
+/// The texture width this context can hold: `min(TEX_W, max_texture_side)`.
+pub(crate) fn tex_w(ctx: &egui::Context) -> usize {
+    ctx.input(|i| i.max_texture_side).clamp(1, TEX_W)
+}
 
 /// A difficulty texture's key (M2): path, row revision, duration bits, texture width.
 type RowKey = (PathBuf, u64, u64, usize);
@@ -52,18 +59,19 @@ pub(crate) struct Textures {
 impl Textures {
     /// The row's texture, uploaded again only when its key changed.
     pub(crate) fn sync_row(&mut self, ctx: &egui::Context, row: &DiffSummary, duration_ms: f64) -> TextureId {
-        let key: RowKey = (row.path.clone(), row.revision, duration_ms.to_bits(), TEX_W);
+        let width = tex_w(ctx);
+        let key: RowKey = (row.path.clone(), row.revision, duration_ms.to_bits(), width);
         let entry = self.rows.get_mut(&row.path);
         match entry {
             Some((old, handle)) if *old == key => handle.id(),
             Some((old, handle)) => {
-                handle.set(rasterize_row(&row.hits, duration_ms), TextureOptions::LINEAR);
+                handle.set(rasterize_row(&row.hits, duration_ms, width), TextureOptions::LINEAR);
                 *old = key;
                 self.uploads += 1;
                 handle.id()
             }
             None => {
-                let handle = ctx.load_texture("mapset-overview-row", rasterize_row(&row.hits, duration_ms), TextureOptions::LINEAR);
+                let handle = ctx.load_texture("mapset-overview-row", rasterize_row(&row.hits, duration_ms, width), TextureOptions::LINEAR);
                 let id = handle.id();
                 self.rows.insert(row.path.clone(), (key, handle));
                 self.uploads += 1;
@@ -170,9 +178,10 @@ impl State {
         if self.mipmap.as_ref().is_none_or(|(k, _)| *k != wave) {
             self.mipmap = Some((wave, crate::wave::WaveMipmap::build(bins)));
         }
-        let key = SongKey { wave, duration: duration_ms.to_bits(), width: TEX_W, lane: lane.clone() };
+        let width = tex_w(ctx);
+        let key = SongKey { wave, duration: duration_ms.to_bits(), width, lane: lane.clone() };
         let mipmap = self.mipmap.as_ref().map(|(_, m)| m);
-        self.textures.sync_song(ctx, key, || rasterize_song(bins, mipmap, lane, duration_ms))
+        self.textures.sync_song(ctx, key, || rasterize_song(bins, mipmap, lane, duration_ms, width))
     }
 }
 
@@ -184,11 +193,11 @@ pub(crate) fn state(ctx: &egui::Context) -> Arc<Mutex<State>> {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Shared>(egui::Id::unique("mapset-overview-state")).0.clone())
 }
 
-/// One textured quad over the row's time area, which lines up with the timeline's.
-pub(crate) fn paint_texture(painter: &egui::Painter, rect: Rect, header_w: f32, id: TextureId) {
+/// One textured quad over the row's time area, showing the `uv` part of the song (the zoom).
+pub(crate) fn paint_texture(painter: &egui::Painter, rect: Rect, header_w: f32, id: TextureId, uv: Rect) {
     let area = Rect::from_min_max(pos2(rect.left() + header_w, rect.top()), rect.max);
     if area.width() > 0.0 {
-        painter.image(id, area, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        painter.image(id, area, uv, Color32::WHITE);
     }
 }
 
@@ -224,15 +233,15 @@ pub(crate) fn tier_colors(tier: Tier) -> (Color32, Color32) {
     }
 }
 
-/// The texture column of `ms` over `duration_ms`.
-fn column_of(ms: f64, duration_ms: f64) -> usize {
-    ((ms / duration_ms).clamp(0.0, 1.0) * TEX_W as f64).floor().min((TEX_W - 1) as f64) as usize
+/// The texture column of `ms` over `duration_ms` in a `width`-column texture.
+pub(crate) fn column_of(ms: f64, duration_ms: f64, width: usize) -> usize {
+    ((ms / duration_ms).clamp(0.0, 1.0) * width as f64).floor().min((width - 1) as f64) as usize
 }
 
 /// A difficulty row's texture: one 5-column diamond per hit in its volume color (OD3). Where hits
 /// share columns the loudest wins.
-pub(crate) fn rasterize_row(hits: &[(f64, u8)], duration_ms: f64) -> ColorImage {
-    let mut image = ColorImage::filled([TEX_W, ROW_TEX_H], Color32::TRANSPARENT);
+pub(crate) fn rasterize_row(hits: &[(f64, u8)], duration_ms: f64, width: usize) -> ColorImage {
+    let mut image = ColorImage::filled([width, ROW_TEX_H], Color32::TRANSPARENT);
     if duration_ms <= 0.0 || !duration_ms.is_finite() {
         return image;
     }
@@ -241,11 +250,11 @@ pub(crate) fn rasterize_row(hits: &[(f64, u8)], duration_ms: f64) -> ColorImage 
     order.sort_by_key(|h| h.1);
     let mid = ROW_TEX_H as f32 / 2.0;
     for &&(ms, volume) in &order {
-        let centre = column_of(ms, duration_ms) as isize;
+        let centre = column_of(ms, duration_ms, width) as isize;
         let color = crate::timeline::overview_colour(i32::from(volume));
         for dx in -2isize..=2 {
             let x = centre + dx;
-            if !(0..TEX_W as isize).contains(&x) {
+            if !(0..width as isize).contains(&x) {
                 continue;
             }
             let half = DIAMOND[dx.unsigned_abs()] as f32;
@@ -260,14 +269,14 @@ pub(crate) fn rasterize_row(hits: &[(f64, u8)], duration_ms: f64) -> ColorImage 
 }
 
 /// The Song row's texture: kiai bands, the waveform and red-line ticks (M7).
-fn rasterize_song(bins: &[WaveBin], mipmap: Option<&crate::wave::WaveMipmap>, lane: &SongLane, duration_ms: f64) -> ColorImage {
-    let mut image = ColorImage::filled([TEX_W, SONG_TEX_H], Color32::TRANSPARENT);
+fn rasterize_song(bins: &[WaveBin], mipmap: Option<&crate::wave::WaveMipmap>, lane: &SongLane, duration_ms: f64, width: usize) -> ColorImage {
+    let mut image = ColorImage::filled([width, SONG_TEX_H], Color32::TRANSPARENT);
     if duration_ms <= 0.0 || !duration_ms.is_finite() {
         return image;
     }
-    let kiai = Color32::from_rgba_unmultiplied(0xff, 0xaa, 0x28, 48);
+    let kiai = KIAI;
     for &(start, end) in &lane.kiai {
-        for x in column_of(start, duration_ms)..=column_of(end, duration_ms) {
+        for x in column_of(start, duration_ms, width)..=column_of(end, duration_ms, width) {
             for y in 0..SONG_TEX_H {
                 image[(x, y)] = kiai;
             }
@@ -275,8 +284,8 @@ fn rasterize_song(bins: &[WaveBin], mipmap: Option<&crate::wave::WaveMipmap>, la
     }
     if let Some(mipmap) = mipmap.filter(|_| !bins.is_empty()) {
         let mid = SONG_TEX_H as f32 / 2.0;
-        let per_col = bins.len() as f64 / TEX_W as f64;
-        for x in 0..TEX_W {
+        let per_col = bins.len() as f64 / width as f64;
+        for x in 0..width {
             let a = (x as f64 * per_col).floor() as usize;
             if a >= bins.len() {
                 break;
@@ -294,7 +303,7 @@ fn rasterize_song(bins: &[WaveBin], mipmap: Option<&crate::wave::WaveMipmap>, la
     let red = Color32::from_rgba_unmultiplied(0xff, 0x4d, 0x4d, 220);
     for &ms in &lane.red_lines {
         if ms >= 0.0 && ms <= duration_ms {
-            let x = column_of(ms, duration_ms);
+            let x = column_of(ms, duration_ms, width);
             for y in 0..SONG_TEX_H {
                 image[(x, y)] = red;
             }
@@ -308,6 +317,9 @@ mod tests {
     use super::*;
     use dawsu_application::mapset_overview::RowSource;
 
+    /// The width these tests were written at (P3-02); the screen uses `tex_w`.
+    const TEX_W: usize = 2048;
+
     fn color_at(image: &ColorImage, x: usize) -> Color32 {
         image[(x, ROW_TEX_H / 2)]
     }
@@ -315,7 +327,7 @@ mod tests {
     #[test]
     fn rasterize_puts_one_diamond_per_hit_in_its_volume_color() {
         let duration = 10_000.0;
-        let image = rasterize_row(&[(0.0, 30), (duration / 2.0, 60), (duration, 90)], duration);
+        let image = rasterize_row(&[(0.0, 30), (duration / 2.0, 60), (duration, 90)], duration, TEX_W);
         assert_eq!(image.size, [TEX_W, ROW_TEX_H]);
         let (blue, purple, pink) = (crate::timeline::overview_colour(30), crate::timeline::overview_colour(60), crate::timeline::overview_colour(90));
         // Start: centre column 0, two columns to the right.
@@ -347,11 +359,11 @@ mod tests {
     fn rasterize_keeps_the_loudest_when_hits_share_a_column() {
         let loud = crate::timeline::overview_colour(90);
         for hits in [[(5000.0, 90), (5000.0, 20)], [(5000.0, 20), (5000.0, 90)]] {
-            let image = rasterize_row(&hits, 10_000.0);
+            let image = rasterize_row(&hits, 10_000.0, TEX_W);
             assert_eq!(color_at(&image, 1024), loud);
         }
         // Overlapping diamonds one column apart: the loud one covers the shared columns.
-        let image = rasterize_row(&[(5000.0, 90), (5005.0, 20)], 10_000.0);
+        let image = rasterize_row(&[(5000.0, 90), (5005.0, 20)], 10_000.0, TEX_W);
         assert_eq!(color_at(&image, 1024), loud);
         assert_eq!(color_at(&image, 1025), loud);
     }
@@ -390,7 +402,7 @@ mod tests {
     #[test]
     fn rasterize_song_draws_kiai_bands_and_red_lines() {
         let lane = SongLane { red_lines: vec![3000.0, 5000.0, -10.0, 12_000.0], kiai: vec![(2000.0, 4000.0)] };
-        let image = rasterize_song(&[], None, &lane, 10_000.0);
+        let image = rasterize_song(&[], None, &lane, 10_000.0, TEX_W);
         assert_eq!(image.size, [TEX_W, SONG_TEX_H]);
         let column = |x: usize| (0..SONG_TEX_H).map(|y| image[(x, y)]).collect::<Vec<_>>();
         let red = Color32::from_rgba_unmultiplied(0xff, 0x4d, 0x4d, 220);
@@ -410,7 +422,7 @@ mod tests {
         let painted = (0..TEX_W).filter(|&x| column(x).iter().any(|&c| c != Color32::TRANSPARENT)).count();
         assert_eq!(painted, (409..=819).count() + 1);
         // No duration: an empty picture.
-        let empty = rasterize_song(&[], None, &lane, 0.0);
+        let empty = rasterize_song(&[], None, &lane, 0.0, TEX_W);
         assert!(empty.pixels.iter().all(|&c| c == Color32::TRANSPARENT));
     }
 }
