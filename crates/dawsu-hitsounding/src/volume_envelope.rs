@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 pub const MIN_ENVELOPE_VOLUME: u32 = 5;
 /// Maximum green-line volume written to `.osu`.
 pub const MAX_ENVELOPE_VOLUME: u32 = 100;
+/// Lowest value a P3-05 volume curve (a Level) writes. Curve values never go under 6, so the
+/// rasterizer's Frozen class (in-force volume `<= 5`) only ever holds a mapper's own mutes.
+pub const LEVEL_MIN_VOLUME: u32 = 6;
 
 /// Interpolation curve from one envelope point to the next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -123,6 +126,13 @@ impl VolumeEnvelope {
                 f64::from(a.volume) + (f64::from(b.volume) - f64::from(a.volume)) * k
             }
         }
+    }
+
+    /// The envelope read as a Level: the value of [`Self::at`] inside the span from the first
+    /// point to the last point (both included), and `None` outside it or when there are no points.
+    pub fn level_at(&self, time_ms: f64) -> Option<f64> {
+        let (first, last) = (self.points.first()?, self.points.last()?);
+        (first.time_ms as f64 <= time_ms && time_ms <= last.time_ms as f64).then(|| self.at(time_ms))
     }
 
     /// Scales an osu! green-line volume (`1..=100`) by the envelope at `time_ms`, clamped to `5..=100`.
@@ -298,6 +308,47 @@ mod tests {
         assert_eq!(env.points[0].curve, CurveKind::Linear);
         assert!(env.remove_at(2000));
         assert_eq!(env.points.len(), 1);
+    }
+
+    #[test]
+    fn level_at_is_none_outside_the_span() {
+        assert_eq!(VolumeEnvelope::default().level_at(0.0), None);
+        assert_eq!(VolumeEnvelope::default().level_at(1000.0), None);
+        let env = VolumeEnvelope::new(vec![pt(1000, 80, CurveKind::Linear), pt(2000, 40, CurveKind::Step)]);
+        assert_eq!(env.level_at(999.0), None);
+        assert_eq!(env.level_at(999.999), None);
+        assert_eq!(env.level_at(2000.001), None);
+        assert_eq!(env.level_at(5000.0), None);
+        assert_eq!(env.level_at(f64::NAN), None);
+        let single = VolumeEnvelope::new(vec![pt(1500, 70, CurveKind::Step)]);
+        assert_eq!(single.level_at(1499.0), None);
+        assert_eq!(single.level_at(1500.0), Some(70.0));
+        assert_eq!(single.level_at(1501.0), None);
+    }
+
+    #[test]
+    fn level_at_matches_at_inside_the_span() {
+        let env = VolumeEnvelope::new(vec![
+            pt(1000, 100, CurveKind::Linear),
+            pt(2000, 60, CurveKind::Step),
+            pt(3000, 80, CurveKind::Linear),
+            pt(4000, 20, CurveKind::Step),
+        ]);
+        for t in [1000.0, 1250.0, 1500.0, 1999.5, 2000.0, 2500.0, 2999.0, 3000.0, 3500.0, 4000.0] {
+            assert_eq!(env.level_at(t), Some(env.at(t)), "at {t}");
+        }
+        // Both end points, the middle of a ramp and a step hold.
+        assert_eq!(env.level_at(1000.0), Some(100.0));
+        assert_eq!(env.level_at(4000.0), Some(20.0));
+        assert!((env.level_at(1500.0).unwrap() - 80.0).abs() < 1e-9);
+        assert!((env.level_at(3500.0).unwrap() - 50.0).abs() < 1e-9);
+        assert_eq!(env.level_at(2500.0), Some(60.0));
+    }
+
+    #[test]
+    fn level_min_is_six() {
+        assert_eq!(LEVEL_MIN_VOLUME, 6);
+        assert_eq!(LEVEL_MIN_VOLUME, MIN_ENVELOPE_VOLUME + 1, "one above the Frozen threshold");
     }
 
     #[test]

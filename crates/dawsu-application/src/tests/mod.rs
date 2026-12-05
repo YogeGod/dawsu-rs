@@ -19,6 +19,7 @@ mod ruler_gesture;
 mod samples_and_stems;
 mod problem_cursor;
 mod track_event_colors;
+mod volume_curve_probe;
 
 fn open(app: &mut Application, path: PathBuf) {
     app.request_open(path);

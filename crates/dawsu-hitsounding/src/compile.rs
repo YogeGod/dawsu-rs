@@ -12,6 +12,7 @@
 //! entry that holds its own index or volume is kept as written. On-object placement reports a
 //! moment that needs a green line as a save problem instead.
 
+use crate::green_line_text::{beat_length_text, meter_and_effects, time_text};
 use crate::lazer::control_points::{offset_for, ControlPoints, SamplePointData, CONTROL_POINT_LENIENCY};
 use crate::lazer::samples::bank_of;
 use crate::model::{set_name, Hitsounds, Moment, ObjectId, Place, SliderBody};
@@ -698,8 +699,8 @@ impl Context {
         }
         let after = Point(cp.sample_point_at(restore_at));
         let text = |time: f64, point: &Point, index: i32, volume: i32| -> String {
-            let (meter, effects) = self.meter_and_effects(trial, time);
-            format!("{},{},{},{},{},{},0,{}", time_text(time - self.offset), self.beat_length_text(trial, time), meter, point.bank_number(), index, volume, effects)
+            let (meter, effects) = meter_and_effects(trial, self.offset, time);
+            format!("{},{},{},{},{},{},0,{}", time_text(time - self.offset), beat_length_text(trial, self.offset, time), meter, point.bank_number(), index, volume, effects)
         };
         let ours = text(at, &before, g.index, g.volume);
         let restore = text(restore_at, &after, after.index(), after.volume());
@@ -707,51 +708,4 @@ impl Context {
         trial.insert_green_line(&restore);
         Ok(())
     }
-
-    /// The parsed timing points at the latest time at or before `time`, ordered red-before-green
-    /// (preserving file order within each kind, matching osu!lazer R7).
-    fn points_at_or_before(&self, trial: &OsuFile, time: f64) -> Vec<dawsu_osu_format::TimingPoint> {
-        let points = trial.timing_points();
-        let latest = points
-            .iter()
-            .map(|t| t.time() + self.offset)
-            .filter(|t| *t <= time)
-            .fold(f64::NEG_INFINITY, f64::max);
-        let mut at_latest: Vec<_> = points
-            .into_iter()
-            .filter(|t| t.time() + self.offset == latest)
-            .collect();
-        at_latest.sort_by_key(|a| std::cmp::Reverse(a.uninherited()));
-        at_latest
-    }
-
-    /// The beat length that keeps the slider velocity in force at `time`: the green line there,
-    /// or -100 (velocity 1) after a red line or before any line.
-    fn beat_length_text(&self, trial: &OsuFile, time: f64) -> String {
-        let at_latest = self.points_at_or_before(trial, time);
-        at_latest
-            .iter()
-            .rev()
-            .find(|tp| !tp.uninherited())
-            .map(|tp| time_text(tp.beat_length()))
-            .unwrap_or_else(|| "-100".to_string())
-    }
-
-    fn meter_and_effects(&self, trial: &OsuFile, time: f64) -> (String, String) {
-        let at_latest = self.points_at_or_before(trial, time);
-        let last = at_latest.last();
-        let meter = last
-            .and_then(|tp| tp.meter())
-            .unwrap_or(4)
-            .to_string();
-        let effects = last
-            .and_then(|tp| tp.effects())
-            .unwrap_or(0)
-            .to_string();
-        (meter, effects)
-    }
-}
-
-fn time_text(ms: f64) -> String {
-    if ms.fract() == 0.0 && ms.abs() < 1e15 { format!("{}", ms as i64) } else { format!("{ms}") }
 }

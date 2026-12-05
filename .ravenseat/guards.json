@@ -48,9 +48,9 @@
       "kind": "gate",
       "against": {
         "signature": null,
-        "lesson": null,
-        "class": "ui-state",
-        "area": "apps/native/src"
+        "lesson": "A new sample preset job must clear the previous job's unread status, so a reopened Drum Map Setup never shows a closed job's status line (F-78, GATE-7).",
+        "class": null,
+        "area": null
       },
       "command": "cargo test -p dawsu-application --test stale_job_status --locked --quiet",
       "task": "GATE-7",
