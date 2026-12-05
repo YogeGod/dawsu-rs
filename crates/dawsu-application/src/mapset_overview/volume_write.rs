@@ -68,6 +68,27 @@ impl Application {
     }
 }
 
+/// The `.osu` files of a folder listing (each entry: its path and whether it is a file). An
+/// entry the listing cannot read, or an `.osu` entry whose type cannot be read, stops the plan:
+/// a difficulty with a curve is never skipped without a word.
+pub(crate) fn osu_paths(
+    entries: impl IntoIterator<Item = std::io::Result<(PathBuf, std::io::Result<bool>)>>,
+) -> Result<Vec<PathBuf>, String> {
+    let mut paths = Vec::new();
+    for entry in entries {
+        let (path, is_file) =
+            entry.map_err(|e| format!("Could not read an entry of the mapset folder: {e}. Nothing was written."))?;
+        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")) {
+            continue;
+        }
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if is_file.map_err(|e| format!("Could not read {name}: {e}. Nothing was written."))? {
+            paths.push(path);
+        }
+    }
+    Ok(paths)
+}
+
 /// Reads each difficulty of the open mapset that has a non-empty curve from disk, rasterizes it
 /// and builds the volume-only plan. Any rasterizer failure stops the whole plan. Runs on the
 /// review worker.
@@ -83,15 +104,9 @@ pub(crate) fn plan_volume_write(
     let disk_files = crate::pending::listing(root, &crate::pending::Pending::default())?;
     let mut diffs: Vec<(PathBuf, &VolumeEnvelope)> = Vec::new();
     let entries = std::fs::read_dir(root).map_err(|e| format!("Could not read the mapset folder: {e}"))?;
-    for entry in entries.flatten() {
-        // `file_type`, not `metadata`: NTFS directory entries can hold stale metadata.
-        if !entry.file_type().is_ok_and(|t| t.is_file()) {
-            continue;
-        }
-        let path = entry.path();
-        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")) {
-            continue;
-        }
+    // `file_type`, not `metadata`: NTFS directory entries can hold stale metadata.
+    let paths = osu_paths(entries.map(|entry| entry.map(|e| (e.path(), e.file_type().map(|t| t.is_file())))))?;
+    for path in paths {
         if let Some(curve) = curve_key(&path).and_then(|k| curves.get(&k)).filter(|c| !c.is_empty()) {
             diffs.push((path, curve));
         }
@@ -100,6 +115,8 @@ pub(crate) fn plan_volume_write(
     let total = diffs.len();
     let mut files = Vec::new();
     let mut details = Vec::new();
+    // The difficulties left out; the "Nothing to write" answer keeps them too.
+    let mut not_written = Vec::new();
     let mut redundant = 0;
     for (done, (path, curve)) in diffs.into_iter().enumerate() {
         if cancel() {
@@ -112,7 +129,9 @@ pub(crate) fn plan_volume_write(
         let out = match raster(&file, curve, &disk_files) {
             Ok(out) => out,
             Err(RasterError::UnsupportedMode { mode }) => {
-                details.push(format!("{name}: not written; volume curves are not supported for game mode {mode}."));
+                let line = format!("{name}: not written; volume curves are not supported for game mode {mode}.");
+                details.push(line.clone());
+                not_written.push(line);
                 continue;
             }
             Err(e) => return Err(format!("{name}: {e}. Nothing was written.")),
@@ -135,7 +154,7 @@ pub(crate) fn plan_volume_write(
     }
     progress(total, total);
     if files.is_empty() {
-        return Err(format!("{NOTHING_TO_WRITE}."));
+        return Err(nothing_to_write(&not_written));
     }
     if !clean_redundant_greenlines && redundant > 0 {
         details.push(format!(
@@ -149,7 +168,12 @@ pub(crate) fn plan_volume_write(
     }
     plan.files.retain(|f| f.expected.as_deref() != Some(f.file.to_bytes().as_slice()));
     if plan.files.is_empty() {
-        return Err(format!("{NOTHING_TO_WRITE}."));
+        return Err(nothing_to_write(&not_written));
     }
     Ok(plan)
+}
+
+/// "Nothing to write.", followed by the line of each difficulty that was left out.
+fn nothing_to_write(not_written: &[String]) -> String {
+    std::iter::once(format!("{NOTHING_TO_WRITE}.")).chain(not_written.iter().cloned()).collect::<Vec<_>>().join(" ")
 }
