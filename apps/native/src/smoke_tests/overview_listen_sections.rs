@@ -1,11 +1,12 @@
 //! P3-04 S5 on the Overview screen: the `S` buttons, the amber "Listening to" label and the song
-//! sections strip under the ruler (click shows a section, double-click cycles it). Also the
+//! sections lane on the ruler (click shows a section, double-click cycles it). Also the
 //! `overview_never_edits` check for these controls (P3-02's test lives in `overview_screen.rs`).
 
-use super::overview_screen::{click_at, four_diff_mapset, history_version, osu_bytes, settle_overview};
+use super::overview_screen::{click_at, four_diff_mapset, history_version, osu_bytes, row_rect, settle_overview};
 use super::*;
 use crate::overview_screen::{HEADER_W, Screen, listen, ruler, sections_ui};
 use dawsu_application::mapset_overview::PlaybackTarget;
+use dawsu_application::presentation::RulerGesture;
 use dawsu_editor::{FollowMode, FollowStyle};
 
 /// The 4-difficulty mapset with `edit` applied to `[Hard]`, opened on the Overview (Hard is open).
@@ -44,10 +45,12 @@ fn solo(harness: &mut Harness<'_, Native>, version: &str) -> PathBuf {
     path
 }
 
-/// The sections strip's lane: its rect from the header column on, and the time mapping.
+/// The sections lane at the ruler's bottom: its rect from the header column on, and the time
+/// mapping (R-OVX-SHARED-RULER: the separate strip is gone).
 fn strip(harness: &Harness<'_, Native>) -> (egui::Rect, crate::overview_screen::view::Mapping) {
-    let rect = harness.get_by_label(sections_ui::LABEL).rect();
-    let lane = egui::Rect::from_min_max(egui::pos2(rect.left() + HEADER_W, rect.top()), rect.max);
+    let rect = harness.get_by_label(ruler::LABEL).rect();
+    assert!((rect.height() - crate::timeline::RULER_H - sections_ui::LANE_H).abs() < 0.5, "the ruler holds the sections lane: {rect:?}");
+    let lane = egui::Rect::from_min_max(egui::pos2(rect.left() + HEADER_W, rect.bottom() - sections_ui::LANE_H), rect.max);
     let m = harness.state().overview.view.mapping(lane.left(), lane.width(), harness.state().app.duration_ms());
     (lane, m)
 }
@@ -169,15 +172,17 @@ fn song_row_without_markers_keeps_p3_02_click() {
     let scratch = Scratch::new("ovl-no-sections");
     let (mut harness, _) = open_with(&scratch, |t| t);
     assert!(harness.state().app.overview_sections().is_empty());
-    assert!(harness.query_by_label(sections_ui::LABEL).is_none(), "no sections strip");
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
+    assert!((ruler_rect.height() - crate::timeline::RULER_H).abs() < 0.5, "no sections lane: the editor's ruler alone");
     let first = harness.query_all_by_label_contains("Overview: ").map(|n| n.rect().top()).fold(f32::INFINITY, f32::min);
     assert!((first - ruler_rect.bottom()).abs() < 1.0, "the rows start under the ruler as before");
     let before = (harness.state().overview.view, cycle(&harness));
     let lane_left = ruler_rect.left() + HEADER_W;
     click_at(&mut harness, egui::pos2(lane_left + (ruler_rect.right() - lane_left) * 0.5, ruler_rect.center().y), 1);
     let d = harness.state().app.duration_ms();
-    assert!((harness.state().app.position_ms() - d * 0.5).abs() < d * 0.01, "the ruler click seeks");
+    // The editor's ruler click: a seek snapped to the editor's grid.
+    let snapped = harness.state().app.snap_playhead_ms(d * 0.5, false);
+    assert!((harness.state().app.position_ms() - snapped).abs() < d * 0.01, "the ruler click seeks");
     assert_eq!((harness.state().overview.view, cycle(&harness)), before);
 }
 
@@ -189,6 +194,8 @@ fn section_click_during_playback_suspends_follow() {
     {
         let native = harness.state_mut();
         native.app.set_simulated_playing_for_tests(Some(true));
+        // The editor's follow (R-OVX-SHARED-RULER): the Follow preference keeps it on.
+        native.app.update_preferences(|p| p.follow = true);
         native.follow.mode = FollowMode::Active(FollowStyle::PageScroll);
     }
     harness.step();
@@ -197,7 +204,6 @@ fn section_click_during_playback_suspends_follow() {
     click_at(&mut harness, at, 1);
     assert_eq!(harness.state().follow.mode, FollowMode::Suspended, "the editor's follow is suspended");
     let scroll = harness.state().overview.view.scroll;
-    assert!(harness.state().overview.view.user_at.is_some(), "the Overview's follow waits too");
     // The playhead runs out of view; the Overview stays on the section.
     harness.state_mut().app.advance_simulated_playback_for_tests(3000.0);
     harness.run_steps(3);
@@ -353,4 +359,175 @@ fn listening_combo_picks_a_row_all_or_the_open_row() {
     wait_for_solo(&mut harness, "Easy");
     click_label(&mut harness, "Listening to: Easy");
     assert_eq!(harness.state().app.overview_solo(), None);
+}
+
+// R-OVX-SHARED-RULER: the Overview draws the editor's own grid lines, playhead and cycle band, the
+// cycle is the editor's (one shared region), the sections sit on the ruler, and nothing on the
+// ruler ever changes a file.
+
+/// Every shape of the last frame, with nested lists flattened.
+fn shapes(harness: &Harness<'_, Native>) -> Vec<egui::Shape> {
+    fn flatten(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
+        match shape {
+            egui::Shape::Vec(list) => list.iter().for_each(|s| flatten(s, out)),
+            other => out.push(other.clone()),
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in &harness.output().shapes {
+        flatten(&clipped.shape, &mut out);
+    }
+    out
+}
+
+/// Vertical line segments in `colour` and `width`: `(x, top, bottom)`.
+fn vlines(harness: &Harness<'_, Native>, colour: egui::Color32, width: f32) -> Vec<(f32, f32, f32)> {
+    shapes(harness)
+        .iter()
+        .filter_map(|s| match s {
+            egui::Shape::LineSegment { points, stroke } if stroke.color == colour && (stroke.width - width).abs() < 0.01 && (points[0].x - points[1].x).abs() < 0.01 => {
+                Some((points[0].x, points[0].y.min(points[1].y), points[0].y.max(points[1].y)))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Presses at `from`, moves to `to` in four steps and releases.
+fn drag_on(harness: &mut Harness<'_, Native>, from: egui::Pos2, to: egui::Pos2) {
+    harness.input_mut().events.push(egui::Event::PointerMoved(from));
+    harness.step();
+    harness.input_mut().events.push(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    harness.step();
+    for f in [0.25, 0.5, 0.75, 1.0] {
+        harness.input_mut().events.push(egui::Event::PointerMoved(from + (to - from) * f));
+        harness.step();
+    }
+    harness.input_mut().events.push(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+    harness.run_steps(2);
+}
+
+/// The cycle strip's filled range (the editor's `paint_cycle_band` while cycle is on) inside `area`.
+fn cycle_fills(harness: &Harness<'_, Native>, area: egui::Rect) -> Vec<egui::Rect> {
+    let fill = theme::palette().cycle.gamma_multiply(0.75);
+    shapes(harness)
+        .iter()
+        .filter_map(|s| match s {
+            egui::Shape::Rect(r) if r.fill == fill && area.contains(r.rect.center()) && (r.rect.height() - crate::cycle_ruler::CYCLE_BAND_H).abs() < 0.5 => Some(r.rect),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn grid_lines_run_through_every_row() {
+    let _palette = palette_lock();
+    let scratch = Scratch::new("ovr-grid");
+    let (harness, _) = open_with(&scratch, |t| t);
+    let p = theme::palette();
+    let lines: Vec<_> = [p.grid_bar, p.grid_beat, p.grid_sub].into_iter().flat_map(|c| vlines(&harness, c, 1.0)).collect();
+    for version in ["Hitsounds", "Hard", "Normal", "Easy"] {
+        let row = row_rect(&harness, version);
+        let lane = egui::Rect::from_min_max(egui::pos2(row.left() + HEADER_W, row.top()), row.max);
+        let through: Vec<_> = lines.iter().filter(|(x, top, bottom)| lane.x_range().contains(*x) && (top - lane.top()).abs() < 0.5 && (bottom - lane.bottom()).abs() < 0.5).collect();
+        assert!(through.len() >= 2, "{version}: the editor's grid lines run down the row: {through:?}");
+        // The editor's pixel rule: every line sits on a pixel centre.
+        assert!(through.iter().all(|(x, _, _)| (x.fract() - 0.5).abs() < 1e-3 || (x.fract() + 0.5).abs() < 1e-3), "{version}: {through:?}");
+    }
+}
+
+#[test]
+fn playhead_is_the_editors_from_the_ruler_through_the_rows() {
+    let _palette = palette_lock();
+    let scratch = Scratch::new("ovr-playhead");
+    let (mut harness, _) = open_with(&scratch, |t| t);
+    harness.state_mut().app.seek(2000.0);
+    harness.run_steps(2);
+    let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
+    let easy = row_rect(&harness, "Easy");
+    let m = harness.state().overview.view.mapping(ruler_rect.left() + HEADER_W, ruler_rect.width() - HEADER_W, harness.state().app.duration_ms());
+    let heads = vlines(&harness, theme::palette().playhead, 1.5);
+    assert_eq!(heads.len(), 1, "one editor playhead (1.5 px), no per-row 1 px lines: {heads:?}");
+    let (x, top, bottom) = heads[0];
+    assert!((x - m.x_of(2000.0)).abs() < 0.5, "at the playhead's time: {x}");
+    assert!((top - ruler_rect.top()).abs() < 0.5 && bottom >= easy.bottom() - 0.5, "from the ruler's top through the rows: {heads:?}");
+    let rows = egui::Rect::from_min_max(egui::pos2(ruler_rect.left() + HEADER_W, ruler_rect.bottom()), easy.max);
+    assert!(vlines(&harness, theme::palette().playhead, 1.0).iter().all(|(x, top, _)| !rows.contains(egui::pos2(*x, *top + 1.0))), "the old 1 px row playhead is gone");
+}
+
+#[test]
+fn a_cycle_drawn_on_the_overview_shows_in_the_editor_and_the_reverse() {
+    let _palette = palette_lock();
+    let scratch = Scratch::new("ovr-cycle");
+    let (mut harness, hard) = open_with(&scratch, |t| t);
+    let bytes = osu_bytes(&hard);
+    let version = history_version(&harness);
+    let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
+    let lane_left = ruler_rect.left() + HEADER_W;
+    let lane_w = ruler_rect.width() - HEADER_W;
+    let strip_y = ruler_rect.top() + crate::cycle_ruler::CYCLE_BAND_H / 2.0;
+    let at = |f: f32| egui::pos2(lane_left + lane_w * f, strip_y);
+    let d = harness.state().app.duration_ms();
+    // Drag on the editor's cycle strip: a loop range, snapped as in the editor.
+    drag_on(&mut harness, at(0.25), at(0.5));
+    let (left, right, on) = cycle(&harness);
+    assert!(on && left < right, "a loop: {:?}", cycle(&harness));
+    // Snapped to the editor's grid (500 ms beats here).
+    assert!((left - d * 0.25).abs() <= 500.0 && (right - d * 0.5).abs() <= 500.0, "{left}..{right} of {d}");
+    assert_eq!(cycle_fills(&harness, ruler_rect).len(), 1, "the Overview draws the editor's cycle band");
+    // The editor shows the same cycle.
+    harness.state_mut().overview.screen = Screen::Editor;
+    harness.run_steps(3);
+    assert_eq!(cycle(&harness), (left, right, true));
+    assert!(!cycle_fills(&harness, harness.ctx.content_rect()).is_empty(), "the editor draws the cycle drawn on the Overview");
+    // The reverse: a cycle set as the editor's ruler sets it shows on the Overview.
+    RulerGesture::Draw.apply(&mut harness.state_mut().app, d * 0.1, d * 0.3, true);
+    harness.state_mut().overview.screen = Screen::Overview;
+    harness.run_steps(3);
+    let fills = cycle_fills(&harness, ruler_rect);
+    let m = harness.state().overview.view.mapping(lane_left, lane_w, d);
+    assert_eq!(fills.len(), 1, "{fills:?}");
+    assert!((fills[0].left() - m.x_of(d * 0.1)).abs() < 2.0 && (fills[0].right() - m.x_of(d * 0.3)).abs() < 2.0, "{:?} at the editor's cycle", fills[0]);
+    // A click inside the range switches it off, as in the editor; again switches it on.
+    let inside = egui::pos2(m.x_of(d * 0.2), strip_y);
+    click_at(&mut harness, inside, 1);
+    assert!(!cycle(&harness).2, "a click inside the range switches cycle off");
+    click_at(&mut harness, inside, 1);
+    assert!(cycle(&harness).2, "and on again");
+    assert_eq!(history_version(&harness), version, "no edit");
+    assert_eq!(osu_bytes(&hard), bytes, "no file changes");
+}
+
+#[test]
+fn no_sections_strip_and_ruler_use_never_edits() {
+    let scratch = Scratch::new("ovr-read-only");
+    let (mut harness, hard) = open_with(&scratch, |t| t.replace("[Metadata]", "[Editor]\nBookmarks: 1000,3000\n\n[Metadata]"));
+    assert!(harness.query_by_label("Overview sections").is_none(), "no separate sections strip");
+    let bytes = osu_bytes(&hard);
+    let version = history_version(&harness);
+    let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
+    assert!((ruler_rect.height() - crate::timeline::RULER_H - sections_ui::LANE_H).abs() < 0.5, "the sections lane is part of the ruler");
+    let first = harness.query_all_by_label_contains("Overview: ").map(|n| n.rect().top()).fold(f32::INFINITY, f32::min);
+    assert!((first - ruler_rect.bottom()).abs() < 1.0, "the rows start right under the ruler");
+    let lane_left = ruler_rect.left() + HEADER_W;
+    let lane_w = ruler_rect.width() - HEADER_W;
+    let x = |f: f32| lane_left + lane_w * f;
+    let (strip, band, sections) = (ruler_rect.top() + 6.0, ruler_rect.top() + 20.0, ruler_rect.bottom() - 8.0);
+    // Cycle: draw, move a flag, toggle.
+    drag_on(&mut harness, egui::pos2(x(0.2), strip), egui::pos2(x(0.6), strip));
+    let m = harness.state().overview.view.mapping(lane_left, lane_w, harness.state().app.duration_ms());
+    let flag = m.x_of(harness.state().app.locator_right());
+    drag_on(&mut harness, egui::pos2(flag, strip), egui::pos2(x(0.8), strip));
+    click_at(&mut harness, egui::pos2(x(0.4), strip), 1);
+    // Seek, scrub and the zoom drag on the editor band.
+    click_at(&mut harness, egui::pos2(x(0.3), band), 1);
+    drag_on(&mut harness, egui::pos2(x(0.3), band), egui::pos2(x(0.7), band));
+    drag_on(&mut harness, egui::pos2(x(0.5), band), egui::pos2(x(0.5), band + 60.0));
+    assert!(harness.state().overview.view.zoom > 1.0, "a down drag on the ruler zooms in, as in the editor");
+    // Sections: click and double-click.
+    click_at(&mut harness, egui::pos2(x(0.5), sections), 1);
+    click_at(&mut harness, egui::pos2(x(0.5), sections), 2);
+    assert_eq!(history_version(&harness), version, "no edit");
+    assert_eq!(osu_bytes(&hard), bytes, "no file changes");
+    assert_eq!(harness.state().overview.screen, Screen::Overview);
 }
