@@ -36,7 +36,8 @@ pub fn import_options() -> CopyOptions {
     CopyOptions { mode: CopyMode::OverwriteOnlyDefined, ..CopyOptions::default() }
 }
 
-/// How one compared moment differs from the plan.
+/// How one child moment differs from the plan (compared), or plays more than a plain hitnormal
+/// where the master has no moment (ChildOnly, uncovered).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FindingKind {
     /// The plan plays a sound the child does not.
@@ -51,7 +52,8 @@ pub enum FindingKind {
     ChildOnly,
 }
 
-/// One compared child moment that Import would change.
+/// One child moment with a difference: a compared one Import would change, or an uncovered
+/// ChildOnly one Import keeps.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Finding {
     pub time: SongTime,
@@ -393,6 +395,7 @@ mod tests {
         assert_eq!((r.missing, r.extra), (1, 1));
         let f = &r.findings[0];
         assert_eq!(f.kind, FindingKind::MissingAndExtra);
+        assert_eq!(r.discrepancies(), 1, "one moment, counted once");
         assert_eq!(f.add, vec![std_lane(SampleSet::Normal, Hitsound::Normal, 1)]);
         assert_eq!(f.remove, vec![std_lane(SampleSet::Soft, Hitsound::Normal, 1)]);
     }

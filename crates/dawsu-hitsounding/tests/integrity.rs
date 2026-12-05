@@ -88,7 +88,7 @@ fn catalyst_pair_reports_real_blocking_count() {
     assert_eq!((r.blocking, r.not_checked), (14, 14), "{r:?}");
     assert!(r.pile_ups.is_empty());
     assert!(!r.is_clean() && !r.import_would_change(), "a blocked row is never clean and Import cannot run");
-    assert!(r.discrepancies() > 0);
+    assert_eq!((r.findings.len(), r.discrepancies()), (797, 797), "each MissingAndExtra moment counts once");
     let empty = report(&dec(&master_file, &[]), &master_file, &child_file, &[]);
     assert_eq!(empty.blocking, 14, "{empty:?}");
 }
