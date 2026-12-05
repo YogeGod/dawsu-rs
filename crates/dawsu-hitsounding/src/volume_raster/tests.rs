@@ -163,16 +163,32 @@ fn sounds_three_ms_apart_still_get_their_own_targets() {
 }
 
 #[test]
-fn sounds_under_one_ms_apart_report_too_close_and_keep_volume() {
+fn sounds_under_one_ms_apart_take_the_first_sound_s_target_and_report_the_rest() {
     let file = map(&[RED], &refs(&circles(&[500.0, 999.2, 999.9, 1500.0])));
     let curve = VolumeEnvelope::new(vec![pt(500, 50, CurveKind::Step), pt(999, 50, CurveKind::Linear), pt(1000, 10, CurveKind::Step)]);
     let r = run(&file, &curve);
-    // 999.2 wants 42 and 999.9 wants 14, but no whole millisecond lies between their lookups.
-    assert!(r.too_close.contains(&999.9), "{:?}", r.too_close);
+    // 999.2 wants 42 and 999.9 wants 14, but no whole millisecond lies between their lookups:
+    // the cluster plays the first sound's 42 (owner decision 2026-12-05, R-RV-PACK1 choice 2).
+    assert_eq!(r.too_close, vec![999.9]);
     assert_eq!(played_at(&r.file, 500.0), 50);
-    assert_eq!(played_at(&r.file, 999.2), 80);
-    assert_eq!(played_at(&r.file, 999.9), 80);
+    assert_eq!(played_at(&r.file, 999.2), 42);
+    assert_eq!(played_at(&r.file, 999.9), 42);
     assert_eq!(played_at(&r.file, 1500.0), 80);
+    assert_eq!(run(&r.file, &curve).file.to_bytes(), r.file.to_bytes());
+}
+
+#[test]
+fn too_close_cluster_plays_the_first_sound_s_target_not_the_old_volume() {
+    // The green line at 1005.4 holds millisecond 1005, the only one between the lookups 1004.2
+    // and 1005, while the 1000 ms sound still reads the line before it: one cluster.
+    let file = map(&[RED, "1005.4,-100,4,2,0,80,0,0"], &refs(&circles(&[999.2, 1000.0])));
+    let curve = VolumeEnvelope::new(vec![pt(999, 50, CurveKind::Step), pt(1000, 100, CurveKind::Step), pt(1001, 100, CurveKind::Step)]);
+    let r = run(&file, &curve);
+    assert_eq!(played_at(&r.file, 999.2), 50);
+    assert_eq!(played_at(&r.file, 1000.0), 50);
+    assert_eq!(r.too_close, vec![1000.0], "the 1000 ms hit misses its own target");
+    assert!(r.before_first_line.is_empty());
+    assert_greens_alone_on_their_ms(&r.file);
     assert_eq!(run(&r.file, &curve).file.to_bytes(), r.file.to_bytes());
 }
 

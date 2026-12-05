@@ -38,8 +38,10 @@ pub struct Raster {
     pub edited_lines: usize,
     /// Hit-object lines changed: circles and spinners whose own volume was set to the curve.
     pub edited_objects: usize,
-    /// Raw file times of sounds that keep their volume because no whole millisecond separates
-    /// them from the sound before (or a mapper line splits a slider's head from its body).
+    /// Raw file times of sounds that miss their target because no whole millisecond separates
+    /// them from the sound before (or a mapper line splits a slider's head from its body): they
+    /// play the first target of their cluster, or keep their volume when the cluster cannot take
+    /// a line or holds a sound pinned to its old volume.
     pub too_close: Vec<f64>,
     /// Raw file times of sounds before the first timing line (or the first red line) whose
     /// target could not be met; they keep their volume.
@@ -190,8 +192,8 @@ pub fn rasterize(file: &OsuFile, curve: &VolumeEnvelope, folder_files: &[String]
         }
     }
     let (mut too_close, mut before_first_line) = (Vec::new(), Vec::new());
-    for (i, kind) in &placed.reported {
-        expect[*i] = Expect::Old;
+    for (i, kind, plays) in &placed.reported {
+        expect[*i] = plays.map_or(Expect::Old, Expect::Target);
         let raw = pre[*i].time - offset;
         match kind {
             place::Report::TooClose => too_close.push(raw),

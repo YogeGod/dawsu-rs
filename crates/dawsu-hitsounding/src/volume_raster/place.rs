@@ -6,9 +6,12 @@
 //! **boundary**: the segment line itself for the first sound (edit a green line, or add a green
 //! line on or after a red line), otherwise a window `(previous lookup, this lookup]` that takes one
 //! added green line. A boundary that cannot take a line joins its sounds into one **cluster**,
-//! which must play one volume: when its targets differ (or a sound is pinned to its old volume),
-//! the whole cluster keeps the volume in force and its changed sounds are reported. Then every
-//! change of target writes exactly one line, at its boundary.
+//! which must play one volume. When its targets differ, a cluster whose first boundary takes a
+//! line plays its first sound's target and the sounds that miss their own are reported (owner
+//! decision 2026-12-05, R-RV-PACK1 choice 2). A cluster that holds a sound pinned to its old
+//! volume or a sound before the first line or red line, or has no boundary at all, keeps the
+//! volume in force, and its changed sounds are reported. Then every change of target writes exactly one line, at its
+//! boundary.
 //!
 //! Sounds whose lookup is before the first timing line read the first line (`SamplePointAt`): they
 //! open the first line's segment, they share one cluster (nothing may go before the first line),
@@ -49,8 +52,9 @@ pub(super) enum Report {
 pub(super) struct Placed {
     pub added: usize,
     pub edited: usize,
-    /// Reported sounds, once each, in the order they were found.
-    pub reported: Vec<(usize, Report)>,
+    /// Reported sounds, once each, in the order they were found, with the volume they play
+    /// instead of their target: `None` keeps the old volume, `Some(v)` plays the cluster's `v`.
+    pub reported: Vec<(usize, Report, Option<i32>)>,
 }
 
 struct Line {
@@ -83,7 +87,7 @@ pub(super) fn place(out: &mut OsuFile, input: &OsuFile, offset: f64, items: Vec<
     let Some(first_line) = lines.first() else {
         // No timing line: nothing can be written, and every sound reads the default point.
         for it in items.iter().filter(|it| it.target != it.old) {
-            report(&mut placed, it.sound, Report::BeforeFirstLine);
+            report(&mut placed, it.sound, Report::BeforeFirstLine, None);
         }
         return placed;
     };
@@ -98,7 +102,7 @@ pub(super) fn place(out: &mut OsuFile, input: &OsuFile, offset: f64, items: Vec<
         let (head_seg, body_seg) = (seg_of(it.first), seg_of(it.last));
         let mut parts = vec![it.clone()];
         if it.unit && head_seg != body_seg {
-            report(&mut placed, it.sound, Report::TooClose);
+            report(&mut placed, it.sound, Report::TooClose, None);
             let head = Item { last: it.first, target: it.old, pinned: true, unit: false, ..it.clone() };
             let body = Item { first: it.last, old: it.body_old, target: it.body_old, pinned: true, unit: false, ..it };
             parts = vec![head, body];
@@ -171,14 +175,19 @@ pub(super) fn place(out: &mut OsuFile, input: &OsuFile, offset: f64, items: Vec<
             let t0 = cluster[0].0.target;
             let mixed = cluster.iter().any(|(it, _)| it.pinned || it.target != t0) || (bounds[k].is_none() && t0 != v);
             if mixed {
+                // The first sound's target wins when its boundary takes a line; a pinned sound, no
+                // boundary, or a sound before the first line or red line (plan § 8.1 M2) keeps `v`.
+                let before_first = |it: &Item, pre: bool| pre || first_red_ms.is_none_or(|r| ms(it.first - offset) < r);
+                let first_wins = bounds[k].is_some() && !cluster.iter().any(|(it, pre)| it.pinned || before_first(it, *pre));
+                let plays = if first_wins { t0 } else { v };
                 for (it, pre) in &seg_items[k..end] {
-                    if it.target != v && !it.pinned {
-                        let kind = if *pre || first_red_ms.is_none_or(|r| ms(it.first - offset) < r) { Report::BeforeFirstLine } else { Report::TooClose };
-                        report(&mut placed, it.sound, kind);
+                    if it.target != plays && !it.pinned {
+                        let kind = if before_first(it, *pre) { Report::BeforeFirstLine } else { Report::TooClose };
+                        report(&mut placed, it.sound, kind, first_wins.then_some(plays));
                     }
                 }
                 for (it, _) in &mut seg_items[k..end] {
-                    it.target = v;
+                    it.target = plays;
                 }
             }
             k = end;
@@ -194,7 +203,7 @@ pub(super) fn place(out: &mut OsuFile, input: &OsuFile, offset: f64, items: Vec<
         if pre_end > 0 && run_target.is_some_and(|t| t != seg_items[0].0.target) {
             for (it, _) in &mut seg_items[..pre_end] {
                 if it.target != v && !it.pinned {
-                    report(&mut placed, it.sound, Report::BeforeFirstLine);
+                    report(&mut placed, it.sound, Report::BeforeFirstLine, None);
                 }
                 it.target = v;
             }
@@ -225,9 +234,9 @@ pub(super) fn place(out: &mut OsuFile, input: &OsuFile, offset: f64, items: Vec<
     placed
 }
 
-fn report(placed: &mut Placed, sound: usize, kind: Report) {
-    if !placed.reported.iter().any(|(s, _)| *s == sound) {
-        placed.reported.push((sound, kind));
+fn report(placed: &mut Placed, sound: usize, kind: Report, plays: Option<i32>) {
+    if !placed.reported.iter().any(|(s, _, _)| *s == sound) {
+        placed.reported.push((sound, kind, plays));
     }
 }
 
