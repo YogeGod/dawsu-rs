@@ -113,6 +113,7 @@ fn stored(app: &Application) -> project::SessionSettings {
 
 fn reopen(app: &Application, map: &Path) -> Application {
     let mut reopened = Application::headless();
+    reopened.data_root = app.data_root.clone();
     reopened.project_root = app.project_root.clone();
     open(&mut reopened, map.to_path_buf());
     reopened

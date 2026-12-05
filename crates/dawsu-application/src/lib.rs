@@ -572,15 +572,15 @@ impl Application {
         Self::create(preferences, first_launch, audio, error, true, data_root)
     }
     /// An application with no audio and no saved preferences. Its data folder is a temporary
-    /// one, so the files it keeps never reach the user's own.
+    /// one of its own (`<pid>/app-<n>`), so its files never reach the user's or another app's.
     pub fn headless() -> Self {
         static FRESH: std::sync::Once = std::sync::Once::new();
-        let data_root = std::env::temp_dir().join("dawsu-headless").join(std::process::id().to_string());
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let pid_root = std::env::temp_dir().join("dawsu-headless").join(std::process::id().to_string());
         // Pids repeat across runs: stale ledgers from an earlier process broke exact-state tests.
-        FRESH.call_once(|| {
-            let _ = std::fs::remove_dir_all(&data_root);
-        });
-        Self::create(Preferences::default(), false, None, None, false, data_root)
+        FRESH.call_once(|| drop(std::fs::remove_dir_all(&pid_root)));
+        let app_dir = format!("app-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        Self::create(Preferences::default(), false, None, None, false, pid_root.join(app_dir))
     }
     pub fn headless_with_projects(data_root: PathBuf) -> Self {
         let mut app = Self::create(Preferences::default(), false, None, None, false, data_root.clone());
