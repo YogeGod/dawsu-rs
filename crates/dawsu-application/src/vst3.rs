@@ -5,6 +5,7 @@
 //! and WAV bouncing with graceful fallback when the `dawsu-vst3-host` sidecar
 //! binary has not been built yet.
 
+pub(crate) mod plugin_warnings;
 use dawsu_audio_instruments::bounce::{
     DEFAULT_TAIL_FADE_MS, trim_and_fade_tail, write_wav_f32, write_wav_i16,
 };
@@ -993,7 +994,7 @@ impl Vst3Manager {
         let (plugin_path, plugin_uid) = self
             .instance_info(instance_id)
             .ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
-        let state_b64 = self.get_plugin_state(instance_id).ok();
+        let state_b64 = plugin_warnings::state_or_warn(self.get_plugin_state(instance_id), &plugin_path);
         let shm_name = self.next_shm_name();
         run_offline_drum_export(
             host_executable,
@@ -1022,7 +1023,7 @@ impl Vst3Manager {
         let Vst3RenderTarget { live_instance_id, plugin_path, plugin_uid, saved_state_b64 } = target;
         let host_executable = self.host_executable()?;
         let state_b64 = live_instance_id
-            .and_then(|id| self.get_plugin_state(id).ok())
+            .and_then(|id| plugin_warnings::state_or_warn(self.get_plugin_state(id), plugin_path))
             .filter(|s| !s.is_empty())
             .or_else(|| saved_state_b64.filter(|s| !s.is_empty()).map(str::to_owned));
         let shm_name = self.next_shm_name();
@@ -1268,12 +1269,7 @@ pub(crate) fn run_offline_drum_export(
         offline: true,
         sample_rate_hz: if sample_rate > 0 { sample_rate } else { 44_100 },
     };
-    let mut session = HostSession::spawn(&config)?;
-    if let Some(state) = state_b64.as_deref()
-        && !state.is_empty()
-    {
-        let _ = session.set_state(state);
-    }
+    let (mut session, mut silence) = plugin_warnings::spawn_offline(&config, state_b64.as_deref())?;
     let result = execute_vst3_drum_export_with_options(
         plan,
         out_dir,
@@ -1294,12 +1290,12 @@ pub(crate) fn run_offline_drum_export(
             };
             session
                 .render(&request)
-                .map(|rendered| rendered.truncated)
+                .map(|rendered| silence.note(rendered).truncated)
                 .map_err(Vst3Error::from)
         },
     );
     let _ = session.quit();
-    result
+    silence.finish(result, &config.plugin_path)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1323,12 +1319,7 @@ pub(crate) fn render_midi_batches_standalone(
         offline: true,
         sample_rate_hz: if sample_rate > 0 { sample_rate } else { 44_100 },
     };
-    let mut session = HostSession::spawn(&config)?;
-    if let Some(state) = state_b64.as_deref()
-        && !state.is_empty()
-    {
-        let _ = session.set_state(state);
-    }
+    let (mut session, mut silence) = plugin_warnings::spawn_offline(&config, state_b64.as_deref())?;
     let _ = std::fs::create_dir_all(&tmp_dir);
     let result = (|| -> Result<Vec<Vec<f32>>, Vst3Error> {
         let mut clips = Vec::with_capacity(batches.len());
@@ -1350,7 +1341,7 @@ pub(crate) fn render_midi_batches_standalone(
                 threshold: f64::from(AUTO_TRIM_MINUS_60_DBFS),
                 events: batch_events,
             };
-            let _ = session.render(&request)?;
+            silence.note(session.render(&request)?);
             let raw_bytes = std::fs::read(&raw_path).map_err(|err| {
                 Vst3Error::Bounce(format!("read raw VST3 render failed: {err}"))
             })?;
@@ -1371,7 +1362,7 @@ pub(crate) fn render_midi_batches_standalone(
     })();
     let _ = std::fs::remove_dir_all(&tmp_dir);
     let _ = session.quit();
-    result
+    silence.finish(result, &config.plugin_path)
 }
 
 fn sidecar_binary_names() -> &'static [&'static str] {

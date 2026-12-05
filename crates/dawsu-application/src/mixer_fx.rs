@@ -2,7 +2,7 @@
 //! Single-Window Swap + Pin management, undo/redo, and session persistence.
 
 use crate::project;
-use crate::vst3::Vst3Manager;
+use crate::vst3::{Vst3Manager, plugin_warnings};
 use crate::{Application, lane_name};
 use dawsu_audio::{
     AudioEffectProcessor, FxInsertSpec, FxStripSpec, MixerFxGraph, PdcNode, STRIP_DRY,
@@ -13,7 +13,7 @@ use dawsu_audio_instruments::host::{CTX_FLAG_PLAYING, RESTART_LATENCY_CHANGED, S
 use dawsu_foundation::SampleIdentity;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -748,7 +748,7 @@ impl MixerFxManager {
                     && let Some(state) = desired_state
                     && !state.is_empty()
                 {
-                    let _ = vst3.set_plugin_state(instance_id, state);
+                    plugin_warnings::apply_state(vst3.set_plugin_state(instance_id, state), Path::new(&live.plugin_path));
                 }
             }
             #[cfg(test)]
@@ -777,7 +777,7 @@ impl MixerFxManager {
     fn capture_live_state(&mut self, slot_id: &str, vst3: &mut Vst3Manager) -> Option<String> {
         let live = self.live.get(slot_id)?;
         match &live.backend {
-            LiveBackend::Vst3 { instance_id } => vst3.get_plugin_state(instance_id).ok(),
+            LiveBackend::Vst3 { instance_id } => plugin_warnings::state_or_warn(vst3.get_plugin_state(instance_id), Path::new(&live.plugin_path)),
             #[cfg(test)]
             LiveBackend::Mock { id, state, .. } => {
                 if let Some(host) = &mut self.test_host {
@@ -1032,7 +1032,7 @@ pub(crate) fn spawn_effect_session(params: SpawnEffectParams) -> SpawnedEffectRe
     if let Some(saved) = params.active_state.as_deref()
         && !saved.is_empty()
     {
-        let _ = session.set_state(saved);
+        plugin_warnings::apply_state(session.set_state(saved), &config.plugin_path);
     }
     let _ = session.set_bypass(params.bypassed);
     let initial_state = session.get_state().ok();

@@ -375,7 +375,7 @@ impl Application {
                 if let Some(state_b64) = saved.state_b64.as_deref()
                     && !state_b64.is_empty()
                 {
-                    let _ = session.set_state(state_b64);
+                    crate::vst3::plugin_warnings::apply_state(session.set_state(state_b64), &config.plugin_path);
                 }
                 let note_names = session.note_names().unwrap_or_default();
                 Ok((session, note_names))
@@ -439,7 +439,7 @@ impl Application {
                     .state_b64
                     .clone()
                     .filter(|s| !s.is_empty())
-                    .or_else(|| self.vst3.get_plugin_state(&summary.id).ok());
+                    .or_else(|| vst3::plugin_warnings::state_or_warn(self.vst3.get_plugin_state(&summary.id), &plugin_path));
                 match self.attach_drum_vst_instance(
                     &summary,
                     &plugin_path,
@@ -452,6 +452,7 @@ impl Application {
                         self.drum_vst_saved = None;
                         self.sync_audio();
                         self.clear_drum_vst_loading_status();
+                        self.apply_plugin_warnings();
                         if explicit {
                             let _ = self.write_session(None, None, None, None);
                         }
@@ -488,7 +489,7 @@ impl Application {
         let summary = self
             .vst3
             .load_instrument_at_rate(plugin_path.clone(), plugin_uid.clone(), sr)?;
-        let state_b64 = self.vst3.get_plugin_state(&summary.id).ok();
+        let state_b64 = vst3::plugin_warnings::state_or_warn(self.vst3.get_plugin_state(&summary.id), &plugin_path);
         let note_names = self.vst3.note_names(&summary.id).unwrap_or_default();
         if let Err(err) = self.attach_drum_vst_instance(
             &summary,
@@ -509,6 +510,7 @@ impl Application {
         self.drum_vst_saved = None;
         self.sync_audio();
         let _ = self.write_session(None, None, None, None);
+        self.apply_plugin_warnings();
         self.bump_view_revision();
         Ok(summary)
     }
@@ -815,6 +817,7 @@ impl Application {
             .join("renders")
             .join(format!("preview-{}", std::process::id()));
         let mut outputs = render_export(&mut self.vst3, &instance_id, &plan, &preview_dir)?;
+        self.apply_plugin_warnings();
         let mut plan_out = plan;
         let samples = decode_and_process_drum_outputs(
             &mut outputs,
