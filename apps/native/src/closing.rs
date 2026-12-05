@@ -112,3 +112,89 @@ pub fn guard(
     }
     state.asking
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dawsu_test_support::Scratch;
+    use std::time::{Duration, Instant};
+
+    const MAP: &str = "osu file format v14\n\n[General]\nMode: 0\n\n[Metadata]\nTitle: Close Test\nArtist: Tester\nCreator: Mapper\nVersion: Normal\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,0,1,0,0:0:0:0:kick.wav\n";
+
+    /// A 2-frame stereo 16-bit WAV.
+    fn tiny_wav() -> Vec<u8> {
+        let mut v = Vec::new();
+        v.extend_from_slice(b"RIFF");
+        v.extend_from_slice(&44u32.to_le_bytes());
+        v.extend_from_slice(b"WAVEfmt ");
+        v.extend_from_slice(&16u32.to_le_bytes());
+        v.extend_from_slice(&1u16.to_le_bytes());
+        v.extend_from_slice(&2u16.to_le_bytes());
+        v.extend_from_slice(&44_100u32.to_le_bytes());
+        v.extend_from_slice(&(44_100u32 * 4).to_le_bytes());
+        v.extend_from_slice(&4u16.to_le_bytes());
+        v.extend_from_slice(&16u16.to_le_bytes());
+        v.extend_from_slice(b"data");
+        v.extend_from_slice(&8u32.to_le_bytes());
+        for s in [8_000i16, 8_000, -8_000, -8_000] {
+            v.extend_from_slice(&s.to_le_bytes());
+        }
+        v
+    }
+
+    fn poll_until(app: &mut Application, done: impl Fn(&Application) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done(app) {
+            assert!(Instant::now() < deadline, "timed out polling the app");
+            app.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// One frame of `guard` with a close request from the window.
+    fn request_close(ctx: &egui::Context, app: &mut Application, state: &mut Closing) {
+        let mut input = egui::RawInput::default();
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+        let update = crate::updater::StagedUpdate::default();
+        let mut armed = false;
+        let mut output = ctx.run_ui(input, |ui| {
+            guard(ui.ctx(), app, state, &update, &mut armed);
+        });
+        output.textures_delta.clear();
+    }
+
+    /// PL-FINDING-11: a sound set save writes files, but `is_busy()` does not count it.
+    #[test]
+    fn close_waits_for_a_running_sound_set_save() {
+        let scratch = Scratch::new("closing-sound-set-save");
+        let library = scratch.path("library");
+        std::fs::create_dir_all(&library).unwrap();
+        std::fs::write(scratch.path("kick.wav"), tiny_wav()).unwrap();
+        let map = scratch.path("Normal.osu");
+        std::fs::write(&map, MAP).unwrap();
+
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map);
+        poll_until(&mut app, |a| a.document().is_some() && !a.is_busy());
+        app.reset_fresh_open_for_tests();
+        app.update_preferences(|p| p.hitsound_library = Some(library.clone()));
+        let map = app.document().unwrap().path.clone();
+        let rows: Vec<usize> = (0..app.document().unwrap().composer.lanes.len()).collect();
+        app.select_box(-1.0, 1000.0, &rows, false, None);
+        app.spawn_save_sound_set_from_selection(map, "KickSet".into()).expect("save starts");
+        assert!(!app.is_busy(), "the save is not in is_busy(): the close guard needs its own check");
+
+        // Not polled: the save's job slot stays set until the next poll.
+        let ctx = egui::Context::default();
+        let mut state = Closing::default();
+        request_close(&ctx, &mut app, &mut state);
+        assert!(!state.allowed, "the window must not close while a sound set save writes files");
+        assert_eq!(app.error(), Some("Wait for the current job to finish."));
+
+        poll_until(&mut app, |a| !a.has_active_background_jobs());
+        app.take_save_sound_set_result().expect("save result").expect("saved");
+        app.set_error(None);
+        request_close(&ctx, &mut app, &mut state);
+        assert!(state.allowed, "the window closes once the save is done");
+    }
+}
