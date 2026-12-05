@@ -5,7 +5,7 @@
 - `/plan-review` (independent subagent) returned **Changes requested**: 0 Critical, 5 Major. All five Major findings were confirmed against the code, and this revision folds them in (marked **[R-Mn]**), along with the Minor ones (**[R-mn]**).
 - Base: `main` @ `596d52a`.
 
-**Spec source:** [docs/MASTER_ROADMAP.md:121](../MASTER_ROADMAP.md) (`FEAT-01`). It asks for:
+**Spec source:** `docs/MASTER_ROADMAP.md:121` (`FEAT-01`; the file was removed in `a334afe`, read it with `git show a334afe^:docs/MASTER_ROADMAP.md`). Built: `roadmap-tasks.json` P2-03 `passes: true`. It asks for:
 - an upper ruler band for the Cycle locators: `P` to selection, an inverted skip range, click to toggle;
 - a lower band for the snapped playhead and vertical-drag zoom;
 - a sample-accurate audio-callback wrap with a `CC 123` flush.

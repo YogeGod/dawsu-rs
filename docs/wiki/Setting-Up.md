@@ -14,7 +14,7 @@ Download the latest Alpha build from the [GitHub Releases page](https://github.c
 > [!NOTE]
 > **Windows SmartScreen:** Early Alpha builds are not code-signed, so Windows may show a *"Windows protected your PC"* prompt on first launch. You can verify the download's SHA-256 checksum against `SHA256SUMS.txt` on the Releases page before clicking **More info → Run anyway**.
 
-Requirements: **Windows 10 or Windows 11 (64-bit)** with Microsoft Edge WebView2 Runtime (already included on Windows 11 and modern Windows 10 systems).
+Requirements: **Windows 10 or Windows 11 (64-bit)**.
 
 ## 2. First Launch & the Start Screen Ready Checklist
 
@@ -24,7 +24,7 @@ On the Start screen, the **Ready** bar tracks four quick setup steps:
 
 ![dawsu! Start screen](../screenshots/start-screen.png)
 
-1. **Audio:** Click the **Audio** pill (or **Playback → Audio output…**, or the speaker button in the bottom-right status bar) to pick your output backend (**WASAPI**, **DirectSound**, or **MME**), audio device, and buffer size (up to `500` ms; the minimum is `2` ms on WASAPI and `10` ms on DirectSound and MME).
+1. **Audio:** Click **Audio** (or **Playback → Audio output…**, or the speaker button in the bottom-right status bar) to pick your output backend (**WASAPI**, **DirectSound**, or **MME**), audio device, and buffer size (up to `500` ms; the minimum is `2` ms on WASAPI and `10` ms on DirectSound and MME).
    - Lower buffers feel tighter when auditioning or tapping hits live; increase the buffer if you hear clicks or dropouts on a busy project.
    - Stop playback before applying a new output device.
 2. **Songs folder:** Click **Songs folder** (or the **Folders…** card on the Start screen) and point dawsu! to your osu! `Songs` directory.
@@ -47,10 +47,10 @@ dawsu! works alongside both **osu!stable** (including un!stable / Mapping Tools 
   - With **osu!stable** on Windows, dawsu! brings the matching osu! editor window forward and sends `Ctrl+L` + `Enter` to reload.
   - With **osu!lazer** `Edit externally`, dawsu! reminds you to click **Finish** in osu!lazer to apply your saved changes.
 
-## 4. Interface Scale, Colours, Updates & Default Sounds
+## 4. Interface Scale, Colors, Updates & Default Sounds
 
 - **Interface scale:** Adjust from `90%` to `200%` in **Preferences → General** or press `Ctrl+=` / `Ctrl+-` (`Ctrl+0` resets to `100%`).
-- **Colours:** Choose a preset colour scheme or customize grid, ruler, and editor colours live in **Preferences → Colours**.
+- **Colors:** Choose a preset color scheme or customize grid, ruler, and editor colors live in **Preferences → Colors**.
 - **Updates:** In **Preferences → Updates**, keep **Check GitHub Releases automatically when dawsu! starts** enabled or click **Check for updates** manually. Downloads are always verified against `SHA256SUMS.txt` before installing when you close dawsu!.
 - **Default osu! sounds:** Standard builds enable `bundle-osu-defaults` to include osu!'s 21 default hit and slider samples (`Normal`, `Soft`, `Drum`) unchanged from `ppy/osu-resources` (CC BY-NC 4.0, isolated in `assets/osu-defaults-cc-by-nc/`; `--no-default-features` builds use synthesized fallbacks). If you configure a custom default samples folder, your custom samples take priority and the built-in sounds fill in anything missing.
 

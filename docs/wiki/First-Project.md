@@ -38,8 +38,11 @@ Every sample file in your mapset appears as a timeline lane grouped under `Norma
 - **Tap hits live:** Press `Numpad 1–9` anytime to trigger visible lanes 1–9, or arm **Tap record (`A–L / Numpad 1–9`)** via **Playback** (or the round Record button in the transport bar) and tap along while playing — each take commits as a single `Ctrl+Z` Undo step.
 - **Manage lanes & samples:**
   - Browse **Mapset** or **Library** samples in the left **Browser** panel, preview them, and click **+ Add as lane** or drag a sample directly onto a lane header.
-  - Right-click any lane header (or press `Shift+F10`) to **Rename…**, **Replace sample…**, set **Lane colour…**, **Add numbered layer**, **Clone as next numbered variant**, **Alternate selected hits with next lane**, or **Delete lane…**.
+  - Right-click any lane header (or press `Shift+F10`) to **Rename…**, **Replace sample…**, set **Lane color…**, **Add numbered layer**, **Clone as next numbered variant**, **Alternate selected hits with next lane**, or **Delete lane…**.
   - Filter to only lanes that contain hits with **View → Used lanes only**, or collapse numbered variations under their base lane with **View → Collapse sample layers**.
+
+> [!TIP]
+> **Keep your hitsounds skin-safe.** Many players turn on *Ignore beatmap hitsounds*, and then their skin plays instead of your samples. Do not put kicks on whistle: keep whistle for melody and vocals. Put kicks on hitnormal or clap, snares on clap and cymbals on finish. Leave osu!'s default hitnormals as they are unless you mean to replace them.
 
 ## 4. Balance Volumes & Refine Selections
 

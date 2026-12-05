@@ -10,7 +10,7 @@ This tool checks that dawsu! output never adds a [Mapset Verifier](https://githu
 
 1. Build MV once (about 1 min; the first build needs network for NuGet):
    `node tools/mv-oracle/build.mjs`
-   This reads `E:/dawsu-source-cache/Naxesss-MapsetVerifier-7a4c18d` and writes `E:/dawsu-build/mv-oracle/7a4c18d/MapsetVerifier.exe`.
+   This reads `E:/dawsu-source-cache/Naxesss-MapsetVerifier-7a4c18d` and writes `E:/dawsu-build/mv-oracle/7a4c18d/MapsetVerifier.exe` (the owner's machine defaults). Set `MV_SOURCE_DIR` to read the MV source from another folder; set `MV_ORACLE_EXE` to point `server.mjs` at another build. The temp folder (`E:/dawsu-build/tmp`) has no override yet.
 2. Write the cases (about 1 min):
    `cargo test -p dawsu-application --locked --test mv_cases -- --ignored --nocapture`
 3. Check the cases (about 30 s):

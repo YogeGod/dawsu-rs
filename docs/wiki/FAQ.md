@@ -42,6 +42,10 @@ Before **Export** overwrites any mapset file or writes a **Hitsound-only folder*
 
 No. **Playback → Separate drums (AI)…** runs 100% locally on your CPU using the HT-Demucs ONNX model. The model and runtime (about 287 MB together: 166 MB model, 121 MB runtime package) are downloaded once from official releases only when you ask for it, verified against pinned SHA-256 hashes, and can be deleted anytime from the same dialog.
 
+## Does + Stem place hitsounds for me?
+
+No. The drum stem is only a listening aid. It helps you hear quiet or buried percussion, and you place every hit yourself. dawsu! never detects, generates or places hits for you. osu!'s Ranking Criteria have rules on generative and automated tools for hit objects, timing and hitsounds; read the current [Ranking Criteria](https://osu.ppy.sh/wiki/en/Ranking_criteria) before you submit.
+
 ## Why did Windows SmartScreen warn when launching the installer or EXE?
 
 Early Alpha builds are not commercially code-signed yet. Always download directly from the [GitHub Releases page](https://github.com/YogeGod/dawsu-rs/releases) and verify the file hash against `SHA256SUMS.txt` if you want extra peace of mind.
