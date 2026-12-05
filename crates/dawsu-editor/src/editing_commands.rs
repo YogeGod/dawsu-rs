@@ -194,10 +194,7 @@ pub fn next_bookmark() -> CommandDefinition {
 
 // Volume curves on the Overview (P3-05 S7, OD4-A): no default key, because `G` is Zoom out.
 pub fn toggle_group_editing() -> CommandDefinition {
-    def(
-        "toggleGroupEditing",
-        "Group editing on / off: a volume curve edit on one Overview row also changes the other rows' curves",
-    )
+    def("toggleGroupEditing", "Group volume curve editing on / off")
 }
 
 /// Every plain command declared here (the snap family and the tool commands are separate).
