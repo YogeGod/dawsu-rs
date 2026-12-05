@@ -57,3 +57,26 @@ jobs:
       - name: Rust workspace tests
         if: ${{ !cancelled() }}
         run: cargo test --workspace --locked --no-fail-fast
+
+      - name: Editor build
+        if: ${{ !cancelled() }}
+        run: cargo build -p dawsu-native --locked
+
+      # Builds without osu!'s CC BY-NC default sounds (assets/osu-defaults-cc-by-nc/). The workspace
+      # check still gets them through apps/ui-workbench, so the editor is checked on its own too.
+      - name: Feature-off check
+        if: ${{ !cancelled() }}
+        run: cargo check --workspace --no-default-features --locked
+
+      - name: Editor without osu! default sounds
+        if: ${{ !cancelled() }}
+        run: cargo check -p dawsu-native --no-default-features --locked
+
+      # The tool tests; the first one also checks that --no-default-features leaves the sounds out.
+      - name: Verifier tests
+        if: ${{ !cancelled() }}
+        run: node --test tools/verify-handoff.test.mjs
+
+      - name: Map verifier oracle tests
+        if: ${{ !cancelled() }}
+        run: node --test tools/mv-oracle/oracle.test.mjs

@@ -8,11 +8,14 @@ publish.workspace = true
 description = "dawsu! with a native egui UI: the Rust frontend that replaces the Tauri/Svelte one (rust/DECISIONS.md ADR-002, ADR-003)."
 
 [features]
-default = []
+default = ["bundle-osu-defaults", "stem-separation"]
+# osu!'s CC BY-NC default sounds (assets/osu-defaults-cc-by-nc/); `--no-default-features` leaves them out.
+bundle-osu-defaults = ["dawsu-application/bundle-osu-defaults"]
+stem-separation = ["dawsu-application/stem-separation"]
 inspection = ["eframe/inspection"]
 
 [dependencies]
-dawsu-application = { path = "../../crates/dawsu-application" }
+dawsu-application = { path = "../../crates/dawsu-application", default-features = false }
 dawsu-editor = { path = "../../crates/dawsu-editor" }
 dawsu-foundation = { path = "../../crates/dawsu-foundation" }
 dawsu-hitsounding = { path = "../../crates/dawsu-hitsounding" }
