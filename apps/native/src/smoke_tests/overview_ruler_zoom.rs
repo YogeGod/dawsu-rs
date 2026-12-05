@@ -1,9 +1,11 @@
-//! P3-02b SCR-1b: the Overview ruler, zoom, hover, follow and info strip.
+//! P3-02b SCR-1b: the Overview ruler, zoom, hover, follow and info strip. The ruler and follow are
+//! the editor's own since R-OVX-SHARED-RULER.
 
 use super::overview_screen::{click_at, four_diff_mapset, history_version, osu_bytes, row_labels, row_rect, set_stars, settle_overview};
 use super::*;
 use crate::overview_screen::{HEADER_W, LEGEND, MASTER, Screen, info_text, ruler, view};
 use dawsu_application::mapset_overview::sections::SectionKind;
+use dawsu_editor::{FollowMode, FollowStyle};
 
 /// Every shape of the last frame, with nested lists flattened.
 fn shapes(harness: &Harness<'_, Native>) -> Vec<egui::Shape> {
@@ -194,28 +196,47 @@ fn zoom_8x_keeps_hits_within_2px_of_their_time() {
 }
 
 #[test]
-fn ruler_bar_labels_never_overlap_at_any_zoom() {
+fn ruler_draws_the_editors_bar_numbers_at_every_zoom() {
     let scratch = Scratch::new("overview-ruler-labels");
     // Several red lines: a fast 7/4 part and a 3/4 part.
     let (mut harness, _) = open_with(&scratch, DEFAULT_SIZE, |t| t.replace("0,500,4,1,0,100,1,0", "0,500,4,1,0,100,1,0\n1200,150,7,1,0,100,1,0\n2600,300,3,1,0,100,1,0"));
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
     let lane_left = ruler_rect.left() + HEADER_W;
     let lane_w = ruler_rect.width() - HEADER_W;
-    let tempo = ruler::sections(&harness.state().app);
-    assert_eq!(tempo.len(), 3);
-    for tenth in 10..=80 {
+    assert_eq!(ruler::sections(&harness.state().app).len(), 3);
+    let spec = crate::grid::Spec::of(harness.state().app.document().unwrap());
+    for tenth in [10, 15, 20, 30, 40, 55, 70, 80] {
         let zoom = tenth as f32 / 10.0;
         for start in [0.0, 1000.0, 2000.0, 4000.0] {
             set_view(&mut harness, zoom, start);
-            let view = harness.state().overview.view;
-            let (_, labels) = ruler::marks(&tempo, &view.mapping(lane_left, lane_w, duration(&harness)));
-            assert!(labels.windows(2).all(|w| w[1].0 - w[0].0 >= view::LABEL_GAP), "zoom {zoom} at {start}: {labels:?}");
-            if tenth % 10 == 0 && start == 0.0 {
-                // The drawn labels: numbers inside the ruler, 48 px apart and not overlapping.
-                let mut drawn: Vec<(f32, String)> = texts_in(&harness, ruler_rect).into_iter().filter(|(_, t)| t.parse::<i64>().is_ok()).collect();
-                drawn.sort_by(|a, b| a.0.total_cmp(&b.0));
-                assert!(!drawn.is_empty(), "bar numbers at {zoom}x");
-                assert!(drawn.windows(2).all(|w| w[1].0 - w[0].0 >= view::LABEL_GAP), "drawn at {zoom}x: {drawn:?}");
+            // The editor's View the ruler draws with is the Overview's window.
+            let proxy = harness.state().overview.editor_view.clone();
+            let m = harness.state().overview.view.mapping(lane_left, lane_w, duration(&harness));
+            assert!((lane_left + proxy.x_of(2000.0) - m.x_of(2000.0)).abs() < 0.01, "zoom {zoom} at {start}");
+            // The editor's ruler marks for that window: bar numbers at mark x + 5, as the editor draws them.
+            let expected: Vec<(f32, String)> = crate::grid::marks(&spec, proxy.start_ms, proxy.ms_of(lane_w), 1.0 / proxy.ms_per_px, true)
+                .into_iter()
+                .filter_map(|mark| mark.label.map(|n| (lane_left + mark.x + 5.0, n.to_string())))
+                .collect();
+            let drawn: Vec<(f32, String)> = texts_in(&harness, ruler_rect).into_iter().filter(|(_, t)| t.parse::<i64>().is_ok()).collect();
+            assert!(!drawn.is_empty(), "bar numbers at {zoom}x from {start}");
+            for (x, text) in &drawn {
+                assert!(expected.iter().any(|(ex, et)| et == text && (ex - x).abs() < 0.5), "{text} at {x} is an editor ruler label: {expected:?}");
+            }
+            for (x, text) in expected.iter().filter(|(x, _)| *x < ruler_rect.right() - 40.0) {
+                assert!(drawn.iter().any(|(dx, dt)| dt == text && (dx - x).abs() < 0.5), "editor label {text} at {x} drawn: {drawn:?}");
+            }
+            // The drawn bar numbers never overlap each other.
+            let mut boxes: Vec<(egui::Rect, String)> = shapes(&harness)
+                .iter()
+                .filter_map(|s| match s {
+                    egui::Shape::Text(t) if ruler_rect.contains(t.visual_bounding_rect().center()) && t.galley.text().parse::<i64>().is_ok() => Some((t.visual_bounding_rect(), t.galley.text().to_string())),
+                    _ => None,
+                })
+                .collect();
+            boxes.sort_by(|a, b| a.0.left().total_cmp(&b.0.left()));
+            for w in boxes.windows(2) {
+                assert!(!w[0].0.shrink(0.5).intersects(w[1].0.shrink(0.5)), "bar numbers {} and {} overlap at {zoom}x from {start}: {:?} {:?}", w[0].1, w[1].1, w[0].0, w[1].0);
             }
         }
     }
@@ -233,8 +254,13 @@ fn ruler_click_seeks_without_editing() {
     let lane_left = ruler_rect.left() + HEADER_W;
     let lane_w = ruler_rect.width() - HEADER_W;
     let d = duration(&harness);
-    let at = |f: f32| egui::pos2(lane_left + lane_w * f, ruler_rect.center().y);
-    let near = |harness: &Harness<'_, Native>, f: f64| (harness.state().app.position_ms() - d * f).abs() <= 2.0 * d / f64::from(lane_w);
+    // The editor's playhead band, under the cycle strip and above the bookmark pins.
+    let at = |f: f32| egui::pos2(lane_left + lane_w * f, ruler_rect.top() + 20.0);
+    // The editor snaps a ruler seek to its grid.
+    let near = |harness: &Harness<'_, Native>, f: f64| {
+        let app = &harness.state().app;
+        (app.position_ms() - app.snap_playhead_ms(d * f, false)).abs() <= 2.0 * d / f64::from(lane_w)
+    };
 
     click_at(&mut harness, at(0.5), 1);
     assert!(near(&harness, 0.5), "click seeks to the middle: {}", harness.state().app.position_ms());
@@ -276,16 +302,26 @@ fn kiai_band_spans_kiai_section() {
     let bands: Vec<egui::Rect> = shapes(&harness)
         .iter()
         .filter_map(|s| match s {
-            egui::Shape::Rect(r) if r.fill == crate::overview_screen::rows::KIAI && ruler_rect.contains(r.rect.center()) => Some(r.rect),
+            egui::Shape::Rect(r) if r.fill == crate::overview_screen::rows::KIAI && ruler_rect.contains(r.rect.center()) && r.rect.top() < ruler_rect.top() + 1.0 => Some(r.rect),
             _ => None,
         })
         .collect();
     assert_eq!(bands.len(), 1, "{bands:?}");
     assert!((bands[0].left() - m.x_of(kiai[0].start)).abs() < 1.0 && (bands[0].right() - m.x_of(kiai[0].end)).abs() < 1.0, "band {:?} spans {:?}", bands[0], kiai[0]);
-    assert!((bands[0].height() - ruler_rect.height()).abs() < 1.0);
-    let texts = texts_in(&harness, ruler_rect);
-    let bookmark = texts.iter().find(|(_, t)| t == "Bookmark 1").expect("bookmark divider label");
-    assert!((bookmark.0 - m.x_of(3000.0)).abs() < 5.0, "{bookmark:?}");
+    assert!((bands[0].height() - crate::timeline::RULER_H).abs() < 1.0, "the band fills the editor's ruler: {:?}", bands[0]);
+    assert!(pin_xs(&harness, ruler_rect).iter().any(|x| (x - m.x_of(3000.0)).abs() < 1.0), "the bookmark's editor pin");
+}
+
+/// The x of each editor bookmark pin (`bookmark_pins::paint_pins`) drawn on the ruler.
+fn pin_xs(harness: &Harness<'_, Native>, ruler_rect: egui::Rect) -> Vec<f32> {
+    let accent = theme::palette().accent;
+    shapes(harness)
+        .iter()
+        .filter_map(|s| match s {
+            egui::Shape::Path(path) if path.fill == accent && path.points.len() == 5 && ruler_rect.contains(path.points[3]) => Some(path.points[3].x),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
@@ -328,7 +364,7 @@ fn info_strip_shows_selected_row_stats() {
 }
 
 #[test]
-fn follow_keeps_playhead_visible_unless_user_scrolled() {
+fn follow_is_the_editors_and_a_manual_scroll_suspends_it() {
     let scratch = Scratch::new("overview-follow");
     let (mut harness, _) = open(&scratch);
     set_view(&mut harness, 8.0, 0.0);
@@ -338,20 +374,75 @@ fn follow_keeps_playhead_visible_unless_user_scrolled() {
         let f = ms / d;
         v.scroll <= f && f <= v.scroll + v.span()
     };
-    harness.state_mut().app.seek(4000.0);
+    // A ruler seek (no navigation reveal, as in the editor).
+    harness.state_mut().app.seek_timeline(4000.0);
     harness.run_steps(2);
-    assert!(!shows(&harness, 4000.0), "stopped: the view stays");
+    // The editor's follow is off by default: playing leaves the view alone.
     harness.state_mut().app.set_simulated_playing_for_tests(Some(true));
     harness.run_steps(2);
-    assert!(shows(&harness, 4000.0), "playing: the view follows the playhead");
-    // A manual scroll (Shift + wheel) holds the view for 2 s.
+    assert!(!shows(&harness, 4000.0), "follow off: the view stays");
+    harness.state_mut().app.set_simulated_playing_for_tests(None);
+    harness.run_steps(2);
+    harness.state_mut().app.update_preferences(|p| p.follow = true);
+    harness.state_mut().app.set_simulated_playing_for_tests(Some(true));
+    harness.run_steps(2);
+    assert!(shows(&harness, 4000.0), "follow on: the view follows the playhead");
+    assert_eq!(harness.state().follow.mode, FollowMode::Active(FollowStyle::PageScroll));
+    // A manual scroll (Shift + wheel) suspends the editor's follow, as a pan does in the editor.
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
     shift_wheel(&mut harness, ruler_rect.center(), 100_000.0);
     assert_eq!(harness.state().overview.view.scroll, 0.0, "Shift + wheel scrolls to the start");
-    harness.run_steps(60);
+    harness.run_steps(140);
     assert!(!shows(&harness, 4000.0), "held after the manual scroll");
-    harness.run_steps(80);
-    assert!(shows(&harness, 4000.0), "follows again 2 s after the scroll");
+    assert_eq!(harness.state().follow.mode, FollowMode::Suspended);
+    harness.state_mut().app.set_simulated_playing_for_tests(None);
+}
+
+/// The editor's Follow button sits in the Overview header: a click flips the shared preference,
+/// a manual scroll while playing turns it amber (suspended), and a click resumes following.
+#[test]
+fn overview_header_has_the_editors_follow_toggle() {
+    let _palette = palette_lock();
+    let scratch = Scratch::new("overview-follow-toggle");
+    let (mut harness, _) = open(&scratch);
+    set_view(&mut harness, 8.0, 0.0);
+    let d = duration(&harness);
+    let shows = |harness: &Harness<'_, Native>, ms: f64| {
+        let v = harness.state().overview.view;
+        let f = ms / d;
+        v.scroll <= f && f <= v.scroll + v.span()
+    };
+    let follow_pref = |harness: &Harness<'_, Native>| harness.state().app.preferences().follow;
+    let click_follow = |harness: &mut Harness<'_, Native>| {
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Follow").click();
+        harness.run_steps(2);
+    };
+    assert!(!follow_pref(&harness), "follow starts off");
+    click_follow(&mut harness);
+    assert!(follow_pref(&harness), "a click switches follow on (the editor's preference)");
+    click_follow(&mut harness);
+    assert!(!follow_pref(&harness), "and off again");
+    click_follow(&mut harness);
+    assert!(follow_pref(&harness));
+    harness.state_mut().app.seek_timeline(4000.0);
+    harness.state_mut().app.set_simulated_playing_for_tests(Some(true));
+    harness.run_steps(2);
+    assert!(shows(&harness, 4000.0), "following the playhead");
+    // A manual scroll suspends follow: the button turns amber, as in the editor.
+    let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
+    shift_wheel(&mut harness, ruler_rect.center(), 100_000.0);
+    harness.run_steps(2);
+    assert_eq!(harness.state().follow.mode, FollowMode::Suspended);
+    assert!(!shows(&harness, 4000.0), "held after the manual scroll");
+    let button = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Follow").rect();
+    let warning = theme::palette().warning;
+    let amber = shapes(&harness).iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill == warning && button.contains(r.rect.center())));
+    assert!(amber, "the suspended Follow button is amber");
+    assert!(follow_pref(&harness), "suspending keeps the preference");
+    // A click resumes following and the playhead comes back into view.
+    click_follow(&mut harness);
+    assert_eq!(harness.state().follow.mode, FollowMode::Active(FollowStyle::PageScroll));
+    assert!(shows(&harness, 4000.0), "resumed: the playhead is in view again");
     harness.state_mut().app.set_simulated_playing_for_tests(None);
 }
 
@@ -400,7 +491,7 @@ fn header_with_zoom_fits_at_1024x640() {
 }
 
 #[test]
-fn bookmark_at_or_inside_kiai_keeps_its_divider() {
+fn bookmark_at_or_inside_kiai_keeps_its_pin_and_divider() {
     let scratch = Scratch::new("overview-kiai-bookmark");
     // Bookmark 1 at the kiai start, Bookmark 2 inside the kiai.
     let (harness, _) = open_with(&scratch, DEFAULT_SIZE, |t| {
@@ -412,16 +503,52 @@ fn bookmark_at_or_inside_kiai_keeps_its_divider() {
     assert!(starts.len() == 2 && starts.iter().all(|s| s.kind == SectionKind::Kiai), "both bookmarks start kiai sections: {sections:?}");
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
     let m = harness.state().overview.view.mapping(ruler_rect.left() + HEADER_W, ruler_rect.width() - HEADER_W, duration(&harness));
-    let texts = texts_in(&harness, ruler_rect);
+    let pins = pin_xs(&harness, ruler_rect);
+    let lane_top = ruler_rect.top() + crate::timeline::RULER_H;
+    let secondary = theme::palette().secondary;
     let all = shapes(&harness);
-    let accent = theme::palette().accent;
-    for (label, ms) in [("Bookmark 1", 1000.0), ("Bookmark 2", 1500.0)] {
+    for ms in [1000.0, 1500.0] {
         let x = m.x_of(ms);
-        let found = texts.iter().find(|(_, t)| t == label).unwrap_or_else(|| panic!("{label} divider label: {texts:?}"));
-        assert!((found.0 - x).abs() < 5.0, "{label} at {ms} ms: {found:?}");
-        let divider = all.iter().any(|s| matches!(s, egui::Shape::LineSegment { points, stroke } if stroke.color == accent && (points[0].x - x).abs() < 0.5 && (points[1].x - x).abs() < 0.5));
-        assert!(divider, "{label} divider line at x {x}");
+        assert!(pins.iter().any(|p| (p - x).abs() < 1.0), "pin at {ms} ms: {pins:?}");
+        let divider = all.iter().any(|s| matches!(s, egui::Shape::LineSegment { points, stroke } if stroke.color == secondary && (points[0].x - x).abs() < 0.5 && points[0].y >= lane_top - 0.5));
+        assert!(divider, "section divider at {ms} ms in the sections lane");
     }
+}
+
+/// The sections lane shows each section on its own: neighbours in different shades, a divider
+/// at each start and the name where it fits.
+#[test]
+fn sections_lane_shows_separate_named_sections() {
+    let _palette = palette_lock();
+    let scratch = Scratch::new("overview-sections-look");
+    let (harness, _) = open_with(&scratch, DEFAULT_SIZE, |t| t.replace("[Metadata]", "[Editor]\nBookmarks: 1000,2000,3000\n\n[Metadata]"));
+    let sections = harness.state().app.overview_sections();
+    assert!(sections.len() >= 3, "{sections:?}");
+    let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
+    let lane = egui::Rect::from_min_max(egui::pos2(ruler_rect.left() + HEADER_W, ruler_rect.top() + crate::timeline::RULER_H), ruler_rect.max);
+    let m = harness.state().overview.view.mapping(lane.left(), lane.width(), duration(&harness));
+    let p = theme::palette();
+    let all = shapes(&harness);
+    let fill_at = |ms: f64| {
+        let x = m.x_of(ms);
+        all.iter().rev().find_map(|s| match s {
+            egui::Shape::Rect(r) if lane.contains(r.rect.center()) && r.rect.left() <= x && x <= r.rect.right() && r.fill != p.canvas => Some(r.fill),
+            _ => None,
+        })
+    };
+    for w in sections.windows(2).filter(|w| w.iter().all(|s| s.kind != SectionKind::Kiai && m.x_of(s.end) - m.x_of(s.start) >= 4.0)) {
+        let (a, b) = (fill_at((w[0].start + w[0].end) / 2.0), fill_at((w[1].start + w[1].end) / 2.0));
+        assert!(a.is_some() && a != b, "neighbour sections {:?} and {:?} differ: {a:?} {b:?}", w[0], w[1]);
+        let x = m.x_of(w[1].start);
+        let divider = all.iter().any(|s| matches!(s, egui::Shape::LineSegment { points, stroke } if stroke.color == p.secondary && (points[0].x - x).abs() < 0.5 && points[0].y >= lane.top() - 0.5));
+        assert!(divider, "divider at {} ms", w[1].start);
+    }
+    let names = texts_in(&harness, lane);
+    for (i, s) in sections.iter().enumerate().filter(|(_, s)| m.x_of(s.end) - m.x_of(s.start) >= 80.0) {
+        let name = crate::overview_screen::sections_ui::name(s.kind, i);
+        assert!(names.iter().any(|(x, t)| *t == name && *x >= m.x_of(s.start)), "{name} drawn in its section: {names:?}");
+    }
+    assert!(!names.is_empty(), "wide sections are named");
 }
 
 #[test]
@@ -478,11 +605,49 @@ fn drag(harness: &mut Harness<'_, Native>, button: egui::PointerButton, from: eg
     harness.run_steps(2);
 }
 
+/// A zoom drag whose release frame also moves the pointer down (press, then move and release in
+/// one step, with and without moves before) zooms in and keeps the time under the press point.
+#[test]
+fn zoom_drag_released_while_moving_keeps_its_anchor() {
+    let scratch = Scratch::new("overview-zoom-release");
+    let (mut harness, _) = open(&scratch);
+    let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
+    let lane_left = ruler_rect.left() + HEADER_W;
+    let lane_w = ruler_rect.width() - HEADER_W;
+    let d = duration(&harness);
+    for moves_before in [0, 2] {
+        set_view(&mut harness, 1.0, 0.0);
+        let from = egui::pos2(lane_left + lane_w * 0.4, ruler_rect.top() + 20.0);
+        let anchor_ms = harness.state().overview.view.mapping(lane_left, lane_w, d).ms_at(from.x);
+        harness.input_mut().events.push(egui::Event::PointerMoved(from));
+        harness.step();
+        harness.input_mut().events.push(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+        harness.step();
+        let mut to = from;
+        for _ in 0..moves_before {
+            to += egui::vec2(0.0, 20.0);
+            harness.input_mut().events.push(egui::Event::PointerMoved(to));
+            harness.step();
+        }
+        to += egui::vec2(0.0, 40.0);
+        harness.input_mut().events.push(egui::Event::PointerMoved(to));
+        harness.input_mut().events.push(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+        harness.run_steps(2);
+        let v = harness.state().overview.view;
+        assert!(v.zoom > 1.0, "a down drag zooms in ({moves_before} moves before the release): {}", v.zoom);
+        let x = v.mapping(lane_left, lane_w, d).x_of(anchor_ms);
+        assert!((x - from.x).abs() <= 2.0, "the press point keeps its time ({moves_before} moves before): {x} vs {}", from.x);
+    }
+}
+
 #[test]
 fn middle_drag_on_ruler_scrolls_and_holds_follow() {
     let scratch = Scratch::new("overview-ruler-middle");
     let (mut harness, _) = open(&scratch);
     set_view(&mut harness, 8.0, 0.0);
+    harness.state_mut().app.update_preferences(|p| p.follow = true);
+    harness.state_mut().app.set_simulated_playing_for_tests(Some(true));
+    harness.run_steps(2);
     let position = harness.state().app.position_ms();
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
     let lane_w = ruler_rect.width() - HEADER_W;
@@ -491,10 +656,9 @@ fn middle_drag_on_ruler_scrolls_and_holds_follow() {
     let v = harness.state().overview.view;
     let moved = v.scroll * f64::from(lane_w) * 8.0;
     assert!(moved > 150.0 && moved <= 200.5, "dragging 200 px left scrolls about 200 px later: {moved}");
-    assert!(v.user_at.is_some(), "the drag holds the follow");
+    assert_eq!(harness.state().follow.mode, FollowMode::Suspended, "the drag suspends the editor's follow");
     assert_eq!(harness.state().app.position_ms(), position, "middle-drag never seeks");
-    // While playing, the held view does not jump to the playhead at once.
-    harness.state_mut().app.set_simulated_playing_for_tests(Some(true));
+    // While playing, the held view does not jump to the playhead.
     harness.run_steps(2);
     assert_eq!(harness.state().overview.view.scroll, v.scroll, "held after the middle-drag");
     harness.state_mut().app.set_simulated_playing_for_tests(None);
@@ -605,33 +769,19 @@ fn master_header_shows_its_hit_count() {
 }
 
 #[test]
-fn bookmark_labels_never_overlap_at_1x() {
+fn bookmarks_are_the_editors_pins_without_labels() {
     let _palette = palette_lock();
     let scratch = Scratch::new("overview-bookmark-labels");
     // Four bookmarks, three of them a few pixels apart at 1x.
     let (harness, _) = open_with(&scratch, DEFAULT_SIZE, |t| t.replace("[Metadata]", "[Editor]\nBookmarks: 1000,1050,1100,2500\n\n[Metadata]"));
     assert_eq!(harness.state().overview.view.zoom, 1.0);
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
-    let labels: Vec<egui::Rect> = shapes(&harness)
-        .iter()
-        .filter_map(|s| match s {
-            egui::Shape::Text(t) if t.galley.text().starts_with("Bookmark") && ruler_rect.contains(t.visual_bounding_rect().center()) => Some(t.visual_bounding_rect()),
-            _ => None,
-        })
-        .collect();
-    assert!(labels.len() >= 2, "the first and last bookmark keep their labels: {labels:?}");
-    for (i, a) in labels.iter().enumerate() {
-        for b in &labels[i + 1..] {
-            assert!(!a.intersects(*b), "labels overlap: {a:?} {b:?}");
-        }
-    }
-    // Every bookmark still draws its divider line.
-    let accent = theme::palette().accent;
+    // No "Bookmark n" text can overlap the bar numbers: the ruler has none.
+    assert!(texts_in(&harness, ruler_rect).iter().all(|(_, t)| !t.starts_with("Bookmark")), "no bookmark labels on the ruler");
     let m = harness.state().overview.view.mapping(ruler_rect.left() + HEADER_W, ruler_rect.width() - HEADER_W, duration(&harness));
-    let all = shapes(&harness);
+    let pins = pin_xs(&harness, ruler_rect);
     for ms in [1000.0, 1050.0, 1100.0, 2500.0] {
-        let x = m.x_of(ms);
-        let line = all.iter().any(|s| matches!(s, egui::Shape::LineSegment { points, stroke } if stroke.color == accent && (points[0].x - x).abs() < 0.5 && ruler_rect.contains(points[0])));
-        assert!(line, "divider line at {ms} ms");
+        let x = m.x_of(ms).round() + 0.5;
+        assert!(pins.iter().any(|p| (p - x).abs() < 0.01), "pin at {ms} ms: {pins:?}");
     }
 }

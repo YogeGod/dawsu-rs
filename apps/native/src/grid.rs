@@ -171,6 +171,21 @@ pub fn marks(spec: &Spec, start: f64, end: f64, zoom: f64, ruler: bool) -> Vec<M
     out
 }
 
+/// The grid lines of `marks` (from `marks(.., ruler: false)`) down `band`, in the colour scheme's
+/// grid tokens: the editor's lane grid, shared with the Overview rows (R-OVX-SHARED-RULER).
+pub(crate) fn paint_lines(painter: &eframe::egui::Painter, band: eframe::egui::Rect, marks: &[Mark], time_left: f32, p: &crate::theme::Palette) {
+    let band_painter = painter.with_clip_rect(band);
+    for mark in marks {
+        let grid_col = match mark.kind {
+            Kind::Sub(_) => p.grid_sub,
+            Kind::Beat => p.grid_beat,
+            _ => p.grid_bar,
+        };
+        let x = time_left + mark.x.round() + 0.5;
+        band_painter.vline(x, band.top()..=band.bottom(), eframe::egui::Stroke::new(1.0, grid_col));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +224,26 @@ mod tests {
         let subs: Vec<_> = marks(&s, 0.0, 499.0, 0.2, true).into_iter().filter_map(|m| match m.kind { Kind::Sub(d) => Some((m.x, d)), _ => None }).collect();
         assert_eq!(subs, vec![(25.0, 4), (50.0, 2), (75.0, 4)]);
         assert_eq!((snap_tick_height(2), snap_tick_height(4), snap_colour(2)), (9.0, 7.0, Color32::from_rgb(0xed, 0x11, 0x21)));
+    }
+
+    /// A 3-minute 180 BPM song over 1000 px (the Overview at 1x): the ruler and the lane grid both
+    /// draw marks, left to right, inside the window, at least 24 px apart; numbered bars at least
+    /// 60 px apart.
+    #[test]
+    fn whole_song_over_1000_px_keeps_sane_spacing() {
+        let s = spec(vec![(0.0, 60_000.0 / 180.0, 4)]);
+        let (end, width) = (180_000.0, 1000.0);
+        for ruler in [true, false] {
+            let m = marks(&s, 0.0, end, width / end, ruler);
+            assert!(m.len() >= 10, "ruler {ruler}: {} marks", m.len());
+            assert!(m.iter().all(|m| (0.0..=width as f32 + 0.5).contains(&m.x)), "ruler {ruler}: inside the window");
+            for pair in m.windows(2) {
+                assert!(pair[1].x - pair[0].x >= 24.0, "ruler {ruler}: {:?} then {:?}", pair[0], pair[1]);
+            }
+            let labels: Vec<f32> = m.iter().filter(|m| m.label.is_some()).map(|m| m.x).collect();
+            assert!(!ruler || labels.len() >= 2, "the ruler numbers bars");
+            assert!(labels.windows(2).all(|w| w[1] - w[0] >= 60.0), "ruler {ruler}: labels {labels:?}");
+        }
     }
 
     /// A second tempo section starts its own bar count; a bar too close to it is not numbered.

@@ -1,6 +1,7 @@
-//! The Overview's time view (P3-02b SCR-1b): zoom (1x to 8x), horizontal scroll, follow, and the
-//! one mapping from song time to lane x that the lane marks, playhead, ruler, hover and clicks all
-//! share. Plus the sorted-hit lookups (`partition_point`) for hover, the visible marks and the info
+//! The Overview's time view (P3-02b SCR-1b): zoom (1x to 8x), horizontal scroll, and the one
+//! mapping from song time to lane x that the lane marks, hover and clicks share. The ruler, grid,
+//! playhead and cycle draw with the editor's code through `editor_view`, the same mapping in the
+//! editor's `timeline::View` form (R-OVX-SHARED-RULER). Plus the sorted-hit lookups (`partition_point`) for hover, the visible marks and the info
 //! strip. Pure: nothing here draws or edits.
 
 use dawsu_application::mapset_overview::DiffSummary;
@@ -11,25 +12,20 @@ pub(crate) const MIN_ZOOM: f32 = 1.0;
 pub(crate) const MAX_ZOOM: f32 = 8.0;
 /// One press of the editor's zoom keys (`zoomIn` / `zoomOut`), the editor's own 1.3 step.
 pub(crate) const ZOOM_STEP: f32 = 1.3;
-/// Seconds after a manual scroll during which the view does not follow the playhead.
-pub(crate) const FOLLOW_HOLD_S: f64 = 2.0;
 /// Hover finds the nearest hit within this many pixels.
 pub(crate) const HOVER_PX: f32 = 6.0;
-/// Bar labels on the ruler stay at least this far apart.
-pub(crate) const LABEL_GAP: f32 = 48.0;
 
 /// The visible part of the song: `zoom` times the whole song, starting `scroll` (a fraction of the
-/// song) in. `user_at` is the input time of the last manual scroll.
+/// song) in. Follow is the editor's (`follow_ui::FollowState`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct View {
     pub(crate) zoom: f32,
     pub(crate) scroll: f64,
-    pub(crate) user_at: Option<f64>,
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { zoom: MIN_ZOOM, scroll: 0.0, user_at: None }
+        View { zoom: MIN_ZOOM, scroll: 0.0 }
     }
 }
 
@@ -55,29 +51,44 @@ impl View {
     }
 
     /// A manual scroll by `dx` pixels on a lane `width` px wide (positive: later in the song).
-    pub(crate) fn scroll_by(&mut self, dx: f32, width: f32, now: f64) {
+    pub(crate) fn scroll_by(&mut self, dx: f32, width: f32) {
         if width > 0.0 && dx != 0.0 {
             self.scroll += f64::from(dx) / (f64::from(width) * f64::from(self.zoom));
             self.clamp();
-            self.user_at = Some(now);
         }
     }
 
-    /// While playing, scrolls so `fraction` (the playhead) is in view, unless the user scrolled in
-    /// the last `FOLLOW_HOLD_S` seconds.
-    pub(crate) fn follow(&mut self, fraction: f64, now: f64) {
-        if self.user_at.is_some_and(|at| now - at < FOLLOW_HOLD_S) || !fraction.is_finite() {
-            return;
-        }
-        let span = self.span();
-        if fraction < self.scroll || fraction > self.scroll + span {
-            self.scroll = fraction - span * 0.05;
+    /// Scrolls so the visible window starts at `start_ms` (the editor's follow), within the song.
+    pub(crate) fn scroll_to_ms(&mut self, start_ms: f64, duration: f64) {
+        if duration > 0.0 && duration.is_finite() && start_ms.is_finite() {
+            self.scroll = start_ms / duration;
             self.clamp();
         }
+    }
+
+    /// Takes the zoom from the editor ruler's vertical drag: `ms_per_px` on a lane `width` px wide,
+    /// keeping `anchor_ms` at `anchor_x` px from the lane's left, within 1x to 8x.
+    pub(crate) fn zoom_to(&mut self, ms_per_px: f64, anchor_ms: f64, anchor_x: f32, width: f32, duration: f64) {
+        if !(ms_per_px > 0.0 && width > 0.0 && duration > 0.0 && duration.is_finite() && anchor_ms.is_finite()) {
+            return;
+        }
+        self.zoom = (duration / (f64::from(width) * ms_per_px)) as f32;
+        self.clamp();
+        self.scroll = anchor_ms / duration - self.span() * f64::from(anchor_x / width);
+        self.clamp();
     }
 
     pub(crate) fn mapping(&self, left: f32, width: f32, duration: f64) -> Mapping {
         Mapping { left, width, duration, scroll: self.scroll, zoom: f64::from(self.zoom) }
+    }
+}
+
+/// Puts the mapping into the editor's `timeline::View` form, x from the lane's left, so the
+/// editor's ruler, grid, playhead and cycle code draw the Overview's window.
+pub(crate) fn editor_view(m: &Mapping, into: &mut crate::timeline::View) {
+    if m.valid() {
+        into.start_ms = m.window().0;
+        into.ms_per_px = m.ms_per_px();
     }
 }
 
@@ -177,17 +188,6 @@ pub(crate) fn average_volume(hits: &[(f64, u8)]) -> Option<u32> {
     Some((f64::from(sum) / f64::from(n)).round() as u32)
 }
 
-/// Keeps labels (x, bar) at least `LABEL_GAP` apart, left to right.
-pub(crate) fn thin_labels(labels: impl IntoIterator<Item = (f32, i64)>) -> Vec<(f32, i64)> {
-    let mut out: Vec<(f32, i64)> = Vec::new();
-    for (x, bar) in labels {
-        if out.last().is_none_or(|last| x - last.0 >= LABEL_GAP) {
-            out.push((x, bar));
-        }
-    }
-    out
-}
-
 /// The first bar number of each tempo section, as `grid` counts them (bars restart at a red line).
 fn section_bars(sections: &[(f64, f64, u32)]) -> Vec<i64> {
     let mut bars = Vec::with_capacity(sections.len());
@@ -236,16 +236,35 @@ mod tests {
     }
 
     #[test]
-    fn follow_waits_two_seconds_after_a_manual_scroll() {
-        let mut view = View { zoom: 4.0, ..View::default() };
-        view.follow(0.9, 0.0);
-        assert!(view.scroll <= 0.9 && 0.9 <= view.scroll + view.span(), "{view:?}");
-        view.scroll_by(-10_000.0, 1000.0, 10.0);
-        assert_eq!(view.scroll, 0.0);
-        view.follow(0.9, 11.9);
-        assert_eq!(view.scroll, 0.0, "held for 2 s");
-        view.follow(0.9, 12.0);
-        assert!(view.scroll > 0.0);
+    fn editor_view_is_the_same_mapping_at_every_zoom_and_scroll() {
+        let mut proxy = crate::timeline::View::default();
+        for tenth in 10..=80 {
+            for step in 0..=10 {
+                let zoom = tenth as f32 / 10.0;
+                let view = View { zoom, scroll: f64::from(step) / 10.0 * (1.0 - 1.0 / f64::from(zoom)) };
+                let m = view.mapping(220.0, 1000.0, 120_000.0);
+                editor_view(&m, &mut proxy);
+                for ms in [0.0, 1234.5, 60_000.0, 119_999.0] {
+                    assert!((220.0 + proxy.x_of(ms) - m.x_of(ms)).abs() < 0.01, "zoom {zoom} step {step} at {ms}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn zoom_to_keeps_the_anchor_and_the_limits() {
+        let mut view = View::default();
+        // 4x around 30 s at 250 px of a 1000 px lane of a 120 s song.
+        view.zoom_to(30.0, 30_000.0, 250.0, 1000.0, 120_000.0);
+        assert!((view.zoom - 4.0).abs() < 1e-4);
+        assert!((view.mapping(0.0, 1000.0, 120_000.0).x_of(30_000.0) - 250.0).abs() < 0.01);
+        view.zoom_to(1.0, 30_000.0, 250.0, 1000.0, 120_000.0);
+        assert_eq!(view.zoom, MAX_ZOOM);
+        assert!((view.mapping(0.0, 1000.0, 120_000.0).x_of(30_000.0) - 250.0).abs() < 0.01, "the anchor stays at the 8x limit");
+        view.zoom_to(1000.0, 30_000.0, 250.0, 1000.0, 120_000.0);
+        assert_eq!((view.zoom, view.scroll), (MIN_ZOOM, 0.0));
+        view.scroll_to_ms(1e9, 120_000.0);
+        assert_eq!(view.scroll, 0.0, "at 1x nothing scrolls");
     }
 
     #[test]
@@ -269,12 +288,5 @@ mod tests {
         // 3000 ms is 1.5 bars in: the red line starts bar 3.
         assert_eq!(bar_beat(&sections, 3000.0), Some((3, 1)));
         assert_eq!(bar_beat(&sections, 4300.0), Some((4, 1)));
-    }
-
-    #[test]
-    fn thinned_labels_keep_their_gap() {
-        let labels = thin_labels([(0.0, 1), (20.0, 2), (48.0, 3), (90.0, 4), (97.0, 5), (200.0, 6)]);
-        assert_eq!(labels, vec![(0.0, 1), (48.0, 3), (97.0, 5), (200.0, 6)]);
-        assert!(labels.windows(2).all(|w| w[1].0 - w[0].0 >= LABEL_GAP));
     }
 }
