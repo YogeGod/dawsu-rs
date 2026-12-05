@@ -1517,4 +1517,33 @@ mod tests {
             assert_eq!(skipped_keywords_note(&keys), x[1].as_str().unwrap(), "{x}");
         }
     }
+
+    /// R-UX-UITHREAD-2 (M2): the start screen never reads a recent .osu on the UI thread. The
+    /// frame that asks for the check shows the row unresolved; a worker fills it in later.
+    #[test]
+    fn recent_maps_are_read_on_a_worker_not_in_the_frame() {
+        let scratch = dawsu_test_support::Scratch::new("native-start-recent-worker");
+        let map = scratch.path("Artist - Title (Me) [Hitsounds].osu");
+        std::fs::write(&map, "osu file format v14\n\n[Metadata]\nVersion:Hitsounds\n\n[HitObjects]\n").unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.update_preferences(|p| p.recent = vec![map.clone()]);
+        let mut start = Start::default();
+        let ctx = egui::Context::default();
+        let frame = |start: &mut Start, app: &mut Application| {
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                show(ui, app, start);
+            }).textures_delta.clear();
+        };
+        frame(&mut start, &mut app);
+        let rows = &start.disk.as_ref().expect("the first frame keeps the recent rows").recent;
+        assert_eq!(rows.len(), 1);
+        assert!(!rows[0].1, "the first frame must not read the .osu itself");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !start.disk.as_ref().is_some_and(|d| d.recent.first().is_some_and(|r| r.1)) {
+            assert!(std::time::Instant::now() < deadline, "the worker never marked the hitsound difficulty");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            frame(&mut start, &mut app);
+        }
+        assert_eq!(start.disk.as_ref().unwrap().recent, vec![(map, true, false)]);
+    }
 }
