@@ -136,6 +136,12 @@ impl DrumVstLiveHandle {
         }
     }
 
+    /// The cues the audio thread reads now, in schedule order (test read-back of `set_schedule`).
+    #[cfg(test)]
+    pub(crate) fn scheduled_cues(&self) -> Vec<DrumMidiCue> {
+        self.schedule.read().map(|guard| guard.clone()).unwrap_or_default()
+    }
+
     /// Maps MIDI note numbers (`0..=127`) to a choke group ID (`1..=255`, `0` clears).
     pub fn set_choke_groups(&self, groups: HashMap<u8, u8>) {
         for note in 0..128u8 {
