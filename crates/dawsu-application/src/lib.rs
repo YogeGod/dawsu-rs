@@ -58,6 +58,7 @@ mod keysound_ops;
 mod keysound_session;
 pub mod bounce_plan;
 pub mod preview_diff;
+pub mod mapset_overview;
 mod project;
 mod async_jobs;
 mod app_drum_vst;

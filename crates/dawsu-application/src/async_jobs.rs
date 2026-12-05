@@ -104,6 +104,7 @@ pub(crate) struct AsyncJobsState {
     sound_set_save_result: Option<Result<(), SaveSetError>>,
     pub(crate) keysounds_preview_rx: Option<mpsc::Receiver<KeysoundPreviewMsg>>,
     pub(crate) drum_presets: crate::drum_preset_jobs::DrumPresetJobs,
+    pub(crate) mapset_overview: crate::mapset_overview::OverviewJobs,
 }
 
 impl AsyncJobsState {
@@ -117,6 +118,7 @@ impl AsyncJobsState {
             || self.sound_set_save.is_some()
             || self.keysounds_preview_rx.is_some()
             || self.drum_presets.is_active()
+            || self.mapset_overview.is_active()
     }
 
     /// Both bounces share `Application::bounce_cancel`: a second one would reset a pending
@@ -657,6 +659,7 @@ impl Application {
 
     pub(crate) fn poll_async_jobs(&mut self) {
         self.poll_drum_preset_jobs();
+        self.poll_mapset_overview();
         if let Some(Ok((track_id, clip, gain))) =
             try_take_channel(&mut self.async_jobs.keysounds_preview_rx)
             && track_id.is_none_or(|tid| {
