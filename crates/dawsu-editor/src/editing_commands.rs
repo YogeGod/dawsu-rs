@@ -192,6 +192,11 @@ pub fn next_bookmark() -> CommandDefinition {
         .cubase("Transport|Locate Next Marker")
 }
 
+// Volume curves on the Overview (P3-05 S7, OD4-A): no default key, because `G` is Zoom out.
+pub fn toggle_group_editing() -> CommandDefinition {
+    def("toggleGroupEditing", "Group volume curve editing on / off")
+}
+
 /// Every plain command declared here (the snap family and the tool commands are separate).
 pub fn all() -> Vec<CommandDefinition> {
     vec![
@@ -222,5 +227,6 @@ pub fn all() -> Vec<CommandDefinition> {
         remove_bookmark(),
         previous_bookmark(),
         next_bookmark(),
+        toggle_group_editing(),
     ]
 }

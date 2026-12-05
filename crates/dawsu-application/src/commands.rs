@@ -850,6 +850,16 @@ pub fn catalogue() -> CommandCatalog<Application> {
         MouseAction { gesture: "Alt+drag in the volume lane", description: "Paint volumes." },
         MouseAction { gesture: "Shift+drag in the volume lane", description: "Draw a volume ramp." },
     ]);
+    registry.bind(
+        &kernel::toggle_group_editing(),
+        areas::HS_VOLUME,
+        |a| {
+            let group = a.volume_curves().group();
+            a.set_group_editing(group.xor(Some(dawsu_hitsounding::volume_group::GroupMode::Relative)));
+            Ok(())
+        },
+        None,
+    );
     crate::problems::bind_commands(&mut registry);
     CommandCatalog::build(registry)
         .expect("the application's command catalogue must have no clashes or unbound commands")

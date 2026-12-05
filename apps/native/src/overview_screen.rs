@@ -9,6 +9,7 @@
 pub(crate) mod rows;
 pub(crate) mod ruler;
 pub(crate) mod view;
+pub(crate) mod volume_header;
 pub(crate) mod volume_lane;
 
 use crate::Native;
@@ -59,6 +60,8 @@ pub(crate) enum Ask {
     Seek(f64),
     /// A volume curve gesture, undo or redo (P3-05 S6); never the document.
     Curve(volume_lane::Act),
+    /// Group editing or the reviewed Write (P3-05 S7); never the document.
+    Volume(volume_header::Ask),
 }
 
 /// The screen's state (native only, never in `Application`).
@@ -82,6 +85,8 @@ pub(crate) struct State {
     pub(crate) drawn_hits: usize,
     /// The unfolded `Vol` lanes and the curve drag (P3-05 S6).
     pub(crate) vol: volume_lane::LaneState,
+    /// The width the volume curve controls took last frame (P3-05 S7).
+    vol_controls_w: f32,
 }
 
 impl State {
@@ -179,7 +184,7 @@ impl Native {
     }
 
     /// The Overview's keys (§ 8.1 C1): Up/Down select, Enter opens, the editor's zoom keys zoom,
-    /// and only the Space, Save, Open and Help commands of the keymap run. Nothing else reaches the editor's keymap.
+    /// and only the Space, Save, Open, Help and Group editing commands of the keymap run. Nothing else reaches the editor's keymap.
     pub(crate) fn overview_keys(&mut self, ctx: &egui::Context) -> Option<Ask> {
         let ov = self.app.mapset_overview();
         let paths: Vec<PathBuf> = ov.rows.iter().map(|r| r.path.clone()).collect();
@@ -232,7 +237,7 @@ impl Native {
                 v.set_zoom(v.zoom * factor);
                 continue;
             }
-            let safe = self.app.keymap().commands_for(chord.combination()).any(|id| matches!(id, "play" | "stop" | "save" | "open" | "help" | "importOsz"));
+            let safe = self.app.keymap().commands_for(chord.combination()).any(|id| matches!(id, "play" | "stop" | "save" | "open" | "help" | "importOsz" | "toggleGroupEditing"));
             if safe {
                 self.app.key(chord);
             }
@@ -249,6 +254,7 @@ impl Native {
             Some(Ask::Curve(act)) => {
                 volume_lane::apply(&mut self.app, &mut self.overview.vol, act);
             }
+            Some(Ask::Volume(header)) => volume_header::apply(&mut self.app, header),
             None => {}
         }
     }
@@ -276,6 +282,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
     let anchor_name = ov.rows.iter().find(|r| Some(&r.path) == anchor.as_ref()).map_or_else(|| anchor.as_ref().and_then(|a| a.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), |r| r.version.clone());
     let selected = st.selected.as_ref().and_then(|s| ov.rows.iter().find(|r| &r.path == s));
     let mut ask = None;
+    let mut inline = true;
     ui.horizontal(|ui| {
         ui.set_height(32.0);
         ui.add_space(8.0);
@@ -308,12 +315,23 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
             if slider.has_focus() {
                 slider.surrender_focus();
             }
-            // One Undo and Redo pair for the volume curves while any Vol lane is open (P3-05 S6).
-            if let Some(act) = volume_lane::header_buttons(ui, app.volume_curves(), &mut st.vol) {
-                ask = Some(Ask::Curve(act));
+            // The volume curve controls stay on this row only when they clear the legend.
+            inline = ui.available_width() >= st.vol_controls_w + ui.spacing().item_spacing.x;
+            if inline && let Some(a) = volume_controls(ui, app, st) {
+                ask = Some(a);
             }
         });
     });
+    if !inline {
+        ui.horizontal(|ui| {
+            ui.set_height(28.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(a) = volume_controls(ui, app, st) {
+                    ask = Some(a);
+                }
+            });
+        });
+    }
     if ov.rows.is_empty() {
         ui.horizontal(|ui| {
             ui.add_space(8.0);
@@ -378,6 +396,24 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
             ask = volume_lane::under_row(ui, app, &st.view, &mut st.vol, diff, duration).or(ask.take());
         }
     });
+    ask
+}
+
+/// The volume curve controls, right to left: one Undo and Redo pair while any Vol lane is open
+/// (P3-05 S6), then Group, Absolute | Relative and "Write volume curves…" (P3-05 S7). Their width
+/// is kept so a narrow window puts them on a row of their own, never over the legend.
+fn volume_controls(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Option<Ask> {
+    let mut ask = None;
+    st.vol_controls_w = ui
+        .scope(|ui| {
+            if let Some(act) = volume_lane::header_buttons(ui, app.volume_curves(), &mut st.vol) {
+                ask = Some(Ask::Curve(act));
+            }
+            ask = volume_header::show(ui, app, !st.vol.open.is_empty()).map(Ask::Volume).or(ask.take());
+        })
+        .response
+        .rect
+        .width();
     ask
 }
 
