@@ -205,6 +205,17 @@ fn section_click_during_playback_suspends_follow() {
 }
 
 #[test]
+fn double_click_cycles_the_section_first_clicked_even_when_the_scroll_moves_it() {
+    let scratch = Scratch::new("ovl-section-narrow");
+    // A short section [1000, 1300]: the first click's scroll moves it away from the pointer.
+    let (mut harness, _) = open_with(&scratch, |t| t.replace("[Metadata]", "[Editor]\nBookmarks: 1000,1300\n\n[Metadata]"));
+    zoom_in(&mut harness);
+    let at = strip_at(&harness, 1100.0);
+    click_at(&mut harness, at, 2);
+    assert_eq!(cycle(&harness), (1000.0, 1300.0, true), "the cycle is the section under the first click");
+}
+
+#[test]
 fn overview_never_edits_with_solo_label_and_sections() {
     let scratch = Scratch::new("ovl-never-edits");
     let (mut harness, hard) = open_with(&scratch, with_bookmarks);

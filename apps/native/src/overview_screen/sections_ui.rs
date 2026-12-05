@@ -24,6 +24,9 @@ pub(crate) const LEAD: f64 = 0.1;
 pub(crate) struct Cache {
     token: Option<ViewStateToken>,
     sections: Vec<Section>,
+    /// The section the last single click picked: a double-click cycles it, because that click's
+    /// scroll may have moved another section under the pointer.
+    clicked: Option<Section>,
 }
 
 impl Cache {
@@ -32,6 +35,7 @@ impl Cache {
         if self.token != Some(token) {
             self.token = Some(token);
             self.sections = app.overview_sections();
+            self.clicked = None;
         }
         &self.sections
     }
@@ -62,7 +66,8 @@ pub(crate) fn align(view: &mut View, start: f64, duration: f64, now: f64) {
 
 /// The strip: returns its ask and the hovered section's x range, for the faint band over the rows.
 pub(crate) fn strip(ui: &mut egui::Ui, app: &Application, view: &View, cache: &mut Cache, duration: f64) -> (Option<Ask>, Option<(f32, f32)>) {
-    let sections = cache.get(app);
+    cache.get(app);
+    let sections = &cache.sections;
     if sections.is_empty() {
         return (None, None);
     }
@@ -103,8 +108,14 @@ pub(crate) fn strip(ui: &mut egui::Ui, app: &Application, view: &View, cache: &m
     let at = response.interact_pointer_pos().filter(|at| lane.contains(*at)).and_then(|at| section_at(sections, m.ms_at(at.x))).map(|i| sections[i]);
     let ask = match at {
         // egui also reports the second click of a double-click as a click: the cycle wins then.
-        Some(s) if response.double_clicked() => Some(Ask::SectionCycle { start: s.start, end: s.end }),
-        Some(s) if response.clicked() => Some(Ask::SectionScroll { start: s.start, duration }),
+        Some(s) if response.double_clicked() => {
+            let s = cache.clicked.take().unwrap_or(s);
+            Some(Ask::SectionCycle { start: s.start, end: s.end })
+        }
+        Some(s) if response.clicked() => {
+            cache.clicked = Some(s);
+            Some(Ask::SectionScroll { start: s.start, duration })
+        }
         _ => None,
     };
     (ask, band)
