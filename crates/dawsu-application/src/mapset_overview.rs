@@ -323,6 +323,9 @@ impl Application {
         let st = &mut self.async_jobs.mapset_overview;
         st.visible = visible;
         st.songs = songs;
+        if !visible {
+            self.clear_overview_solo(None); // a solo never outlives the panel
+        }
         self.poll_mapset_overview();
     }
 
@@ -341,6 +344,7 @@ impl Application {
         if matches!(result, crate::JobResult::Save { .. } | crate::JobResult::Output(_)) {
             self.async_jobs.mapset_overview.rerun_requested = true;
         }
+        self.overview_solo_before_open(result);
     }
 
     pub(crate) fn poll_mapset_overview(&mut self) {
@@ -367,17 +371,20 @@ impl Application {
         let previous = std::mem::replace(&mut st.seen_open, path.clone());
         let Some(path) = path else {
             st.reset(PathBuf::new());
+            self.overview_playback_follow_open(true);
             self.bump_view_revision();
             return;
         };
         let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        if folder != st.overview.folder {
+        let reset = folder != st.overview.folder;
+        if reset {
             st.reset(folder);
         } else if let Some(previous) = previous {
             // Discarded or unsaved edits must never stay in the old open row: re-read it.
             st.overview.rows.retain(|r| r.path != previous);
         }
         st.rerun_requested = true;
+        self.overview_playback_follow_open(reset);
         self.rebuild_open_row();
     }
 
@@ -520,6 +527,7 @@ impl Application {
         order_rows(&mut ov.rows, &ov.stars);
         ov.revision += 1;
         self.bump_view_revision();
+        self.overview_solo_after_publish(&old);
     }
 }
 
