@@ -5,12 +5,15 @@
 //! It is an encoder at the times of existing hit objects: it never reads audio and never creates,
 //! moves or deletes a hit object (osu! Ranking Criteria, AGENTS.md guardrail 2). It edits existing
 //! green-line volumes where it can, never writes a red line, never touches a line at or under 5 %
-//! and never adds a green line before the first red line. Circles and spinners that hold their own
-//! volume are left unchanged and counted (slice S1b writes them).
+//! and never adds a green line before the first red line. Inside the span, a circle or spinner
+//! that holds its own volume gets the curve value written into that volume part, and no green line
+//! (owner decision OD2-A, `own_volume.rs`). Own volumes of 1-5 %, Hold objects and slider node
+//! entries with their own volume are never changed and are reported.
 //!
 //! Before it returns, a self-check runs the hitsound rules on the output; any failure returns an
 //! error and no file.
 
+mod own_volume;
 mod place;
 #[cfg(test)]
 mod tests;
@@ -33,7 +36,7 @@ pub struct Raster {
     pub added: usize,
     /// Existing green lines whose volume was set.
     pub edited_lines: usize,
-    /// Hit-object lines changed (always 0 in this slice).
+    /// Hit-object lines changed: circles and spinners whose own volume was set to the curve.
     pub edited_objects: usize,
     /// Raw file times of sounds that keep their volume because no whole millisecond separates
     /// them from the sound before (or a mapper line splits a slider's head from its body).
@@ -41,9 +44,13 @@ pub struct Raster {
     /// Raw file times of sounds before the first timing line (or the first red line) whose
     /// target could not be met; they keep their volume.
     pub before_first_line: Vec<f64>,
-    /// Sounds that read a line at or under 5 %, or a slider node's own volume: never changed.
+    /// Sounds that read a line at or under 5 %, own volumes of 1-5 %, Hold objects and slider node
+    /// entries with their own volume: never changed.
     pub frozen: usize,
-    /// Circles and spinners that hold their own volume: left unchanged in this slice.
+    /// Raw file times of the frozen objects among them (own volumes of 1-5 %, Hold objects, slider
+    /// node entries with their own volume), in object order: reported, never written.
+    pub frozen_objects: Vec<f64>,
+    /// Circles and spinners that hold their own volume above 5 %, in or out of the span.
     pub own_volume: usize,
 }
 
@@ -84,8 +91,12 @@ enum Which {
 enum Class {
     /// No samples: plays nothing a line could change.
     DontCare,
-    /// A circle or spinner with its own volume.
+    /// A circle or spinner with its own volume above 5 %.
     OwnVolume,
+    /// A circle or spinner with an own volume of 1-5 % (or one the rules answer does not play).
+    OwnFrozen,
+    /// A Hold object: never written.
+    Hold,
     /// A slider node entry with its own volume.
     NodeVolume,
     /// Reads the green line in force at its lookup.
@@ -95,6 +106,10 @@ enum Class {
 #[derive(Debug, Clone)]
 struct Sound {
     which: Which,
+    /// The object's line.
+    line: LineId,
+    /// The object's own volume part (0 for sliders and when missing).
+    own: i32,
     first: f64,
     last: f64,
     /// Lazer time the curve is read at: the object, node or spinner end time.
@@ -121,6 +136,8 @@ pub fn rasterize(file: &OsuFile, curve: &VolumeEnvelope, folder_files: &[String]
     let pre = sounds(file, &objects);
 
     let (mut frozen, mut own_volume) = (0, 0);
+    let mut frozen_objects = Vec::new();
+    let mut writes = Vec::new();
     let mut expect = vec![Expect::Skip; pre.len()];
     let mut items = Vec::new();
     for (i, s) in pre.iter().enumerate() {
@@ -128,11 +145,26 @@ pub fn rasterize(file: &OsuFile, curve: &VolumeEnvelope, folder_files: &[String]
             Class::DontCare => {}
             Class::OwnVolume => {
                 own_volume += 1;
-                expect[i] = Expect::Old;
+                expect[i] = match curve.level_at(s.time) {
+                    Some(level) => {
+                        let target = level_volume(level);
+                        if target != s.own {
+                            writes.push((s.line, target));
+                        }
+                        Expect::Target(target)
+                    }
+                    None => Expect::Old,
+                };
             }
-            Class::NodeVolume => {
+            Class::OwnFrozen | Class::NodeVolume | Class::Hold => {
                 frozen += 1;
+                frozen_objects.push(s.time - offset);
                 expect[i] = Expect::Old;
+                let old = s.played[0];
+                if s.class == Class::Hold && s.own <= 0 && old > MINIMUM_PLAYED_VOLUME {
+                    // It reads the line: pinned to its volume, so no line it reads changes.
+                    items.push(place::Item { sound: i, first: s.first, last: s.last, time: s.time, target: old, old, body_old: old, unit: false, pinned: true });
+                }
             }
             Class::Line => {
                 let (old, body_old) = (s.played[0], *s.played.last().unwrap_or(&s.played[0]));
@@ -151,6 +183,12 @@ pub fn rasterize(file: &OsuFile, curve: &VolumeEnvelope, folder_files: &[String]
 
     let mut out = file.clone();
     let placed = place::place(&mut out, file, offset, items);
+    let hit: HashMap<LineId, HitObject> = file.hit_objects().into_iter().map(|o| (o.line(), o)).collect();
+    for (line, target) in &writes {
+        if !hit.get(line).is_some_and(|o| own_volume::write(&mut out, o, *target)) {
+            return Err(fail(None, "an object's own volume could not be written"));
+        }
+    }
     let (mut too_close, mut before_first_line) = (Vec::new(), Vec::new());
     for (i, kind) in &placed.reported {
         expect[*i] = Expect::Old;
@@ -161,7 +199,7 @@ pub fn rasterize(file: &OsuFile, curve: &VolumeEnvelope, folder_files: &[String]
         }
     }
     self_check(file, &out, folder_files, &objects, &pre, &expect, offset)?;
-    Ok(Raster { file: out, added: placed.added, edited_lines: placed.edited, edited_objects: 0, too_close, before_first_line, frozen, own_volume })
+    Ok(Raster { file: out, added: placed.added, edited_lines: placed.edited, edited_objects: writes.len(), too_close, before_first_line, frozen, frozen_objects, own_volume })
 }
 
 /// The volume a curve level writes: rounded and clamped to 6..=100 (plan § 8.1 M1).
@@ -177,9 +215,9 @@ fn volumes(samples: &[Sample]) -> Vec<i32> {
 fn sounds(file: &OsuFile, objects: &[ObjectAnswer]) -> Vec<Sound> {
     let hit: HashMap<LineId, HitObject> = file.hit_objects().into_iter().map(|o| (o.line(), o)).collect();
     let mut out = Vec::new();
-    let mut push = |which, first, last, time, played: Vec<i32>, class| {
+    let mut push = |which, line, own, first, last, time, played: Vec<i32>, class| {
         let class = if played.is_empty() { Class::DontCare } else { class };
-        out.push(Sound { which, first, last, time, played, class });
+        out.push(Sound { which, line, own, first, last, time, played, class });
     };
     for a in objects {
         let Some(o) = hit.get(&a.line) else { continue };
@@ -190,24 +228,34 @@ fn sounds(file: &OsuFile, objects: &[ObjectAnswer]) -> Vec<Sound> {
                 let body = volumes(&a.samples);
                 let start = a.start_time;
                 if node_own_volume(o, 0, n) {
-                    push(Which::Node(0), s.node_lookup_times[0], s.node_lookup_times[0], start, head, Class::NodeVolume);
-                    push(Which::Body, a.lookup_time, a.lookup_time, start, body, Class::Line);
+                    push(Which::Node(0), a.line, 0, s.node_lookup_times[0], s.node_lookup_times[0], start, head, Class::NodeVolume);
+                    push(Which::Body, a.line, 0, a.lookup_time, a.lookup_time, start, body, Class::Line);
                 } else {
                     let first = s.node_lookup_times.first().copied().unwrap_or(a.lookup_time);
-                    push(Which::Unit, first, a.lookup_time, start, [head, body].concat(), Class::Line);
+                    push(Which::Unit, a.line, 0, first, a.lookup_time, start, [head, body].concat(), Class::Line);
                 }
                 let repeats: Vec<&rules::Part> = s.parts.iter().filter(|p| p.kind == PartKind::Repeat).collect();
                 for i in 1..n {
                     let samples = if i == n - 1 { &s.tail_samples } else { repeats.get(i - 1).map_or(&s.tail_samples, |p| &p.samples) };
                     let t = s.node_lookup_times[i];
                     let class = if node_own_volume(o, i, n) { Class::NodeVolume } else { Class::Line };
-                    push(Which::Node(i), t, t, t - crate::lazer::control_points::CONTROL_POINT_LENIENCY, volumes(samples), class);
+                    push(Which::Node(i), a.line, 0, t, t, t - crate::lazer::control_points::CONTROL_POINT_LENIENCY, volumes(samples), class);
                 }
             }
             _ => {
-                let own = o.hit_sample().is_some_and(|h| h.volume > 0);
+                let own = own_volume::own_volume(o);
+                let played = volumes(&a.samples);
+                let class = if matches!(o.kind(), ObjectKind::Hold { .. }) {
+                    Class::Hold
+                } else {
+                    match own_volume::classify(own, &played) {
+                        own_volume::OwnClass::ReadsLine => Class::Line,
+                        own_volume::OwnClass::Frozen => Class::OwnFrozen,
+                        own_volume::OwnClass::Writable => Class::OwnVolume,
+                    }
+                };
                 let time = a.end_time.filter(|_| a.kind == Kind::Spinner).unwrap_or(a.start_time);
-                push(Which::Own, a.lookup_time, a.lookup_time, time, volumes(&a.samples), if own { Class::OwnVolume } else { Class::Line });
+                push(Which::Own, a.line, own, a.lookup_time, a.lookup_time, time, played, class);
             }
         }
     }

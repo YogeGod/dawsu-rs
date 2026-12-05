@@ -1,6 +1,6 @@
 # P2-02 workspace declutter, Pattern Stamp removal and P2-01b folding menus
 
-Status: **revision 1, after `/plan-review` (Changes requested: 0 critical, 4 major; all fixed below). Owner decisions 2026-12-03 recorded in §7.** Branch every slice from `main`.
+Status: **built.** S1-S6 merged; `roadmap-tasks.json` P2-02 and P2-01b `passes: true`. Revision 1 (after `/plan-review`, 0 critical, 4 major, all fixed below) and the owner decisions of 2026-12-03 are in §7.
 Source of truth: the vault's `DECISIONS.md` entries "Picture round: narrow top bar + default workspace (Yoge, 2026-12-03)" and "FIX-09 transport centering split out of P2-01". Picture-round plates: vault `design/p2-02-declutter-plates/round1-3.png`. The owner's Cubase screenshots set the zoom-slider placement.
 
 ## 1. Goal and non-goals

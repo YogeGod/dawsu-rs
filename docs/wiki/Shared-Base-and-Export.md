@@ -8,21 +8,21 @@ Once you have hitsounded one difficulty (such as `[Hard]` or `[Hitsounds]`), **d
 
 Use the **Shared Base layer** when you want one shared hitsound arrangement across multiple difficulties while keeping per-difficulty adjustments non-destructive.
 
-![dawsu! Shared Base layer modal](../screenshots/shared-base.png)
+![dawsu! Shared Base layer window](../screenshots/shared-base.png)
 
-### Live diff tabs
+### Overview tab
 
-- Toggle **Use Shared Base for this mapset** on and click **Capture current difficulty as Base** to snapshot the open difficulty's hitsound moments.
+- Turn on **Use the Shared Base for this mapset** and click **Capture this difficulty as the Base** to snapshot the open difficulty's hitsound moments.
 - Each difficulty tab and row shows live projection counts against the Base:
   - **Matched (`✓`):** Hits in the Base that land on an object in that difficulty within the match window.
   - **Empty (`○`):** Objects in that difficulty that do not yet have a hit in the Base.
   - **Orphaned (`!`):** Hits in the Base where that difficulty has no object (useful for catching extra rhythms from higher difficulties).
-- Adjust **Match leniency (ms)** (default `5 ms`), optionally check **Overwrite per-difficulty overrides**, and click **Apply Base to this difficulty** or **Apply Base to all difficulties**.
+- Adjust **Match within (ms)** (default `5`, at most `50`), optionally tick **Overwrite this difficulty's overrides**, then click **Apply to this difficulty** or **Apply to all difficulties**.
 - **Reset overrides** clears manual per-difficulty overrides on the open difficulty; **Clear Shared Base** removes the Shared Base for the mapset.
 
 ### Lane rules
 
-Switch to the **Lane rules** tab and pick any difficulty chip at the top to add non-destructive rules on top of the Shared Base without modifying other difficulties:
+Switch to the **Rules** tab and pick a difficulty at the top to add non-destructive rules on top of the Shared Base without modifying other difficulties:
 
 - **Mute lane** — silence a sample lane across the whole difficulty or within a `start–end ms` time range (for example, muting heavy claps during a quiet verse on `[Normal]`).
 - **Replace lane** — swap one sample lane for another across the whole difficulty or a time range.
@@ -30,10 +30,10 @@ Switch to the **Lane rules** tab and pick any difficulty chip at the top to add 
 
 ### Volume curve (green-line only)
 
-Switch to the **Volume curve** tab to shape loudness across your song without creating extra mixed `.wav` files:
+Switch to the **Volume** tab to shape loudness across your song without creating extra mixed `.wav` files:
 
 - Set **Scope** to **Whole mapset (shared)** or the open difficulty only (shown by its file name).
-- `Ctrl+click` anywhere on the graph (or enter a time in ms, a **Volume %**, and **Linear** / **Step**) to add a point. Click an existing point once to select it and click again to flip between **Linear** ramps and **Step** holds.
+- Click the graph (or set **Volume %** and click **Add point at the playhead**) to add a point. Each point either holds its volume until the next one (**Step**) or ramps to it (**Ramp**). **Delete** removes a point and **Clear curve** removes them all.
 - On export, dawsu! writes only `[TimingPoints]` green lines — zero extra sample files are generated for section volume changes.
 
 ## 2. Export Review (`Export…`)
@@ -62,6 +62,7 @@ Click **Export…** in the top bar (or **File → Export…**) to preview and ru
 - Click **▶ Listen** on any target card to audition how that difficulty will sound before writing a single file.
 - Inspect the **36-bin coverage strip** (`matched`, `unmatched`, `% covered`) and click **Diff +N / -M** to expand a section-by-section line diff of the exact `.osu` changes (cards with no text edits show **No .osu changes** or **Line endings only**).
 - Expand **Unused files dry-run** at the bottom to preview which stale dawsu!-created sample files can be cleaned up safely.
+- **Before you upload:** If you hitsounded in a temporary `[Hitsounds]` difficulty, keep it out of the upload. Move its `.osu` out of the mapset folder (keep a copy if you want to edit hitsounds later) before you submit. Mapset Verifier flags a leftover hitsound difficulty.
 - **Pre-write read-back check (`✓ Verified` / `✕ Check failed`):** Before any write runs, dawsu! re-parses the compiled output, checks structure, verifies envelope preservation, and confirms sample resolution. If any check fails, the sidebar displays **Read-back check failed — Export blocked** and refuses to write broken output to disk.
 
 ---

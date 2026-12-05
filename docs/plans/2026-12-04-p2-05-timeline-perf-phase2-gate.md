@@ -6,7 +6,7 @@
 - **Base:** `p2-04-s6-drop-watch` @ `eacc359`. P2-05 slices stack on P2-04, which merges into `phase-2-ui` after its GUI check.
 - **Review policy:** phase-batched; one catch-all `/ready-review` of `phase-2-ui` before the Phase 2 merge to `main`.
 
-**Spec:** [docs/MASTER_ROADMAP.md:105](../MASTER_ROADMAP.md) (`FIX-11`) and harness plan § p1-11:
+**Spec:** `docs/MASTER_ROADMAP.md:105` (`FIX-11`; removed in `a334afe`, read with `git show a334afe^:docs/MASTER_ROADMAP.md`) and harness plan § p1-11. Built: S1-S7 done, `roadmap-tasks.json` P2-05 `passes: true`:
 - culling;
 - a diamond mesh;
 - a waveform level-of-detail (LOD) pyramid;

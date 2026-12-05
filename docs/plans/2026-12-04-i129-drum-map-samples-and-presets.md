@@ -1,6 +1,6 @@
 # Plan: drum map samples and drum kit sample presets (issue #129)
 
-Status: REVISED after `/plan-review` (Changes requested; 1 Critical and 7 Major findings folded in, checked against the code 2026-12-04). Waiting for owner approval before any slice starts.
+Status: **built.** S1 (#246), S2-S5 (#249) and FU1/FU2 (R-S1) are merged. FU1/FU2 were lost in the a1a8bc7 snapshot and restored by R-FIX-DRUMROWS (#254). The FU1 Setup-Save hunk was not re-applied: Save with samples lives in `drum_setup_presets.rs`. Issue #129 is still open. Revised after `/plan-review` (1 Critical, 7 Major folded in).
 Issue: https://github.com/YogeGod/dawsu-rs/issues/129 (opened 2026-11-27, no body).
 
 ## 1. Goal and non-goals

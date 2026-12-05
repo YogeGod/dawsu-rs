@@ -597,6 +597,27 @@ mod tests {
     }
 
     #[test]
+    fn a_file_from_the_old_mapset_overview_panel_still_loads() {
+        // The old in-editor panel's two keys (P3-02 S2) are gone (R-OVX-DEL-OLDPANEL); a file that
+        // still carries them loads with every other key kept, and the next save drops them.
+        let fixture = Scratch::new("prefs_old_mapset_overview");
+        let root = fixture.path("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("preferences.json");
+        std::fs::write(&file, r#"{"show_browser":false,"right_zone_tab":"bookmarks","show_mapset_overview":true,"mapset_overview_height":150.0}"#).unwrap();
+        let mut app = crate::Application::headless_persistent(root.clone());
+        assert!(!app.preferences().show_browser, "the other keys load, not the defaults");
+        assert_eq!(app.preferences().right_zone_tab, "bookmarks");
+        app.update_preferences(|p| p.lane_names = !p.lane_names);
+        app.save_preferences();
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(!saved.contains("show_mapset_overview") && !saved.contains("mapset_overview_height"), "{saved}");
+        let reloaded = crate::Application::headless_persistent(root);
+        assert!(!reloaded.preferences().show_browser);
+        assert_eq!(reloaded.preferences().right_zone_tab, "bookmarks");
+    }
+
+    #[test]
     fn vst3_always_on_top_persists_and_initializes_vst3_manager_on_boot() {
         let fixture = Scratch::new("prefs_vst3_topmost");
         let root = fixture.path("data");

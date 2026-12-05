@@ -11,6 +11,7 @@ mod lane_selection;
 mod lane_bulk;
 mod lane_drop;
 mod lane_folders;
+mod overview_playback;
 mod live_reload_and_paint;
 mod project_workflow_a;
 mod project_workflow_b;
@@ -19,6 +20,8 @@ mod samples_and_stems;
 mod problem_cursor;
 mod track_event_colors;
 mod volume_curve_probe;
+mod volume_curves;
+mod volume_write;
 
 fn open(app: &mut Application, path: PathBuf) {
     app.request_open(path);

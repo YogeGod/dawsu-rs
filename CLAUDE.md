@@ -2,7 +2,7 @@
 
 # dawsu-rs — Agent Operating Manual
 
-Windows Rust + egui 0.37 osu! hitsounding & keysounding DAW (`E:/GitHub/dawsu-rs`). The UI app is `apps/native` (package `dawsu-native`).
+Windows Rust + egui 0.37 osu! hitsounding & keysounding DAW (GitHub `YogeGod/dawsu-rs`; local checkout path in `AGENTS.local.md`). The UI app is `apps/native` (package `dawsu-native`).
 Model policy: Opus 5.5 (`opus`) for all slices and subagents (`medium` default effort; `high` on complex DSP/rendering slices; `low` on `crate-scout`).
 
 ## Build & Verify Commands (Prefer Targeted Crate Scope)
@@ -26,6 +26,8 @@ When compacting, preserve: active slice ID from `roadmap-tasks.json`, modified f
 @CLAUDE.queue.md
 
 ## Ravenseat overrides (these win over CLAUDE.queue.md)
-- **PR branches may be pushed.** Every change merges into `main` through a GitHub PR, so the main session pushes PR branches matching `push.allowBranches` in `queue.config.json`. `queue/*` track branches stay local; `main` keeps Ravenseat's batch push rules. Overrides CLAUDE.queue.md line 64 ("Never push other branches than the base branch").
+- **PR branches may be pushed.** Every change merges into `main` through a GitHub PR, so the main session pushes PR branches matching `push.allowBranches` in `queue.config.json`. `queue/*` track branches stay local; `main` keeps Ravenseat's batch push rules. Overrides CLAUDE.queue.md line 63 ("Never push other branches than the base branch").
 - **Replies still end with the next-step popup.** Owner questions about queue tasks stay non-blocking (one chat line, recommendation first), but every reply ends with the global next-step popup. Overrides CLAUDE.queue.md line 18 ("never a blocking dialog").
-- **Compaction is not silent.** Say once in one line when a handover note is written or a new session is advisable. Overrides CLAUDE.queue.md line 29 ("Compaction is silent").
+- **Compaction is not silent.** Say once in one line when a handover note is written or a new session is advisable. Overrides CLAUDE.queue.md line 28 ("Compaction is silent").
+- **Plain words for the owner.** Anything said to the owner about the queue, roadmap or a change follows `docs/queue/plain-words.md` (project file, not vendored).
+- **Owner edit in vendored docs.** `docs/queue/mission-template.md` lines 144-145 ("Change only the lines the mission needs ...") are the owner's own lines. Re-apply them after every Ravenseat docs update.

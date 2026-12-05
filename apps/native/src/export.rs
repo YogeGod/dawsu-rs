@@ -471,6 +471,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
         if app.is_playing() {
             export.listen_saw_playing = true;
         } else if export.listen_saw_playing {
+            app.stop_export_listen();
             export.listening_target = None;
             export.listen_saw_playing = false;
         }
@@ -1612,5 +1613,38 @@ mod tests {
         assert!(!preview_is_mine(sent.as_ref(), None, &key_a), "no preview returned yet");
         assert_ne!(key_a, key_b, "changing an option changes the preview key");
         assert!(!preview_is_mine(sent.as_ref(), None, &key_b));
+    }
+
+    /// A target preview that ends by itself (or with Stop) runs `stop_export_listen`, so the
+    /// editor's (or the soloed) cues play again on the next Play (plan P3-04 § 8.1 MJ1).
+    #[test]
+    fn natural_preview_end_calls_stop_export_listen() {
+        let scratch = dawsu_test_support::Scratch::new("export-natural-preview-end");
+        let map = |v: &str| {
+            format!("osu file format v14\n[General]\nMode:0\n[Metadata]\nVersion:{v}\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n")
+        };
+        let open = scratch.path("Song (m) [Open].osu");
+        std::fs::write(&open, map("Open")).unwrap();
+        std::fs::write(scratch.path("Song (m) [Hard].osu"), map("Hard")).unwrap();
+        let mut app = Application::headless();
+        app.request_open(open);
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let target = app.export_targets().into_iter().find(|p| p.ends_with("Song (m) [Hard].osu")).unwrap();
+        app.listen_export_target(&target).unwrap();
+        assert!(app.overview_export_preview());
+        app.stop();
+        let mut export = Export { open: true, ..Export::default() };
+        export.for_map = app.document().map(|d| d.path.clone());
+        export.listening_target = Some(target);
+        export.listen_saw_playing = true;
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| window(ui.ctx(), &mut app, &mut export));
+        out.textures_delta.clear();
+        assert!(export.listening_target.is_none(), "the natural-stop branch ran");
+        assert!(!app.overview_export_preview(), "the preview's end restores the playback target");
     }
 }

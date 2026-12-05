@@ -16,6 +16,10 @@ use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 pub mod sections;
+mod playback_target;
+pub mod volume_curves;
+pub mod volume_write;
+pub use playback_target::{ListeningTo, PlaybackTarget, resolve_target};
 
 /// Same limit as `preview_diff::MAX_SIBLING_OSU_BYTES`: larger `.osu` files get no row.
 const MAX_SIBLING_OSU_BYTES: u64 = 32 * 1024 * 1024;
@@ -249,6 +253,8 @@ pub(crate) struct OverviewJobs {
     pending_key: Option<((u64, u64), Instant)>,
     song_end: f64,
     pub(crate) debounce: Duration,
+    pub(crate) playback: playback_target::PlaybackState,
+    pub(crate) volume_curves: volume_curves::VolumeCurvesState,
     /// Test gate: how many jobs may publish their rows.
     #[cfg(test)]
     pub(crate) permits: Arc<std::sync::atomic::AtomicUsize>,
@@ -273,6 +279,8 @@ impl Default for OverviewJobs {
             pending_key: None,
             song_end: 0.0,
             debounce: OPEN_ROW_DEBOUNCE,
+            playback: Default::default(),
+            volume_curves: Default::default(),
             #[cfg(test)]
             permits: Arc::new(usize::MAX.into()),
             #[cfg(test)]
@@ -293,6 +301,7 @@ impl OverviewJobs {
 
     /// Drops the overview and any in-flight job (another folder opened, or the map closed).
     fn reset(&mut self, folder: PathBuf) {
+        self.volume_curves.reset(&folder);
         self.cancel.store(true, AtomicOrdering::Relaxed);
         self.job = None;
         self.job_skipped = None;
@@ -310,7 +319,7 @@ impl Application {
 
     /// A summary job is running (native repaints while it does).
     pub fn mapset_overview_in_flight(&self) -> bool {
-        self.async_jobs.mapset_overview.job.is_some()
+        self.async_jobs.mapset_overview.job.is_some() || self.async_jobs.mapset_overview.playback.job_running() || self.volume_curves_in_flight()
     }
 
     /// Called by the panel every frame: `visible` false runs no job and no star lookup; `songs`
@@ -319,6 +328,9 @@ impl Application {
         let st = &mut self.async_jobs.mapset_overview;
         st.visible = visible;
         st.songs = songs;
+        if !visible {
+            self.clear_overview_solo(None); // a solo never outlives the panel
+        }
         self.poll_mapset_overview();
     }
 
@@ -337,6 +349,7 @@ impl Application {
         if matches!(result, crate::JobResult::Save { .. } | crate::JobResult::Output(_)) {
             self.async_jobs.mapset_overview.rerun_requested = true;
         }
+        self.overview_solo_before_open(result);
     }
 
     pub(crate) fn poll_mapset_overview(&mut self) {
@@ -345,6 +358,8 @@ impl Application {
         }
         self.overview_follow_open_document();
         self.receive_overview_msgs();
+        self.poll_overview_listen();
+        self.poll_volume_curves();
         if !self.async_jobs.mapset_overview.visible {
             return;
         }
@@ -362,17 +377,20 @@ impl Application {
         let previous = std::mem::replace(&mut st.seen_open, path.clone());
         let Some(path) = path else {
             st.reset(PathBuf::new());
+            self.overview_playback_follow_open(true);
             self.bump_view_revision();
             return;
         };
         let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        if folder != st.overview.folder {
+        let reset = folder != st.overview.folder;
+        if reset {
             st.reset(folder);
         } else if let Some(previous) = previous {
             // Discarded or unsaved edits must never stay in the old open row: re-read it.
             st.overview.rows.retain(|r| r.path != previous);
         }
         st.rerun_requested = true;
+        self.overview_playback_follow_open(reset);
         self.rebuild_open_row();
     }
 
@@ -515,6 +533,7 @@ impl Application {
         order_rows(&mut ov.rows, &ov.stars);
         ov.revision += 1;
         self.bump_view_revision();
+        self.overview_solo_after_publish(&old);
     }
 }
 

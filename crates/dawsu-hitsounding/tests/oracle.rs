@@ -4,9 +4,10 @@
 //! of an object that a map's hitsounds set (ADR 0036 lists the spinner's end).
 
 use dawsu_hitsounding::rules::{answer, Answer, Kind, ObjectAnswer, PartKind, Sample};
+use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint, LEVEL_MIN_VOLUME, MAX_ENVELOPE_VOLUME};
 use dawsu_osu_format::OsuFile;
 use dawsu_test_support::serde_json::Value;
-use dawsu_test_support::{oracle_case_files, oracle_result, oracle_results_dir, save_pack_files};
+use dawsu_test_support::{oracle_case_files, oracle_cases_dir, oracle_result, oracle_results_dir, save_pack_files};
 use std::path::{Path, PathBuf};
 
 const TOLERANCE_MS: f64 = 0.01;
@@ -157,9 +158,106 @@ fn every_save_pack_map_matches_lazer() {
 #[test]
 fn the_hand_made_slider_velocity_cases_match_lazer() {
     // before-first-line, at-red-and-green-pair, after-red-following-green, green-before-first-red,
-    // slider-node-long-entries (a node entry's own index, volume and file name)
-    assert_eq!(oracle_case_files().len(), 5);
+    // slider-node-long-entries (a node entry's own index, volume and file name), and the
+    // rasterizer's outputs (plan P3-05 § 8.3 S2): raster-before-first-red, raster-own-volume-circles,
+    // raster-ramp-circles, raster-red-in-span, raster-slider-tail-mute
+    assert_eq!(oracle_case_files().len(), 10);
     assert_agrees("oracle-cases", oracle_case_files(), &oracle_results_dir());
+}
+
+/// The rasterizer oracle cases: `(name, curve, kept sounds, covered sound count)`. The curves repeat
+/// those in `tests/volume_raster.rs` (`raster_cases`), which writes the committed outputs. A kept
+/// sound is `(lazer time, volume it played before rasterizing)`: frozen, reported or outside the span.
+type RasterCase = (&'static str, VolumeEnvelope, &'static [(f64, i64)], usize);
+
+fn raster_cases() -> Vec<RasterCase> {
+    let pt = |time_ms, volume, curve| VolumePoint { time_ms, volume, curve };
+    vec![
+        // 8 circles under a ramp 100 -> 40.
+        ("raster-ramp-circles", VolumeEnvelope::new(vec![pt(1000, 100, CurveKind::Linear), pt(1700, 40, CurveKind::Step)]), &[], 8),
+        // A slider whose tail reads a mapper's 5 % line inside the span: the tail stays muted.
+        ("raster-slider-tail-mute", VolumeEnvelope::new(vec![pt(900, 50, CurveKind::Step), pt(2000, 50, CurveKind::Step)]), &[(1357.142857142857, 5)], 2),
+        // A red line (70 %) in the middle of the span, with a circle on it.
+        ("raster-red-in-span", VolumeEnvelope::new(vec![pt(1000, 100, CurveKind::Linear), pt(1900, 40, CurveKind::Step)]), &[], 6),
+        // Own volumes 40 and 70 in the span (written), 3 % (frozen), 40 after the span; one circle reads the line.
+        ("raster-own-volume-circles", VolumeEnvelope::new(vec![pt(900, 90, CurveKind::Linear), pt(2000, 30, CurveKind::Step)]), &[(1400.0, 3), (3000.0, 40)], 3),
+        // Two circles before the first red line (80 %) with differing targets: reported, they keep 80.
+        ("raster-before-first-red", VolumeEnvelope::new(vec![pt(400, 30, CurveKind::Linear), pt(1600, 90, CurveKind::Step)]), &[(500.0, 80), (700.0, 80)], 2),
+    ]
+}
+
+/// Every sound lazer plays for one hit object: `(time, sample volumes)`. A slider's head, body and
+/// sliding samples are one sound at its start; repeats and the tail are their own. Ticks are not
+/// sounds the rasterizer sets. A slider's `auxiliary_samples` are its sliding and tail samples
+/// together (lazer's `Slider.AuxiliarySamples`), so they are read from those lists instead.
+fn lazer_sounds(o: &Value) -> Vec<(f64, Vec<i64>)> {
+    let vols = |v: &Value| v.as_array().map(|a| a.iter().map(|s| s["volume"].as_i64().unwrap()).collect::<Vec<_>>()).unwrap_or_default();
+    let start = number(&o["start_time"]);
+    match o["type"].as_str().unwrap() {
+        "Slider" => {
+            let mut head = [vols(&o["samples"]), vols(&o["sliding_samples"])].concat();
+            let mut tail = vols(&o["tail_samples"]);
+            let mut repeats = Vec::new();
+            for n in o["nested"].as_array().unwrap() {
+                match n["type"].as_str().unwrap() {
+                    "SliderHeadCircle" => head.extend(vols(&n["samples"])),
+                    "SliderRepeat" => repeats.push((number(&n["start_time"]), vols(&n["samples"]))),
+                    "SliderTailCircle" => tail.extend(vols(&n["samples"])),
+                    _ => {}
+                }
+            }
+            [vec![(start, head)], repeats, vec![(number(&o["end_time"]), tail)]].concat()
+        }
+        "Spinner" => vec![(number(&o["end_time"]), vols(&o["samples"]))],
+        _ => vec![(start, vols(&o["samples"]))],
+    }
+}
+
+#[test]
+fn rasterized_cases_play_curve_volumes_in_lazer() {
+    let cases = raster_cases();
+    assert_eq!(cases.len(), 5);
+    let mut all = Vec::new();
+    for (name, curve, kept, covered_count) in cases {
+        let file_name = format!("{name}.osu");
+        let bytes = std::fs::read(oracle_cases_dir().join(&file_name)).unwrap();
+        let lazer = oracle_result(&oracle_results_dir(), "oracle-cases", &file_name, &bytes);
+        let (mut covered, mut kept_seen) = (0, 0);
+        for o in lazer["hit_objects"].as_array().unwrap() {
+            for (time, volumes) in lazer_sounds(o).into_iter().filter(|(_, v)| !v.is_empty()) {
+                let expected = match kept.iter().find(|(t, _)| (t - time).abs() < 1.0) {
+                    Some((_, old)) => {
+                        kept_seen += 1;
+                        *old
+                    }
+                    None => {
+                        covered += 1;
+                        let Some(level) = curve.level_at(time) else {
+                            all.push(format!("{name}: the sound at {time} is outside the span but not listed as kept"));
+                            continue;
+                        };
+                        i64::from((level.round() as u32).clamp(LEVEL_MIN_VOLUME, MAX_ENVELOPE_VOLUME))
+                    }
+                };
+                for (i, v) in volumes.iter().enumerate() {
+                    if *v != expected {
+                        all.push(format!("{name}: sound at {time} sample {i}: lazer plays {v}, expected {expected}"));
+                    }
+                }
+            }
+        }
+        if (covered, kept_seen) != (covered_count, kept.len()) {
+            all.push(format!("{name}: {covered} covered and {kept_seen} kept sounds, expected {covered_count} and {}", kept.len()));
+        }
+        // No green line strictly before the first red line.
+        let file = OsuFile::read(bytes).file;
+        let lines = file.timing_points();
+        let first_red = lines.iter().filter(|t| t.uninherited()).map(|t| t.time()).fold(f64::INFINITY, f64::min);
+        if let Some(green) = lines.iter().find(|t| !t.uninherited() && t.time() < first_red) {
+            all.push(format!("{name}: a green line at {} comes before the first red line at {first_red}", green.time()));
+        }
+    }
+    assert!(all.is_empty(), "{} disagreements with lazer:\n{}", all.len(), all.join("\n"));
 }
 
 /// The local corpus (not committed, ADR 0026 point 2). Set `DAWSU_CORPUS` to its folder and run

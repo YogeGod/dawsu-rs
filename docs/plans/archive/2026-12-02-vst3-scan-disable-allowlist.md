@@ -1,6 +1,6 @@
 # Plan: VST3 Plugin Scan Disable / Allowlist
 
-Status: revised after 2 independent `/plan-review` passes (0 Critical remaining; all Pass-1 and Pass-2 findings addressed) — waiting for user approval before implementation.
+Status: **archived unbuilt.** It was never approved or implemented: no `disabled_vst3_paths` exists in the code. The crash/timeout blacklist (`crates/dawsu-audio-instruments/src/scanner.rs`) is the only scan filter. It had been revised after 2 independent `/plan-review` passes (0 Critical remaining).
 
 Base branch: `t3/vst3-scan-disable-allowlist` at `origin/main` (`cd18589`, post-PR #189).
 

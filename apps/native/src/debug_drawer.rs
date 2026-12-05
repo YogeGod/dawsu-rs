@@ -38,11 +38,7 @@ impl crate::Native {
     /// Creates a `Native` shell for `apps/ui-workbench` with zero network/audio overhead.
     pub fn new_workbench(mut app: dawsu_application::Application) -> Self {
         app.update_preferences(|p| p.auto_check_updates = false);
-        let mut native = Self::new(
-            app,
-            std::sync::Arc::new(dawsu_updater::StagedUpdate::default()),
-            1.0,
-        );
+        let mut native = Self::new(app, std::sync::Arc::new(dawsu_updater::StagedUpdate::default()), 1.0);
         native.start.home = false;
         native
     }
@@ -127,32 +123,21 @@ impl DebugDrawer {
             .resizable(true)
             .show(ctx, |ui| {
                 crate::gpu_memory::allocator_ui(ui);
-                ui.separator();
-                // egui's `Style::debug` only exists in debug builds (`debug_assertions`).
+                // egui only has `Style::debug` in debug builds (`#[cfg(debug_assertions)]`).
                 #[cfg(debug_assertions)]
                 {
+                    ui.separator();
                     ui.heading("egui DebugOptions");
                     let mut debug = ui.style().debug;
                     let mut changed = false;
-                    changed |= ui
-                        .checkbox(&mut debug.debug_on_hover, "Debug on hover")
-                        .changed();
-                    changed |= ui
-                        .checkbox(&mut debug.show_expand_width, "Show expand width")
-                        .changed();
-                    changed |= ui
-                        .checkbox(&mut debug.show_expand_height, "Show expand height")
-                        .changed();
+                    changed |= ui.checkbox(&mut debug.debug_on_hover, "Debug on hover").changed();
+                    changed |= ui.checkbox(&mut debug.show_expand_width, "Show expand width").changed();
+                    changed |= ui.checkbox(&mut debug.show_expand_height, "Show expand height").changed();
                     changed |= ui.checkbox(&mut debug.show_resize, "Show resize").changed();
                     changed |= ui
-                        .checkbox(
-                            &mut debug.show_interactive_widgets,
-                            "Show interactive widgets",
-                        )
+                        .checkbox(&mut debug.show_interactive_widgets, "Show interactive widgets")
                         .changed();
-                    changed |= ui
-                        .checkbox(&mut debug.show_widget_hits, "Show widget hits")
-                        .changed();
+                    changed |= ui.checkbox(&mut debug.show_widget_hits, "Show widget hits").changed();
                     if changed {
                         ctx.all_styles_mut(|s| s.debug = debug);
                     }
@@ -162,24 +147,21 @@ impl DebugDrawer {
                 ui.heading("Theme Tokens (live)");
                 let mut pal = theme::palette();
                 let mut pal_changed = false;
-                egui::Grid::new("debug-palette-grid")
-                    .num_columns(2)
-                    .spacing([12.0, 4.0])
-                    .show(ui, |ui| {
-                        pal_changed |= color_row(ui, "canvas", &mut pal.canvas);
-                        pal_changed |= color_row(ui, "panel", &mut pal.panel);
-                        pal_changed |= color_row(ui, "chrome", &mut pal.chrome);
-                        pal_changed |= color_row(ui, "control", &mut pal.control);
-                        pal_changed |= color_row(ui, "border", &mut pal.border);
-                        pal_changed |= color_row(ui, "text", &mut pal.text);
-                        pal_changed |= color_row(ui, "secondary", &mut pal.secondary);
-                        pal_changed |= color_row(ui, "muted", &mut pal.muted);
-                        pal_changed |= color_row(ui, "disabled", &mut pal.disabled);
-                        pal_changed |= color_row(ui, "accent", &mut pal.accent);
-                        pal_changed |= color_row(ui, "accent_ink", &mut pal.accent_ink);
-                        pal_changed |= color_row(ui, "error", &mut pal.error);
-                        pal_changed |= color_row(ui, "warning", &mut pal.warning);
-                    });
+                egui::Grid::new("debug-palette-grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
+                    pal_changed |= color_row(ui, "canvas", &mut pal.canvas);
+                    pal_changed |= color_row(ui, "panel", &mut pal.panel);
+                    pal_changed |= color_row(ui, "chrome", &mut pal.chrome);
+                    pal_changed |= color_row(ui, "control", &mut pal.control);
+                    pal_changed |= color_row(ui, "border", &mut pal.border);
+                    pal_changed |= color_row(ui, "text", &mut pal.text);
+                    pal_changed |= color_row(ui, "secondary", &mut pal.secondary);
+                    pal_changed |= color_row(ui, "muted", &mut pal.muted);
+                    pal_changed |= color_row(ui, "disabled", &mut pal.disabled);
+                    pal_changed |= color_row(ui, "accent", &mut pal.accent);
+                    pal_changed |= color_row(ui, "accent_ink", &mut pal.accent_ink);
+                    pal_changed |= color_row(ui, "error", &mut pal.error);
+                    pal_changed |= color_row(ui, "warning", &mut pal.warning);
+                });
                 if pal_changed {
                     theme::set_palette(ctx, pal);
                 }
@@ -219,11 +201,7 @@ impl DebugDrawer {
                     }
                 });
                 if !self.status.is_empty() {
-                    ui.label(
-                        egui::RichText::new(&self.status)
-                            .small()
-                            .color(theme::palette().muted),
-                    );
+                    ui.label(egui::RichText::new(&self.status).small().color(theme::palette().muted));
                 }
             });
         self.open = open;

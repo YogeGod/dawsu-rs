@@ -1,6 +1,6 @@
 # Roadmap to v2.0 and an autonomous Opus slice harness
 
-Status: **draft, awaiting approval**. Stage 1 of plan, then review, then ready. No code changes yet.
+Status: **superseded.** The harness (Phase H) was dropped (plan entry PL-HARNESS, drop); work runs through the Ravenseat queue instead. Phases 0-2 shipped under the `roadmap-tasks.json` ids P0-01 to P2-05, which differ from this plan's P1-xx numbering. Phases 3-5 live in plan entries PL-P3-01 to PL-P5-04. Kept for its acceptance criteria.
 Date: 2026-12-03. Baseline: `main` @ `44f9b73`, workspace `1.6.0-alpha.1`.
 Supersedes: `C:\Users\yogem\Downloads\dawsu_rs_opus_5_5_autonomous_plan_harness.md` (rejected in review on 2026-12-03: wrong crate names, a gate the agent certifies itself, no acceptance criteria, and CLAUDE.md overwritten).
 Product source of truth: the "Master Manifesto & Roadmap (v1.6.0-alpha.2 to v2.0)" pasted on 2026-12-03, with one exception: the user decided to **remove** Drum Detection and Node Graph entirely rather than quarantine them.
@@ -156,7 +156,7 @@ Dropped:
 ### 3.4 Runner (`run-roadmap.ps1`)
 
 **Preflight.** All of these must hold:
-1. The runner is running inside the dedicated harness worktree (`E:/GitHub/dawsu-rs-roadmap`, created with `tools/setup-worktree.ps1`). It refuses to run in the main checkout.
+1. The runner is running inside the dedicated harness worktree (`F:/GitHub/dawsu-rs-roadmap`, created with `tools/setup-worktree.ps1`). It refuses to run in the main checkout.
 2. It is on `roadmap/phase-N`, and `git status --porcelain` is empty.
 3. Each `roadmap/phase-N` is cut from `main` only after the previous phase's PR has merged. For phase ≥ 1: `git merge-base --is-ancestor <PR #206 merge sha> HEAD`.
 4. Pinned harness: `gate.mjs`, `validate-ledger.mjs`, `tools/verify-handoff.mjs`, `tools/roadmap/claude-settings.json`, `AGENT-PROTOCOL.md` and `tasks.json` are copied from `roadmap/phase-N` (`git show`) into `.claude/state/harness/`. **Everything below runs from that copy.**

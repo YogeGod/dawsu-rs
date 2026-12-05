@@ -10,6 +10,7 @@ use dawsu_osu_format::{OsuFile, SaveOutcome};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+mod volume_plan;
 
 /// Maximum number of individual changed lines returned per `.osu` file diff so huge diffs stay fast.
 pub const DEFAULT_DIFF_MAX_LINES: usize = 200;

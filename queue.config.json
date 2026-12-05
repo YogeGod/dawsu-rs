@@ -25,7 +25,7 @@
       "cargo test -p dawsu-application --test stale_job_status --locked --quiet"
     ],
     "full": [
-      "node tools/verify-handoff.mjs --auto --nextest"
+      "node tools/verify-handoff.mjs --nextest"
     ],
     "precheck": null,
     "precheckBudgetSec": 120,
@@ -309,7 +309,8 @@
     "roadmapLayout": "auto",
     "roadmapFoldAfter": 8,
     "leadFromDocument": true,
-    "searchDocuments": true
+    "searchDocuments": true,
+    "inboxTriage": "idle"
   },
   "planBackup": null,
   "documentFolders": [
@@ -450,7 +451,10 @@
     "mascot": "chatty",
     "showCloud": true,
     "blockedColumn": false,
-    "panelMode": "float"
+    "panelMode": "beside",
+    "quickFilters": true,
+    "structuredSearch": true,
+    "titleCount": true
   },
   "_updates": "check: look for a newer ravenseat on GitHub at most once per 24 hours (a plain GET, nothing about you is sent). The board shows a banner, ravenseat show and doctor one line; show only reads the cache. false turns it off (so does the old name board.updateCheck false); it never stops any work.",
   "updates": {
@@ -460,15 +464,18 @@
   "features": {
     "plans": true,
     "plans.legal": false,
-    "plans.launch": false,
+    "plans.launch": true,
     "plans.documents": true,
     "focus": true,
     "statistics": true,
     "cloud": false,
     "follow": false
   },
-  "ownerQuestions": {"mode":"remind"},
+  "ownerQuestions": {"mode":"remind", "format": "plain", "reminder": "ladder"},
   "learning": {"proposals":true},
   "processGuard": {"autoKill":true},
-  "awayLoop": {"offer":true}
+  "awayLoop": {"offer":true},
+  "issues": {"onPush":"comment"},
+  "shape": {"nudge":"always-shape"},
+  "contextGuard": {"stopOrchestratorK":550, "windDownK": 350}
 }

@@ -1,6 +1,6 @@
 # MAP: dawsu! Pure-Rust Migration Log (Completed)
 
-> **Status (2026-12-03):** Migration completed and shipped in `v1.6.0-alpha.1` (19 workspace crates in root `Cargo.toml`, `apps/native` sole frontend). For active roadmap and current crate map, see [docs/MASTER_ROADMAP.md](../docs/MASTER_ROADMAP.md) and [HANDOFF.md](HANDOFF.md). The wave table below is preserved as historical record.
+> **Status (2026-12-03):** Migration completed and shipped in `v1.6.0-alpha.1` (`apps/native` sole frontend). For the active plan see the plan register (`ravenseat plan show`); for the current crate map see [HANDOFF.md](HANDOFF.md). The wave table below is preserved as historical record.
 
 Goal (historical): `apps/native` (egui) replaces the legacy frontend. Decisions: [DECISIONS.md](DECISIONS.md) (ADR-001 to ADR-007).
 Inventory and risks from `rust-anything analyze`: [research/analyze-2026-11-29.md](research/analyze-2026-11-29.md).
@@ -69,7 +69,7 @@ dependency (ADR-006).
 ## Out of scope
 
 - The C++ VST3 host (ADR-004).
-- `tools/` test harness scripts (everyday-check, mv-oracle): they test the Tauri app and retire with it.
+- `tools/everyday-check`: it tested the Tauri app and retired with it. `tools/mv-oracle` stays live: `crates/dawsu-application/tests/mv_cases.rs` feeds it.
 
 ## Open questions
 

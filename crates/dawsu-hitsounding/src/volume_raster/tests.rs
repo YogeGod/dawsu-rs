@@ -471,14 +471,135 @@ fn object_count_times_and_samples_are_unchanged() {
 }
 
 #[test]
-fn own_volume_objects_are_left_and_counted() {
+fn own_volume_objects_outside_the_span_are_left_and_counted() {
+    // S1a pinned every own-volume object as left; S1b writes those inside the span (tests below),
+    // so this keeps only the out-of-span case.
     let file = map(&[RED], &["256,192,1000,1,0,0:0:0:40:", "256,192,1500,8,0,1800,0:0:0:30:", "256,192,1900,1,0,0:0:0:0:"]);
-    let r = run(&file, &flat(900, 2000, 50));
+    let r = run(&file, &flat(1900, 2000, 50));
     assert_eq!(r.own_volume, 2);
     assert_eq!(r.edited_objects, 0);
     assert_eq!(format!("{:?}", r.file.hit_objects()), format!("{:?}", file.hit_objects()));
     let v: Vec<i32> = objects(&r.file).iter().map(|o| o.samples[0].played_volume).collect();
     assert_eq!(v, vec![40, 30, 50]);
+}
+
+fn text(file: &OsuFile) -> String {
+    String::from_utf8(file.to_bytes()).expect("utf-8")
+}
+
+fn head_played(file: &OsuFile, t: f64) -> i32 {
+    let o = objects(file).into_iter().find(|o| o.start_time == t).expect("object");
+    o.slider.expect("slider").parts.iter().find(|p| p.kind == PartKind::Head).expect("head").samples[0].played_volume
+}
+
+#[test]
+fn own_volume_circle_gets_its_field_set_and_no_line() {
+    let file = map(&[RED], &["256,192,1000,1,0,0:0:0:40:", "256,192,1500,1,2,1:2:3:70:"]);
+    let r = run(&file, &flat(900, 2000, 50));
+    assert_eq!((r.added, r.edited_lines, r.edited_objects, r.own_volume), (0, 0, 2, 2));
+    assert_eq!(r.file.timing_points(), file.timing_points());
+    let t = text(&r.file);
+    assert!(t.contains("256,192,1000,1,0,0:0:0:50:\r\n"), "{t}");
+    assert!(t.contains("256,192,1500,1,2,1:2:3:50:\r\n"), "{t}");
+    assert_eq!((played_at(&r.file, 1000.0), played_at(&r.file, 1500.0)), (50, 50));
+    assert!(objects(&r.file)[1].samples.iter().all(|s| s.played_volume == 50));
+}
+
+#[test]
+fn own_volume_spinner_gets_field_6_set() {
+    let file = map(&[RED], &["256,192,1000,8,0,1600,0:0:0:40:"]);
+    let r = run(&file, &flat(900, 2000, 70));
+    assert_eq!((r.added, r.edited_lines, r.edited_objects), (0, 0, 1));
+    assert!(text(&r.file).contains("256,192,1000,8,0,1600,0:0:0:70:\r\n"));
+    assert_eq!(played_at(&r.file, 1000.0), 70);
+}
+
+#[test]
+fn own_volume_outside_span_is_left() {
+    let file = map(&[RED], &["256,192,1000,1,0,0:0:0:40:", "256,192,3000,1,0,0:0:0:40:", "256,192,3500,8,0,3800,0:0:0:30:"]);
+    let r = run(&file, &flat(900, 2000, 60));
+    assert_eq!((r.added, r.edited_lines, r.edited_objects, r.own_volume), (0, 0, 1, 3));
+    let t = text(&r.file);
+    assert!(t.contains("256,192,1000,1,0,0:0:0:60:\r\n"));
+    assert!(t.contains("256,192,3000,1,0,0:0:0:40:\r\n"));
+    assert!(t.contains("256,192,3500,8,0,3800,0:0:0:30:\r\n"));
+    assert_eq!(played(&r.file).iter().map(|p| p.1).collect::<Vec<_>>(), vec![60, 40, 30]);
+}
+
+#[test]
+fn own_volume_three_percent_is_frozen() {
+    let file = map(&[RED], &["256,192,1000,1,0,0:0:0:3:", "256,192,1500,8,0,1800,0:0:0:5:"]);
+    let r = run(&file, &flat(900, 2000, 60));
+    assert_eq!((r.added, r.edited_lines, r.edited_objects, r.own_volume), (0, 0, 0, 0));
+    assert_eq!(r.frozen, 2);
+    assert_eq!(r.frozen_objects, vec![1000.0, 1800.0]);
+    assert_eq!(r.file.to_bytes(), file.to_bytes());
+    assert_eq!(played(&r.file).iter().map(|p| p.1).collect::<Vec<_>>(), vec![5, 5]);
+}
+
+#[test]
+fn hold_object_is_frozen_and_reported() {
+    // One hold with its own volume, one that reads the line; a circle between them wants 50.
+    let holds = ["256,192,1000,128,0,1400:0:0:0:40:", "256,192,2000,128,0,2400:0:0:0:0:"];
+    let file = map(&[RED], &[holds[0], "256,192,1700,1,0,0:0:0:0:", holds[1]]);
+    let r = run(&file, &flat(900, 3000, 50));
+    assert_eq!((r.edited_objects, r.own_volume), (0, 0));
+    assert_eq!(r.frozen, 2);
+    assert_eq!(r.frozen_objects, vec![1400.0, 2400.0]);
+    let t = text(&r.file);
+    assert!(holds.iter().all(|h| t.contains(&format!("{h}\r\n"))), "{t}");
+    assert_eq!(played(&r.file).iter().map(|p| p.1).collect::<Vec<_>>(), vec![40, 50, 80]);
+    assert_greens_alone_on_their_ms(&r.file);
+}
+
+#[test]
+fn slider_own_hit_sample_volume_is_ignored_and_head_reads_the_line() {
+    let file = map(&[RED], &["256,192,1000,2,0,L|356:192,1,100,0|0,0:0|0:0,0:0:0:40:"]);
+    let r = run(&file, &flat(900, 2000, 50));
+    assert_eq!((r.edited_objects, r.own_volume, r.frozen), (0, 0, 0));
+    assert_eq!(r.added + r.edited_lines, 1);
+    assert_eq!(format!("{:?}", r.file.hit_objects()), format!("{:?}", file.hit_objects()));
+    assert_eq!((head_played(&r.file, 1000.0), played_at(&r.file, 1000.0)), (50, 50));
+}
+
+#[test]
+fn node_entry_with_own_volume_is_frozen_and_reported() {
+    let file = map(&[RED], &["256,192,1000,2,0,L|356:192,1,100,0|0,0:0|0:0:0:30,0:0:0:0:"]);
+    let r = run(&file, &flat(900, 3000, 50));
+    assert_eq!(r.frozen, 1);
+    assert_eq!(r.frozen_objects.len(), 1);
+    assert_eq!(r.edited_objects, 0);
+    assert_eq!(format!("{:?}", r.file.hit_objects()), format!("{:?}", file.hit_objects()));
+    assert_eq!(head_played(&r.file, 1000.0), 50);
+    let tail = objects(&r.file)[0].slider.clone().expect("slider").tail_samples;
+    assert_eq!(tail[0].played_volume, 30);
+}
+
+#[test]
+fn own_volume_rasterize_twice_gives_identical_bytes() {
+    let file = map(
+        &[RED, "1250,-100,4,2,0,80,0,0"],
+        &["256,192,1000,1,0,0:0:0:45:", "256,192,1100,1,0,0:0:0:0:", "256,192,1200,8,0,1400,0:0:0:60:", "256,192,1500,1,0,0:0:0:3:", "256,192,1600,1,2,0:0:0:0:", "256,192,1700,1,0,0:0:0:25:"],
+    );
+    for curve in [ramp(), steps()] {
+        let once = run(&file, &curve);
+        assert!(once.edited_objects > 0);
+        let twice = run(&once.file, &curve);
+        assert_eq!(twice.file.to_bytes(), once.file.to_bytes());
+        assert_eq!((twice.added, twice.edited_lines, twice.edited_objects), (0, 0, 0));
+    }
+}
+
+#[test]
+fn sound_with_no_samples_is_dont_care() {
+    let file = map(&[RED], &["256,192,1000,1,0,0:0:0:40:", "256,192,1500,1,0,0:0:0:0:", "256,192,2000,8,0,2300,0:0:0:3:"]);
+    let mut answer = objects(&file);
+    for o in &mut answer {
+        o.samples.clear();
+    }
+    assert!(sounds(&file, &answer).iter().all(|s| s.class == Class::DontCare && s.played.is_empty()));
+    let full = sounds(&file, &objects(&file));
+    assert_eq!(full.iter().map(|s| s.class).collect::<Vec<_>>(), vec![Class::OwnVolume, Class::Line, Class::OwnFrozen]);
 }
 
 #[test]
@@ -501,7 +622,7 @@ fn volume_raster_reads_no_audio() {
     // A tripwire, not the enforcement (plan § 8 note m11): the self-check's post-conditions are.
     // `decompile` is allowed beside the listed modules: `verify_envelope_preserved` takes its output.
     let allowed = ["crate::rules", "crate::volume_envelope", "crate::green_line_text", "crate::lazer::control_points", "crate::verify", "crate::decompile", "dawsu_osu_format", "std::", "super::"];
-    for (name, src) in [("volume_raster.rs", include_str!("../volume_raster.rs")), ("place.rs", include_str!("place.rs"))] {
+    for (name, src) in [("volume_raster.rs", include_str!("../volume_raster.rs")), ("place.rs", include_str!("place.rs")), ("own_volume.rs", include_str!("own_volume.rs"))] {
         for line in src.lines().map(str::trim).filter(|l| l.starts_with("use ")) {
             let path = line.trim_start_matches("use ");
             assert!(allowed.iter().any(|a| path.starts_with(a)), "{name}: {line}");

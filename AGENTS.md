@@ -10,7 +10,7 @@ Repo rules for coding agents. Cross-platform (Windows, macOS, Linux), LF line en
   - `dawsu-application`: **thin orchestrator** (session state, async job wiring, `ViewStateToken` snapshots, command dispatch). Do not add self-contained domain engines, heavy native/ML deps, or format parsers here.
   - **Pre-approved extractions** (extract freely with local `AGENTS.md` + `tests/architecture.rs` update): cohesive `dawsu-application` domains (`dawsu-sound-sets`). Other new crates need a brief boundary rationale.
   - `dawsu-media-pool`: audio-file search and a per-folder metadata cache. The Songs index has its own formats and cache lifecycle. Application owns sample analysis and editor actions.
-- **File-size & module-split cap.** Target <=600, hard cap **800 non-test LOC** per `.rs` file (`#[cfg(test)]` excluded; standalone test files <=1,200 LOC). Never grow an existing >800-LOC file for new features — extract a focused submodule first (ratcheted in `tests/architecture.rs` with a +25 LOC hotfix margin on legacy files).
+- **File-size & module-split cap.** Target <=600, hard cap **800 non-test LOC** per `.rs` file (`#[cfg(test)]` excluded; standalone test files <=1,200 LOC). Never grow an existing >800-LOC file for new features — extract a focused submodule first (ratcheted in `crates/dawsu-application/tests/architecture.rs` with a +25 LOC hotfix margin on legacy files).
 - **Encapsulated `Application` view state (`ViewStateToken`).** Keep UI-observed `Application` fields `pub(crate)`; bump `view_revision` on every UI-visible mutation so `apps/native` detects changes in O(1) via `ViewStateToken` and `SceneSnapshot`. Never add raw `pub` view fields or per-frame full-scene scans.
 - **Non-blocking 60 Hz `egui` thread.** Never run >16 ms work (image/thumbnail decode, VST3 scan/load/bounce, pipe reads, `thread::sleep`, full-folder scans) inside `eframe::App::update`; use background workers + channel polling and cap GPU texture caches.
 - **osu!lazer behavioural oracle.** Verify osu! format, timing, slider, combo, and audio decode against pinned osu!lazer (`tools/lazer-oracle`). When pin moves, re-run oracle and commit updated fixtures together.
@@ -24,7 +24,7 @@ Repo rules for coding agents. Cross-platform (Windows, macOS, Linux), LF line en
 - **One-command gate:** `node tools/verify-handoff.mjs --auto` (`--nextest` optional; runs Clippy `-D warnings` + `cargo test --workspace --locked` + `cargo build -p dawsu-native --locked`). See `.agents/skills/verify-dawsu/SKILL.md` for individual commands and corpus rules.
 - **Single gate owner:** Implementer runs targeted tests during TDD + full gate once before handoff; `/ready-review` runs touched tests only unless editing code; orchestrator skips re-running an unchanged green gate.
 - **osu!lazer oracle** (format/timing/hitsound/fixture changes): `dotnet run -c Release --project tools/lazer-oracle -- tests/fixtures/lazer-oracle tests/fixtures/save-pack tests/fixtures/oracle-cases`
-- **Native GUI check (UI/workflow changes):** Automated headless smoke runs in `cargo test` via `egui_kittest` (`apps/native/src/smoke_tests.rs`). For real window/picker/audio/save flows, also run manual checklist on a copied map in built `dawsu-native` and paste results + commit SHA in PR.
+- **Native GUI check (UI/workflow changes):** Automated headless smoke runs in `cargo test` via `egui_kittest` (`apps/native/src/smoke_tests/`). For real window/picker/audio/save flows, also run manual checklist on a copied map in built `dawsu-native` and paste results + commit SHA in PR.
 - **Merge gate:** Nothing merges into `main` without (1) green local gate (+ UI check on UI/workflow changes) on that exact commit and (2) independent pre-merge review (`/ready-review`) with a structured `READY` comment on the GitHub PR covering current head SHA (`Review skipped: docs/typo-only` allowed only for trivial docs/typos). Re-review after non-trivial code commits. Never merge in the same step that opens a PR.
 - **Git hygiene:** `git fetch origin` before committing/pushing `main`; merge `--ff-only`; never modify sibling worktrees or delete branches checked out elsewhere. Keep `AGENTS.md` in `caveman-compress` terse format.
 - **Pre-commit hook (opt-in):** `pwsh tools/install-git-hooks.ps1` copies `tools/git-hooks/pre-commit` into `.git/hooks` (`-Force` replaces other hook). Blocks `git diff --cached --check` errors (whitespace, conflict markers) + staged files >5 MB; skips Ravenseat track worktrees.
@@ -35,6 +35,7 @@ Repo rules for coding agents. Cross-platform (Windows, macOS, Linux), LF line en
 
 Read only what matches the task:
 - **Crate-local rules:** `crates/*/AGENTS.md`, `apps/native/AGENTS.md`
+- **Research (osu! vocabulary, hitsounder voice, roadmap source):** [docs/research/](docs/research/) — read before writing UI labels or user docs
 - **Docs:** [docs/FEATURE-COVERAGE.md](docs/FEATURE-COVERAGE.md), [docs/PRODUCT.md](docs/PRODUCT.md), [docs/DESIGN.md](docs/DESIGN.md), [README.md](README.md)
 - **Skills & reviewers:** [.agents/](.agents/) (`skills/`, `agents/`, `skills.json`)
 - **Oracle tool:** [tools/lazer-oracle/README.md](tools/lazer-oracle/README.md)

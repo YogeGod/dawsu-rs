@@ -137,10 +137,108 @@ const nowList = activeJobs.length
   ? activeJobs.map((j) => `<li><b>${esc(tidy(j.title))}</b> — ${(JOB[j.status] || JOB.waiting).label}</li>`).join('')
   : '<li>Nothing is being made right now.</li>';
 
+// ---- Tune: queue habits and suggestions (like Gander's Tune panel) ----------
+import { execFileSync } from 'node:child_process';
+import os from 'node:os';
+
+function run(cmd, args) {
+  try {
+    return execFileSync(cmd, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30000 });
+  } catch (e) {
+    return e.stdout || '';
+  }
+}
+function ravenseatCli() {
+  const base = path.join(os.homedir(), '.claude/plugins/cache/ravenseat/ravenseat');
+  try {
+    const vers = fs.readdirSync(base).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    const p = path.join(base, vers.at(-1), 'scripts/orchestrator/ravenseat.mjs');
+    return fs.existsSync(p) ? p : null;
+  } catch {
+    return null;
+  }
+}
+const cli = ravenseatCli();
+const tasks = queue.tasks || [];
+const byId = Object.fromEntries(tasks.map((t) => [t.id, t]));
+const stuck = tasks.filter(
+  (t) => t.status === 'waiting' && (t.depends_on || []).some((d) => byId[d]?.status === 'cancelled'),
+);
+const resolved = new Set(Array.isArray(queue.resolved) ? queue.resolved : Object.keys(queue.resolved || {}));
+const openQs = Object.entries(queue.question || {}).filter(([id]) => !resolved.has(id));
+const newFindings = cli ? (run('node', [cli, 'finding', 'list']).match(/^NEW /gm) || []).length : 0;
+const qaWaiting = cli ? Number((run('node', [cli, 'qa']).match(/QA list: (\d+)/) || [])[1] || 0) : 0;
+const unpushed = Number(run('git', ['rev-list', '--count', 'origin/main..main']).trim() || 0);
+const oneAtATime = (queue.limits?.maxConcurrent ?? 1) === 1;
+const counts = { done: 0, waiting: 0, running: 0, review: 0 };
+for (const t of tasks) if (t.status in counts) counts[t.status]++;
+
+const tips = [];
+if (openQs.length)
+  tips.push({
+    level: 'red',
+    title: `${openQs.length} question${openQs.length > 1 ? 's' : ''} for you`,
+    body: openQs.map(([id, q]) => `${q.text} (suggested: ${q.recommendation || 'none'})`).join(' · '),
+    say: 'as recommended',
+  });
+if (stuck.length)
+  tips.push({
+    level: 'amber',
+    title: `${stuck.length} jobs can never start`,
+    body: `They wait on a job that was dropped: ${stuck.map((t) => tidy(t.title)).slice(0, 4).join('; ')}${stuck.length > 4 ? ' …' : ''}. Either point them at the replacement job or drop them too.`,
+    say: 'unblock the stuck jobs as you recommend',
+  });
+if (newFindings)
+  tips.push({
+    level: 'amber',
+    title: `${newFindings} problems found but not sorted`,
+    body: 'Helpers noticed these while working on something else. Each needs a decision: fix now, fix later, or ignore.',
+    say: 'sort the found problems as you recommend',
+  });
+if (qaWaiting)
+  tips.push({
+    level: 'blue',
+    title: `${qaWaiting} thing${qaWaiting > 1 ? 's' : ''} to try in the app`,
+    body: 'A finished job that a person should look at once in dawsu before it counts as checked.',
+    say: 'what should I try in the app?',
+  });
+if (unpushed)
+  tips.push({
+    level: unpushed > 30 ? 'amber' : 'blue',
+    title: `${unpushed} changes not on GitHub yet`,
+    body: 'They are safe on this PC, but a backup on GitHub protects them if the PC breaks. Before sending, all checks run once more.',
+    say: 'push',
+  });
+if (!oneAtATime)
+  tips.push({
+    level: 'amber',
+    title: 'More than one job may run at once',
+    body: 'You asked for one job at a time, but the limit is above 1 again.',
+    say: 'back to one job at a time',
+  });
+if (!tips.length) tips.push({ level: 'green', title: 'Nothing needs you', body: 'The queue runs on its own right now.', say: '' });
+
+const tuneHtml = `<section class="tune">
+  <h2>Tune <span class="muted">· what needs you, and what to say</span></h2>
+  <div class="tiles">
+    <div class="tile"><b>${counts.done}</b><span>jobs done</span></div>
+    <div class="tile"><b>${counts.running + counts.review}</b><span>being made or checked</span></div>
+    <div class="tile"><b>${counts.waiting}</b><span>waiting their turn</span></div>
+    <div class="tile ${openQs.length ? 'hot' : ''}"><b>${openQs.length}</b><span>questions for you</span></div>
+  </div>
+  ${tips
+    .map(
+      (t) => `<article class="tip ${t.level}"><h3>${esc(t.title)}</h3><p>${esc(t.body)}</p>${
+        t.say ? `<div class="say"><span>Say in the chat:</span><code>${esc(t.say)}</code></div>` : ''
+      }</article>`,
+    )
+    .join('\n  ')}
+</section>`;
+
 const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
 const pct = Math.round((100 * doneSteps) / steps.length);
 
-const html = `<title>Road to dawsu v2.0</title>
+const html = `<title>dawsu work queue</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@500;700;800&family=Inter:wght@400;500;600&display=swap">
 <style>
@@ -205,26 +303,31 @@ h1{font-size:clamp(1.8rem,4vw,2.6rem);font-weight:800}
 .key{display:flex;flex-wrap:wrap;gap:14px;font-size:.85rem;color:var(--muted)}
 .key span{display:inline-flex;align-items:center;gap:6px}
 .key i{width:10px;height:10px;border-radius:50%;display:inline-block}
+.tune{display:grid;gap:10px}
+.tune h2{font-size:1.3rem}.muted{color:var(--muted);font-weight:500;font-size:.95rem}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;justify-items:center;gap:2px}
+.tile b{font-family:var(--display);font-size:1.6rem;font-variant-numeric:tabular-nums}
+.tile span{font-size:.75rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);text-align:center}
+.tile.hot b{color:#e0445a}
+.tip{background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--wait);border-radius:10px;padding:12px 16px;display:grid;gap:6px;min-width:0}
+.tip.red{border-left-color:#e0445a}.tip.amber{border-left-color:#f0a020}.tip.blue{border-left-color:#4fa3ff}.tip.green{border-left-color:var(--done)}
+.tip h3{margin:0;font-family:var(--display);font-size:1.05rem}
+.tip p{margin:0;color:var(--muted)}
+.say{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:.85rem;color:var(--muted)}
+.say code{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:3px 8px;color:var(--fg)}
 @media (max-width:520px){.job{grid-template-columns:12px 1fr}.js{grid-column:2}}
 </style>
 <div class="wrap">
   <div>
-    <h1>Road to dawsu v2.0</h1>
-    <p class="sub">Six stages, from the first fixes to the v2.0 release. Updated ${esc(stamp)}.</p>
+    <h1>dawsu work queue</h1>
+    <p class="sub">Updated ${esc(stamp)}.</p>
   </div>
-  <div class="total">
-    <div class="bar" style="--diff:#6563de"><span style="width:${pct}%"></span></div>
-    <div class="count">${doneSteps} of ${steps.length} big steps done (${pct}%). Now in stage ${currentStage}: ${esc(STAGES[currentStage].name)}.</div>
-  </div>
-  <nav class="path" aria-label="Stages">${path6}</nav>
   <div class="now">
     <h2>Right now</h2>
     <ul>${nowList}</ul>
   </div>
-  <div class="key"><span><i style="background:var(--done)"></i>done</span><span><i style="background:#f0a020"></i>being checked</span><span><i style="background:var(--now)"></i>being made</span><span><i style="background:var(--wait)"></i>waiting its turn</span></div>
-  <div class="stages">
-${stageCards}
-  </div>
+  ${tuneHtml}
 </div>
 `;
 

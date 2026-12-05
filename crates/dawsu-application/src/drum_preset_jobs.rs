@@ -408,4 +408,35 @@ mod tests {
         assert_eq!(hits.len(), 1, "both merged lanes play the one new sample: {hits:?}");
         assert!(!hits.iter().any(|h| before.contains(h)), "no merged lane keeps the old sample: {hits:?}");
     }
+
+    /// R-I129-FU1: Save with samples is refused while a preset job runs, and writes no file.
+    #[test]
+    fn save_with_samples_is_refused_while_a_preset_job_runs() {
+        let scratch = Scratch::new("export-preset-while-busy");
+        let folder = scratch.path("mapset");
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("Test - Drums (Me) [Hard].osu");
+        fs::write(&path, MAP).unwrap();
+        let root = scratch.path("data");
+        fs::create_dir_all(&root).unwrap();
+        let mut app = Application::headless_with_projects(root);
+        app.request_open(path);
+        wait(&mut app, |a| !a.busy);
+        let map = app.document().unwrap().path.clone();
+        let mut drums = DrumView::for_editor();
+        drums.sync_on_document_open(&mut app);
+        drums.ensure_initialized(&mut app, &map).unwrap();
+        drums.apply_action_and_sync(&mut app, &map, DrumMapAction::NewMap).unwrap();
+        let audio = DrumAudio { lane: "Skin|normal-hitclap".into(), slot: "Skin|normal-hitclap".into(), bytes: wav(32, 5000) };
+        let id = save_preset(app.data_root(), "Kit", &[], vec![audio]).unwrap().0;
+
+        app.refresh_sample_presets().unwrap();
+        assert!(app.sample_preset_job_running());
+        let out = scratch.path("kit.dawsudrum");
+        let export = DrumMapAction::Preset(PresetAction::Export { id, path: out.clone() });
+        let err = drums.apply_action_and_sync(&mut app, &map, export).unwrap_err();
+        assert!(err.contains("Wait for the current sample preset job"), "{err}");
+        wait(&mut app, |a| !a.sample_preset_job_running());
+        assert!(!out.exists(), "a refused save writes no file");
+    }
 }
