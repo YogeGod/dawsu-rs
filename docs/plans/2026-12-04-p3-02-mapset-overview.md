@@ -1,6 +1,9 @@
 # P3-02: Mapset overview (FEAT-04 core) — plan
 
-Status: **owner-approved 2026-12-04; /plan-review Changes requested, all 10 major and 13 minor fixes folded in as section 8 (Revision 1).** No code changes yet.
+Status: **owner-approved 2026-12-04; /plan-review Changes requested, all 10 major and 13 minor fixes folded in as section 8 (Revision 1).**
+- S1a and S1b were merged (58b3f35, 990cea7). Their wiring (`pub mod mapset_overview;`, the async job) was dropped by the a1a8bc7 snapshot; OVX-0 in `2026-12-05-p3-02c-overview-export.md` restores it.
+- S2 and S2b are done on track branches. On `main`, S2's files exist but are not declared as modules, and S2b's preference/menu wiring is missing.
+- S3 was cancelled and replaced by P3-02b SCR-1a.
 Date: 2026-12-04. Baseline: `main` @ `cd252c7`. Ledger: `roadmap-tasks.json` P3-02 (no acceptance criteria there yet; this plan supplies them). Plan entry: PL-P3-02.
 Spec source: vault `research/dawsu-rs Polish Manifesto & Master Engineering Roadmap (Claude Code Edition).md` §8 "FEAT-04" (L389-438).
 

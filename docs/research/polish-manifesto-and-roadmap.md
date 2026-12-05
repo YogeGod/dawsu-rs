@@ -1,5 +1,7 @@
 # **dawsu-rs Polish Manifesto & Master Engineering Roadmap (Claude Code Edition)**
 
+> **Status (2026-12-05): historical input, not the live plan.** Release targets are superseded by v2.0.0 ([docs/plans/2026-12-04-v2-scope.md](../plans/2026-12-04-v2-scope.md)). Drum Detection and Node Graph (WF-02, `dawsu-graph*`) are permanently removed (osu! RC). Phases 0-2 are mostly built. The live plan is the plan register (`ravenseat plan show`).
+
 **Target Codebase:** dawsu-rs (Native Rust \+ egui / eframe / winit desktop workspace)  
 **Baseline Release:** v1.6.0-alpha.1 \-\> Target Polished Releases: v1.6.0-alpha.2 \-\> v1.6.0-beta.1 \-\> v1.6.0-beta.2 \-\> v1.7.0  
 **Date:** December 3, 2026  

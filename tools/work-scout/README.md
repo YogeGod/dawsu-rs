@@ -6,7 +6,7 @@ Watches how agents work in this repo and drafts skills, scripts, hooks and rule 
 1. A `SessionEnd` hook runs `run.mjs`. It returns in under 0.1 s and starts a detached child at most once per 20 h. Track worktrees (`.claude/worktrees/`) never trigger it.
 2. The child runs `digest.mjs`. It reads Claude Code transcripts for every `dawsu-rs` project folder since the last run and writes a markdown digest: repeated command signatures, 3-step tool sequences, retry loops, recurring errors, skills and subagents used, and repeated owner requests.
 3. If the digest shows at least 50 tool calls, it runs the `work-scout` agent headless: `claude -p` with Opus at medium effort, all hooks off, Read/Grep/Glob plus edits only in the proposals folder, a $3 budget cap and a 30-minute timeout.
-4. The agent writes up to 3 files named `<date>-work-scout-<slug>.md` to `E:/Obsidian/Workspace/dawsu-rewrite/agents/context-proposals/`. Each has evidence, savings, risk, a full draft and install steps. The run also posts one line to the Gander board.
+4. The agent writes up to 3 files named `<date>-work-scout-<slug>.md` to `E:/Obsidian/Workspace/dawsu-rewrite/agents/context-proposals/` (the owner's default; set `WORK_SCOUT_PROPOSALS_DIR` to use another folder). Each has evidence, savings, risk, a full draft and install steps. The run also posts one line to the Gander board.
 
 State, digests, replies and `runs.log` are in `%LOCALAPPDATA%\dawsu-rs\work-scout\`.
 

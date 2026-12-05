@@ -1,6 +1,6 @@
 # P3-02b: Mapset Overview screen (replaces the in-editor overview panel) — plan
 
-Status: **draft for /plan-review.** The owner approved it in advance on 2026-12-04 (Q-P3-02-SCREEN-PLAN: "Approve the screen plan once written"). No code changes yet.
+Status: **approved; /plan-review Changes requested, folded in as section 8 (Revision 1).** The owner approved it in advance on 2026-12-04 (Q-P3-02-SCREEN-PLAN: "Approve the screen plan once written"). SCR-1a is in review on track `R-P3-02b-SCR-1a`. SCR-1a2 and SCR-1b are queued. SCR-2 is not queued yet; it waits on P3-03 S4. Landing on `main` follows P3-02c OVX-0.
 Date: 2026-12-04. Baseline: `main` @ `ccfbc8b`. Plan entry: PL-P3-02. Builds on P3-02 S1a/S1b/S2/S2b (merged) and changes the native slices of P3-04 and P3-05 (section 4.3).
 **Spec:** [2026-12-04-p3-02-mapset-overview.md](2026-12-04-p3-02-mapset-overview.md) (owner, 2026-12-04: "this is the spec for it"). Its owner decisions OD1-OD4 and its Revision 1 fixes (section 8) stay binding. This plan changes only **where** the overview lives (a screen instead of a panel above the editor) and adds the owner's later items. Where this plan and P3-02 differ, P3-02 wins unless the difference comes from the screen move itself (OD2 visibility, the editor view box, Seek moving the view).
 Owner input: mockup `F:/osu!/Songs/dawsu-rs__Mapset-as-Tracks_Overview_(Nunito_Sans___Automat.html` (read-only reference) and the owner's spec of 2026-12-04, with three answers:

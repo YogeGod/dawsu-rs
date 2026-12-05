@@ -1,8 +1,8 @@
 # Handoff: dawsu! Pure-Rust Workspace
 
-**Status (2026-12-03, `v1.6.0-alpha.1`):** The pure-Rust desktop app (`apps/native`, package `dawsu-native`, `egui 0.37` / `eframe` / `winit` / `wgpu`) is the sole frontend in the workspace (`default-members = ["apps/native"]`). Active engineering execution follows [docs/MASTER_ROADMAP.md](../docs/MASTER_ROADMAP.md).
+**Status (2026-12-03, `v1.6.0-alpha.1`):** The pure-Rust desktop app (`apps/native`, package `dawsu-native`, `egui 0.37` / `eframe` / `winit` / `wgpu`) is the sole frontend in the workspace (`default-members = ["apps/native"]`). Active work is tracked in the plan register (`ravenseat plan show`) and [docs/plans/2026-12-04-v2-scope.md](../docs/plans/2026-12-04-v2-scope.md).
 
-## Workspace layout (20 `Cargo.toml` members)
+## Workspace layout (17 `Cargo.toml` members)
 
 - `apps/native` (`dawsu-native`) — `egui 0.37` UI, timeline canvas, pointer FSMs, texture caches, native windowing.
 - `apps/ui-workbench` (`dawsu-ui-workbench`) — zero-audio deterministic fixture workbench with viewport/DPI toggles and `F12` debug drawer.

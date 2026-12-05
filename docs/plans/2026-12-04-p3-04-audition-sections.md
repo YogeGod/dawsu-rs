@@ -1,6 +1,10 @@
 # P3-04: Exclusive single-difficulty playback, clickable section regions, Link and Pin (plan)
 
-Status: **decided 2026-12-04; /plan-review Changes requested, fixes folded in as section 8 (Revision 1). The owner settled OD1-OD8 as recommended (logged in vault `DECISIONS.md`).** No code changes yet. Plan entry PL-P3-04. **Section 8 supersedes sections 2-5 and 7 where they differ.**
+Status: **decided 2026-12-04; /plan-review Changes requested, fixes folded in as section 8 (Revision 1). The owner settled OD1-OD8 as recommended (logged in vault `DECISIONS.md`).** S1, S2 and S4 are done. The a1a8bc7 snapshot dropped two pieces of wiring:
+- S2's `mod cue_schedule;`: the builder is inline in `app_playback.rs` again.
+- S4's `sections.rs`, which is reached through the unwired `mapset_overview` module.
+
+S3a, S3b and S5 are queued. S6 was cancelled (P3-02b SD5). Plan entry PL-P3-04. **Section 8 supersedes sections 2-5 and 7 where they differ.**
 Date: 2026-12-04. Baseline: drafted on `main` @ `9af1593`; Revision 1 checked on `main` @ `4254bb0`. Ledger: `roadmap-tasks.json` P3-04 (crates `dawsu-audio`, `dawsu-application`, `dawsu-native`; verify `cargo nextest run -p dawsu-audio -p dawsu-application -p dawsu-native`; no acceptance criteria there yet, so this plan supplies them).
 Spec source: vault `research/dawsu-rs Polish Manifesto & Master Engineering Roadmap (Claude Code Edition).md` §8 FEAT-04:
 - read-only guard and section regions (L397);

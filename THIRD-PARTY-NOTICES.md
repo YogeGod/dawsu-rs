@@ -106,9 +106,10 @@ Used to read and write `.osz` archives (ADR 0048). Each is used under its MIT Li
 - `symphonia` 0.6.0 (Project Symphonia contributors, MPL-2.0) — MP3/OGG/WAV/FLAC audio decoding
 - `signalsmith-stretch` 0.1.3 (Geraint Luff / Signalsmith Audio, MIT) — time-stretching DSP
 - `vorbis_rs` 0.5.6 (aoTuV / libvorbis bindings, BSD-3-Clause) — Ogg Vorbis encoding
-- `reqwest` 0.13 (Sean McArthur, MIT OR Apache-2.0) — HTTPS client for update checks and optional stem model downloads
+- `reqwest` 0.13 (Sean McArthur, MIT OR Apache-2.0) — HTTPS client for optional stem model downloads (`dawsu-stems`); update checks call the system `curl`
 - `sha2` 0.10 (RustCrypto Developers, MIT OR Apache-2.0) — SHA-256 verification
 - `ort` 2.0.0-rc (pyke.io, MIT OR Apache-2.0) — dynamic ONNX Runtime bindings for optional stem separation
+- `windows` 0.62.2 (Microsoft, MIT OR Apache-2.0) — Win32 API bindings for the audio backends in `dawsu-audio`
 
 ## Steinberg VST 3 SDK (`native/vst3-host/`)
 

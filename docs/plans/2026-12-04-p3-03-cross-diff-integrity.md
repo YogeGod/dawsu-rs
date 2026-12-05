@@ -1,6 +1,6 @@
 # P3-03: Cross-difficulty integrity diagnostics and Import Master HS (plan)
 
-Status: **decided 2026-12-04; /plan-review Changes requested, fixes folded in as section 8 (Revision 1); OD1-OD7 taken as recommended (owner delegated decisions while away: "just make the decisions for me whilst im gone").** No code changes yet. Plan entry PL-P3-03.
+Status: **decided 2026-12-04; /plan-review Changes requested, fixes folded in as section 8 (Revision 1); OD1-OD7 taken as recommended (owner delegated decisions while away: "just make the decisions for me whilst im gone").** S1 was merged (a44f3d3). The a1a8bc7 snapshot then dropped `pub mod integrity;` from `crates/dawsu-hitsounding/src/lib.rs`, so the module is not compiled on `main`. S2 is queued; S3-S7 are not queued. Plan entry PL-P3-03.
 Date: 2026-12-04. Baseline: `main` @ `a695531`. Ledger: `roadmap-tasks.json` P3-03 (`passes: false`, no acceptance criteria yet; this plan supplies them).
 Spec source: vault `research/dawsu-rs Polish Manifesto & Master Engineering Roadmap (Claude Code Edition).md` §8 FEAT-04, "Cross-Difficulty Integrity Diagnostics & Reconciliation" (L405-407), plus the header badge (L396) and the Master-row arrows (L394).
 Depends on: **P3-02 S1-S3 merged** (plan `docs/plans/2026-12-04-p3-02-mapset-overview.md`, section 8 wins). Slice S1 below does not depend on P3-02 and can start now.

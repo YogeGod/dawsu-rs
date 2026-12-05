@@ -5,7 +5,7 @@
 - **Base:** `phase-2-ui` @ `35cf0fe`.
 - **Review policy:** phase-batched (owner decision 2026-12-04). Slices land on `phase-2-ui`, and one catch-all `/ready-review` runs before the Phase 2 merge to `main`.
 
-**Spec:** [docs/MASTER_ROADMAP.md:143](../MASTER_ROADMAP.md) (`FEAT-02`):
+**Spec:** `docs/MASTER_ROADMAP.md:143` (`FEAT-02`; removed in `a334afe`, read with `git show a334afe^:docs/MASTER_ROADMAP.md`). Built: `roadmap-tasks.json` P2-04 `passes: true`:
 - multi-lane selection (Click/Ctrl/Shift) with unified undo;
 - cross-lane marquee and range selection that is kept on tool switch;
 - Cubase Info Line relative edits, with Ctrl/Cmd for absolute;
