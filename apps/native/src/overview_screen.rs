@@ -9,6 +9,7 @@
 pub(crate) mod rows;
 pub(crate) mod ruler;
 pub(crate) mod view;
+pub(crate) mod volume_header;
 pub(crate) mod volume_lane;
 
 use crate::Native;
@@ -59,6 +60,8 @@ pub(crate) enum Ask {
     Seek(f64),
     /// A volume curve gesture, undo or redo (P3-05 S6); never the document.
     Curve(volume_lane::Act),
+    /// Group editing or the reviewed Write (P3-05 S7); never the document.
+    Volume(volume_header::Ask),
 }
 
 /// The screen's state (native only, never in `Application`).
@@ -179,7 +182,7 @@ impl Native {
     }
 
     /// The Overview's keys (§ 8.1 C1): Up/Down select, Enter opens, the editor's zoom keys zoom,
-    /// and only the Space, Save, Open and Help commands of the keymap run. Nothing else reaches the editor's keymap.
+    /// and only the Space, Save, Open, Help and Group editing commands of the keymap run. Nothing else reaches the editor's keymap.
     pub(crate) fn overview_keys(&mut self, ctx: &egui::Context) -> Option<Ask> {
         let ov = self.app.mapset_overview();
         let paths: Vec<PathBuf> = ov.rows.iter().map(|r| r.path.clone()).collect();
@@ -232,7 +235,7 @@ impl Native {
                 v.set_zoom(v.zoom * factor);
                 continue;
             }
-            let safe = self.app.keymap().commands_for(chord.combination()).any(|id| matches!(id, "play" | "stop" | "save" | "open" | "help" | "importOsz"));
+            let safe = self.app.keymap().commands_for(chord.combination()).any(|id| matches!(id, "play" | "stop" | "save" | "open" | "help" | "importOsz" | "toggleGroupEditing"));
             if safe {
                 self.app.key(chord);
             }
@@ -249,6 +252,7 @@ impl Native {
             Some(Ask::Curve(act)) => {
                 volume_lane::apply(&mut self.app, &mut self.overview.vol, act);
             }
+            Some(Ask::Volume(header)) => volume_header::apply(&mut self.app, header),
             None => {}
         }
     }
@@ -312,6 +316,8 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Opti
             if let Some(act) = volume_lane::header_buttons(ui, app.volume_curves(), &mut st.vol) {
                 ask = Some(Ask::Curve(act));
             }
+            // Group, Absolute | Relative and "Write volume curves…" (P3-05 S7).
+            ask = volume_header::show(ui, app, !st.vol.open.is_empty()).map(Ask::Volume).or(ask.take());
         });
     });
     if ov.rows.is_empty() {

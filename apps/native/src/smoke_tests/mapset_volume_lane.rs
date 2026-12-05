@@ -1,13 +1,16 @@
 //! P3-05 S6: the `Vol` lane under Overview rows (draw, move, delete and switch curve points by
-//! hand; one undo step per gesture; 6-100 %; no `.osu` change; no seek or open).
+//! hand; one undo step per gesture; 6-100 %; no `.osu` change; no seek or open), and P3-05 S7: the
+//! Group header and the "Write volume curves…" button.
 
 use super::overview_screen::{click_at, four_diff_mapset, history_version, osu_bytes, row_rect};
 use super::*;
 use crate::overview_screen::Screen;
+use crate::overview_screen::volume_header;
 use crate::overview_screen::volume_lane::{self, Act, LaneState};
 use dawsu_application::mapset_overview::DiffSummary;
 use dawsu_application::mapset_overview::volume_curves::{CurveLoad, VolumeCurvesState};
 use dawsu_hitsounding::volume_envelope::{CurveKind, VolumePoint};
+use dawsu_hitsounding::volume_group::GroupMode;
 
 /// The 4-difficulty mapset on the Overview with all rows read; returns the `[Hard]` path as
 /// the documents and rows hold it.
@@ -478,4 +481,154 @@ fn status_note_never_covers_points() {
     drag(&mut harness, dot, to, false);
     let moved = curve(&harness, &hard);
     assert!(moved.len() == 1 && moved[0].time_ms > points[0].time_ms && (38..=42).contains(&moved[0].volume), "the point drags: {moved:?}");
+}
+
+// P3-05 S7: the Group header and the "Write volume curves…" button.
+
+fn row_path(harness: &Harness<'_, Native>, version: &str) -> PathBuf {
+    harness.state().app.mapset_overview().rows.iter().find(|r| r.version == version).map(|r| r.path.clone()).expect("the row exists")
+}
+
+fn group(harness: &Harness<'_, Native>) -> Option<GroupMode> {
+    harness.state().app.volume_curves().group()
+}
+
+fn click_label(harness: &mut Harness<'_, Native>, label: &str) {
+    harness.get_by_label(label).click();
+    harness.run_steps(2);
+}
+
+/// Holds the pointer still over `label` long enough for its tooltip.
+fn hover_label(harness: &mut Harness<'_, Native>, label: &str) {
+    let at = harness.get_by_label(label).rect().center();
+    harness.input_mut().events.push(egui::Event::PointerMoved(at));
+    harness.run_steps(60);
+}
+
+fn write_disabled(harness: &Harness<'_, Native>) -> bool {
+    harness.get_by_label(volume_header::WRITE).accesskit_node().is_disabled()
+}
+
+#[test]
+fn group_absolute_edit_shows_on_every_row() {
+    let scratch = Scratch::new("vol-group-absolute");
+    let (mut harness, hard) = open(&scratch, 4);
+    assert!(harness.query_by_label("Group").is_none(), "Group shows only while a Vol lane is open");
+    unfold(&mut harness, "Hard");
+    assert!(harness.query_by_label("Absolute").is_none(), "the switch shows only while Group is on");
+    click_label(&mut harness, "Group");
+    assert_eq!(group(&harness), Some(volume_header::GROUP_START), "Group turns on in Relative");
+    click_label(&mut harness, "Absolute");
+    assert_eq!(group(&harness), Some(GroupMode::Absolute));
+    let added = add_point(&mut harness, &hard);
+    for v in ["Hitsounds", "Normal", "Easy"] {
+        assert_eq!(curve(&harness, &row_path(&harness, v)), vec![added], "Absolute copies Hard's curve to {v}");
+    }
+    // The copied point shows in another row's lane.
+    unfold(&mut harness, "Easy");
+    let dot = point_pos(&harness, "Easy", added);
+    harness.run_steps(1);
+    let painted = harness.output().shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Circle(s) if s.center.distance(dot) < 1.5));
+    assert!(painted, "Easy's lane draws the copied point");
+    // One undo brings every row's old (empty) curve back.
+    click_label(&mut harness, "Undo volume change");
+    for v in ["Hitsounds", "Hard", "Normal", "Easy"] {
+        assert!(curve(&harness, &row_path(&harness, v)).is_empty(), "undo clears {v} again");
+    }
+    click_label(&mut harness, "Group");
+    assert_eq!(group(&harness), None, "the button turns Group off");
+}
+
+#[test]
+fn group_relative_edit_keeps_row_offsets() {
+    let scratch = Scratch::new("vol-group-relative");
+    let (mut harness, hard) = open(&scratch, 4);
+    let easy = row_path(&harness, "Easy");
+    unfold(&mut harness, "Hard");
+    unfold(&mut harness, "Easy");
+    // Group off: each click changes only its own row.
+    let at = lane_at(&harness, "Hard", 0.3, 80.0);
+    click_at(&mut harness, at, 1);
+    let at = lane_at(&harness, "Easy", 0.3, 40.0);
+    click_at(&mut harness, at, 1);
+    let (h0, e0) = (curve(&harness, &hard), curve(&harness, &easy));
+    assert!(h0.len() == 1 && e0.len() == 1 && h0[0].time_ms == e0[0].time_ms, "one point each at the same time: {h0:?} {e0:?}");
+    click_label(&mut harness, "Group");
+    assert_eq!(group(&harness), Some(GroupMode::Relative));
+    // Lower Hard's point at its own time.
+    let from = point_pos(&harness, "Hard", h0[0]);
+    let to = egui::pos2(from.x, point_pos(&harness, "Hard", VolumePoint { volume: 40, ..h0[0] }).y);
+    drag(&mut harness, from, to, false);
+    let (h1, e1) = (curve(&harness, &hard), curve(&harness, &easy));
+    assert!(h1.len() == 1 && e1.len() == 1 && h1[0].volume < h0[0].volume, "Hard got quieter: {h1:?} {e1:?}");
+    let expected = (f64::from(e0[0].volume) * f64::from(h1[0].volume) / f64::from(h0[0].volume)).round();
+    assert!((f64::from(e1[0].volume) - expected).abs() <= 1.0, "Easy moves by the same ratio: {e0:?} -> {e1:?}, Hard {h0:?} -> {h1:?}");
+    let db = |a: u32, b: u32| 20.0 * (f64::from(a) / f64::from(b)).log10();
+    assert!((db(e1[0].volume, h1[0].volume) - db(e0[0].volume, h0[0].volume)).abs() < 0.5, "the dB offset between the rows stays: {e1:?} {h1:?}");
+    for v in ["Hitsounds", "Normal"] {
+        assert!(curve(&harness, &row_path(&harness, v)).is_empty(), "{v} has no points, so it stays as it is");
+    }
+}
+
+#[test]
+fn write_volume_curves_opens_change_review() {
+    let scratch = Scratch::new("vol-write-review");
+    let (mut harness, hard) = open(&scratch, 4);
+    let before = osu_bytes(&hard);
+    unfold(&mut harness, "Hard");
+    for fraction in [0.02, 0.98] {
+        let at = lane_at(&harness, "Hard", fraction, 20.0);
+        click_at(&mut harness, at, 1);
+    }
+    assert_eq!(curve(&harness, &hard).len(), 2);
+    assert!(!write_disabled(&harness), "a curve with points enables the Write");
+    click_label(&mut harness, volume_header::WRITE);
+    step_until(&mut harness, Duration::from_secs(10), |n| n.app.output_review().is_some() || n.app.error().is_some());
+    harness.run_steps(2);
+    let error = harness.state().app.error().map(str::to_string);
+    assert!(harness.state().app.output_review().is_some(), "the Write opens the change review: {error:?}");
+    assert!(harness.query_by_label("Write volume curves").is_some(), "the review is drawn on the Overview");
+    assert!(harness.query_by_label_contains("A Write is one-way").is_some(), "the review says a Write is one-way");
+    assert_eq!(harness.state().overview.screen, Screen::Overview, "the Overview stays");
+    assert_eq!(osu_bytes(&hard), before, "nothing is written before the review is applied");
+}
+
+#[test]
+fn write_button_disabled_when_no_curve() {
+    let scratch = Scratch::new("vol-write-disabled");
+    let (mut harness, hard) = open(&scratch, 4);
+    assert!(harness.query_by_label(volume_header::WRITE).is_some(), "the Write button shows with every lane folded");
+    assert!(write_disabled(&harness), "no curve: the Write is disabled");
+    unfold(&mut harness, "Hard");
+    assert!(write_disabled(&harness), "still no curve");
+    hover_label(&mut harness, volume_header::WRITE);
+    assert!(harness.query_by_label_contains("A Write is one-way").is_some(), "the disabled button's tooltip says a Write is one-way");
+    let added = add_point(&mut harness, &hard);
+    assert!(!write_disabled(&harness), "a point enables the Write");
+    let at = point_pos(&harness, "Hard", added);
+    right_click(&mut harness, at);
+    assert!(curve(&harness, &hard).is_empty(), "the curve is cleared");
+    assert!(write_disabled(&harness), "a cleared curve disables the Write again");
+}
+
+#[test]
+fn g_still_zooms_out() {
+    let scratch = Scratch::new("vol-group-g");
+    let (mut harness, _) = open(&scratch, 4);
+    unfold(&mut harness, "Hard");
+    click_label(&mut harness, "Group");
+    assert_eq!(group(&harness), Some(GroupMode::Relative));
+    harness.key_press(egui::Key::H);
+    harness.run_steps(2);
+    let zoomed_in = harness.state().overview.view.zoom;
+    harness.key_press(egui::Key::G);
+    harness.run_steps(2);
+    assert!(harness.state().overview.view.zoom < zoomed_in, "G zooms the Overview out");
+    assert_eq!(group(&harness), Some(GroupMode::Relative), "G leaves Group editing alone");
+    // The bindable command has no default key and toggles the same way as the button.
+    assert!(harness.state().app.keymap().keys_of("toggleGroupEditing").is_empty(), "no default key");
+    harness.state_mut().app.command("toggleGroupEditing");
+    assert_eq!(group(&harness), None);
+    harness.state_mut().app.command("toggleGroupEditing");
+    assert_eq!(group(&harness), Some(volume_header::GROUP_START));
 }
