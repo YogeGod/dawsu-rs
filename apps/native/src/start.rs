@@ -14,6 +14,8 @@ use eframe::egui::{self, RichText};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
+mod recent;
+
 /// `recentMapName`: "Artist - Title (Creator) [Difficulty].osu" gives the map and "[Difficulty]";
 /// any other name shows whole.
 pub fn recent_map_name(path: &str) -> (String, String) {
@@ -249,6 +251,8 @@ pub struct Start {
     result: Option<SongsSearchResult>,
     /// What the screen read from disk, and when: read again every 2 s, not every frame.
     disk: Option<Disk>,
+    /// The recent maps, checked on a worker (R-UX-UITHREAD-2: never a .osu read in the frame).
+    recent: recent::Recent,
     /// LRU-capped (128) mapset background thumbnails decoded on a background worker thread.
     thumbs: std::collections::HashMap<String, (u64, Option<egui::TextureHandle>)>,
     thumb_tick: u64,
@@ -268,8 +272,6 @@ struct DecodedThumb {
 struct Disk {
     at: f64,
     recovery: Result<Vec<dawsu_application::RecoveryOffer>, String>,
-    /// Each recent map, whether it is a hitsound difficulty, and whether it is missing.
-    recent: Vec<(PathBuf, bool, bool)>,
 }
 
 impl Default for Start {
@@ -296,6 +298,7 @@ impl Default for Start {
             asked: None,
             result: None,
             disk: None,
+            recent: recent::Recent::default(),
             thumbs: std::collections::HashMap::new(),
             thumb_tick: 0,
             thumbs_in_flight: std::collections::HashSet::new(),
@@ -571,14 +574,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
     let busy = app.is_busy();
     let now = ui.input(|i| i.time);
     let recent_now = app.preferences().recent.clone();
-    if start.disk.as_ref().is_none_or(|d| now - d.at > 2.0 || d.recent.len() != recent_now.len() || d.recent.iter().zip(&recent_now).any(|(a, b)| a.0 != *b)) {
-        let recent = recent_now.into_iter().map(|path| {
-            let hs = dawsu_application::view::recent_osu_meta(&path).1;
-            let missing = !path.is_file();
-            (path, hs, missing)
-        }).collect();
+    start.recent.poll();
+    if start.disk.as_ref().is_none_or(|d| now - d.at > 2.0) || !start.recent.matches(&recent_now) {
+        start.recent.check(recent_now, ui.ctx());
         let recovery = if app.document().is_none() { app.recovery_offers() } else { Ok(Vec::new()) };
-        start.disk = Some(Disk { at: now, recovery, recent });
+        start.disk = Some(Disk { at: now, recovery });
     }
     ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
     let mut ask = None;
@@ -804,7 +804,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                 if !songs_folder.trim().is_empty() {
                     songs(ui, app, start, Path::new(&songs_folder), col_w);
                 }
-                let items = start.disk.as_ref().map(|d| d.recent.clone()).unwrap_or_default();
+                let items = start.recent.rows.clone();
                 recent(ui, app, &mut start.home, &items, busy, col_w);
                 ui.add_space(32.0);
             });
@@ -1360,7 +1360,7 @@ fn mapset_panel(ui: &mut egui::Ui, set: &dawsu_application::songs_index::SongMap
     pick
 }
 
-fn recent(ui: &mut egui::Ui, app: &mut Application, start_home: &mut bool, items: &[(PathBuf, bool, bool)], busy: bool, col_w: f32) {
+fn recent(ui: &mut egui::Ui, app: &mut Application, start_home: &mut bool, items: &[recent::Row], busy: bool, col_w: f32) {
     let p = crate::theme::palette();
     if items.is_empty() {
         return;
@@ -1384,14 +1384,14 @@ fn recent(ui: &mut egui::Ui, app: &mut Application, start_home: &mut bool, items
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            for (i, (path, hs, missing)) in chunk.iter().enumerate() {
+            for (i, recent::Row { path, hs, missing, checking }) in chunk.iter().enumerate() {
                 let idx = row_idx * cols + i;
                 let (name, difficulty) = recent_map_name(&path.to_string_lossy());
                 let missing = *missing;
                 let locate_w = if missing { 62.0 } else { 0.0 };
                 let locate_gap = if missing { 6.0 } else { 0.0 };
                 let chip_w = (cell_w - locate_w - locate_gap).max(120.0);
-                let enabled = !busy && !missing;
+                let enabled = !busy && !missing && !checking;
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(chip_w, 40.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
                 let hovered = enabled && resp.hovered();
                 let fill = if hovered { p.chrome } else { p.panel };
@@ -1402,14 +1402,14 @@ fn recent(ui: &mut egui::Ui, app: &mut Application, start_home: &mut bool, items
                 let icon_sz = 14.0;
                 if let Some(tex) = crate::chrome::icon(ui.ctx(), "AudioWaveform") {
                     let ir = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - icon_sz * 0.5), egui::Vec2::splat(icon_sz));
-                    let tint = if missing { p.disabled } else { FAMILY_TINTS[idx % FAMILY_TINTS.len()] };
+                    let tint = if missing || *checking { p.disabled } else { FAMILY_TINTS[idx % FAMILY_TINTS.len()] };
                     painter.image(tex.id(), ir, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), tint);
                 }
                 x += icon_sz + 8.0;
                 let hs_space = if *hs { 32.0 } else { 0.0 };
                 let max_x = (rect.right() - 10.0 - hs_space).max(x);
                 let clip = egui::Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(max_x, rect.bottom()));
-                let name_color = if missing { p.muted } else { p.text };
+                let name_color = if missing || *checking { p.muted } else { p.text };
                 let name_g = painter.layout_no_wrap(name, crate::theme::semibold(12.5), name_color);
                 painter.with_clip_rect(clip).galley(egui::pos2(x, rect.center().y - name_g.size().y * 0.5), name_g.clone(), name_color);
                 let dx = x + name_g.size().x + 6.0;
@@ -1516,5 +1516,35 @@ mod tests {
             let keys: Vec<String> = x[0].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_string()).collect();
             assert_eq!(skipped_keywords_note(&keys), x[1].as_str().unwrap(), "{x}");
         }
+    }
+
+    /// R-UX-UITHREAD-2 (M2): the start screen never reads a recent .osu on the UI thread. The
+    /// frame that asks for the check shows each row as checking (not clickable, no badge, no
+    /// Locate…, even for a deleted map); a worker fills them in later.
+    #[test]
+    fn recent_maps_are_read_on_a_worker_not_in_the_frame() {
+        let scratch = dawsu_test_support::Scratch::new("native-start-recent-worker");
+        let map = scratch.path("Artist - Title (Me) [Hitsounds].osu");
+        let gone = scratch.path("Artist - Title (Me) [Gone].osu");
+        std::fs::write(&map, "osu file format v14\n\n[Metadata]\nVersion:Hitsounds\n\n[HitObjects]\n").unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.update_preferences(|p| p.recent = vec![map.clone(), gone.clone()]);
+        let row = |path: &PathBuf, hs, missing, checking| recent::Row { path: path.clone(), hs, missing, checking };
+        let mut start = Start::default();
+        let ctx = egui::Context::default();
+        let frame = |start: &mut Start, app: &mut Application| {
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                show(ui, app, start);
+            }).textures_delta.clear();
+        };
+        frame(&mut start, &mut app);
+        assert_eq!(start.recent.rows, vec![row(&map, false, false, true), row(&gone, false, false, true)], "the first frame must not read the .osu itself");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while start.recent.rows.iter().any(|r| r.checking) {
+            assert!(std::time::Instant::now() < deadline, "the worker never answered");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            frame(&mut start, &mut app);
+        }
+        assert_eq!(start.recent.rows, vec![row(&map, true, false, false), row(&gone, false, true, false)]);
     }
 }

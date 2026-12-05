@@ -6,6 +6,7 @@
 
 use dawsu_application::skin_textures::{RawSkinTextures, SkinEntry};
 use eframe::egui::{self, Color32, Pos2, Rect, TextureHandle};
+use std::sync::mpsc;
 
 fn pick_file() -> std::path::PathBuf {
     dawsu_application::data_folder().join("preview-skin.txt")
@@ -32,35 +33,58 @@ struct Sprite {
     size: egui::Vec2,
 }
 
-/// The decoded sprites and the skin.ini hints the preview draws with.
-struct Textures {
-    hitcircle: Option<Sprite>,
-    overlay: Option<Sprite>,
-    approach: Option<Sprite>,
-    digits: Vec<Option<Sprite>>,
+/// The decoded sprites and the skin.ini hints the preview draws with: images on the worker
+/// that read the skin, textures once the UI thread has uploaded them.
+struct Textures<S = Sprite> {
+    hitcircle: Option<S>,
+    overlay: Option<S>,
+    approach: Option<S>,
+    digits: Vec<Option<S>>,
     digit_hd: bool,
     overlap: f32,
     overlay_above_number: bool,
     combo_colours: Vec<String>,
 }
 
-fn sprite(ctx: &egui::Context, name: &str, png: Option<&[u8]>) -> Option<Sprite> {
+/// What the skin worker answers: the decoded images, none for Argon, or why it failed.
+type Loaded = Result<Option<Textures<egui::ColorImage>>, String>;
+
+/// A PNG decoded to an image (on the worker, never in the frame).
+fn image(png: Option<&[u8]>) -> Option<egui::ColorImage> {
     let icon = eframe::icon_data::from_png_bytes(png?).ok()?;
-    let size = [icon.width as usize, icon.height as usize];
-    let image = egui::ColorImage::from_rgba_unmultiplied(size, &icon.rgba);
-    Some(Sprite { texture: ctx.load_texture(name, image, egui::TextureOptions::LINEAR), size: egui::vec2(size[0] as f32, size[1] as f32) })
+    Some(egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba))
 }
 
-fn decode(ctx: &egui::Context, raw: &RawSkinTextures) -> Textures {
+fn sprite(ctx: &egui::Context, name: &str, image: Option<egui::ColorImage>) -> Option<Sprite> {
+    let image = image?;
+    let size = egui::vec2(image.size[0] as f32, image.size[1] as f32);
+    Some(Sprite { texture: ctx.load_texture(name, image, egui::TextureOptions::LINEAR), size })
+}
+
+fn decode(raw: &RawSkinTextures) -> Textures<egui::ColorImage> {
     Textures {
-        hitcircle: sprite(ctx, "skin-hitcircle", raw.hitcircle.as_deref()),
-        overlay: sprite(ctx, "skin-overlay", raw.overlay.as_deref()),
-        approach: sprite(ctx, "skin-approach", raw.approach_circle.as_deref()),
-        digits: raw.digits.iter().enumerate().map(|(i, d)| sprite(ctx, &format!("skin-digit-{i}"), d.as_deref())).collect(),
+        hitcircle: image(raw.hitcircle.as_deref()),
+        overlay: image(raw.overlay.as_deref()),
+        approach: image(raw.approach_circle.as_deref()),
+        digits: raw.digits.iter().map(|d| image(d.as_deref())).collect(),
         digit_hd: raw.digit_hd,
         overlap: raw.overlap as f32,
         overlay_above_number: raw.overlay_above_number,
         combo_colours: raw.combo_colours.clone(),
+    }
+}
+
+/// Uploads the worker's images as textures (the only skin step left on the UI thread).
+fn upload(ctx: &egui::Context, images: Textures<egui::ColorImage>) -> Textures {
+    Textures {
+        hitcircle: sprite(ctx, "skin-hitcircle", images.hitcircle),
+        overlay: sprite(ctx, "skin-overlay", images.overlay),
+        approach: sprite(ctx, "skin-approach", images.approach),
+        digits: images.digits.into_iter().enumerate().map(|(i, d)| sprite(ctx, &format!("skin-digit-{i}"), d)).collect(),
+        digit_hd: images.digit_hd,
+        overlap: images.overlap,
+        overlay_above_number: images.overlay_above_number,
+        combo_colours: images.combo_colours,
     }
 }
 
@@ -73,6 +97,15 @@ pub struct Skin {
     textures: Option<Textures>,
     entries: Option<Vec<SkinEntry>>,
     error: String,
+    /// The skin being read and decoded on a worker, for `loaded_for` ('Loading skin…').
+    loading: Option<mpsc::Receiver<Loaded>>,
+    /// The skin folder scan running on a worker.
+    listing: Option<mpsc::Receiver<Vec<SkinEntry>>>,
+}
+
+/// A worker's answer, once there is one (a worker that died answers `Err`).
+fn answer<T>(rx: &Option<mpsc::Receiver<T>>) -> Option<Result<T, mpsc::TryRecvError>> {
+    rx.as_ref().map(|rx| rx.try_recv()).filter(|r| !matches!(r, Err(mpsc::TryRecvError::Empty)))
 }
 
 fn tint(colour: Color32, alpha: f32) -> Color32 {
@@ -84,11 +117,26 @@ impl Skin {
     pub fn picker(&mut self, ui: &mut egui::Ui, app: &dawsu_application::Application) {
         let id = self.id.clone().unwrap_or_else(read_pick);
         let songs = app.preferences().songs_folder.clone();
-        let entries = self.entries.get_or_insert_with(|| {
-            dawsu_application::skin_textures::list_available_skin_entries((!songs.as_os_str().is_empty()).then_some(songs.as_path()))
-        });
+        if let Some(listed) = answer(&self.listing) {
+            self.listing = None;
+            self.entries = Some(listed.unwrap_or_default());
+        }
+        if self.entries.is_none() && self.listing.is_none() {
+            let ((tx, rx), ctx) = (mpsc::channel(), ui.ctx().clone());
+            std::thread::spawn(move || {
+                let _ = tx.send(dawsu_application::skin_textures::list_available_skin_entries((!songs.as_os_str().is_empty()).then_some(songs.as_path())));
+                ctx.request_repaint();
+            });
+            self.listing = Some(rx);
+        }
+        let entries = self.entries.as_deref().unwrap_or_default();
         let name = entries.iter().find(|e| e.id == id).map_or_else(
-            || id.strip_prefix("dir:").and_then(|d| std::path::Path::new(d).file_name()).map_or("Custom skin".into(), |n| n.to_string_lossy().into_owned()),
+            // Until the list is in, a built-in pick is not yet a "Custom skin".
+            || match id.strip_prefix("dir:").and_then(|d| std::path::Path::new(d).file_name()) {
+                Some(folder) => folder.to_string_lossy().into_owned(),
+                None if self.listing.is_some() => "Finding skins…".into(),
+                None => "Custom skin".into(),
+            },
             |e| e.name.clone(),
         );
         let mut picked = None;
@@ -116,23 +164,45 @@ impl Skin {
             write_pick(&next);
             self.id = Some(next);
         }
+        // Starts (or picks up) the load here too, so the line below shows with no hit object drawn.
+        self.ready(ui.ctx());
+        if self.loading.is_some() {
+            ui.label(egui::RichText::new("Loading skin…").small().color(p.secondary));
+        }
         if !self.error.is_empty() {
             ui.label(egui::RichText::new(&self.error).small().color(crate::theme::palette().warning));
         }
     }
 
-    /// Loads the picked skin's sprites once per pick.
+    /// The picked skin's sprites: read and decoded on a worker once per pick, none until then.
+    /// The worker's answer is taken before a new pick starts one, so a pick never loads in the
+    /// frame that made it, and a new pick drops the answer for the old one.
     fn ready(&mut self, ctx: &egui::Context) -> Option<&Textures> {
+        if let Some(loaded) = answer(&self.loading) {
+            self.loading = None;
+            match loaded {
+                Ok(Ok(images)) => self.textures = images.map(|images| upload(ctx, images)),
+                Ok(Err(error)) => self.error = error,
+                Err(_) => self.error = "The skin could not be loaded.".into(),
+            }
+        }
         let id = read_pick_cached(&mut self.id);
         if self.loaded_for.as_deref() != Some(id.as_str()) {
             self.loaded_for = Some(id.clone());
             self.textures = None;
             self.error.clear();
-            match dawsu_application::skin_textures::load_skin_by_id_raw(&id) {
-                Ok(Some(raw)) => self.textures = Some(decode(ctx, &raw)),
-                Ok(None) => {}
-                Err(error) => self.error = error,
+            self.loading = None;
+            if matches!(id.as_str(), "argon" | "") {
+                // Argon has no sprites to read: nothing to load, and no 'Loading skin…' line.
+                return None;
             }
+            let (tx, rx) = mpsc::channel::<Loaded>();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(dawsu_application::skin_textures::load_skin_by_id_raw(&id).map(|raw| raw.as_ref().map(decode)));
+                ctx.request_repaint();
+            });
+            self.loading = Some(rx);
         }
         self.textures.as_ref()
     }
@@ -209,5 +279,62 @@ mod tests {
         assert_eq!(pick_of(Some("  ".into())), "argon");
         assert_eq!(pick_of(Some("classic\n".into())), "classic");
         assert_eq!(pick_of(Some("dir:C:/Skins/Mine".into())), "dir:C:/Skins/Mine");
+    }
+
+    /// A scratch osu! skin folder: a red combo colour and a 2x2 hit circle.
+    fn scratch_skin(scratch: &dawsu_test_support::Scratch) -> String {
+        let dir = scratch.path("skin");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("skin.ini"), "[General]\nName: Test\n\n[Colours]\nCombo1: 255,0,0\n").unwrap();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 255, 255, 255])).save(dir.join("hitcircle.png")).unwrap();
+        format!("dir:{}", dir.display())
+    }
+
+    fn texts(output: &egui::FullOutput) -> Vec<String> {
+        output.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        }).collect()
+    }
+
+    /// While the skin folders are still being listed, a built-in pick is not shown as
+    /// "Custom skin", and Argon (nothing to read) shows no loading line.
+    #[test]
+    fn the_skin_row_waits_for_the_list_without_calling_argon_custom() {
+        let scratch = dawsu_test_support::Scratch::new("native-skin-listing");
+        let app = dawsu_application::Application::headless_with_projects(scratch.path("data"));
+        let ctx = egui::Context::default();
+        let mut skin = Skin { id: Some("argon".into()), ..Skin::default() };
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| skin.picker(ui, &app));
+        output.textures_delta.clear();
+        let shown = texts(&output);
+        assert!(shown.iter().any(|t| t == "Finding skins…"), "{shown:?}");
+        assert!(!shown.iter().any(|t| t == "Custom skin" || t == "Loading skin…"), "{shown:?}");
+    }
+
+    /// R-UX-UITHREAD-2 (M4): choosing a skin never reads or decodes it in the frame. The frame
+    /// shows 'Loading skin…'; a worker loads it and a later frame uses its sprites.
+    #[test]
+    fn a_picked_skin_loads_on_a_worker_and_says_loading() {
+        let scratch = dawsu_test_support::Scratch::new("native-skin-worker");
+        let id = scratch_skin(&scratch);
+        let app = dawsu_application::Application::headless_with_projects(scratch.path("data"));
+        let ctx = egui::Context::default();
+        let mut skin = Skin { id: Some(id), ..Skin::default() };
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| skin.picker(ui, &app));
+        output.textures_delta.clear();
+        assert!(texts(&output).iter().any(|t| t == "Loading skin…"), "no loading line: {:?}", texts(&output));
+        assert!(skin.textures.is_none(), "the skin must not load in the frame that picked it");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while skin.ready(&ctx).is_none() {
+            assert!(std::time::Instant::now() < deadline, "the worker never delivered the skin (error: {:?})", skin.error);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let textures = skin.ready(&ctx).unwrap();
+        assert_eq!(textures.hitcircle.as_ref().map(|s| s.size), Some(egui::vec2(2.0, 2.0)));
+        assert_eq!(skin.combo_colour(&ctx, 0).as_deref(), Some("#ff0000"));
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| skin.picker(ui, &app));
+        output.textures_delta.clear();
+        assert!(!texts(&output).iter().any(|t| t == "Loading skin…"));
     }
 }
