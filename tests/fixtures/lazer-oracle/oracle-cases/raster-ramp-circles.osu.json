@@ -1,0 +1,205 @@
+{
+  "header": {
+    "result_format_version": 2,
+    "input": "oracle-cases/raster-ramp-circles.osu",
+    "input_sha256": "574d91d8d25ff38bf12fa1f0c6ce7925d794a3cc1861bc9a1ee2f260cb7e201e",
+    "lazer_version": "2026.1026.0\u002Bb94ee4d835d65683d027ae8f47a3e61fa4899ad4",
+    "mode": 0,
+    "ruleset": "osu",
+    "format_version": 14
+  },
+  "hit_objects": [
+    {
+      "type": "HitCircle",
+      "start_time": 1000,
+      "samples": [
+        {
+          "kind": "legacy",
+          "name": "hitnormal",
+          "bank": "normal",
+          "suffix": null,
+          "volume": 100,
+          "editor_auto_bank": true,
+          "use_beatmap_samples": false,
+          "custom_sample_bank": 0,
+          "is_layered": false,
+          "bank_specified": true,
+          "lookup_names": [
+            "Gameplay/normal-hitnormal",
+            "Gameplay/hitnormal"
+          ]
+        }
+      ],
+      "auxiliary_samples": [],
+      "nested": []
+    },
+    {
+      "type": "HitCircle",
+      "start_time": 1100,
+      "samples": [
+        {
+          "kind": "legacy",
+          "name": "hitnormal",
+          "bank": "normal",
+          "suffix": null,
+          "volume": 91,
+          "editor_auto_bank": true,
+          "use_beatmap_samples": false,
+          "custom_sample_bank": 0,
+          "is_layered": false,
+          "bank_specified": true,
+          "lookup_names": [
+            "Gameplay/normal-hitnormal",
+            "Gameplay/hitnormal"
+          ]
+        }
+      ],
+      "auxiliary_samples": [],
+      "nested": []
+    },
+    {
+      "type": "HitCircle",
+      "start_time": 1200,
+      "samples": [
+        {
+          "kind": "legacy",
+          "name": "hitnormal",
+          "bank": "normal",
+          "suffix": null,
+          "volume": 83,
+          "editor_auto_bank": true,
+          "use_beatmap_samples": false,
+          "custom_sample_bank": 0,
+          "is_layered": false,
+          "bank_specified": true,
+          "lookup_names": [
+            "Gameplay/normal-hitnormal",
+            "Gameplay/hitnormal"
+          ]
+        }
+      ],
+      "auxiliary_samples": [],
+      "nested": []
+    },
+    {
+      "type": "HitCircle",
+      "start_time": 1300,
+      "samples": [
+        {
+          "kind": "legacy",
+          "name": "hitnormal",
+          "bank": "normal",
+          "suffix": null,
+          "volume": 74,
+          "editor_auto_bank": true,
+          "use_beatmap_samples": false,
+          "custom_sample_bank": 0,
+          "is_layered": false,
+          "bank_specified": true,
+          "lookup_names": [
+            "Gameplay/normal-hitnormal",
+            "Gameplay/hitnormal"
+          ]
+        }
+      ],
+      "auxiliary_samples": [],
+      "nested": []
+    },
+    {
+      "type": "HitCircle",
+      "start_time": 1400,
+      "samples": [
+        {
+          "kind": "legacy",
+          "name": "hitnormal",
+          "bank": "normal",
+          "suffix": null,
+          "volume": 66,
+          "editor_auto_bank": true,
+          "use_beatmap_samples": false,
+          "custom_sample_bank": 0,
+          "is_layered": false,
+          "bank_specified": true,
+          "lookup_names": [
+            "Gameplay/normal-hitnormal",
+            "Gameplay/hitnormal"
+          ]
+        }
+      ],
+      "auxiliary_samples": [],
+      "nested": []
+    },
+    {
+      "type": "HitCircle",
+      "start_time": 1500,
+      "samples": [
+        {
+          "kind": "legacy",
+          "name": "hitnormal",
+          "bank": "normal",
+          "suffix": null,
+          "volume": 57,
+          "editor_auto_bank": true,
+          "use_beatmap_samples": false,
+          "custom_sample_bank": 0,
+          "is_layered": false,
+          "bank_specified": true,
+          "lookup_names": [
+            "Gameplay/normal-hitnormal",
+            "Gameplay/hitnormal"
+          ]
+        }
+      ],
+      "auxiliary_samples": [],
+      "nested": []
+    },
+    {
+      "type": "HitCircle",
+      "start_time": 1600,
+      "samples": [
+        {
+          "kind": "legacy",
+          "name": "hitnormal",
+          "bank": "normal",
+          "suffix": null,
+          "volume": 49,
+          "editor_auto_bank": true,
+          "use_beatmap_samples": false,
+          "custom_sample_bank": 0,
+          "is_layered": false,
+          "bank_specified": true,
+          "lookup_names": [
+            "Gameplay/normal-hitnormal",
+            "Gameplay/hitnormal"
+          ]
+        }
+      ],
+      "auxiliary_samples": [],
+      "nested": []
+    },
+    {
+      "type": "HitCircle",
+      "start_time": 1700,
+      "samples": [
+        {
+          "kind": "legacy",
+          "name": "hitnormal",
+          "bank": "normal",
+          "suffix": null,
+          "volume": 40,
+          "editor_auto_bank": true,
+          "use_beatmap_samples": false,
+          "custom_sample_bank": 0,
+          "is_layered": false,
+          "bank_specified": true,
+          "lookup_names": [
+            "Gameplay/normal-hitnormal",
+            "Gameplay/hitnormal"
+          ]
+        }
+      ],
+      "auxiliary_samples": [],
+      "nested": []
+    }
+  ]
+}

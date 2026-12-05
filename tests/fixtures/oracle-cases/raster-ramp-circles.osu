@@ -1,0 +1,41 @@
+osu file format v14
+
+[General]
+AudioFilename: audio.mp3
+SampleSet: Normal
+Mode: 0
+
+[Metadata]
+Title:raster-ramp-circles
+Artist:dawsu!
+Creator:dawsu! tests
+Version:raster-ramp-circles
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+1000,500,4,1,0,80,1,0
+1000,-100,4,1,0,100,0,0
+1100,-100,4,1,0,91,0,0
+1200,-100,4,1,0,83,0,0
+1250,-100,4,1,0,74,0,0
+1400,-100,4,1,0,66,0,0
+1500,-100,4,1,0,57,0,0
+1600,-100,4,1,0,49,0,0
+1700,-100,4,1,0,40,0,0
+
+[HitObjects]
+256,192,1000,1,0,0:0:0:0:
+256,192,1100,1,0,0:0:0:0:
+256,192,1200,1,0,0:0:0:0:
+256,192,1300,1,0,0:0:0:0:
+256,192,1400,1,0,0:0:0:0:
+256,192,1500,1,0,0:0:0:0:
+256,192,1600,1,0,0:0:0:0:
+256,192,1700,1,0,0:0:0:0:

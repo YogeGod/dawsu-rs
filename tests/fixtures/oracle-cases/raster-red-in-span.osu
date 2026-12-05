@@ -1,0 +1,38 @@
+osu file format v14
+
+[General]
+AudioFilename: audio.mp3
+SampleSet: Normal
+Mode: 0
+
+[Metadata]
+Title:raster-red-in-span
+Artist:dawsu!
+Creator:dawsu! tests
+Version:raster-red-in-span
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+1000,500,4,1,0,80,1,0
+1000,-100,4,1,0,100,0,0
+1200,-100,4,1,0,87,0,0
+1400,-100,4,1,0,73,0,0
+1500,400,4,1,0,70,1,0
+1500,-100,4,1,0,67,0,0
+1700,-100,4,1,0,53,0,0
+1900,-100,4,1,0,40,0,0
+
+[HitObjects]
+256,192,1000,1,0,0:0:0:0:
+256,192,1200,1,0,0:0:0:0:
+256,192,1400,1,0,0:0:0:0:
+256,192,1500,1,0,0:0:0:0:
+256,192,1700,1,0,0:0:0:0:
+256,192,1900,1,0,0:0:0:0:
