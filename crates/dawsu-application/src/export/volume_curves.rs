@@ -38,6 +38,8 @@ pub(super) struct Envelopes {
     /// `(projects root, mapset folder)` of the curves file; `None` with the checkbox off.
     levels_from: Option<(PathBuf, PathBuf)>,
     levels: Curves,
+    /// Whether a target of this Export has a Level curve.
+    level_targets: bool,
     /// Why the curves file gave no Level curves, for the review.
     note: Option<String>,
 }
@@ -71,6 +73,7 @@ impl Application {
             by_diff: diff_envelopes,
             levels_from: folder.filter(|_| options.apply_volume_envelope).map(|f| (root, f)),
             levels: Curves::new(),
+            level_targets: false,
             note: None,
         }
     }
@@ -97,13 +100,14 @@ pub(super) fn read_levels(mut envelopes: Envelopes, mut options: ExportOptions) 
         .filter(|(_, t)| curve_key(t).and_then(|k| envelopes.levels.get(&k)).is_some_and(|c| !c.is_empty()))
         .map(|(i, _)| i)
         .collect();
+    envelopes.level_targets = !options.copy.keep_volumes.is_empty();
     (envelopes, options)
 }
 
 impl Envelopes {
     /// An Export refusal, saying no Level curve was written when a target has one.
     pub(super) fn refused(&self, error: String) -> String {
-        if !self.levels.values().any(|c| !c.is_empty()) {
+        if !self.level_targets {
             return error;
         }
         let stop = if error.ends_with('.') { "" } else { "." };

@@ -364,6 +364,14 @@ fn export_target_refused_by_copy_gets_no_curve_and_review_says_so() {
     assert!(error.contains("Keys.osu"), "{error}");
     assert!(error.ends_with(crate::export::volume_curves::NO_LEVEL_WRITTEN), "{error}");
     assert_eq!(rig.bytes(), before, "nothing was written");
+
+    // A curve only for a difficulty that is not a target leaves the refusal text as before.
+    let mut rig = Rig::with("volume-export-refused-other", &["Keys", "Other"], "../synthetic/mania-4k-holds-keysounds.osu");
+    rig.curves(&[(1, level(&[(0, 40), (2_000, 90)]))]);
+    rig.targets.truncate(1);
+    let options = rig.options(true);
+    let error = rig.preview(&options).expect_err("Copy refuses a mania target");
+    assert!(!error.contains(crate::export::volume_curves::NO_LEVEL_WRITTEN), "{error}");
 }
 
 #[test]
