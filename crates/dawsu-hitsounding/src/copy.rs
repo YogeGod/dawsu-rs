@@ -21,6 +21,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 #[path = "copy_slider.rs"]
 mod slider;
 mod matching;
+mod keep_volumes;
 use matching::{match_moments, Matches};
 pub use matching::{MomentOutcome, MomentReport};
 
@@ -217,6 +218,8 @@ pub struct CopyOptions {
     pub addition_only_normal: AdditionOnlyNormal,
     /// Pre-reserved custom index holding the 44-byte silent hitnormal when `addition_only_normal == Silent`.
     pub silent_normal_index: Option<u32>,
+    /// Targets (indexes into the targets, in order) that keep their own volumes ([`keep_volumes`]).
+    pub keep_volumes: Vec<usize>,
 }
 
 impl Default for CopyOptions {
@@ -246,7 +249,7 @@ impl Default for CopyOptions {
             slider_end_mute: SliderEndMuteOptions::default(),
             fallback_sound: None,
             addition_only_normal: AdditionOnlyNormal::Difficulty,
-            silent_normal_index: None,
+            silent_normal_index: None, keep_volumes: Vec::new(),
         }
     }
 }
@@ -360,7 +363,7 @@ pub fn copy_hitsounds_with_silence(
     }
     let total = counts.iter().sum();
     let mut completed = 0;
-    for (target, count) in targets.iter().zip(counts) {
+    for (index, (target, count)) in targets.iter().zip(counts).enumerate() {
         if cancel() {
             return CopyOutcome::Cancelled;
         }
@@ -369,7 +372,7 @@ pub fn copy_hitsounds_with_silence(
                 progress(completed + done, total);
             }
         };
-        let ctx = CopyContext { source, source_file, folder_files, options };
+        let ctx = CopyContext { source, source_file, folder_files, options: &keep_volumes::for_target(options, index) };
         match plan_target(&ctx, target, is_silent, cancel, &mut report) {
             Some(outcome) => outcomes.push(outcome),
             None => return CopyOutcome::Cancelled,

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
 mod hitsound_only;
-mod volume_curves;
+pub(crate) mod volume_curves;
 
 fn default_true() -> bool {
     true
@@ -737,6 +737,7 @@ impl Application {
         let (thread_cancel, thread_progress) = (cancel.clone(), progress.clone());
         let handle = std::thread::spawn(move || {
             let (cancel, progress) = (thread_cancel, thread_progress);
+            let (envelopes, thread_options) = volume_curves::read_levels(envelopes, thread_options);
             let mut problems = Vec::new();
             let result = output::export_report(
                 &source,
@@ -754,6 +755,7 @@ impl Application {
                     }
                 },
             )
+            .map_err(|e| envelopes.refused(e))
             .and_then(|mut plan| {
                 if !thread_options.allow_schema_growth
                     && prev_schema_len > 0
