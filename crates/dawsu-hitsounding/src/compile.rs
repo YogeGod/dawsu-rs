@@ -709,3 +709,58 @@ impl Context {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{decompile, Decompiled, MomentId};
+    use dawsu_foundation::CustomIndex;
+
+    fn map(version: u32) -> OsuFile {
+        let raw = format!("osu file format v{version}\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,1,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n");
+        OsuFile::read(raw.into_bytes()).file
+    }
+
+    fn dec(file: &OsuFile) -> Hitsounds {
+        match decompile(file, &[], &|| false, &mut |_, _| {}) {
+            Decompiled::Done(h) => h,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Green lines placed for a pre-v5 target sit at the object's raw file time: compile passes
+    /// `self.offset` (24 ms before v5) into the green-line helpers and takes it off again.
+    #[test]
+    fn green_lines_on_a_pre_v5_target_sit_at_the_raw_object_time() {
+        for (version, offset) in [(14, 0.0), (4, 24.0)] {
+            let file = map(version);
+            let mut h = dec(&file);
+            assert_eq!(h.moments()[0].time().ms(), 1000.0 + offset, "v{version} moments are lazer time");
+            // The red line plays custom index 1; index 0 on the first circle needs a green line.
+            let hits: Vec<SampleIdentity> = h.moments()[0].hits().cloned().collect();
+            for hit in hits {
+                h.remove_hit(MomentId(0), &hit);
+                if let SampleIdentity::Standard { set, sound, .. } = hit {
+                    h.add_hit(MomentId(0), SampleIdentity::Standard { set, sound, index: CustomIndex::new(0) });
+                }
+            }
+            let index_of = |h: &Hitsounds, k: usize| -> Vec<u32> {
+                h.moments()[k].hits().filter_map(|s| match s {
+                    SampleIdentity::Standard { index, .. } => Some(index.get()),
+                    SampleIdentity::File(_) => None,
+                }).collect()
+            };
+            assert_eq!(index_of(&h, 0), [0], "v{version}");
+            let Compiled::Done { file: out, problems } = compile(&file, &h, Placement::GreenLines, &|| false, &mut |_, _| {}) else {
+                panic!("cancelled")
+            };
+            assert!(problems.is_empty(), "v{version}: {problems:?}");
+            let greens: Vec<f64> = out.timing_points().into_iter().filter(|t| !t.uninherited()).map(|t| t.time()).collect();
+            assert_eq!(greens.first(), Some(&1000.0), "v{version}: on the circle's raw time: {greens:?}");
+            assert!(greens.iter().all(|t| t.fract() == 0.0 && (1000.0..2000.0).contains(t)), "v{version}: raw times, no offset left in: {greens:?}");
+            let back = dec(&out);
+            assert_eq!(index_of(&back, 0), [0], "v{version}: the first circle plays index 0");
+            assert_eq!(index_of(&back, 1), [1], "v{version}: the next circle keeps index 1");
+        }
+    }
+}
