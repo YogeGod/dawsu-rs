@@ -282,17 +282,21 @@ pub(crate) fn show(ui: &mut egui::Ui, curves: &VolumeCurvesState, view: &View, l
             lane_painter.circle(at, POINT_R, p.accent, egui::Stroke::new(1.0, egui::Color32::WHITE));
         }
     }
+    let hover = match (&note, editable) {
+        (Some(note), true) => format!("{note}\n{HINT}"),
+        (Some(note), false) => note.clone(),
+        (None, true) => HINT.to_string(),
+        (None, false) => "The volume curve can't be edited right now".to_string(),
+    };
     if let Some(note) = note {
-        // In the time area's top left, where a long status has room, on the lane's own fill so
-        // no grid line runs through it. A load or write problem reads in the error color.
+        // In the header column under the lane's name (wrapped to two lines, the rest on hover),
+        // so it never covers the curve. A load or write problem reads in the error color.
         let ink = if state == CurveLoad::Loading { p.muted } else { p.error };
-        let galley = painter.layout_no_wrap(note, egui::FontId::proportional(10.0), ink);
-        let at = pos2(area.left() + 8.0, area.top() + 2.0);
-        let clipped = painter.with_clip_rect(area.intersect(painter.clip_rect()));
-        clipped.rect_filled(Rect::from_min_size(at, galley.size()).expand(2.0), 2.0, p.volume);
-        clipped.galley(at, galley, ink);
+        let column = Rect::from_min_max(pos2(rect.left() + 8.0, rect.top() + 20.0), pos2(area.left() - 8.0, rect.bottom() - 2.0));
+        let galley = painter.layout(note, egui::FontId::proportional(10.0), ink, column.width());
+        painter.with_clip_rect(column.intersect(painter.clip_rect())).galley(column.min, galley, ink);
     }
-    let response = response.on_hover_text(if editable { HINT } else { "The volume curve can't be edited right now" });
+    let response = response.on_hover_text(hover);
     if !editable {
         if lanes.drag.as_ref().is_some_and(|d| d.path == diff.path) {
             lanes.drag = None;

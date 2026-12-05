@@ -432,3 +432,50 @@ fn read_only_curves_refuse_gestures() {
     harness.run_steps(5);
     assert_eq!(fs::read(&file).unwrap(), newer, "the newer file is never overwritten");
 }
+
+#[test]
+fn status_note_never_covers_points() {
+    let scratch = Scratch::new("vol-lane-status-note");
+    let (mut harness, hard) = open(&scratch, 4);
+    unfold(&mut harness, "Hard");
+    add_point(&mut harness, &hard);
+    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.volume_curves().is_dirty() && !n.app.volume_curves().is_writing());
+    drop(harness);
+    let file = curves_file(&scratch).expect("the curves file was written");
+    fs::write(&file, b"not json").unwrap();
+    // A fresh start: the unreadable file is kept aside and the lane stays editable with a status.
+    let mut harness = build_harness(&scratch);
+    open_copied_map_to_overview(&mut harness, hard.clone());
+    step_until(&mut harness, Duration::from_secs(10), |n| n.app.mapset_overview().rows.len() == 4 && !n.app.mapset_overview_in_flight());
+    harness.run_steps(3);
+    unfold(&mut harness, "Hard");
+    assert_eq!(harness.state().app.volume_curves().load_state(), CurveLoad::Ready);
+    assert!(harness.state().app.volume_curves().status().is_some(), "a status is set");
+    // A loud point at the lane's far left, where a note in the time area would sit.
+    let at = lane_at(&harness, "Hard", 0.02, 90.0);
+    click_at(&mut harness, at, 1);
+    let points = curve(&harness, &hard);
+    assert_eq!(points.len(), 1, "{points:?}");
+    let dot = point_pos(&harness, "Hard", points[0]);
+    harness.run_steps(1);
+    let area_left = lane_rect(&harness, "Hard").left() + crate::overview_screen::HEADER_W;
+    let shapes = harness.output().shapes.clone();
+    let circle = shapes
+        .iter()
+        .rposition(|c| matches!(&c.shape, egui::Shape::Circle(s) if s.center.distance(dot) < 1.5))
+        .expect("the point is painted");
+    for c in &shapes[circle + 1..] {
+        let covers = c.clip_rect.contains(dot) && c.shape.visual_bounding_rect().contains(dot);
+        assert!(!covers || matches!(c.shape, egui::Shape::LineSegment { .. } | egui::Shape::Path(_)), "nothing is painted over the point: {:?}", c.shape);
+    }
+    let note = shapes.iter().find_map(|c| match &c.shape {
+        egui::Shape::Text(t) if t.galley.text().starts_with("Volume curves file was unreadable") => Some(t.pos),
+        _ => None,
+    });
+    assert!(note.is_some_and(|pos| pos.x < area_left), "the status sits in the header column: {note:?}");
+    // And the point where the note used to be still drags.
+    let to = lane_at(&harness, "Hard", 0.3, 40.0);
+    drag(&mut harness, dot, to, false);
+    let moved = curve(&harness, &hard);
+    assert!(moved.len() == 1 && moved[0].time_ms > points[0].time_ms && (38..=42).contains(&moved[0].volume), "the point drags: {moved:?}");
+}
