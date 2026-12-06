@@ -469,7 +469,7 @@ impl Application {
                     return Err("Render cancelled.".into());
                 }
                 if preview_only {
-                    let preview = build_keysounds_preview_value(
+                    let mut preview = build_keysounds_preview_value(
                         &plan,
                         raw_clips,
                         base_bytes,
@@ -477,6 +477,8 @@ impl Application {
                         is_ogg,
                         &cancel,
                     )?;
+                    // The `[Keysounds]` file Commit writes and what is there (PL-FINDING-48).
+                    preview["targetFile"] = json!({ "name": plan.file_name, "exists": out_path.exists(), "isOpen": out_path == open_path });
                     Ok(KeysoundsBounceWorkerDone::Preview {
                         generation,
                         preview,
@@ -1231,6 +1233,19 @@ Version: Normal
             .expect("preview result")
             .expect("preview ok");
         assert!(preview.get("bouncePreview").is_some());
+        // The preview names the `[Keysounds]` file Commit writes and says whether it is there
+        // (PL-FINDING-48), so the dialog never repeats the naming rule.
+        let target = &preview["bouncePreview"]["targetFile"];
+        let target_name = target["name"].as_str().expect("the preview names its target file").to_string();
+        assert!(target_name.ends_with("[Keysounds].osu"), "{target_name}");
+        assert_eq!((target["exists"].as_bool(), target["isOpen"].as_bool()), (Some(false), Some(false)));
+        let target_path = map_canonical.with_file_name(&target_name);
+        std::fs::copy(&map_canonical, &target_path).unwrap();
+        app.spawn_keysounds_bounce(json!({}), true).unwrap();
+        poll_until(&mut app, |a| !a.has_active_background_jobs());
+        let again = app.take_keysounds_bounce_result().expect("preview result").expect("preview ok");
+        assert_eq!(again["bouncePreview"]["targetFile"]["exists"], json!(true), "a [Keysounds] file already there");
+        std::fs::remove_file(&target_path).unwrap();
 
         // A second bounce while one runs is refused: both share `bounce_cancel`, so starting
         // another would un-cancel the first and drop its result.

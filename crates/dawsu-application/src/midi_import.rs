@@ -52,7 +52,10 @@ pub struct MidiImportOptions {
     pub use_beatmap_tempo: bool,
     pub offset_ms: f64,
     pub snap: bool,
-    pub follow_volume: bool,
+    /// Each hit takes its volume from the note velocity (true), or gets no own volume and the
+    /// velocity only ranks overlapping notes (false). Saved before as `followVolume`.
+    #[serde(alias = "followVolume")]
+    pub velocity_as_volume: bool,
 }
 
 /// Result of applying a MIDI import to the active document.
@@ -208,7 +211,7 @@ pub fn apply_midi_import_bytes(
                 None
             };
 
-            let strength = if options.follow_volume {
+            let strength = if options.velocity_as_volume {
                 1.0
             } else {
                 (f64::from(note.velocity) / 127.0).clamp(0.01, 1.0)
@@ -220,7 +223,7 @@ pub fn apply_midi_import_bytes(
                 strength,
                 grid,
             });
-            volumes.push(options.follow_volume.then(|| Composer::velocity_volume(note.velocity)));
+            volumes.push(options.velocity_as_volume.then(|| Composer::velocity_volume(note.velocity)));
         }
     }
 
@@ -676,7 +679,7 @@ mod tests {
             use_beatmap_tempo: true,
             offset_ms: 0.0,
             snap: true,
-            follow_volume: false,
+            velocity_as_volume: false,
         };
 
         let before_moments = composer.hitsounds().moments().len();
@@ -735,5 +738,23 @@ mod tests {
         assert_eq!(ks_track.notes[0].pitch, 64);
         assert_eq!(ks_track.notes[0].velocity, 110);
         assert!((ks_track.notes[0].start_ms - 500.0).abs() < 2.0);
+    }
+
+    /// PL-FINDING-50: the option says what it does (velocity becomes each hit's volume), and
+    /// options saved under the old `followVolume` key still load with the same meaning.
+    #[test]
+    fn velocity_as_volume_option_keeps_the_old_follow_volume_key() {
+        let base = serde_json::json!({ "path": "a.mid", "tracks": [0], "useBeatmapTempo": true, "offsetMs": 0.0, "snap": true });
+        let with = |key: &str, on: bool| {
+            let mut v = base.clone();
+            v[key] = serde_json::json!(on);
+            serde_json::from_value::<MidiImportOptions>(v).expect("options load")
+        };
+        for on in [true, false] {
+            assert_eq!(with("followVolume", on), with("velocityAsVolume", on), "the old key keeps its meaning");
+            let saved = serde_json::to_value(with("velocityAsVolume", on)).unwrap();
+            assert_eq!(saved["velocityAsVolume"], serde_json::json!(on));
+            assert!(saved.get("followVolume").is_none(), "new saves use the new name");
+        }
     }
 }
