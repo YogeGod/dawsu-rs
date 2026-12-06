@@ -3,10 +3,10 @@
 //! two never drift apart, and the controls at the header's end that it places.
 //!
 //! The header's start is fixed: the number strip, the kind tile, M and S, and a family's fold
-//! arrow. Its end is filled right to left: − always, then +, the VST tag and the beat step pads
-//! only when they fit before the fixed start. On a narrow header (a window under about
-//! 944 px with step pads on, or a drum VST row) they are left out rather than drawn over M and S,
-//! where a click on M or S used to toggle a hit (UX review M1).
+//! arrow. Its end is filled right to left: −, +, the beat step pads and the VST tag. − and the VST
+//! tag always show; the step pads and + only when they fit before the fixed start (+ gives way
+//! first). On a narrow header they are left out rather than drawn over M and S, where a click on
+//! M or S used to toggle a hit (UX review M1).
 
 use super::{Action, Row, step_pads};
 use dawsu_application::Application;
@@ -40,32 +40,36 @@ pub struct HeaderSlots {
 
 /// Lays out the header of `row` between `left` (the header's left edge) and `time_left` (where
 /// the timeline starts). `step_pads` is View › Step pads.
+///
+/// − and the VST tag are always shown: the tag is the lane's only drum VST3 bypass control and
+/// its only routed or bypassed sign. The step pads come next when they fit, and + gives way first
+/// (the lane menu adds a layer too). On a family's main lane too narrow for −, the tag and the fold
+/// arrow, the arrow gives way (View › Collapse sample layers still folds the layers).
 pub fn header_slots(left: f32, time_left: f32, row: &Row, step_pads: bool) -> HeaderSlots {
     let indent = if row.layer { -8.0 } else { 0.0 };
-    let arrow = (row.family_head && row.family.is_some()).then_some(left + 120.0);
-    // The fixed start ends after S (24 px from its left edge at 90), or after the fold arrow.
-    let fixed_end = if row.family_head { left + 134.0 } else { left + 114.0 + indent } + GAP;
     let mut right = time_left - 4.0;
     let minus = row.remove.map(|_| {
         right -= MINUS_W;
         right
     });
-    // + only yields on a family's main lane under its fold arrow; the lane menu adds a layer too.
-    let plus = (row.can_add_layer && right - PLUS_W >= fixed_end).then(|| {
-        right -= PLUS_W;
-        right
-    });
-    // The VST tag (it routes the lane through the drum instrument) outranks the step pads: it
-    // stays when only one of the two fits.
-    let vst_fits = row.vst.is_some() && right - VST_W >= fixed_end;
-    let pads = (step_pads && right - PADS_W - if vst_fits { VST_W } else { 0.0 } >= fixed_end).then(|| {
-        right -= PADS_W;
-        right
-    });
-    let vst = vst_fits.then(|| {
-        right -= VST_W;
-        right
-    });
+    let room = right - if row.vst.is_some() { VST_W } else { 0.0 };
+    let head = row.family_head && room >= left + 134.0 + GAP;
+    let arrow = (head && row.family.is_some()).then_some(left + 120.0);
+    // The fixed start ends after S (24 px from its left edge at 90), or after the fold arrow.
+    let fixed_end = if head { left + 134.0 } else { left + 114.0 + indent } + GAP;
+    let pads_fit = step_pads && room - PADS_W >= fixed_end;
+    let plus_fit = row.can_add_layer && room - if pads_fit { PADS_W } else { 0.0 } - PLUS_W >= fixed_end;
+    // Right to left: −, +, the step pads, the VST tag.
+    let mut place = |fits: bool, w: f32| {
+        fits.then(|| {
+            right -= w;
+            right
+        })
+    };
+    let plus = place(plus_fit, PLUS_W);
+    let pads = place(pads_fit, PADS_W);
+    let vst = place(row.vst.is_some(), VST_W);
+    let name_left = left + indent + if head { 134.0 } else { 116.0 };
     HeaderSlots {
         mute: left + 62.0 + indent,
         solo: left + 90.0 + indent,
@@ -74,10 +78,26 @@ pub fn header_slots(left: f32, time_left: f32, row: &Row, step_pads: bool) -> He
         pads,
         vst,
         arrow,
-        name_left: left + indent + if row.family_head { 134.0 } else { 116.0 },
-        name_right: right - 2.0,
+        name_left,
+        name_right: (right - 2.0).max(name_left),
     }
 }
+
+/// Marks this frame as one where View › Step pads is on but a shown lane header had no room for
+/// them, so the status bar's Pads toggle can say why they are missing.
+fn mark_pads_hidden(ctx: &egui::Context) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(PADS_HIDDEN_ID), frame));
+}
+
+/// Whether a lane header left out the step pads for lack of room in this or the last frame (the
+/// status bar may be drawn before the lanes).
+pub fn pads_hidden_for_room(ctx: &egui::Context) -> bool {
+    let now = ctx.cumulative_frame_nr();
+    ctx.data(|d| d.get_temp::<u64>(egui::Id::unique(PADS_HIDDEN_ID))).is_some_and(|frame| frame + 1 >= now)
+}
+
+const PADS_HIDDEN_ID: &str = "timeline-step-pads-hidden";
 
 /// The side of M and S on a `row_h` lane: Tauri's 24 px, kept inside short lanes (UX review L4).
 pub fn mute_solo_side(row_h: f32) -> f32 {
@@ -139,6 +159,9 @@ pub fn paint_end_controls(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appl
         if ui.add_enabled_ui(!busy, |ui| ui.put(plus, egui::Button::new(egui::RichText::new("+").family(crate::theme::semi_family()).color(p.muted)).frame(false))).inner.on_hover_text(format!("Add numbered {} layer", row.name)).clicked() {
             actions.push(Action::AddLayer(row.scene_row));
         }
+    }
+    if c.slots.pads.is_none() && app.preferences().step_pads_mode {
+        mark_pads_hidden(ui.ctx());
     }
     // Beat step pads (Tauri `StepPadsRow`): the bar under the playhead in eight steps; a click
     // toggles the lane's hit there.
@@ -216,7 +239,7 @@ mod tests {
 
     /// No control at the end may start before S (or the fold arrow) ends.
     fn clear_of_start(s: &HeaderSlots, left: f32, family_head: bool) {
-        let fixed_end = if family_head { left + 134.0 } else { s.solo + 24.0 };
+        let fixed_end = if family_head && s.arrow.is_some() { left + 134.0 } else { s.solo + 24.0 };
         for x in [s.minus, s.plus, s.pads, s.vst].into_iter().flatten() {
             assert!(x >= fixed_end, "a control at {x} sits on M/S or the fold arrow (ends at {fixed_end}): {s:?}");
         }
@@ -232,15 +255,43 @@ mod tests {
         }
     }
 
+    /// The VST tag is a lane's only drum VST3 bypass control: no header width may hide it, and −
+    /// stays beside it (reviewer M1, fix round 1).
+    #[test]
+    fn the_vst_tag_and_minus_show_on_every_header_width() {
+        for width in [170.0, 190.0, 210.0, 230.0, 250.0] {
+            for head in [false, true] {
+                for pads in [false, true] {
+                    let s = header_slots(0.0, width, &row(true, true, true, head), pads);
+                    assert!(s.vst.is_some() && s.minus.is_some(), "{width} px, family head {head}, pads {pads}: {s:?}");
+                    let (vst, minus) = (s.vst.unwrap_or_default(), s.minus.unwrap_or_default());
+                    assert!(vst + 26.0 <= minus, "the tag (26 px) stays clear of −: {s:?}");
+                }
+            }
+        }
+        // A family's main lane at 170 px keeps − and the tag; the fold arrow gives way.
+        let s = header_slots(0.0, 170.0, &row(true, true, true, true), false);
+        assert_eq!(s.arrow, None, "{s:?}");
+        assert!(header_slots(0.0, 250.0, &row(true, true, true, true), false).arrow.is_some(), "a wide header keeps the arrow");
+    }
+
     #[test]
     fn pads_show_when_the_header_has_room_and_give_way_when_it_does_not() {
         let plain = row(true, true, false, false);
         assert!(header_slots(0.0, 250.0, &plain, true).pads.is_some(), "a 250 px header keeps the pads");
         assert!(header_slots(0.0, 170.0, &plain, true).pads.is_none(), "a 170 px header (900 px window) hides them");
         assert!(header_slots(0.0, 250.0, &plain, false).pads.is_none(), "off in View");
-        // A drum VST row at 250 px: the VST tag stays, the pads give way.
+        // + gives way to the pads: at 210 px only the pads fit, at 230 px both do.
+        let narrow = header_slots(0.0, 210.0, &plain, true);
+        assert!(narrow.pads.is_some() && narrow.plus.is_none(), "{narrow:?}");
+        let wide = header_slots(0.0, 230.0, &plain, true);
+        assert!(wide.pads.is_some() && wide.plus.is_some(), "{wide:?}");
+        // A drum VST row at 250 px: the VST tag stays, + gives way to the pads.
         let vst = header_slots(0.0, 250.0, &row(true, true, true, false), true);
-        assert!(vst.vst.is_some() && vst.pads.is_none(), "{vst:?}");
+        assert!(vst.vst.is_some() && vst.pads.is_some() && vst.plus.is_none(), "{vst:?}");
+        // A family's main VST lane at 250 px has no room for the pads beside the fold arrow.
+        let head = header_slots(0.0, 250.0, &row(true, true, true, true), true);
+        assert!(head.vst.is_some() && head.arrow.is_some() && head.pads.is_none() && head.plus.is_some(), "{head:?}");
     }
 
     #[test]

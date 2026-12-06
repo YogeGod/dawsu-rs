@@ -58,6 +58,34 @@ fn mute_and_solo_stay_clickable_at_900_px_with_step_pads_on() {
     assert_eq!(total_hits(h.state()), hits, "a click on S must not toggle a hit");
 }
 
+/// Fix round 1 (reviewer M1): the drum VST tag is a lane's only VST3 bypass control, so a narrow
+/// header keeps it beside − (the + and the step pads give way), and a click reaches the bypass
+/// toggle. The status bar's Pads toggle says why the pads are missing.
+#[test]
+fn the_vst_tag_stays_clickable_at_900_px_and_pads_say_why_they_hide() {
+    let (_s, mut h) = setup("kittest-ux-vst-900", egui::vec2(900.0, 1024.0));
+    h.state_mut().app.set_step_pads_mode(true);
+    h.run_steps(3);
+    let at = h.get_by_label("Pads").rect().center();
+    h.input_mut().events.push(Event::PointerMoved(at));
+    h.run_steps(60);
+    assert!(h.query_by_label_contains("Step pads need a wider lane header").is_some(), "the Pads toggle says the pads need a wider lane header");
+    let idx = {
+        let s = h.state();
+        s.view.header_rects.iter().map(|&(idx, _)| idx).find(|&idx| s.lanes.rows.get(idx).is_some_and(|r| r.members.len() == 1 && !r.layer && r.remove.is_some() && r.can_add_layer)).expect("a lane with − and +")
+    };
+    // As a lane routed through a loaded drum VST3 shows it.
+    h.state_mut().lanes.rows[idx].vst = Some(true);
+    h.run_steps(2);
+    let rect = h.state().view.header_rects.iter().find(|&&(i, _)| i == idx).map(|&(_, r)| r).expect("the header");
+    assert!(h.state().app.error().is_none(), "no error before the click");
+    // − takes the last 22 px before the 4 px edge; the 26 px tag sits in the 30 px before it.
+    click(&mut h, egui::pos2(rect.right() - 4.0 - 22.0 - 30.0 + 13.0, rect.center().y));
+    // No drum VST3 is loaded in the test, so the bypass toggle answers with its own error: the
+    // click reached it.
+    assert_eq!(h.state().app.error(), Some("Load a Drum VST3 instrument first."), "a click on the VST tag toggles the bypass");
+}
+
 /// UX review M3: the bulk Remove lanes dialog names the lanes as the headers do (not Rust debug
 /// text), counts in plurals, and is a modal that Escape closes without removing anything.
 #[test]
