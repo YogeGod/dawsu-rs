@@ -4,7 +4,7 @@
 
 use super::{Choices, draw_progress_bar, included_targets, name_of, write_feedback::WritePlaces};
 use dawsu_application::{
-    ExportPreview, ExportWriteMode,
+    ExportPreview, ExportWriteMode, StaleCleanupReport,
     output::{OsuDiffKind, OsuDiffSummary, TargetCounts, WritePlan},
     verdict::{NothingLandedReason, TargetVerdict},
 };
@@ -558,9 +558,78 @@ pub(super) fn compare_drawer(ui: &mut egui::Ui, path: &Path, diff: &OsuDiffSumma
     });
 }
 
+pub(super) const CLEANUP_TITLE: &str = "Moved out of the mapset";
+pub(super) const STALE_MIXES: &str = "Stale dawsu! mixes";
+pub(super) const MAPPER_SAMPLES: &str = "Unused mapper samples (backed up first)";
+
+/// The review's list of what Export will move to dawsu!'s removed-samples folder: stale
+/// dawsu! mixes, and with Archive unused mapper samples the mapper's unused samples. Draws
+/// nothing when Export moves nothing.
+pub(super) fn cleanup_section(ui: &mut egui::Ui, stale_mixes: &[String], mapper_samples: &[String]) {
+    if stale_mixes.is_empty() && mapper_samples.is_empty() {
+        return;
+    }
+    let p = crate::theme::palette();
+    ui.label(RichText::new(CLEANUP_TITLE).size(12.5).family(crate::theme::semi_family()).color(p.secondary));
+    for (title, names) in [(STALE_MIXES, stale_mixes), (MAPPER_SAMPLES, mapper_samples)] {
+        if names.is_empty() {
+            continue;
+        }
+        ui.label(RichText::new(title).size(12.0).color(p.text));
+        for name in names {
+            ui.add(egui::Label::new(RichText::new(name).size(11.5).color(p.muted)).wrap_mode(egui::TextWrapMode::Wrap));
+        }
+    }
+}
+
+/// The result line after a Direct write: the files the clean-up moved, or why it stopped.
+/// None when it moved nothing and nothing went wrong.
+pub(super) fn cleanup_result_text(report: Option<&StaleCleanupReport>) -> Option<String> {
+    let report = report?;
+    let moved = (!report.moved_to_removed.is_empty()).then(|| format!("Archived: {}", report.moved_to_removed.join(", ")));
+    match (moved, report.error.as_deref()) {
+        (Some(moved), Some(error)) => Some(format!("{moved}. Then stopped: {error}")),
+        (Some(moved), None) => Some(moved),
+        (None, Some(error)) => Some(format!("Archive stopped: {error}")),
+        (None, None) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    /// The review names each file Export will move, under its list; the result line names
+    /// the files the write moved, or why the clean-up stopped.
+    #[test]
+    fn the_review_and_the_result_name_the_moved_files() {
+        let stale = vec!["dawsu-mix-old.wav".to_string()];
+        let mapper = vec!["soft-hitclap9.wav".to_string()];
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(600.0, 400.0))
+            .with_step_dt(1.0 / 60.0)
+            .allow_missing_glyphs()
+            .build_ui(|ui| cleanup_section(ui, &stale, &mapper));
+        harness.run();
+        for label in [CLEANUP_TITLE, STALE_MIXES, MAPPER_SAMPLES, "dawsu-mix-old.wav", "soft-hitclap9.wav"] {
+            assert!(harness.query_by_label(label).is_some(), "{label}");
+        }
+        let mut empty = Harness::builder().with_size(egui::vec2(600.0, 400.0)).allow_missing_glyphs().build_ui(|ui| cleanup_section(ui, &[], &[]));
+        empty.run();
+        assert!(empty.query_by_label(CLEANUP_TITLE).is_none(), "nothing to move: no section");
+
+        let report = StaleCleanupReport { moved_to_removed: vec!["dawsu-mix-old.wav".into()], ..Default::default() };
+        assert_eq!(cleanup_result_text(Some(&report)).as_deref(), Some("Archived: dawsu-mix-old.wav"));
+        let stopped = StaleCleanupReport { error: Some("Could not archive stale sample: locked".into()), ..report };
+        assert_eq!(
+            cleanup_result_text(Some(&stopped)).as_deref(),
+            Some("Archived: dawsu-mix-old.wav. Then stopped: Could not archive stale sample: locked")
+        );
+        assert_eq!(cleanup_result_text(Some(&StaleCleanupReport::default())), None);
+        assert_eq!(cleanup_result_text(None), None);
+    }
 
     fn outside(ms: f64) -> TargetVerdict {
         TargetVerdict::NothingLanded(NothingLandedReason::AllOutsideTolerance { nearest_ms: ms })
