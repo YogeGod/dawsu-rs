@@ -321,8 +321,9 @@ impl Slot {
         for (diff_name, writes) in commit.tick_writes {
             manifest.slider_history.record_ticks(&diff_name, &writes);
         }
+        // Saved now, so the write's entries survive a clean-up that never runs; it saves again.
+        let _ = export_manifest::save_manifest(data_root, &commit.mapset_root, &manifest);
         if !commit.auto_cleanup_stale {
-            let _ = export_manifest::save_manifest(data_root, &commit.mapset_root, &manifest);
             return;
         }
         self.cleanup_work = Some(export_manifest::CommitCleanup {
@@ -693,7 +694,8 @@ impl Application {
             self.spawn_export_cleanup(work);
         }
         let mut changed = self.export.poll_cleanup();
-        if changed && std::mem::take(&mut self.export.cleanup_holds_busy) {
+        // An open, close or sweep that started meanwhile holds `busy` for itself.
+        if changed && std::mem::take(&mut self.export.cleanup_holds_busy) && self.jobs.is_none() && (self.sweep.is_none() || self.sweep_detached) {
             self.busy = false;
         }
         if let Some(running) = &self.export.running {
@@ -2902,6 +2904,61 @@ mod tests {
         assert!(!stale.is_file() && !app.export.has_active_work());
     }
 
+    /// The clean-up's report frees `busy` only when no open, close or sweep took it meanwhile.
+    #[test]
+    fn a_cleanup_report_leaves_busy_to_a_job_that_started_meanwhile() {
+        let map = mapset("export-cleanup-busy");
+        let mut app = opened(&map.source);
+        let report = || export_manifest::StaleCleanupReport { moved_to_removed: vec!["dawsu-mix-old.wav".into()], ..Default::default() };
+        // An open started while the clean-up ran: its job keeps `busy`.
+        let (send, receive) = mpsc::channel();
+        app.export.cleanup_job = Some(receive);
+        app.export.cleanup_holds_busy = true;
+        app.busy = true;
+        let (_job_send, job) = mpsc::channel();
+        app.jobs = Some(job);
+        send.send(report()).unwrap();
+        app.poll_export();
+        assert!(app.export.cleanup.is_some() && !app.export.cleanup_holds_busy);
+        assert!(app.busy, "the open's job still holds busy");
+        // With no other job the report frees it.
+        app.jobs = None;
+        let (send, receive) = mpsc::channel();
+        app.export.cleanup_job = Some(receive);
+        app.export.cleanup_holds_busy = true;
+        send.send(report()).unwrap();
+        app.poll_export();
+        assert!(!app.busy);
+    }
+
+    /// The write's ownership entries are on disk at the commit, before the clean-up runs: a
+    /// clean-up that never runs (exit, a dead worker) loses none of them.
+    #[test]
+    fn the_commit_saves_the_written_ownership_before_the_cleanup() {
+        let scratch = Scratch::new("export-commit-saves-first");
+        let mapset_root = scratch.path("mapset");
+        let data_root = scratch.path("data");
+        std::fs::create_dir_all(&mapset_root).unwrap();
+        let mut state = Slot {
+            pending_manifest: Some(PendingManifestCommit {
+                mapset_root: mapset_root.clone(),
+                backups: scratch.path("backups"),
+                staged_manifest_entries: vec![("dawsu-mix-new.wav".into(), "digest".into())],
+                active_sample_names: BTreeSet::new(),
+                retained_names: BTreeSet::new(),
+                auto_cleanup_stale: true,
+                take_over_samples: false,
+                tick_writes: BTreeMap::new(),
+                keep: Default::default(),
+            }),
+            ..Default::default()
+        };
+        state.commit_pending_manifest(&data_root);
+        assert!(state.cleaning_up(), "the clean-up waits for a worker");
+        let saved = export_manifest::load_manifest(&data_root, &mapset_root);
+        assert_eq!(saved.owned_samples.get("dawsu-mix-new.wav").map(String::as_str), Some("digest"));
+    }
+
     /// The commit's own map-stamp check: a difficulty edited while the clean-up runs stops it
     /// before the next move.
     #[test]
@@ -2996,13 +3053,18 @@ mod tests {
         assert!(named.is_file() && !stale.is_file());
     }
 
-    /// A default copy left out of a write, under a name the manifest owns, never moves without
-    /// the review listing it: everything the write's clean-up moves was in the preview's list.
+    /// A default copy left out of a write never moves without the review listing it: everything
+    /// the write's clean-up moves was in the preview's list.
+    /// - The second preview holds the copy back under a new index (the written one is owned and
+    ///   on disk, so it is not reused), and the older owned copy is a listed stale mix.
+    /// - When a file under the held name is owned and on disk anyway (planted), the write stops
+    ///   on its own index check ("is now used"), so the clean-up moves nothing.
     #[test]
     fn a_left_out_default_copy_never_moves_unlisted() {
         use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
-        for take_over_samples in [false, true] {
-            let scratch = Scratch::new(&format!("export-held-copy-{take_over_samples}"));
+        let cases = [(false, true, false), (true, true, false), (false, false, false), (true, false, false), (false, false, true), (true, false, true)];
+        for (take_over_samples, edited, planted) in cases {
+            let scratch = Scratch::new(&format!("export-held-copy-{take_over_samples}-{edited}-{planted}"));
             std::fs::write(scratch.path("Source.osu"), MAP.replace("DIFF", "Source").replace("EVENTS", "")
                 .replace("256,192,1000,1,0,0:0:0:0:", "256,192,1000,1,0,1:0:3:100:")).unwrap();
             std::fs::write(scratch.path("Target.osu"), MAP.replace("DIFF", "Target").replace("EVENTS", "")).unwrap();
@@ -3030,16 +3092,35 @@ mod tests {
             assert!(scratch.path(&name).is_file(), "{name} written");
             let root = source.parent().unwrap();
             assert!(export_manifest::load_manifest(&app.data_root, root).owned_samples.contains_key(&name.to_ascii_lowercase()));
-            // The mapper changes the copy, so the next preview holds a new one back; it is left out.
-            std::fs::write(scratch.path(&name), b"RIFFmapper-edited").unwrap();
+            // Maybe the mapper changes the copy. The next preview holds one back; it is left out.
+            if edited {
+                std::fs::write(scratch.path(&name), b"RIFFmapper-edited").unwrap();
+            }
             let id = app.request_export_preview(options).unwrap();
             wait_preview(&mut app);
+            app.choose_default_copy(None, false);
             let preview = app.export_status().preview.unwrap();
+            assert!(preview.write_copies.is_empty(), "the copy is left out");
+            let [held] = preview.held_copies.as_slice() else { panic!("one held copy: {:?}", preview.held_copies.len()) };
+            let held = held.path.file_name().unwrap().to_string_lossy().to_ascii_lowercase();
+            assert_ne!(held, name.to_ascii_lowercase(), "the written copy is not reused for the held one");
             let mut listed = preview.stale_cleanup.stale_mixes.clone();
             listed.extend(preview.stale_cleanup.mapper_samples.clone());
+            if planted {
+                // Built directly: a file under the held name, owned and on disk.
+                std::fs::write(scratch.path(&held), b"RIFFplanted").unwrap();
+                own(&app, root, &[(held.as_str(), b"RIFFplanted")]);
+                assert!(!listed.contains(&held));
+            }
             app.run_export(id).unwrap();
             wait_main(&mut app);
             let status = app.export_status();
+            if planted {
+                assert!(status.write_error.as_deref().is_some_and(|e| e.contains("is now used")), "{:?}", status.write_error);
+                assert!(scratch.path(&held).is_file(), "the planted held name stays");
+                assert!(status.cleanup.is_none_or(|c| c.moved_to_removed.is_empty()));
+                continue;
+            }
             assert_eq!(status.write_error, None);
             let moved = status.cleanup.map(|c| c.moved_to_removed.clone()).unwrap_or_default();
             assert!(moved.iter().all(|m| listed.contains(m)), "moved {moved:?}, listed {listed:?}");
