@@ -1783,6 +1783,10 @@ impl Application {
                         self.export.commit_pending_manifest(&self.data_root);
                         self.export.take_write(&Ok(count));
                         self.pending_published(&published, &[]);
+                        // The folder watch skips the new mixes: their clips load here for a listen, with no lane and no edit.
+                        let clips: Vec<(SampleIdentity, Arc<AudioClip>)> = published.iter().filter(|name| !self.samples.contains_key(&SampleIdentity::File(name.to_string())))
+                            .filter_map(|name| Some((SampleIdentity::File(name.clone()), dawsu_audio::decode(&safe_child(self.document.as_ref()?.path.parent()?, name).ok()?).ok()?))).collect();
+                        self.samples.extend(clips);
                         self.status = format!("Wrote {count} reviewed files with backups");
                         if let Some(warning) = tracking_warning {
                             self.warnings.push(warning);
@@ -2677,9 +2681,7 @@ impl Application {
                             }
                         }
                     }
-                    // The new mixes join the mapset files with the pending ones, so the folder
-                    // watch never takes them in as lanes, an edit that would stale the next preview.
-                    let mut published = plan.pending_names();
+                    let mut published = plan.pending_names(); // New mixes too: the folder watch never takes them in as an edit.
                     published.extend(plan.mix_paths().filter_map(|path| path.file_name()?.to_str().map(str::to_owned)));
                     (count, generate_receipt::record(&plan).err(), published, plan.export_index_schema)
                 });
@@ -3439,8 +3441,20 @@ mod export_watch_tests {
         app.run_export_in(id, scratch.path("backups")).unwrap();
         wait_main(&mut app);
         assert!(app.export_status().write_error.is_none(), "{:?}", app.export_status().write_error);
+        // Listening to the target right after the write, before any watch scan, plays the new mixes.
+        let is_mix = |id: &SampleIdentity| matches!(id, SampleIdentity::File(name) if mixes.iter().any(|mix| mix.eq_ignore_ascii_case(name)));
+        let written = dawsu_osu_format::OsuFile::read(std::fs::read(&target).unwrap()).file;
+        let dawsu_hitsounding::Decompiled::Done(hits) = dawsu_hitsounding::decompile(&written, &app.document.as_ref().unwrap().files, &|| false, &mut |_, _| {}) else {
+            panic!("the written target decompiles");
+        };
+        let silent = std::sync::Arc::new(dawsu_audio::AudioClip { samples: vec![0.0], channels: 1, sample_rate: 48_000 });
+        let (expected, _) = crate::app_playback::cue_schedule::build_export_preview_cues(&app, &hits, |id| is_mix(id).then(|| silent.clone()));
+        let (played, _) = crate::app_playback::cue_schedule::build_export_preview_cues(&app, &hits, |id| app.samples.get(id).filter(|_| is_mix(id)).cloned());
+        assert!(!expected.is_empty(), "the written target plays a new mix");
+        assert_eq!(played.len(), expected.len(), "every new mix cue has its clip right after the write");
         let id = preview(&mut app, &target);
         let version = app.document.as_ref().unwrap().composer.history.version();
+        let lanes = app.document.as_ref().unwrap().composer.lanes.len();
         // Over two scan intervals of the folder watch.
         let until = Instant::now() + Duration::from_millis(2500);
         while Instant::now() < until {
@@ -3449,8 +3463,10 @@ mod export_watch_tests {
         }
         let document = app.document.as_ref().unwrap();
         assert_eq!(document.composer.history.version(), version, "the watch took in Export's own mixes as an edit");
+        assert_eq!(document.composer.lanes.len(), lanes, "the watch took in Export's own mixes as lanes");
         for mix in &mixes {
             assert!(document.files.binary_search(mix).is_ok(), "{mix} is a mapset file: {:?}", document.files);
+            assert!(app.samples.contains_key(&SampleIdentity::File(mix.clone())), "{mix} has its clip");
         }
         app.run_export_in(id, scratch.path("backups")).unwrap();
         wait_main(&mut app);
