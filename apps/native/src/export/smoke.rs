@@ -69,7 +69,7 @@ fn a_failed_export_shows_its_full_message_once_with_a_short_footer_line() {
     let (source, target) = copy_synthetic_multi_diff(&scratch);
     let output = scratch.path("data/exports/mapset-hitsound-only");
     fs::create_dir_all(&output).unwrap();
-    fs::write(output.join(target.file_name().unwrap()), b"user file").unwrap();
+    dawsu_foundation::safe_write::write_new(&output.join(target.file_name().unwrap()), b"user file").unwrap();
 
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
