@@ -504,8 +504,10 @@ fn dir_entry_metadata_lines(source: &str) -> Vec<usize> {
     for (at, _) in code.match_indices(".metadata(") {
         let before = code[..at].trim_end().trim_end_matches('?');
         let start = before
-            .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .map_or(0, |i| i + 1);
+            .char_indices()
+            .rev()
+            .find(|&(_, c)| !(c.is_ascii_alphanumeric() || c == '_'))
+            .map_or(0, |(i, c)| i + c.len_utf8());
         let receiver = &before[start..];
         if receiver == "e" || receiver.ends_with("entry") {
             hits.insert(line_of_byte[at]);
