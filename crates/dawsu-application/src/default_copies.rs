@@ -310,7 +310,7 @@ mod tests {
 
     /// `mapset` with `extra` drawn at `volume` (the hit plays at 100).
     fn mapset_at(name: &str, extra: SampleIdentity, volume: i32) -> (Scratch, Application, PathBuf) {
-        let (scratch, mut app, target) = mapset_with(name, "256,192,1000,1,0,1:0:3:100:", &["normal-hitnormal3.wav"], &[extra.clone()]);
+        let (scratch, mut app, target) = mapset_with(name, "256,192,1000,1,0,1:0:3:100:", &["normal-hitnormal3.wav"], std::slice::from_ref(&extra));
         if volume != 100 {
             let composer = &mut app.document.as_mut().unwrap().composer;
             composer.apply("Hit volume", |hits| hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &extra, volume));
