@@ -95,7 +95,7 @@ impl Application {
     /// The clip playback uses for the played sample `played` of `hits`: the document's clip,
     /// or with Skin sounds only on, the skin's sound for a mapset file's set and addition.
     /// `scheduled_audio_and_midi` (app_playback.rs) passes it to `build_cues` as `clip_for`.
-    // Drop this allow once app_playback.rs calls it (IDEA-7 wiring line).
+    // Until app_playback.rs calls it (IDEA-7 wiring line); harmless after, remove it then.
     #[allow(dead_code)]
     pub(crate) fn playback_clip(&self, hits: &Hitsounds, played: &SampleIdentity) -> Option<Arc<AudioClip>> {
         if !self.skin_only.on {
@@ -189,7 +189,7 @@ mod tests {
         let hits = app.document().unwrap().composer.hitsounds().clone();
         let clap2 = hits.lane(&soft(Hitsound::Clap, 2)).expect("soft clap 2 lane");
         assert_eq!(clap2.source, LaneSource::File("soft-hitclap2.wav".into()));
-        // A map whose lanes never play the skin clap has none loaded: it is decoded on demand.
+        // Force the on-demand decode: a map whose lanes never play the skin clap has none loaded.
         app.samples.remove(&soft(Hitsound::Clap, 0));
 
         assert!(!app.skin_sounds_only());
