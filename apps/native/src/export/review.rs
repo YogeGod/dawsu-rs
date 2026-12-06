@@ -1,8 +1,8 @@
 //! The Export window's review pane (Tauri `ExportReviewPane`): per-target counts and coverage, the
-//! live summary and `.osu` diff totals, the read-back verification and Write to cards, and the
-//! Compare `.osu` drawer.
+//! Write to card (first, with the real folder or backups path), the live summary and `.osu` diff
+//! totals, the read-back verification card, and the Compare `.osu` drawer.
 
-use super::{Choices, draw_progress_bar, included_targets, name_of};
+use super::{Choices, draw_progress_bar, included_targets, name_of, write_feedback::WritePlaces};
 use dawsu_application::{
     ExportPreview, ExportWriteMode,
     output::{OsuDiffKind, OsuDiffSummary, TargetCounts, WritePlan},
@@ -238,19 +238,41 @@ pub fn export_diff_totals(plan: Option<&WritePlan>, targets: &[PathBuf], choices
     Some(export_diff_totals_from_diffs(diffs))
 }
 
-pub(super) fn draw_review_pane(
-    ui: &mut egui::Ui,
-    c: &Choices,
-    preview: Option<&ExportPreview>,
-    summary: &ExportSummary,
-    diff_totals: Option<&ExportDiffTotals>,
-    pane_w: f32,
-    moments: &mut super::review_list::ReviewList,
-) -> Option<f64> {
+/// Read-only inputs for [`draw_review_pane`], grouped so the pane takes few arguments.
+#[derive(Clone, Copy)]
+pub(super) struct ReviewPaneInputs<'a> {
+    pub c: &'a Choices,
+    pub preview: Option<&'a ExportPreview>,
+    pub summary: &'a ExportSummary,
+    pub diff_totals: Option<&'a ExportDiffTotals>,
+    pub places: &'a WritePlaces,
+    pub pane_w: f32,
+}
+
+pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, moments: &mut super::review_list::ReviewList) -> Option<f64> {
+    let ReviewPaneInputs { c, preview, summary, diff_totals, places, pane_w } = inputs;
     let p = crate::theme::palette();
     let card_inner = (pane_w - 24.0).max(160.0);
 
-    // 1. Live Export summary card.
+    // 1. Write to card first (ui-spec WRITE TO), with the real folder or backups path before Export.
+    ui.label(RichText::new("Write to").size(12.5).family(crate::theme::semi_family()).color(p.secondary));
+    egui::Frame::new().fill(p.control).stroke(Stroke::new(1.0, p.accent)).corner_radius(8).inner_margin(12).show(ui, |ui| {
+        ui.set_width(card_inner);
+        ui.set_max_width(card_inner);
+        let (title, text) = if c.write_mode == ExportWriteMode::HitsoundOnly {
+            (
+                "Hitsound-only folder",
+                "Writes a separate folder with the song, samples, and hitsound .osu files. Your mapset folder stays untouched.",
+            )
+        } else {
+            ("Into the mapset", "Updates every included difficulty in place. Each changed file is backed up first.")
+        };
+        ui.label(RichText::new(title).size(12.5).family(crate::theme::semi_family()));
+        ui.add(egui::Label::new(RichText::new(text).size(11.5).color(p.muted)).wrap_mode(egui::TextWrapMode::Wrap));
+        ui.add(egui::Label::new(RichText::new(places.card_line(c.write_mode)).size(11.5).color(p.secondary)).wrap_mode(egui::TextWrapMode::Wrap));
+    });
+
+    // 2. Live Export summary card.
     egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(8).inner_margin(12).show(ui, |ui| {
         ui.set_width(card_inner);
         ui.set_max_width(card_inner);
@@ -304,7 +326,7 @@ pub(super) fn draw_review_pane(
         }
     });
 
-    // 2. Pre-write Read-back Verification card.
+    // 3. Pre-write Read-back Verification card.
     if let Some(pr) = preview {
         let v = &pr.plan.verification;
         if v.checked_files > 0 || !v.passed {
@@ -410,45 +432,11 @@ pub(super) fn draw_review_pane(
         }
     }
 
-    // 2b. Per-moment review list (P3-01 S3); a picked row's source time goes back to the caller.
+    // 4. Per-moment review list (P3-01 S3); a picked row's source time goes back to the caller.
     moments.refresh(preview);
     let jump = moments.draw(ui);
 
-    // 3. Write to summary card.
-    ui.label(RichText::new("Write to").size(12.5).family(crate::theme::semi_family()).color(p.secondary));
-    egui::Frame::new().fill(p.control).stroke(Stroke::new(1.0, p.accent)).corner_radius(8).inner_margin(12).show(ui, |ui| {
-        ui.set_width(card_inner);
-        ui.set_max_width(card_inner);
-        if c.write_mode == ExportWriteMode::HitsoundOnly {
-            ui.label(RichText::new("Hitsound-only folder").size(12.5).family(crate::theme::semi_family()));
-            let folder = c
-                .hitsound_only_dir
-                .as_ref()
-                .map_or_else(|| "dawsu! exports folder".into(), |d| crate::prompts::display_path(&d.to_string_lossy()));
-            ui.add(
-                egui::Label::new(
-                    RichText::new(format!(
-                        "Writes a separate folder ({folder}) with the song, samples, and hitsound .osu files. Your mapset folder stays untouched."
-                    ))
-                    .size(11.5)
-                    .color(p.muted),
-                )
-                .wrap_mode(egui::TextWrapMode::Wrap),
-            );
-        } else {
-            ui.label(RichText::new("Into the mapset").size(12.5).family(crate::theme::semi_family()));
-            ui.add(
-                egui::Label::new(
-                    RichText::new("Updates every included difficulty in place. Each changed file is backed up first.")
-                        .size(11.5)
-                        .color(p.muted),
-                )
-                .wrap_mode(egui::TextWrapMode::Wrap),
-            );
-        }
-    });
-
-    // 4. Sample mixes, volumes, warnings and details from the active preview.
+    // 5. Sample mixes, volumes, warnings and details from the active preview.
     if let Some(pr) = preview {
         let created: Vec<PathBuf> = pr.plan.created_mix_paths().map(Path::to_path_buf).collect();
         let reused: Vec<PathBuf> = pr.plan.reused_mix_paths().map(Path::to_path_buf).collect();

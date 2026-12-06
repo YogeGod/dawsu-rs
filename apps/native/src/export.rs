@@ -9,7 +9,6 @@ use dawsu_application::{
     SingleSampleFormat, Stale, TickPolicy, desktop_services::ExportCache,
     output::WritePlan,
 };
-use dawsu_foundation::{Hitsound, SampleSet};
 use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyOptions, FallbackSound, SliderEndMuteOptions};
 use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Stroke, vec2};
 use std::collections::{HashMap, HashSet};
@@ -22,13 +21,20 @@ pub const BASE_NAME: &str = "Hitsounds";
 pub const PREVIEW_DEBOUNCE_MS: u64 = 300;
 const COVERAGE_BIN_COUNT: usize = 36;
 
+mod options_card;
+use options_card::draw_options_card;
 mod review;
 use review::*;
 mod review_list;
 mod verify_text;
 pub use verify_text::*;
 mod write_feedback;
-use write_feedback::{completed_write, write_mode_label, write_success_text};
+#[cfg(test)]
+mod smoke;
+use write_feedback::{
+    EXPORT_FAILED, ExportBlock, LISTEN_FAILED, PREVIEW_FAILED, WritePlaces, completed_write, export_disabled_reason,
+    hitsound_only_folder, write_place_text, write_success_text,
+};
 
 /// The window's choices, as `defaultChoices` in `lib/export.js` sets them.
 #[derive(Clone, Debug, PartialEq)]
@@ -191,39 +197,6 @@ pub fn base_status_text(replaces: bool) -> &'static str {
     if replaces { "Replaces earlier, backed up" } else { "New difficulty" }
 }
 
-fn mix_format_label(format: MixFormat) -> &'static str {
-    match format {
-        MixFormat::Wav16 => "16-bit WAV",
-        MixFormat::Wav32f => "32-bit float WAV",
-        MixFormat::OggVorbis => "OGG Vorbis",
-    }
-}
-
-fn single_format_label(format: SingleSampleFormat) -> &'static str {
-    match format {
-        SingleSampleFormat::Source => "Keep as they are",
-        SingleSampleFormat::MatchMixFormat => "Match the mix format",
-    }
-}
-
-fn addition_only_label(policy: AdditionOnlyNormal) -> &'static str {
-    match policy {
-        AdditionOnlyNormal::Difficulty => "The difficulty's",
-        AdditionOnlyNormal::AdditionsSet => "The additions' set",
-        AdditionOnlyNormal::SkinNormal => "Skin normal",
-        AdditionOnlyNormal::SkinSoft => "Skin soft",
-        AdditionOnlyNormal::SkinDrum => "Skin drum",
-        AdditionOnlyNormal::Silent => "Silent",
-    }
-}
-
-fn tick_policy_label(policy: TickPolicy) -> &'static str {
-    match policy {
-        TickPolicy::Ignore => "Ignore unmatched ticks",
-        TickPolicy::Render => "Render them as slider ticks",
-    }
-}
-
 /// Everything a preview depends on (`optionsKey` in `lib/export.js`).
 #[derive(Clone, Debug, PartialEq)]
 struct PreviewKey {
@@ -251,7 +224,8 @@ pub struct Export {
     debounce_at: Option<Instant>,
     /// Write id and mode submitted by this window.
     last_write: Option<(u64, ExportWriteMode)>,
-    action_error: Option<String>,
+    /// The last failed action: its short footer line and its full message.
+    action_error: Option<(&'static str, String)>,
     cache: ExportCache,
     listening_target: Option<PathBuf>,
     listen_saw_playing: bool,
@@ -491,7 +465,10 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                 export.dry_run_files = Some(result);
                 export.dry_run = None;
             }
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => export.dry_run = None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                export.dry_run_files = Some(Err(write_feedback::DRY_RUN_STOPPED.into()));
+                export.dry_run = None;
+            }
             Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
         }
     }
@@ -515,6 +492,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
         disabled_reason: String,
         status_tone: &'static str,
         status_text: String,
+        place_text: String,
+        error_detail: Option<String>,
         show_refresh_link: bool,
         refresh_label: &'static str,
         warnings: Vec<String>,
@@ -542,6 +521,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
             let active_preview = preview.filter(|_| !stale);
             let active_plan = active_preview.map(|pr| &pr.plan);
             let c = &mut export.choices;
+            let folder = hitsound_only_folder(app.data_root(), &source, c.hitsound_only_dir.as_deref());
+            let places = WritePlaces { folder: crate::prompts::display_path(&folder.to_string_lossy()), backups: backups_display };
             let count = included_targets(&targets, c).len() + usize::from(c.base);
             let verify_err = verification_error(active_plan, &targets, c);
             let previewing = status.running || status.waiting || export.debounce_at.is_some();
@@ -565,10 +546,16 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                 Vec::new()
             };
 
-            let (status_tone, status_text, show_refresh_link, refresh_label) = if let Some(err) = export.action_error.as_deref() {
-                ("error", err.to_string(), true, "Preview again")
-            } else if let Some(err) = own_write_error {
-                ("error", err.to_string(), active_preview.is_none(), "Preview again")
+            // A failed action's full message goes on its own wrapped row; the footer line stays short.
+            let error_detail = match (&export.action_error, own_write_error) {
+                (Some((_, full)), _) => Some(full.clone()),
+                (None, Some(full)) => Some(full.to_string()),
+                _ => None,
+            };
+            let (status_tone, status_text, show_refresh_link, refresh_label) = if let Some((short, _)) = &export.action_error {
+                ("error", (*short).to_string(), true, "Preview again")
+            } else if own_write_error.is_some() {
+                ("error", EXPORT_FAILED.to_string(), active_preview.is_none(), "Preview again")
             } else if status.writing {
                 ("busy", "Writing…".to_string(), false, "Refresh")
             } else if status.running || status.waiting {
@@ -590,30 +577,30 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
             } else if let Some(err) = verify_err.as_deref() {
                 ("error", err.to_string(), true, "Preview again")
             } else if let Some((written, mode)) = own_written {
-                (
-                    "ok",
-                    write_success_text(written, mode, &backups_display),
-                    false,
-                    "Refresh",
-                )
+                ("ok", write_success_text(written, mode), false, "Refresh")
             } else if let Some(first) = problems.first() {
                 ("warning", first.clone(), false, "Refresh")
             } else {
                 ("", String::new(), false, "Refresh")
             };
 
-            let disabled_reason = if verify_err.is_some() {
-                "Read-back check failed — Export blocked".into()
-            } else if count == 0 {
-                "Include at least one difficulty to export".into()
-            } else if !valid {
-                "Fix invalid matching options first".into()
-            } else if status.writing || is_busy {
-                "Wait for the current job to finish".into()
-            } else if stale {
-                "Preview is out of date — refresh first".into()
-            } else {
-                "Waiting for live preview to finish".into()
+            let disabled_reason = export_disabled_reason(ExportBlock {
+                verify_failed: verify_err.is_some(),
+                count,
+                valid,
+                busy: status.writing || is_busy,
+                stale,
+                previewing,
+            })
+            .into();
+            // Where a finished write went, on its own footer line (the status line stays short).
+            let place_text = match own_written {
+                Some((_, ExportWriteMode::HitsoundOnly)) if status_tone == "ok" => {
+                    let written_to = app.last_hitsound_only_export().map(|d| crate::prompts::display_path(&d.to_string_lossy()));
+                    write_place_text(ExportWriteMode::HitsoundOnly, written_to.as_deref().unwrap_or(&places.folder), &places.backups)
+                }
+                Some((_, mode)) if status_tone == "ok" => write_place_text(mode, &places.folder, &places.backups),
+                _ => String::new(),
             };
 
             footer_info = Some(FooterInfo {
@@ -624,6 +611,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                 disabled_reason,
                 status_tone,
                 status_text,
+                place_text,
+                error_detail,
                 show_refresh_link,
                 refresh_label,
                 warnings: problems,
@@ -632,7 +621,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
             // Two-column layout: scrollable left main (options + per-target cards) + right Review pane.
             let inner_w = ui.available_width();
             let warnings_h = if export.show_warnings && footer_info.as_ref().is_some_and(|i| !i.warnings.is_empty()) { 134.0 } else { 0.0 };
-            let body_h = (ui.available_height() - warnings_h).clamp(200.0, 560.0);
+            let error_h = if footer_info.as_ref().is_some_and(|i| i.error_detail.is_some()) { 64.0 } else { 0.0 };
+            let body_h = (ui.available_height() - warnings_h - error_h).clamp(200.0, 560.0);
             let gap = 12.0;
             let side_w = (inner_w * 0.34).clamp(260.0, 350.0);
             let main_w = (inner_w - side_w - gap).max(280.0);
@@ -653,7 +643,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                             ui.spacing_mut().item_spacing.y = 10.0;
 
                             // 1. Source & Matching/Output Options card (strictly bounded inside col_w).
-                            draw_options_card(ui, c, &source_name, source_lanes, source_hits, col_w);
+                            draw_options_card(ui, c, &source_name, source_lanes, source_hits, col_w, &places.folder);
 
                             // 2. Per-target review cards (Base + every sibling difficulty).
                             ui.label(RichText::new("Difficulties").size(13.0).family(crate::theme::semi_family()));
@@ -704,10 +694,27 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                             let pane_w = (ui.available_width() - 4.0).max(200.0);
                             ui.set_max_width(pane_w);
                             ui.spacing_mut().item_spacing.y = 10.0;
-                            jump_to = draw_review_pane(ui, c, active_preview, &summary, diff_totals.as_ref(), pane_w, &mut export.moments);
+                            let inputs = ReviewPaneInputs { c, preview: active_preview, summary: &summary, diff_totals: diff_totals.as_ref(), places: &places, pane_w };
+                            jump_to = draw_review_pane(ui, inputs, &mut export.moments);
                         });
                 });
             });
+
+            // A failed action's full message, wrapped, above the footer.
+            if let Some(detail) = footer_info.as_ref().and_then(|i| i.error_detail.as_deref()) {
+                ui.add_space(6.0);
+                egui::Frame::new()
+                    .fill(Color32::from_rgba_unmultiplied(255, 69, 58, 20))
+                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 69, 58, 128)))
+                    .corner_radius(8)
+                    .inner_margin(egui::Margin::symmetric(12, 8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        egui::ScrollArea::vertical().id_salt("export-error-detail").max_height(44.0).show(ui, |ui| {
+                            ui.add(egui::Label::new(RichText::new(detail).size(12.0).color(p.error)).wrap_mode(egui::TextWrapMode::Wrap));
+                        });
+                    });
+            }
 
             // Optional expandable warnings drawer above the footer.
             if export.show_warnings
@@ -758,6 +765,13 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                     job.wrap = egui::text::TextWrapping::truncate_at_width(budget);
                     let galley = ui.fonts_mut(|f| f.layout_job(job));
                     ui.label(galley).on_hover_text(&info.status_text);
+                }
+                if !info.place_text.is_empty() {
+                    let budget = (ui.available_width() - 310.0).max(80.0);
+                    let mut job = egui::text::LayoutJob::simple_singleline(info.place_text.clone(), egui::FontId::proportional(12.0), p.secondary);
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(budget);
+                    let galley = ui.fonts_mut(|f| f.layout_job(job));
+                    ui.label(galley).on_hover_text(&info.place_text);
                 }
                 if info.show_refresh_link && info.can_preview && ui.link(RichText::new(info.refresh_label).size(12.0).color(p.accent)).clicked() {
                     ask_preview = true;
@@ -842,7 +856,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                 });
                 export.dry_run = Some(rx);
             }
-            None => export.dry_run_files = Some(Ok(Vec::new())),
+            None => export.dry_run_files = Some(Err(write_feedback::DRY_RUN_NO_RECORD.into())),
         }
     }
     if ask_preview && can_run_preview {
@@ -855,7 +869,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                 export.action_error = None;
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
-            Err(error) => export.action_error = Some(error),
+            Err(error) => export.action_error = Some((PREVIEW_FAILED, error)),
         }
     }
     if let Some(id) = ask_export
@@ -867,7 +881,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                 export.action_error = None;
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
-            Err(error) => export.action_error = Some(error),
+            Err(error) => export.action_error = Some((EXPORT_FAILED, error)),
         }
     }
     if stop_listen {
@@ -885,194 +899,13 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                     export.listening_target = Some(target);
                     export.listen_saw_playing = false;
                 }
-                Err(error) => export.action_error = Some(error),
+                Err(error) => export.action_error = Some((LISTEN_FAILED, error)),
             }
         }
     }
     if needs_poll_repaint {
         ctx.request_repaint_after(Duration::from_millis(100));
     }
-}
-
-fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, source_name: &str, lanes: usize, hits: usize, col_w: f32) {
-    let p = crate::theme::palette();
-    egui::Frame::new()
-        .fill(Color32::from_rgba_unmultiplied(90, 200, 250, 15))
-        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(90, 200, 250, 72)))
-        .corner_radius(8)
-        .inner_margin(12)
-        .show(ui, |ui| {
-            let inner = (col_w - 24.0).max(160.0);
-            ui.set_width(inner);
-            ui.set_max_width(inner);
-            ui.spacing_mut().item_spacing.y = 8.0;
-
-            ui.horizontal(|ui| {
-                truncated_pill(ui, source_name, (inner - 180.0).max(120.0), p.selected, Stroke::NONE, p.text, source_name);
-                ui.label(RichText::new("Source").size(12.0).color(p.muted));
-                ui.label(
-                    RichText::new(format!(
-                        "{lanes} {} · {hits} {}",
-                        if lanes == 1 { "lane" } else { "lanes" },
-                        if hits == 1 { "hit" } else { "hits" }
-                    ))
-                    .size(11.5)
-                    .color(p.muted),
-                );
-            });
-
-            // Matching options (flat inside horizontal_wrapped so nothing ever overruns the column).
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
-                ui.label(crate::hs_labels::MATCH_WITHIN);
-                ui.add(egui::DragValue::new(&mut c.match_within).range(0.0..=1000.0).speed(0.5));
-                ui.checkbox(&mut c.copy_volumes, crate::hs_labels::COPY_VOLUMES);
-                ui.checkbox(&mut c.later_wins, crate::hs_labels::LATER_WINS)
-                    .on_hover_text("Off: combine all source hits in the match window. On: the later moment replaces earlier ones.");
-                ui.checkbox(&mut c.auto_fix_staged_mixes, "Auto-fix samples")
-                    .on_hover_text("Trim leading silence and pad samples shorter than 25 ms to meet osu! Ranking Criteria.");
-            });
-
-            // Format & destination row.
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
-                egui::ComboBox::from_id_salt("export-mix-format")
-                    .width(120.0)
-                    .selected_text(mix_format_label(c.mix_format))
-                    .show_ui(ui, |ui| {
-                        for format in [MixFormat::Wav16, MixFormat::Wav32f, MixFormat::OggVorbis] {
-                            ui.selectable_value(&mut c.mix_format, format, mix_format_label(format));
-                        }
-                    });
-                egui::ComboBox::from_id_salt("export-write-mode")
-                    .width(142.0)
-                    .selected_text(write_mode_label(c.write_mode))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut c.write_mode, ExportWriteMode::Direct, write_mode_label(ExportWriteMode::Direct));
-                        ui.selectable_value(&mut c.write_mode, ExportWriteMode::HitsoundOnly, write_mode_label(ExportWriteMode::HitsoundOnly));
-                    });
-                if c.write_mode == ExportWriteMode::HitsoundOnly {
-                    let tip = c
-                        .hitsound_only_dir
-                        .as_ref()
-                        .map_or_else(|| "Default: a folder beside the mapset".to_string(), |d| crate::prompts::display_path(&d.to_string_lossy()));
-                    let btn = if c.hitsound_only_dir.is_some() { "Change folder…" } else { "Choose folder…" };
-                    if ui.small_button(btn).on_hover_text(tip).clicked()
-                        && let Some(folder) = rfd::FileDialog::new().set_title("Hitsound-only folder").pick_folder()
-                    {
-                        c.hitsound_only_dir = Some(folder);
-                    }
-                }
-            });
-
-            // Slider-end mute & fallback sound row.
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
-                ui.checkbox(&mut c.slider_end_mute.enabled, crate::hs_labels::EXPORT_MUTE_UNMATCHED)
-                    .on_hover_text("Set unmatched slider ends to 5% volume. Ends with a matched hitsound are never muted.");
-                ui.label(RichText::new("Fallback").color(p.secondary));
-                let sets = [(None, "Off"), (Some(SampleSet::Normal), "Normal"), (Some(SampleSet::Soft), "Soft"), (Some(SampleSet::Drum), "Drum")];
-                let now = c.fallback_sound.as_ref().map(|f| f.set);
-                let shown = sets.iter().find(|(s, _)| *s == now).map_or("Off", |(_, n)| *n);
-                egui::ComboBox::from_id_salt("export-fallback-set")
-                    .width(78.0)
-                    .selected_text(shown)
-                    .show_ui(ui, |ui| {
-                        for (set, name) in sets {
-                            if ui.selectable_label(set == now, name).clicked() {
-                                let volume = c.fallback_sound.as_ref().map_or(80, |f| f.volume);
-                                c.fallback_sound = set.map(|set| FallbackSound { set, sound: Hitsound::Normal, volume });
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text("Optional hitsound for target objects that did not match any source hit");
-                if let Some(fallback) = c.fallback_sound.as_mut() {
-                    ui.add(egui::DragValue::new(&mut fallback.volume).range(5..=100).suffix(" %"));
-                }
-            });
-
-            if c.slider_end_mute.enabled {
-                egui::Frame::new()
-                    .fill(p.panel)
-                    .stroke(Stroke::new(1.0, p.border))
-                    .corner_radius(6)
-                    .inner_margin(egui::Margin::symmetric(10, 8))
-                    .show(ui, |ui| {
-                        let sub_w = (inner - 20.0).max(140.0);
-                        ui.set_width(sub_w);
-                        ui.set_max_width(sub_w);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-                            ui.label("Min length");
-                            ui.add(egui::DragValue::new(&mut c.slider_end_mute.min_beats).range(0.0..=64.0).speed(0.05).suffix(" beats"));
-                            egui::ComboBox::from_id_salt("export-mute-snap")
-                                .width(136.0)
-                                .selected_text(divisor_preset(&c.slider_end_mute.divisors))
-                                .show_ui(ui, |ui| {
-                                    for (name, divisors) in DIVISOR_PRESETS {
-                                        if ui.selectable_label(divisor_preset(&c.slider_end_mute.divisors) == name, name).clicked() {
-                                            c.slider_end_mute.divisors = divisors.to_vec();
-                                        }
-                                    }
-                                });
-                            ui.checkbox(&mut c.slider_end_mute.mute_spinner_ends, "Spinner ends");
-                            ui.checkbox(&mut c.slider_end_mute.only_unhit, "Only unmatched ends");
-                            ui.label(RichText::new("5% volume · keeps hitsounded ends").small().color(p.muted));
-                        });
-                    });
-            }
-
-            egui::CollapsingHeader::new(RichText::new("Advanced output options").size(12.0).color(p.secondary))
-                .id_salt("export-advanced-opts")
-                .show(ui, |ui| {
-                    ui.set_max_width((inner - 12.0).max(140.0));
-                    egui::Grid::new("export-adv-grid").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-                        ui.label(RichText::new("Single samples").small().color(p.secondary));
-                        egui::ComboBox::from_id_salt("export-single-fmt")
-                            .width(164.0)
-                            .selected_text(single_format_label(c.single_format))
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut c.single_format, SingleSampleFormat::Source, single_format_label(SingleSampleFormat::Source));
-                                ui.selectable_value(&mut c.single_format, SingleSampleFormat::MatchMixFormat, single_format_label(SingleSampleFormat::MatchMixFormat));
-                            });
-                        ui.end_row();
-                        ui.label(RichText::new("Addition-only normal").small().color(p.secondary));
-                        egui::ComboBox::from_id_salt("export-addition-only")
-                            .width(164.0)
-                            .selected_text(addition_only_label(c.addition_only_normal))
-                            .show_ui(ui, |ui| {
-                                for policy in [
-                                    AdditionOnlyNormal::Difficulty,
-                                    AdditionOnlyNormal::AdditionsSet,
-                                    AdditionOnlyNormal::SkinNormal,
-                                    AdditionOnlyNormal::SkinSoft,
-                                    AdditionOnlyNormal::SkinDrum,
-                                    AdditionOnlyNormal::Silent,
-                                ] {
-                                    ui.selectable_value(&mut c.addition_only_normal, policy, addition_only_label(policy));
-                                }
-                            });
-                        ui.end_row();
-                        ui.label(RichText::new("Slider ticks").small().color(p.secondary));
-                        egui::ComboBox::from_id_salt("export-tick-policy")
-                            .width(164.0)
-                            .selected_text(tick_policy_label(c.tick_policy))
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut c.tick_policy, TickPolicy::Ignore, tick_policy_label(TickPolicy::Ignore));
-                                ui.selectable_value(&mut c.tick_policy, TickPolicy::Render, tick_policy_label(TickPolicy::Render));
-                            });
-                        ui.end_row();
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(12.0, 4.0);
-                        ui.checkbox(&mut c.allow_schema_growth, "Allow new custom indexes");
-                        ui.checkbox(&mut c.auto_cleanup_stale, "Archive stale dawsu! mixes");
-                        ui.checkbox(&mut c.take_over_samples, "Archive unused mapper samples (backed up)");
-                        ui.checkbox(&mut c.apply_volume_envelope, "Apply volume envelope");
-                    });
-                });
-        });
 }
 
 fn draw_base_card(
@@ -1351,6 +1184,7 @@ fn draw_dry_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dawsu_foundation::{Hitsound, SampleSet};
     use dawsu_application::output::{
         ExportFileVerificationEntry, ExportVerificationSummary, FileVerificationReport, OsuDiffSummary, TargetCounts,
         VerificationCheckItem,
@@ -1559,7 +1393,7 @@ mod tests {
             let p = crate::theme::palette();
             let resp = ui.allocate_ui_with_layout(vec2(col_w, 600.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
                 ui.set_max_width(col_w);
-                draw_options_card(ui, &mut choices, "Very Long Source Difficulty Name For Testing", 12, 420, col_w);
+                draw_options_card(ui, &mut choices, "Very Long Source Difficulty Name For Testing", 12, 420, col_w, "exports/m-hitsound-only");
                 draw_target_card(ui, &long_target, &mut choices, None, false, col_w, false, &mut toggle_listen, &mut open_diffs, &mut diff_section);
                 // Verify worst-case populated top row (long pill + Switch + Check failed + No .osu changes + Listen) never overlaps.
                 let inner = col_w - 24.0;
