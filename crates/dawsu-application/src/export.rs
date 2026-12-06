@@ -180,9 +180,16 @@ pub struct ExportPreview {
     /// The default copies the mapper chose to write, by file name. Empty: all left out.
     pub write_copies: BTreeSet<String>,
     held_copies: Vec<crate::mixes::StagedMix>,
+    /// What the Direct write's clean-up will move out of the mapset. Empty when off.
+    pub stale_cleanup: export_manifest::StaleCleanupPlan,
 }
 
-type Previewed = (output::WritePlan, Vec<crate::DefaultCopy>, Vec<crate::mixes::StagedMix>);
+type Previewed = (
+    output::WritePlan,
+    Vec<crate::DefaultCopy>,
+    Vec<crate::mixes::StagedMix>,
+    export_manifest::StaleCleanupPlan,
+);
 type PreviewResult = (Result<Previewed, String>, Vec<OutputProblem>);
 
 struct Running {
@@ -235,7 +242,12 @@ pub(crate) struct Slot {
     write_error: Option<String>,
     /// Default-copy choices carried over between previews, and what the last write wrote.
     pub(crate) copies: crate::default_copies::Choices,
+    /// What the last Direct write's clean-up moved, or why it stopped.
+    cleanup: Option<export_manifest::StaleCleanupReport>,
 }
+
+/// The clean-up's result when the mapset's files could not be checked after the write.
+const CLEANUP_UNCHECKED: &str = "Could not check which samples the mapset plays, so nothing was archived.";
 
 impl Slot {
     pub(crate) fn has_active_work(&self) -> bool {
@@ -265,6 +277,7 @@ impl Slot {
         self.writing = false;
         self.written = None;
         self.write_error = None;
+        self.cleanup = None;
         self.copies.write.clear();
     }
 
@@ -283,49 +296,26 @@ impl Slot {
             manifest.slider_history.record_ticks(&diff_name, &writes);
         }
         let mut retained = commit.retained_names;
-        let reservations_ok = match dawsu_osu_format::list_folder(&commit.mapset_root)
-            .ok()
-            .and_then(|files| {
-                let res = crate::layers::reservations(&commit.mapset_root, &files).ok()?;
-                let copies = crate::recovery::copies_play(data_root, &commit.mapset_root).ok()?;
-                Some((files, res, copies))
-            }) {
-            Some((files, (used_indexes, used_names), copies)) => {
-                retained.extend(used_names);
-                for sample in &copies {
-                    if let dawsu_foundation::SampleIdentity::File(name) = sample {
-                        retained.insert(name.to_ascii_lowercase());
-                    }
-                }
-                for file in &files {
-                    let base = file.rsplit(['/', '\\']).next().unwrap_or(file);
-                    if crate::sweep::in_a_copy(&copies, base)
-                        || matches!(
-                            dawsu_hitsounding::rules::read_sample_file_name(base),
-                            Some(dawsu_foundation::SampleIdentity::Standard { index, .. })
-                                if used_indexes.contains(&index.get())
-                        )
-                    {
-                        retained.insert(base.to_ascii_lowercase());
-                    }
-                }
-                true
-            }
-            None => false,
-        };
-        if commit.auto_cleanup_stale && reservations_ok {
-            let _ = export_manifest::cleanup_stale_samples(
-                &export_manifest::CleanupRoots {
-                    mapset_root: &commit.mapset_root,
-                    data_root,
-                    backups_root: &commit.backups,
+        if commit.auto_cleanup_stale {
+            let report = match export_manifest::folder_keeps(data_root, &commit.mapset_root, &[], &mut retained) {
+                Some(files) => export_manifest::cleanup_stale_samples(
+                    &export_manifest::CleanupRoots {
+                        mapset_root: &commit.mapset_root,
+                        data_root,
+                        backups_root: &commit.backups,
+                    },
+                    &mut manifest,
+                    &commit.active_sample_names,
+                    &retained,
+                    commit.take_over_samples,
+                    &export_manifest::takeover_candidates(&files),
+                ),
+                None => export_manifest::StaleCleanupReport {
+                    error: Some(CLEANUP_UNCHECKED.into()),
+                    ..Default::default()
                 },
-                &mut manifest,
-                &commit.active_sample_names,
-                &retained,
-                commit.take_over_samples,
-                &BTreeSet::new(),
-            );
+            };
+            self.cleanup = Some(report);
         }
         let _ = export_manifest::save_manifest(data_root, &commit.mapset_root, &manifest);
     }
@@ -347,6 +337,7 @@ impl Slot {
         self.writing = true;
         self.written = None;
         self.write_error = None;
+        self.cleanup = None;
         let id = self.write_id.map_or(1, |last| last + 1);
         self.write_id = Some(id);
         id
@@ -379,6 +370,8 @@ pub struct ExportStatus<'a> {
     pub write_id: Option<u64>,
     pub written: Option<usize>,
     pub write_error: Option<&'a str>,
+    /// What the last Direct write's clean-up moved out of the mapset, or why it stopped.
+    pub cleanup: Option<&'a export_manifest::StaleCleanupReport>,
 }
 
 impl Application {
@@ -553,6 +546,7 @@ impl Application {
             write_id: slot.write_id,
             written: slot.written,
             write_error: slot.write_error.as_deref(),
+            cleanup: slot.cleanup.as_ref(),
         }
     }
 
@@ -642,20 +636,7 @@ impl Application {
                 active_sample_names.insert(name.to_ascii_lowercase());
             }
         }
-        let mut retained_names: BTreeSet<String> = self
-            .document
-            .as_ref()
-            .map(|d| d.pending.taken_names())
-            .unwrap_or_default();
-        if let Some(d) = self.document.as_ref() {
-            retained_names.extend(crate::pending::hit_files(d.composer.hitsounds()));
-            retained_names.extend(
-                d.composer
-                    .history
-                    .states()
-                    .flat_map(crate::pending::hit_files),
-            );
-        }
+        let retained_names = self.document_keeps();
         let tick_writes = std::mem::take(&mut preview.plan.tick_writes);
         self.export.pending_manifest = mapset_root.map(|root| PendingManifestCommit {
             mapset_root: root,
@@ -686,10 +667,11 @@ impl Application {
                     self.export.running = None;
                     self.export.problems = problems;
                     match result {
-                        Ok((plan, default_copies, held_copies)) => {
+                        Ok((plan, default_copies, held_copies, stale_cleanup)) => {
                             self.export.preview = Some(ExportPreview {
                                 id, origin: PreviewOrigin::Export, plan, options, generation, hs_mode, settings,
                                 clean_redundant_greenlines, write_copies: crate::default_copies::carried_over(&self.export.copies.write, &default_copies), default_copies, held_copies,
+                                stale_cleanup,
                             });
                         }
                         Err(error) => self.export.error = Some(error),
@@ -708,6 +690,18 @@ impl Application {
             self.bump_view_revision();
         }
         self.start_export_preview();
+    }
+
+    /// The sample names the open difficulty still needs: its pending files, its hits' files and
+    /// every undo state's. The clean-up never moves these.
+    fn document_keeps(&self) -> BTreeSet<String> {
+        let Some(d) = self.document.as_ref() else {
+            return BTreeSet::new();
+        };
+        let mut keeps = d.pending.taken_names();
+        keeps.extend(crate::pending::hit_files(d.composer.hitsounds()));
+        keeps.extend(d.composer.history.states().flat_map(crate::pending::hit_files));
+        keeps
     }
 
     fn start_export_preview(&mut self) {
@@ -735,11 +729,16 @@ impl Application {
         let thread_settings = settings.clone();
         let envelopes = self.export_envelopes(&options);
         let prev_schema_len = document.export_index_schema.len();
-        let manifest_history = source
+        let manifest = source
             .path
             .parent()
-            .map(|root| export_manifest::load_manifest(&self.data_root, root).slider_history)
+            .map(|root| export_manifest::load_manifest(&self.data_root, root))
             .unwrap_or_default();
+        let manifest_history = manifest.slider_history.clone();
+        // The Direct write's clean-up, listed in the review: the open difficulty's names now,
+        // the folder check in the worker.
+        let cleanup_keeps = (options.auto_cleanup_stale && options.write_mode == ExportWriteMode::Direct)
+            .then(|| (self.document_keeps(), self.data_root.clone()));
         let thread_options = options.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(Mutex::new(None));
@@ -935,7 +934,11 @@ impl Application {
                 }
                 let is_hitsound_only = thread_options.write_mode == ExportWriteMode::HitsoundOnly;
                 let _ = plan.verify_and_finalize(&source, &pre_envelope_errors, is_hitsound_only);
-                Ok((plan, copies, held))
+                let cleanup = cleanup_keeps.map(|(keeps, data_root)| {
+                    let take_over = thread_options.take_over_samples;
+                    export_manifest::preview_cleanup(&data_root, &plan, &held, &manifest, keeps, take_over)
+                });
+                Ok((plan, copies, held, cleanup.unwrap_or_default()))
             });
             let _ = send.send((result, problems));
         });
@@ -2375,14 +2378,54 @@ mod tests {
             })
             .unwrap();
         wait_preview(&mut app);
+        let planned = &app.export_status().preview.unwrap().stale_cleanup;
+        assert_eq!(planned.stale_mixes, vec!["dawsu-mix-old.wav"], "the review lists the mix it will move");
+        assert!(planned.mapper_samples.is_empty());
+        assert!(stale_path.is_file(), "previewing moves nothing");
         app.run_export(id2).unwrap();
         wait_main(&mut app);
         assert_eq!(app.export_status().write_error, None);
+        let cleanup = app.export_status().cleanup.expect("the write reports its clean-up");
+        assert_eq!(cleanup.moved_to_removed, vec!["dawsu-mix-old.wav"]);
+        assert_eq!(cleanup.error, None);
         assert!(!stale_path.is_file(), "stale unused dawsu-mix should be archived");
         assert!(
             sibling_used_path.is_file(),
             "sample still referenced by unselected sibling diff must be preserved"
         );
+    }
+
+    /// Archive unused mapper samples moves the mapper's unused hitsound sample (backed up), lists
+    /// it in the preview, and never the song or a sample a difficulty still plays.
+    #[test]
+    fn archive_unused_mapper_samples_lists_and_moves_only_unused_hitsound_samples() {
+        let map = mapset("export-takeover");
+        let unused = map.scratch.path("soft-hitclap9.wav");
+        let played = map.scratch.path("soft-hitclap5.wav");
+        let song = map.scratch.path("audio.ogg");
+        for path in [&unused, &played, &song] {
+            std::fs::write(path, b"RIFFmapper").unwrap();
+        }
+        std::fs::write(
+            map.scratch.path("Sibling.osu"),
+            MAP.replace("DIFF", "Sibling").replace("EVENTS", "Sample,1000,0,\"soft-hitclap5.wav\",80"),
+        )
+        .unwrap();
+        let mut app = opened(&map.source);
+        let options = ExportOptions { targets: vec![map.target.clone()], take_over_samples: true, ..ExportOptions::default() };
+        let id = app.request_export_preview(options).unwrap();
+        wait_preview(&mut app);
+        let planned = &app.export_status().preview.unwrap().stale_cleanup;
+        assert_eq!(planned.mapper_samples, vec!["soft-hitclap9.wav"]);
+        assert!(planned.stale_mixes.is_empty());
+        app.run_export(id).unwrap();
+        wait_main(&mut app);
+        assert_eq!(app.export_status().write_error, None);
+        let cleanup = app.export_status().cleanup.expect("the write reports its clean-up");
+        assert_eq!(cleanup.moved_to_removed, vec!["soft-hitclap9.wav"]);
+        assert!(!unused.is_file());
+        assert!(app.data_root.join("backups").join("takeover-samples").join("soft-hitclap9.wav").is_file());
+        assert!(played.is_file() && song.is_file());
     }
 
     #[test]

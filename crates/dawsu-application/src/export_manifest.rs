@@ -61,6 +61,37 @@ pub struct StaleCleanupReport {
     pub moved_to_removed: Vec<String>,
     pub skipped_modified: Vec<String>,
     pub skipped_retained: Vec<String>,
+    /// Why the clean-up stopped or did not run. The files in `moved_to_removed` still moved.
+    pub error: Option<String>,
+}
+
+/// What a Direct export's clean-up will move out of the mapset, worked out at preview time
+/// without moving anything (lowercase file names).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StaleCleanupPlan {
+    /// Stale dawsu! mixes ("Archive stale dawsu! mixes").
+    pub stale_mixes: Vec<String>,
+    /// The mapper's unused samples, backed up first ("Archive unused mapper samples").
+    pub mapper_samples: Vec<String>,
+}
+
+/// One file the clean-up moves: its lowercase name, where it is, whether it is backed up
+/// first, and whether dawsu! owns it.
+struct Move {
+    name: String,
+    path: PathBuf,
+    backup: bool,
+    owned: bool,
+}
+
+/// The clean-up's decisions, made without changing any file.
+#[derive(Default)]
+struct Decisions {
+    moves: Vec<Move>,
+    /// Owned names whose file is gone: forgotten in the manifest.
+    forget: Vec<String>,
+    skipped_modified: Vec<String>,
+    skipped_retained: Vec<String>,
 }
 
 pub use dawsu_export::HitsoundOnlyExportResult;
@@ -130,16 +161,84 @@ pub fn cleanup_stale_samples(
     retained_names: &BTreeSet<String>,
     take_over_samples: bool,
     takeover_candidates: &BTreeSet<String>,
-) -> Result<StaleCleanupReport, String> {
+) -> StaleCleanupReport {
     let CleanupRoots { mapset_root, data_root, backups_root } = *roots;
-    let mut report = StaleCleanupReport::default();
+    let decisions = decide(
+        mapset_root,
+        manifest,
+        active_samples,
+        retained_names,
+        take_over_samples,
+        takeover_candidates,
+    );
+    let mut report = StaleCleanupReport {
+        skipped_modified: decisions.skipped_modified,
+        skipped_retained: decisions.skipped_retained,
+        ..Default::default()
+    };
+    for name in &decisions.forget {
+        manifest.owned_samples.remove(name);
+    }
     let canonical = mapset_root
         .canonicalize()
         .unwrap_or_else(|_| mapset_root.to_path_buf());
     let removed_dir = data_root
         .join("removed-samples")
         .join(path_digest(&canonical));
+    for step in decisions.moves {
+        if step.backup {
+            backup_sample_file(&step.path, backups_root);
+        }
+        if let Err(error) = move_to_removed(&step.path, &removed_dir) {
+            report.error = Some(error);
+            break;
+        }
+        if step.owned {
+            manifest.owned_samples.remove(&step.name);
+        }
+        report.moved_to_removed.push(step.name);
+    }
+    report
+}
 
+/// What `cleanup_stale_samples` would move with the same inputs, without moving anything.
+pub fn plan_stale_cleanup(
+    mapset_root: &Path,
+    manifest: &ExportOwnershipManifest,
+    active_samples: &BTreeSet<String>,
+    retained_names: &BTreeSet<String>,
+    take_over_samples: bool,
+    takeover_candidates: &BTreeSet<String>,
+) -> StaleCleanupPlan {
+    let decisions = decide(
+        mapset_root,
+        manifest,
+        active_samples,
+        retained_names,
+        take_over_samples,
+        takeover_candidates,
+    );
+    let mut plan = StaleCleanupPlan::default();
+    for step in decisions.moves {
+        if step.owned {
+            plan.stale_mixes.push(step.name);
+        } else {
+            plan.mapper_samples.push(step.name);
+        }
+    }
+    plan
+}
+
+/// The clean-up rules (see `CleanupRoots`), read-only: only reads the files it may move.
+fn decide(
+    mapset_root: &Path,
+    manifest: &ExportOwnershipManifest,
+    active_samples: &BTreeSet<String>,
+    retained_names: &BTreeSet<String>,
+    take_over_samples: bool,
+    takeover_candidates: &BTreeSet<String>,
+) -> Decisions {
+    let mut decisions = Decisions::default();
     let active_lower: BTreeSet<String> = active_samples
         .iter()
         .map(|s| s.to_ascii_lowercase())
@@ -149,38 +248,32 @@ pub fn cleanup_stale_samples(
         .map(|s| s.to_ascii_lowercase())
         .collect();
 
-    let previously_owned: Vec<(String, String)> = manifest
-        .owned_samples
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-
-    for (name_lower, recorded_digest) in previously_owned {
-        if active_lower.contains(&name_lower) {
+    for (name_lower, recorded_digest) in &manifest.owned_samples {
+        if active_lower.contains(name_lower) {
             continue;
         }
-        if retained_lower.contains(&name_lower) {
-            report.skipped_retained.push(name_lower);
+        if retained_lower.contains(name_lower) {
+            decisions.skipped_retained.push(name_lower.clone());
             continue;
         }
-        let Some(disk_path) = find_case_insensitive_file(mapset_root, &name_lower) else {
-            manifest.owned_samples.remove(&name_lower);
+        let Some(disk_path) = find_case_insensitive_file(mapset_root, name_lower) else {
+            decisions.forget.push(name_lower.clone());
             continue;
         };
         let Ok(disk_bytes) = fs::read(&disk_path) else {
             continue;
         };
-        let disk_digest = sha256_hex(&disk_bytes);
-        if disk_digest != recorded_digest && !take_over_samples {
-            report.skipped_modified.push(name_lower);
+        let modified = sha256_hex(&disk_bytes) != *recorded_digest;
+        if modified && !take_over_samples {
+            decisions.skipped_modified.push(name_lower.clone());
             continue;
         }
-        if disk_digest != recorded_digest && take_over_samples {
-            backup_sample_file(&disk_path, backups_root);
-        }
-        move_to_removed(&disk_path, &removed_dir)?;
-        manifest.owned_samples.remove(&name_lower);
-        report.moved_to_removed.push(name_lower);
+        decisions.moves.push(Move {
+            name: name_lower.clone(),
+            path: disk_path,
+            backup: modified,
+            owned: true,
+        });
     }
 
     if take_over_samples {
@@ -193,14 +286,124 @@ pub fn cleanup_stale_samples(
                 continue;
             }
             if let Some(disk_path) = find_case_insensitive_file(mapset_root, &lower) {
-                backup_sample_file(&disk_path, backups_root);
-                move_to_removed(&disk_path, &removed_dir)?;
-                report.moved_to_removed.push(lower);
+                decisions.moves.push(Move {
+                    name: lower,
+                    path: disk_path,
+                    backup: true,
+                    owned: false,
+                });
             }
         }
     }
+    decisions
+}
 
-    Ok(report)
+/// The mapper's own samples Archive unused mapper samples may move: files at the top of the
+/// mapset folder named as an osu! hitsound sample (`soft-hitclap3.wav`). Never the song, a
+/// storyboard or skin sound, or a file in a subfolder. The clean-up still keeps any that a
+/// difficulty, storyboard or recovery copy plays (`folder_keeps`).
+pub(crate) fn takeover_candidates(files: &[String]) -> BTreeSet<String> {
+    files
+        .iter()
+        .filter(|name| !name.contains(['/', '\\']))
+        .filter(|name| {
+            matches!(
+                dawsu_hitsounding::rules::read_sample_file_name(name),
+                Some(dawsu_foundation::SampleIdentity::Standard { .. })
+            )
+        })
+        .map(|name| name.to_ascii_lowercase())
+        .collect()
+}
+
+/// Adds to `retained` every name the mapset plays: names the difficulties and storyboards
+/// use, standard samples whose index they use, and recovery copies' samples. `planned` (file
+/// name, text) stands in for the files the write changes, so a preview sees the written map.
+/// Returns the folder's files; `None` when the folder could not be checked, and then nothing
+/// may be cleaned up.
+pub(crate) fn folder_keeps(
+    data_root: &Path,
+    mapset_root: &Path,
+    planned: &[(String, &dawsu_osu_format::OsuFile)],
+    retained: &mut BTreeSet<String>,
+) -> Option<Vec<String>> {
+    let mut files = dawsu_osu_format::list_folder(mapset_root).ok()?;
+    for (name, _) in planned {
+        if !files.iter().any(|f| f.eq_ignore_ascii_case(name)) {
+            files.push(name.clone());
+        }
+    }
+    let on_disk: Vec<String> = files
+        .iter()
+        .filter(|f| !planned.iter().any(|(name, _)| f.eq_ignore_ascii_case(name)))
+        .cloned()
+        .collect();
+    let mut read = crate::layers::read_beatmap_files(mapset_root, &on_disk).ok()?;
+    for (name, file) in planned {
+        read.push((
+            name.clone(),
+            dawsu_osu_format::Read {
+                file: (*file).clone(),
+                warnings: Vec::new(),
+            },
+        ));
+    }
+    let (used_indexes, used_names) =
+        crate::layers::reservations_in(read.iter().map(|(name, read)| (name.as_str(), read))).ok()?;
+    let copies = crate::recovery::copies_play(data_root, mapset_root).ok()?;
+    retained.extend(used_names);
+    for sample in &copies {
+        if let dawsu_foundation::SampleIdentity::File(name) = sample {
+            retained.insert(name.to_ascii_lowercase());
+        }
+    }
+    for file in &files {
+        let base = file.rsplit(['/', '\\']).next().unwrap_or(file);
+        if crate::sweep::in_a_copy(&copies, base)
+            || matches!(
+                dawsu_hitsounding::rules::read_sample_file_name(base),
+                Some(dawsu_foundation::SampleIdentity::Standard { index, .. })
+                    if used_indexes.contains(&index.get())
+            )
+        {
+            retained.insert(base.to_ascii_lowercase());
+        }
+    }
+    Some(files)
+}
+
+/// What the Direct write of `plan` will archive, worked out in the preview with the same rules
+/// as the write (`folder_keeps` on the planned text, then `plan_stale_cleanup`). `keeps` are the
+/// open difficulty's names; held default copies count as written, as the write may add them.
+pub(crate) fn preview_cleanup(
+    data_root: &Path,
+    plan: &crate::output::WritePlan,
+    held: &[crate::mixes::StagedMix],
+    manifest: &ExportOwnershipManifest,
+    mut keeps: BTreeSet<String>,
+    take_over_samples: bool,
+) -> StaleCleanupPlan {
+    let Some(root) = plan.source.parent() else {
+        return StaleCleanupPlan::default();
+    };
+    let name = |path: &Path| path.file_name().map(|n| n.to_string_lossy().into_owned());
+    let active: BTreeSet<String> = plan
+        .mixes
+        .iter()
+        .chain(&plan.pending)
+        .chain(held)
+        .filter_map(|m| name(&m.path))
+        .map(|n| n.to_ascii_lowercase())
+        .collect();
+    let planned: Vec<(String, &dawsu_osu_format::OsuFile)> = plan
+        .files
+        .iter()
+        .filter_map(|f| Some((name(&f.path)?, &f.file)))
+        .collect();
+    let Some(files) = folder_keeps(data_root, root, &planned, &mut keeps) else {
+        return StaleCleanupPlan::default();
+    };
+    plan_stale_cleanup(root, manifest, &active, &keeps, take_over_samples, &takeover_candidates(&files))
 }
 
 /// Copies an unchanged single sample file straight through when `SingleSampleFormat::Source` is
@@ -311,9 +514,9 @@ mod tests {
             &retained,
             false,
             &BTreeSet::new(),
-        )
-        .unwrap();
+        );
 
+        assert_eq!(report.error, None);
         assert_eq!(report.moved_to_removed, vec!["dawsu-mix-stale.wav"]);
         assert_eq!(report.skipped_modified, vec!["dawsu-mix-edited.wav"]);
         assert_eq!(report.skipped_retained, vec!["dawsu-mix-undo.wav"]);
@@ -321,6 +524,68 @@ mod tests {
         assert!(mapset.join("dawsu-mix-kept.wav").exists());
         assert!(mapset.join("dawsu-mix-edited.wav").exists());
         assert!(mapset.join("dawsu-mix-undo.wav").exists());
+    }
+
+    /// The preview's list is what the write then moves: the stale owned mix and, with Archive
+    /// unused mapper samples, the unused mapper sample, and nothing moves while planning.
+    #[test]
+    fn the_planned_list_names_exactly_what_the_cleanup_moves() {
+        let scratch = Scratch::new("export-manifest-plan");
+        let mapset = scratch.path("mapset");
+        let data = scratch.path("data");
+        let backups = scratch.path("backups");
+        fs::create_dir_all(&mapset).unwrap();
+        let stale = b"RIFFstale".to_vec();
+        fs::write(mapset.join("dawsu-mix-stale.wav"), &stale).unwrap();
+        fs::write(mapset.join("soft-hitclap7.wav"), b"RIFFmapper").unwrap();
+        fs::write(mapset.join("soft-hitclap2.wav"), b"RIFFplayed").unwrap();
+        let owned = || ExportOwnershipManifest {
+            version: MANIFEST_VERSION,
+            owned_samples: BTreeMap::from([("dawsu-mix-stale.wav".into(), sha256_hex(&stale))]),
+            ..Default::default()
+        };
+        let candidates = BTreeSet::from(["soft-hitclap7.wav".to_string(), "soft-hitclap2.wav".to_string()]);
+        let retained = BTreeSet::from(["soft-hitclap2.wav".to_string()]);
+        let none = BTreeSet::new();
+
+        let without = plan_stale_cleanup(&mapset, &owned(), &none, &retained, false, &candidates);
+        assert_eq!(without.stale_mixes, vec!["dawsu-mix-stale.wav"]);
+        assert!(without.mapper_samples.is_empty(), "mapper samples only with the opt-in");
+        let plan = plan_stale_cleanup(&mapset, &owned(), &none, &retained, true, &candidates);
+        assert_eq!(plan.mapper_samples, vec!["soft-hitclap7.wav"]);
+        assert!(mapset.join("dawsu-mix-stale.wav").is_file() && mapset.join("soft-hitclap7.wav").is_file());
+
+        let mut manifest = owned();
+        let roots = CleanupRoots { mapset_root: &mapset, data_root: &data, backups_root: &backups };
+        let report = cleanup_stale_samples(&roots, &mut manifest, &none, &retained, true, &candidates);
+        let mut planned = plan.stale_mixes.clone();
+        planned.extend(plan.mapper_samples.clone());
+        assert_eq!(report.moved_to_removed, planned);
+        assert_eq!(report.error, None);
+        assert!(backups.join("takeover-samples").join("soft-hitclap7.wav").is_file(), "backed up first");
+        assert!(mapset.join("soft-hitclap2.wav").is_file());
+    }
+
+    /// Only top-level files named as osu! hitsound samples are takeover candidates: never the
+    /// song, a storyboard or skin sound, or a file in a subfolder.
+    #[test]
+    fn takeover_candidates_are_only_top_level_hitsound_samples() {
+        let files = [
+            "audio.ogg",
+            "soft-hitclap3.wav",
+            "Normal-HitNormal.wav",
+            "sb/soft-hitclap4.wav",
+            "sb\\drum-hitfinish5.wav",
+            "combobreak.wav",
+            "taiko-normal-hitclap.wav",
+            "boom.wav",
+            "map.osu",
+        ]
+        .map(String::from);
+        assert_eq!(
+            takeover_candidates(&files),
+            BTreeSet::from(["normal-hitnormal.wav".to_string(), "soft-hitclap3.wav".to_string()])
+        );
     }
 
     #[test]
