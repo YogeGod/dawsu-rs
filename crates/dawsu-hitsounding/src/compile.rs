@@ -849,7 +849,8 @@ mod tests {
     #[test]
     fn mix_reason_agrees_with_native() {
         let std = |set, sound, index| SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) };
-        let cases: Vec<(Vec<(SampleIdentity, i32)>, Option<MixReason>)> = vec![
+        type Case = (Vec<(SampleIdentity, i32)>, Option<MixReason>);
+        let cases: Vec<Case> = vec![
             (vec![(std(SampleSet::Normal, Hitsound::Normal, 3), 70), (std(SampleSet::Soft, Hitsound::Clap, 3), 70)], None),
             (vec![(std(SampleSet::Normal, Hitsound::Normal, 3), 70), (std(SampleSet::Soft, Hitsound::Clap, 3), 40)], Some(MixReason::VolumesDiffer)),
             (vec![(std(SampleSet::Normal, Hitsound::Normal, 3), 70), (std(SampleSet::Soft, Hitsound::Clap, 3), 70), (std(SampleSet::Drum, Hitsound::Whistle, 3), 70)], Some(MixReason::AdditionsDiffer)),
