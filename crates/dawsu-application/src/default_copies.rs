@@ -3,8 +3,9 @@
 //! `soft-hitclap3.wav` made for a hit with a custom hitnormal at index 3 and a default soft clap.
 //!
 //! A sample mix is merged per role at one shared custom index (`compile::merge_roles`). A role
-//! file with one sound, that sound from the skin (a default sound) at the hit's own volume, is
-//! that default sound copied. Export never writes such a file unless the mapper chose
+//! file whose every sound is from the skin (a default sound) at the hit's own volume is a default
+//! copy: one default sound copied, or a mix of default sounds only, such as a soft and a drum clap
+//! (owner 2026-12-06). Export never writes such a file unless the mapper chose
 //! "Write the copy" for it in the review; the default is "Leave it out".
 //!
 //! **Leave it out (the fallback rule).** The file is not written and nothing else changes: the
@@ -21,13 +22,14 @@
 //! The mapper's choices are kept by file name across preview reruns (`Choices`) until the map
 //! Export clears its preview (`Slot::clear`: another map opens, a save lands or Export closes).
 
-use crate::Application;
 use crate::mixes::StagedMix;
+use crate::{Application, OutputProblem};
 use crate::output::WritePlan;
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_hitsounding::compile::{MixReason, mix_reason};
 use dawsu_hitsounding::{Decompiled, Hitsounds, LaneSource, decompile};
 use std::collections::BTreeSet;
+use std::path::Path;
 
 /// The mapper's default-copy choices for the Export session, and what the last write wrote.
 #[derive(Default)]
@@ -68,7 +70,8 @@ pub(crate) fn carried_over(chosen: &BTreeSet<String>, copies: &[DefaultCopy]) ->
 /// What makes a staged file a default copy: the default sound in it, and why the hit needs a mix.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Mark {
-    pub(crate) sound: SampleIdentity,
+    /// The default sounds in the file: one, or more for a mix of default sounds only.
+    pub(crate) sounds: Vec<SampleIdentity>,
     pub(crate) reason: Option<MixReason>,
 }
 
@@ -77,18 +80,19 @@ pub(crate) struct Mark {
 pub struct DefaultCopy {
     /// The file name Export would write, such as `soft-hitclap3.wav`.
     pub file_name: String,
-    /// The default sound in the file, in mapper words, such as "soft clap".
+    /// The default sound in the file, in mapper words, such as "soft clap" (or "soft clap and
+    /// drum clap" for a mix of default sounds).
     pub sound: String,
     /// Why osu! cannot play the hit without the file, in mapper words.
     pub reason: String,
     /// What the player hears at these hits when the copy is left out.
     pub left_out: String,
-    /// Each hit that plays the file: difficulty name and time in ms, earliest first.
+    /// Each hit that plays the file: difficulty name (`Version`) and time in ms, earliest first.
     pub moments: Vec<(String, f64)>,
 }
 
 /// Marks the role files just staged (`staged`, in the order of `files`, each file's sounds) that
-/// hold one default sound at the hit's `volume`. `lanes` are where the sounds' lanes are looked
+/// hold only default sounds at the hit's `volume`. `lanes` are where the sounds' lanes are looked
 /// up (source, then target); `moment` is the hit's whole mix plan, for the reason.
 pub(crate) fn mark<'a>(
     staged: &mut [StagedMix],
@@ -98,26 +102,36 @@ pub(crate) fn mark<'a>(
     moment: &[(SampleIdentity, i32)],
 ) {
     for (mix, layers) in staged.iter_mut().zip(files) {
-        if let Some(sound) = copied_sound(layers, volume, lanes) {
-            mix.default_copy = Some(Mark { sound: sound.clone(), reason: mix_reason(moment) });
+        if let Some(sounds) = copied_sounds(layers, volume, lanes) {
+            mix.default_copy = Some(Mark { sounds, reason: mix_reason(moment) });
         }
     }
 }
 
-/// The default sound a role file holding `layers` copies: its one sound, from the skin, at the
-/// hit's `volume`. Such a file may be missing on disk when its index is reused (left out before).
-fn copied_sound<'a>(layers: &'a [(SampleIdentity, i32)], volume: i32, lanes: [&Hitsounds; 2]) -> Option<&'a SampleIdentity> {
+/// The default sounds a role file holding `layers` copies: every sound is a standard sound from
+/// the skin at the hit's `volume`. A file with a custom sample, a file-name sample or a sound at
+/// another volume is a new sound. Such a file may be missing on disk when its index is reused
+/// (left out before).
+fn copied_sounds(layers: &[(SampleIdentity, i32)], volume: i32, lanes: [&Hitsounds; 2]) -> Option<Vec<SampleIdentity>> {
     let skin = |id: &SampleIdentity| {
-        lanes.iter().find_map(|hits| hits.lane(id)).is_some_and(|lane| matches!(lane.source, LaneSource::Skin))
+        matches!(id, SampleIdentity::Standard { .. })
+            && lanes.iter().find_map(|hits| hits.lane(id)).is_some_and(|lane| matches!(lane.source, LaneSource::Skin))
     };
-    match layers {
-        [(sound, v)] if *v == volume && skin(sound) => Some(sound),
-        _ => None,
+    let all_default = !layers.is_empty() && layers.iter().all(|(sound, v)| *v == volume && skin(sound));
+    all_default.then(|| layers.iter().map(|(sound, _)| sound.clone()).collect())
+}
+
+/// The difficulty name mappers know (`Version`), or the file name when the map has none.
+fn difficulty_name(planned: &crate::output::PlannedFile) -> String {
+    match planned.file.value("Metadata", "Version") {
+        Some(version) if !version.trim().is_empty() => version,
+        _ => planned.path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
     }
 }
 
-fn difficulty_name(path: &std::path::Path) -> String {
-    path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+/// "soft clap", "soft clap and drum clap": the default sounds in a file, as mappers name them.
+fn sounds_words(sounds: &[SampleIdentity]) -> String {
+    sounds.iter().map(sound_words).collect::<Vec<_>>().join(" and ")
 }
 
 fn file_name(mix: &StagedMix) -> String {
@@ -131,8 +145,10 @@ fn is_held(mix: &StagedMix) -> bool {
 
 /// Takes every default copy the plan would write out of it (the default, Leave it out) and
 /// answers the review's list and the held files, which `put_back` returns on Write the copy.
-/// Only the marked files are held; another file of the same name stays in the plan.
-pub(crate) fn hold_back(plan: &mut WritePlan) -> (Vec<DefaultCopy>, Vec<StagedMix>) {
+/// Only the marked files are held; another file of the same name stays in the plan. Each copy
+/// also goes into `problems` once, at its first hit, so the preview's problem list names it
+/// (`timeline` is the source map).
+pub(crate) fn hold_back(plan: &mut WritePlan, timeline: &Path, problems: &mut Vec<OutputProblem>) -> (Vec<DefaultCopy>, Vec<StagedMix>) {
     if !plan.mixes.iter().any(is_held) {
         return (Vec::new(), Vec::new());
     }
@@ -141,11 +157,11 @@ pub(crate) fn hold_back(plan: &mut WritePlan) -> (Vec<DefaultCopy>, Vec<StagedMi
     let marked: Vec<(String, Mark)> =
         held.iter().filter_map(|mix| Some((file_name(mix), mix.default_copy.clone()?))).collect();
     let listing = plan.folder_listing_after_writes();
-    let hits: Vec<(String, Hitsounds)> = plan
+    let hits: Vec<(String, &Path, Hitsounds)> = plan
         .files
         .iter()
         .filter_map(|planned| match decompile(&planned.file, &listing, &|| false, &mut |_, _| {}) {
-            Decompiled::Done(hits) => Some((difficulty_name(&planned.path), hits)),
+            Decompiled::Done(hits) => Some((difficulty_name(planned), planned.path.as_path(), hits)),
             _ => None,
         })
         .collect();
@@ -155,26 +171,39 @@ pub(crate) fn hold_back(plan: &mut WritePlan) -> (Vec<DefaultCopy>, Vec<StagedMi
         .filter(|(name, _)| seen.insert(name.to_ascii_lowercase()))
         .map(|(name, mark)| {
             let slot = dawsu_hitsounding::rules::read_sample_file_name(&name);
-            let mut moments: Vec<(String, f64)> = hits
+            let mut moments: Vec<(String, &Path, f64)> = hits
                 .iter()
-                .flat_map(|(difficulty, hits)| {
+                .flat_map(|(difficulty, path, hits)| {
                     hits.moments()
                         .iter()
                         .filter(|m| slot.as_ref().is_some_and(|slot| m.hits().any(|h| h == slot)))
-                        .map(move |m| (difficulty.clone(), m.time().ms()))
+                        .map(move |m| (difficulty.clone(), *path, m.time().ms()))
                 })
                 .collect();
-            moments.sort_by(|a, b| a.1.total_cmp(&b.1));
-            DefaultCopy {
-                sound: sound_words(&mark.sound),
+            moments.sort_by(|a, b| a.2.total_cmp(&b.2));
+            let copy = DefaultCopy {
+                sound: sounds_words(&mark.sounds),
                 reason: reason_words(mark.reason).into(),
-                left_out: left_out_words(&name, &mark.sound, slot.as_ref()),
+                left_out: left_out_words(&name, &mark.sounds, slot.as_ref()),
                 file_name: name,
-                moments,
+                moments: moments.iter().map(|(difficulty, _, ms)| (difficulty.clone(), *ms)).collect(),
+            };
+            if let Some((_, target, ms)) = moments.first() {
+                problems.push(OutputProblem { target: target.to_path_buf(), timeline: timeline.into(), time: *ms, message: problem_words(&copy) });
             }
+            copy
         })
         .collect();
     (copies, held)
+}
+
+/// The problem-list line for a default copy. It names the choice but not which one was made: the
+/// list is built with the preview, before the mapper chooses.
+pub(crate) fn problem_words(copy: &DefaultCopy) -> String {
+    format!(
+        "Default sound copy {}: holds only the default {}. {} Export writes it only when you choose Write the copy under Default sound copies.",
+        copy.file_name, copy.sound, copy.reason
+    )
 }
 
 /// Puts copies of the held files the mapper chose to write (`write`, file names) into the plan
@@ -215,7 +244,8 @@ pub fn sound_words(sound: &SampleIdentity) -> String {
     }
 }
 
-/// Why a hit needs its sounds in one file, in mapper words. Also the open-map problem wording.
+/// Why a hit needs its sounds in one file, in mapper words. The review and the preview's problem
+/// list (`problem_words`) both use it.
 pub fn reason_words(reason: Option<MixReason>) -> &'static str {
     match reason {
         Some(MixReason::VolumesDiffer) => "This hit's sounds play at different volumes, and one hit has only one volume.",
@@ -231,22 +261,27 @@ pub fn reason_words(reason: Option<MixReason>) -> &'static str {
     }
 }
 
-fn left_out_words(name: &str, sound: &SampleIdentity, slot: Option<&SampleIdentity>) -> String {
+fn left_out_words(name: &str, sounds: &[SampleIdentity], slot: Option<&SampleIdentity>) -> String {
     let same = |a: &SampleIdentity, b: &SampleIdentity| match (a, b) {
         (SampleIdentity::Standard { set: s1, sound: r1, .. }, SampleIdentity::Standard { set: s2, sound: r2, .. }) => s1 == s2 && r1 == r2,
         _ => false,
     };
-    match slot {
-        Some(slot) if same(slot, sound) => format!(
+    match (slot, sounds) {
+        (Some(slot), [sound]) if same(slot, sound) => format!(
             "Left out: {name} is not written. These hits keep their index, so players hear their skin's {} instead: the same default sound.",
             sound_words(sound)
         ),
-        Some(slot) => format!(
+        (Some(slot), [sound]) => format!(
             "Left out: {name} is not written. These hits keep their index, so players hear their skin's {} instead of the {}.",
             sound_words(slot),
             sound_words(sound)
         ),
-        None => format!("Left out: {name} is not written. Players hear their skin's sound at these hits instead."),
+        (Some(slot), _) => format!(
+            "Left out: {name} is not written. These hits keep their index, so players hear only their skin's {} instead of the {} together.",
+            sound_words(slot),
+            sounds_words(sounds)
+        ),
+        (None, _) => format!("Left out: {name} is not written. Players hear their skin's sound at these hits instead."),
     }
 }
 
@@ -275,12 +310,25 @@ mod tests {
 
     /// `mapset` with `extra` drawn at `volume` (the hit plays at 100).
     fn mapset_at(name: &str, extra: SampleIdentity, volume: i32) -> (Scratch, Application, PathBuf) {
+        let (scratch, mut app, target) = mapset_with(name, "256,192,1000,1,0,1:0:3:100:", &["normal-hitnormal3.wav"], &[extra.clone()]);
+        if volume != 100 {
+            let composer = &mut app.document.as_mut().unwrap().composer;
+            composer.apply("Hit volume", |hits| hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &extra, volume));
+        }
+        (scratch, app, target)
+    }
+
+    /// A source whose one hit is `hit` (at 1000 ms), with `files` (custom samples) in the
+    /// mapset and `extras` drawn on the hit at 100, and a target with a circle at 1000 ms.
+    fn mapset_with(name: &str, hit: &str, files: &[&str], extras: &[SampleIdentity]) -> (Scratch, Application, PathBuf) {
         let scratch = Scratch::new(name);
-        std::fs::write(scratch.path("source.osu"), format!("{}256,192,1000,1,0,1:0:3:100:\n", MAP.replace("DIFF", "Source"))).unwrap();
+        std::fs::write(scratch.path("source.osu"), format!("{}{hit}\n", MAP.replace("DIFF", "Source"))).unwrap();
         std::fs::write(scratch.path("target.osu"), format!("{}100,100,1000,1,0,0:0:0:0:\n", MAP.replace("DIFF", "Target"))).unwrap();
         let mut wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x04\0\0\0".to_vec();
         wav.extend([0x00, 0x20, 0x00, 0x20]);
-        std::fs::write(scratch.path("normal-hitnormal3.wav"), wav).unwrap();
+        for file in files {
+            std::fs::write(scratch.path(file), &wav).unwrap();
+        }
         let source = scratch.path("source.osu").canonicalize().unwrap();
         let target = scratch.path("target.osu").canonicalize().unwrap();
         let mut app = Application::headless();
@@ -291,9 +339,8 @@ mod tests {
         wait_main(&mut app);
         assert!(app.error.is_none(), "{:?}", app.error);
         let composer = &mut app.document.as_mut().unwrap().composer;
-        composer.add(1000.0, extra.clone(), 100, 1.0);
-        if volume != 100 {
-            composer.apply("Hit volume", |hits| hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &extra, volume));
+        for extra in extras {
+            composer.add(1000.0, extra.clone(), 100, 1.0);
         }
         (scratch, app, target)
     }
@@ -355,18 +402,61 @@ mod tests {
         assert!(copy.file_name.starts_with("soft-hitclap") && copy.file_name.ends_with(".wav"), "{copy:?}");
         assert_eq!(copy.sound, "soft clap");
         assert_eq!(copy.reason, reason_words(Some(MixReason::IndexesDiffer)));
-        assert_eq!(copy.moments, [("target".to_string(), 1000.0)]);
+        assert_eq!(copy.moments, [("Target".to_string(), 1000.0)], "the difficulty's Version name");
         assert!(copy.left_out.contains("the same default sound"), "{}", copy.left_out);
+        // The preview's problem list names the copy once, at its first hit, in the review's words.
+        let named: Vec<_> = status.problems.iter().filter(|problem| problem.message.contains(&copy.file_name)).collect();
+        assert_eq!(named.len(), 1, "{:?}", status.problems.iter().map(|p| &p.message).collect::<Vec<_>>());
+        assert_eq!(named[0].message, problem_words(copy));
+        assert!(named[0].message.contains(&copy.reason) && named[0].message.contains("Write the copy"), "{}", named[0].message);
+        assert_eq!((named[0].target.as_path(), named[0].time), (target.as_path(), 1000.0));
     }
 
     #[test]
-    fn a_custom_sample_mixed_with_a_default_is_not_a_default_copy() {
-        let (_scratch, mut app, target) = mapset("default-copy-mixed", standard(SampleSet::Soft, Hitsound::Normal, 1));
+    fn a_custom_clap_mixed_with_a_default_clap_is_not_a_default_copy() {
+        // The clap file holds the mapset's own normal-hitclap3.wav and the default soft clap.
+        let (_scratch, mut app, target) = mapset_with(
+            "default-copy-mixed",
+            "256,192,1000,1,8,1:0:3:100:",
+            &["normal-hitnormal3.wav", "normal-hitclap3.wav"],
+            &[standard(SampleSet::Soft, Hitsound::Clap, 1)],
+        );
+        preview(&mut app, &target);
+        let status = app.export_status();
+        let preview = status.preview.unwrap();
+        assert!(preview.default_copies.is_empty(), "{:?}", preview.default_copies);
+        assert!(preview.plan.mix_paths().any(|path| path.to_string_lossy().contains("hitclap")), "the clap mix is written");
+        assert!(status.problems.iter().all(|problem| !problem.message.starts_with("Default sound copy")));
+    }
+
+    #[test]
+    fn a_custom_hitnormal_mixed_with_a_default_hitnormal_is_not_a_default_copy() {
+        let (_scratch, mut app, target) = mapset("default-copy-mixed-normal", standard(SampleSet::Soft, Hitsound::Normal, 1));
         preview(&mut app, &target);
         let status = app.export_status();
         let preview = status.preview.unwrap();
         assert!(preview.default_copies.is_empty(), "{:?}", preview.default_copies);
         assert_eq!(preview.plan.mix_paths().count(), 1, "the mix of the two hitnormals is still written");
+    }
+
+    #[test]
+    fn a_mix_of_two_default_claps_is_a_default_copy() {
+        // Owner 2026-12-06: a file whose every sound is a default sound at the hit's volume counts.
+        let (_scratch, mut app, target) = mapset_with(
+            "default-copy-two-defaults",
+            "256,192,1000,1,0,1:0:3:100:",
+            &["normal-hitnormal3.wav"],
+            &[standard(SampleSet::Soft, Hitsound::Clap, 1), standard(SampleSet::Drum, Hitsound::Clap, 1)],
+        );
+        preview(&mut app, &target);
+        let preview = app.export_status().preview.unwrap();
+        let copies = &preview.default_copies;
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert!(copies[0].file_name.contains("hitclap"), "{copies:?}");
+        assert_eq!(copies[0].sound, "soft clap and drum clap");
+        assert!(!copies[0].left_out.contains("the same default sound"), "a mix is not the skin's one sound: {}", copies[0].left_out);
+        assert!(copies[0].left_out.contains("together"), "{}", copies[0].left_out);
+        assert!(!preview.plan.mix_paths().any(|path| path.to_string_lossy().contains("hitclap")), "left out by default");
     }
 
     #[test]

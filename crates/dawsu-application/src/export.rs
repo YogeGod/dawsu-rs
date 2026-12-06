@@ -929,7 +929,7 @@ impl Application {
                     );
                 }
                 // Leave it out is the default: the read-back check runs on the plan without them.
-                let (copies, held) = crate::default_copies::hold_back(&mut plan);
+                let (copies, held) = crate::default_copies::hold_back(&mut plan, &source.path, &mut problems);
                 if clean_redundant_greenlines {
                     plan.clean_redundant_greenlines();
                 }
