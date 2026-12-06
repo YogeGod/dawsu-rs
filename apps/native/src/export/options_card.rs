@@ -41,7 +41,7 @@ fn tick_policy_label(policy: TickPolicy) -> &'static str {
     }
 }
 
-pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, source_name: &str, lanes: usize, hits: usize, col_w: f32) {
+pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, source_name: &str, lanes: usize, hits: usize, col_w: f32, folder: &str) {
     let p = crate::theme::palette();
     egui::Frame::new()
         .fill(Color32::from_rgba_unmultiplied(90, 200, 250, 15))
@@ -102,7 +102,7 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, source_name:
                     let tip = c
                         .hitsound_only_dir
                         .as_ref()
-                        .map_or_else(|| "Default: a folder beside the mapset".to_string(), |d| crate::prompts::display_path(&d.to_string_lossy()));
+                        .map_or_else(|| format!("Default: {folder}"), |d| crate::prompts::display_path(&d.to_string_lossy()));
                     let btn = if c.hitsound_only_dir.is_some() { "Change folder…" } else { "Choose folder…" };
                     if ui.small_button(btn).on_hover_text(tip).clicked()
                         && let Some(folder) = rfd::FileDialog::new().set_title("Hitsound-only folder").pick_folder()
