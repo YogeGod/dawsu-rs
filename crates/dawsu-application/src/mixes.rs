@@ -825,7 +825,7 @@ impl MixFiles {
                         (SampleIdentity::File(name), staged)
                     }
                 };
-                self.staged.push(staged);
+                self.staged.push(crate::default_copies::marked(staged, layers, [source, &*target], crate::default_copies::Kind::Hit));
                 rendered.insert(key, sample.clone());
                 sample
             };
@@ -1088,7 +1088,7 @@ pub(super) fn stage_timed_copy_with_options(
                     existing.iter(),
                     &mut names,
                 )?;
-                staged.push(mix);
+                staged.push(crate::default_copies::marked(mix, layers, [source; 2], crate::default_copies::Kind::Timed));
                 name
             };
             rendered.insert(layers, name.clone());

@@ -70,9 +70,23 @@ pub(crate) fn carried_over(chosen: &BTreeSet<String>, copies: &[DefaultCopy]) ->
 /// What makes a staged file a default copy: the default sound in it, and why the hit needs a mix.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Mark {
-    /// The default sounds in the file: one, or more for a mix of default sounds only.
+    /// The default sounds in the file, as the skin plays them: one, or more for a mix of default
+    /// sounds only.
     pub(crate) sounds: Vec<SampleIdentity>,
     pub(crate) reason: Option<MixReason>,
+    pub(crate) kind: Kind,
+}
+
+/// What plays a default copy (R-DEFAULT-COPY-MORE-CASES, owner 2026-12-06).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Kind {
+    /// A hit: a role file at a custom index, or a whole-hit file under a file name (a sample mix,
+    /// or one sound passed through as it is).
+    Hit,
+    /// A slider tick Export renders (`normal-slidertickN`, Slider ticks: Render).
+    Tick,
+    /// A timed storyboard sample Export writes for a slider sound (`Sample,…` event).
+    Timed,
 }
 
 /// One default copy for the Export review.
@@ -103,22 +117,44 @@ pub(crate) fn mark<'a>(
 ) {
     for (mix, layers) in staged.iter_mut().zip(files) {
         if let Some(sounds) = copied_sounds(layers, volume, lanes) {
-            mix.default_copy = Some(Mark { sounds, reason: mix_reason(moment) });
+            mix.default_copy = Some(Mark { sounds, reason: mix_reason(moment), kind: Kind::Hit });
         }
     }
 }
 
-/// The default sounds a role file holding `layers` copies: every sound is a standard sound from
-/// the skin at the hit's `volume`. A file with a custom sample, a file-name sample or a sound at
-/// another volume is a new sound. Such a file may be missing on disk when its index is reused
-/// (left out before).
+/// `mix` marked as a default copy when its `layers` (the file's whole contents, each at its
+/// volume) are default sounds only at full volume: a whole-hit file (`Kind::Hit`, a mix or one
+/// sound passed through), a rendered slider tick or a timed storyboard sample.
+pub(crate) fn marked(mut mix: StagedMix, layers: &[(SampleIdentity, i32)], lanes: [&Hitsounds; 2], kind: Kind) -> StagedMix {
+    if let Some(sounds) = copied_sounds(layers, 100, lanes) {
+        mix.default_copy = Some(Mark { sounds, reason: mix_reason(layers), kind });
+    }
+    mix
+}
+
+/// Marks the slider tick file Export's tick render just pushed (the last of `mixes`), whose
+/// `layers` are the source sounds at the tick, each relative to the tick's green-line volume.
+// The tick render's call in export.rs is a wiring line (R-DEFAULT-COPY-MORE-CASES).
+#[allow(dead_code)]
+pub(crate) fn mark_tick(mixes: &mut Vec<StagedMix>, layers: &[(SampleIdentity, i32)], source: &Hitsounds) {
+    if let Some(tick) = mixes.pop() {
+        mixes.push(marked(tick, layers, [source; 2], Kind::Tick));
+    }
+}
+
+/// The default sounds a file holding `layers` copies, as the skin plays them: every sound's lane
+/// is the skin's (a standard sound, or a file-name sample whose file is not in the mapset, which
+/// plays the skin's normal hitnormal: `Lane::plays_as`) at the hit's `volume`. A file with a
+/// custom sample, a file-name sample in the mapset or a sound at another volume is a new sound.
+/// Such a file may be missing on disk when its index is reused (left out before).
 fn copied_sounds(layers: &[(SampleIdentity, i32)], volume: i32, lanes: [&Hitsounds; 2]) -> Option<Vec<SampleIdentity>> {
     let skin = |id: &SampleIdentity| {
-        matches!(id, SampleIdentity::Standard { .. })
-            && lanes.iter().find_map(|hits| hits.lane(id)).is_some_and(|lane| matches!(lane.source, LaneSource::Skin))
+        lanes.iter().find_map(|hits| hits.lane(id)).filter(|lane| matches!(lane.source, LaneSource::Skin)).map(|lane| lane.plays_as())
     };
-    let all_default = !layers.is_empty() && layers.iter().all(|(sound, v)| *v == volume && skin(sound));
-    all_default.then(|| layers.iter().map(|(sound, _)| sound.clone()).collect())
+    if layers.is_empty() || layers.iter().any(|(_, v)| *v != volume) {
+        return None;
+    }
+    layers.iter().map(|(sound, _)| skin(sound)).collect()
 }
 
 /// The difficulty name mappers know (`Version`), or the file name when the map has none.
@@ -171,20 +207,47 @@ pub(crate) fn hold_back(plan: &mut WritePlan, timeline: &Path, problems: &mut Ve
         .filter(|(name, _)| seen.insert(name.to_ascii_lowercase()))
         .map(|(name, mark)| {
             let slot = dawsu_hitsounding::rules::read_sample_file_name(&name);
-            let mut moments: Vec<(String, &Path, f64)> = hits
-                .iter()
-                .flat_map(|(difficulty, path, hits)| {
-                    hits.moments()
-                        .iter()
-                        .filter(|m| slot.as_ref().is_some_and(|slot| m.hits().any(|h| h == slot)))
-                        .map(move |m| (difficulty.clone(), *path, m.time().ms()))
-                })
-                .collect();
+            // The hits' sound: the indexed slot, or the file name a whole-hit file is played by.
+            let played = slot.clone().unwrap_or_else(|| SampleIdentity::File(name.clone()));
+            let mut moments: Vec<(String, &Path, f64)> = match mark.kind {
+                Kind::Hit => hits
+                    .iter()
+                    .flat_map(|(difficulty, path, hits)| {
+                        hits.moments()
+                            .iter()
+                            .filter(|m| m.hits().any(|h| *h == played))
+                            .map(move |m| (difficulty.clone(), *path, m.time().ms()))
+                    })
+                    .collect(),
+                Kind::Tick => plan
+                    .files
+                    .iter()
+                    .flat_map(|planned| {
+                        let file = planned.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        let writes = plan.tick_writes.get(&file).map_or(&[][..], Vec::as_slice);
+                        writes
+                            .iter()
+                            .filter(|write| matches!(&slot, Some(SampleIdentity::Standard { index, .. }) if index.get() == write.custom_index))
+                            .map(|write| (difficulty_name(planned), planned.path.as_path(), write.time_ms))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect(),
+                Kind::Timed => plan
+                    .files
+                    .iter()
+                    .flat_map(|planned| {
+                        planned.file.storyboard_samples().into_iter()
+                            .filter(|event| event.path == name)
+                            .map(|event| (difficulty_name(planned), planned.path.as_path(), event.time))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect(),
+            };
             moments.sort_by(|a, b| a.2.total_cmp(&b.2));
             let copy = DefaultCopy {
                 sound: sounds_words(&mark.sounds),
-                reason: reason_words(mark.reason).into(),
-                left_out: left_out_words(&name, &mark.sounds, slot.as_ref()),
+                reason: kind_reason_words(&mark).into(),
+                left_out: left_out_words(&name, &mark, slot.as_ref()),
                 file_name: name,
                 moments: moments.iter().map(|(difficulty, _, ms)| (difficulty.clone(), *ms)).collect(),
             };
@@ -236,6 +299,7 @@ pub fn sound_words(sound: &SampleIdentity) -> String {
                 Sound::Hit(Hitsound::Whistle) => "whistle",
                 Sound::Hit(Hitsound::Finish) => "finish",
                 Sound::Hit(Hitsound::Clap) => "clap",
+                Sound::Slider(dawsu_foundation::SliderSound::Tick) => "slider tick",
                 _ => "slider sound",
             };
             format!("{set} {role}")
@@ -261,27 +325,52 @@ pub fn reason_words(reason: Option<MixReason>) -> &'static str {
     }
 }
 
-fn left_out_words(name: &str, sounds: &[SampleIdentity], slot: Option<&SampleIdentity>) -> String {
+/// Why the copy is needed: the hit's mix reason, or what makes a slider tick or a timed slider
+/// sound need a file of its own.
+fn kind_reason_words(mark: &Mark) -> &'static str {
+    match mark.kind {
+        Kind::Tick => "Slider ticks play only a slider tick sound, so Export renders the sounds at this tick into a slider tick file.",
+        Kind::Timed => "This slider sound plays as a storyboard sample, which plays only a file of its own.",
+        Kind::Hit if mark.reason.is_none() && mark.sounds.len() == 1 => "osu! cannot play this sound on this hit without a file of its own.",
+        Kind::Hit => reason_words(mark.reason),
+    }
+}
+
+/// What players hear when the copy is left out. A missing indexed file plays the skin's sound of
+/// its slot; a missing whole-hit file name plays the skin's normal hitnormal (`Lane::plays_as`,
+/// lazer 131fe72 ConvertHitObjectParser.cs:691-700); a missing storyboard sample plays nothing,
+/// since its lookup names only its own path.
+fn left_out_words(name: &str, mark: &Mark, slot: Option<&SampleIdentity>) -> String {
+    let sounds = mark.sounds.as_slice();
     let same = |a: &SampleIdentity, b: &SampleIdentity| match (a, b) {
         (SampleIdentity::Standard { set: s1, sound: r1, .. }, SampleIdentity::Standard { set: s2, sound: r2, .. }) => s1 == s2 && r1 == r2,
         _ => false,
     };
-    match (slot, sounds) {
-        (Some(slot), [sound]) if same(slot, sound) => format!(
-            "Left out: {name} is not written. These hits keep their index, so players hear their skin's {} instead: the same default sound.",
+    let file_name_slot =
+        SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: dawsu_foundation::CustomIndex::new(0) };
+    let (kept, slot) = match (mark.kind, slot) {
+        (Kind::Timed, _) => {
+            return format!("Left out: {name} is not written. Players hear nothing at these times instead of the {}.", sounds_words(sounds));
+        }
+        (Kind::Tick, Some(slot)) => ("These slider ticks keep their index", slot),
+        (Kind::Hit, Some(slot)) => ("These hits keep their index", slot),
+        (_, None) => ("These hits keep the file name", &file_name_slot),
+    };
+    match sounds {
+        [sound] if same(slot, sound) => format!(
+            "Left out: {name} is not written. {kept}, so players hear their skin's {} instead: the same default sound.",
             sound_words(sound)
         ),
-        (Some(slot), [sound]) => format!(
-            "Left out: {name} is not written. These hits keep their index, so players hear their skin's {} instead of the {}.",
+        [sound] => format!(
+            "Left out: {name} is not written. {kept}, so players hear their skin's {} instead of the {}.",
             sound_words(slot),
             sound_words(sound)
         ),
-        (Some(slot), _) => format!(
-            "Left out: {name} is not written. These hits keep their index, so players hear only their skin's {} instead of the {} together.",
+        _ => format!(
+            "Left out: {name} is not written. {kept}, so players hear only their skin's {} instead of the {} together.",
             sound_words(slot),
             sounds_words(sounds)
         ),
-        (None, _) => format!("Left out: {name} is not written. Players hear their skin's sound at these hits instead."),
     }
 }
 
@@ -629,6 +718,140 @@ mod tests {
         assert_eq!(copies.len(), 1, "{copies:?}");
         assert!(copies[0].file_name.starts_with("soft-hitclap"), "{copies:?}");
         assert!(!export(&mut app, id, &scratch).contains_key(&copies[0].file_name), "left out by default");
+    }
+
+    /// Exports `case` twice, the copy left out and then written, and checks that writing it only
+    /// adds the copy: every other exported file is byte-identical. Answers the copy and whether
+    /// the written copy is still on disk after the write.
+    fn left_out_changes_no_other_file(case: impl Fn(&str) -> (Scratch, Application, crate::ExportOptions)) -> (DefaultCopy, bool) {
+        let (left_scratch, mut app, options) = case("left");
+        let id = preview_with(&mut app, options);
+        let copies = app.export_status().preview.unwrap().default_copies.clone();
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        let left = export(&mut app, id, &left_scratch);
+        assert!(!left.contains_key(&copies[0].file_name), "left out by default: {:?}", left.keys());
+        let (written_scratch, mut app, options) = case("written");
+        let id = preview_with(&mut app, options);
+        app.choose_default_copy(Some(&copies[0].file_name), true);
+        let mut written = export(&mut app, id, &written_scratch);
+        assert_eq!(app.export_default_copies_written(), Some(&[copies[0].file_name.clone()][..]), "the chosen copy is written");
+        let on_disk = written.remove(&copies[0].file_name).is_some();
+        assert_eq!(written, left, "Leave it out changes no other file");
+        (copies[0].clone(), on_disk)
+    }
+
+    /// A source whose one hit (`hit`, at `time`) plays only `sound` (its hitnormal taken off).
+    fn only_at(name: &str, hit: &str, time: f64, sound: SampleIdentity) -> (Scratch, Application, PathBuf) {
+        let (scratch, mut app, target) = mapset_with(name, hit, &[], &[]);
+        let composer = &mut app.document.as_mut().unwrap().composer;
+        composer.add(time, sound, 100, 1.0);
+        let normal = composer.hitsounds().moments()[0]
+            .hits()
+            .find(|hit| matches!(hit, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }))
+            .cloned()
+            .unwrap();
+        composer.apply("Remove", |hits| hits.remove_hit(dawsu_hitsounding::MomentId(0), &normal));
+        (scratch, app, target)
+    }
+
+    /// A source whose hit at 1000 ms plays only `sound`, and a target with a circle there.
+    fn only(name: &str, sound: SampleIdentity) -> (Scratch, Application, crate::ExportOptions) {
+        let (scratch, app, target) = only_at(name, "256,192,1000,1,0,0:0:0:0:", 1000.0, sound);
+        (scratch, app, options(&target))
+    }
+
+    #[test]
+    fn a_file_name_sample_missing_from_the_mapset_is_a_default_sound() {
+        // missing.wav is not in the mapset: the hit plays the skin's normal hitnormal. Two claps
+        // of other sets make the hit a mix, so its hitnormal file holds only that default sound.
+        let clap = |set| standard(set, Hitsound::Clap, 1);
+        let case = |run: &str| {
+            let (scratch, app, target) = mapset_with(
+                &format!("default-copy-file-name-{run}"),
+                "256,192,1000,1,0,0:0:0:0:missing.wav",
+                &[],
+                &[clap(SampleSet::Soft), clap(SampleSet::Drum)],
+            );
+            (scratch, app, options(&target))
+        };
+        let (_scratch, mut app, options) = case("classify");
+        preview_with(&mut app, options);
+        let copies = app.export_status().preview.unwrap().default_copies.clone();
+        let normal = copies.iter().find(|copy| copy.file_name.contains("hitnormal")).expect("the hitnormal file is a copy");
+        assert_eq!(normal.sound, "normal hitnormal", "the file-name sample as the skin plays it: {normal:?}");
+        // The file is the object's soft hitnormal slot: left out, the skin's soft hitnormal plays.
+        assert!(normal.left_out.contains("instead of the normal hitnormal"), "{}", normal.left_out);
+        assert_eq!(normal.moments, [("Target".to_string(), 1000.0)]);
+    }
+
+    #[test]
+    fn one_default_sound_passed_through_as_a_file_of_its_own_is_a_default_copy() {
+        // A soft slider tick alone on a circle needs a file of its own; Export passes the skin's
+        // file through as it is (Single sample format: Source).
+        let tick = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Slider(dawsu_foundation::SliderSound::Tick), index: CustomIndex::new(1) };
+        let (copy, on_disk) = left_out_changes_no_other_file(|run| only(&format!("default-copy-single-{run}"), tick.clone()));
+        assert!(on_disk, "Write the copy writes it");
+        assert!(rules_name(&copy.file_name).is_none(), "a file name, not an indexed slot: {copy:?}");
+        assert_eq!(copy.sound, "soft slider tick");
+        assert_eq!(copy.reason, reason_words(Some(MixReason::OtherSound)));
+        assert!(copy.left_out.contains("keep the file name") && copy.left_out.contains("normal hitnormal instead of the soft slider tick"), "{}", copy.left_out);
+        assert_eq!(copy.moments, [("Target".to_string(), 1000.0)]);
+    }
+
+    fn rules_name(name: &str) -> Option<SampleIdentity> {
+        dawsu_hitsounding::rules::read_sample_file_name(name)
+    }
+
+    #[test]
+    fn a_slider_tick_rendered_from_a_default_sound_is_a_default_copy() {
+        // The source hit at 1500 ms plays the default soft clap; the target's slider has a tick there.
+        let case = |run: &str| {
+            let clap = standard(SampleSet::Soft, Hitsound::Clap, 1);
+            let (scratch, app, target) = only_at(&format!("default-copy-tick-{run}"), "256,192,1500,1,0,0:0:0:0:", 1500.0, clap);
+            // The target's 2-beat slider from 1000 ms has its tick at 1500 ms.
+            let slider = "100,192,1000,2,0,L|380:192,1,280,0|0,0:0|0:0,0:0:0:0:\n";
+            let target_map = MAP.replace("DIFF", "Target").replace("[TimingPoints]", "[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]");
+            std::fs::write(&target, format!("{target_map}{slider}")).unwrap();
+            let options = crate::ExportOptions { tick_policy: dawsu_hitsounding::tick_render::TickPolicy::Render, ..options(&target) };
+            (scratch, app, options)
+        };
+        // The write puts the chosen tick file back in the plan; whether it stays on disk after the
+        // write is the stale-sample cleanup's (a rendered tick file is swept even when it is not a
+        // default copy: reported as a finding, not checked here).
+        let (copy, _) = left_out_changes_no_other_file(case);
+        assert!(copy.file_name.starts_with("normal-slidertick"), "{copy:?}");
+        assert_eq!(copy.sound, "soft clap");
+        assert!(copy.reason.starts_with("Slider ticks play only"), "{}", copy.reason);
+        assert!(copy.left_out.contains("These slider ticks keep their index, so players hear their skin's normal slider tick instead of the soft clap"), "{}", copy.left_out);
+        assert_eq!(copy.moments, [("Target".to_string(), 1500.0)]);
+    }
+
+    #[test]
+    fn a_timed_slider_sound_of_a_default_sound_is_a_default_copy() {
+        // The source circle on the slider's tick at 1500 ms plays a default sound; Copy puts it on
+        // the drum target's tick as a timed storyboard sample.
+        let slider = "100,100,1000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n";
+        let case = |run: &str| {
+            // A source circle on the tick plays a file-name sample not in the mapset (a default sound).
+            let hits = format!("{slider}256,192,1500,1,0,0:0:0:0:missing.wav");
+            let (scratch, app, target) = mapset_with(&format!("default-copy-timed-{run}"), &hits, &[], &[]);
+            let drum = MAP.replace("DIFF", "Target").replace("0,500,4,1,0,100,1,0", "0,500,4,3,0,100,1,0");
+            std::fs::write(&target, format!("{drum}{slider}")).unwrap();
+            let copy = CopyOptions {
+                mode: dawsu_hitsounding::copy::CopyMode::OverwriteOnlyDefined,
+                copy_to_slider_ticks: true,
+                leniency: 5.0,
+                ..CopyOptions::default()
+            };
+            (scratch, app, crate::ExportOptions { copy, ..options(&target) })
+        };
+        let (copy, on_disk) = left_out_changes_no_other_file(case);
+        assert!(on_disk, "Write the copy writes it");
+        assert!(rules_name(&copy.file_name).is_none(), "{copy:?}");
+        assert_eq!(copy.sound, "normal hitnormal", "the file-name sample as the skin plays it: {copy:?}");
+        assert!(copy.reason.contains("storyboard sample"), "{}", copy.reason);
+        assert!(copy.left_out.contains("Players hear nothing at these times"), "{}", copy.left_out);
+        assert_eq!(copy.moments, [("Target".to_string(), 1500.0)]);
     }
 
     #[test]
