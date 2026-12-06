@@ -3083,7 +3083,8 @@ mod tests {
     #[test]
     fn a_left_out_default_copy_never_moves_unlisted() {
         use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
-        let cases = [(false, true, false), (true, true, false), (false, false, false), (true, false, false), (false, false, true), (true, false, true)];
+        // planted: 0 no, 1 after the review, 2 before the review.
+        let cases = [(false, true, 0), (true, true, 0), (false, false, 0), (true, false, 0), (false, false, 1), (true, false, 1), (false, false, 2), (true, false, 2)];
         for (take_over_samples, edited, planted) in cases {
             let scratch = Scratch::new(&format!("export-held-copy-{take_over_samples}-{edited}-{planted}"));
             std::fs::write(scratch.path("Source.osu"), MAP.replace("DIFF", "Source").replace("EVENTS", "")
@@ -3118,18 +3119,30 @@ mod tests {
             if edited {
                 std::fs::write(scratch.path(&name), b"RIFFmapper-edited").unwrap();
             }
-            let id = app.request_export_preview(options).unwrap();
+            let mut id = app.request_export_preview(options.clone()).unwrap();
             wait_preview(&mut app);
             app.choose_default_copy(None, false);
-            let preview = app.export_status().preview.unwrap();
+            let mut preview = app.export_status().preview.unwrap();
             assert!(preview.write_copies.is_empty(), "the copy is left out");
             let [held] = preview.held_copies.as_slice() else { panic!("one held copy: {:?}", preview.held_copies.len()) };
             let held = held.path.file_name().unwrap().to_string_lossy().to_ascii_lowercase();
             assert_ne!(held, name.to_ascii_lowercase(), "the written copy is not reused for the held one");
+            if planted == 2 {
+                // Built directly, before the review: an owned file on disk under the name the
+                // copy would be held as. The review must hold it elsewhere or list the file.
+                std::fs::write(scratch.path(&held), b"RIFFplanted").unwrap();
+                own(&app, root, &[(held.as_str(), b"RIFFplanted")]);
+                id = app.request_export_preview(options).unwrap();
+                wait_preview(&mut app);
+                app.choose_default_copy(None, false);
+                preview = app.export_status().preview.unwrap();
+                let [again] = preview.held_copies.as_slice() else { panic!("one held copy: {:?}", preview.held_copies.len()) };
+                assert_ne!(again.path.file_name().unwrap().to_string_lossy().to_ascii_lowercase(), held, "a fresh index");
+            }
             let mut listed = preview.stale_cleanup.stale_mixes.clone();
             listed.extend(preview.stale_cleanup.mapper_samples.clone());
-            if planted {
-                // Built directly: a file under the held name, owned and on disk.
+            if planted == 1 {
+                // Built directly, after the review: a file under the held name, owned and on disk.
                 std::fs::write(scratch.path(&held), b"RIFFplanted").unwrap();
                 own(&app, root, &[(held.as_str(), b"RIFFplanted")]);
                 assert!(!listed.contains(&held));
@@ -3137,7 +3150,7 @@ mod tests {
             app.run_export(id).unwrap();
             wait_main(&mut app);
             let status = app.export_status();
-            if planted {
+            if planted == 1 {
                 assert!(status.write_error.is_some_and(|e| e.contains("is now used")), "{:?}", status.write_error);
                 assert!(scratch.path(&held).is_file(), "the planted held name stays");
                 assert!(status.cleanup.is_none_or(|c| c.moved_to_removed.is_empty()));
@@ -3147,6 +3160,9 @@ mod tests {
             let moved = status.cleanup.map(|c| c.moved_to_removed.clone()).unwrap_or_default();
             assert!(moved.iter().all(|m| listed.contains(m)), "moved {moved:?}, listed {listed:?}");
             assert!(scratch.path(&name).is_file() || listed.contains(&name.to_ascii_lowercase()), "{name}: moved {moved:?}, listed {listed:?}");
+            if planted == 2 {
+                assert!(scratch.path(&held).is_file() || listed.contains(&held), "{held}: moved {moved:?}, listed {listed:?}");
+            }
         }
     }
 }
