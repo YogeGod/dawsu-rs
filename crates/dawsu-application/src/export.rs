@@ -215,6 +215,8 @@ pub(crate) struct PendingManifestCommit {
     pub(crate) retained_names: BTreeSet<String>,
     pub(crate) auto_cleanup_stale: bool,
     pub(crate) take_over_samples: bool,
+    /// The sweep's keep rules' project folder, open difficulty and session hold.
+    pub(crate) keep: export_manifest::KeepContext,
 }
 
 #[derive(Default)]
@@ -296,23 +298,30 @@ impl Slot {
         }
         let mut retained = commit.retained_names;
         if commit.auto_cleanup_stale {
-            let report = match export_manifest::folder_keeps(data_root, &commit.mapset_root, &[], &mut retained) {
-                Some(files) => export_manifest::cleanup_stale_samples(
-                    &export_manifest::CleanupRoots {
-                        mapset_root: &commit.mapset_root,
-                        data_root,
-                        backups_root: &commit.backups,
-                    },
+            let root = &commit.mapset_root;
+            let failed = |error: &str| export_manifest::StaleCleanupReport { error: Some(error.into()), ..Default::default() };
+            // As the sweep: the keep rules are read once, and a difficulty change or another
+            // session opening the mapset before a move stops the clean-up.
+            let stamps = crate::sweep::map_stamps(root);
+            let checked = export_manifest::folder_keeps(data_root, root, &[], &mut retained).and_then(|files| {
+                let candidates = export_manifest::takeover_candidates(&files);
+                let candidates = if commit.take_over_samples { candidates } else { BTreeSet::new() };
+                export_manifest::released_by_sweep_rules(root, candidates, true, &commit.keep)
+            });
+            let report = if commit.keep.others_live() {
+                failed(export_manifest::MAP_CHANGED)
+            } else if let Some(candidates) = checked {
+                export_manifest::cleanup_stale_samples(
+                    &export_manifest::CleanupRoots { mapset_root: root, data_root, backups_root: &commit.backups },
                     &mut manifest,
                     &commit.active_sample_names,
                     &retained,
                     commit.take_over_samples,
-                    &export_manifest::takeover_candidates(&files),
-                ),
-                None => export_manifest::StaleCleanupReport {
-                    error: Some(CLEANUP_UNCHECKED.into()),
-                    ..Default::default()
-                },
+                    &candidates,
+                    &|| !commit.keep.others_live() && crate::sweep::map_stamps(root) == stamps,
+                )
+            } else {
+                failed(CLEANUP_UNCHECKED)
             };
             self.cleanup = Some(report);
         }
@@ -646,6 +655,7 @@ impl Application {
             retained_names,
             auto_cleanup_stale: export_options.auto_cleanup_stale,
             take_over_samples: export_options.take_over_samples,
+            keep: self.keep_context(),
         });
         self.write_reviewed(preview.plan, backups);
         Ok(self.export.begin_write())
@@ -703,6 +713,16 @@ impl Application {
         keeps
     }
 
+    /// What the sweep's keep rules need for the clean-up: the project folder, the open
+    /// difficulty and this session's hold on the mapset.
+    fn keep_context(&self) -> export_manifest::KeepContext {
+        export_manifest::KeepContext {
+            project_root: self.project_root.clone(),
+            open: self.document.as_ref().map(|d| d.path.clone()).unwrap_or_default(),
+            presence: self.document.as_ref().and_then(|d| d.presence.clone()),
+        }
+    }
+
     fn start_export_preview(&mut self) {
         self.export.ending.retain(|handle| !handle.is_finished());
         if self.export.running.is_some() || !self.export.ending.is_empty() || self.busy || self.is_stroke_open() {
@@ -737,7 +757,7 @@ impl Application {
         // The Direct write's clean-up, listed in the review: the open difficulty's names now,
         // the folder check in the worker.
         let cleanup_keeps = (options.auto_cleanup_stale && options.write_mode == ExportWriteMode::Direct)
-            .then(|| (self.document_keeps(), self.data_root.clone()));
+            .then(|| (self.document_keeps(), self.data_root.clone(), self.keep_context()));
         let thread_options = options.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(Mutex::new(None));
@@ -933,9 +953,9 @@ impl Application {
                 }
                 let is_hitsound_only = thread_options.write_mode == ExportWriteMode::HitsoundOnly;
                 let _ = plan.verify_and_finalize(&source, &pre_envelope_errors, is_hitsound_only);
-                let cleanup = cleanup_keeps.map(|(keeps, data_root)| {
+                let cleanup = cleanup_keeps.map(|(keeps, data_root, keep)| {
                     let take_over = thread_options.take_over_samples;
-                    export_manifest::preview_cleanup(&data_root, &plan, &held, &manifest, keeps, take_over)
+                    export_manifest::preview_cleanup(&data_root, &plan, &held, &manifest, keeps, take_over, &keep)
                 });
                 Ok((plan, copies, held, cleanup.unwrap_or_default()))
             });
@@ -2682,6 +2702,7 @@ mod tests {
                 auto_cleanup_stale: true,
                 take_over_samples: false,
                 tick_writes: BTreeMap::new(),
+                keep: Default::default(),
             }),
             ..Default::default()
         };
@@ -2736,6 +2757,7 @@ mod tests {
                 auto_cleanup_stale: true,
                 take_over_samples: false,
                 tick_writes: BTreeMap::new(),
+                keep: Default::default(),
             }),
             ..Default::default()
         };
@@ -2746,5 +2768,41 @@ mod tests {
             "corrupt recovery copy must abort stale cleanup rather than quarantining samples"
         );
         assert_eq!(state.cleanup.as_ref().and_then(|r| r.error.as_deref()), Some(CLEANUP_UNCHECKED));
+    }
+
+    /// While another dawsu! session has the mapset open, the write's clean-up moves nothing, as
+    /// the sweep does, and says why.
+    #[test]
+    fn another_live_session_stops_the_write_cleanup() {
+        let scratch = Scratch::new("export-others-live");
+        let mapset_root = scratch.path("mapset");
+        let data_root = scratch.path("data");
+        std::fs::create_dir_all(&mapset_root).unwrap();
+        let sample_bytes = b"RIFFstale-sample".to_vec();
+        let sample_path = mapset_root.join("dawsu-mix-old.wav");
+        std::fs::write(&sample_path, &sample_bytes).unwrap();
+        let mut prior = export_manifest::load_manifest(&data_root, &mapset_root);
+        prior.owned_samples.insert("dawsu-mix-old.wav".into(), dawsu_foundation::digest::sha256_hex(&sample_bytes));
+        export_manifest::save_manifest(&data_root, &mapset_root, &prior).unwrap();
+        let mine = crate::pending::Presence::enter(&data_root, &mapset_root).unwrap();
+        let _other = crate::pending::Presence::enter(&data_root, &mapset_root).unwrap();
+
+        let mut state = Slot {
+            pending_manifest: Some(PendingManifestCommit {
+                mapset_root: mapset_root.clone(),
+                backups: scratch.path("backups"),
+                staged_manifest_entries: Vec::new(),
+                active_sample_names: BTreeSet::new(),
+                retained_names: BTreeSet::new(),
+                auto_cleanup_stale: true,
+                take_over_samples: true,
+                tick_writes: BTreeMap::new(),
+                keep: export_manifest::KeepContext { presence: Some(Arc::new(mine)), ..Default::default() },
+            }),
+            ..Default::default()
+        };
+        state.commit_pending_manifest(&data_root);
+        assert!(sample_path.is_file(), "nothing moves while another session is live");
+        assert_eq!(state.cleanup.as_ref().and_then(|r| r.error.as_deref()), Some(export_manifest::MAP_CHANGED));
     }
 }

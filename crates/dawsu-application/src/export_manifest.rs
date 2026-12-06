@@ -158,6 +158,12 @@ pub struct CleanupRoots<'a> {
     pub backups_root: &'a Path,
 }
 
+/// The clean-up's error when a difficulty changed or another session opened the mapset after
+/// the keep rules were read.
+pub(crate) const MAP_CHANGED: &str =
+    "A difficulty changed or another dawsu! session opened the mapset, so the rest was not archived.";
+
+/// `still_current` is asked before each move; false stops the clean-up with `MAP_CHANGED`.
 pub fn cleanup_stale_samples(
     roots: &CleanupRoots<'_>,
     manifest: &mut ExportOwnershipManifest,
@@ -165,6 +171,7 @@ pub fn cleanup_stale_samples(
     retained_names: &BTreeSet<String>,
     take_over_samples: bool,
     takeover_candidates: &BTreeSet<String>,
+    still_current: &dyn Fn() -> bool,
 ) -> StaleCleanupReport {
     let CleanupRoots { mapset_root, data_root, backups_root } = *roots;
     let decisions = decide(
@@ -200,6 +207,11 @@ pub fn cleanup_stale_samples(
         }
     };
     for step in decisions.moves {
+        // What the keep rules read may be out of date now (as the sweep's `clean_up`).
+        if !still_current() {
+            report.error = Some(MAP_CHANGED.into());
+            break;
+        }
         if step.backup
             && let Err(error) = backup_sample_file(&step.path, &backups_root.join("takeover-samples").join(&digest))
         {
@@ -410,6 +422,7 @@ pub(crate) fn preview_cleanup(
     manifest: &ExportOwnershipManifest,
     mut keeps: BTreeSet<String>,
     take_over_samples: bool,
+    keep: &KeepContext,
 ) -> StaleCleanupPlan {
     let Some(root) = plan.source.parent() else {
         return StaleCleanupPlan::default();
@@ -428,10 +441,70 @@ pub(crate) fn preview_cleanup(
         .iter()
         .filter_map(|f| Some((name(&f.path)?, &f.file)))
         .collect();
+    if keep.others_live() {
+        return StaleCleanupPlan::default();
+    }
     let Some(files) = folder_keeps(data_root, root, &planned, &mut keeps) else {
         return StaleCleanupPlan::default();
     };
-    plan_stale_cleanup(root, manifest, &active, &keeps, take_over_samples, &takeover_candidates(&files))
+    let candidates = if take_over_samples {
+        // The folder's names are the unwritten map's; `folder_keeps` read the planned text.
+        let Some(released) = released_by_sweep_rules(root, takeover_candidates(&files), false, keep) else {
+            return StaleCleanupPlan::default();
+        };
+        released
+    } else {
+        BTreeSet::new()
+    };
+    plan_stale_cleanup(root, manifest, &active, &keeps, take_over_samples, &candidates)
+}
+
+/// What the sweep's keep rules need besides the folder: the project folder, the open
+/// difficulty, and this session's hold on the mapset.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct KeepContext {
+    pub(crate) project_root: Option<PathBuf>,
+    pub(crate) open: PathBuf,
+    pub(crate) presence: Option<std::sync::Arc<crate::pending::Presence>>,
+}
+
+impl KeepContext {
+    /// Another dawsu! session has the mapset open: nothing is archived.
+    pub(crate) fn others_live(&self) -> bool {
+        self.presence.as_deref().is_some_and(crate::pending::Presence::others_live)
+    }
+}
+
+/// The takeover candidates the sweep's keep rules (`sweep::is_kept_by_rules`) let go: not named
+/// by another difficulty's dawsu! project, not an index a taiko, catch or mania difficulty may
+/// use, and, with `after_write`, not a name the mapset's standard difficulties play. While the
+/// difficulty is open its own project does not count, as in the sweep. None: a difficulty could
+/// not be read, and then no mapper sample moves.
+pub(crate) fn released_by_sweep_rules(
+    root: &Path,
+    candidates: BTreeSet<String>,
+    after_write: bool,
+    keep: &KeepContext,
+) -> Option<BTreeSet<String>> {
+    if candidates.is_empty() {
+        return Some(candidates);
+    }
+    let (disk_used, other_mode_indexes) = crate::sweep::folder_uses(root).ok()?;
+    let used = if after_write { disk_used } else { BTreeSet::new() };
+    let projects = crate::sweep::project_texts(keep.project_root.as_deref(), root, Some(&keep.open));
+    let rules = crate::sweep::KeepRules {
+        used: &used,
+        other_mode_indexes: &other_mode_indexes,
+        projects: &projects,
+        own_project: None,
+        copies: &[],
+    };
+    Some(
+        candidates
+            .into_iter()
+            .filter(|name| !crate::sweep::is_kept_by_rules(name, name, &rules, false, false))
+            .collect(),
+    )
 }
 
 /// Copies an unchanged single sample file straight through when `SingleSampleFormat::Source` is
@@ -558,6 +631,7 @@ mod tests {
             &retained,
             false,
             &BTreeSet::new(),
+            &|| true,
         );
 
         assert_eq!(report.error, None);
@@ -601,7 +675,7 @@ mod tests {
 
         let mut manifest = owned();
         let roots = CleanupRoots { mapset_root: &mapset, data_root: &data, backups_root: &backups };
-        let report = cleanup_stale_samples(&roots, &mut manifest, &none, &retained, true, &candidates);
+        let report = cleanup_stale_samples(&roots, &mut manifest, &none, &retained, true, &candidates, &|| true);
         let mut planned = plan.stale_mixes.clone();
         planned.extend(plan.mapper_samples.clone());
         assert_eq!(report.moved_to_removed, planned);
@@ -645,7 +719,7 @@ mod tests {
         let roots = CleanupRoots { mapset_root: mapset, data_root: data, backups_root: backups };
         let none = BTreeSet::new();
         let mut manifest = ExportOwnershipManifest::default();
-        cleanup_stale_samples(&roots, &mut manifest, &none, &none, true, &BTreeSet::from([name.to_string()]))
+        cleanup_stale_samples(&roots, &mut manifest, &none, &none, true, &BTreeSet::from([name.to_string()]), &|| true)
     }
 
     /// An archived mapper sample is dated today, so the 30-day cap of removed-samples (run at
@@ -695,6 +769,76 @@ mod tests {
         let report = cleanup_one(&mapset, &data, &backups, "soft-hitclap9.wav");
         assert!(report.moved_to_removed.is_empty());
         assert!(report.error.as_deref().is_some_and(|e| e.contains("Could not back up")), "{:?}", report.error);
+        assert!(mapset.join("soft-hitclap9.wav").is_file());
+    }
+
+    const SWEEP_MAP: &str = "osu file format v14\n\n[General]\nMode:MODE\n\n[TimingPoints]\n0,500,4,1,INDEX,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
+
+    /// The sweep's keep rules hold a mapper sample: one a sibling difficulty's dawsu! project
+    /// names, one whose index a mania difficulty may use. The open difficulty's own project
+    /// does not count while it is open, as in the sweep.
+    #[test]
+    fn mapper_samples_follow_the_sweeps_keep_rules() {
+        let scratch = Scratch::new("export-manifest-sweep-rules");
+        let mapset = scratch.path("mapset");
+        let projects = scratch.path("projects");
+        fs::create_dir_all(&mapset).unwrap();
+        let open = mapset.join("Open.osu");
+        let sibling = mapset.join("Sibling.osu");
+        fs::write(&open, SWEEP_MAP.replace("MODE", "0").replace("INDEX", "0")).unwrap();
+        fs::write(&sibling, SWEEP_MAP.replace("MODE", "0").replace("INDEX", "0")).unwrap();
+        fs::write(mapset.join("Mania.osu"), SWEEP_MAP.replace("MODE", "3").replace("INDEX", "7")).unwrap();
+        for (path, name) in [(&sibling, "soft-hitclap9"), (&open, "soft-hitclap6")] {
+            let mut project = crate::project::Project::load(&projects, None, path).unwrap();
+            let mut settings = project.settings.clone();
+            settings.hidden_lanes = Some(BTreeSet::from([name.to_string()]));
+            project.save(settings).unwrap();
+        }
+        let keep = KeepContext { project_root: Some(projects), open, presence: None };
+        let candidates: BTreeSet<String> =
+            ["soft-hitclap9.wav", "soft-hitclap7.wav", "soft-hitclap6.wav", "soft-hitclap5.wav"].map(String::from).into();
+
+        let released = released_by_sweep_rules(&mapset, candidates, true, &keep).unwrap();
+        assert_eq!(released, BTreeSet::from(["soft-hitclap5.wav".to_string(), "soft-hitclap6.wav".to_string()]));
+    }
+
+    /// Another live dawsu! session on the mapset: the preview lists nothing to archive.
+    #[test]
+    fn another_live_session_keeps_every_file() {
+        let scratch = Scratch::new("export-manifest-others-live");
+        let mapset = scratch.path("mapset");
+        let data = scratch.path("data");
+        fs::create_dir_all(&mapset).unwrap();
+        let mine = crate::pending::Presence::enter(&data, &mapset).unwrap();
+        let keep = KeepContext { presence: Some(std::sync::Arc::new(mine)), ..Default::default() };
+        assert!(!keep.others_live());
+        let _other = crate::pending::Presence::enter(&data, &mapset).unwrap();
+        assert!(keep.others_live(), "the other session's hold counts");
+    }
+
+    /// A difficulty that changes after the keep rules were read stops the clean-up before its
+    /// next move, as the sweep's map-stamp recheck does.
+    #[test]
+    fn a_difficulty_change_after_the_keep_rules_were_read_stops_the_move() {
+        let scratch = Scratch::new("export-manifest-stamps");
+        let mapset = scratch.path("mapset");
+        let data = scratch.path("data");
+        let backups = scratch.path("backups");
+        fs::create_dir_all(&mapset).unwrap();
+        let target = mapset.join("Target.osu");
+        fs::write(&target, SWEEP_MAP.replace("MODE", "0").replace("INDEX", "0")).unwrap();
+        fs::write(mapset.join("soft-hitclap9.wav"), b"RIFFmapper").unwrap();
+        let stamps = crate::sweep::map_stamps(&mapset);
+        fs::write(&target, format!("{}// edited in osu!\n", SWEEP_MAP.replace("MODE", "0").replace("INDEX", "0"))).unwrap();
+
+        let roots = CleanupRoots { mapset_root: &mapset, data_root: &data, backups_root: &backups };
+        let none = BTreeSet::new();
+        let candidates = BTreeSet::from(["soft-hitclap9.wav".to_string()]);
+        let mut manifest = ExportOwnershipManifest::default();
+        let still_current = || crate::sweep::map_stamps(&mapset) == stamps;
+        let report = cleanup_stale_samples(&roots, &mut manifest, &none, &none, true, &candidates, &still_current);
+        assert!(report.moved_to_removed.is_empty());
+        assert_eq!(report.error.as_deref(), Some(MAP_CHANGED));
         assert!(mapset.join("soft-hitclap9.wav").is_file());
     }
 

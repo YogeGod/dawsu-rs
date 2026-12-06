@@ -38,7 +38,7 @@ fn before_move(_: &Path) {}
 /// name, and the indexes a taiko, catch or mania difficulty may use, read conservatively. Each
 /// difficulty and storyboard is read once.
 #[allow(clippy::disallowed_methods)]
-fn folder_uses(root: &Path) -> Result<(BTreeSet<String>, BTreeSet<u32>), String> {
+pub(crate) fn folder_uses(root: &Path) -> Result<(BTreeSet<String>, BTreeSet<u32>), String> {
     let files = list_folder(root).map_err(|e| e.to_string())?;
     let read = layers::read_beatmap_files(root, &files)?;
     let (_, mut used) = layers::reservations_in(read.iter().map(|(name, read)| (name.as_str(), read)))?;
@@ -72,7 +72,7 @@ fn old_mixes(root: &Path) -> Vec<pending::PendingSample> {
 
 /// The mapset's difficulties and storyboards with their sizes and change times. A change while a
 /// cleanup runs stops it (Yoge, 2026-11-21).
-fn map_stamps(root: &Path) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
+pub(crate) fn map_stamps(root: &Path) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
     let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
     let mut stamps: Vec<_> = entries.filter_map(Result::ok)
         .filter(|entry| entry.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("osu") || e.eq_ignore_ascii_case("osb")))
@@ -93,7 +93,7 @@ fn project_text(project_root: &Path, path: &Path) -> Option<String> {
 
 /// The raw text of every project of the mapset's difficulties but `except`, lowercased: a file
 /// any of them names stays where it is.
-fn project_texts(project_root: Option<&Path>, root: &Path, except: Option<&Path>) -> Vec<String> {
+pub(crate) fn project_texts(project_root: Option<&Path>, root: &Path, except: Option<&Path>) -> Vec<String> {
     let Some(project_root) = project_root else { return Vec::new() };
     let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
     entries.filter_map(Result::ok).map(|entry| entry.path())
@@ -271,16 +271,16 @@ enum Step {
     Drop,
 }
 
-struct KeepRules<'a> {
-    used: &'a BTreeSet<String>,
-    other_mode_indexes: &'a BTreeSet<u32>,
-    projects: &'a [String],
-    own_project: Option<&'a str>,
-    copies: &'a [SampleIdentity],
+pub(crate) struct KeepRules<'a> {
+    pub(crate) used: &'a BTreeSet<String>,
+    pub(crate) other_mode_indexes: &'a BTreeSet<u32>,
+    pub(crate) projects: &'a [String],
+    pub(crate) own_project: Option<&'a str>,
+    pub(crate) copies: &'a [SampleIdentity],
 }
 
 /// Shared retention decision used by both `clean_up()` and read-only `plan_sweep()`.
-fn is_kept_by_rules(
+pub(crate) fn is_kept_by_rules(
     name: &str,
     lower: &str,
     rules: &KeepRules<'_>,
