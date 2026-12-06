@@ -3,7 +3,7 @@
 //! the current keymap; a row whose Tauri version opens a JavaScript flow stays off until that flow
 //! is ported, and says so.
 
-use crate::menus_data::{MENUS, Row};
+use crate::menus_data::{HOVER, MENUS, Row};
 use dawsu_application::Application;
 use eframe::egui;
 
@@ -40,9 +40,10 @@ const DOCUMENT_ROWS: [&str; 12] = [
 ];
 
 /// Rows that stay enabled in Keysounds mode under the default `"edit"` rule (Tauri `keysoundsSafe` in `commands.js`).
-const KEYSOUNDS_SAFE: [&str; 26] = [
+const KEYSOUNDS_SAFE: [&str; 27] = [
     "openFolder", "save", "startScreen",
     "play", "stop", "goToStart", "goToEnd", "playbackStart", "returnOnStop", "follow", "cycle", "playLocatorRange", "speed", "muteSong",
+    "skinSoundsOnly",
     "difficulty",
     "browser", "inspector", "volumePanel", "laneNames", "compactToolbar", "songWaveform", "objectLines", "zoomIn", "zoomOut", "fit", "viewSettings",
 ];
@@ -201,6 +202,7 @@ const OVERVIEW_ON: &[&str] = &[
     "openMap", "openFromOsu", "importOsz", "openFolder", "save", "export", "startScreen", "folders", "preferences",
     // Playback
     "play", "stop", "goToStart", "goToEnd", "playbackStart", "returnOnStop", "follow", "speed", "muteSong", "audioOutput",
+    "skinSoundsOnly",
     // Map
     "difficulty", "keysounds", "previousBookmark", "nextBookmark",
     // View
@@ -312,7 +314,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                     }
                     Row::Item { id, label, command: None } if toggle(app, id).is_some() => {
                         let mut on = toggle(app, id).unwrap_or(false);
-                        if ui.add_enabled(enabled(id, has_map, &checks.rules), egui::Checkbox::new(&mut on, label)).clicked() {
+                        let row = ui.add_enabled(enabled(id, has_map, &checks.rules), egui::Checkbox::new(&mut on, label));
+                        let row = match HOVER.iter().find(|(row, _)| *row == id) {
+                            Some((_, text)) => row.on_hover_text(*text),
+                            None => row,
+                        };
+                        if row.clicked() {
                             set_toggle(app, id, on);
                         }
                     }
@@ -507,6 +514,7 @@ mod tests {
         let allowed = [
             "openMap", "openFromOsu", "importOsz", "openFolder", "save", "export", "startScreen", "folders", "preferences",
             "play", "stop", "goToStart", "goToEnd", "playbackStart", "returnOnStop", "follow", "speed", "muteSong", "audioOutput",
+            "skinSoundsOnly",
             "difficulty", "keysounds", "previousBookmark", "nextBookmark",
             "inspector", "browser", "volumePanel", "mapPreview", "laneNames", "compactToolbar", "songWaveform", "mapsetOverview",
             "soundFirst", "objectLines", "usedOnly", "viewSettings",
@@ -546,6 +554,16 @@ mod tests {
         harness.run_steps(2);
         click_menu_item(&mut harness, "Playback", "Skin sounds only");
         assert!(!harness.state().app.skin_sounds_only(), "and off again");
+    }
+
+    /// Skin sounds only can be switched off on every screen: Keysounds mode and the Overview too.
+    #[test]
+    fn skin_sounds_only_stays_on_in_keysounds_mode_and_on_the_overview() {
+        let idle = Rules::default();
+        assert!(enabled("skinSoundsOnly", true, &idle));
+        assert!(enabled("skinSoundsOnly", true, &Rules { keys_mode: true, ..idle }), "Keysounds mode");
+        assert!(enabled("skinSoundsOnly", true, &Rules { overview: true, ..idle }), "Overview");
+        assert!(HOVER.iter().any(|(id, text)| *id == "skinSoundsOnly" && text.contains("Ignore beatmap hitsounds")));
     }
 
     #[test]

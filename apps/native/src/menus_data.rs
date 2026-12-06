@@ -8,6 +8,11 @@ pub enum Row {
     Item { id: &'static str, label: &'static str, command: Option<&'static str> },
 }
 
+/// Hover text for rows whose label alone does not say enough.
+pub const HOVER: [(&str, &str); 1] = [
+    ("skinSoundsOnly", "Plays default skin sounds, like osu!'s 'Ignore beatmap hitsounds'. Saved files do not change."),
+];
+
 pub const MENUS: [(&str, &[Row]); 6] = [
     ("File", &[
         Row::Item { id: "openMap", label: "Open map…", command: Some("open") },
