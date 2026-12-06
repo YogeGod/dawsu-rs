@@ -73,12 +73,15 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
         if !is_track_audible(&app.keysounds.document, track.id) {
             continue;
         }
-        for note in &track.notes {
+        // A note released under the sustain pedal rings until pedal up, as in the bounce.
+        let sounding_ends = track.sounding_ends_ms();
+        for (note_index, note) in track.notes.iter().enumerate() {
             if note.muted || !note.start_ms.is_finite() || !note.end_ms.is_finite() {
                 continue;
             }
             let start_ms = note.start_ms.max(0.0);
-            let dur_ms = (note.end_ms - start_ms).clamp(40.0, 2000.0);
+            let end_ms = sounding_ends.get(note_index).copied().unwrap_or(note.end_ms);
+            let dur_ms = (end_ms - start_ms).clamp(40.0, 2000.0);
             let dur_bucket = ((dur_ms / 25.0).round() as u32).max(2) * 25;
             let clip = cache
                 .entry((note.pitch, dur_bucket))
@@ -252,6 +255,38 @@ mod tests {
             "velocity scaling must be linear (expected ~{:.3}, got {ratio:.3})",
             64.0 / 127.0
         );
+    }
+
+    #[test]
+    fn a_note_shortened_under_the_sustain_pedal_plays_until_pedal_up_or_the_clamp() {
+        let scratch = Scratch::new("keysound-ops-sustain-pedal-cue-length");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.set_keysounds_playback(true);
+        let r = app.keysounds_action(&json!({ "kind": "add_track", "name": "Piano" })).unwrap();
+        let tid = r["activeTrackId"].as_u64().unwrap();
+        // Shortened inside a pedal hold: rings until pedal up at 800 ms (700 ms cue).
+        app.keysounds_action(&json!({
+            "kind": "add_note", "trackId": tid, "startMs": 100.0, "endMs": 200.0, "pitch": 60, "velocity": 100
+        }))
+        .unwrap();
+        // Released under a long pedal hold: the 2000 ms cue clamp still applies.
+        app.keysounds_action(&json!({
+            "kind": "add_note", "trackId": tid, "startMs": 1000.0, "endMs": 1100.0, "pitch": 62, "velocity": 100
+        }))
+        .unwrap();
+        let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
+        track.sustain_spans = vec![
+            dawsu_keysounding::SustainSpan { start_ms: 150.0, end_ms: 800.0 },
+            dawsu_keysounding::SustainSpan { start_ms: 900.0, end_ms: 9000.0 },
+        ];
+
+        let mut cues = scheduled_keysound_cues(&app);
+        cues.sort_by(|a, b| a.at_ms.total_cmp(&b.at_ms));
+        assert_eq!(cues.len(), 2);
+        let held = crate::keysound_session::synth_note_clip(60, 127, 700.0);
+        assert_eq!(cues[0].clip.samples.len(), held.samples.len(), "cue must ring until pedal up (700 ms)");
+        let clamped = crate::keysound_session::synth_note_clip(62, 127, 2000.0);
+        assert_eq!(cues[1].clip.samples.len(), clamped.samples.len(), "long holds keep the 2000 ms clamp");
     }
 
     #[test]
