@@ -342,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn cue_lengths_step_by_25_ms_up_to_2_s_and_by_500_ms_beyond() {
+    fn cue_lengths_step_by_25_ms_up_to_2_s_then_share_a_few_long_lengths() {
         assert_eq!(cue_bucket_ms(40.0), 50);
         assert_eq!(cue_bucket_ms(712.0), 700);
         assert_eq!(cue_bucket_ms(2000.0), 2000);
