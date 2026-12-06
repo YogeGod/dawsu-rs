@@ -293,8 +293,13 @@ mod tests {
                     let p = native_palette(&config);
                     let text = p.accent_text();
                     assert!(contrast32(text, p.panel) >= 4.5, "{scheme} h={h} b={b}: accent text {text:?} on panel {:?}", p.panel);
-                    let on_selected = p.accent_text_on(p.selected);
-                    assert!(contrast32(on_selected, p.selected) >= 4.5, "{scheme} h={h} b={b}: accent text {on_selected:?} on selected {:?}", p.selected);
+                    // Every opaque fill accent text is drawn on across the screens.
+                    for (fill_name, fill) in [("canvas", p.canvas), ("chrome", p.chrome), ("control", p.control), ("hover", p.hover), ("selected", p.selected)] {
+                        let on_fill = p.accent_text_on(fill);
+                        assert!(contrast32(on_fill, fill) >= 4.5, "{scheme} h={h} b={b}: accent text {on_fill:?} on {fill_name} {fill:?}");
+                        let focus_on = crate::schemes::text_on(p.focus, fill);
+                        assert!(contrast32(focus_on, fill) >= 4.5, "{scheme} h={h} b={b}: focus {focus_on:?} on {fill_name} {fill:?}");
+                    }
                     let focus = p.focus_text();
                     assert!(contrast32(focus, p.panel) >= 4.5, "{scheme} h={h} b={b}: focus {focus:?} on panel {:?}", p.panel);
                     assert_eq!(visuals_for(&p).hyperlink_color, text, "{scheme} b={b}: links use the accent text");
