@@ -915,6 +915,7 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
             });
             let wanted = start.pending.as_ref().map(|p| &p.1).or(start.asked.as_ref()) != Some(&key);
             if wanted || refresh {
+                start.folder_error = None;
                 if refresh {
                     start.clear_thumbs();
                 }
@@ -1498,6 +1499,13 @@ mod tests {
         }
         assert!(harness.query_by_label_contains("Can't read the Songs folder").is_some());
         assert!(harness.query_by_label_contains("No mapsets found").is_none());
+        // Another folder: the old error goes with the new search, not when it answers.
+        let real = scratch.path("Real Songs");
+        std::fs::create_dir_all(&real).unwrap();
+        harness.state_mut().app.update_preferences(|p| p.songs_folder = real);
+        harness.step();
+        harness.step();
+        assert!(harness.query_by_label_contains("Can't read the Songs folder").is_none(), "no stale error for the new folder");
     }
 
     /// R-UX-START L3: Dismiss on the Ready checklist is kept in the data folder, so a new start
@@ -1534,6 +1542,20 @@ mod tests {
         harness.run_steps(2);
         assert!(harness.state().start.home, "the start screen stays");
         assert!(!harness.state().start.practice_tried);
-        assert!(harness.state().app.error().is_some_and(|e| e.contains("Save or discard")));
+        assert!(harness.query_by_label_contains("Save or discard").is_some(), "the refusal shows");
+    }
+
+    /// R-UX-START L2: an accepted practice open still closes the start screen and counts as tried.
+    #[test]
+    fn an_accepted_practice_open_leaves_the_start_screen() {
+        use egui_kittest::kittest::Queryable;
+        let scratch = dawsu_test_support::Scratch::new("native-start-practice-accepted");
+        let mut harness = crate::smoke_tests::build_harness(&scratch);
+        harness.run_steps(2);
+        harness.get_by_label("Try practice mapset").click();
+        harness.step();
+        assert!(harness.state().start.practice_tried);
+        assert!(!harness.state().start.home);
+        assert!(harness.state().app.is_busy() || harness.state().app.document().is_some(), "the open started");
     }
 }
