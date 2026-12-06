@@ -324,6 +324,17 @@ pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, 
                 ui.label(RichText::new(format!("{} changed", summary.changed)).size(11.0).color(p.muted));
             });
         }
+
+        // Default sound copies are held back unless chosen: say so here, not only at the bottom.
+        if let Some(text) = preview.and_then(|pr| super::default_copies::summary_text(&pr.default_copies, &pr.write_copies)) {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(super::default_copies::TITLE).size(12.0).color(p.muted));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(text).size(12.5).family(crate::theme::semi_family()))
+                        .on_hover_text("Choose Write the copy or Leave it out under Default sound copies below.");
+                });
+            });
+        }
     });
 
     // 3. Pre-write Read-back Verification card.

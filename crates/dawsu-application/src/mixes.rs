@@ -67,6 +67,8 @@ pub(super) struct StagedMix {
     reuse: bool,
     pub(super) index: Option<u32>,
     trimmed_leading_silence_ms: f64,
+    /// Set when the file holds only one default sound (`default_copies`): Export asks before writing it.
+    pub(super) default_copy: Option<crate::default_copies::Mark>,
 }
 
 impl StagedMix {
@@ -136,7 +138,7 @@ impl StagedMix {
             wav,
             reuse: reusable.is_some(),
             index: None,
-            trimmed_leading_silence_ms,
+            trimmed_leading_silence_ms, default_copy: None,
         };
         Ok((name, mix))
     }
@@ -150,7 +152,7 @@ impl StagedMix {
             wav: bytes,
             reuse,
             index: Some(index),
-            trimmed_leading_silence_ms: 0.0,
+            trimmed_leading_silence_ms: 0.0, default_copy: None,
         }
     }
 
@@ -160,7 +162,7 @@ impl StagedMix {
     pub(super) fn pending(root: &Path, name: &str, bytes: Vec<u8>) -> Self {
         let path = root.join(name);
         let reuse = fs::read(&path).is_ok_and(|on_disk| on_disk == bytes);
-        Self { path, wav: bytes, reuse, index: None, trimmed_leading_silence_ms: 0.0 }
+        Self { path, wav: bytes, reuse, index: None, trimmed_leading_silence_ms: 0.0, default_copy: None }
     }
 
     pub(super) fn clip(&self) -> AudioClip {
@@ -482,6 +484,7 @@ impl MixFiles {
                 } else {
                     100
                 };
+                let mut by_role = BTreeMap::new();
                 for (lane, volume) in layers {
                     let role = if settings.pair_samples {
                         match lane {
@@ -494,6 +497,7 @@ impl MixFiles {
                     } else {
                         fused_role
                     };
+                    by_role.entry(role).or_insert_with(Vec::new).push((lane.clone(), *volume));
                     components.entry(role).or_default().push(ScheduledSound {
                         at_ms: 0.0,
                         end_ms: None,
@@ -535,7 +539,8 @@ impl MixFiles {
                         index: CustomIndex::new(index),
                     })
                     .collect();
-                let ext = format.extension();
+                let (ext, before) = (format.extension(), self.staged.len());
+                let files: Vec<&[(SampleIdentity, i32)]> = waves.iter().map(|w| by_role.get(&w.1).map_or(&[][..], Vec::as_slice)).collect();
                 self.stage_roles(
                     root,
                     waves.into_iter().map(|(bank, role, rendered)| {
@@ -544,6 +549,7 @@ impl MixFiles {
                     index,
                     reused,
                 );
+                crate::default_copies::mark(&mut self.staged[before..], files, object_volume, [source, &*target], layers);
                 &*rendered.entry(key).or_insert((outputs, object_volume))
             };
             replace_moment_with_volume(target, moment, outputs.0.iter().cloned(), outputs.1);
@@ -567,7 +573,7 @@ impl MixFiles {
                 wav: bytes,
                 reuse,
                 index: Some(index),
-                trimmed_leading_silence_ms,
+                trimmed_leading_silence_ms, default_copy: None,
             });
         }
     }
@@ -642,12 +648,15 @@ impl MixFiles {
                     Some(index) => *index,
                     None => {
                         let (index, reuse) = indexes.allocate_roles(assets.root, assets.pending, &files)?;
+                        let before = self.staged.len();
                         self.stage_roles(
                             assets.root,
                             files.into_iter().map(|(set, role, ext, bytes)| (set, role, ext, bytes, 0.0)),
                             index,
                             reuse,
                         );
+                        let files = merge.files.iter().map(|f| f.layers.as_slice());
+                        crate::default_copies::mark(&mut self.staged[before..], files, volume, [assets.source, target], layers);
                         roles.by_files.insert(key, index);
                         index
                     }
@@ -801,7 +810,7 @@ impl MixFiles {
                                 wav: rendered_mix.bytes,
                                 reuse,
                                 index: Some(index),
-                                trimmed_leading_silence_ms: rendered_mix.trimmed_leading_silence_ms,
+                                trimmed_leading_silence_ms: rendered_mix.trimmed_leading_silence_ms, default_copy: None,
                             },
                         )
                     } else {
@@ -1808,8 +1817,8 @@ mod tests {
         let first = scratch.path("first.wav");
         let second = scratch.path("second.wav");
         let staged = [
-            StagedMix { path: first.clone(), wav: vec![1], reuse: false, index: None, trimmed_leading_silence_ms: 0.0 },
-            StagedMix { path: second.clone(), wav: vec![2], reuse: false, index: None, trimmed_leading_silence_ms: 0.0 },
+            StagedMix { path: first.clone(), wav: vec![1], reuse: false, index: None, trimmed_leading_silence_ms: 0.0, default_copy: None },
+            StagedMix { path: second.clone(), wav: vec![2], reuse: false, index: None, trimmed_leading_silence_ms: 0.0, default_copy: None },
         ];
         let result = publish(&staged, None, &|| {
             if !first.exists() {
@@ -1851,8 +1860,8 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let ledger = Pending::for_mapset(&scratch.path("data"), &root).ledger().unwrap();
         let staged = [
-            StagedMix { path: root.join("dawsu-mix-a-1.wav"), wav: vec![1], reuse: false, index: None, trimmed_leading_silence_ms: 0.0 },
-            StagedMix { path: root.join("dawsu-mix-b-1.wav"), wav: vec![2], reuse: false, index: None, trimmed_leading_silence_ms: 0.0 },
+            StagedMix { path: root.join("dawsu-mix-a-1.wav"), wav: vec![1], reuse: false, index: None, trimmed_leading_silence_ms: 0.0, default_copy: None },
+            StagedMix { path: root.join("dawsu-mix-b-1.wav"), wav: vec![2], reuse: false, index: None, trimmed_leading_silence_ms: 0.0, default_copy: None },
         ];
         let publication = publish(&staged, Some(&ledger), &|| false).unwrap();
         // One file can't be removed: it stays, and so does its entry, so a cleanup can retry it.
@@ -1892,8 +1901,8 @@ mod tests {
         // then fails on its second file.
         ledger.add(&[crate::pending::PendingSample { name: "c.wav".into(), sha256: sha256_hex(&[7]) }]).unwrap();
         let staged = [
-            StagedMix { path: root.join("c.wav"), wav: vec![3], reuse: false, index: None, trimmed_leading_silence_ms: 0.0 },
-            StagedMix { path: root.join("c.wav"), wav: vec![3], reuse: false, index: None, trimmed_leading_silence_ms: 0.0 },
+            StagedMix { path: root.join("c.wav"), wav: vec![3], reuse: false, index: None, trimmed_leading_silence_ms: 0.0, default_copy: None },
+            StagedMix { path: root.join("c.wav"), wav: vec![3], reuse: false, index: None, trimmed_leading_silence_ms: 0.0, default_copy: None },
         ];
         assert!(publish(&staged, Some(&ledger), &|| false).is_err());
         let entries: Vec<_> = ledger.entries().unwrap().into_iter().map(|entry| (entry.name, entry.sha256)).collect();
@@ -1905,7 +1914,7 @@ mod tests {
     fn publish_refuses_one_index_file_for_two_sounds() {
         let scratch = dawsu_test_support::Scratch::new("mix-index-twice");
         let path = scratch.path("normal-hitnormal2.wav");
-        let mix = |wav: u8, reuse: bool| StagedMix { path: path.clone(), wav: vec![wav], reuse, index: Some(2), trimmed_leading_silence_ms: 0.0 };
+        let mix = |wav: u8, reuse: bool| StagedMix { path: path.clone(), wav: vec![wav], reuse, index: Some(2), trimmed_leading_silence_ms: 0.0, default_copy: None };
         for staged in [[mix(1, false), mix(2, false)], [mix(1, false), mix(1, false)]] {
             let error = publish(&staged, None, &|| false).err().expect("refused");
             assert!(error.contains("Sample index 2 would hold two different sounds"), "{error}");
@@ -1936,7 +1945,7 @@ mod tests {
             wav,
             reuse: false,
             index: None,
-            trimmed_leading_silence_ms: 0.0,
+            trimmed_leading_silence_ms: 0.0, default_copy: None,
         };
         let preview = staged.clip();
         assert_eq!(preview.samples, [0.125, 0.125]);
@@ -2092,7 +2101,7 @@ mod tests {
             assert!((a - b).abs() < 1e-6, "sample mismatch: {a} vs {b}");
         }
 
-        let staged = StagedMix { path, wav: encoded, reuse: false, index: None, trimmed_leading_silence_ms: 0.0 };
+        let staged = StagedMix { path, wav: encoded, reuse: false, index: None, trimmed_leading_silence_ms: 0.0, default_copy: None };
         let preview = staged.clip();
         assert_eq!(preview.sample_rate, SAMPLE_RATE);
         assert_eq!(preview.channels, CHANNELS);
@@ -2124,7 +2133,7 @@ mod tests {
         let peak = decoded.samples.iter().fold(0.0_f32, |p, s| p.max(s.abs()));
         assert!(peak > 0.3, "decoded Ogg should preserve audible waveform, peak={peak}");
 
-        let staged = StagedMix { path, wav: first, reuse: false, index: None, trimmed_leading_silence_ms: 0.0 };
+        let staged = StagedMix { path, wav: first, reuse: false, index: None, trimmed_leading_silence_ms: 0.0, default_copy: None };
         let preview = staged.clip();
         assert_eq!(preview.sample_rate, SAMPLE_RATE);
         assert_eq!(preview.channels, CHANNELS);
@@ -2208,7 +2217,7 @@ mod tests {
             wav,
             reuse: false,
             index: None,
-            trimmed_leading_silence_ms: 0.0,
+            trimmed_leading_silence_ms: 0.0, default_copy: None,
         };
         let clip = staged.clip();
         assert_eq!(clip.sample_rate, 44_100, "must preserve 44.1 kHz sample rate instead of assuming 48 kHz");

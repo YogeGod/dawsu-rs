@@ -174,9 +174,16 @@ pub struct ExportPreview {
     settings: Option<crate::ExportSettings>,
     /// Whether redundant greenline cleanup was enabled when previewed.
     clean_redundant_greenlines: bool,
+    /// Files holding only one default sound, left out of `plan` until the mapper chooses
+    /// Write the copy for them (`default_copies`).
+    pub default_copies: Vec<crate::DefaultCopy>,
+    /// The default copies the mapper chose to write, by file name. Empty: all left out.
+    pub write_copies: BTreeSet<String>,
+    held_copies: Vec<crate::mixes::StagedMix>,
 }
 
-type PreviewResult = (Result<output::WritePlan, String>, Vec<OutputProblem>);
+type Previewed = (output::WritePlan, Vec<crate::DefaultCopy>, Vec<crate::mixes::StagedMix>);
+type PreviewResult = (Result<Previewed, String>, Vec<OutputProblem>);
 
 struct Running {
     id: u64,
@@ -211,7 +218,7 @@ pub(crate) struct Slot {
     running: Option<Running>,
     /// Cancelled previews still finishing. The next one starts after they end.
     ending: Vec<JoinHandle<()>>,
-    preview: Option<ExportPreview>,
+    pub(crate) preview: Option<ExportPreview>,
     problems: Vec<OutputProblem>,
     error: Option<String>,
     /// The Export window is waiting for a write result.
@@ -226,6 +233,8 @@ pub(crate) struct Slot {
     /// The last Export write's result: files written, or why nothing was.
     written: Option<usize>,
     write_error: Option<String>,
+    /// Default-copy choices carried over between previews, and what the last write wrote.
+    pub(crate) copies: crate::default_copies::Choices,
 }
 
 impl Slot {
@@ -256,6 +265,7 @@ impl Slot {
         self.writing = false;
         self.written = None;
         self.write_error = None;
+        self.copies.write.clear();
     }
 
     /// Commits ownership manifest entries and archives stale dawsu!-owned samples AFTER the
@@ -605,6 +615,8 @@ impl Application {
             return Err(format!("Read-back check failed before writing: {reason}"));
         }
         let mut preview = self.export.preview.take().expect("checked above");
+        let copies = crate::default_copies::put_back(&mut preview.plan, &preview.held_copies, &preview.write_copies);
+        self.export.copies.written = (!preview.default_copies.is_empty()).then_some(copies);
         if preview.options.write_mode == ExportWriteMode::HitsoundOnly {
             return Ok(self.start_hitsound_only_write(preview));
         }
@@ -674,10 +686,10 @@ impl Application {
                     self.export.running = None;
                     self.export.problems = problems;
                     match result {
-                        Ok(plan) => {
+                        Ok((plan, default_copies, held_copies)) => {
                             self.export.preview = Some(ExportPreview {
                                 id, origin: PreviewOrigin::Export, plan, options, generation, hs_mode, settings,
-                                clean_redundant_greenlines,
+                                clean_redundant_greenlines, write_copies: crate::default_copies::carried_over(&self.export.copies.write, &default_copies), default_copies, held_copies,
                             });
                         }
                         Err(error) => self.export.error = Some(error),
@@ -916,12 +928,14 @@ impl Application {
                             .into(),
                     );
                 }
+                // Leave it out is the default: the read-back check runs on the plan without them.
+                let (copies, held) = crate::default_copies::hold_back(&mut plan, &source.path, &mut problems);
                 if clean_redundant_greenlines {
                     plan.clean_redundant_greenlines();
                 }
                 let is_hitsound_only = thread_options.write_mode == ExportWriteMode::HitsoundOnly;
                 let _ = plan.verify_and_finalize(&source, &pre_envelope_errors, is_hitsound_only);
-                Ok(plan)
+                Ok((plan, copies, held))
             });
             let _ = send.send((result, problems));
         });

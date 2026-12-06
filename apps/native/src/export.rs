@@ -21,6 +21,7 @@ pub const BASE_NAME: &str = "Hitsounds";
 pub const PREVIEW_DEBOUNCE_MS: u64 = 300;
 const COVERAGE_BIN_COUNT: usize = 36;
 
+mod default_copies;
 mod options_card;
 use options_card::draw_options_card;
 mod review;
@@ -459,6 +460,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
     let mut stop_listen = false;
     let mut start_dry_run = false;
     let mut jump_to: Option<f64> = None;
+    let mut copy_choice = None;
     if let Some(rx) = &export.dry_run {
         match rx.try_recv() {
             Ok(result) => {
@@ -493,6 +495,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
         status_tone: &'static str,
         status_text: String,
         place_text: String,
+        copies_text: Option<String>,
         error_detail: Option<String>,
         show_refresh_link: bool,
         refresh_label: &'static str,
@@ -602,6 +605,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                 Some((_, mode)) if status_tone == "ok" => write_place_text(mode, &places.folder, &places.backups),
                 _ => String::new(),
             };
+            let copies_text = default_copies::written_text(!place_text.is_empty(), app.export_default_copies_written());
 
             footer_info = Some(FooterInfo {
                 can_preview,
@@ -612,6 +616,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                 status_tone,
                 status_text,
                 place_text,
+                copies_text,
                 error_detail,
                 show_refresh_link,
                 refresh_label,
@@ -622,7 +627,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
             let inner_w = ui.available_width();
             let warnings_h = if export.show_warnings && footer_info.as_ref().is_some_and(|i| !i.warnings.is_empty()) { 134.0 } else { 0.0 };
             let error_h = if footer_info.as_ref().is_some_and(|i| i.error_detail.is_some()) { 64.0 } else { 0.0 };
-            let body_h = (ui.available_height() - warnings_h - error_h).clamp(200.0, 560.0);
+            let copies_h = if footer_info.as_ref().is_some_and(|i| i.copies_text.is_some()) { 24.0 } else { 0.0 };
+            let body_h = (ui.available_height() - warnings_h - error_h - copies_h).clamp(200.0, 560.0);
             let gap = 12.0;
             let side_w = (inner_w * 0.34).clamp(260.0, 350.0);
             let main_w = (inner_w - side_w - gap).max(280.0);
@@ -696,6 +702,10 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                             ui.spacing_mut().item_spacing.y = 10.0;
                             let inputs = ReviewPaneInputs { c, preview: active_preview, summary: &summary, diff_totals: diff_totals.as_ref(), places: &places, pane_w };
                             jump_to = draw_review_pane(ui, inputs, &mut export.moments);
+                            if let Some(pr) = active_preview {
+                                let asked = default_copies::section(ui, &pr.default_copies, &pr.write_copies);
+                                (copy_choice, jump_to) = (asked.choice, jump_to.or(asked.seek));
+                            }
                         });
                 });
             });
@@ -714,6 +724,12 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                             ui.add(egui::Label::new(RichText::new(detail).size(12.0).color(p.error)).wrap_mode(egui::TextWrapMode::Wrap));
                         });
                     });
+            }
+
+            // The default copies the last write wrote, on their own row (the footer line truncates).
+            if let Some(text) = footer_info.as_ref().and_then(|i| i.copies_text.as_deref()) {
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(RichText::new(text).size(12.0).color(p.secondary)).wrap_mode(egui::TextWrapMode::Wrap));
             }
 
             // Optional expandable warnings drawer above the footer.
@@ -844,6 +860,9 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
 
     if let Some(ms) = jump_to {
         app.seek(ms.max(0.0));
+    }
+    if let Some((name, write)) = copy_choice {
+        app.choose_default_copy(name.as_deref(), write);
     }
     if start_dry_run {
         match app.plan_sweep_snapshot() {

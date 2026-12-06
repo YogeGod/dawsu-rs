@@ -25,6 +25,7 @@ pub mod skin_textures;
 pub mod stem_separation;
 mod bookmarks;
 mod colors;
+mod default_copies;
 mod default_sounds;
 mod slider_body;
 mod slider_export;
@@ -154,6 +155,7 @@ pub use editor_meter::{EditorBarSection, EditorTimeSignature};
 pub use export::{ExportChoices, ExportOptions, ExportPreview, ExportStatus, PreviewOrigin, Stale};
 pub use export_settings::{ExportCombination, ExportSettings};
 pub use mixes::MixFormat;
+pub use default_copies::{DefaultCopy, reason_words, sound_words};
 pub use original_snapshot::SnapshotPreview;
 pub use project::{HsStarterMode, LaneLayout};
 pub use recovery::{
