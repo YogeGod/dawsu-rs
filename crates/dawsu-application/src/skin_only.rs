@@ -1,16 +1,17 @@
-//! Playback › Skin sounds only (IDEA-7): hear the map as players with osu!'s "Ignore beatmap
+//! Which file a lane plays (`sample_path`, moved here from lib.rs to keep it under its LOC
+//! ceiling), and Playback › Skin sounds only (IDEA-7): hear the map as players with osu!'s "Ignore beatmap
 //! hitsounds" do. Every hit keeps its sampleset, addition and volume, but custom indices and
 //! custom filenames are ignored, so each sound plays the skin's sound for its set and addition.
 //!
 //! Only the playback clip lookup reads the flag. Save, Export, bounce and checks never do, and
 //! the skin clips it decodes live here, apart from the document's own clips.
 
-use crate::{Application, sample_path};
+use crate::{Application, default_sounds, find_case_insensitive, lane_name, pending, safe_child};
 use dawsu_audio::AudioClip;
 use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::{Hitsounds, Lane, LaneSource};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// The session flag and the skin clips decoded for it (a clip that could not be read is `None`,
@@ -42,6 +43,35 @@ fn skin_for(hits: &Hitsounds, played: &SampleIdentity) -> Option<SampleIdentity>
         .find(|lane| matches!(lane.identity, SampleIdentity::Standard { .. }))
         .unwrap_or(first);
     Some(skin_identity(lane))
+}
+
+/// The file a lane plays: a pending file's kept copy, the mapset's file, or the skin's sound
+/// (the default sounds folder's file, else the one dawsu! ships).
+pub(crate) fn sample_path(
+    lane: &Lane,
+    folder: &Path,
+    pending: &pending::Pending,
+    defaults: &Path,
+    defaults_list: &[String],
+) -> Result<PathBuf, String> {
+    match &lane.source {
+        LaneSource::File(name) => match pending.get(name) {
+            Some(file) => Ok(file.path.clone()),
+            None => safe_child(folder, name),
+        },
+        LaneSource::Skin => {
+            let name = lane_name(&lane.plays_as());
+            ["wav", "ogg", "mp3"]
+                .iter()
+                .find_map(|ext| {
+                    find_case_insensitive(defaults_list, &format!("{name}.{ext}"))
+                        .and_then(|n| safe_child(defaults, n).ok())
+                })
+                // The chosen default sounds folder lacks it: osu!'s own sound, shipped with dawsu!.
+                .or_else(|| default_sounds::path(&format!("{name}.wav")))
+                .ok_or_else(|| format!("Sample unavailable: {}", lane_name(&lane.identity)))
+        }
+    }
 }
 
 impl Application {
