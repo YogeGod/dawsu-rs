@@ -825,7 +825,7 @@ impl MixFiles {
                         (SampleIdentity::File(name), staged)
                     }
                 };
-                self.staged.push(staged);
+                self.staged.push(if auto_fix || layers.iter().any(|(lane, _)| is_synthetic_silent_normal(lane, silent_normal_index)) { staged } else { crate::default_copies::marked(staged, layers, [source, &*target], crate::default_copies::Kind::Hit) });
                 rendered.insert(key, sample.clone());
                 sample
             };
