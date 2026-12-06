@@ -405,6 +405,8 @@ pub struct ExportStatus<'a> {
     pub write_error: Option<&'a str>,
     /// What the last Direct write's clean-up moved out of the mapset, or why it stopped.
     pub cleanup: Option<&'a export_manifest::StaleCleanupReport>,
+    /// The last Direct write's clean-up is still moving files.
+    pub cleaning_up: bool,
 }
 
 impl Application {
@@ -580,6 +582,7 @@ impl Application {
             written: slot.written,
             write_error: slot.write_error.as_deref(),
             cleanup: slot.cleanup.as_ref(),
+            cleaning_up: slot.cleaning_up(),
         }
     }
 
@@ -693,7 +696,22 @@ impl Application {
         if let Some(work) = self.export.take_cleanup_work() {
             self.spawn_export_cleanup(work);
         }
+        // A main job that finished first freed `busy`; the clean-up still holds it.
+        if self.export.cleanup_holds_busy && self.export.cleaning_up() {
+            self.busy = true;
+        }
         let mut changed = self.export.poll_cleanup();
+        // The window closed before the report came (`clear`): the status line shows it.
+        if changed && self.export.written.is_none() && self.export.write_error.is_none()
+            && let Some(report) = self.export.cleanup.take()
+        {
+            if let Some(summary) = report.summary() {
+                self.status = summary;
+            }
+            if let Some(error) = report.error {
+                self.error = Some(format!("Export's clean-up stopped: {error}"));
+            }
+        }
         // An open, close or sweep that started meanwhile holds `busy` for itself.
         if changed && std::mem::take(&mut self.export.cleanup_holds_busy) && self.jobs.is_none() && (self.sweep.is_none() || self.sweep_detached) {
             self.busy = false;
@@ -2876,6 +2894,40 @@ mod tests {
         assert_eq!(state.cleanup.as_ref().and_then(|r| r.error.as_deref()), Some(export_manifest::MAP_CHANGED));
     }
 
+    /// A clean-up that moved nothing does not save its copy of the manifest: a record written
+    /// meanwhile (another session's write) stays on disk.
+    #[test]
+    fn a_cleanup_that_moved_nothing_keeps_a_record_written_meanwhile() {
+        let scratch = Scratch::new("export-cleanup-no-save");
+        let mapset_root = scratch.path("mapset");
+        let data_root = scratch.path("data");
+        std::fs::create_dir_all(&mapset_root).unwrap();
+        let mine = crate::pending::Presence::enter(&data_root, &mapset_root).unwrap();
+        let _other = crate::pending::Presence::enter(&data_root, &mapset_root).unwrap();
+        let mut state = Slot {
+            pending_manifest: Some(PendingManifestCommit {
+                mapset_root: mapset_root.clone(),
+                backups: scratch.path("backups"),
+                staged_manifest_entries: vec![("dawsu-mix-mine.wav".into(), "a".into())],
+                active_sample_names: BTreeSet::new(),
+                retained_names: BTreeSet::new(),
+                auto_cleanup_stale: true,
+                take_over_samples: false,
+                tick_writes: BTreeMap::new(),
+                keep: export_manifest::KeepContext { presence: Some(Arc::new(mine)), ..Default::default() },
+            }),
+            ..Default::default()
+        };
+        state.commit_pending_manifest(&data_root);
+        let mut meanwhile = export_manifest::load_manifest(&data_root, &mapset_root);
+        meanwhile.owned_samples.insert("dawsu-mix-theirs.wav".into(), "b".into());
+        export_manifest::save_manifest(&data_root, &mapset_root, &meanwhile).unwrap();
+        state.finish_cleanup();
+        assert_eq!(state.cleanup.as_ref().and_then(|r| r.error.as_deref()), Some(export_manifest::MAP_CHANGED));
+        let saved = export_manifest::load_manifest(&data_root, &mapset_root);
+        assert!(saved.owned_samples.contains_key("dawsu-mix-theirs.wav") && saved.owned_samples.contains_key("dawsu-mix-mine.wav"), "{saved:?}");
+    }
+
     impl Slot {
         /// Runs the write's clean-up here and takes its report, as `poll_export` would.
         fn finish_cleanup(&mut self) {
@@ -2917,6 +2969,7 @@ mod tests {
             take_over_samples: false,
             keep: app.keep_context(),
         });
+        app.export.written = Some(0); // the Export window shows the write
         app.export.commit_pending_manifest(&app.data_root.clone());
         assert!(stale.is_file() && app.export.cleanup.is_none(), "the commit moves nothing itself");
         assert!(app.export.has_active_work());
@@ -2931,6 +2984,7 @@ mod tests {
         let map = mapset("export-cleanup-busy");
         let mut app = opened(&map.source);
         let report = || export_manifest::StaleCleanupReport { moved_to_removed: vec!["dawsu-mix-old.wav".into()], ..Default::default() };
+        app.export.written = Some(0); // the Export window shows the write
         // An open started while the clean-up ran: its job keeps `busy`.
         let (send, receive) = mpsc::channel();
         app.export.cleanup_job = Some(receive);
@@ -2950,6 +3004,44 @@ mod tests {
         send.send(report()).unwrap();
         app.poll_export();
         assert!(!app.busy);
+    }
+
+    /// A main job that finishes first and frees `busy` does not free it for the clean-up: the
+    /// next poll sets it again until the clean-up reports.
+    #[test]
+    fn a_main_job_finishing_first_leaves_busy_to_the_cleanup() {
+        let map = mapset("export-cleanup-busy-after-job");
+        let mut app = opened(&map.source);
+        let (send, receive) = mpsc::channel();
+        app.export.cleanup_job = Some(receive);
+        app.export.cleanup_holds_busy = true;
+        app.busy = false; // the main job's arm freed it
+        app.poll_export();
+        assert!(app.busy && app.export_status().cleaning_up, "the clean-up still holds busy");
+        send.send(export_manifest::StaleCleanupReport::default()).unwrap();
+        app.poll_export();
+        assert!(!app.busy && !app.export_status().cleaning_up);
+    }
+
+    /// A report that arrives after the Export window closed shows in the status line, and a
+    /// stopped clean-up's reason as the error.
+    #[test]
+    fn a_late_cleanup_report_shows_in_the_status_line() {
+        let map = mapset("export-cleanup-late-report");
+        let mut app = opened(&map.source);
+        let (send, receive) = mpsc::channel();
+        app.export.cleanup_job = Some(receive);
+        app.export.cleanup_holds_busy = true;
+        app.busy = true;
+        app.export.clear(); // the window closed during the clean-up
+        send.send(export_manifest::StaleCleanupReport {
+            moved_to_removed: vec!["dawsu-mix-old.wav".into()],
+            error: Some(export_manifest::MAP_CHANGED.into()),
+            ..Default::default()
+        }).unwrap();
+        app.poll_export();
+        assert!(app.status.contains("dawsu-mix-old.wav"), "{}", app.status);
+        assert!(app.error.as_deref().is_some_and(|e| e.contains(export_manifest::MAP_CHANGED)), "{:?}", app.error);
     }
 
     /// The write's ownership entries are on disk at the commit, before the clean-up runs: a

@@ -607,7 +607,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                 _ => String::new(),
             };
             let copies_text = default_copies::written_text(!place_text.is_empty(), app.export_default_copies_written());
-            let cleanup_text = own_written.and_then(|_| cleanup_result_text(status.cleanup));
+            let cleanup_text = own_written.and_then(|_| cleanup_row_text(status.cleaning_up, status.cleanup));
 
             footer_info = Some(FooterInfo {
                 can_preview,

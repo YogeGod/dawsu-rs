@@ -65,6 +65,25 @@ pub struct StaleCleanupReport {
     pub error: Option<String>,
 }
 
+impl StaleCleanupReport {
+    /// One status line: what moved and why it stopped. None when nothing moved and nothing failed.
+    pub fn summary(&self) -> Option<String> {
+        let moved = &self.moved_to_removed;
+        let names = moved.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+        let moved = match moved.len() {
+            0 => None,
+            1..=3 => Some(format!("Export archived {names} to removed-samples.")),
+            n => Some(format!("Export archived {names} and {} more to removed-samples.", n - 3)),
+        };
+        match (moved, &self.error) {
+            (Some(moved), Some(error)) => Some(format!("{moved} Then it stopped: {error}")),
+            (Some(moved), None) => Some(moved),
+            (None, Some(error)) => Some(format!("Export's clean-up stopped: {error}")),
+            (None, None) => None,
+        }
+    }
+}
+
 /// What a Direct export's clean-up will move out of the mapset, worked out at preview time
 /// without moving anything (lowercase file names).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -193,6 +212,7 @@ pub(crate) fn run_commit_cleanup(mut job: CommitCleanup) -> StaleCleanupReport {
         released_by_sweep_rules(root, candidates, true, &job.keep)
     });
     keep_project_named(root, &job.manifest, &job.keep, &mut job.retained);
+    let before = job.manifest.owned_samples.clone();
     let report = if job.keep.others_live() {
         failed(MAP_CHANGED)
     } else if let Some(candidates) = checked {
@@ -208,7 +228,21 @@ pub(crate) fn run_commit_cleanup(mut job: CommitCleanup) -> StaleCleanupReport {
     } else {
         failed(CLEANUP_UNCHECKED)
     };
-    let _ = save_manifest(&job.data_root, root, &job.manifest);
+    // The commit already saved the write's entries. Only the entries the clean-up dropped are
+    // taken out of the record on disk, so one written meanwhile stays; none dropped, no save.
+    let dropped: Vec<&String> = before.keys().filter(|name| !job.manifest.owned_samples.contains_key(*name)).collect();
+    if dropped.is_empty() {
+        return report;
+    }
+    let mut on_disk = load_manifest(&job.data_root, root);
+    for name in dropped {
+        on_disk.owned_samples.remove(name);
+    }
+    let mut report = report;
+    if let Err(error) = save_manifest(&job.data_root, root, &on_disk) {
+        let note = format!("The archived files moved, but dawsu!'s record of them was not saved: {error}");
+        report.error = Some(report.error.map_or(note.clone(), |first| format!("{first} {note}")));
+    }
     report
 }
 

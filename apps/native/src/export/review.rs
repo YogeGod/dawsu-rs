@@ -624,6 +624,17 @@ pub(super) fn cleanup_result_text(report: Option<&StaleCleanupReport>) -> Option
     Some((text, report.error.is_some()))
 }
 
+/// The row while the clean-up still moves files after the write.
+pub(super) const CLEANUP_RUNNING: &str = "Archiving the listed files...";
+
+/// The clean-up row's text: running, or its result once it reported.
+pub(super) fn cleanup_row_text(running: bool, report: Option<&StaleCleanupReport>) -> Option<(String, bool)> {
+    if running {
+        return Some((CLEANUP_RUNNING.to_string(), false));
+    }
+    cleanup_result_text(report)
+}
+
 /// The result line's row under the footer: one line, in the warning color when the clean-up
 /// stopped; the full text shows on hover.
 pub(super) fn cleanup_result_row(ui: &mut egui::Ui, text: &str, stopped: bool) {
@@ -687,6 +698,13 @@ mod tests {
         );
         assert_eq!(cleanup_result_text(Some(&StaleCleanupReport::default())), None);
         assert_eq!(cleanup_result_text(None), None);
+        // While the clean-up runs the row says so, and its result replaces it.
+        assert_eq!(cleanup_row_text(true, None), Some((CLEANUP_RUNNING.to_string(), false)));
+        assert_eq!(cleanup_row_text(false, Some(&many)), cleanup_result_text(Some(&many)));
+        let mut running = Harness::builder().with_size(egui::vec2(600.0, 100.0)).allow_missing_glyphs()
+            .build_ui(|ui| cleanup_result_row(ui, CLEANUP_RUNNING, false));
+        running.run();
+        assert!(running.query_by_label_contains("Archiving the listed files").is_some());
     }
 
     fn outside(ms: f64) -> TargetVerdict {
