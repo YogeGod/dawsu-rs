@@ -430,6 +430,9 @@ fn decode_thumb_rgba(sample_osu: &str) -> Option<(usize, usize, Vec<u8>)> {
     Some((small.width() as usize, small.height() as usize, small.into_raw()))
 }
 
+/// The New hitsound difficulty… card: the Map menu's name for the same action (UX review L7).
+const HS_DIFF_CARD: (&str, &str) = ("New hitsound difficulty…", "Start a blank [Hitsounds] difficulty for a mapset");
+
 /// What the start screen asks of the app beyond the backend calls it makes itself.
 pub enum Ask {
     Preferences(&'static str),
@@ -576,7 +579,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                 let card_w = ((col_w - card_gap * (cols - 1) as f32) / cols as f32).floor();
                 let actions = [
                     ("open", ActionIcon::Bundled("FolderOpen"), "Open map…", "An .osu difficulty or .osz mapset"),
-                    ("createHsDiff", ActionIcon::Bundled("Plus"), "New hitsound difficulty…", "Start a blank [Hitsounds] diff for a mapset"),
+                    ("createHsDiff", ActionIcon::Bundled("Plus"), HS_DIFF_CARD.0, HS_DIFF_CARD.1),
                     ("openFromOsu", ActionIcon::Link, "Open from osu!", "Open the map active in osu! editor"),
                     ("importOsz", ActionIcon::Bundled("PackageOpen"), "Import .osz…", "Unpack a mapset and open it"),
                     ("folders", ActionIcon::Bundled("Folder"), "Folders…", "Songs folder and hitsound library"),
@@ -1557,5 +1560,17 @@ mod tests {
         assert!(harness.state().start.practice_tried);
         assert!(!harness.state().start.home);
         assert!(harness.state().app.is_busy() || harness.state().app.document().is_some(), "the open started");
+    }
+
+    /// R-UX-START L7: the card has the Map menu's name, and its detail says difficulty, not diff.
+    #[test]
+    fn the_hitsound_difficulty_card_uses_the_menu_name() {
+        use egui_kittest::kittest::Queryable;
+        assert_eq!(HS_DIFF_CARD, ("New hitsound difficulty…", "Start a blank [Hitsounds] difficulty for a mapset"));
+        let scratch = dawsu_test_support::Scratch::new("native-start-hs-diff-card");
+        let mut harness = crate::smoke_tests::build_harness(&scratch);
+        harness.run_steps(2);
+        assert!(harness.query_by_label("New hitsound difficulty…").is_some());
+        assert!(harness.query_by_label_contains("Create Hitsound diff").is_none());
     }
 }
