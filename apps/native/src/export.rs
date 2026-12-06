@@ -21,7 +21,7 @@ pub const BASE_NAME: &str = "Hitsounds";
 pub const PREVIEW_DEBOUNCE_MS: u64 = 300;
 const COVERAGE_BIN_COUNT: usize = 36;
 
-mod default_copies;
+pub(crate) mod default_copies;
 mod options_card;
 use options_card::draw_options_card;
 mod review;

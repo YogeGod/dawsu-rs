@@ -3,9 +3,14 @@
 //! action will write, Generate hitsound difficulty options, and the first launch's keyboard preset.
 //! One shows at a time, in the Tauri order; each answer is the call the Tauri `act` action makes.
 
-use dawsu_application::Application;
+use crate::export::default_copies::{Asked, section_with};
+use dawsu_application::{Application, DefaultCopy};
 use eframe::egui::{self, RichText};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+
+/// The first line of the review's Default sound copies section.
+const COPIES_INTRO: &str = "These files would hold only osu!'s default sounds. They are left out unless you choose Write the copy.";
 
 fn name_of(path: &Path) -> String {
     path.file_name().map_or_else(|| display_path(&path.to_string_lossy()), |n| n.to_string_lossy().into_owned())
@@ -158,9 +163,11 @@ fn draw_output_review(
     ctx: &egui::Context,
     review: &serde_json::Value,
     map: Option<&str>,
-) -> (Option<usize>, Option<usize>, egui::Rect) {
+    copies: (&[DefaultCopy], &BTreeSet<String>),
+) -> (Option<usize>, Option<usize>, egui::Rect, Asked) {
     let p = &crate::theme::palette();
     let mut audition = None;
+    let mut asked = Asked::default();
     let label = review["label"].as_str().unwrap_or("Files this action will write").to_string();
     let (picked, rect) = modal_sized(ctx, &label, 680.0, 520.0, |ui| {
         if let Some(map) = map {
@@ -215,8 +222,13 @@ fn draw_output_review(
         for line in details {
             ui.add(egui::Label::new(RichText::new(line).small().color(p.secondary)).wrap_mode(egui::TextWrapMode::Wrap));
         }
+        // Default sound copies: Leave it out unless chosen (R-DEFAULT-COPY-COPY-GENERATE).
+        if !copies.0.is_empty() {
+            ui.add_space(4.0);
+            asked = section_with(ui, copies.0, copies.1, COPIES_INTRO);
+        }
     }, &["Cancel", "Write files"]);
-    (picked, audition, rect)
+    (picked, audition, rect, asked)
 }
 
 /// Cached JSON payload for the output review modal, keyed by `ViewStateToken` so 60 Hz redraws
@@ -330,7 +342,15 @@ pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache)
             }
         };
         let map = app.document().map(|d| name_of(&d.path));
-        let (picked, audition, _) = draw_output_review(ctx, &review, map.as_deref());
+        let (copies, write) = app.output_default_copies();
+        let (copies, write) = (copies.to_vec(), write.clone());
+        let (picked, audition, _, asked) = draw_output_review(ctx, &review, map.as_deref(), (&copies, &write));
+        if let Some((file, chosen)) = asked.choice {
+            app.choose_output_default_copy(file.as_deref(), chosen);
+        }
+        if let Some(ms) = asked.seek {
+            app.seek(ms.max(0.0));
+        }
         match picked {
             Some(1) => app.apply_output(),
             Some(_) => app.clear_output_review(),
@@ -435,7 +455,7 @@ mod review_tests {
         let mut rect_720 = egui::Rect::NOTHING;
         for _ in 0..2 {
             let mut out = ctx.run_ui(raw(1280.0, 720.0), |ui| {
-                rect_720 = draw_output_review(ui.ctx(), &review, Some("Song [Insane].osu")).2;
+                rect_720 = draw_output_review(ui.ctx(), &review, Some("Song [Insane].osu"), (&[], &BTreeSet::new())).2;
             });
             out.textures_delta.clear();
         }
@@ -445,7 +465,7 @@ mod review_tests {
         let mut rect_600 = egui::Rect::NOTHING;
         for _ in 0..2 {
             let mut out = ctx.run_ui(raw(800.0, 600.0), |ui| {
-                rect_600 = draw_output_review(ui.ctx(), &review, Some("Song [Insane].osu")).2;
+                rect_600 = draw_output_review(ui.ctx(), &review, Some("Song [Insane].osu"), (&[], &BTreeSet::new())).2;
             });
             out.textures_delta.clear();
         }
@@ -515,5 +535,65 @@ mod review_tests {
         assert!(!dlg.open, "GenerateDialog should submit on Enter");
         assert!(!enter_remaining, "Key::Enter must be consumed so same-frame prompts::show cannot auto-confirm");
         assert_eq!(app.error(), Some("Check me"), "same-frame prompts::show must not auto-confirm from GenerateDialog's Enter");
+    }
+
+    /// Copy hitsounds in the real window: the review lists the default sound copy, leaves it out
+    /// by default, and "Write the copy: <file>" then Write files puts it in the mapset
+    /// (R-DEFAULT-COPY-COPY-GENERATE).
+    mod default_copy_journey {
+        use crate::export::default_copies::WRITE;
+        use crate::smoke_tests::{build_harness, open_copied_map, step_until};
+        use dawsu_foundation::safe_write::write_new;
+        use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
+        use dawsu_hitsounding::copy::CopyOptions;
+        use dawsu_test_support::Scratch;
+        use egui_kittest::kittest::Queryable;
+        use std::time::Duration;
+
+        const HEAD: &str = "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 0\n\n[Metadata]\nTitle:Journey\nArtist:dawsu!\nCreator:Tests\nVersion:DIFF\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n";
+
+        #[test]
+        fn write_the_copy_in_the_copy_review_writes_the_file() {
+            let scratch = Scratch::new("kittest-copy-review-default-copy");
+            let mapset = scratch.path("mapset");
+            std::fs::create_dir_all(&mapset).unwrap();
+            let source = mapset.join("dawsu! - Journey (Tests) [Hitsounds].osu");
+            let target = mapset.join("dawsu! - Journey (Tests) [Hard].osu");
+            // 1000 ms: the mapset's own hitnormal at index 3; 2000 ms: a default soft clap (index 1).
+            let hits = "256,192,1000,1,0,1:0:3:100:\n256,192,2000,1,8,2:2:1:100:\n";
+            write_new(&source, format!("{}{hits}", HEAD.replace("DIFF", "Hitsounds")).as_bytes()).unwrap();
+            let circles = "128,192,1000,1,0,0:0:0:0:\n384,192,2000,1,0,0:0:0:0:\n";
+            write_new(&target, format!("{}{circles}", HEAD.replace("DIFF", "Hard")).as_bytes()).unwrap();
+            let mut wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x04\0\0\0".to_vec();
+            wav.extend([0x00, 0x20, 0x00, 0x20]);
+            write_new(&mapset.join("normal-hitnormal3.wav"), &wav).unwrap();
+
+            let mut harness = build_harness(&scratch);
+            open_copied_map(&mut harness, source);
+            // A default soft clap on the custom hitnormal's hit: osu! needs a sample mix.
+            let clap = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
+            let row = harness.state().app.document().unwrap().composer.lanes.iter().position(|lane| *lane == clap).expect("soft clap lane");
+            harness.state_mut().app.set_insert_volume(100);
+            assert_eq!(harness.state_mut().app.paint_hits_on_lane(row, 1000.0, 1000.0), 1);
+
+            let target = target.canonicalize().unwrap();
+            harness.state_mut().app.copy_hitsounds(vec![target], CopyOptions { leniency: 5.0, ..CopyOptions::default() });
+            step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && n.app.output_review().is_some());
+            harness.run_steps(3);
+            let name = harness.state().app.output_default_copies().0[0].file_name.clone();
+            assert!(harness.state().app.output_default_copies().1.is_empty(), "Leave it out by default");
+
+            let button = format!("{WRITE}: {name}");
+            harness.get_by_label(&button).scroll_to_me();
+            harness.run_steps(10);
+            harness.get_by_label(&button).click();
+            harness.run_steps(2);
+            assert!(harness.state().app.output_default_copies().1.contains(&name), "the click chose Write the copy");
+
+            harness.get_by_label("Write files").click();
+            step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && n.app.output_review().is_none());
+            assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
+            assert!(mapset.join(&name).is_file(), "the chosen copy is written into the mapset");
+        }
     }
 }

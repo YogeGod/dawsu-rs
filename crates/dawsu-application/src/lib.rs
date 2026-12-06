@@ -324,7 +324,7 @@ enum JobResult {
         result: Result<Box<PendingSave>, String>,
         diagnostics: Vec<OutputProblem>,
     },
-    Review(Result<Box<output::WritePlan>, String>, Vec<OutputProblem>),
+    Review(Result<Box<(output::WritePlan, default_copies::review::Review)>, String>, Vec<OutputProblem>),
     /// The files written, a receipt warning, and the pending files the write put in the mapset.
     Output(Result<OutputJobResult, String>),
 }
@@ -420,6 +420,8 @@ pub struct Application {
     #[cfg(test)]
     started_play_count: usize,
     pub(crate) output_review: Option<output::WritePlan>,
+    /// The default copies `output_review` holds back, and the mapper's choices.
+    output_copies: default_copies::review::Review,
     export: export::Slot,
     /// Counts loads and Saves of the open difficulty, for the Export preview's identity.
     document_generation: u64,
@@ -669,6 +671,7 @@ impl Application {
             #[cfg(test)]
             started_play_count: 0,
             output_review: None,
+            output_copies: Default::default(),
             export: export::Slot::default(),
             document_generation: 0,
             pending_save_review: None,

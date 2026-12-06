@@ -9,13 +9,13 @@ use std::collections::BTreeSet;
 /// What the section asks for: a choice for one file (`Some(name)`) or for all (`None`), and a
 /// time to seek to.
 #[derive(Debug, Default, PartialEq)]
-pub(super) struct Asked {
-    pub(super) choice: Option<(Option<String>, bool)>,
-    pub(super) seek: Option<f64>,
+pub(crate) struct Asked {
+    pub(crate) choice: Option<(Option<String>, bool)>,
+    pub(crate) seek: Option<f64>,
 }
 
 pub(super) const TITLE: &str = "Default sound copies";
-pub(super) const WRITE: &str = "Write the copy";
+pub(crate) const WRITE: &str = "Write the copy";
 pub(super) const LEAVE: &str = "Leave it out";
 pub(super) const WRITE_ALL: &str = "Write all copies";
 pub(super) const LEAVE_ALL: &str = "Leave all out";
@@ -76,17 +76,18 @@ fn choice_buttons(ui: &mut egui::Ui, write: Option<bool>, file: Option<&str>) ->
 
 /// Draws the section for `copies`; `write` holds the file names chosen to be written.
 pub(super) fn section(ui: &mut egui::Ui, copies: &[DefaultCopy], write: &BTreeSet<String>) -> Asked {
+    section_with(ui, copies, write, "These files would hold only osu!'s default sounds. Export leaves them out unless you choose Write the copy.")
+}
+
+/// The section with its own first line (`intro`), for the Copy hitsounds and Generate review.
+pub(crate) fn section_with(ui: &mut egui::Ui, copies: &[DefaultCopy], write: &BTreeSet<String>, intro: &str) -> Asked {
     let mut asked = Asked::default();
     if copies.is_empty() {
         return asked;
     }
     let p = crate::theme::palette();
     ui.label(RichText::new(TITLE).strong().size(13.0));
-    ui.label(
-        RichText::new("These files would hold only osu!'s default sounds. Export leaves them out unless you choose Write the copy.")
-            .size(12.0)
-            .color(p.secondary),
-    );
+    ui.label(RichText::new(intro).size(12.0).color(p.secondary));
     ui.horizontal(|ui| {
         let all = if copies.iter().all(|c| write.contains(&c.file_name)) {
             Some(true)
