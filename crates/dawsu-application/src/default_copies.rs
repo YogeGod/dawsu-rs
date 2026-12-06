@@ -14,8 +14,9 @@
 //! LegacyBeatmapSkin.cs:22, LegacySkin.cs:621-624). When the slot is the default sound itself, the
 //! player hears the same sound; when the slot is another set (a drum finish in a `soft-hitfinish`
 //! slot, as the set most additions use), the player hears the skin's sound of the slot instead.
-//! The mapset's own files stand in only under the numbered name: the beatmap skin's lookup keeps
-//! only names with the index suffix (`lazer::samples::legacy_lookup_names`).
+//! An unnumbered `soft-hitclap.wav` in the mapset does not stand in: the beatmap skin's lookup
+//! keeps only bank names with the index suffix, plus the bare hitsound name (`hitclap`)
+//! (`lazer::samples::legacy_lookup_names`).
 //!
 //! The mapper's choices are kept by file name across preview reruns (`Choices`) until the map
 //! Export clears its preview (`Slot::clear`: another map opens, a save lands or Export closes).
@@ -96,16 +97,22 @@ pub(crate) fn mark<'a>(
     lanes: [&Hitsounds; 2],
     moment: &[(SampleIdentity, i32)],
 ) {
+    for (mix, layers) in staged.iter_mut().zip(files) {
+        if let Some(sound) = copied_sound(layers, volume, lanes) {
+            mix.default_copy = Some(Mark { sound: sound.clone(), reason: mix_reason(moment) });
+        }
+    }
+}
+
+/// The default sound a role file holding `layers` copies: its one sound, from the skin, at the
+/// hit's `volume`. Such a file may be missing on disk when its index is reused (left out before).
+fn copied_sound<'a>(layers: &'a [(SampleIdentity, i32)], volume: i32, lanes: [&Hitsounds; 2]) -> Option<&'a SampleIdentity> {
     let skin = |id: &SampleIdentity| {
         lanes.iter().find_map(|hits| hits.lane(id)).is_some_and(|lane| matches!(lane.source, LaneSource::Skin))
     };
-    for (mix, layers) in staged.iter_mut().zip(files) {
-        if let [(sound, v)] = layers
-            && *v == volume
-            && skin(sound)
-        {
-            mix.default_copy = Some(Mark { sound: sound.clone(), reason: mix_reason(moment) });
-        }
+    match layers {
+        [(sound, v)] if *v == volume && skin(sound) => Some(sound),
+        _ => None,
     }
 }
 
@@ -422,12 +429,12 @@ mod tests {
         let destination = Scratch::new("default-copy-hs-retry-out");
         let blocker = destination.path("target.osu");
         std::fs::write(&blocker, b"other contents").unwrap();
-        let options = crate::ExportOptions {
+        let hs = crate::ExportOptions {
             write_mode: crate::export_manifest::ExportWriteMode::HitsoundOnly,
             hitsound_only_dir: Some(destination.dir().to_path_buf()),
             ..options(&target)
         };
-        let id = preview_with(&mut app, options);
+        let id = preview_with(&mut app, hs);
         let name = app.export_status().preview.unwrap().default_copies[0].file_name.clone();
         // Left out on the first try, which fails on the file already there.
         app.run_export_in(id, scratch.path("backups")).unwrap();
@@ -440,6 +447,42 @@ mod tests {
         export(&mut app, id, &scratch);
         assert!(destination.path(&name).is_file(), "the copy chosen before the retry is written");
         assert_eq!(app.export_default_copies_written(), Some(&[name.clone()][..]));
+
+        // The other way: Write the copy on the failing try, Leave it out on the retry.
+        let (scratch, mut app, target) = mapset("default-copy-hs-retry-left", standard(SampleSet::Soft, Hitsound::Clap, 1));
+        let destination = Scratch::new("default-copy-hs-retry-left-out");
+        let blocker = destination.path("target.osu");
+        std::fs::write(&blocker, b"other contents").unwrap();
+        let hs = crate::ExportOptions {
+            write_mode: crate::export_manifest::ExportWriteMode::HitsoundOnly,
+            hitsound_only_dir: Some(destination.dir().to_path_buf()),
+            ..options(&target)
+        };
+        let id = preview_with(&mut app, hs);
+        app.choose_default_copy(Some(&name), true);
+        app.run_export_in(id, scratch.path("backups")).unwrap();
+        wait_main(&mut app);
+        assert!(app.export_status().write_error.is_some());
+        app.choose_default_copy(Some(&name), false);
+        std::fs::remove_file(&blocker).unwrap();
+        export(&mut app, id, &scratch);
+        assert!(!destination.path(&name).exists(), "the copy left out before the retry is not written");
+        assert_eq!(app.export_default_copies_written(), Some(&[][..]));
+    }
+
+    #[test]
+    fn exporting_twice_with_the_copy_left_out_offers_it_again_and_leaves_no_extra_file() {
+        // A second export moves the mix to a new index whether or not the copy was written (the
+        // index churn is older than this change); this checks that Leave it out adds nothing to it.
+        let (scratch, mut app, target) = mapset("default-copy-twice", standard(SampleSet::Soft, Hitsound::Clap, 1));
+        let id = preview(&mut app, &target);
+        let first = export(&mut app, id, &scratch);
+        let id = preview(&mut app, &target);
+        let copies = app.export_status().preview.unwrap().default_copies.clone();
+        assert_eq!(copies.len(), 1, "the copy is offered again: {copies:?}");
+        let second = export(&mut app, id, &scratch);
+        assert!(!second.keys().any(|name| name.starts_with("soft-hitclap")), "{:?}", second.keys());
+        assert_eq!(second.len(), first.len(), "no file piles up: {:?}", second.keys());
     }
 
     #[test]
