@@ -21,6 +21,7 @@ pub const BASE_NAME: &str = "Hitsounds";
 pub const PREVIEW_DEBOUNCE_MS: u64 = 300;
 const COVERAGE_BIN_COUNT: usize = 36;
 
+mod default_copies;
 mod options_card;
 use options_card::draw_options_card;
 mod review;
@@ -459,6 +460,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
     let mut stop_listen = false;
     let mut start_dry_run = false;
     let mut jump_to: Option<f64> = None;
+    let mut copy_choice = None;
     if let Some(rx) = &export.dry_run {
         match rx.try_recv() {
             Ok(result) => {
@@ -602,6 +604,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                 Some((_, mode)) if status_tone == "ok" => write_place_text(mode, &places.folder, &places.backups),
                 _ => String::new(),
             };
+            let place_text = default_copies::with_written(place_text, app.export_default_copies_written());
 
             footer_info = Some(FooterInfo {
                 can_preview,
@@ -696,6 +699,10 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                             ui.spacing_mut().item_spacing.y = 10.0;
                             let inputs = ReviewPaneInputs { c, preview: active_preview, summary: &summary, diff_totals: diff_totals.as_ref(), places: &places, pane_w };
                             jump_to = draw_review_pane(ui, inputs, &mut export.moments);
+                            if let Some(pr) = active_preview {
+                                let asked = default_copies::section(ui, &pr.default_copies, &pr.write_copies);
+                                (copy_choice, jump_to) = (asked.choice, jump_to.or(asked.seek));
+                            }
                         });
                 });
             });
@@ -844,6 +851,9 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
 
     if let Some(ms) = jump_to {
         app.seek(ms.max(0.0));
+    }
+    if let Some((name, write)) = copy_choice {
+        app.choose_default_copy(name.as_deref(), write);
     }
     if start_dry_run {
         match app.plan_sweep_snapshot() {
