@@ -1731,7 +1731,8 @@ impl Application {
                     self.save_problem_review = false;
                     match result {
                         Ok(plan) => {
-                            self.output_review = Some(*plan);
+                            let (plan, copies) = *plan;
+                            (self.output_review, self.output_copies) = (Some(plan), copies);
                             self.status = "Review the output before writing".into();
                         }
                         Err(e) => {
@@ -2268,6 +2269,7 @@ impl Application {
             return;
         };
         let source = output::Source::from_document(d);
+        let timeline = source.path.clone();
         self.output_problems.clear();
         self.output_problem_revision = Some((source.version, d.hs_mode));
         let cancel = Arc::new(AtomicBool::new(false));
@@ -2281,7 +2283,12 @@ impl Application {
             let result = prepare(source, cancel, &mut diagnostics, &mut |done, total| {
                 progress.report(done, total);
             });
-            let _ = send.send(JobResult::Review(result.map(Box::new), diagnostics));
+            // Default sound copies: Leave it out unless chosen in the review (as in Export).
+            let result = result.map(|mut plan| {
+                let copies = crate::default_copies::review::hold_back(&mut plan, &timeline, &mut diagnostics);
+                Box::new((plan, copies))
+            });
+            let _ = send.send(JobResult::Review(result, diagnostics));
         });
     }
     pub fn generate(&mut self) {
@@ -2629,9 +2636,10 @@ impl Application {
         if self.busy {
             return;
         }
-        let Some(plan) = self.output_review.take() else {
+        let Some(mut plan) = self.output_review.take() else {
             return;
         };
+        let copies = std::mem::take(&mut self.output_copies);
         if !self
             .document
             .as_ref()
@@ -2642,6 +2650,7 @@ impl Application {
             self.bump_view_revision();
             return;
         }
+        crate::default_copies::review::put_back(&mut plan, &copies);
         self.write_reviewed(plan, backups);
     }
 

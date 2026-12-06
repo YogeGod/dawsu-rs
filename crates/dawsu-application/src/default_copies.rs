@@ -22,6 +22,8 @@
 //! The mapper's choices are kept by file name across preview reruns (`Choices`) until the map
 //! Export clears its preview (`Slot::clear`: another map opens, a save lands or Export closes).
 
+pub(crate) mod review;
+
 use crate::mixes::StagedMix;
 use crate::{Application, OutputProblem};
 use crate::output::WritePlan;
