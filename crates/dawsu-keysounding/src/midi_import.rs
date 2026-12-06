@@ -120,6 +120,7 @@ pub fn import_midi_tracks(timed: &TimedMidi) -> Vec<KeysoundTrack> {
             },
             notes,
             sustain_spans: sustain_by_track.remove(&(track_idx, channel)).unwrap_or_default(),
+            use_sustain_pedal: true,
             color: None,
         });
     }

@@ -504,6 +504,8 @@ pub struct Application {
     pub keysounds: dawsu_keysounding::KeysoundProject,
     pub keysound_history: keysound_session::KeysoundUndoHistory,
     pub(crate) keysounds_playback: bool,
+    /// Synth clips for live Keysounds cues, kept between `sync_audio` calls.
+    pub(crate) keysound_cue_clips: std::sync::Mutex<keysound_ops::CueClipCache>,
     pub bounce_cancel: bounce_plan::BounceCancelToken,
     pub vst3: vst3::Vst3Manager,
     pub mixer_fx: mixer_fx::MixerFxManager,
@@ -745,6 +747,7 @@ impl Application {
             keysounds: dawsu_keysounding::KeysoundProject::new("", "Keysounds"),
             keysound_history: keysound_session::KeysoundUndoHistory::default(),
             keysounds_playback: false,
+            keysound_cue_clips: Default::default(),
             bounce_cancel: bounce_plan::BounceCancelToken::new(),
             view_revision: 0,
             skin_only: skin_only::SkinOnly::default(),
