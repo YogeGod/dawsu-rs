@@ -4,6 +4,43 @@
 
 Nothing yet.
 
+## 1.8.0-alpha.1 (2026-12-06)
+
+### Added
+- **Sustain pedal in Keysounds**: imported MIDI keeps its sustain pedal (CC64). A note let go while the pedal is
+  down keeps ringing until pedal up, or until the same note is played again, in playback and in the bounce. The
+  roll shows a thin band under the notes where the pedal is held. A per-track **Use sustain pedal** switch in the
+  Track inspector turns it off (one undo step). The pedal changes the sound only; no note or hit moves.
+- **MIDI velocity sets hit volume** on import.
+- **Default-sound copies**: Export, Copy hitsounds and Generate hitsound difficulty ask before writing copies of
+  osu!'s default sounds, list them in a review, and cover file-name samples and rendered slider ticks.
+- **Export clean-up**: Export moves stale dawsu! mixes (and, if you tick it, your unused samples, backed up first)
+  to dawsu!'s removed-samples folder. The review lists every file first, keeps anything a difficulty, the
+  storyboard, another mode, a sibling project or the undo history still uses, and stops if another dawsu! window
+  has the map open. It runs in the background; dawsu! will not close in the middle of it.
+- **Skin sounds only**: audition the map the way players who ignore beatmap hitsounds hear it.
+- **Mapset Overview**: a Vol lane, S buttons, a "Listening to" label, section bands, and the editor's own ruler,
+  grid lines, playhead and cycle.
+- **Volume curves**: a group header and a **Write volume curves** button.
+- **Sample checks** flag MP3 hitsounds and sample rates above 48 kHz.
+
+### Changed
+- Export review shows real paths, puts **Write to** first and lists the files it moves; its preview plays the
+  drum and keysound VST schedule.
+- Readable accent text and a contrast floor for custom colours; Overview volume marks stay readable on every
+  tier colour.
+- Keysound bounce names the real file it writes, marks a stale preview and can be cancelled; velocity-lane hints
+  fit short and tall lanes.
+- Volume Write: a cluster of too-close sounds takes the first sound's target, and the report names the others.
+
+### Fixed
+- A second Export right after the first no longer fails with "the map or the options changed"; "Listen" plays
+  Export's new mixes.
+- Start screen, Drum setup, Preferences and lane dialogs show their errors, confirm destructive actions and no
+  longer overlap or freeze while reading recent maps and skins.
+- dawsu! no longer closes while a bounce or a sound-set save is still writing files.
+- A silent VST3 render or drum kit preview now says why.
+
 ## 1.7.0-alpha.2 (2026-12-05)
 
 ### Changed
