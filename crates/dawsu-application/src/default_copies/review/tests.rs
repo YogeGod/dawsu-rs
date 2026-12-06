@@ -140,7 +140,8 @@ fn generate_writes_a_default_copy_only_when_chosen_and_its_receipt_lists_it_then
     let mut expected = left_mixes;
     expected.push(name);
     let mut mixes = receipt_mixes(&receipt);
-    (mixes.sort(), expected.sort());
+    mixes.sort();
+    expected.sort();
     assert_eq!(mixes, expected, "the receipt lists Generate's chosen copy");
 }
 
