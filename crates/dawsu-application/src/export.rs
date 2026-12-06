@@ -174,9 +174,16 @@ pub struct ExportPreview {
     settings: Option<crate::ExportSettings>,
     /// Whether redundant greenline cleanup was enabled when previewed.
     clean_redundant_greenlines: bool,
+    /// Files holding only one default sound, left out of `plan` until the mapper chooses
+    /// Write the copy for them (`default_copies`).
+    pub default_copies: Vec<crate::DefaultCopy>,
+    /// The default copies the mapper chose to write, by file name. Empty: all left out.
+    pub write_copies: BTreeSet<String>,
+    held_copies: Vec<crate::mixes::StagedMix>,
 }
 
-type PreviewResult = (Result<output::WritePlan, String>, Vec<OutputProblem>);
+type Previewed = (output::WritePlan, Vec<crate::DefaultCopy>, Vec<crate::mixes::StagedMix>);
+type PreviewResult = (Result<Previewed, String>, Vec<OutputProblem>);
 
 struct Running {
     id: u64,
@@ -226,6 +233,8 @@ pub(crate) struct Slot {
     /// The last Export write's result: files written, or why nothing was.
     written: Option<usize>,
     write_error: Option<String>,
+    /// The default copies the last Export write wrote (none: an empty list).
+    copies_written: Option<Vec<String>>,
 }
 
 impl Slot {
@@ -495,6 +504,24 @@ impl Application {
         Ok(id)
     }
 
+    /// Chooses Write the copy (`write`) or Leave it out for one default copy of the current
+    /// preview, by file name, or for all of them (`None`). Export writes only the chosen ones.
+    pub fn choose_default_copy(&mut self, file_name: Option<&str>, write: bool) {
+        let Some(preview) = self.export.preview.as_mut() else { return };
+        let names: Vec<String> = preview.default_copies.iter().map(|copy| copy.file_name.clone())
+            .filter(|name| file_name.is_none_or(|chosen| chosen == name)).collect();
+        for name in names {
+            if write { preview.write_copies.insert(name) } else { preview.write_copies.remove(&name) };
+        }
+        self.bump_view_revision();
+    }
+
+    /// The default copies the last Export write wrote, by file name: empty when none, `None`
+    /// before the first write.
+    pub fn export_default_copies_written(&self) -> Option<&[String]> {
+        self.export.copies_written.as_deref()
+    }
+
     pub fn cancel_export_preview(&mut self) {
         self.export.clear();
     }
@@ -605,6 +632,9 @@ impl Application {
             return Err(format!("Read-back check failed before writing: {reason}"));
         }
         let mut preview = self.export.preview.take().expect("checked above");
+        let held = std::mem::take(&mut preview.held_copies);
+        let copies = crate::default_copies::put_back(&mut preview.plan, held, &preview.write_copies);
+        self.export.copies_written = Some(copies);
         if preview.options.write_mode == ExportWriteMode::HitsoundOnly {
             return Ok(self.start_hitsound_only_write(preview));
         }
@@ -674,10 +704,10 @@ impl Application {
                     self.export.running = None;
                     self.export.problems = problems;
                     match result {
-                        Ok(plan) => {
+                        Ok((plan, default_copies, held_copies)) => {
                             self.export.preview = Some(ExportPreview {
                                 id, origin: PreviewOrigin::Export, plan, options, generation, hs_mode, settings,
-                                clean_redundant_greenlines,
+                                clean_redundant_greenlines, default_copies, write_copies: BTreeSet::new(), held_copies,
                             });
                         }
                         Err(error) => self.export.error = Some(error),
@@ -916,12 +946,14 @@ impl Application {
                             .into(),
                     );
                 }
+                // Leave it out is the default: the read-back check runs on the plan without them.
+                let (copies, held) = crate::default_copies::hold_back(&mut plan);
                 if clean_redundant_greenlines {
                     plan.clean_redundant_greenlines();
                 }
                 let is_hitsound_only = thread_options.write_mode == ExportWriteMode::HitsoundOnly;
                 let _ = plan.verify_and_finalize(&source, &pre_envelope_errors, is_hitsound_only);
-                Ok(plan)
+                Ok((plan, copies, held))
             });
             let _ = send.send((result, problems));
         });

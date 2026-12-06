@@ -327,6 +327,53 @@ fn native(m: &Moment) -> Result<Native, ProblemKind> {
     Ok(Native { slot, additions, addition_set: addition.map(|a| a.0), index, volume })
 }
 
+/// Which rule of `native` a moment's sounds break, so they need a sample mix. Kept apart from
+/// `native` so Save never changes; a test checks both agree (R-EXPORT-DEFAULT-COPIES).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MixReason {
+    /// Its sounds play at different volumes; one hit has one volume.
+    VolumesDiffer,
+    /// Its additions use different sample sets or custom indexes; one hit has one of each.
+    AdditionsDiffer,
+    /// It has no hitnormal and no sample file to carry its additions.
+    NoHitnormal,
+    /// Its hitnormal and its additions use different custom indexes; one hit has one index.
+    IndexesDiffer,
+    /// It holds a sound one hit cannot play next to the others (a second hitnormal, a sample
+    /// file next to a hitnormal, or a slider sound).
+    OtherSound,
+}
+
+/// The reason a mix plan's `layers` (at saved volumes, as `mix_problem` gives them) cannot be
+/// one native hit, checked in `native`'s order; `None` when they fit.
+pub fn mix_reason(layers: &[(SampleIdentity, i32)]) -> Option<MixReason> {
+    let volume = layers.first().map(|(_, v)| *v)?;
+    let (mut slot, mut slot_index, mut addition) = (false, None, None::<(SampleSet, u32)>);
+    for (lane, v) in layers {
+        if *v != volume {
+            return Some(MixReason::VolumesDiffer);
+        }
+        match lane {
+            SampleIdentity::File(_) if !slot => slot = true,
+            SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), index, .. } if !slot => (slot, slot_index) = (true, Some(index.get())),
+            SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap), index } => {
+                if addition.is_some_and(|a| a != (*set, index.get())) {
+                    return Some(MixReason::AdditionsDiffer);
+                }
+                addition = Some((*set, index.get()));
+            }
+            _ => return Some(MixReason::OtherSound),
+        }
+    }
+    if !slot {
+        return Some(MixReason::NoHitnormal);
+    }
+    match (slot_index, addition) {
+        (Some(n), Some((_, a))) if n != a => Some(MixReason::IndexesDiffer),
+        _ => None,
+    }
+}
+
 /// The timing point an object part reads, with lazer's defaults when there is none.
 struct Point<'a>(Option<&'a SamplePointData>);
 
@@ -795,6 +842,32 @@ mod tests {
                 assert_eq!(line.beat_length(), -100.0, "v{version} at {}: velocity of the red line", line.time());
                 assert_eq!(line.effects(), Some(0), "v{version} at {}: no kiai yet", line.time());
             }
+        }
+    }
+
+    /// `mix_reason` names a reason exactly when `native` asks for a mix, for each rule.
+    #[test]
+    fn mix_reason_agrees_with_native() {
+        let std = |set, sound, index| SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) };
+        let cases: Vec<(Vec<(SampleIdentity, i32)>, Option<MixReason>)> = vec![
+            (vec![(std(SampleSet::Normal, Hitsound::Normal, 3), 70), (std(SampleSet::Soft, Hitsound::Clap, 3), 70)], None),
+            (vec![(std(SampleSet::Normal, Hitsound::Normal, 3), 70), (std(SampleSet::Soft, Hitsound::Clap, 3), 40)], Some(MixReason::VolumesDiffer)),
+            (vec![(std(SampleSet::Normal, Hitsound::Normal, 3), 70), (std(SampleSet::Soft, Hitsound::Clap, 3), 70), (std(SampleSet::Drum, Hitsound::Whistle, 3), 70)], Some(MixReason::AdditionsDiffer)),
+            (vec![(std(SampleSet::Soft, Hitsound::Clap, 1), 70)], Some(MixReason::NoHitnormal)),
+            (vec![(std(SampleSet::Normal, Hitsound::Normal, 3), 70), (std(SampleSet::Soft, Hitsound::Clap, 1), 70)], Some(MixReason::IndexesDiffer)),
+            (vec![(std(SampleSet::Normal, Hitsound::Normal, 3), 70), (std(SampleSet::Soft, Hitsound::Normal, 1), 70)], Some(MixReason::OtherSound)),
+        ];
+        for (layers, reason) in cases {
+            let mut h = dec(&map(14));
+            let old: Vec<SampleIdentity> = h.moments()[0].hits().cloned().collect();
+            for hit in &old {
+                h.remove_hit(MomentId(0), hit);
+            }
+            for (lane, volume) in &layers {
+                h.add_hit_with_volume(MomentId(0), lane.clone(), *volume);
+            }
+            assert_eq!(mix_reason(&layers), reason, "{layers:?}");
+            assert_eq!(native(&h.moments()[0]).is_err(), reason.is_some(), "{layers:?}");
         }
     }
 }
