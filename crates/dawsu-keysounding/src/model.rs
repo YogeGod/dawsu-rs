@@ -2,10 +2,14 @@
 
 use dawsu_foundation::{MidiEvent, MidiEventKind, TempoMap, TimeDivision};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fmt;
 
 /// Current `.dawsuks` project schema version.
 pub const PROJECT_VERSION: u32 = 1;
+
+/// MIDI controller number of the sustain (damper) pedal.
+const SUSTAIN_CONTROLLER: u8 = 64;
 
 /// Default ticks per quarter note used when synthesizing a tempo map without an imported MIDI.
 pub const DEFAULT_TICKS_PER_QUARTER: u16 = 480;
@@ -185,13 +189,76 @@ impl KeysoundTrack {
         });
     }
 
+    /// When each note stops sounding, indexed like `notes`: a note released while the sustain
+    /// pedal is down rings until the pedal comes up, or until the same pitch is struck again.
+    /// Never earlier than the note's own end. A note released exactly when the pedal goes down
+    /// is not held. Sound only: no note or hit object moves.
+    pub fn sounding_ends_ms(&self) -> Vec<f64> {
+        let mut spans: Vec<SustainSpan> = self
+            .sustain_spans
+            .iter()
+            .copied()
+            .filter(|s| s.start_ms.is_finite() && s.end_ms.is_finite() && s.end_ms > s.start_ms)
+            .collect();
+        spans.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms));
+        // Onsets of the sounding notes per pitch, to stop a held note at its next strike.
+        let mut onsets: BTreeMap<u8, Vec<f64>> = BTreeMap::new();
+        for note in self.notes.iter().filter(|n| !n.muted && n.start_ms.is_finite()) {
+            onsets.entry(note.pitch).or_default().push(note.start_ms);
+        }
+        for starts in onsets.values_mut() {
+            starts.sort_by(f64::total_cmp);
+        }
+        self.notes
+            .iter()
+            .map(|note| {
+                let end = note.end_ms.max(note.start_ms);
+                if !end.is_finite() {
+                    return end;
+                }
+                // Spans that started before the release; the held ones end after it.
+                let started = spans.partition_point(|s| s.start_ms < end);
+                let Some(pedal_up) = spans[..started]
+                    .iter()
+                    .filter(|s| end < s.end_ms)
+                    .map(|s| s.end_ms)
+                    .reduce(f64::max)
+                else {
+                    return end;
+                };
+                let next_strike = onsets.get(&note.pitch).and_then(|starts| {
+                    let i = starts.partition_point(|&t| t <= note.start_ms);
+                    starts.get(i).copied()
+                });
+                pedal_up.min(next_strike.unwrap_or(f64::INFINITY)).max(end)
+            })
+            .collect()
+    }
+
     /// Converts unmuted notes on this track into sorted MIDI events for the instrument engine
-    /// (TDD Responsibility 10: the audio engine never sees a track).
+    /// (TDD Responsibility 10: the audio engine never sees a track), with a sustain pedal
+    /// (CC64) down and up at the edges of each sustain span.
     pub fn to_midi_events(&self, tempo_map: &TempoMap) -> Vec<MidiEvent> {
         if self.muted {
             return Vec::new();
         }
-        let mut events = Vec::with_capacity(self.notes.len() * 2 + 1);
+        let mut events = Vec::with_capacity(self.notes.len() * 2 + self.sustain_spans.len() * 2 + 1);
+        let to_tick = |ms: f64| tempo_map.ms_to_tick(ms).round().max(0.0) as u64;
+        for span in &self.sustain_spans {
+            if !(span.start_ms.is_finite() && span.end_ms.is_finite() && span.end_ms > span.start_ms) {
+                continue;
+            }
+            for (ms, value) in [(span.start_ms, 127), (span.end_ms, 0)] {
+                events.push(MidiEvent {
+                    tick: to_tick(ms),
+                    kind: MidiEventKind::ControlChange {
+                        channel: self.channel & 0x0F,
+                        controller: SUSTAIN_CONTROLLER,
+                        value,
+                    },
+                });
+            }
+        }
         if let Some(program) = self.instrument.program {
             events.push(MidiEvent {
                 tick: 0,
@@ -225,12 +292,16 @@ impl KeysoundTrack {
             });
         }
         // Sort by tick, placing NoteOff before NoteOn at identical ticks so retriggers are clean.
+        // A NoteOff at the pedal-down tick comes first (the note is not held, as in
+        // `sounding_ends_ms`), and a pedal up comes before the next pedal down.
         events.sort_by_key(|ev| {
             let order = match ev.kind {
                 MidiEventKind::ProgramChange { .. } => 0u8,
                 MidiEventKind::NoteOff { .. } => 1u8,
-                MidiEventKind::NoteOn { .. } => 2u8,
-                _ => 3u8,
+                MidiEventKind::ControlChange { value, .. } if value < 64 => 2u8,
+                MidiEventKind::ControlChange { .. } => 3u8,
+                MidiEventKind::NoteOn { .. } => 4u8,
+                _ => 5u8,
             };
             (ev.tick, order)
         });
@@ -498,5 +569,53 @@ mod tests {
         assert_eq!(events[1].kind, MidiEventKind::NoteOn { channel: 1, pitch: 48, velocity: 96 });
         assert_eq!(events[2].kind, MidiEventKind::NoteOff { channel: 1, pitch: 48, velocity: 0 });
         assert_eq!(events[2].tick, 480);
+    }
+
+    #[test]
+    fn midi_events_carry_the_sustain_pedal_at_span_edges() {
+        let mut doc = KeysoundDocument::default();
+        doc.add_track("Piano", 2, false);
+        let track = &mut doc.tracks[0];
+        // At 120 BPM, 480 ticks per quarter: 1 ms = 0.96 ticks.
+        track.notes.push(KeysoundNote::new(0.0, 500.0, 60, 100));
+        track.sustain_spans = vec![
+            SustainSpan { start_ms: 500.0, end_ms: 1000.0 },
+            SustainSpan { start_ms: 1000.0, end_ms: 1500.0 },
+        ];
+        let events = doc.tracks[0].to_midi_events(&doc.tempo_map());
+        let pedal = |value| MidiEventKind::ControlChange { channel: 2, controller: 64, value };
+        let kinds: Vec<(u64, MidiEventKind)> = events.iter().map(|e| (e.tick, e.kind.clone())).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                (0, MidiEventKind::NoteOn { channel: 2, pitch: 60, velocity: 100 }),
+                // Released as the pedal goes down: the note is not held.
+                (480, MidiEventKind::NoteOff { channel: 2, pitch: 60, velocity: 0 }),
+                (480, pedal(127)),
+                // Back-to-back spans: up before the next down.
+                (960, pedal(0)),
+                (960, pedal(127)),
+                (1440, pedal(0)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_note_released_under_the_pedal_rings_until_pedal_up_or_its_next_strike() {
+        let mut track = KeysoundTrack::new(1, "Piano", 0, false);
+        track.notes = vec![
+            KeysoundNote::new(0.0, 200.0, 60, 100),    // held to pedal up
+            KeysoundNote::new(100.0, 300.0, 62, 100),  // held, but struck again at 600
+            KeysoundNote::new(600.0, 700.0, 62, 100),  // held to pedal up
+            KeysoundNote::new(800.0, 1000.0, 64, 100), // ends at pedal up: unchanged
+            KeysoundNote::new(1100.0, 1200.0, 65, 100), // after the pedal: unchanged
+            KeysoundNote::new(0.0, 50.0, 67, 100),     // released as the pedal goes down: unchanged
+        ];
+        track.sustain_spans = vec![SustainSpan { start_ms: 50.0, end_ms: 1000.0 }];
+        assert_eq!(track.sounding_ends_ms(), vec![1000.0, 600.0, 1000.0, 1000.0, 1200.0, 50.0]);
+
+        track.sustain_spans.clear();
+        let own_ends: Vec<f64> = track.notes.iter().map(|n| n.end_ms).collect();
+        assert_eq!(track.sounding_ends_ms(), own_ends);
     }
 }

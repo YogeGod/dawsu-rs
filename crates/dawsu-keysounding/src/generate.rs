@@ -286,11 +286,18 @@ pub fn preview_sync(
 ) -> SyncPreview {
     let slots = extract_map_slots(reference_map);
     let (matches, _) = match_notes(doc, &slots, settings.sync_tolerance_ms.max(0.0));
+    // A note held by the sustain pedal is bounced until it stops sounding (sound only).
+    let sounding_ends: BTreeMap<u64, Vec<f64>> =
+        doc.tracks.iter().map(|t| (t.id, t.sounding_ends_ms())).collect();
 
     let mut synced = Vec::new();
     let mut unsynced = Vec::new();
 
     for (track, note_index, note, best) in matches {
+        let sounding_ms = sounding_ends
+            .get(&track.id)
+            .and_then(|ends| ends.get(note_index))
+            .map_or_else(|| note.duration_ms(), |&end| (end - note.start_ms).max(0.0));
         match best {
             Some(slot_idx) => {
                 let slot = slots[slot_idx];
@@ -305,11 +312,11 @@ pub fn preview_sync(
                         track.id,
                         &chord_pitches,
                         note.velocity,
-                        note.duration_ms(),
+                        sounding_ms,
                         settings,
                     )
                 } else {
-                    sample_filename(track.id, note.pitch, note.velocity, note.duration_ms(), settings)
+                    sample_filename(track.id, note.pitch, note.velocity, sounding_ms, settings)
                 };
                 synced.push(SyncedNote {
                     track_id: track.id,
@@ -320,7 +327,7 @@ pub fn preview_sync(
                     target: slot.target,
                     pitch: note.pitch,
                     velocity: note.velocity,
-                    duration_ms: note.duration_ms(),
+                    duration_ms: sounding_ms,
                     filename,
                 });
             }
@@ -331,7 +338,7 @@ pub fn preview_sync(
                     start_ms: note.start_ms,
                     pitch: note.pitch,
                     velocity: note.velocity,
-                    duration_ms: note.duration_ms(),
+                    duration_ms: sounding_ms,
                 });
             }
         }
@@ -754,6 +761,42 @@ SliderMultiplier:1.4
         let hold_sample = objects[3].hit_sample().expect("hold sample");
         assert_eq!(hold_sample.index, 0);
         assert!(hold_sample.filename.as_deref().is_some_and(|f| f.contains("_p072_")));
+    }
+
+    #[test]
+    fn bounced_sample_rings_until_the_sustain_pedal_comes_up() {
+        let reference = parse_sample_map();
+        let plan_with = |spans: Vec<crate::model::SustainSpan>| {
+            let mut doc = KeysoundDocument::default();
+            doc.add_track("Piano", 0, false);
+            // Released at 1250 ms while the pedal is down (900..1800 ms).
+            doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 60, 100));
+            // Released before the pedal goes down: not held.
+            doc.tracks[0].notes.push(KeysoundNote::new(2000.0, 2200.0, 64, 90));
+            doc.tracks[0].sustain_spans = spans;
+            plan_generate_keysounds(&doc, &reference, "a [Normal].osu", &ExportSettings::default())
+        };
+        let dry = plan_with(Vec::new());
+        let held = plan_with(vec![
+            crate::model::SustainSpan { start_ms: 900.0, end_ms: 1800.0 },
+            crate::model::SustainSpan { start_ms: 2300.0, end_ms: 2600.0 },
+        ]);
+        let duration = |plan: &GeneratePlan, pitch: u8| {
+            plan.manifest.iter().find(|e| e.pitch == pitch).map(|e| e.duration_ms).expect("manifest entry")
+        };
+        assert_eq!(duration(&dry, 60), 250.0);
+        assert_eq!(duration(&held, 60), 800.0, "the note rings until the pedal comes up at 1800 ms");
+        assert_eq!(duration(&held, 64), duration(&dry, 64), "a note released before the pedal is not held");
+
+        // Sound only: the same notes land on the same objects; only the sample name differs.
+        let placed = |plan: &GeneratePlan| {
+            plan.sync.synced.iter().map(|s| (s.note_index, s.target, s.target_time_ms)).collect::<Vec<_>>()
+        };
+        assert_eq!(placed(&held), placed(&dry));
+        assert_eq!(held.file.hit_objects().len(), dry.file.hit_objects().len());
+        for (a, b) in held.file.hit_objects().iter().zip(dry.file.hit_objects()) {
+            assert_eq!(a.time(), b.time());
+        }
     }
 
     #[test]
