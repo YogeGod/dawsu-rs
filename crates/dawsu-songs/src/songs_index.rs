@@ -594,6 +594,13 @@ struct SubfolderInfo {
     mtime: (i64, u32),
 }
 
+/// Why the Songs folder cannot be listed (missing, not a folder, no access). The index reads
+/// an unreadable folder as empty, so a caller that must tell "no mapsets" from "no folder"
+/// asks this first (the start screen shows the error, not "No mapsets found").
+pub fn check_songs_folder(songs_dir: &Path) -> io::Result<()> {
+    fs::read_dir(songs_dir).map(drop)
+}
+
 fn list_subfolders(songs_dir: &Path) -> HashMap<String, SubfolderInfo> {
     let mut map = HashMap::new();
     let Ok(entries) = fs::read_dir(songs_dir) else {
@@ -800,5 +807,24 @@ mod stars_for_tests {
             index.songs_dir = verbatim;
             assert_eq!(index.stars_for(&PathBuf::from(&plain).join("1 Artist - Song").join("Hard.osu")), Some(4.5));
         }
+    }
+}
+
+#[cfg(test)]
+mod songs_folder_check_tests {
+    use super::check_songs_folder;
+    use dawsu_test_support::Scratch;
+
+    /// R-UX-START M5: a missing or non-folder Songs path is an error, not an empty index.
+    #[test]
+    fn a_missing_or_file_songs_folder_is_an_error() {
+        let scratch = Scratch::new("songs-folder-check");
+        let songs = scratch.path("Songs");
+        assert!(check_songs_folder(&songs).is_err(), "a missing folder must be an error");
+        std::fs::write(&songs, b"not a folder").unwrap();
+        assert!(check_songs_folder(&songs).is_err(), "a file must be an error");
+        let real = scratch.path("Real Songs");
+        std::fs::create_dir_all(&real).unwrap();
+        assert!(check_songs_folder(&real).is_ok(), "an empty folder is fine");
     }
 }
