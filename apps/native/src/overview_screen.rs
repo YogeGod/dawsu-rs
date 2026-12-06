@@ -576,7 +576,8 @@ pub(crate) fn header_detail(diff: &DiffSummary) -> String {
 fn paint_region(painter: &egui::Painter, lane: Rect, m: &view::Mapping, fill: egui::Color32, rim: egui::Stroke) -> Rect {
     let top = lane.top() + REGION_INSET;
     let bottom = lane.bottom() - REGION_INSET;
-    let inside = Rect::from_min_max(pos2(lane.left(), top + 1.0), pos2(lane.right(), bottom - 1.0));
+    // The lanes stay off the rim, so no mark sits on it (the Master rim is 2 px).
+    let inside = Rect::from_min_max(pos2(lane.left(), top + rim.width), pos2(lane.right(), bottom - rim.width));
     if !m.valid() {
         return inside;
     }
