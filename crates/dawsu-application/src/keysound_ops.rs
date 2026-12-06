@@ -69,26 +69,93 @@ const CUE_MAX_MS: f64 = 10_000.0;
 const LONG_CUE_MS: [u32; 5] = [2000, 3000, 4500, 6500, 10_000];
 
 /// The cue length a clip is synthesized for: 25 ms steps up to 2 s (never below 50 ms), then
-/// the nearest of `LONG_CUE_MS`.
+/// the longest of `LONG_CUE_MS` that does not pass the sounding end (never longer than the sound).
 fn cue_bucket_ms(dur_ms: f64) -> u32 {
     if dur_ms <= 2000.0 {
         return ((dur_ms / 25.0).round() as u32).max(2) * 25;
     }
-    LONG_CUE_MS
-        .into_iter()
-        .min_by(|a, b| (f64::from(*a) - dur_ms).abs().total_cmp(&(f64::from(*b) - dur_ms).abs()))
-        .unwrap_or(2000)
+    LONG_CUE_MS.into_iter().filter(|&len| f64::from(len) <= dur_ms).max().unwrap_or(2000)
+}
+
+/// Clips not used by the latest cue build are dropped, oldest first, past this many bytes.
+const CUE_CLIP_CACHE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Synth clips for live Keysounds cues keyed by `(pitch, cue length ms)`, kept between
+/// `sync_audio` calls so an edit only synthesizes the clips it newly needs. The synth has no
+/// settings (full velocity; gain is applied per cue), so a key always means the same clip.
+/// Clips the latest build uses are always kept; unused ones are dropped past `cap_bytes`.
+#[derive(Debug)]
+pub(crate) struct CueClipCache {
+    clips: HashMap<(u8, u32), (Arc<AudioClip>, u64)>,
+    bytes: usize,
+    build: u64,
+    cap_bytes: usize,
+    synthesized: u64,
+}
+
+impl Default for CueClipCache {
+    fn default() -> Self {
+        Self { clips: HashMap::new(), bytes: 0, build: 0, cap_bytes: CUE_CLIP_CACHE_BYTES, synthesized: 0 }
+    }
+}
+
+impl CueClipCache {
+    fn clip_bytes(clip: &AudioClip) -> usize {
+        clip.samples.len() * std::mem::size_of::<f32>()
+    }
+
+    /// Starts a cue build: clips not fetched before `finish_build` count as unused.
+    fn start_build(&mut self) {
+        self.build += 1;
+    }
+
+    fn get(&mut self, pitch: u8, len_ms: u32) -> Arc<AudioClip> {
+        let build = self.build;
+        if let Some((clip, used)) = self.clips.get_mut(&(pitch, len_ms)) {
+            *used = build;
+            return clip.clone();
+        }
+        let clip = crate::keysound_session::synth_note_clip(pitch, 127, f64::from(len_ms));
+        self.synthesized += 1;
+        self.bytes += Self::clip_bytes(&clip);
+        self.clips.insert((pitch, len_ms), (clip.clone(), build));
+        clip
+    }
+
+    /// Drops unused clips, least recently used first, until the cache fits `cap_bytes`.
+    fn finish_build(&mut self) {
+        if self.bytes <= self.cap_bytes {
+            return;
+        }
+        let mut unused: Vec<((u8, u32), u64)> = self
+            .clips
+            .iter()
+            .filter(|(_, (_, used))| *used < self.build)
+            .map(|(key, (_, used))| (*key, *used))
+            .collect();
+        unused.sort_by_key(|&(_, used)| used);
+        for (key, _) in unused {
+            if self.bytes <= self.cap_bytes {
+                break;
+            }
+            if let Some((clip, _)) = self.clips.remove(&key) {
+                self.bytes -= Self::clip_bytes(&clip);
+            }
+        }
+    }
 }
 
 /// Builds scheduled transport playback cues for all audible, non-muted keysound notes when
 /// Keysounds playback is active. Uses purely non-blocking cached synthesis (never disk/VST3 I/O).
-/// Synthesizes full-velocity normalized clips keyed by `(pitch, dur_bucket)` and applies note
-/// velocity once via `ScheduledSound::gain` as one-shots (`end_ms: None`, never looped).
+/// Synthesizes full-velocity normalized clips keyed by `(pitch, dur_bucket)`, kept in
+/// `CueClipCache` between calls, and applies note velocity once via `ScheduledSound::gain` as
+/// one-shots (`end_ms: None`, never looped).
 pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> {
     if !app.keysounds_playback {
         return Vec::new();
     }
-    let mut cache: HashMap<(u8, u32), Arc<AudioClip>> = HashMap::new();
+    let mut cache = app.keysound_cue_clips.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache.start_build();
     let mut cues = Vec::new();
     for track in &app.keysounds.document.tracks {
         if !is_track_audible(&app.keysounds.document, track.id) {
@@ -104,16 +171,7 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
             let end_ms = sounding_ends.get(note_index).copied().unwrap_or(note.end_ms);
             let dur_ms = (end_ms - start_ms).clamp(40.0, CUE_MAX_MS);
             let dur_bucket = cue_bucket_ms(dur_ms);
-            let clip = cache
-                .entry((note.pitch, dur_bucket))
-                .or_insert_with(|| {
-                    crate::keysound_session::synth_note_clip(
-                        note.pitch,
-                        127,
-                        f64::from(dur_bucket),
-                    )
-                })
-                .clone();
+            let clip = cache.get(note.pitch, dur_bucket);
             let gain = (f32::from(note.velocity) / 127.0).clamp(0.05, 1.0) * 0.8;
             cues.push(ScheduledSound {
                 at_ms: start_ms,
@@ -124,6 +182,7 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
             });
         }
     }
+    cache.finish_build();
     cues
 }
 
@@ -347,10 +406,43 @@ mod tests {
         assert_eq!(cue_bucket_ms(712.0), 700);
         assert_eq!(cue_bucket_ms(2000.0), 2000);
         assert_eq!(cue_bucket_ms(2240.0), 2000);
-        assert_eq!(cue_bucket_ms(4100.0), 4500);
+        // Past 2 s: the longest step that does not ring past the sounding end.
+        assert_eq!(cue_bucket_ms(2999.0), 2000);
+        assert_eq!(cue_bucket_ms(4100.0), 3000);
         assert_eq!(cue_bucket_ms(8130.0), 6500);
-        assert_eq!(cue_bucket_ms(8400.0), 10_000);
+        assert_eq!(cue_bucket_ms(9990.0), 6500);
         assert_eq!(cue_bucket_ms(CUE_MAX_MS), 10_000);
+    }
+
+    #[test]
+    fn live_cue_clips_are_kept_between_builds_and_unused_ones_are_dropped_past_the_cap() {
+        let scratch = Scratch::new("keysound-ops-cue-clip-cache");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.set_keysounds_playback(true);
+        let r = app.keysounds_action(&json!({ "kind": "add_track", "name": "Piano" })).unwrap();
+        let tid = r["activeTrackId"].as_u64().unwrap();
+        for (start, pitch) in [(0.0, 60), (500.0, 62), (1000.0, 60)] {
+            app.keysounds_action(&json!({
+                "kind": "add_note", "trackId": tid, "startMs": start, "endMs": start + 300.0, "pitch": pitch, "velocity": 100
+            }))
+            .unwrap();
+        }
+        let synthesized = |app: &Application| app.keysound_cue_clips.lock().unwrap().synthesized;
+        let before = synthesized(&app);
+        let first = scheduled_keysound_cues(&app);
+        assert_eq!(synthesized(&app) - before, 2, "one clip per (pitch, length)");
+        let second = scheduled_keysound_cues(&app);
+        assert_eq!(synthesized(&app) - before, 2, "a second build synthesizes nothing");
+        assert!(Arc::ptr_eq(&first[0].clip, &second[0].clip));
+
+        // A tiny cap: clips the latest build no longer uses are dropped; the used ones stay.
+        app.keysound_cue_clips.lock().unwrap().cap_bytes = 1;
+        let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
+        track.notes.retain(|n| n.pitch == 62);
+        let only = scheduled_keysound_cues(&app);
+        let cache = app.keysound_cue_clips.lock().unwrap();
+        assert_eq!(cache.clips.len(), 1, "the unused pitch-60 clip is dropped");
+        assert_eq!(cache.bytes, only[0].clip.samples.len() * std::mem::size_of::<f32>());
     }
 
     #[test]
@@ -373,9 +465,15 @@ mod tests {
         assert_eq!(cue_len(&app), held);
 
         let revision = app.view_revision;
+        app.keysound_history.mark_saved(scratch.path("saved.dawsuks"), Vec::new());
+        let saved = app.keysounds_action(&json!({ "kind": "view" })).unwrap();
+        assert_eq!(saved["dirty"], json!(false));
         app.set_keysound_sustain_pedal(tid, false).unwrap();
         assert_eq!(app.keysound_sustain_pedal(tid), Some(false));
         assert!(app.view_revision > revision, "the switch is a UI-visible change");
+        let view = app.keysounds_action(&json!({ "kind": "view" })).unwrap();
+        assert_eq!(view["canUndo"], json!(true), "Edit > Undo turns on");
+        assert_eq!(view["dirty"], json!(true), "the unsaved dot turns on");
         assert_eq!(cue_len(&app), own, "with the pedal off the note stops at its own end");
         let notes = &app.keysounds.document.tracks[0].notes;
         assert_eq!((notes[0].start_ms, notes[0].end_ms), (100.0, 200.0), "sound only: no note moves");

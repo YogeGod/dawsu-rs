@@ -824,8 +824,9 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         if let Some(t) = track.as_ref().filter(|_| !roll.sustain.is_empty()) {
             let mut on = !roll.sustain_off;
             if ui.checkbox(&mut on, "Use sustain pedal").on_hover_text("Off: each note stops at its own end in playback and the bounce").changed() {
+                // Refresh the summary so the unsaved dot and Edit > Undo update at once.
                 match app.set_keysound_sustain_pedal(t.id, on) {
-                    Ok(()) => roll.sustain_off = !on,
+                    Ok(()) => roll.refresh(app),
                     Err(error) => app.set_error(Some(format!("Sustain pedal: {error}"))),
                 }
             }

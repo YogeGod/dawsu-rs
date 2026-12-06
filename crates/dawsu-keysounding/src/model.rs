@@ -253,6 +253,8 @@ impl KeysoundTrack {
     /// Converts unmuted notes on this track into sorted MIDI events for the instrument engine
     /// (TDD Responsibility 10: the audio engine never sees a track), with a sustain pedal
     /// (CC64) down and up at the edges of each sustain span while the track's pedal switch is on.
+    /// No production caller today: the bounce and playback take note lengths from
+    /// `sounding_ends_ms`, which honors the same switch.
     pub fn to_midi_events(&self, tempo_map: &TempoMap) -> Vec<MidiEvent> {
         if self.muted {
             return Vec::new();
