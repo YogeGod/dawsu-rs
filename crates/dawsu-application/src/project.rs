@@ -527,13 +527,7 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
 }
 
 fn legacy_path_key(path: &Path) -> String {
-    let path = path.to_string_lossy();
-    let normalised = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{unc}")
-    } else {
-        path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned()
-    };
-    normalised.to_lowercase()
+    dawsu_foundation::display_path(path).to_lowercase()
 }
 
 pub(super) fn path_digest(path: &Path) -> String {
@@ -642,6 +636,20 @@ fn legacy_settings(root: &Path, map: &Path) -> Result<Option<SessionSettings>, S
 mod tests {
     use super::*;
     use dawsu_test_support::Scratch;
+
+    #[test]
+    fn legacy_path_key_is_pinned_for_canonical_drive_unc_and_plain_paths() {
+        // Session file names hash this key: it must never change for paths canonicalize gives.
+        for (raw, expected) in [
+            (r"\\?\E:\Maps\Song\Hard.osu", r"e:\maps\song\hard.osu"),
+            (r"\\?\UNC\Server\Share\Song\Hard.osu", r"\\server\share\song\hard.osu"),
+            (r"E:\Maps\Song\Hard.osu", r"e:\maps\song\hard.osu"),
+            (r"\\Server\Share\Hard.osu", r"\\server\share\hard.osu"),
+            ("/home/user/Songs/Hard.osu", "/home/user/songs/hard.osu"),
+        ] {
+            assert_eq!(legacy_path_key(Path::new(raw)), expected, "{raw}");
+        }
+    }
 
     #[test]
     fn legacy_session_is_read_then_saved_separately() {
