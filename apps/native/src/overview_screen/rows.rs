@@ -564,7 +564,8 @@ mod tests {
             }
         }
         assert!(alike.is_empty(), "Master fill reads like the Hard fill (CIE76 dE < 10, or not darker by 1.25:1): {alike:?}");
-        assert!(MASTER_RIM_W > 1.0, "the Master rim is wider than a tier region's 1 px rim");
+        // The Master rim is wider than a tier region's 1 px rim.
+        const { assert!(MASTER_RIM_W > 1.0) };
     }
 
     /// The guide lines and the Expert+ fill come from the palette and show on every built-in scheme.
