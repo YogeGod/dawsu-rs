@@ -163,6 +163,55 @@ pub struct CleanupRoots<'a> {
 pub(crate) const MAP_CHANGED: &str =
     "A difficulty changed or another dawsu! session opened the mapset, so the rest was not archived.";
 
+/// The clean-up's result when the mapset's files could not be checked after the write.
+pub(crate) const CLEANUP_UNCHECKED: &str = "Could not check which samples the mapset plays, so nothing was archived.";
+
+/// What the clean-up after a Direct write needs, handed to its worker (`run_commit_cleanup`).
+pub(crate) struct CommitCleanup {
+    pub(crate) data_root: PathBuf,
+    pub(crate) mapset_root: PathBuf,
+    pub(crate) backups: PathBuf,
+    /// The manifest with the write's entries; the worker saves it after the clean-up.
+    pub(crate) manifest: ExportOwnershipManifest,
+    pub(crate) active: BTreeSet<String>,
+    pub(crate) retained: BTreeSet<String>,
+    pub(crate) take_over_samples: bool,
+    pub(crate) keep: KeepContext,
+}
+
+/// The clean-up after a Direct write, off the editor thread: it reads every difficulty and
+/// storyboard, the sibling projects and the recovery copies. As the sweep, the keep rules are
+/// read once, and a difficulty change or another session opening the mapset before a move
+/// stops it. Then saves the manifest. Never runs while the sweep moves files (`moves_turn`).
+pub(crate) fn run_commit_cleanup(mut job: CommitCleanup) -> StaleCleanupReport {
+    let _turn = crate::sweep::moves_turn();
+    let root = job.mapset_root.as_path();
+    let failed = |error: &str| StaleCleanupReport { error: Some(error.into()), ..Default::default() };
+    let stamps = crate::sweep::map_stamps(root);
+    let checked = folder_keeps(&job.data_root, root, &[], &mut job.retained).and_then(|files| {
+        let candidates = if job.take_over_samples { takeover_candidates(&files) } else { BTreeSet::new() };
+        released_by_sweep_rules(root, candidates, true, &job.keep)
+    });
+    keep_project_named(root, &job.manifest, &job.keep, &mut job.retained);
+    let report = if job.keep.others_live() {
+        failed(MAP_CHANGED)
+    } else if let Some(candidates) = checked {
+        cleanup_stale_samples(
+            &CleanupRoots { mapset_root: root, data_root: &job.data_root, backups_root: &job.backups },
+            &mut job.manifest,
+            &job.active,
+            &job.retained,
+            job.take_over_samples,
+            &candidates,
+            &|| !job.keep.others_live() && crate::sweep::map_stamps(root) == stamps,
+        )
+    } else {
+        failed(CLEANUP_UNCHECKED)
+    };
+    let _ = save_manifest(&job.data_root, root, &job.manifest);
+    report
+}
+
 /// `still_current` is asked before each move; false stops the clean-up with `MAP_CHANGED`.
 pub fn cleanup_stale_samples(
     roots: &CleanupRoots<'_>,
@@ -207,6 +256,7 @@ pub fn cleanup_stale_samples(
         }
     };
     for step in decisions.moves {
+        crate::sweep::before_move(&step.path);
         // What the keep rules read may be out of date now (as the sweep's `clean_up`).
         if !still_current() {
             report.error = Some(MAP_CHANGED.into());
@@ -447,6 +497,7 @@ pub(crate) fn preview_cleanup(
     let Some(files) = folder_keeps(data_root, root, &planned, &mut keeps) else {
         return StaleCleanupPlan::default();
     };
+    keep_project_named(root, manifest, keep, &mut keeps);
     let candidates = if take_over_samples {
         // The folder's names are the unwritten map's; `folder_keeps` read the planned text.
         let Some(released) = released_by_sweep_rules(root, takeover_candidates(&files), false, keep) else {
@@ -473,6 +524,35 @@ impl KeepContext {
     pub(crate) fn others_live(&self) -> bool {
         self.presence.as_deref().is_some_and(crate::pending::Presence::others_live)
     }
+}
+
+/// Adds to `retained` the dawsu! mixes `manifest` owns that another difficulty's dawsu! project
+/// names, as the sweep keeps them. While the difficulty is open its own project does not count.
+pub(crate) fn keep_project_named(
+    root: &Path,
+    manifest: &ExportOwnershipManifest,
+    keep: &KeepContext,
+    retained: &mut BTreeSet<String>,
+) {
+    if manifest.owned_samples.is_empty() {
+        return;
+    }
+    let projects = crate::sweep::project_texts(keep.project_root.as_deref(), root, Some(&keep.open));
+    let (used, other_mode_indexes) = (BTreeSet::new(), BTreeSet::new());
+    let rules = crate::sweep::KeepRules {
+        used: &used,
+        other_mode_indexes: &other_mode_indexes,
+        projects: &projects,
+        own_project: None,
+        copies: &[],
+    };
+    retained.extend(
+        manifest
+            .owned_samples
+            .keys()
+            .filter(|name| crate::sweep::is_kept_by_rules(name, name, &rules, false, false))
+            .cloned(),
+    );
 }
 
 /// The takeover candidates the sweep's keep rules (`sweep::is_kept_by_rules`) let go: not named
@@ -578,8 +658,42 @@ fn move_to_removed(src: &Path, removed_dir: &Path) -> Result<(), String> {
             .map_err(|e| format!("Could not archive stale sample: {e}"))?;
         fs::remove_file(src).map_err(|e| format!("Could not remove stale sample: {e}"))?;
     }
-    crate::pending::touch(&dest);
+    if let Err(error) = date_today(&dest) {
+        // An undated file would go at the next 30-day cap: it goes back to the mapset.
+        return Err(match dawsu_foundation::safe_write::rename_waiting(&dest, src) {
+            Ok(()) => error,
+            Err(back) => format!("{error} It stays in {} ({back}).", dest.display()),
+        });
+    }
     Ok(())
+}
+
+/// Gives an archived file today's date; a read-only file is made writable first.
+fn date_today(path: &Path) -> Result<(), String> {
+    let fail = |e: &dyn std::fmt::Display| format!("Could not date the archived {} today: {e}", path.display());
+    let mut permissions = fs::metadata(path).map_err(|e| fail(&e))?.permissions();
+    if permissions.readonly() {
+        owner_writable(&mut permissions);
+        fs::set_permissions(path, permissions).map_err(|e| fail(&e))?;
+    }
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(std::time::SystemTime::now()))
+        .map_err(|e| fail(&e))
+}
+
+#[cfg(unix)]
+fn owner_writable(permissions: &mut fs::Permissions) {
+    use std::os::unix::fs::PermissionsExt;
+    permissions.set_mode(permissions.mode() | 0o200);
+}
+
+// Windows: clears the read-only attribute of dawsu!'s own archived copy, nothing more.
+#[cfg(not(unix))]
+#[allow(clippy::permissions_set_readonly_false)]
+fn owner_writable(permissions: &mut fs::Permissions) {
+    permissions.set_readonly(false);
 }
 
 #[cfg(test)]
@@ -753,6 +867,41 @@ mod tests {
         let backed = backups.join("takeover-samples").join(path_digest(&mapset.canonicalize().unwrap()));
         assert_eq!(fs::read(backed.join("soft-hitclap9.wav")).unwrap(), b"RIFFfirst");
         assert_eq!(fs::read(backed.join("soft-hitclap9-2.wav")).unwrap(), b"RIFFsecond");
+    }
+
+    /// A read-only mapper sample is archived dated today too, so the 30-day cap keeps it.
+    #[test]
+    fn a_read_only_file_is_archived_dated_today() {
+        let scratch = Scratch::new("export-manifest-read-only");
+        let mapset = scratch.path("mapset");
+        let data = scratch.path("data");
+        let backups = scratch.path("backups");
+        fs::create_dir_all(&mapset).unwrap();
+        let sample = mapset.join("soft-hitclap9.wav");
+        fs::write(&sample, b"RIFFold").unwrap();
+        fs::File::options().write(true).open(&sample).unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60 * 24 * 3600)).unwrap();
+        let set_read_only = |path: &Path, on: bool| {
+            let mut permissions = fs::metadata(path).unwrap().permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(on);
+            fs::set_permissions(path, permissions).unwrap();
+        };
+        set_read_only(&sample, true);
+
+        let report = cleanup_one(&mapset, &data, &backups, "soft-hitclap9.wav");
+        let digest = path_digest(&mapset.canonicalize().unwrap());
+        let archived = data.join("removed-samples").join(&digest).join("soft-hitclap9.wav");
+        let cap = std::time::Duration::from_secs(crate::pending::REMOVED_SAMPLES_DAYS * 24 * 3600);
+        crate::pending::cap_removed_samples(&data, cap, crate::pending::REMOVED_SAMPLES_BYTES);
+        // Leaves nothing read-only behind, so the scratch folder can go.
+        for path in [&sample, &archived, &backups.join("takeover-samples").join(&digest).join("soft-hitclap9.wav")] {
+            if path.is_file() {
+                set_read_only(path, false);
+            }
+        }
+        assert_eq!((report.moved_to_removed.len(), report.error), (1, None));
+        assert!(archived.is_file(), "a read-only 60-day-old file archived today survives the cap");
     }
 
     /// No backup, no move: the mapper's file stays in the mapset and the report says why.
