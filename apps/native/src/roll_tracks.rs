@@ -66,7 +66,7 @@ pub(crate) fn show_side(
         let custom_num = track.color.as_deref().and_then(crate::event_color::parse_hex_color32);
         let num_fill = custom_num.unwrap_or(if active && audible { p.accent } else if active { p.disabled } else { p.selected });
         painter.rect_filled(num_rect, 0.0, num_fill);
-        painter.text(num_rect.center(), Align2::CENTER_CENTER, (index + 1).to_string(), crate::theme::semibold(11.0), if active || custom_num.is_some() { Color32::BLACK } else if audible { p.secondary } else { p.muted });
+        painter.text(num_rect.center(), Align2::CENTER_CENTER, (index + 1).to_string(), crate::theme::semibold(11.0), if num_fill == p.accent && custom_num.is_none() { p.accent_ink } else if active || custom_num.is_some() { Color32::BLACK } else if audible { p.secondary } else { p.muted });
 
         // Right 24×25 M / S buttons (`gap: 3 px`, right margin `6 px`).
         let s_rect = Rect::from_min_size(Pos2::new(row.right() - 6.0 - 24.0, row.center().y - 12.5), egui::vec2(24.0, 25.0));
@@ -83,7 +83,7 @@ pub(crate) fn show_side(
             let resp = resp.on_hover_text(tip);
             let fill = if on { on_fill } else if resp.hovered() { p.hover } else { p.control };
             let stroke = if on { Stroke::NONE } else { Stroke::new(1.0, p.border) };
-            let ink = if on { Color32::BLACK } else if resp.hovered() { p.text } else { p.secondary };
+            let ink = if on { if on_fill == p.accent { p.accent_ink } else { Color32::BLACK } } else if resp.hovered() { p.text } else { p.secondary };
             painter.rect(btn_rect, 4.0, fill, stroke, egui::StrokeKind::Inside);
             painter.text(btn_rect.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(12.0), ink);
             if resp.clicked() {

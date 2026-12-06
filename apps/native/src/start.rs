@@ -452,13 +452,13 @@ fn checklist_pill(ui: &mut egui::Ui, width: f32, step: &Step, enabled: bool) -> 
         painter.circle_filled(c, 7.0, p.accent);
         painter.add(egui::Shape::line(
             vec![egui::pos2(c.x - 3.2, c.y + 0.1), egui::pos2(c.x - 0.8, c.y + 2.6), egui::pos2(c.x + 3.4, c.y - 2.3)],
-            egui::Stroke::new(1.6, egui::Color32::from_rgb(0x11, 0x11, 0x11)),
+            egui::Stroke::new(1.6, p.accent_ink),
         ));
     } else {
         painter.circle_stroke(c, 6.25, egui::Stroke::new(1.5, p.border));
     }
     let label_color = if step.done { p.muted } else { p.text };
-    let state_color = if step.done { p.muted } else { p.accent };
+    let state_color = if step.done { p.muted } else { p.accent_text_on(fill) };
     let label_g = painter.layout_no_wrap(step.label.to_string(), crate::theme::semibold(12.0), label_color);
     let state_g = painter.layout_no_wrap(step.state.clone(), crate::theme::medium(11.0), state_color);
     let lx = c.x + 7.0 + 7.0;
@@ -472,7 +472,7 @@ fn checklist_pill(ui: &mut egui::Ui, width: f32, step: &Step, enabled: bool) -> 
 
 fn draw_hs_badge(painter: &egui::Painter, left: f32, center_y: f32) -> f32 {
     let p = crate::theme::palette();
-    let ink = egui::Color32::from_rgb(0x11, 0x11, 0x11);
+    let ink = p.accent_ink;
     let g = painter.layout_no_wrap("HS".into(), crate::theme::semibold(9.0), ink);
     let w = g.size().x + 10.0;
     let r = egui::Rect::from_min_size(egui::pos2(left, center_y - 7.5), egui::vec2(w, 15.0));
@@ -548,7 +548,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                     } else {
                         let (rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
                         ui.painter().rect(rect, egui::CornerRadius::same(8), p.chrome, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "d!", crate::theme::semibold(20.0), p.accent);
+                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "d!", crate::theme::semibold(20.0), p.accent_text_on(p.chrome));
                     }
                     ui.add_space(14.0);
                     ui.vertical(|ui| {

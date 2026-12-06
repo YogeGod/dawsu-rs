@@ -755,7 +755,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                         "error" => p.error,
                         "stale" | "warning" => p.warning,
                         "ok" => p.play,
-                        "busy" => p.accent,
+                        "busy" => p.accent_text_on(p.chrome),
                         _ => p.secondary,
                     };
                     let show_link = info.show_refresh_link && info.can_preview;
@@ -773,7 +773,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                     let galley = ui.fonts_mut(|f| f.layout_job(job));
                     ui.label(galley).on_hover_text(&info.place_text);
                 }
-                if info.show_refresh_link && info.can_preview && ui.link(RichText::new(info.refresh_label).size(12.0).color(p.accent)).clicked() {
+                if info.show_refresh_link && info.can_preview && ui.link(RichText::new(info.refresh_label).size(12.0).color(p.accent_text_on(p.chrome))).clicked() {
                     ask_preview = true;
                 }
             }

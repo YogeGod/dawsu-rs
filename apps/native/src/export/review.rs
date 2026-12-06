@@ -518,7 +518,7 @@ pub(super) fn compare_drawer(ui: &mut egui::Ui, path: &Path, diff: &OsuDiffSumma
                 if entry.section.as_deref() != last {
                     last = entry.section.as_deref();
                     if let Some(section) = last {
-                        ui.label(RichText::new(section).size(11.0).family(crate::theme::semi_family()).color(p.accent));
+                        ui.label(RichText::new(section).size(11.0).family(crate::theme::semi_family()).color(p.accent_text_on(p.canvas)));
                     }
                 }
                 let added = entry.kind == OsuDiffKind::Added;

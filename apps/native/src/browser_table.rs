@@ -268,7 +268,7 @@ fn header_cell(
         ""
     };
     let text = format!("{title}{arrow}");
-    let color = if active { p.accent } else { p.muted };
+    let color = if active { p.accent_text_on(p.hover) } else { p.muted };
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 20.0), Sense::click());
     if resp.hovered() {
         ui.painter()

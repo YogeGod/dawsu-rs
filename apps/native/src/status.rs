@@ -133,7 +133,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 ask = Some(Ask::Audio);
             }
             if let Some(scene) = scene.filter(|_| has_map) {
-                let bar_button = |text: &str, on: bool| egui::Button::new(RichText::new(text).size(12.0).color(if on { p.accent } else { p.secondary })).fill(if on { p.selected } else { p.control }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0));
+                let bar_button = |text: &str, on: bool| egui::Button::new(RichText::new(text).size(12.0).color(if on { p.accent_text_on(p.selected) } else { p.secondary })).fill(if on { p.selected } else { p.control }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0));
                 // Beat step pads on the lane headers (Tauri's Pads toggle, kept in the preferences).
                 let pads = app.preferences().step_pads_mode;
                 let pads_tip = if pads && crate::timeline::header_layout::pads_hidden_for_room(ui.ctx()) { "Step pads need a wider lane header" } else { "Show compact beat step pads on lane rows" };
@@ -152,7 +152,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             let speed = app.playback_speed();
             let keep_pitch = app.preferences().keep_pitch;
             // Tauri's speed and Pitch buttons (`legacy-chrome.css`): 11 px, active `#454545` + `#5ac8fa`.
-            let small = |text: String, on: bool| egui::Button::new(RichText::new(text).size(11.0).color(if on { p.accent } else { p.secondary })).fill(if on { p.selected } else { egui::Color32::TRANSPARENT }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0));
+            let small = |text: String, on: bool| egui::Button::new(RichText::new(text).size(11.0).color(if on { p.accent_text_on(p.selected) } else { p.secondary })).fill(if on { p.selected } else { egui::Color32::TRANSPARENT }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0));
             ui.spacing_mut().item_spacing.x = 2.0;
             for s in PLAYBACK_SPEEDS {
                 if ui.add_enabled(!busy, small(format!("{}%", (s * 100.0).round()), speed == s)).on_hover_text(if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" }).clicked() {
@@ -171,7 +171,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         }
         let selected = scene.and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
         if selected > 0 {
-            ui.label(RichText::new(selection_label(selected)).color(p.accent));
+            ui.label(RichText::new(selection_label(selected)).color(p.accent_text_on(p.hover)));
         }
         if app.external_osu_changed() {
             ui.label(RichText::new(".osu changed on disk").color(p.warning));

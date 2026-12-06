@@ -85,8 +85,8 @@ pub fn menus_row(ui: &mut egui::Ui, app: &mut Application, checks: Checks, cente
                 ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
                 ui.visuals_mut().widgets.open.bg_fill = egui::Color32::TRANSPARENT;
                 ui.visuals_mut().widgets.open.weak_bg_fill = egui::Color32::TRANSPARENT;
-                ui.visuals_mut().widgets.hovered.fg_stroke.color = p.focus;
-                ui.visuals_mut().widgets.open.fg_stroke.color = p.focus;
+                ui.visuals_mut().widgets.hovered.fg_stroke.color = crate::schemes::text_on(p.focus, p.chrome);
+                ui.visuals_mut().widgets.open.fg_stroke.color = crate::schemes::text_on(p.focus, p.chrome);
                 menus::show(ui, app, checks)
             }).inner
         }).inner

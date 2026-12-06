@@ -372,7 +372,7 @@ pub fn compact_toggle_chip(
     let ink = if !enabled {
         p.disabled
     } else if active {
-        Color32::BLACK
+        if active_fill == p.accent { p.accent_ink } else { Color32::BLACK }
     } else if resp.hovered() {
         p.text
     } else {

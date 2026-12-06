@@ -170,7 +170,7 @@ pub fn toolbar_event_color_well(
         let swatch_only = compact || ui.ctx().content_rect().width() < 1680.0;
         let label = "Color";
         let font = if active { crate::theme::semibold(12.0) } else { FontId::proportional(12.0) };
-        let ink = if !enabled { p.disabled } else if active { p.accent } else { p.text };
+        let ink = if !enabled { p.disabled } else if active { p.accent_text_on(p.selected) } else { p.text };
         let galley = (!swatch_only).then(|| ui.painter().layout_no_wrap(label.into(), font, ink));
         let total_w = galley.as_ref().map_or(26.0, |g| g.size().x + 36.0);
         let (rect, resp) = ui.allocate_exact_size(

@@ -218,7 +218,7 @@ pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
         painter.rect_filled(square, 1.0, if response.hovered() { Color32::WHITE } else { colour });
         if response.has_focus() {
             focused = Some(index);
-            painter.rect_stroke(square.expand(2.0), 2.0, Stroke::new(1.0, p.focus), egui::StrokeKind::Outside);
+            painter.rect_stroke(square.expand(2.0), 2.0, Stroke::new(1.0, p.focus_text()), egui::StrokeKind::Outside);
         }
         if response.clicked() {
             jump = Some(mark.time);
@@ -233,7 +233,7 @@ pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
         }
     }
     ui.horizontal(|ui| {
-        ui.label(RichText::new(if strip.orphaned == 1 { "1 hit with no object".to_string() } else { format!("{} hits with no object", strip.orphaned) }).small().color(p.accent));
+        ui.label(RichText::new(if strip.orphaned == 1 { "1 hit with no object".to_string() } else { format!("{} hits with no object", strip.orphaned) }).small().color(p.accent_text()));
         // Save problems are known only after a Save check, so no zero is shown.
         if strip.unsaved > 0 {
             ui.label(RichText::new(format!("{} can't be saved", strip.unsaved)).small().color(Color32::from_rgb(0xf5, 0x9e, 0x0b)));

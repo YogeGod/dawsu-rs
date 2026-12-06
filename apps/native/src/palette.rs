@@ -301,8 +301,8 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
                             painter.circle_filled(egui::pos2(x + 3.0, rect.center().y), 3.0, p.accent);
                             x += 12.0;
                         }
-                        let label_g = painter.layout_no_wrap(entry.label.clone(), egui::FontId::proportional(13.0), p.text);
-                        painter.galley(egui::pos2(x, rect.center().y - label_g.size().y * 0.5), label_g.clone(), p.text);
+                        let label_ink = if active { crate::schemes::text_on(p.text, active_bg) } else { p.text }; let label_g = painter.layout_no_wrap(entry.label.clone(), egui::FontId::proportional(13.0), label_ink);
+                        painter.galley(egui::pos2(x, rect.center().y - label_g.size().y * 0.5), label_g.clone(), label_ink);
                         x += label_g.size().x + 8.0;
                         if is_recent {
                             let recent_ink = crate::schemes::text_on(p.accent, p.control);

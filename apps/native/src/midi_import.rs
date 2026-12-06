@@ -106,13 +106,13 @@ impl MidiImport {
                                     if ui.checkbox(&mut on, name).changed() {
                                         if on { self.selected.push(track.index) } else { self.selected.retain(|&i| i != track.index) }
                                     }
-                                    if track.is_drum {
+                                    if track.is_drum { let tint = egui::Color32::from_rgba_unmultiplied(79, 168, 255, 41);
                                         egui::Frame::new()
-                                            .fill(egui::Color32::from_rgba_unmultiplied(79, 168, 255, 41))
+                                            .fill(tint)
                                             .corner_radius(4)
                                             .inner_margin(egui::Margin::symmetric(6, 2))
                                             .show(ui, |ui| {
-                                                ui.label(RichText::new("Drums (Ch 10)").size(11.0).family(crate::theme::semi_family()).color(p.accent));
+                                                ui.label(RichText::new("Drums (Ch 10)").size(11.0).family(crate::theme::semi_family()).color(p.accent_text_on(p.panel.blend(tint))));
                                             });
                                     } else {
                                         ui.label(RichText::new(format!("Ch {}", track.channel + 1)).size(11.5).color(p.muted));

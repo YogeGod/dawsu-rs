@@ -112,7 +112,7 @@ pub fn mute_solo(ui: &mut egui::Ui, centre_left: Pos2, side: f32, label: &str, o
     let r = Rect::from_min_size(Pos2::new(centre_left.x, centre_left.y - side / 2.0), egui::vec2(side, side));
     let response = ui.interact(r, ui.scope_id().with(("ms", label, id)), Sense::click());
     ui.painter().rect(r, 4.0, if on { on_fill } else { egui::Color32::from_black_alpha(128) }, if on { Stroke::NONE } else { Stroke::new(1.0, egui::Color32::from_white_alpha(36)) }, egui::StrokeKind::Inside);
-    let ink = if on { egui::Color32::BLACK } else if response.hovered() { p.text } else { p.secondary };
+    let ink = if on { if on_fill == p.accent { p.accent_ink } else { egui::Color32::BLACK } } else if response.hovered() { p.text } else { p.secondary };
     ui.painter().text(r.center(), Align2::CENTER_CENTER, label, crate::theme::semibold((side / 2.0).clamp(9.0, 12.0)), ink);
     response.on_hover_text(tip).clicked()
 }
@@ -191,7 +191,7 @@ pub fn paint_end_controls(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appl
         let tip = if routed { "Plays through the drum VST3. Click to bypass it" } else { "Bypassed. Click to play it through the drum VST3" };
         let response = ui.interact(tag, ui.scope_id().with(("vst", row.scene_row)), Sense::click());
         painter.rect(tag, 3.5, if routed { p.selected } else { egui::Color32::TRANSPARENT }, Stroke::new(1.0, if routed { p.accent } else { p.border }), egui::StrokeKind::Inside);
-        painter.text(tag.center(), Align2::CENTER_CENTER, "VST", crate::theme::semibold(9.5), if routed { p.accent } else { p.muted });
+        painter.text(tag.center(), Align2::CENTER_CENTER, "VST", crate::theme::semibold(9.5), if routed { p.accent_text_on(p.selected) } else { p.muted });
         if response.on_hover_text(tip).clicked() {
             actions.push(Action::ToggleVst(row.scene_row));
         }

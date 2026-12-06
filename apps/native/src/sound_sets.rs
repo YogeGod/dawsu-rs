@@ -122,7 +122,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                                     ui.label(RichText::new(&set.name).strong());
                                     ui.label(RichText::new(format!("{} sounds", set.sounds)).color(p.secondary).small());
                                     if set.in_map {
-                                        ui.label(RichText::new("in map").color(p.accent).small());
+                                        ui.label(RichText::new("in map").color(p.accent_text()).small());
                                     }
                                     if set.duplicate {
                                         ui.label(RichText::new("duplicate id").color(p.warning).small());

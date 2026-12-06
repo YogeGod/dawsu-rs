@@ -406,7 +406,7 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
     // 140 px, then ▾; lit while an instrument plays the kit.
     let p = crate::theme::palette();
     let short = if name.chars().count() > 18 { format!("{}…", name.chars().take(17).collect::<String>()) } else { name.clone() };
-    let ink = if active.is_some() { p.accent } else { p.text };
+    let ink = if active.is_some() { p.accent_text_on(p.selected) } else { p.text };
     let text = egui::RichText::new(format!("{short} ▾")).size(12.0).color(ink);
     let button = match crate::chrome::icon(ui.ctx(), "Piano") {
         Some(t) => egui::Button::image_and_text(egui::Image::new((t.id(), egui::vec2(13.0, 13.0))).tint(ink), text),

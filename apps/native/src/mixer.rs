@@ -378,7 +378,7 @@ fn strip(
         let fill = if on { on_fill } else if resp.hovered() { p.hover } else { ms_idle };
         let stroke = if on { Stroke::NONE } else { Stroke::new(1.0, ms_edge) };
         painter.rect(r, 3.0, fill, stroke, egui::StrokeKind::Inside);
-        painter.text(r.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(12.0), if on { Color32::BLACK } else { p.secondary });
+        painter.text(r.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(12.0), if on { if on_fill == p.accent { p.accent_ink } else { Color32::BLACK } } else { p.secondary });
         if resp.clicked() {
             asks.push(ask);
         }
@@ -391,7 +391,7 @@ fn strip(
         let resp = ui.interact(r, ui.scope_id().with(("strip-fx", id)), egui::Sense::click()).on_hover_text(format!("FX inserts for {name}"));
         let fill = if fx_open { p.accent } else if resp.hovered() { p.hover } else { ms_idle };
         let stroke = if fx_open { Stroke::NONE } else { Stroke::new(1.0, ms_edge) };
-        let ink = if fx_open { Color32::BLACK } else if count > 0 { p.accent } else { p.secondary };
+        let ink = if fx_open { p.accent_ink } else if count > 0 { p.accent_text_on(p.hover) } else { p.secondary };
         painter.rect(r, 3.0, fill, stroke, egui::StrokeKind::Inside);
         let label = if count > 0 { format!("FX {count}") } else { "FX".into() };
         painter.text(r.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(9.0), ink);
@@ -761,7 +761,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             let tool_btn = |ui: &mut egui::Ui, w: f32, label: &str, active: bool, accent_text: bool, tip: &str| {
                                 let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 20.0), egui::Sense::click());
                                 let fill = if active { p.accent } else if resp.hovered() { p.hover } else { p.control };
-                                let ink = if active { Color32::BLACK } else if accent_text { p.accent } else { p.secondary };
+                                let ink = if active { p.accent_ink } else if accent_text { p.accent_text_on(fill) } else { p.secondary };
                                 ui.painter().rect_filled(r, 3.0, fill);
                                 ui.painter().text(r.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(9.5), ink);
                                 resp.on_hover_text(tip).clicked()

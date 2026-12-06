@@ -169,7 +169,7 @@ pub fn show_top_bar(
         let (f_fill, f_ink, f_stroke) = if state.filters_open {
             (p.accent, p.accent_ink, Stroke::new(1.0, p.accent))
         } else if active_filters > 0 {
-            (p.selected, p.accent, Stroke::new(1.0, p.accent))
+            (p.selected, p.accent_text_on(p.selected), Stroke::new(1.0, p.accent))
         } else {
             (p.control, p.secondary, Stroke::new(1.0, p.border))
         };

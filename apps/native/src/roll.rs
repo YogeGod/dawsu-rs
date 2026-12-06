@@ -812,7 +812,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         let (status, tone) = ks::keysounds_status(&summary, track.as_ref(), choices.len());
         if !status.is_empty() {
             crate::inspector::summary(ui, RichText::new(status).size(11.5).color(match tone {
-                "ready" => p.accent,
+                "ready" => p.accent_text(),
                 "warning" => p.warning,
                 _ => p.secondary,
             }));
@@ -846,7 +846,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
             let synced = sync["syncedCount"].as_u64().unwrap_or(0);
             let unsynced = sync["unsyncedCount"].as_u64().unwrap_or(0);
             let tail = if unsynced > 0 { format!(" ({unsynced} not near an object).") } else { ".".into() };
-            crate::inspector::summary(ui, RichText::new(format!("Synced to beatmap objects: {synced} {}{tail}", if synced == 1 { "note" } else { "notes" })).size(11.5).color(p.accent));
+            crate::inspector::summary(ui, RichText::new(format!("Synced to beatmap objects: {synced} {}{tail}", if synced == 1 { "note" } else { "notes" })).size(11.5).color(p.accent_text()));
         }
 
         ui.add_space(4.0);

@@ -241,7 +241,7 @@ pub fn show(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let (auto_fill, auto_ink, auto_stroke) = if footer.auto_play {
-                    (p.selected, p.accent, Stroke::new(1.0, p.accent))
+                    (p.selected, p.accent_text_on(p.selected), Stroke::new(1.0, p.accent))
                 } else {
                     (p.control, p.secondary, Stroke::new(1.0, p.border))
                 };

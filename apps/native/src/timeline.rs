@@ -1700,7 +1700,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let lane_resp = ui.interact(lane_tab, ui.scope_id().with("volume-tab"), Sense::click());
     if !view.mixer {
         painter.rect_filled(lane_tab, 4.0, p.selected);
-        painter.text(lane_tab.center(), Align2::CENTER_CENTER, lane_label, crate::theme::semibold(12.5), p.accent);
+        painter.text(lane_tab.center(), Align2::CENTER_CENTER, lane_label, crate::theme::semibold(12.5), p.accent_text_on(p.selected));
     } else {
         if lane_resp.hovered() {
             painter.rect_filled(lane_tab, 4.0, p.hover);
@@ -1713,7 +1713,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let mixer_resp = ui.interact(mixer_tab, ui.scope_id().with("mixer-tab"), Sense::click());
     if view.mixer {
         painter.rect_filled(mixer_tab, 4.0, p.selected);
-        painter.text(mixer_tab.center(), Align2::CENTER_CENTER, "Mixer", crate::theme::semibold(12.5), p.accent);
+        painter.text(mixer_tab.center(), Align2::CENTER_CENTER, "Mixer", crate::theme::semibold(12.5), p.accent_text_on(p.selected));
     } else {
         if mixer_resp.hovered() {
             painter.rect_filled(mixer_tab, 4.0, p.hover);
