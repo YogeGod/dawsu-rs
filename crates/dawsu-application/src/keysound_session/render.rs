@@ -441,4 +441,3 @@ pub(super) fn render_manifest_clips(
 
     Ok(clips.into_iter().map(|c| c.unwrap_or_default()).collect())
 }
-
