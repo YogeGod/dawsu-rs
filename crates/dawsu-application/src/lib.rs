@@ -142,6 +142,8 @@ pub mod spectrum;
 mod unwritten;
 mod osu_watch;
 mod sample_watch;
+mod skin_only;
+use skin_only::sample_path;
 pub mod waveform;
 use dawsu_editor::commands::CommandCatalog;
 pub use dawsu_editor::commands::KeyMap;
@@ -174,6 +176,7 @@ use dawsu_editor_composer::HitKey;
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
 #[cfg(test)]
 use dawsu_foundation::SongTime;
+#[cfg(test)]
 use dawsu_hitsounding::{Lane, LaneSource};
 #[cfg(test)]
 use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
@@ -407,6 +410,7 @@ pub struct Application {
     stem_separation: stem_separation::StemSeparationManager,
     waveform_revision: u64,
     view_revision: u64,
+    skin_only: skin_only::SkinOnly,
     /// Locators as loaded (clamped pre-decode), then as saved (L, R, cycle), for `SongReady`.
     pending_locators: Option<PendingLocators>,
     #[cfg(test)]
@@ -738,6 +742,7 @@ impl Application {
             keysounds_playback: false,
             bounce_cancel: bounce_plan::BounceCancelToken::new(),
             view_revision: 0,
+            skin_only: skin_only::SkinOnly::default(),
             drum_vst: None,
             drum_vst_loading: false,
             drum_row_groups: None,
@@ -1227,32 +1232,4 @@ fn safe_child(root: &Path, name: &str) -> Result<PathBuf, String> {
         return Err("A sample path leaves its folder".into());
     }
     Ok(child)
-}
-/// The file a lane plays: a pending file's kept copy, the mapset's file, or the skin's sound
-/// (the default sounds folder's file, else the one dawsu! ships).
-fn sample_path(
-    lane: &Lane,
-    folder: &Path,
-    pending: &pending::Pending,
-    defaults: &Path,
-    defaults_list: &[String],
-) -> Result<PathBuf, String> {
-    match &lane.source {
-        LaneSource::File(name) => match pending.get(name) {
-            Some(file) => Ok(file.path.clone()),
-            None => safe_child(folder, name),
-        },
-        LaneSource::Skin => {
-            let name = lane_name(&lane.plays_as());
-            ["wav", "ogg", "mp3"]
-                .iter()
-                .find_map(|ext| {
-                    find_case_insensitive(defaults_list, &format!("{name}.{ext}"))
-                        .and_then(|n| safe_child(defaults, n).ok())
-                })
-                // The chosen default sounds folder lacks it: osu!'s own sound, shipped with dawsu!.
-                .or_else(|| default_sounds::path(&format!("{name}.wav")))
-                .ok_or_else(|| format!("Sample unavailable: {}", lane_name(&lane.identity)))
-        }
-    }
 }

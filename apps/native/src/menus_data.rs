@@ -8,6 +8,11 @@ pub enum Row {
     Item { id: &'static str, label: &'static str, command: Option<&'static str> },
 }
 
+/// Hover text for rows whose label alone does not say enough.
+pub const HOVER: [(&str, &str); 1] = [
+    ("skinSoundsOnly", "Plays default skin sounds, like osu!'s 'Ignore beatmap hitsounds'. Saved files do not change."),
+];
+
 pub const MENUS: [(&str, &[Row]); 6] = [
     ("File", &[
         Row::Item { id: "openMap", label: "Open map…", command: Some("open") },
@@ -72,6 +77,7 @@ pub const MENUS: [(&str, &[Row]); 6] = [
         Row::Item { id: "speed", label: "Speed · pitch stays the same", command: None },
         Row::Separator,
         Row::Item { id: "muteSong", label: "Mute song", command: None },
+        Row::Item { id: "skinSoundsOnly", label: "Skin sounds only", command: None },
         Row::Item { id: "toggleStemMonitor", label: "Monitor drum stem", command: Some("toggleStemMonitor") },
         Row::Item { id: "separateDrumsAi", label: "Separate drums (AI)…", command: None },
         Row::Item { id: "attachDrumStem", label: "Attach drum stem…", command: None },

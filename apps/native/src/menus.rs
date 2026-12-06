@@ -3,7 +3,7 @@
 //! the current keymap; a row whose Tauri version opens a JavaScript flow stays off until that flow
 //! is ported, and says so.
 
-use crate::menus_data::{MENUS, Row};
+use crate::menus_data::{HOVER, MENUS, Row};
 use dawsu_application::Application;
 use eframe::egui;
 
@@ -40,9 +40,10 @@ const DOCUMENT_ROWS: [&str; 12] = [
 ];
 
 /// Rows that stay enabled in Keysounds mode under the default `"edit"` rule (Tauri `keysoundsSafe` in `commands.js`).
-const KEYSOUNDS_SAFE: [&str; 26] = [
+const KEYSOUNDS_SAFE: [&str; 27] = [
     "openFolder", "save", "startScreen",
     "play", "stop", "goToStart", "goToEnd", "playbackStart", "returnOnStop", "follow", "cycle", "playLocatorRange", "speed", "muteSong",
+    "skinSoundsOnly",
     "difficulty",
     "browser", "inspector", "volumePanel", "laneNames", "compactToolbar", "songWaveform", "objectLines", "zoomIn", "zoomOut", "fit", "viewSettings",
 ];
@@ -60,6 +61,8 @@ pub(crate) fn toggle(app: &Application, id: &str) -> Option<bool> {
         "returnOnStop" => p.return_on_stop,
         "follow" => p.follow,
         "muteSong" => p.song_muted,
+        // Playback › Skin sounds only: hear the map as players who ignore beatmap hitsounds.
+        "skinSoundsOnly" => app.skin_sounds_only(),
         "objectLines" => p.object_lines,
         "hsMode" => app.document().is_some_and(|d| d.hs_mode),
         "browser" => p.show_browser,
@@ -90,6 +93,7 @@ pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
             app.update_preferences(|p| p.song_muted = on);
             app.gains_changed();
         }
+        "skinSoundsOnly" => app.set_skin_sounds_only(on),
         "objectLines" => {
             app.update_preferences(|p| p.object_lines = on);
             app.save_preferences();
@@ -198,6 +202,7 @@ const OVERVIEW_ON: &[&str] = &[
     "openMap", "openFromOsu", "importOsz", "openFolder", "save", "export", "startScreen", "folders", "preferences",
     // Playback
     "play", "stop", "goToStart", "goToEnd", "playbackStart", "returnOnStop", "follow", "speed", "muteSong", "audioOutput",
+    "skinSoundsOnly",
     // Map
     "difficulty", "keysounds", "previousBookmark", "nextBookmark",
     // View
@@ -309,7 +314,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                     }
                     Row::Item { id, label, command: None } if toggle(app, id).is_some() => {
                         let mut on = toggle(app, id).unwrap_or(false);
-                        if ui.add_enabled(enabled(id, has_map, &checks.rules), egui::Checkbox::new(&mut on, label)).clicked() {
+                        let row = ui.add_enabled(enabled(id, has_map, &checks.rules), egui::Checkbox::new(&mut on, label));
+                        let row = match HOVER.iter().find(|(row, _)| *row == id) {
+                            Some((_, text)) => row.on_hover_text(*text),
+                            None => row,
+                        };
+                        if row.clicked() {
                             set_toggle(app, id, on);
                         }
                     }
@@ -419,7 +429,8 @@ mod tests {
         });
         let ids: Vec<&str> = ids.collect();
         // 11: View › Overview became a command (P3-02b SCR-1a), no longer a toggle row.
-        assert_eq!(ids.len(), 11, "{ids:?}");
+        // 12: Playback › Skin sounds only (IDEA-7).
+        assert_eq!(ids.len(), 12, "{ids:?}");
         for id in ids {
             for on in [true, false, true] {
                 set_toggle(&mut app, id, on);
@@ -503,6 +514,7 @@ mod tests {
         let allowed = [
             "openMap", "openFromOsu", "importOsz", "openFolder", "save", "export", "startScreen", "folders", "preferences",
             "play", "stop", "goToStart", "goToEnd", "playbackStart", "returnOnStop", "follow", "speed", "muteSong", "audioOutput",
+            "skinSoundsOnly",
             "difficulty", "keysounds", "previousBookmark", "nextBookmark",
             "inspector", "browser", "volumePanel", "mapPreview", "laneNames", "compactToolbar", "songWaveform", "mapsetOverview",
             "soundFirst", "objectLines", "usedOnly", "viewSettings",
@@ -524,6 +536,34 @@ mod tests {
         for id in ["importMidi", "importManiaHitsounds", "copyHitsounds", "timeSignatures", "generate", "addBookmark", "addLane", "tapRecord", "undo", "paste"] {
             assert!(!enabled(id, true, &Rules { overview: true, ..most }), "{id} edits the map");
         }
+    }
+
+    /// Playback › Skin sounds only is a checkbox that switches the session flag both ways (IDEA-7).
+    #[test]
+    fn kittest_playback_skin_sounds_only_menu_item_toggles_the_flag() {
+        use crate::smoke_tests::{build_harness, click_menu_item, copy_fixture_map, open_copied_map};
+        let scratch = Scratch::new("kittest-skin-sounds-only");
+        let map = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Skin Only (Tests) [Test].osu");
+        let mut harness = build_harness(&scratch);
+        open_copied_map(&mut harness, map);
+        assert!(!harness.state().app.skin_sounds_only());
+        click_menu_item(&mut harness, "Playback", "Skin sounds only");
+        assert!(harness.state().app.skin_sounds_only(), "the item switches it on");
+        assert!(harness.state().app.error().is_none());
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        click_menu_item(&mut harness, "Playback", "Skin sounds only");
+        assert!(!harness.state().app.skin_sounds_only(), "and off again");
+    }
+
+    /// Skin sounds only can be switched off on every screen: Keysounds mode and the Overview too.
+    #[test]
+    fn skin_sounds_only_stays_on_in_keysounds_mode_and_on_the_overview() {
+        let idle = Rules::default();
+        assert!(enabled("skinSoundsOnly", true, &idle));
+        assert!(enabled("skinSoundsOnly", true, &Rules { keys_mode: true, ..idle }), "Keysounds mode");
+        assert!(enabled("skinSoundsOnly", true, &Rules { overview: true, ..idle }), "Overview");
+        assert!(HOVER.iter().any(|(id, text)| *id == "skinSoundsOnly" && text.contains("Ignore beatmap hitsounds")));
     }
 
     #[test]
