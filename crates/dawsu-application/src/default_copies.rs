@@ -136,8 +136,6 @@ pub(crate) fn marked(mut mix: StagedMix, layers: &[(SampleIdentity, i32)], lanes
 
 /// Marks the slider tick file Export's tick render just pushed (the last of `mixes`), whose
 /// `layers` are the source sounds at the tick, each relative to the tick's green-line volume.
-// The tick render's call in export.rs is a wiring line (R-DEFAULT-COPY-MORE-CASES).
-#[allow(dead_code)]
 pub(crate) fn mark_tick(mixes: &mut Vec<StagedMix>, layers: &[(SampleIdentity, i32)], source: &Hitsounds) {
     if let Some(tick) = mixes.pop() {
         mixes.push(marked(tick, layers, [source; 2], Kind::Tick));

@@ -897,6 +897,7 @@ impl Application {
                                         idx,
                                         bytes,
                                     ));
+                                    crate::default_copies::mark_tick(&mut plan.mixes, &norm_layers, &source.hits);
                                     idx
                                 };
                                 writes.push(dawsu_hitsounding::tick_render::TickWrite {
