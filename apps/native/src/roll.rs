@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 const OBJECT_LINE: Color32 = Color32::from_rgba_premultiplied(0x43, 0x36, 0x1e, 0x47);
 const BAR_REACH_PX: f32 = 6.0;
+/// Height of the band along the roll's bottom edge that shows where the sustain pedal is held.
+const SUSTAIN_BAND_PX: f32 = 4.0;
 
 /// A gesture under way: a note dragged, a note drawn, or an erase.
 #[derive(Clone, Debug)]
@@ -54,6 +56,8 @@ pub struct Roll {
     policy: &'static str,
     /// Bounce & Deduplicate… was picked (the app opens the dialog).
     pub bounce: bool,
+    /// The active track's sustain pedal holds, `(start ms, end ms)`, from the last answer.
+    sustain: Vec<(f64, f64)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -74,7 +78,7 @@ impl Ramp {
 
 impl Default for Roll {
     fn default() -> Self {
-        Roll { summary: None, selected: None, selected_notes: Default::default(), clipboard: Vec::new(), ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, vel_paint: None, ramp: None, vel_handles: Default::default(), last_track_id: None, scanning: false, loading_vst3: false, generating: false, typing: ks::Typing::default(), held: Vec::new(), chords_open: false, policy: "flatten_polyphonic", bounce: false }
+        Roll { summary: None, selected: None, selected_notes: Default::default(), clipboard: Vec::new(), ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, vel_paint: None, ramp: None, vel_handles: Default::default(), last_track_id: None, scanning: false, loading_vst3: false, generating: false, typing: ks::Typing::default(), held: Vec::new(), chords_open: false, policy: "flatten_polyphonic", bounce: false, sustain: Vec::new() }
     }
 }
 
@@ -161,9 +165,12 @@ impl Roll {
     }
 
     /// Takes an action's answer: the new summary, or the error on the status line.
-    fn take(&mut self, answer: Result<Summary, String>) -> bool {
+    fn take(&mut self, answer: Result<Value, String>) -> bool {
+        let sustain = answer.as_ref().map(sustain_spans_of).unwrap_or_default();
+        let answer = answer.and_then(|value| serde_json::from_value::<Summary>(value).map_err(|e| format!("Keysounds: {e}")));
         match answer {
             Ok(summary) => {
+                self.sustain = sustain;
                 self.sync_after_summary(&summary);
                 self.summary = Some(summary);
                 true
@@ -178,18 +185,17 @@ impl Roll {
 
     /// Takes a keysounds answer another window got (a bounce preview, Generate).
     pub fn take_answer(&mut self, answer: Value) {
-        let summary = serde_json::from_value(answer).map_err(|e| format!("Keysounds: {e}"));
-        self.take(summary);
+        self.take(Ok(answer));
     }
 
     /// Reads the summary again (entering the mode, another map).
     pub fn refresh(&mut self, app: &mut Application) {
-        let answer = ks::act(app, json!({ "kind": "view" }));
+        let answer = app.keysounds_action(&json!({ "kind": "view" }));
         self.take(answer);
     }
 
     pub fn send(&mut self, app: &mut Application, payload: Value) -> bool {
-        let answer = ks::act(app, payload);
+        let answer = app.keysounds_action(&payload);
         self.take(answer)
     }
 
@@ -534,6 +540,12 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
             painter.rect_filled(b, 0.0, p.error.gamma_multiply(0.55));
             painter.rect_stroke(b, 0.0, Stroke::new(1.0, p.error), egui::StrokeKind::Inside);
         }
+    }
+    // Where the sustain pedal is held: a thin shaded band along the roll's bottom edge.
+    for (x0, x1) in sustain_band(&roll.sustain, frame.start_ms, frame.ms_per_px, area.left(), area.right()) {
+        let band = Rect::from_min_max(Pos2::new(x0, area.bottom() - SUSTAIN_BAND_PX), Pos2::new(x1, area.bottom()));
+        painter.rect_filled(band, 0.0, p.accent.gamma_multiply(0.5));
+        ui.interact(band, ui.scope_id().with(("sustain-band", x0 as i32)), egui::Sense::hover()).on_hover_text("Sustain pedal held");
     }
     if let Some((start, end, pitch)) = landing {
         let ghost = Note { start_ms: start, end_ms: end, pitch, ..Note::default() };
@@ -1067,6 +1079,29 @@ pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll)
     }
 }
 
+/// The active track's sustain pedal holds `(start ms, end ms)` in a keysounds answer.
+fn sustain_spans_of(answer: &Value) -> Vec<(f64, f64)> {
+    let Some(active) = answer["activeTrackId"].as_u64() else { return Vec::new() };
+    let track = answer["tracks"].as_array().and_then(|tracks| tracks.iter().find(|t| t["id"].as_u64() == Some(active)));
+    track
+        .and_then(|t| t["sustainSpans"].as_array())
+        .map(|spans| spans.iter().filter_map(|s| Some((s["start_ms"].as_f64()?, s["end_ms"].as_f64()?))).filter(|(start, end)| end > start).collect())
+        .unwrap_or_default()
+}
+
+/// The x ranges of the sustain band inside `left..right` for a roll starting at `start_ms`.
+fn sustain_band(spans: &[(f64, f64)], start_ms: f64, ms_per_px: f64, left: f32, right: f32) -> Vec<(f32, f32)> {
+    if !(ms_per_px.is_finite() && ms_per_px > 0.0) {
+        return Vec::new();
+    }
+    let x_of = |ms: f64| left + ((ms - start_ms) / ms_per_px) as f32;
+    spans
+        .iter()
+        .map(|&(start, end)| (x_of(start).max(left), x_of(end).min(right)))
+        .filter(|(x0, x1)| x1 > x0)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1076,5 +1111,28 @@ mod tests {
     fn sync_says_how_many_notes_moved() {
         assert_eq!(sync_text(&json!({ "syncedCount": 1, "unsyncedCount": 0 })), "1 note synced.");
         assert_eq!(sync_text(&json!({ "syncedCount": 4, "unsyncedCount": 2 })), "4 notes synced (2 not near an object).");
+    }
+
+    /// The session sends the active track's pedal holds with `start_ms` / `end_ms` keys.
+    #[test]
+    fn the_active_tracks_sustain_spans_are_read_from_the_answer() {
+        let answer = json!({
+            "activeTrackId": 2,
+            "tracks": [
+                { "id": 1, "sustainSpans": [{ "start_ms": 0.0, "end_ms": 100.0 }] },
+                { "id": 2, "sustainSpans": [{ "start_ms": 500.0, "end_ms": 1500.0 }, { "start_ms": 9.0, "end_ms": 9.0 }] },
+            ],
+        });
+        assert_eq!(sustain_spans_of(&answer), vec![(500.0, 1500.0)]);
+        assert!(sustain_spans_of(&json!({ "tracks": [] })).is_empty());
+    }
+
+    #[test]
+    fn the_sustain_band_is_clipped_to_the_visible_roll() {
+        let spans = [(0.0, 1000.0), (1500.0, 2000.0), (5000.0, 6000.0)];
+        // 10 ms per pixel, the roll starts at 500 ms and spans x = 50..150 (500..1500 ms).
+        assert_eq!(sustain_band(&spans, 500.0, 10.0, 50.0, 150.0), vec![(50.0, 100.0)]);
+        assert_eq!(sustain_band(&spans, 0.0, 10.0, 0.0, 400.0), vec![(0.0, 100.0), (150.0, 200.0)]);
+        assert!(sustain_band(&spans, 500.0, 0.0, 50.0, 150.0).is_empty());
     }
 }
