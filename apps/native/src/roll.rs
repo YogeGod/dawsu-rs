@@ -58,6 +58,8 @@ pub struct Roll {
     pub bounce: bool,
     /// The active track's sustain pedal holds, `(start ms, end ms)`, from the last answer.
     sustain: Vec<(f64, f64)>,
+    /// The active track's 'Use sustain pedal' switch is off (the band is drawn faint).
+    sustain_off: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -78,7 +80,7 @@ impl Ramp {
 
 impl Default for Roll {
     fn default() -> Self {
-        Roll { summary: None, selected: None, selected_notes: Default::default(), clipboard: Vec::new(), ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, vel_paint: None, ramp: None, vel_handles: Default::default(), last_track_id: None, scanning: false, loading_vst3: false, generating: false, typing: ks::Typing::default(), held: Vec::new(), chords_open: false, policy: "flatten_polyphonic", bounce: false, sustain: Vec::new() }
+        Roll { summary: None, selected: None, selected_notes: Default::default(), clipboard: Vec::new(), ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, vel_paint: None, ramp: None, vel_handles: Default::default(), last_track_id: None, scanning: false, loading_vst3: false, generating: false, typing: ks::Typing::default(), held: Vec::new(), chords_open: false, policy: "flatten_polyphonic", bounce: false, sustain: Vec::new(), sustain_off: false }
     }
 }
 
@@ -192,6 +194,7 @@ impl Roll {
     pub fn refresh(&mut self, app: &mut Application) {
         let answer = app.keysounds_action(&json!({ "kind": "view" }));
         self.take(answer);
+        self.sustain_off = self.track_id().and_then(|id| app.keysound_sustain_pedal(id)) == Some(false);
     }
 
     pub fn send(&mut self, app: &mut Application, payload: Value) -> bool {
@@ -487,6 +490,12 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
             }
         }
     }
+    // Where the sustain pedal is held: a thin band along the bottom edge, under the notes; faint when the track's pedal is off.
+    for (x0, x1) in sustain_band(&roll.sustain, frame.start_ms, frame.ms_per_px, area.left(), area.right()) {
+        let band = Rect::from_min_max(Pos2::new(x0, area.bottom() - SUSTAIN_BAND_PX), Pos2::new(x1, area.bottom()));
+        painter.rect_filled(band, 0.0, p.accent.gamma_multiply(if roll.sustain_off { 0.15 } else { 0.5 }));
+        ui.interact(band, ui.scope_id().with(("sustain-band", x0 as i32)), egui::Sense::hover()).on_hover_text(if roll.sustain_off { "Sustain pedal held (off for this track)" } else { "Sustain pedal held" });
+    }
     // This track's notes, the selected (or dragged) one last; Erase tints what it would delete.
     let shown = |note: &Note| -> Note {
         if let Some(Drag::Note { index, payload: Some(payload), .. }) = &roll.drag
@@ -540,12 +549,6 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
             painter.rect_filled(b, 0.0, p.error.gamma_multiply(0.55));
             painter.rect_stroke(b, 0.0, Stroke::new(1.0, p.error), egui::StrokeKind::Inside);
         }
-    }
-    // Where the sustain pedal is held: a thin shaded band along the roll's bottom edge.
-    for (x0, x1) in sustain_band(&roll.sustain, frame.start_ms, frame.ms_per_px, area.left(), area.right()) {
-        let band = Rect::from_min_max(Pos2::new(x0, area.bottom() - SUSTAIN_BAND_PX), Pos2::new(x1, area.bottom()));
-        painter.rect_filled(band, 0.0, p.accent.gamma_multiply(0.5));
-        ui.interact(band, ui.scope_id().with(("sustain-band", x0 as i32)), egui::Sense::hover()).on_hover_text("Sustain pedal held");
     }
     if let Some((start, end, pitch)) = landing {
         let ghost = Note { start_ms: start, end_ms: end, pitch, ..Note::default() };
@@ -815,6 +818,17 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                     }
                 });
             });
+        }
+        // Imported sustain pedal: on by default; off lets every note stop at its own end.
+        roll.sustain_off = track.as_ref().and_then(|t| app.keysound_sustain_pedal(t.id)) == Some(false);
+        if let Some(t) = track.as_ref().filter(|_| !roll.sustain.is_empty()) {
+            let mut on = !roll.sustain_off;
+            if ui.checkbox(&mut on, "Use sustain pedal").on_hover_text("Off: each note stops at its own end in playback and the bounce").changed() {
+                match app.set_keysound_sustain_pedal(t.id, on) {
+                    Ok(()) => roll.sustain_off = !on,
+                    Err(error) => app.set_error(Some(format!("Sustain pedal: {error}"))),
+                }
+            }
         }
         if let Some(t) = &track
             && ui.add(egui::Button::new(RichText::new("Delete track").size(12.0).color(p.error)).fill(p.control).corner_radius(4).min_size(egui::vec2(0.0, 26.0))).clicked()

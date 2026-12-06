@@ -148,8 +148,20 @@ pub struct KeysoundTrack {
     pub notes: Vec<KeysoundNote>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sustain_spans: Vec<SustainSpan>,
+    /// The track's 'Use sustain pedal' switch: when off, every note stops at its own end and
+    /// the bounce sends no pedal. On by default; saved only when off.
+    #[serde(default = "default_use_sustain_pedal", skip_serializing_if = "is_true")]
+    pub use_sustain_pedal: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+}
+
+fn default_use_sustain_pedal() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 impl KeysoundTrack {
@@ -175,6 +187,7 @@ impl KeysoundTrack {
             },
             notes: Vec::new(),
             sustain_spans: Vec::new(),
+            use_sustain_pedal: true,
             color: None,
         }
     }
@@ -192,11 +205,13 @@ impl KeysoundTrack {
     /// When each note stops sounding, indexed like `notes`: a note released while the sustain
     /// pedal is down rings until the pedal comes up, or until the same pitch is struck again.
     /// Never earlier than the note's own end. A note released exactly when the pedal goes down
-    /// is not held. Sound only: no note or hit object moves.
+    /// is not held. With the track's sustain pedal switched off, each note stops at its own end.
+    /// Sound only: no note or hit object moves.
     pub fn sounding_ends_ms(&self) -> Vec<f64> {
         let mut spans: Vec<SustainSpan> = self
             .sustain_spans
             .iter()
+            .filter(|_| self.use_sustain_pedal)
             .copied()
             .filter(|s| s.start_ms.is_finite() && s.end_ms.is_finite() && s.end_ms > s.start_ms)
             .collect();
@@ -237,14 +252,14 @@ impl KeysoundTrack {
 
     /// Converts unmuted notes on this track into sorted MIDI events for the instrument engine
     /// (TDD Responsibility 10: the audio engine never sees a track), with a sustain pedal
-    /// (CC64) down and up at the edges of each sustain span.
+    /// (CC64) down and up at the edges of each sustain span while the track's pedal switch is on.
     pub fn to_midi_events(&self, tempo_map: &TempoMap) -> Vec<MidiEvent> {
         if self.muted {
             return Vec::new();
         }
         let mut events = Vec::with_capacity(self.notes.len() * 2 + self.sustain_spans.len() * 2 + 1);
         let to_tick = |ms: f64| tempo_map.ms_to_tick(ms).round().max(0.0) as u64;
-        for span in &self.sustain_spans {
+        for span in self.sustain_spans.iter().filter(|_| self.use_sustain_pedal) {
             if !(span.start_ms.is_finite() && span.end_ms.is_finite() && span.end_ms > span.start_ms) {
                 continue;
             }
@@ -617,5 +632,40 @@ mod tests {
         track.sustain_spans.clear();
         let own_ends: Vec<f64> = track.notes.iter().map(|n| n.end_ms).collect();
         assert_eq!(track.sounding_ends_ms(), own_ends);
+    }
+
+    #[test]
+    fn with_the_sustain_pedal_switched_off_notes_stop_at_their_own_end_and_no_pedal_is_sent() {
+        let mut doc = KeysoundDocument::default();
+        doc.add_track("Piano", 2, false);
+        let track = &mut doc.tracks[0];
+        assert!(track.use_sustain_pedal, "the switch is on by default");
+        track.notes = vec![KeysoundNote::new(0.0, 200.0, 60, 100), KeysoundNote::new(100.0, 300.0, 62, 100)];
+        track.sustain_spans = vec![SustainSpan { start_ms: 50.0, end_ms: 1000.0 }];
+        assert_eq!(track.sounding_ends_ms(), vec![1000.0, 1000.0]);
+
+        track.use_sustain_pedal = false;
+        assert_eq!(track.sounding_ends_ms(), vec![200.0, 300.0]);
+        let events = doc.tracks[0].to_midi_events(&doc.tempo_map());
+        assert!(
+            !events.iter().any(|e| matches!(e.kind, MidiEventKind::ControlChange { controller: 64, .. })),
+            "no pedal events when the switch is off: {events:?}"
+        );
+        assert_eq!(events.len(), 4);
+    }
+
+    #[test]
+    fn the_sustain_pedal_switch_is_saved_only_when_off_and_older_files_load_with_it_on() {
+        let mut track = KeysoundTrack::new(1, "Piano", 0, false);
+        let on = serde_json::to_value(&track).unwrap();
+        assert!(on.get("use_sustain_pedal").is_none(), "an on switch keeps saved files unchanged: {on}");
+        let loaded: KeysoundTrack = serde_json::from_value(on).unwrap();
+        assert!(loaded.use_sustain_pedal, "a file without the key loads with the pedal on");
+
+        track.use_sustain_pedal = false;
+        let off = serde_json::to_value(&track).unwrap();
+        assert_eq!(off["use_sustain_pedal"], serde_json::json!(false));
+        let loaded: KeysoundTrack = serde_json::from_value(off).unwrap();
+        assert!(!loaded.use_sustain_pedal);
     }
 }
