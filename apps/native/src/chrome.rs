@@ -133,7 +133,7 @@ pub fn pill_compact(ui: &mut egui::Ui, p: Pill<'_>, icon_only: bool) -> egui::Re
     let pal = crate::theme::palette();
     let enabled = ui.is_enabled();
     let compact = (icon_only || p.icon_only) && p.icon.is_some();
-    let ink = if !enabled { pal.disabled } else if p.on { pal.accent } else { pal.text };
+    let ink = if !enabled { pal.disabled } else if p.on { pal.accent_text_on(pal.selected) } else { pal.text };
     let font = if p.semibold { crate::theme::semibold(p.font) } else { egui::FontId::proportional(p.font) };
     let galley = (!compact && !p.text.is_empty()).then(|| ui.painter().layout_no_wrap(p.text.to_string(), font.clone(), ink));
     let icon_w = if p.icon.is_some() { p.icon_size } else { 0.0 };
@@ -423,20 +423,31 @@ pub fn secondary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::
     resp
 }
 
-/// Danger button: `solid = true` fills `#ff453a` + `#fff`; `solid = false` outlines `#ef4444` + `#f87171`.
+/// A solid danger button's ink and hover fill on the `error` fill: the ink is
+/// white while it reads at 4.5:1, else black (which then always does), and hover moves the fill
+/// away from that ink.
+fn solid_danger_colors(error: Color32) -> (Color32, Color32) {
+    let ink = crate::schemes::readable_ink(error, &[Color32::WHITE, Color32::BLACK]);
+    let away = if ink == Color32::BLACK { Color32::WHITE } else { Color32::BLACK };
+    (ink, error.lerp_to_gamma(away, 0.15))
+}
+
+/// Danger button: `solid = true` fills the error color with black or white ink, whichever reads
+/// better; `solid = false` outlines `#ef4444` + `#f87171`.
 pub fn danger_button(ui: &mut egui::Ui, label: &str, solid: bool, enabled: bool) -> egui::Response {
     let p = crate::theme::palette();
+    let (solid_ink, solid_hover) = solid_danger_colors(p.error);
     let (ink, fill, stroke) = if !enabled {
         (p.disabled, p.control, egui::Stroke::new(1.0, p.border))
     } else if solid {
-        (Color32::WHITE, p.error, egui::Stroke::NONE)
+        (solid_ink, p.error, egui::Stroke::NONE)
     } else {
         (Color32::from_rgb(0xf8, 0x71, 0x71), Color32::TRANSPARENT, egui::Stroke::new(1.0, Color32::from_rgb(0xef, 0x44, 0x44)))
     };
     let g = ui.painter().layout_no_wrap(label.to_string(), crate::theme::semibold(12.0), ink);
     let (rect, resp) = ui.allocate_exact_size(vec2((g.size().x + 24.0).max(64.0), 30.0), if enabled { Sense::click() } else { Sense::hover() });
     let bg = if enabled && resp.hovered() {
-        if solid { Color32::from_rgb(0xff, 0x5c, 0x52) } else { Color32::from_rgba_unmultiplied(0xef, 0x44, 0x44, 34) }
+        if solid { solid_hover } else { Color32::from_rgba_unmultiplied(0xef, 0x44, 0x44, 34) }
     } else {
         fill
     };
@@ -481,7 +492,7 @@ pub fn segmented_tabs<T: Copy + PartialEq>(ui: &mut egui::Ui, current: &mut T, i
             ui.horizontal(|ui| {
                 for &(value, label, enabled) in items {
                     let active = *current == value;
-                    let ink = if !enabled { p.disabled } else if active { p.accent } else { p.secondary };
+                    let ink = if !enabled { p.disabled } else if active { p.accent_text_on(p.selected) } else { p.secondary };
                     let font = if active { crate::theme::semibold(12.0) } else { crate::theme::medium(12.0) };
                     let g = ui.painter().layout_no_wrap(label.to_string(), font, ink);
                     let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 24.0, 24.0), if enabled { Sense::click() } else { Sense::hover() });
@@ -531,6 +542,28 @@ pub fn switch_row(ui: &mut egui::Ui, on: &mut bool, label: &str, enabled: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A solid danger button's label reads at 4.5:1 on its fill and its hover fill, for the
+    /// built-in error colors and a custom Reverse Cycle color at brightness 0.05 to 1.0.
+    #[test]
+    fn a_solid_danger_button_label_reads_on_any_error_color() {
+        use crate::schemes::{contrast32, native_palette, ColorConfig, Hsb, SCHEMES};
+        for (scheme, _, _) in SCHEMES {
+            let mut errors = vec![native_palette(&ColorConfig { scheme: scheme.into(), ..ColorConfig::default() }).error];
+            for b in [0.05, 0.2, 0.35, 0.5, 0.6, 0.8, 1.0] {
+                for h in [0.0, 30.0, 200.0] {
+                    let mut config = ColorConfig { scheme: scheme.into(), ..ColorConfig::default() };
+                    config.rows.insert("rulerReverse".into(), Hsb { h, s: 0.9, b });
+                    errors.push(native_palette(&config).error);
+                }
+            }
+            for error in errors {
+                let (ink, hover) = solid_danger_colors(error);
+                assert!(contrast32(ink, error) >= 4.5, "{scheme}: ink {ink:?} on {error:?}");
+                assert!(contrast32(ink, hover) >= 4.5, "{scheme}: ink {ink:?} on hover {hover:?}");
+            }
+        }
+    }
 
     fn key_escape_input() -> egui::RawInput {
         egui::RawInput {

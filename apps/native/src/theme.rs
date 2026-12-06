@@ -111,6 +111,24 @@ pub const DARK: Palette = Palette {
     cycle_tint: Color32::from_rgba_unmultiplied_const(0x5a, 0xc8, 0xfa, 0x14),
 };
 
+impl Palette {
+    /// The accent drawn as text on the panel: a dark custom accent is raised to 4.5:1 there.
+    /// The fill (`accent`) stays the color the user picked.
+    pub fn accent_text(&self) -> Color32 {
+        self.accent_text_on(self.panel)
+    }
+
+    /// The accent drawn as text on `bg` (an opaque fill such as `selected`), raised to 4.5:1 on it.
+    pub fn accent_text_on(&self, bg: Color32) -> Color32 {
+        crate::schemes::text_on(self.accent, bg)
+    }
+
+    /// The focus color drawn as text or a focus outline on the panel, raised to 4.5:1 there.
+    pub fn focus_text(&self) -> Color32 {
+        crate::schemes::text_on(self.focus, self.panel)
+    }
+}
+
 /// The palette the app draws with now: `DARK` until a colour scheme replaces it.
 static CURRENT: std::sync::RwLock<Palette> = std::sync::RwLock::new(DARK);
 
@@ -191,7 +209,7 @@ pub(crate) fn visuals_for(p: &Palette) -> Visuals {
     visuals.faint_bg_color = p.grid;
     visuals.code_bg_color = p.control;
     visuals.window_stroke = Stroke::new(1.0, p.border);
-    visuals.hyperlink_color = p.accent;
+    visuals.hyperlink_color = p.accent_text();
     visuals.error_fg_color = p.error;
     visuals.warn_fg_color = p.warning;
     visuals.selection.bg_fill = p.selected;
@@ -211,7 +229,7 @@ pub(crate) fn visuals_for(p: &Palette) -> Visuals {
         w.fg_stroke = Stroke::new(1.0, p.text);
     }
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.secondary);
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, p.focus);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, p.focus_text());
     visuals
 }
 
@@ -260,6 +278,37 @@ mod tests {
         ] {
             assert_eq!(colour, token(name), "--dark-{name}");
         }
+    }
+
+    /// A dark custom accent still reads as text: on the panel, on the selected fill, and as the
+    /// focus color, for every scheme and brightness 0.05 to 1.0 (R-UX-ACCENT-TEXT).
+    #[test]
+    fn a_dark_custom_accent_gives_readable_accent_text() {
+        use crate::schemes::{contrast32, native_palette, ColorConfig, Hsb, SCHEMES};
+        for (scheme, _, _) in SCHEMES {
+            for b in [0.05, 0.1, 0.2, 0.35, 0.5, 0.6, 0.8, 1.0] {
+                for h in [0.0, 120.0, 220.0, 280.0] {
+                    let mut config = ColorConfig { scheme: scheme.into(), ..ColorConfig::default() };
+                    config.rows.insert("accent".into(), Hsb { h, s: 0.9, b });
+                    let p = native_palette(&config);
+                    let text = p.accent_text();
+                    assert!(contrast32(text, p.panel) >= 4.5, "{scheme} h={h} b={b}: accent text {text:?} on panel {:?}", p.panel);
+                    // Every opaque fill accent text is drawn on across the screens.
+                    for (fill_name, fill) in [("canvas", p.canvas), ("chrome", p.chrome), ("control", p.control), ("hover", p.hover), ("selected", p.selected)] {
+                        let on_fill = p.accent_text_on(fill);
+                        assert!(contrast32(on_fill, fill) >= 4.5, "{scheme} h={h} b={b}: accent text {on_fill:?} on {fill_name} {fill:?}");
+                        let focus_on = crate::schemes::text_on(p.focus, fill);
+                        assert!(contrast32(focus_on, fill) >= 4.5, "{scheme} h={h} b={b}: focus {focus_on:?} on {fill_name} {fill:?}");
+                    }
+                    let focus = p.focus_text();
+                    assert!(contrast32(focus, p.panel) >= 4.5, "{scheme} h={h} b={b}: focus {focus:?} on panel {:?}", p.panel);
+                    assert_eq!(visuals_for(&p).hyperlink_color, text, "{scheme} b={b}: links use the accent text");
+                }
+            }
+        }
+        // Obsidian's own accent already reads, so it is drawn unchanged.
+        assert_eq!(DARK.accent_text(), DARK.accent);
+        assert_eq!(DARK.focus_text(), DARK.focus);
     }
 
     /// Recorded from the original: `volumePalette` in ui/src/editor/helpers.js, run with Node for
