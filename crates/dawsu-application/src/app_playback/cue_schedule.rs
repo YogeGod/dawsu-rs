@@ -18,8 +18,37 @@ pub(crate) fn build_cues(
     listen_muted: &[HitKey],
     clip_for: impl Fn(&SampleIdentity) -> Option<Arc<AudioClip>>,
 ) -> (Vec<ScheduledSound>, Vec<drum_vst::DrumMidiCue>) {
-    let (include_hitsounds, include_keysounds) =
-        crate::keysound_ops::transport_cue_visibility(app);
+    build(app, hits, listen_muted, clip_for, true)
+}
+
+/// The cues of an Export target as the written file sounds: every hit at the file's volume,
+/// dry, with no lane mute, solo, gain or transport solo and no keysounds. Hits on lanes routed
+/// to the drum VST still go to it as MIDI cues, as in normal playback.
+pub(crate) fn build_export_preview_cues(
+    app: &Application,
+    hits: &Hitsounds,
+    clip_for: impl Fn(&SampleIdentity) -> Option<Arc<AudioClip>>,
+) -> (Vec<ScheduledSound>, Vec<drum_vst::DrumMidiCue>) {
+    build(app, hits, &[], clip_for, false)
+}
+
+/// `mix` applies the editor's lane mute, solo and gain, mixer strips, transport solos and
+/// keysounds (normal playback); without it every hit plays dry at the file's volume.
+fn build(
+    app: &Application,
+    hits: &Hitsounds,
+    listen_muted: &[HitKey],
+    clip_for: impl Fn(&SampleIdentity) -> Option<Arc<AudioClip>>,
+    mix: bool,
+) -> (Vec<ScheduledSound>, Vec<drum_vst::DrumMidiCue>) {
+    let (include_hitsounds, include_keysounds) = if mix {
+        crate::keysound_ops::transport_cue_visibility(app)
+    } else {
+        (true, false)
+    };
+    let (muted, solo): (&[SampleIdentity], &[SampleIdentity]) = if mix { (&app.muted, &app.solo) } else { (&[], &[]) };
+    let gain_of = |lane: &SampleIdentity| if mix { app.lane_gain(lane) } else { 1.0 };
+    let strip_id = |lane: &SampleIdentity| if mix { app.mixer_fx.strip_id_for_sample(lane) } else { dawsu_audio::STRIP_DRY };
     let mut sounds = Vec::new();
     let mut midi_cues = Vec::new();
     if include_hitsounds {
@@ -38,7 +67,7 @@ pub(crate) fn build_cues(
             }
         };
         let audible = |lane: &SampleIdentity| {
-            !app.muted.contains(lane) && (app.solo.is_empty() || app.solo.contains(lane))
+            !muted.contains(lane) && (solo.is_empty() || solo.contains(lane))
         };
         let routed_vst_note = |lane: &SampleIdentity| -> Option<u8> {
             let vst = app.drum_vst.as_ref()?;
@@ -51,7 +80,7 @@ pub(crate) fn build_cues(
             for (moment_idx, m) in hits.moments().iter().enumerate() {
                 for lane in m.hits().filter(|l| audible(l) && !is_listen_muted(moment_idx, l)) {
                     if let Some(note) = routed_vst_note(lane) {
-                        let lane_gain = app.lane_gain(lane);
+                        let lane_gain = gain_of(lane);
                         let hit_gain = m.hit_volume(lane).clamp(5, 100) as f32 / 100.0;
                         midi_cues.push(drum_vst::DrumMidiCue {
                             at_ms: m.time().ms(),
@@ -63,17 +92,17 @@ pub(crate) fn build_cues(
             }
             midi_cues.sort_by(|a, b| a.at_ms.total_cmp(&b.at_ms));
         }
-        for cue in cue_list_filtered(hits, &app.muted, &app.solo, |moment, lane| {
+        for cue in cue_list_filtered(hits, muted, solo, |moment, lane| {
             is_listen_muted(moment, lane) || routed_vst_note(lane).is_some()
         }) {
-            let lane_gain = app.lane_gain(cue.sample());
+            let lane_gain = gain_of(cue.sample());
             if let Some(clip) = clip_for(cue.sample()) {
                 sounds.push(ScheduledSound {
                     at_ms: cue.time().ms(),
                     end_ms: cue.loop_end().map(|t| t.ms()),
                     clip,
                     gain: cue.gain() as f32 * lane_gain,
-                    strip_id: app.mixer_fx.strip_id_for_sample(cue.sample()),
+                    strip_id: strip_id(cue.sample()),
                 });
             }
         }
@@ -351,6 +380,51 @@ mod tests {
         hits.set_hit_volume(dawsu_hitsounding::MomentId(at), &whistle(), 1);
         assert_eq!(velocity(&app, &hits), drum_vst::gain_to_midi_velocity(0.025));
         assert!(drum_vst::gain_to_midi_velocity(0.025) > drum_vst::gain_to_midi_velocity(0.005));
+    }
+
+    /// IDEA-9 review: the Export preview sounds like the file Export writes. It ignores the
+    /// editor's lane mute, solo and gain, mixer strips, transport solos and keysounds, and still
+    /// routes drum VST lanes to MIDI.
+    #[test]
+    fn export_preview_cues_ignore_the_editor_mix_and_keep_vst_routing() {
+        let scratch = Scratch::new("cue-schedule-export-preview");
+        let mut app = fixture(&scratch);
+        app.set_keysounds_playback(true);
+        let track = app.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+        let tid = track["activeTrackId"].as_u64().unwrap();
+        app.keysounds_action(&serde_json::json!({
+            "kind": "add_note", "trackId": tid, "startMs": 1200.0, "endMs": 1300.0, "pitch": 60, "velocity": 100
+        }))
+        .unwrap();
+        assert!(!crate::keysound_ops::scheduled_keysound_cues(&app).is_empty(), "the open document has keysounds");
+        app.muted.push(normal());
+        app.solo.push(clap());
+        app.song_solo = true;
+        app.set_lane_gain(whistle(), 0.5);
+
+        let hits = app.document().unwrap().composer.hitsounds().clone();
+        let (sounds, midi) = super::build_export_preview_cues(&app, &hits, |id| app.samples.get(id).cloned());
+        let hit = |sound: &str| format!("Standard {{ set: Normal, sound: {sound}, index: CustomIndex(0) }}");
+        assert_eq!(
+            describe(&app, &sounds),
+            [
+                format!("1000|None|1|0|{}", hit("Hit(Normal)")),
+                format!("1500|None|1|0|{}", hit("Hit(Normal)")),
+                format!("1500|None|1|0|{}", hit("Hit(Clap)")),
+                format!("2000|None|1|0|{}", hit("Hit(Normal)")),
+                format!("2000|Some(3000.0)|1|0|{}", hit("Slider(Slide)")),
+                format!("2500|None|1|0|{}", hit("Slider(Tick)")),
+                format!("3000|None|1|0|{}", hit("Hit(Normal)")),
+                format!("3000|None|1|0|{}", hit("Hit(Normal)")),
+            ],
+            "every hit at file volume, dry, no mute, solo, listen mute or keysound"
+        );
+        assert_eq!(midi, [drum_vst::DrumMidiCue { at_ms: 3000.0, note: 42, velocity: 127 }], "VST hit at file volume");
+
+        // Normal playback under the same state still applies the editor's mix.
+        let (normal_sounds, normal_midi) = cues_from_open(&app, &[]);
+        assert_ne!(describe(&app, &normal_sounds), describe(&app, &sounds));
+        assert!(normal_midi.is_empty(), "the clap solo silences the whistle's VST note in normal playback");
     }
 
     #[test]

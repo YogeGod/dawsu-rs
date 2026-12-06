@@ -388,8 +388,8 @@ impl Application {
         Ok(())
     }
 
-    /// The audio and drum VST MIDI cues of one Export target, built like normal playback's
-    /// (`cue_schedule::build_cues`), with the preview's staged sample mixes played first.
+    /// The audio and drum VST MIDI cues of one Export target as the written file sounds
+    /// (`cue_schedule::build_export_preview_cues`), with the preview's staged sample mixes first.
     fn export_target_cues(
         &self,
         target_path: &std::path::Path,
@@ -428,7 +428,7 @@ impl Application {
                 }
             }
         }
-        Ok(crate::app_playback::cue_schedule::build_cues(self, &hits, &[], |id| {
+        Ok(crate::app_playback::cue_schedule::build_export_preview_cues(self, &hits, |id| {
             let staged = match id {
                 dawsu_foundation::SampleIdentity::File(name) => staged_clips.get(&name.to_ascii_lowercase()).cloned(),
                 _ => None,
@@ -1468,6 +1468,13 @@ mod tests {
         assert_eq!(sounds.iter().map(|s| s.at_ms).collect::<Vec<_>>(), [4000.0, 4500.0], "the routed whistle is MIDI, not audio");
         let whistle_clip = app.samples.get(&whistle).unwrap();
         assert!(!sounds.iter().any(|s| Arc::ptr_eq(&s.clip, whistle_clip)));
+        // The preview sounds like the written file: an editor lane mute and gain do not apply.
+        app.muted.push(normal.clone());
+        app.set_lane_gain(whistle.clone(), 0.5);
+        let (sounds, midi) = app.export_target_cues(&set.target).unwrap();
+        assert_eq!(sounds.iter().map(|s| (s.at_ms, s.gain)).collect::<Vec<_>>(), [(4000.0, 1.0), (4500.0, 1.0)]);
+        assert_eq!(midi, expected);
+        app.muted.clear();
 
         app.stop_export_listen();
         assert_eq!(vst_times(&app), [1000.0], "Stop gives the drum VST the open difficulty back");
