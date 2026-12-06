@@ -825,7 +825,7 @@ impl MixFiles {
                         (SampleIdentity::File(name), staged)
                     }
                 };
-                self.staged.push(crate::default_copies::marked(staged, layers, [source, &*target], crate::default_copies::Kind::Hit));
+                self.staged.push(if layers.iter().any(|(lane, _)| is_synthetic_silent_normal(lane, silent_normal_index)) { staged } else { crate::default_copies::marked(staged, layers, [source, &*target], crate::default_copies::Kind::Hit) });
                 rendered.insert(key, sample.clone());
                 sample
             };
@@ -1088,7 +1088,7 @@ pub(super) fn stage_timed_copy_with_options(
                     existing.iter(),
                     &mut names,
                 )?;
-                staged.push(crate::default_copies::marked(mix, layers, [source; 2], crate::default_copies::Kind::Timed));
+                staged.push(mix);
                 name
             };
             rendered.insert(layers, name.clone());
