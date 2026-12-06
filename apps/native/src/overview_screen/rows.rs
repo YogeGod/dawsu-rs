@@ -13,6 +13,7 @@
 use super::view::{self, Mapping};
 use dawsu_application::Application;
 use dawsu_application::mapset_overview::{DiffSummary, MapsetOverview, OverviewHit, RowStatus, Tier};
+use crate::theme::Palette;
 use eframe::egui::{self, Color32, Mesh, Rect, pos2};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -21,14 +22,24 @@ use std::time::Duration;
 
 /// The most lane rows a region shows (as the editor's `overview_dots`).
 pub(crate) const MAX_LANE_ROWS: usize = 10;
-/// The faint lane guide lines.
-pub(crate) const GUIDE: Color32 = Color32::from_rgba_unmultiplied_const(0xff, 0xff, 0xff, 26);
+/// The faint lane guide lines' opacity over the palette's text color.
+const GUIDE_ALPHA: u8 = 26;
 /// The region fill's opacity over the tier color.
 pub(crate) const REGION_ALPHA: f32 = 0.3;
 /// Expert+ (fill 0x1a1a1a) vanishes on the dark canvas: its region gets a violet rim instead.
 pub(crate) const EXPERT_PLUS_RIM: Color32 = Color32::from_rgb(0x8b, 0x57, 0xf8);
-/// Expert+ region fill: a violet shade slightly lighter than the canvas.
-pub(crate) const EXPERT_PLUS_FILL: Color32 = Color32::from_rgb(0x1d, 0x18, 0x2b);
+/// Expert+ region fill: the violet rim at this opacity over the canvas, so it stays just lighter
+/// than the canvas on every color scheme (#1d182b on Obsidian).
+const EXPERT_PLUS_ALPHA: f32 = 0.12;
+/// The Master region's fill opacity: a deeper, darker gold than the Hard tier's region.
+const MASTER_ALPHA: f32 = 0.15;
+/// How far the top bar color under the Master fill is shaded toward black first, so the Master
+/// gold stays darker than the Hard tier's on schemes with a light top bar.
+const MASTER_SHADE: f32 = 0.5;
+/// The Master region's rim width; tier regions get a 1 px rim.
+pub(crate) const MASTER_RIM_W: f32 = 2.0;
+/// The least contrast every volume mark color keeps on a region fill (WCAG 1.4.11).
+pub(crate) const MARK_CONTRAST: f64 = 3.0;
 /// A mark's height in points at 1x; it grows to 5 at 3x and above, never past the lane height - 1.
 const MARK_H: f32 = 3.0;
 /// Repaint while the summary job runs (M4).
@@ -80,7 +91,7 @@ pub(crate) fn mark_width(zoom: f32) -> f32 {
 /// bars start at the hit's time (their left edge), every edge on a physical pixel. Hits outside
 /// the visible time are skipped; marks on the same pixel column of a lane merge into one (the
 /// loudest). `inside` is the region's lane area; returns the mesh and how many bars it holds.
-pub(crate) fn row_mesh(marks: &RowMarks, inside: Rect, m: &Mapping, pixels_per_point: f32, zoom: f32) -> (Mesh, usize) {
+pub(crate) fn row_mesh(marks: &RowMarks, inside: Rect, m: &Mapping, pixels_per_point: f32, zoom: f32, guide: Color32) -> (Mesh, usize) {
     let mut mesh = Mesh::default();
     let n = marks.lanes.len();
     if n == 0 || !m.valid() || inside.height() <= 0.0 || inside.width() <= 0.0 {
@@ -97,7 +108,7 @@ pub(crate) fn row_mesh(marks: &RowMarks, inside: Rect, m: &Mapping, pixels_per_p
     if right > left {
         for lane in 0..n {
             let y = px(centre(lane)).floor();
-            mesh.add_colored_rect(Rect::from_min_max(pos2(pt(left), pt(y)), pos2(pt(right), pt(y + 1.0))), GUIDE);
+            mesh.add_colored_rect(Rect::from_min_max(pos2(pt(left), pt(y)), pos2(pt(right), pt(y + 1.0))), guide);
         }
     }
     let zoom = if zoom.is_finite() { zoom } else { 1.0 };
@@ -256,16 +267,62 @@ pub(crate) fn tier_colors(tier: Tier) -> (Color32, Color32) {
     }
 }
 
-/// A difficulty region's fill and 1 px rim: the tier color at `REGION_ALPHA` with a rim in the
-/// tier color; Expert+ gets a violet rim and a fill just lighter than the canvas.
-pub(crate) fn region_colors(tier: Tier) -> (Color32, Color32) {
+/// A difficulty region's opaque fill and 1 px rim on the canvas: the tier color at `REGION_ALPHA`
+/// with a rim in the tier color; Expert+ gets a violet rim and a fill just lighter than the canvas.
+/// The fill stays dark enough for every volume mark to keep `MARK_CONTRAST` on it (`region_fill`).
+pub(crate) fn region_colors(tier: Tier, p: &Palette) -> (Color32, Color32) {
     match tier {
-        Tier::ExpertPlus => (EXPERT_PLUS_FILL, EXPERT_PLUS_RIM),
+        Tier::ExpertPlus => (region_fill(EXPERT_PLUS_RIM, EXPERT_PLUS_ALPHA, p.canvas), EXPERT_PLUS_RIM),
         tier => {
             let color = tier_colors(tier).0;
-            (color.gamma_multiply(REGION_ALPHA), color)
+            (region_fill(color, REGION_ALPHA, p.canvas), color)
         }
     }
+}
+
+/// The Master region's opaque fill and rim on the top bar (`p.ruler`): the warning gold at
+/// `MASTER_ALPHA` over the top bar shaded by `MASTER_SHADE`, a deeper gold that reads darker than
+/// the Hard tier's region; drawn with a `MASTER_RIM_W` rim in the warning gold.
+pub(crate) fn master_region_colors(p: &Palette) -> (Color32, Color32) {
+    (region_fill(p.warning, MASTER_ALPHA, p.ruler.lerp_to_gamma(Color32::BLACK, MASTER_SHADE)), p.warning)
+}
+
+/// The faint lane guide line: the palette's text color at low opacity, so it shows on every scheme.
+pub(crate) fn guide_color(p: &Palette) -> Color32 {
+    Color32::from_rgba_unmultiplied(p.text.r(), p.text.g(), p.text.b(), GUIDE_ALPHA)
+}
+
+/// The three volume mark colors (`timeline::overview_colour`, one per legend band).
+pub(crate) fn mark_colors() -> [Color32; 3] {
+    super::LEGEND.map(|(volume, _)| crate::timeline::overview_colour(volume))
+}
+
+/// `color` at `alpha` over `under`, as one opaque color. The opacity is lowered (in steps of 0.01)
+/// until every volume mark keeps `MARK_CONTRAST` on the result, so a lighter color scheme keeps
+/// readable marks; on the default scheme the look is the plain `alpha` blend.
+pub(crate) fn region_fill(color: Color32, alpha: f32, under: Color32) -> Color32 {
+    let marks = mark_colors();
+    let steps = (alpha.clamp(0.0, 1.0) * 100.0).round() as u32;
+    (0..=steps)
+        .rev()
+        .map(|step| under.lerp_to_gamma(color, step as f32 / 100.0))
+        .find(|fill| marks.iter().all(|&mark| contrast(mark, *fill) >= MARK_CONTRAST))
+        .unwrap_or(under)
+}
+
+/// WCAG relative luminance of an opaque color.
+pub(crate) fn luminance(c: Color32) -> f64 {
+    let lin = |v: u8| {
+        let s = f64::from(v) / 255.0;
+        if s <= 0.039_28 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+}
+
+/// WCAG contrast ratio of two opaque colors.
+pub(crate) fn contrast(a: Color32, b: Color32) -> f64 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 /// The lane row (from 0) and the row count a lane slot draws on, of `lanes` lanes: the editor's
@@ -298,6 +355,9 @@ mod tests {
         mesh.vertices.chunks(4).map(|v| (Rect::from_points(&v.iter().map(|v| v.pos).collect::<Vec<_>>()), v[0].color)).collect()
     }
 
+    /// The guide color the mesh tests pass (Obsidian's text at the guide opacity).
+    const GUIDE: Color32 = Color32::from_rgba_unmultiplied_const(0xf5, 0xf5, 0xf7, GUIDE_ALPHA);
+
     fn bars(mesh: &Mesh) -> Vec<(Rect, Color32)> {
         rects(mesh).into_iter().filter(|(_, c)| *c != GUIDE).collect()
     }
@@ -318,7 +378,7 @@ mod tests {
         let marks = row_marks(&hits);
         assert_eq!(marks.rows, vec![0, 1, 2]);
         let m = mapping(1.0, duration);
-        let (mesh, drawn) = row_mesh(&marks, INSIDE, &m, 1.0, 1.0);
+        let (mesh, drawn) = row_mesh(&marks, INSIDE, &m, 1.0, 1.0, GUIDE);
         assert_eq!(drawn, 5);
         // Three guide lines, one per lane, 1 px tall, across the whole region.
         let guides: Vec<Rect> = rects(&mesh).into_iter().filter(|(_, c)| *c == GUIDE).map(|(r, _)| r).collect();
@@ -335,8 +395,8 @@ mod tests {
         // A 1x mark is a 1 px tick, 3 px tall.
         assert!(bars(&mesh).iter().all(|(r, _)| r.width() == 1.0 && r.height() == 3.0));
         // No lanes, no duration: nothing.
-        assert_eq!(row_mesh(&row_marks(&[]), INSIDE, &m, 1.0, 1.0).1, 0);
-        assert!(row_mesh(&marks, INSIDE, &mapping(1.0, 0.0), 1.0, 1.0).0.is_empty());
+        assert_eq!(row_mesh(&row_marks(&[]), INSIDE, &m, 1.0, 1.0, GUIDE).1, 0);
+        assert!(row_mesh(&marks, INSIDE, &mapping(1.0, 0.0), 1.0, 1.0, GUIDE).0.is_empty());
     }
 
     /// Only lane rows with hits show, and each gets the full share of the region's height.
@@ -346,7 +406,7 @@ mod tests {
         let hits = [hit(1000.0, 80, 1), hit(2000.0, 80, 1 << 13)];
         let marks = row_marks(&hits);
         assert_eq!(marks.rows, vec![0, 9]);
-        let (mesh, _) = row_mesh(&marks, INSIDE, &mapping(1.0, 10_000.0), 1.0, 1.0);
+        let (mesh, _) = row_mesh(&marks, INSIDE, &mapping(1.0, 10_000.0), 1.0, 1.0, GUIDE);
         let guides: Vec<f32> = rects(&mesh).into_iter().filter(|(_, c)| *c == GUIDE).map(|(r, _)| r.top()).collect();
         assert_eq!(guides, vec![(INSIDE.top() + 10.0).floor(), (INSIDE.top() + 30.0).floor()]);
     }
@@ -381,13 +441,13 @@ mod tests {
         let loud = crate::timeline::overview_colour(90);
         let m = mapping(1.0, 10_000.0);
         for hits in [[hit(5000.0, 90, 1), hit(5001.0, 20, 1)], [hit(5000.0, 20, 1), hit(5001.0, 90, 1)]] {
-            let (mesh, drawn) = row_mesh(&row_marks(&hits), INSIDE, &m, 1.0, 1.0);
+            let (mesh, drawn) = row_mesh(&row_marks(&hits), INSIDE, &m, 1.0, 1.0, GUIDE);
             assert_eq!(drawn, 1, "one mark per lane and pixel column");
             assert_eq!(bars(&mesh)[0].1, loud);
         }
         // Overlapping bars at 8x, 1 px apart: the loud one is drawn last, on top.
         let m = mapping(8.0, 10_000.0);
-        let (mesh, drawn) = row_mesh(&row_marks(&[hit(5000.0, 90, 1), hit(5001.3, 20, 1)]), INSIDE, &m, 1.0, 8.0);
+        let (mesh, drawn) = row_mesh(&row_marks(&[hit(5000.0, 90, 1), hit(5001.3, 20, 1)]), INSIDE, &m, 1.0, 8.0, GUIDE);
         assert_eq!(drawn, 2);
         assert_eq!(bars(&mesh).last().unwrap().1, loud);
         assert!(bars(&mesh).iter().all(|(r, _)| r.width() == 6.0 && r.height() == 5.0), "{:?}", bars(&mesh));
@@ -399,7 +459,7 @@ mod tests {
         let hits: Vec<OverviewHit> = (0..50).map(|i| hit(37.3 * f64::from(i) + 11.1, 60, 1 << (i % 3))).collect();
         for (ppp, zoom) in [(1.25, 1.0), (1.5, 3.3), (2.0, 8.0)] {
             let m = mapping(zoom, 2000.0);
-            let (mesh, _) = row_mesh(&row_marks(&hits), INSIDE, &m, ppp, zoom);
+            let (mesh, _) = row_mesh(&row_marks(&hits), INSIDE, &m, ppp, zoom, GUIDE);
             assert!(!mesh.is_empty());
             for v in &mesh.vertices {
                 for c in [v.pos.x * ppp, v.pos.y * ppp] {
@@ -421,7 +481,7 @@ mod tests {
             let m = mapping(zoom, duration);
             let (start, end) = m.window();
             let started = std::time::Instant::now();
-            let meshes: Vec<(Mesh, usize)> = rows.iter().map(|marks| row_mesh(marks, INSIDE, &m, 1.0, zoom)).collect();
+            let meshes: Vec<(Mesh, usize)> = rows.iter().map(|marks| row_mesh(marks, INSIDE, &m, 1.0, zoom, GUIDE)).collect();
             let took = started.elapsed();
             println!("6 rows x 2000 hits at {zoom}x: {:.3} ms, {} vertices", took.as_secs_f64() * 1000.0, meshes.iter().map(|(m, _)| m.vertices.len()).sum::<usize>());
             for ((mesh, drawn), marks) in meshes.iter().zip(&rows) {
@@ -437,19 +497,95 @@ mod tests {
 
     #[test]
     fn expert_plus_region_shows_on_the_canvas() {
-        fn luminance(c: Color32) -> f64 {
+        let p = crate::theme::DARK;
+        let canvas = p.canvas;
+        let (fill, rim) = region_colors(Tier::ExpertPlus, &p);
+        let rim_contrast = contrast(rim, canvas);
+        assert!(rim_contrast >= 3.0, "rim contrast {rim_contrast:.2}:1");
+        assert!(luminance(fill) > luminance(canvas), "the fill is lighter than the canvas");
+        assert_eq!(region_colors(Tier::Hard, &p).1, tier_colors(Tier::Hard).0);
+    }
+
+    const TIERS: [Tier; 7] = [Tier::Easy, Tier::Normal, Tier::Hard, Tier::Insane, Tier::Expert, Tier::ExpertPlus, Tier::Unrated];
+
+    /// Every built-in color scheme (`schemes.rs` presets), by id.
+    fn presets() -> Vec<(&'static str, Palette)> {
+        crate::schemes::SCHEMES.iter().map(|(id, _, _)| (*id, crate::schemes::native_palette(&crate::schemes::ColorConfig { scheme: (*id).into(), rows: Default::default() }))).collect()
+    }
+
+    /// Every volume mark color keeps 3:1 on every region fill it can sit on (WCAG 1.4.11), on every
+    /// built-in scheme; on the default scheme the fills stay the owner-approved 30 % tier blend.
+    #[test]
+    fn volume_marks_keep_3_to_1_on_every_region_fill() {
+        for (id, p) in presets() {
+            let fills: Vec<(String, Color32)> = TIERS.iter().map(|&t| (format!("{t:?}"), region_colors(t, &p).0)).chain([("Master".to_string(), master_region_colors(&p).0)]).collect();
+            for (name, fill) in &fills {
+                let worst = mark_colors().iter().map(|&mark| contrast(mark, *fill)).fold(f64::INFINITY, f64::min);
+                println!("{id:>9} {name:>10} fill {fill:?} worst mark {worst:.2}:1");
+                assert!(worst >= MARK_CONTRAST, "{id} {name}: a volume mark reads at {worst:.2}:1 on the region fill");
+            }
+        }
+        let p = crate::theme::DARK;
+        for tier in TIERS.into_iter().filter(|t| *t != Tier::ExpertPlus) {
+            assert_eq!(region_colors(tier, &p).0, p.canvas.lerp_to_gamma(tier_colors(tier).0, REGION_ALPHA), "{tier:?}: the default look keeps the 30 % fill");
+        }
+    }
+
+    /// CIE76 color difference of two opaque sRGB colors (CIELAB, D65); about 2.3 is just noticeable.
+    fn delta_e(a: Color32, b: Color32) -> f64 {
+        fn lab(c: Color32) -> [f64; 3] {
             let lin = |v: u8| {
                 let s = f64::from(v) / 255.0;
-                if s <= 0.039_28 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+                if s <= 0.040_45 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
             };
-            0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+            let (r, g, b) = (lin(c.r()), lin(c.g()), lin(c.b()));
+            let x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.950_47;
+            let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            let z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.088_83;
+            let f = |t: f64| if t > 216.0 / 24_389.0 { t.cbrt() } else { (24_389.0 / 27.0 * t + 16.0) / 116.0 };
+            [116.0 * f(y) - 16.0, 500.0 * (f(x) - f(y)), 200.0 * (f(y) - f(z))]
         }
-        let canvas = crate::theme::palette().canvas;
-        let (fill, rim) = region_colors(Tier::ExpertPlus);
-        let contrast = (luminance(rim) + 0.05) / (luminance(canvas) + 0.05);
-        assert!(contrast >= 3.0, "rim contrast {contrast:.2}:1");
-        assert!(luminance(fill) > luminance(canvas), "the fill is lighter than the canvas");
-        assert_eq!(region_colors(Tier::Hard).1, tier_colors(Tier::Hard).0);
+        let (a, b) = (lab(a), lab(b));
+        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+    }
+
+    /// The Master region is not the Hard tier's gold: a deeper, darker fill clearly apart in color
+    /// (CIE76 dE >= 10, at least 1.25:1 darker) and a wider rim, on every built-in scheme.
+    #[test]
+    fn master_region_is_apart_from_the_hard_tier() {
+        let mut alike = Vec::new();
+        for (id, p) in presets() {
+            let (master, _) = master_region_colors(&p);
+            let (hard, _) = region_colors(Tier::Hard, &p);
+            let apart = delta_e(master, hard);
+            println!("{id:>9} Master {master:?} Hard {hard:?} dE {apart:.1} {:.2}:1", contrast(master, hard));
+            if apart < 10.0 || luminance(master) >= luminance(hard) || contrast(master, hard) < 1.25 {
+                alike.push(format!("{id}: dE {apart:.1}, {:.2}:1", contrast(master, hard)));
+            }
+        }
+        assert!(alike.is_empty(), "Master fill reads like the Hard fill (CIE76 dE < 10, or not darker by 1.25:1): {alike:?}");
+        // The Master rim is wider than a tier region's 1 px rim.
+        const { assert!(MASTER_RIM_W > 1.0) };
+    }
+
+    /// The guide lines and the Expert+ fill come from the palette and show on every built-in scheme.
+    #[test]
+    fn guide_and_expert_plus_fill_show_on_every_scheme() {
+        let dark = crate::theme::DARK;
+        let ep = region_colors(Tier::ExpertPlus, &dark).0;
+        let near = |a: u8, b: u8| a.abs_diff(b) <= 1;
+        assert!(near(ep.r(), 0x1d) && near(ep.g(), 0x18) && near(ep.b(), 0x2b), "Obsidian keeps the approved Expert+ fill, got {ep:?}");
+        for (id, p) in presets() {
+            let (fill, _) = region_colors(Tier::ExpertPlus, &p);
+            assert!(luminance(fill) > luminance(p.canvas), "{id}: the Expert+ fill is lighter than the canvas");
+            let guide = guide_color(&p);
+            assert_eq!(guide.a(), GUIDE_ALPHA);
+            let fills = TIERS.iter().map(|&t| region_colors(t, &p).0).chain([master_region_colors(&p).0]);
+            for fill in fills {
+                let over = fill.lerp_to_gamma(Color32::from_rgb(p.text.r(), p.text.g(), p.text.b()), f32::from(GUIDE_ALPHA) / 255.0);
+                assert!(contrast(over, fill) >= 1.1, "{id}: the guide line vanishes on {fill:?}");
+            }
+        }
     }
 
     fn summary(revision: u64) -> DiffSummary {
