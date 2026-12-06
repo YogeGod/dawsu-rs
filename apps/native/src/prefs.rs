@@ -51,6 +51,11 @@ fn save_result(failing: &std::sync::atomic::AtomicBool, what: &str, result: Resu
     }
 }
 
+/// Set when a footer reset asks its question, so Cancel takes keyboard focus once.
+fn confirm_focus() -> egui::Id {
+    egui::Id::unique("prefs-confirm-focus")
+}
+
 /// Applies `config` at once and saves it; a failed save shows one toast per failure streak.
 fn save_colours(ctx: &egui::Context, app: &Application, config: &crate::schemes::ColorConfig) {
     static FAILING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -397,9 +402,14 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
             };
             if let (Some((_, Some((question, confirm)))), Some(_)) = (reset, state.confirm_reset) {
                 ui.label(RichText::new(question).color(crate::theme::palette().secondary));
-                if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                let cancel = crate::chrome::secondary_button(ui, "Cancel", true);
+                // Keyboard focus starts on the safe choice when the question opens.
+                if ui.ctx().data_mut(|d| d.remove_temp::<bool>(confirm_focus())).is_some() {
+                    cancel.request_focus();
+                }
+                if cancel.clicked() {
                     state.confirm_reset = None;
-                } else if crate::chrome::secondary_button(ui, confirm, true).clicked() {
+                } else if crate::chrome::danger_button(ui, confirm, true, true).clicked() {
                     state.confirm_reset = None;
                     if state.tab == "colours" {
                         state.colour_row = None;
@@ -415,6 +425,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
             {
                 if confirm.is_some() {
                     state.confirm_reset = Some(state.tab);
+                    ui.ctx().data_mut(|d| d.insert_temp(confirm_focus(), true));
                 } else {
                     ui.ctx().set_zoom_factor(1.0);
                 }
@@ -468,7 +479,7 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
                 ui.label(RichText::new(format!("You are up to date (latest: v{}).", info.latest_version)).color(p.play));
             }
             Ok(info) => {
-                ui.label(RichText::new(format!("Update available: v{}", info.latest_version)).strong().color(p.accent));
+                ui.label(RichText::new(format!("Update available: v{}", info.latest_version)).strong().color(crate::schemes::text_on(p.accent, p.panel)));
                 if !info.notes.trim().is_empty() {
                     egui::Frame::new().fill(p.chrome).corner_radius(4).inner_margin(8).show(ui, |ui| {
                         let preview: String = info.notes.chars().take(400).collect();
@@ -1089,6 +1100,7 @@ mod tests {
             click(&mut harness, "Reset all");
             assert_eq!(keys(&harness), custom, "the reset button alone changes nothing");
             assert!(harness.query_by_label("Reset every shortcut to its preset keys?").is_some(), "it asks first");
+            assert!(harness.get_by_label("Cancel").is_focused(), "keyboard focus starts on Cancel");
             click(&mut harness, "Cancel");
             assert_eq!(keys(&harness), custom, "Cancel keeps the shortcuts");
             assert!(harness.query_by_label("Reset all shortcuts").is_none());

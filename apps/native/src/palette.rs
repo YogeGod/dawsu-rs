@@ -305,10 +305,11 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
                         painter.galley(egui::pos2(x, rect.center().y - label_g.size().y * 0.5), label_g.clone(), p.text);
                         x += label_g.size().x + 8.0;
                         if is_recent {
-                            let bg = painter.layout_no_wrap("Recent".into(), crate::theme::semibold(10.0), p.accent);
+                            let recent_ink = crate::schemes::text_on(p.accent, p.control);
+                            let bg = painter.layout_no_wrap("Recent".into(), crate::theme::semibold(10.0), recent_ink);
                             let pr = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 9.0), egui::vec2(bg.size().x + 12.0, 18.0));
                             painter.rect_filled(pr, egui::CornerRadius::same(9), p.control);
-                            painter.galley(egui::pos2(pr.center().x - bg.size().x * 0.5, pr.center().y - bg.size().y * 0.5), bg, p.accent);
+                            painter.galley(egui::pos2(pr.center().x - bg.size().x * 0.5, pr.center().y - bg.size().y * 0.5), bg, recent_ink);
                         }
                         let mut rx = rect.right() - 10.0;
                         if let Some(key) = entry.keys.first().filter(|k| !k.is_empty()) {

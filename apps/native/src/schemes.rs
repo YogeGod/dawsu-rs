@@ -448,24 +448,38 @@ pub fn native_palette(config: &ColorConfig) -> Palette {
         cycle_tint: c(&r, "loop", DARK.cycle_tint),
         ..DARK
     };
-    // Custom Accent and Reverse Cycle colors read as text on the panel: keep them at 4.5:1 and
-    // give the accent the ink that reads on it. Built-in schemes keep their hand-tuned colors.
-    let panel = &chrome_src["panel"];
+    // A custom Accent stays the fill the user picked; its ink is black or white, whichever reads
+    // better, and the hover fill moves away from that ink so the label stays readable.
+    // The Reverse Cycle row also sets the error text: keep that at 4.5:1 on the panel (the ruler
+    // keeps the picked color). Built-in schemes keep their hand-tuned colors.
     if config.rows.contains_key("accent") {
-        let accent = text_floor(&chrome_src["accent"], panel);
-        palette.accent = swatch(&accent);
-        palette.accent_ink = swatch(ink_for(&accent));
+        let accent = palette.accent;
+        palette.accent_ink = if contrast32(Color32::BLACK, accent) >= contrast32(Color32::WHITE, accent) { Color32::BLACK } else { Color32::WHITE };
+        palette.focus = accent.lerp_to_gamma(if palette.accent_ink == Color32::BLACK { Color32::WHITE } else { Color32::BLACK }, 0.15);
     }
     if config.rows.contains_key("rulerReverse") {
-        palette.error = swatch(&text_floor(&chrome_src["reverse"], panel));
+        palette.error = swatch(&text_floor(&chrome_src["reverse"], &chrome_src["panel"]));
     }
     palette
 }
 
+fn hex32(c: Color32) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+}
+
+/// WCAG contrast of two opaque colors.
+pub(crate) fn contrast32(a: Color32, b: Color32) -> f64 {
+    contrast(&hex32(a), &hex32(b))
+}
+
+/// `fg` as text on `bg`: moved toward `bg`'s ink just far enough to read at 4.5:1.
+pub(crate) fn text_on(fg: Color32, bg: Color32) -> Color32 {
+    swatch(&text_floor(&hex32(fg), &hex32(bg)))
+}
+
 /// The first of `inks` that reads at 4.5:1 on `bg`, else the one with the most contrast.
 pub(crate) fn readable_ink(bg: Color32, inks: &[Color32]) -> Color32 {
-    let hex = |c: Color32| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
-    let score = |c: Color32| contrast(&hex(c), &hex(bg));
+    let score = |c: Color32| contrast32(c, bg);
     inks.iter().copied().find(|c| score(*c) >= 4.5).or_else(|| inks.iter().copied().max_by(|a, b| score(*a).total_cmp(&score(*b)))).unwrap_or(bg)
 }
 
@@ -661,16 +675,24 @@ mod tests {
         format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
     }
 
-    /// A dark custom Accent still gets readable ink, and reads as text on the panel.
+    /// A dark custom Accent keeps the picked fill and still gets readable ink, on hover too;
+    /// drawn as text on the panel it reads at 4.5:1.
     #[test]
     fn a_dark_custom_accent_gets_readable_ink_and_text() {
         for (scheme, _, _) in SCHEMES {
-            for b in [0.05, 0.2, 0.35, 0.6, 1.0] {
+            for b in [0.05, 0.2, 0.35, 0.6, 0.8, 1.0] {
+                let picked = Hsb { h: 220.0, s: 0.9, b };
                 let mut config = ColorConfig { scheme: scheme.into(), ..ColorConfig::default() };
-                config.rows.insert("accent".into(), Hsb { h: 220.0, s: 0.9, b });
+                config.rows.insert("accent".into(), picked);
                 let p = native_palette(&config);
-                assert!(contrast(&css(p.accent_ink), &css(p.accent)) >= 4.5, "{scheme} b={b}: ink {:?} on {:?}", p.accent_ink, p.accent);
-                assert!(contrast(&css(p.accent), &css(p.panel)) >= 4.5, "{scheme} b={b}: accent {:?} on panel {:?}", p.accent, p.panel);
+                assert_eq!(css(p.accent), hsb_to_hex(picked, None), "{scheme} b={b}: the fill is the picked color");
+                let (black, white) = (contrast32(Color32::BLACK, p.accent), contrast32(Color32::WHITE, p.accent));
+                assert_eq!(p.accent_ink, if black >= white { Color32::BLACK } else { Color32::WHITE }, "{scheme} b={b}: the better of black and white");
+                assert!(contrast32(p.accent_ink, p.accent) >= 4.5, "{scheme} b={b}: ink {:?} on {:?}", p.accent_ink, p.accent);
+                assert!(contrast32(p.accent_ink, p.focus) >= 4.5, "{scheme} b={b}: hover ink {:?} on {:?}", p.accent_ink, p.focus);
+                assert!(contrast32(p.accent_ink, p.focus) >= contrast32(p.accent_ink, p.accent), "{scheme} b={b}: hover moves away from the ink");
+                let text = text_on(p.accent, p.panel);
+                assert!(contrast32(text, p.panel) >= 4.5, "{scheme} b={b}: accent text {text:?} on panel {:?}", p.panel);
             }
         }
     }
