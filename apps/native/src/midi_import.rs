@@ -13,9 +13,22 @@ pub fn import_args(path: &str, tracks: &[usize], use_beatmap_tempo: bool, offset
     MidiImportOptions { path: path.into(), tracks, use_beatmap_tempo, offset_ms: offset, snap, follow_volume }
 }
 
-/// `importToast`'s body: how many hits were added and skipped, and how to undo.
+/// The Offset field as a number of ms: empty is 0, text that is no finite number is `None`.
+pub fn parse_offset(offset_ms: &str) -> Option<f64> {
+    let trimmed = offset_ms.trim();
+    if trimmed.is_empty() {
+        return Some(0.0);
+    }
+    trimmed.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// `importToast`'s body: how many hits were added and skipped, and how to undo. With no hit
+/// added nothing was changed, so there is nothing to undo (UX review M2).
 pub fn import_message(added: usize, skipped: usize) -> String {
     let skipped = if skipped > 0 { format!(" ({skipped} skipped)") } else { String::new() };
+    if added == 0 {
+        return format!("No hits added{skipped}.");
+    }
     format!("Added {added} hit{}{skipped}. Press Ctrl+Z to undo.", if added == 1 { "" } else { "s" })
 }
 
@@ -51,6 +64,7 @@ impl MidiImport {
         self.open
     }
 
+
     pub fn show(&mut self, ctx: &egui::Context, app: &mut Application, drums: &DrumView) {
         if !self.open {
             return;
@@ -63,7 +77,8 @@ impl MidiImport {
         spec.header_h = 50.0;
         spec.max_height = 540.0;
         spec.body_margin = egui::Margin::symmetric(20, 18);
-        let can_import = self.info.is_some() && !self.selected.is_empty() && !app.is_busy();
+        let offset_ok = parse_offset(&self.offset_ms).is_some();
+        let can_import = self.info.is_some() && !self.selected.is_empty() && offset_ok && !app.is_busy();
         crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
             m.body(|ui| {
                 ui.spacing_mut().item_spacing.y = 12.0;
@@ -114,6 +129,9 @@ impl MidiImport {
                 ui.horizontal(|ui| {
                     ui.label("Offset (ms)");
                     ui.add(egui::TextEdit::singleline(&mut self.offset_ms).desired_width(64.0));
+                    if !offset_ok {
+                        ui.label(RichText::new("Type a number of ms, such as -12 or 30.").size(11.5).color(p.error));
+                    }
                 });
                 crate::chrome::switch_row(ui, &mut self.snap, "Snap to the grid", true);
                 crate::chrome::switch_row(ui, &mut self.follow_volume, "Follow note velocity as volume", true);
@@ -137,7 +155,8 @@ impl MidiImport {
             let options = import_args(&info.path, &self.selected, self.use_beatmap_tempo, &self.offset_ms, self.snap, self.follow_volume);
             match app.apply_midi_import(&options, drums.active_map(app).cloned().as_ref()) {
                 Ok(outcome) => {
-                    crate::toasts::show(crate::toasts::Input { tone: "success", title: "MIDI imported".into(), body: import_message(outcome.added, outcome.skipped), ..Default::default() });
+                    let tone = if outcome.added == 0 { "warning" } else { "success" };
+                    crate::toasts::show(crate::toasts::Input { tone, title: "MIDI imported".into(), body: import_message(outcome.added, outcome.skipped), ..Default::default() });
                     self.open = false;
                 }
                 Err(error) => self.error = error,
@@ -161,6 +180,18 @@ mod tests {
         assert_eq!(import_args("x", &[0], true, "abc", true, false).offset_ms, 0.0);
         assert_eq!(import_message(12, 3), "Added 12 hits (3 skipped). Press Ctrl+Z to undo.");
         assert_eq!(import_message(1, 0), "Added 1 hit. Press Ctrl+Z to undo.");
-        assert_eq!(import_message(0, 0), "Added 0 hits. Press Ctrl+Z to undo.");
+        // No hit added: no undo step was made, so the toast does not offer Ctrl+Z (UX review M2).
+        assert_eq!(import_message(0, 0), "No hits added.");
+        assert_eq!(import_message(0, 4), "No hits added (4 skipped).");
+    }
+
+    /// UX review L2: an offset that is no number is flagged (Import waits), not read as 0.
+    #[test]
+    fn the_offset_must_be_a_number() {
+        assert_eq!(parse_offset(" -12 "), Some(-12.0));
+        assert_eq!(parse_offset(""), Some(0.0));
+        assert_eq!(parse_offset("abc"), None);
+        assert_eq!(parse_offset("12ms"), None);
+        assert_eq!(parse_offset("NaN"), None);
     }
 }

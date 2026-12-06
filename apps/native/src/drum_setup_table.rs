@@ -112,7 +112,12 @@ pub(crate) fn right_sound_table(
             }
             let mut auto = view.auto_detect;
             if ui.checkbox(&mut auto, "Auto-detect on open").changed() {
-                act(app, drums, DrumMapAction::SetAutoDetect { on: auto });
+                if auto {
+                    // Turning it on detects at once, which replaces the rows: ask first.
+                    state.setup_ui.confirm_auto_detect = Some(AutoDetectAsk::TurnOn);
+                } else {
+                    act(app, drums, DrumMapAction::SetAutoDetect { on: false });
+                }
             }
             ui.checkbox(&mut state.setup_ui.show_midi_columns, "Show MIDI columns")
                 .on_hover_text("Show In note, Out note and Channel, for playing the map from a MIDI drum kit or a drum VST");
@@ -125,9 +130,44 @@ pub(crate) fn right_sound_table(
                 .on_hover_text("Match the drum rows to this mapset's samples by their sound")
                 .clicked()
             {
-                act(app, drums, DrumMapAction::AutoDetect);
+                state.setup_ui.confirm_auto_detect = Some(AutoDetectAsk::Now);
             }
         });
+        confirm_auto_detect(ui, app, drums, state);
+    });
+}
+
+/// What waits for "Yes, replace rows": auto-detect replaces the kit and drops this difficulty's
+/// own row edits (UX review M3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AutoDetectAsk {
+    /// "Auto-detect now".
+    Now,
+    /// "Auto-detect on open" switched on (it detects at once).
+    TurnOn,
+}
+
+fn confirm_auto_detect(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, state: &mut DrumUi) {
+    let Some(ask) = state.setup_ui.confirm_auto_detect else { return };
+    let p = crate::theme::palette();
+    ui.label(
+        RichText::new("Replace the drum rows with auto-detected ones? Your row edits for this difficulty are lost.")
+            .size(11.5)
+            .color(p.warning),
+    );
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if sidebar_btn(ui, "Yes, replace rows", 120.0, true, true).clicked() {
+            state.setup_ui.confirm_auto_detect = None;
+            let action = match ask {
+                AutoDetectAsk::Now => DrumMapAction::AutoDetect,
+                AutoDetectAsk::TurnOn => DrumMapAction::SetAutoDetect { on: true },
+            };
+            act(app, drums, action);
+        }
+        if sidebar_btn(ui, "Cancel", 68.0, true, false).clicked() {
+            state.setup_ui.confirm_auto_detect = None;
+        }
     });
 }
 
@@ -380,7 +420,17 @@ fn instrument_cell(
     job.wrap = egui::text::TextWrapping::truncate_at_width(118.0);
     let galley = ui.fonts_mut(|f| f.layout_job(job));
     ui.painter().galley(Pos2::new(nr.left() + 2.0, nr.center().y - galley.size().y * 0.5), galley, ink);
-    if n_resp.on_hover_text("Double-click to rename instrument").double_clicked() {
+    n_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &row.name));
+    // UX review L5: Rename is also on the right-click menu, not only on a double-click.
+    let mut rename = false;
+    let n_resp = n_resp.on_hover_text("Double-click or right-click to rename instrument");
+    n_resp.context_menu(|ui| {
+        if ui.button("Rename").clicked() {
+            rename = true;
+            ui.close();
+        }
+    });
+    if rename || n_resp.double_clicked() {
         state.setup_ui.rename_row = Some((row.index, row.name.clone()));
         state.setup_ui.rename_just_started = true;
     }
@@ -405,6 +455,15 @@ fn mute_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, row
     if m_resp.on_hover_text(format!("Mute {}", row.name)).clicked() {
         act(app, drums, DrumMapAction::ToggleRowMute { row_index: row.index });
     }
+}
+
+/// Why a typed In note or Out note is refused, or `None` when it is a note or empty (no note).
+pub(crate) fn note_input_error(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    if typed.is_empty() || typed == "—" || parse_midi_note_input(typed).is_some() {
+        return None;
+    }
+    Some(format!("\"{typed}\" is not a MIDI note. Type 0 to 127, or a note name such as C1 or F#1."))
 }
 
 #[expect(clippy::too_many_arguments, reason = "shared I-Note / O-Note inline editor cell")]
@@ -436,6 +495,10 @@ fn note_cell(
             } else {
                 parse_midi_note_input(&typed)
             };
+            // UX review L5: a note that does not parse no longer reverts without a word.
+            if let Some(message) = note_input_error(&typed) {
+                crate::toasts::show(crate::toasts::Input { tone: "warning", title: "Not a MIDI note".into(), body: message, ..Default::default() });
+            }
             if next != stored && (typed.is_empty() || typed == "—" || next.is_some()) {
                 let action = if is_output {
                     DrumMapAction::SetMidiNote { row_index, midi_note: next }
