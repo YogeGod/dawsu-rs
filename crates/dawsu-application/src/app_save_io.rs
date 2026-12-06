@@ -2677,7 +2677,11 @@ impl Application {
                             }
                         }
                     }
-                    (count, generate_receipt::record(&plan).err(), plan.pending_names(), plan.export_index_schema)
+                    // The new mixes join the mapset files with the pending ones, so the folder
+                    // watch never takes them in as lanes, an edit that would stale the next preview.
+                    let mut published = plan.pending_names();
+                    published.extend(plan.mix_paths().filter_map(|path| path.file_name()?.to_str().map(str::to_owned)));
+                    (count, generate_receipt::record(&plan).err(), published, plan.export_index_schema)
                 });
             let _ = send.send(JobResult::Output(result));
         });
@@ -3362,5 +3366,94 @@ mod open_audit_tests {
             app.warnings()
         );
         assert_eq!(std::fs::read(scratch.path("soft-hitclap.mp3")).unwrap(), before, "open never edits files");
+    }
+}
+
+#[cfg(test)]
+mod export_watch_tests {
+    use crate::Application;
+    use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
+    use dawsu_hitsounding::copy::CopyOptions;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    const MAP: &str = "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nArtist:Artist\nTitle:Title\nCreator:Mapper\nVersion:DIFF\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n";
+
+    fn wait_main(app: &mut Application) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < deadline, "main job did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn preview(app: &mut Application, target: &Path) -> u64 {
+        let options = crate::ExportOptions {
+            targets: vec![target.to_path_buf()],
+            copy: CopyOptions { leniency: 5.0, ..CopyOptions::default() },
+            ..crate::ExportOptions::default()
+        };
+        let id = app.request_export_preview(options).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            app.poll();
+            let status = app.export_status();
+            if !status.running && !status.waiting {
+                assert!(status.error.is_none(), "{:?}", status.error);
+                return id;
+            }
+            assert!(Instant::now() < deadline, "preview did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Export's own new mixes are mapset files once written: the 1 s folder watch does not take
+    /// them in as lanes, so the edit stays the same and a preview made after the write stays
+    /// current however late the watch runs.
+    #[test]
+    fn the_folder_watch_after_an_export_leaves_the_next_preview_current() {
+        let scratch = dawsu_test_support::Scratch::new("export-watch-own-mixes");
+        std::fs::write(scratch.path("source.osu"), format!("{}256,192,1000,1,0,1:0:3:100:\n", MAP.replace("DIFF", "Source"))).unwrap();
+        std::fs::write(scratch.path("target.osu"), format!("{}100,100,1000,1,0,0:0:0:0:\n", MAP.replace("DIFF", "Target"))).unwrap();
+        let mut wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x04\0\0\0".to_vec();
+        wav.extend([0x00, 0x20, 0x00, 0x20]);
+        std::fs::write(scratch.path("normal-hitnormal3.wav"), &wav).unwrap();
+        let source = scratch.path("source.osu").canonicalize().unwrap();
+        let target = scratch.path("target.osu").canonicalize().unwrap();
+        let mut app = Application::headless();
+        let data = source.parent().unwrap().join("data");
+        app.data_root = data.clone();
+        app.project_root = Some(data.join("projects"));
+        app.request_open(source);
+        wait_main(&mut app);
+        assert!(app.error.is_none(), "{:?}", app.error);
+        let clap = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
+        app.document.as_mut().unwrap().composer.add(1000.0, clap, 100, 1.0);
+
+        let id = preview(&mut app, &target);
+        let mixes: Vec<String> = app.export_status().preview.unwrap().plan.mix_paths()
+            .filter_map(|path| path.file_name()?.to_str().map(str::to_owned))
+            .collect();
+        assert!(!mixes.is_empty(), "the export writes a new mix");
+        app.run_export_in(id, scratch.path("backups")).unwrap();
+        wait_main(&mut app);
+        assert!(app.export_status().write_error.is_none(), "{:?}", app.export_status().write_error);
+        let id = preview(&mut app, &target);
+        let version = app.document.as_ref().unwrap().composer.history.version();
+        // Over two scan intervals of the folder watch.
+        let until = Instant::now() + Duration::from_millis(2500);
+        while Instant::now() < until {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let document = app.document.as_ref().unwrap();
+        assert_eq!(document.composer.history.version(), version, "the watch took in Export's own mixes as an edit");
+        for mix in &mixes {
+            assert!(document.files.binary_search(mix).is_ok(), "{mix} is a mapset file: {:?}", document.files);
+        }
+        app.run_export_in(id, scratch.path("backups")).unwrap();
+        wait_main(&mut app);
+        assert!(app.export_status().write_error.is_none(), "{:?}", app.export_status().write_error);
     }
 }
