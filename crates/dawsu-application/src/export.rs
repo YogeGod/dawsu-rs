@@ -1078,6 +1078,26 @@ mod tests {
         }
     }
 
+    /// Waits until the 1 s sample-folder watch has taken in every audio file a write left in the
+    /// mapset: its lanes bump the edit, which would make a preview made before it stale.
+    fn settle_folder_watch(app: &mut Application) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let document = app.document.as_ref().unwrap();
+            let root = document.path.parent().unwrap();
+            let unseen = std::fs::read_dir(root).unwrap().flatten().filter(|entry| entry.file_type().is_ok_and(|t| t.is_file())).any(|entry| {
+                let name = entry.file_name().to_string_lossy().to_string();
+                [".wav", ".ogg", ".mp3"].iter().any(|ext| name.to_ascii_lowercase().ends_with(ext)) && document.files.binary_search(&name).is_err()
+            });
+            if !unseen {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the folder watch did not take in the written files");
+            app.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn save(app: &mut Application) {
         app.save();
         wait_main(app);
@@ -3092,6 +3112,7 @@ mod tests {
             assert!(scratch.path(&name).is_file(), "{name} written");
             let root = source.parent().unwrap();
             assert!(export_manifest::load_manifest(&app.data_root, root).owned_samples.contains_key(&name.to_ascii_lowercase()));
+            settle_folder_watch(&mut app);
             // Maybe the mapper changes the copy. The next preview holds one back; it is left out.
             if edited {
                 std::fs::write(scratch.path(&name), b"RIFFmapper-edited").unwrap();
