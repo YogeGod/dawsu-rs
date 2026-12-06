@@ -3021,6 +3021,10 @@ pub(crate) fn load(
         },
         None => None,
     };
+    // Read-only osu! Ranking Criteria checks on the mapset's hitsound files; MP3 and over-48 kHz
+    // files are named in the open warnings. Every difficulty's song audio is skipped.
+    let (root, files, song) = (folder.to_path_buf(), document.files.clone(), document.file.value("General", "AudioFilename"));
+    let audit = std::thread::spawn(move || sample_checks::audit_folder(&root, &files, song.as_deref()));
     type DecodedSamplesMap = (HashMap<SampleIdentity, Arc<AudioClip>>, Vec<String>);
     let samples_mutex: Mutex<DecodedSamplesMap> =
         Mutex::new((HashMap::with_capacity(unique_sources.len()), Vec::new()));
@@ -3075,6 +3079,10 @@ pub(crate) fn load(
     }
     let (samples, sample_warnings) = samples_mutex.into_inner().unwrap_or_default();
     warnings.extend(sample_warnings);
+    use sample_checks::SampleHealthIssue::{Mp3ActiveHitsound, SampleRateTooHigh};
+    warnings.extend(audit.join().unwrap_or_default().iter().flat_map(|report| {
+        report.issues.iter().filter(|issue| matches!(issue, Mp3ActiveHitsound | SampleRateTooHigh { .. })).map(|issue| issue.plain_english(&report.name))
+    }));
     Ok(Loaded {
         document,
         project,
@@ -3301,4 +3309,49 @@ pub(crate) fn problem_description(problem: &dawsu_hitsounding::ProblemKind, time
         SliderSoundOnHit(_) => unreachable!("described above"),
     }
     .into()
+}
+
+#[cfg(test)]
+mod open_audit_tests {
+    use crate::Application;
+    use std::time::{Duration, Instant};
+
+    const MAP: &str = "osu file format v14\n[General]\nAudioFilename: SONG\nMode:0\n[Metadata]\nVersion:VERSION\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
+
+    #[test]
+    fn open_warns_about_an_mp3_hitsound_but_never_about_any_difficultys_song_audio() {
+        let scratch = dawsu_test_support::Scratch::new("open-audit-mp3");
+        let normal = scratch.path("Artist - Song (Mapper) [Normal].osu");
+        std::fs::write(&normal, MAP.replace("SONG", "song_a.mp3").replace("VERSION", "Normal")).unwrap();
+        let hard = scratch.path("Artist - Song (Mapper) [Hard].osu");
+        std::fs::write(&hard, MAP.replace("SONG", "song_b.mp3").replace("VERSION", "Hard")).unwrap();
+        for name in ["song_a.mp3", "song_b.mp3", "soft-hitclap.mp3"] {
+            std::fs::write(scratch.path(name), b"not real mp3 data").unwrap();
+        }
+        let before = std::fs::read(scratch.path("soft-hitclap.mp3")).unwrap();
+
+        let mut app = Application::headless();
+        app.project_root = Some(scratch.path("projects"));
+        app.request_open(normal);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < deadline, "open timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.error.is_none(), "{:?}", app.error);
+
+        let mp3 = |w: &&String| w.contains("is an MP3");
+        assert!(
+            app.warnings().iter().filter(mp3).any(|w| w.contains("soft-hitclap.mp3") && w.contains("WAV or OGG")),
+            "{:?}",
+            app.warnings()
+        );
+        assert!(
+            !app.warnings().iter().filter(mp3).any(|w| w.contains("song_a.mp3") || w.contains("song_b.mp3")),
+            "{:?}",
+            app.warnings()
+        );
+        assert_eq!(std::fs::read(scratch.path("soft-hitclap.mp3")).unwrap(), before, "open never edits files");
+    }
 }
