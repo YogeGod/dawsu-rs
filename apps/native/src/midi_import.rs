@@ -194,4 +194,65 @@ mod tests {
         assert_eq!(parse_offset("12ms"), None);
         assert_eq!(parse_offset("NaN"), None);
     }
+
+    /// A one-track type-0 MIDI file: two kicks (note 36, channel 10) one beat apart.
+    fn two_kicks_midi(first: u8, second: u8) -> Vec<u8> {
+        let track: Vec<u8> = [
+            &[0x00, 0x99, 36, first][..],
+            &[0x60, 0x89, 36, 0],
+            &[0x83, 0x00, 0x99, 36, second],
+            &[0x60, 0x89, 36, 0],
+            &[0x00, 0xFF, 0x2F, 0],
+        ]
+        .concat();
+        let mut out = b"MThd".to_vec();
+        out.extend_from_slice(&[0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xE0]);
+        out.extend_from_slice(b"MTrk");
+        out.extend_from_slice(&(track.len() as u32).to_be_bytes());
+        out.extend_from_slice(&track);
+        out
+    }
+
+    /// R-MIDI-VELOCITY (owner decision Q-R-UX-DRUMS-1): with "Follow note velocity as volume" on,
+    /// a velocity-64 kick imports at 50% and a velocity-127 kick at 100%. Off, both get the default
+    /// volume. Undo takes the import back.
+    #[test]
+    fn follow_note_velocity_as_volume_sets_each_hit_volume() {
+        use crate::smoke_tests::{build_harness, copy_fixture_map, open_copied_map};
+        use dawsu_test_support::Scratch;
+
+        // The imported hits' volumes, then whether undo removed them all.
+        let import = |follow: bool| -> (Vec<i32>, bool) {
+            let scratch = Scratch::new(if follow { "midi-velocity-on" } else { "midi-velocity-off" });
+            let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Midi Velocity (Tests) [Test].osu");
+            let midi = scratch.path("kicks.mid");
+            std::fs::write(&midi, two_kicks_midi(64, 127)).unwrap();
+            let mut harness = build_harness(&scratch);
+            open_copied_map(&mut harness, map_path);
+            crate::smoke_tests::settle_jobs(&mut harness, "before the MIDI import");
+            let app = &mut harness.state_mut().app;
+            let imported = |app: &Application| -> Vec<i32> {
+                let hitsounds = app.document().unwrap().composer.hitsounds();
+                hitsounds.moments().iter().filter(|m| m.time().ms() >= 7999.0).flat_map(|m| m.hits().map(|lane| m.hit_volume(lane))).collect()
+            };
+            assert!(imported(app).is_empty(), "the map has no hit after 8 s before the import");
+            let lanes = app.document().unwrap().composer.hitsounds().lanes();
+            let info = dawsu_application::inspect_midi_file(&midi, lanes, None).expect("the file reads");
+            let tracks: Vec<usize> = info.tracks.iter().map(|t| t.index).collect();
+            let options = import_args(&info.path, &tracks, true, "8000", true, follow);
+            let outcome = app.apply_midi_import(&options, None).expect("the import runs");
+            assert_eq!(outcome.added, 2, "both kicks are added");
+            let volumes = imported(app);
+            app.command("undo");
+            (volumes, imported(app).is_empty())
+        };
+        let (on, on_undone) = import(true);
+        assert_eq!(on, [50, 100], "switch on: velocity 64 is 50%, velocity 127 is 100%");
+        assert!(on_undone, "undo removes the imported hits");
+        let (off, off_undone) = import(false);
+        assert_eq!(off.len(), 2, "{off:?}");
+        assert_eq!(off[0], off[1], "switch off: both kicks use the default volume: {off:?}");
+        assert_ne!(off, [50, 100], "switch off: velocity is not used");
+        assert!(off_undone, "undo removes the imported hits");
+    }
 }
