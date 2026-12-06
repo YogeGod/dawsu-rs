@@ -374,6 +374,26 @@ pub struct ExportStatus<'a> {
 impl Application {
     /// Previews one Export target difficulty's planned hitsounds over the song without writing files.
     pub fn listen_export_target(&mut self, target_path: &std::path::Path) -> Result<(), String> {
+        let (sounds, midi_cues) = self.export_target_cues(target_path)?;
+        if let Some(vst) = &self.drum_vst {
+            vst.set_schedule(midi_cues);
+        }
+        if let Some(a) = &self.audio {
+            a.load_at_speed(self.active_song_clip(), sounds, self.playback_speed);
+            a.gains(self.playback_song_gain(), self.preferences.master_gain);
+            a.hitsound_gain(self.playback_hitsound_gain());
+        }
+        self.async_jobs.mapset_overview.playback.export_preview = true;
+        self.play_from(self.position_ms());
+        Ok(())
+    }
+
+    /// The audio and drum VST MIDI cues of one Export target, built like normal playback's
+    /// (`cue_schedule::build_cues`), with the preview's staged sample mixes played first.
+    fn export_target_cues(
+        &self,
+        target_path: &std::path::Path,
+    ) -> Result<(Vec<dawsu_audio::ScheduledSound>, Vec<crate::drum_vst::DrumMidiCue>), String> {
         let targets = self.export_targets();
         let canonical_target = targets
             .into_iter()
@@ -399,7 +419,6 @@ impl Application {
             dawsu_hitsounding::Decompiled::Done(h) => h,
             other => return Err(crate::refusals::open(&other)),
         };
-        let raw_cues = dawsu_hitsounding::cue_list_filtered(&hits, &[], &[], |_, _| false);
         let mut staged_clips: std::collections::HashMap<String, Arc<dawsu_audio::AudioClip>> =
             std::collections::HashMap::new();
         if let Some(preview) = self.export.preview.as_ref() {
@@ -409,32 +428,13 @@ impl Application {
                 }
             }
         }
-        let mut sounds = Vec::with_capacity(raw_cues.len());
-        for cue in raw_cues {
-            let staged = match cue.sample() {
-                dawsu_foundation::SampleIdentity::File(name) => {
-                    staged_clips.get(&name.to_ascii_lowercase()).cloned()
-                }
+        Ok(crate::app_playback::cue_schedule::build_cues(self, &hits, &[], |id| {
+            let staged = match id {
+                dawsu_foundation::SampleIdentity::File(name) => staged_clips.get(&name.to_ascii_lowercase()).cloned(),
                 _ => None,
             };
-            if let Some(clip) = staged.or_else(|| self.samples.get(cue.sample()).cloned()) {
-                sounds.push(dawsu_audio::ScheduledSound {
-                    at_ms: cue.time().ms(),
-                    end_ms: cue.loop_end().map(|t| t.ms()),
-                    clip,
-                    gain: cue.gain() as f32,
-                    strip_id: cue.strip_id(),
-                });
-            }
-        }
-        if let Some(a) = &self.audio {
-            a.load_at_speed(self.active_song_clip(), sounds, self.playback_speed);
-            a.gains(self.playback_song_gain(), self.preferences.master_gain);
-            a.hitsound_gain(self.playback_hitsound_gain());
-        }
-        self.async_jobs.mapset_overview.playback.export_preview = true;
-        self.play_from(self.position_ms());
-        Ok(())
+            staged.or_else(|| self.samples.get(id).cloned())
+        }))
     }
 
     /// Stops Export target preview playback and restores the open difficulty's audio cues.
@@ -1420,6 +1420,57 @@ mod tests {
         let second = app.run_export_in(id, set.scratch.path("backups")).unwrap();
         assert!(second > first);
         assert_eq!(app.export_status().write_id, Some(second));
+    }
+
+    struct SilentDrums;
+    impl crate::drum_vst::DrumBlockProcessor for SilentDrums {
+        fn process_block(&mut self, _: f64, _: &[dawsu_audio_instruments::ShmEvent], l: &mut [f32], r: &mut [f32]) -> bool {
+            l.fill(0.0);
+            r.fill(0.0);
+            true
+        }
+    }
+
+    /// IDEA-9 (P3-04 R16 MJ4): the Export preview plays the target's drum VST hits, as normal
+    /// playback does, and Stop gives the drum VST the open difficulty's hits back.
+    #[test]
+    fn export_preview_sends_the_target_hits_to_the_drum_vst() {
+        use crate::drum_vst::{DrumMidiCue, DrumVstLiveHandle};
+        use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+        let set = mapset("export-preview-drum-vst");
+        // The open difficulty has a whistle at 1000 ms; the target has one at 4000 ms and a
+        // plain hit at 4500 ms.
+        let source = std::fs::read_to_string(&set.source).unwrap().replace(",1000,1,0,", ",1000,1,2,");
+        std::fs::write(&set.source, source).unwrap();
+        let target = set.target_bytes.replace("256,192,1000,1,0,0:0:0:0:", "256,192,4000,1,2,0:0:0:0:\n256,192,4500,1,0,0:0:0:0:");
+        std::fs::write(&set.target, target).unwrap();
+        let mut app = opened(&set.source);
+        let std_lane = |sound| SampleIdentity::Standard { set: SampleSet::Normal, sound, index: CustomIndex::new(0) };
+        let (whistle, normal) = (std_lane(Sound::Hit(Hitsound::Whistle)), std_lane(Sound::Hit(Hitsound::Normal)));
+        for id in [&whistle, &normal] {
+            app.samples.insert(id.clone(), Arc::new(dawsu_audio::AudioClip { samples: vec![0.5], channels: 1, sample_rate: 48_000 }));
+        }
+        let (mut handle, _source) =
+            DrumVstLiveHandle::new("vst".into(), "Kit".into(), "kit.vst3".into(), None, true, Box::new(SilentDrums));
+        handle.set_routed_notes(std::collections::HashMap::from([(whistle.clone(), 42)]));
+        app.drum_vst = Some(handle);
+        app.sync_audio();
+        let vst_times = |app: &Application| -> Vec<f64> {
+            app.drum_vst.as_ref().unwrap().scheduled_cues().iter().map(|c| c.at_ms).collect()
+        };
+        assert_eq!(vst_times(&app), [1000.0], "the open difficulty's whistle goes to the drum VST");
+
+        app.listen_export_target(&set.target).unwrap();
+        let expected = [DrumMidiCue { at_ms: 4000.0, note: 42, velocity: 127 }];
+        assert_eq!(app.drum_vst.as_ref().unwrap().scheduled_cues(), expected, "the preview plays the target's VST hits");
+        let (sounds, midi) = app.export_target_cues(&set.target).unwrap();
+        assert_eq!(midi, expected);
+        assert_eq!(sounds.iter().map(|s| s.at_ms).collect::<Vec<_>>(), [4000.0, 4500.0], "the routed whistle is MIDI, not audio");
+        let whistle_clip = app.samples.get(&whistle).unwrap();
+        assert!(!sounds.iter().any(|s| Arc::ptr_eq(&s.clip, whistle_clip)));
+
+        app.stop_export_listen();
+        assert_eq!(vst_times(&app), [1000.0], "Stop gives the drum VST the open difficulty back");
     }
 
     #[test]
