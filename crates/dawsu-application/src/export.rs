@@ -233,7 +233,7 @@ pub(crate) struct Slot {
     /// The last Export write's result: files written, or why nothing was.
     written: Option<usize>,
     write_error: Option<String>,
-    /// The default copies the last Export write wrote (none: an empty list).
+    /// The default copies the last Export write wrote; `None` when its preview had none.
     copies_written: Option<Vec<String>>,
 }
 
@@ -516,8 +516,8 @@ impl Application {
         self.bump_view_revision();
     }
 
-    /// The default copies the last Export write wrote, by file name: empty when none, `None`
-    /// before the first write.
+    /// The default copies the last Export write wrote, by file name: empty when all were left
+    /// out, `None` when its preview had none (or before the first write).
     pub fn export_default_copies_written(&self) -> Option<&[String]> {
         self.export.copies_written.as_deref()
     }
@@ -634,7 +634,7 @@ impl Application {
         let mut preview = self.export.preview.take().expect("checked above");
         let held = std::mem::take(&mut preview.held_copies);
         let copies = crate::default_copies::put_back(&mut preview.plan, held, &preview.write_copies);
-        self.export.copies_written = Some(copies);
+        self.export.copies_written = (!preview.default_copies.is_empty()).then_some(copies);
         if preview.options.write_mode == ExportWriteMode::HitsoundOnly {
             return Ok(self.start_hitsound_only_write(preview));
         }
