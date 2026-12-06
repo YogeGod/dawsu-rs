@@ -3137,7 +3137,7 @@ mod tests {
             wait_main(&mut app);
             let status = app.export_status();
             if planted {
-                assert!(status.write_error.as_deref().is_some_and(|e| e.contains("is now used")), "{:?}", status.write_error);
+                assert!(status.write_error.is_some_and(|e| e.contains("is now used")), "{:?}", status.write_error);
                 assert!(scratch.path(&held).is_file(), "the planted held name stays");
                 assert!(status.cleanup.is_none_or(|c| c.moved_to_removed.is_empty()));
                 continue;
