@@ -171,6 +171,7 @@ pub fn apply_midi_import_bytes(
     let divisor = composer.spacing.divisions().max(1);
 
     let mut batch_hits = Vec::new();
+    let mut volumes: Vec<Option<i32>> = Vec::new();
     let mut skipped = 0usize;
 
     for track in &timed.tracks {
@@ -219,6 +220,7 @@ pub fn apply_midi_import_bytes(
                 strength,
                 grid,
             });
+            volumes.push(options.follow_volume.then(|| Composer::velocity_volume(note.velocity)));
         }
     }
 
@@ -248,7 +250,7 @@ pub fn apply_midi_import_bytes(
     };
 
     let report = composer
-        .add_batch(IMPORT_UNDO_LABEL, &batch_hits, &batch_options)
+        .add_batch_with_volumes(IMPORT_UNDO_LABEL, &batch_hits, &batch_options, &volumes)
         .map_err(|refusal| match refusal {
             BatchRefusal::StepOpen => "Finish the current edit before importing MIDI.".to_owned(),
             BatchRefusal::MissingLane(_) => {
