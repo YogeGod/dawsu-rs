@@ -11,6 +11,9 @@ use dawsu_application::folders::Folder;
 use dawsu_application::{Application, OutputBackend};
 use eframe::egui::{self, RichText};
 
+mod shortcuts;
+use shortcuts::{capture, shortcuts};
+
 pub const SCALES: [u32; 7] = [90, 100, 110, 125, 150, 175, 200];
 
 fn scale_file() -> std::path::PathBuf {
@@ -27,10 +30,36 @@ pub fn read_scale() -> f32 {
         .unwrap_or(1.0)
 }
 
-/// Persists the interface scale so it survives restarts.
+/// Persists the interface scale so it survives restarts; a failed save shows one toast per failure streak.
 pub fn write_scale(zoom: f32) {
+    static FAILING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    save_result(&FAILING, "Interface scale", write_scale_in(&scale_file(), zoom));
+}
+
+fn write_scale_in(file: &std::path::Path, zoom: f32) -> Result<(), String> {
     let clamped = zoom.clamp(0.9, 2.0);
-    let _ = dawsu_foundation::safe_write::write_new(&scale_file(), format!("{clamped:.2}").as_bytes());
+    dawsu_foundation::safe_write::write_new(file, format!("{clamped:.2}").as_bytes()).map_err(|e| e.to_string())
+}
+
+/// Toasts a save error once, until a later save of the same thing works again.
+fn save_result(failing: &std::sync::atomic::AtomicBool, what: &str, result: Result<(), String>) {
+    let failed = result.is_err();
+    if failing.swap(failed, std::sync::atomic::Ordering::Relaxed) != failed
+        && let Err(error) = result
+    {
+        toast("error", &format!("{what} not saved"), error);
+    }
+}
+
+/// Set when a footer reset asks its question, so Cancel takes keyboard focus once.
+fn confirm_focus() -> egui::Id {
+    egui::Id::unique("prefs-confirm-focus")
+}
+
+/// Applies `config` at once and saves it; a failed save shows one toast per failure streak.
+fn save_colours(ctx: &egui::Context, app: &Application, config: &crate::schemes::ColorConfig) {
+    static FAILING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    save_result(&FAILING, "Colors", crate::schemes::apply_in(ctx, app.data_root(), config));
 }
 pub(crate) const TABS: [(&str, &str); 8] = [
     ("general", "General"),
@@ -114,6 +143,8 @@ pub struct Prefs {
     colours: crate::schemes::ColorConfig,
     colours_loaded: bool,
     colour_row: Option<&'static str>,
+    /// The footer reset ("shortcuts" or "colours") waiting for its confirm.
+    confirm_reset: Option<&'static str>,
     /// Background GitHub Releases update check / download channels and results.
     update_check_rx: Option<std::sync::mpsc::Receiver<Result<crate::updater::UpdateCheckResult, String>>>,
     update_check: Option<Result<crate::updater::UpdateCheckResult, String>>,
@@ -125,7 +156,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None, scanning: false, scan: None, soundfont: None, midi_ports: None, midi_error: String::new(), colours: crate::schemes::ColorConfig::default(), colours_loaded: false, colour_row: None, update_check_rx: None, update_check: None, update_check_silent: false, update_dl_rx: None, update_dl: None, update_armed: false }
+        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None, scanning: false, scan: None, soundfont: None, midi_ports: None, midi_error: String::new(), colours: crate::schemes::ColorConfig::default(), colours_loaded: false, colour_row: None, confirm_reset: None, update_check_rx: None, update_check: None, update_check_silent: false, update_dl_rx: None, update_dl: None, update_armed: false }
     }
 }
 
@@ -345,7 +376,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
                                             state.colours_loaded = true;
                                         }
                                         if let Some(next) = crate::schemes::tab(ui, &state.colours, &mut state.colour_row) {
-                                            crate::schemes::apply_in(ui.ctx(), app.data_root(), &next);
+                                            save_colours(ui.ctx(), app, &next);
                                             state.colours = next;
                                         }
                                     }
@@ -359,24 +390,44 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
         });
         let mut close_now = false;
         m.footer(|ui| {
+            // One reset per tab; the ones that wipe custom work ask first.
+            if state.map_scope || state.confirm_reset.is_some_and(|tab| tab != state.tab) {
+                state.confirm_reset = None;
+            }
             let reset = match (state.map_scope, state.tab) {
-                (false, "general") => Some("Reset scale to 100%"),
-                (false, "shortcuts") => Some("Reset all shortcuts"),
-                (false, "colours") => Some("Defaults"),
+                (false, "general") => Some(("Reset scale to 100%", None)),
+                (false, "shortcuts") => Some(("Reset all", Some(("Reset every shortcut to its preset keys?", "Reset all shortcuts")))),
+                (false, "colours") => Some(("Defaults", Some(("Discard your custom colors and restore Obsidian?", "Restore default colors")))),
                 _ => None,
             };
-            if let Some(label) = reset
+            if let (Some((_, Some((question, confirm)))), Some(_)) = (reset, state.confirm_reset) {
+                ui.label(RichText::new(question).color(crate::theme::palette().secondary));
+                let cancel = crate::chrome::secondary_button(ui, "Cancel", true);
+                // Keyboard focus starts on the safe choice when the question opens.
+                if ui.ctx().data_mut(|d| d.remove_temp::<bool>(confirm_focus())).is_some() {
+                    cancel.request_focus();
+                }
+                if cancel.clicked() {
+                    state.confirm_reset = None;
+                } else if crate::chrome::danger_button(ui, confirm, true, true).clicked() {
+                    state.confirm_reset = None;
+                    if state.tab == "colours" {
+                        state.colour_row = None;
+                        state.colours = crate::schemes::ColorConfig::default();
+                        state.colours_loaded = true;
+                        save_colours(ui.ctx(), app, &state.colours);
+                    } else {
+                        app.reset_shortcuts();
+                    }
+                }
+            } else if let Some((label, confirm)) = reset
                 && crate::chrome::secondary_button(ui, label, true).clicked()
             {
-                if state.tab == "general" {
-                    ui.ctx().set_zoom_factor(1.0);
-                } else if state.tab == "colours" {
-                    state.colour_row = None;
-                    state.colours = crate::schemes::ColorConfig::default();
-                    state.colours_loaded = true;
-                    crate::schemes::apply_in(ui.ctx(), app.data_root(), &state.colours);
+                if confirm.is_some() {
+                    state.confirm_reset = Some(state.tab);
+                    ui.ctx().data_mut(|d| d.insert_temp(confirm_focus(), true));
                 } else {
-                    app.reset_shortcuts();
+                    ui.ctx().set_zoom_factor(1.0);
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -428,7 +479,7 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
                 ui.label(RichText::new(format!("You are up to date (latest: v{}).", info.latest_version)).color(p.play));
             }
             Ok(info) => {
-                ui.label(RichText::new(format!("Update available: v{}", info.latest_version)).strong().color(p.accent));
+                ui.label(RichText::new(format!("Update available: v{}", info.latest_version)).strong().color(crate::schemes::text_on(p.accent, p.panel)));
                 if !info.notes.trim().is_empty() {
                     egui::Frame::new().fill(p.chrome).corner_radius(4).inner_margin(8).show(ui, |ui| {
                         let preview: String = info.notes.chars().take(400).collect();
@@ -947,84 +998,6 @@ fn midi_and_vst3(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
     }
 }
 
-fn shortcuts(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
-    let osu = app.preferences().key_preset == "osu!";
-    ui.horizontal(|ui| {
-        if ui.add(egui::Button::selectable(osu, "osu!")).clicked() {
-            pick_preset(app, "osu!");
-        }
-        if ui.add(egui::Button::selectable(!osu, "DAW-like")).clicked() {
-            pick_preset(app, "DAW");
-        }
-        let search = ui.add(egui::TextEdit::singleline(&mut state.query).hint_text("Search commands or keys").desired_width(220.0));
-        ui.ctx().accesskit_node_builder(search.id, |b| b.set_label("Search commands or keys"));
-        if ui.button("Reset all").clicked() {
-            app.reset_shortcuts();
-        }
-    });
-    let query = state.query.trim().to_lowercase();
-    let entries: Vec<(String, String, String)> = app
-        .shortcuts()
-        .into_iter()
-        .map(|(id, label, keys)| (id.to_string(), if label.is_empty() { id.to_string() } else { label.to_string() }, if keys.is_empty() { "Unbound".to_string() } else { keys.join(", ") }))
-        .filter(|(_, label, keys)| query.is_empty() || label.to_lowercase().contains(&query) || keys.to_lowercase().contains(&query))
-        .collect();
-    let mut clear = None;
-    egui::Grid::new("pref-shortcuts").num_columns(3).striped(true).show(ui, |ui| {
-        for (id, label, keys) in &entries {
-            ui.label(label);
-            let capturing = state.capturing.as_deref() == Some(id.as_str());
-            if ui.add(egui::Button::selectable(capturing, if capturing { "Press keys… · Esc cancels".to_string() } else { keys.clone() })).clicked() {
-                state.capturing = if capturing { None } else { Some(id.clone()) };
-            }
-            if ui.small_button("Clear").on_hover_text("Clear shortcut").clicked() {
-                clear = Some(id.clone());
-            }
-            ui.end_row();
-        }
-    });
-    if let Some(id) = clear
-        && let Err(error) = app.change_shortcut(&id, None)
-    {
-        toast("error", "Shortcut", error);
-    }
-}
-
-const MODIFIER_KEYS: [egui::Key; 8] = [
-    egui::Key::ShiftLeft,
-    egui::Key::ShiftRight,
-    egui::Key::ControlLeft,
-    egui::Key::ControlRight,
-    egui::Key::AltLeft,
-    egui::Key::AltRight,
-    egui::Key::SuperLeft,
-    egui::Key::SuperRight,
-];
-
-/// The next key press becomes the shortcut's keys; Escape alone cancels.
-fn capture(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, id: &str) {
-    let pressed = ctx.input_mut(|i| {
-        let found = i.events.iter().find_map(|e| match e {
-            // A modifier alone waits for the key it modifies, as the Tauri capture does.
-            egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } if !MODIFIER_KEYS.contains(key) => Some((*key, *modifiers)),
-            _ => None,
-        });
-        if found.is_some() {
-            i.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_)));
-        }
-        found
-    });
-    let Some((key, modifiers)) = pressed else { return };
-    state.capturing = None;
-    if key == egui::Key::Escape && !modifiers.ctrl && !modifiers.shift && !modifiers.alt {
-        return;
-    }
-    let result = crate::input::chord(key, modifiers).ok_or_else(|| "This key is unavailable for shortcuts.".to_string()).and_then(|chord| app.change_shortcut(id, Some(chord.combination())));
-    if let Err(error) = result {
-        toast("error", "Shortcut", error);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1083,5 +1056,118 @@ mod tests {
         }
         let reloaded = Application::with_data_root(data);
         assert_eq!(reloaded.preferences().midi_input_port.as_deref(), Some("Roland TD-17"));
+    }
+
+    mod kittest {
+        use crate::Native;
+        use crate::smoke_tests::{build_harness, palette_lock};
+        use dawsu_test_support::Scratch;
+        use eframe::egui;
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        fn click(harness: &mut Harness<'_, Native>, label: &str) {
+            harness.get_by_label(label).click();
+            harness.run_steps(3);
+        }
+
+        fn keys(harness: &Harness<'_, Native>) -> Vec<(String, Vec<String>)> {
+            harness.state().app.shortcuts().into_iter().map(|(id, _, keys)| (id.to_string(), keys.iter().map(|k| k.to_string()).collect())).collect()
+        }
+
+        /// Rebinds the first shortcut to F7 through the capture, as a user does.
+        fn rebind_first(harness: &mut Harness<'_, Native>) {
+            let id = harness.state().app.shortcuts().first().map(|(id, _, _)| id.to_string()).expect("a shortcut");
+            harness.state_mut().prefs.capturing = Some(id);
+            harness.run_steps(2);
+            harness.key_press(egui::Key::F7);
+            harness.run_steps(3);
+        }
+
+        #[test]
+        fn resetting_all_shortcuts_asks_first() {
+            let _palette = palette_lock();
+            let scratch = Scratch::new("prefs-reset-shortcuts");
+            let mut harness = build_harness(&scratch);
+            harness.state_mut().prefs.show_tab("shortcuts");
+            harness.run_steps(3);
+            let defaults = keys(&harness);
+            rebind_first(&mut harness);
+            let custom = keys(&harness);
+            assert_ne!(custom, defaults, "the capture rebinds a shortcut");
+            assert_eq!(harness.query_all_by_label("Reset all").count(), 1, "one reset on the Shortcuts tab");
+
+            click(&mut harness, "Reset all");
+            assert_eq!(keys(&harness), custom, "the reset button alone changes nothing");
+            assert!(harness.query_by_label("Reset every shortcut to its preset keys?").is_some(), "it asks first");
+            assert!(harness.get_by_label("Cancel").is_focused(), "keyboard focus starts on Cancel");
+            click(&mut harness, "Cancel");
+            assert_eq!(keys(&harness), custom, "Cancel keeps the shortcuts");
+            assert!(harness.query_by_label("Reset all shortcuts").is_none());
+
+            click(&mut harness, "Reset all");
+            click(&mut harness, "Reset all shortcuts");
+            assert_eq!(keys(&harness), defaults, "the confirm resets every shortcut");
+        }
+
+        #[test]
+        fn restoring_default_colors_asks_first() {
+            let _palette = palette_lock();
+            let scratch = Scratch::new("prefs-reset-colors");
+            let mut harness = build_harness(&scratch);
+            let mut custom = crate::schemes::ColorConfig::default();
+            custom.rows.insert("accent".into(), crate::schemes::row_start_hsb(&crate::schemes::COLOR_ROWS[1], &custom.scheme));
+            crate::schemes::write_in(harness.state().app.data_root(), &custom).expect("save the custom colors");
+            harness.state_mut().prefs.show_tab("colours");
+            harness.run_steps(3);
+            assert_eq!(harness.state().prefs.colours, custom);
+
+            click(&mut harness, "Defaults");
+            assert_eq!(harness.state().prefs.colours, custom, "Defaults alone keeps the custom colors");
+            click(&mut harness, "Cancel");
+            assert_eq!(harness.state().prefs.colours, custom, "Cancel keeps the custom colors");
+
+            click(&mut harness, "Defaults");
+            click(&mut harness, "Restore default colors");
+            assert_eq!(harness.state().prefs.colours, crate::schemes::ColorConfig::default());
+            assert_eq!(crate::schemes::read_in(harness.state().app.data_root()), crate::schemes::ColorConfig::default(), "the defaults are saved");
+        }
+
+        #[test]
+        fn a_search_with_no_match_says_so() {
+            let _palette = palette_lock();
+            let scratch = Scratch::new("prefs-shortcut-search");
+            let mut harness = build_harness(&scratch);
+            harness.state_mut().prefs.show_tab("shortcuts");
+            harness.state_mut().prefs.query = "zzqxv-no-such-command".into();
+            harness.run_steps(3);
+            assert!(harness.query_by_label("No matching commands").is_some());
+        }
+
+        #[test]
+        fn a_failed_color_save_is_a_toast() {
+            let _palette = palette_lock();
+            let scratch = Scratch::new("prefs-colors-save-error");
+            let mut harness = build_harness(&scratch);
+            // A folder where the file goes makes every save fail.
+            std::fs::create_dir_all(harness.state().app.data_root().join("colour-scheme.json")).unwrap();
+            harness.state_mut().prefs.show_tab("colours");
+            harness.run_steps(3);
+            click(&mut harness, "Defaults");
+            click(&mut harness, "Restore default colors");
+            harness.run_steps(3);
+            assert!(harness.query_by_label_contains("Colors not saved").is_some(), "the failed save shows a toast");
+        }
+
+        #[test]
+        fn a_failed_scale_save_is_an_error() {
+            let scratch = Scratch::new("prefs-scale-save-error");
+            let target = scratch.path("ui-scale.txt");
+            std::fs::create_dir_all(&target).unwrap();
+            assert!(super::super::write_scale_in(&target, 1.25).is_err());
+            let ok = scratch.path("ok-scale.txt");
+            super::super::write_scale_in(&ok, 1.25).unwrap();
+            assert_eq!(std::fs::read_to_string(ok).unwrap(), "1.25");
+        }
     }
 }
