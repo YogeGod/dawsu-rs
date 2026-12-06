@@ -1,5 +1,5 @@
 //! The Export review's "Default sound copies" section (R-EXPORT-DEFAULT-COPIES): each file that
-//! holds only one of osu!'s default sounds, with Write the copy or Leave it out. Leave it out is
+//! holds only osu!'s default sounds, with Write the copy or Leave it out. Leave it out is
 //! the default; the rule for what players then hear is in `dawsu_application::default_copies`.
 
 use dawsu_application::DefaultCopy;
@@ -83,7 +83,7 @@ pub(super) fn section(ui: &mut egui::Ui, copies: &[DefaultCopy], write: &BTreeSe
     let p = crate::theme::palette();
     ui.label(RichText::new(TITLE).strong().size(13.0));
     ui.label(
-        RichText::new("These files would hold only one of osu!'s default sounds. Export leaves them out unless you choose Write the copy.")
+        RichText::new("These files would hold only osu!'s default sounds. Export leaves them out unless you choose Write the copy.")
             .size(12.0)
             .color(p.secondary),
     );

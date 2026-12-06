@@ -1,5 +1,5 @@
 //! Default sound copies (R-EXPORT-DEFAULT-COPIES, owner 2026-12-06): sample files Export would
-//! write into the mapset that hold only one of osu!'s default sounds, such as
+//! write into the mapset that hold only osu!'s default sounds (one, or a mix of them), such as
 //! `soft-hitclap3.wav` made for a hit with a custom hitnormal at index 3 and a default soft clap.
 //!
 //! A sample mix is merged per role at one shared custom index (`compile::merge_roles`). A role
