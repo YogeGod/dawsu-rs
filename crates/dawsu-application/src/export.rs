@@ -269,7 +269,7 @@ impl Slot {
     }
 
     /// The last Direct write's clean-up has not reported yet.
-    fn cleaning_up(&self) -> bool {
+    pub(crate) fn cleaning_up(&self) -> bool {
         self.cleanup_work.is_some() || self.cleanup_job.is_some()
     }
 
