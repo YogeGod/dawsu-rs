@@ -118,6 +118,8 @@ fn drum_map_setup_two_pane_lifecycle_and_no_legacy_arrows() {
     settle_jobs(&mut harness, "before Remove drum map");
     harness.get_by_label("Remove drum map").click();
     harness.run_steps(3);
+    harness.get_by_label("Yes, remove").click();
+    harness.run_steps(3);
     assert_eq!(
         harness
             .state()
