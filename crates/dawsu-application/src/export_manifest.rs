@@ -321,6 +321,8 @@ pub(crate) fn takeover_candidates(files: &[String]) -> BTreeSet<String> {
 /// name, text) stands in for the files the write changes, so a preview sees the written map.
 /// Returns the folder's files; `None` when the folder could not be checked, and then nothing
 /// may be cleaned up.
+// The whole folder, as `commit_pending_manifest` read it before (subfolder storyboards too).
+#[allow(clippy::disallowed_methods)]
 pub(crate) fn folder_keeps(
     data_root: &Path,
     mapset_root: &Path,
