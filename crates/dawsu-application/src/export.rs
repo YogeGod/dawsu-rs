@@ -218,7 +218,7 @@ pub(crate) struct Slot {
     running: Option<Running>,
     /// Cancelled previews still finishing. The next one starts after they end.
     ending: Vec<JoinHandle<()>>,
-    preview: Option<ExportPreview>,
+    pub(crate) preview: Option<ExportPreview>,
     problems: Vec<OutputProblem>,
     error: Option<String>,
     /// The Export window is waiting for a write result.
@@ -233,8 +233,8 @@ pub(crate) struct Slot {
     /// The last Export write's result: files written, or why nothing was.
     written: Option<usize>,
     write_error: Option<String>,
-    /// The default copies the last Export write wrote; `None` when its preview had none.
-    copies_written: Option<Vec<String>>,
+    /// Default-copy choices carried over between previews, and what the last write wrote.
+    pub(crate) copies: crate::default_copies::Choices,
 }
 
 impl Slot {
@@ -265,6 +265,7 @@ impl Slot {
         self.writing = false;
         self.written = None;
         self.write_error = None;
+        self.copies.write.clear();
     }
 
     /// Commits ownership manifest entries and archives stale dawsu!-owned samples AFTER the
@@ -504,24 +505,6 @@ impl Application {
         Ok(id)
     }
 
-    /// Chooses Write the copy (`write`) or Leave it out for one default copy of the current
-    /// preview, by file name, or for all of them (`None`). Export writes only the chosen ones.
-    pub fn choose_default_copy(&mut self, file_name: Option<&str>, write: bool) {
-        let Some(preview) = self.export.preview.as_mut() else { return };
-        let names: Vec<String> = preview.default_copies.iter().map(|copy| copy.file_name.clone())
-            .filter(|name| file_name.is_none_or(|chosen| chosen == name)).collect();
-        for name in names {
-            if write { preview.write_copies.insert(name) } else { preview.write_copies.remove(&name) };
-        }
-        self.bump_view_revision();
-    }
-
-    /// The default copies the last Export write wrote, by file name: empty when all were left
-    /// out, `None` when its preview had none (or before the first write).
-    pub fn export_default_copies_written(&self) -> Option<&[String]> {
-        self.export.copies_written.as_deref()
-    }
-
     pub fn cancel_export_preview(&mut self) {
         self.export.clear();
     }
@@ -632,9 +615,8 @@ impl Application {
             return Err(format!("Read-back check failed before writing: {reason}"));
         }
         let mut preview = self.export.preview.take().expect("checked above");
-        let held = std::mem::take(&mut preview.held_copies);
-        let copies = crate::default_copies::put_back(&mut preview.plan, held, &preview.write_copies);
-        self.export.copies_written = (!preview.default_copies.is_empty()).then_some(copies);
+        let copies = crate::default_copies::put_back(&mut preview.plan, &preview.held_copies, &preview.write_copies);
+        self.export.copies.written = (!preview.default_copies.is_empty()).then_some(copies);
         if preview.options.write_mode == ExportWriteMode::HitsoundOnly {
             return Ok(self.start_hitsound_only_write(preview));
         }
@@ -707,7 +689,7 @@ impl Application {
                         Ok((plan, default_copies, held_copies)) => {
                             self.export.preview = Some(ExportPreview {
                                 id, origin: PreviewOrigin::Export, plan, options, generation, hs_mode, settings,
-                                clean_redundant_greenlines, default_copies, write_copies: BTreeSet::new(), held_copies,
+                                clean_redundant_greenlines, write_copies: crate::default_copies::carried_over(&self.export.copies.write, &default_copies), default_copies, held_copies,
                             });
                         }
                         Err(error) => self.export.error = Some(error),

@@ -14,15 +14,55 @@
 //! LegacyBeatmapSkin.cs:22, LegacySkin.cs:621-624). When the slot is the default sound itself, the
 //! player hears the same sound; when the slot is another set (a drum finish in a `soft-hitfinish`
 //! slot, as the set most additions use), the player hears the skin's sound of the slot instead.
-//! osu!lazer may play the mapset's own unnumbered file (`soft-hitclap.wav`) for that slot when
-//! the mapset has one.
+//! The mapset's own files stand in only under the numbered name: the beatmap skin's lookup keeps
+//! only names with the index suffix (`lazer::samples::legacy_lookup_names`).
+//!
+//! The mapper's choices are kept by file name across preview reruns (`Choices`) until the map
+//! Export clears its preview (`Slot::clear`: another map opens, a save lands or Export closes).
 
+use crate::Application;
 use crate::mixes::StagedMix;
 use crate::output::WritePlan;
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_hitsounding::compile::{MixReason, mix_reason};
 use dawsu_hitsounding::{Decompiled, Hitsounds, LaneSource, decompile};
 use std::collections::BTreeSet;
+
+/// The mapper's default-copy choices for the Export session, and what the last write wrote.
+#[derive(Default)]
+pub(crate) struct Choices {
+    /// File names chosen Write the copy; carried over to each new preview that offers them.
+    pub(crate) write: BTreeSet<String>,
+    /// The default copies the last Export write wrote; `None` when its preview had none.
+    pub(crate) written: Option<Vec<String>>,
+}
+
+impl Application {
+    /// Chooses Write the copy (`write`) or Leave it out for one default copy of the current
+    /// preview, by file name, or for all of them (`None`). Export writes only the chosen ones.
+    pub fn choose_default_copy(&mut self, file_name: Option<&str>, write: bool) {
+        let Some(preview) = self.export.preview.as_mut() else { return };
+        let names: Vec<String> = preview.default_copies.iter().map(|copy| copy.file_name.clone())
+            .filter(|name| file_name.is_none_or(|chosen| chosen == name)).collect();
+        for name in names {
+            for set in [&mut preview.write_copies, &mut self.export.copies.write] {
+                if write { set.insert(name.clone()) } else { set.remove(&name) };
+            }
+        }
+        self.bump_view_revision();
+    }
+
+    /// The default copies the last Export write wrote, by file name: empty when all were left
+    /// out, `None` when its preview had none (or before the first write).
+    pub fn export_default_copies_written(&self) -> Option<&[String]> {
+        self.export.copies.written.as_deref()
+    }
+}
+
+/// The earlier choices (`chosen`) that apply to a new preview's `copies`.
+pub(crate) fn carried_over(chosen: &BTreeSet<String>, copies: &[DefaultCopy]) -> BTreeSet<String> {
+    copies.iter().map(|copy| &copy.file_name).filter(|name| chosen.contains(*name)).cloned().collect()
+}
 
 /// What makes a staged file a default copy: the default sound in it, and why the hit needs a mix.
 #[derive(Clone, Debug, PartialEq)]
@@ -77,23 +117,22 @@ fn file_name(mix: &StagedMix) -> String {
     mix.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// A marked file Export would write (files already on disk with the same bytes are not written).
+fn is_held(mix: &StagedMix) -> bool {
+    mix.default_copy.is_some() && !mix.is_reused()
+}
+
 /// Takes every default copy the plan would write out of it (the default, Leave it out) and
 /// answers the review's list and the held files, which `put_back` returns on Write the copy.
+/// Only the marked files are held; another file of the same name stays in the plan.
 pub(crate) fn hold_back(plan: &mut WritePlan) -> (Vec<DefaultCopy>, Vec<StagedMix>) {
-    let marked: Vec<(String, Mark)> = plan
-        .mixes
-        .iter()
-        .filter(|mix| !mix.is_reused())
-        .filter_map(|mix| Some((file_name(mix), mix.default_copy.clone()?)))
-        .collect();
-    if marked.is_empty() {
+    if !plan.mixes.iter().any(is_held) {
         return (Vec::new(), Vec::new());
     }
-    let names: BTreeSet<String> = marked.iter().map(|(name, _)| name.to_ascii_lowercase()).collect();
-    let (held, kept) = std::mem::take(&mut plan.mixes)
-        .into_iter()
-        .partition(|mix| names.contains(&file_name(mix).to_ascii_lowercase()));
+    let (held, kept): (Vec<StagedMix>, _) = std::mem::take(&mut plan.mixes).into_iter().partition(is_held);
     plan.mixes = kept;
+    let marked: Vec<(String, Mark)> =
+        held.iter().filter_map(|mix| Some((file_name(mix), mix.default_copy.clone()?))).collect();
     let listing = plan.folder_listing_after_writes();
     let hits: Vec<(String, Hitsounds)> = plan
         .files
@@ -131,15 +170,18 @@ pub(crate) fn hold_back(plan: &mut WritePlan) -> (Vec<DefaultCopy>, Vec<StagedMi
     (copies, held)
 }
 
-/// Puts the held copies the mapper chose to write (`write`, file names) back into the plan and
-/// answers their names, in plan order.
-pub(crate) fn put_back(plan: &mut WritePlan, held: Vec<StagedMix>, write: &BTreeSet<String>) -> Vec<String> {
+/// Puts copies of the held files the mapper chose to write (`write`, file names) into the plan
+/// and answers their names, in plan order. The held files stay with the preview, and copies put
+/// back by an earlier call are taken out first, so a retry of the same preview (a failed
+/// Hitsound-only write) applies the choices as they are then.
+pub(crate) fn put_back(plan: &mut WritePlan, held_files: &[StagedMix], write: &BTreeSet<String>) -> Vec<String> {
+    plan.mixes.retain(|mix| !is_held(mix));
     let mut names = Vec::new();
-    for mix in held.into_iter().filter(|mix| write.contains(&file_name(mix))) {
-        if !names.contains(&file_name(&mix)) {
-            names.push(file_name(&mix));
+    for mix in held_files.iter().filter(|mix| write.contains(&file_name(mix))) {
+        if !names.contains(&file_name(mix)) {
+            names.push(file_name(mix));
         }
-        plan.mixes.push(mix);
+        plan.mixes.push(mix.clone());
     }
     names
 }
@@ -169,15 +211,15 @@ pub fn sound_words(sound: &SampleIdentity) -> String {
 /// Why a hit needs its sounds in one file, in mapper words. Also the open-map problem wording.
 pub fn reason_words(reason: Option<MixReason>) -> &'static str {
     match reason {
-        Some(MixReason::VolumesDiffer) => "Its sounds play at different volumes, and one hit has only one volume.",
+        Some(MixReason::VolumesDiffer) => "This hit's sounds play at different volumes, and one hit has only one volume.",
         Some(MixReason::AdditionsDiffer) => {
-            "Its additions use different sample sets or custom indexes, and one hit has only one addition set and one index."
+            "This hit's additions use different sample sets or custom indexes, and one hit has only one addition set and one index."
         }
-        Some(MixReason::NoHitnormal) => "It has additions but no hitnormal to carry them.",
+        Some(MixReason::NoHitnormal) => "This hit has additions but no hitnormal to carry them.",
         Some(MixReason::IndexesDiffer) => {
-            "Its hitnormal and its additions use different custom indexes, and one hit has only one index."
+            "This hit's hitnormal and its additions use different custom indexes, and one hit has only one index."
         }
-        Some(MixReason::OtherSound) => "It has a sound one hit cannot play next to the others.",
+        Some(MixReason::OtherSound) => "This hit has a sound that one hit cannot play next to the others.",
         None => "osu! cannot play this combination of sounds on one hit.",
     }
 }
@@ -212,7 +254,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
-    const MAP: &str = "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:DIFF\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n";
+    const MAP: &str = "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nArtist:Artist\nTitle:Title\nCreator:Mapper\nVersion:DIFF\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n";
 
     fn standard(set: SampleSet, sound: Hitsound, index: u32) -> SampleIdentity {
         SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) }
@@ -221,6 +263,11 @@ mod tests {
     /// A source whose hit at 1000 ms has a custom hitnormal at index 3 (`normal-hitnormal3.wav`),
     /// plus `extra` drawn on it, and a target with a circle at 1000 ms.
     fn mapset(name: &str, extra: SampleIdentity) -> (Scratch, Application, PathBuf) {
+        mapset_at(name, extra, 100)
+    }
+
+    /// `mapset` with `extra` drawn at `volume` (the hit plays at 100).
+    fn mapset_at(name: &str, extra: SampleIdentity, volume: i32) -> (Scratch, Application, PathBuf) {
         let scratch = Scratch::new(name);
         std::fs::write(scratch.path("source.osu"), format!("{}256,192,1000,1,0,1:0:3:100:\n", MAP.replace("DIFF", "Source"))).unwrap();
         std::fs::write(scratch.path("target.osu"), format!("{}100,100,1000,1,0,0:0:0:0:\n", MAP.replace("DIFF", "Target"))).unwrap();
@@ -236,7 +283,11 @@ mod tests {
         app.request_open(source);
         wait_main(&mut app);
         assert!(app.error.is_none(), "{:?}", app.error);
-        app.document.as_mut().unwrap().composer.add(1000.0, extra, 100, 1.0);
+        let composer = &mut app.document.as_mut().unwrap().composer;
+        composer.add(1000.0, extra.clone(), 100, 1.0);
+        if volume != 100 {
+            composer.apply("Hit volume", |hits| hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &extra, volume));
+        }
         (scratch, app, target)
     }
 
@@ -249,12 +300,19 @@ mod tests {
         }
     }
 
-    fn preview(app: &mut Application, target: &Path) -> u64 {
-        let options = crate::ExportOptions {
+    fn options(target: &Path) -> crate::ExportOptions {
+        crate::ExportOptions {
             targets: vec![target.to_path_buf()],
             copy: CopyOptions { leniency: 5.0, ..CopyOptions::default() },
             ..crate::ExportOptions::default()
-        };
+        }
+    }
+
+    fn preview(app: &mut Application, target: &Path) -> u64 {
+        preview_with(app, options(target))
+    }
+
+    fn preview_with(app: &mut Application, options: crate::ExportOptions) -> u64 {
         let id = app.request_export_preview(options).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -332,5 +390,75 @@ mod tests {
         let default = std::fs::read(crate::default_sounds::path("soft-hitclap.wav").unwrap()).unwrap();
         assert_eq!(copy, default, "the copy is the default sound as it is");
         assert_eq!(written, left);
+    }
+
+    #[test]
+    fn a_new_preview_keeps_the_choices_by_file_name() {
+        let (scratch, mut app, target) = mapset("default-copy-rerun", standard(SampleSet::Soft, Hitsound::Clap, 1));
+        preview(&mut app, &target);
+        let name = app.export_status().preview.unwrap().default_copies[0].file_name.clone();
+        app.choose_default_copy(Some(&name), true);
+        // Another option change runs the preview again: the choice stays.
+        let id = preview_with(&mut app, crate::ExportOptions { slider_audio: true, ..options(&target) });
+        assert!(app.export_status().preview.unwrap().write_copies.contains(&name));
+        assert!(export(&mut app, id, &scratch).contains_key(&name));
+
+        // Leave it out is carried over too, and closing Export forgets the choices.
+        let (_scratch, mut app, target) = mapset("default-copy-rerun-left", standard(SampleSet::Soft, Hitsound::Clap, 1));
+        preview(&mut app, &target);
+        app.choose_default_copy(None, true);
+        app.choose_default_copy(None, false);
+        preview(&mut app, &target);
+        assert!(app.export_status().preview.unwrap().write_copies.is_empty());
+        app.choose_default_copy(None, true);
+        app.cancel_export_preview();
+        preview(&mut app, &target);
+        assert!(app.export_status().preview.unwrap().write_copies.is_empty(), "a new Export session starts at Leave it out");
+    }
+
+    #[test]
+    fn a_hitsound_only_retry_writes_the_copies_chosen_then() {
+        let (scratch, mut app, target) = mapset("default-copy-hs-retry", standard(SampleSet::Soft, Hitsound::Clap, 1));
+        let destination = Scratch::new("default-copy-hs-retry-out");
+        let blocker = destination.path("target.osu");
+        std::fs::write(&blocker, b"other contents").unwrap();
+        let options = crate::ExportOptions {
+            write_mode: crate::export_manifest::ExportWriteMode::HitsoundOnly,
+            hitsound_only_dir: Some(destination.dir().to_path_buf()),
+            ..options(&target)
+        };
+        let id = preview_with(&mut app, options);
+        let name = app.export_status().preview.unwrap().default_copies[0].file_name.clone();
+        // Left out on the first try, which fails on the file already there.
+        app.run_export_in(id, scratch.path("backups")).unwrap();
+        wait_main(&mut app);
+        assert!(app.export_status().write_error.is_some());
+        assert_eq!(app.export_status().preview.unwrap().id, id, "the same preview is kept for a retry");
+        // Write the copy, then retry the same preview.
+        app.choose_default_copy(Some(&name), true);
+        std::fs::remove_file(&blocker).unwrap();
+        export(&mut app, id, &scratch);
+        assert!(destination.path(&name).is_file(), "the copy chosen before the retry is written");
+        assert_eq!(app.export_default_copies_written(), Some(&[name.clone()][..]));
+    }
+
+    #[test]
+    fn generate_base_with_paired_samples_holds_back_one_default_copy() {
+        let (scratch, mut app, _target) = mapset("default-copy-base", standard(SampleSet::Soft, Hitsound::Clap, 1));
+        app.set_export_settings(crate::ExportSettings { pair_samples: true, ..crate::ExportSettings::default() }).unwrap();
+        let id = preview_with(&mut app, crate::ExportOptions { targets: Vec::new(), base: true, ..crate::ExportOptions::default() });
+        let copies = app.export_status().preview.unwrap().default_copies.clone();
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert!(copies[0].file_name.starts_with("soft-hitclap"), "{copies:?}");
+        assert!(!export(&mut app, id, &scratch).contains_key(&copies[0].file_name), "left out by default");
+    }
+
+    #[test]
+    fn a_default_clap_at_another_volume_is_a_new_sound_and_is_written_without_asking() {
+        let (_scratch, mut app, target) = mapset_at("default-copy-quiet", standard(SampleSet::Soft, Hitsound::Clap, 1), 60);
+        preview(&mut app, &target);
+        let preview = app.export_status().preview.unwrap();
+        assert!(preview.default_copies.is_empty(), "{:?}", preview.default_copies);
+        assert!(preview.plan.mix_paths().any(|path| path.to_string_lossy().contains("hitclap")), "the quieter clap is written");
     }
 }

@@ -45,13 +45,30 @@ pub(super) fn with_written(place: String, written: Option<&[String]>) -> String 
     }
 }
 
-fn choice_buttons(ui: &mut egui::Ui, write: Option<bool>) -> Option<bool> {
+/// The summary card line: how many default copies are left out and how many will be written.
+pub(super) fn summary_text(copies: &[DefaultCopy], write: &BTreeSet<String>) -> Option<String> {
+    let written = copies.iter().filter(|copy| write.contains(&copy.file_name)).count();
+    Some(match (written, copies.len() - written) {
+        (0, 0) => return None,
+        (0, left) => format!("{left} left out"),
+        (written, 0) => format!("{written} to write"),
+        (written, left) => format!("{written} to write, {left} left out"),
+    })
+}
+
+/// Write the copy / Leave it out. With a `file`, screen readers hear the file name with each
+/// button ("Write the copy: soft-hitclap3.wav").
+fn choice_buttons(ui: &mut egui::Ui, write: Option<bool>, file: Option<&str>) -> Option<bool> {
     let mut chosen = None;
-    if ui.selectable_label(write == Some(true), WRITE).clicked() {
-        chosen = Some(true);
-    }
-    if ui.selectable_label(write == Some(false), LEAVE).clicked() {
-        chosen = Some(false);
+    for (text, value) in [(WRITE, true), (LEAVE, false)] {
+        let selected = write == Some(value);
+        let response = ui.selectable_label(selected, text);
+        if let Some(file) = file {
+            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, format!("{text}: {file}")));
+        }
+        if response.clicked() {
+            chosen = Some(value);
+        }
     }
     chosen
 }
@@ -76,7 +93,7 @@ pub(super) fn section(ui: &mut egui::Ui, copies: &[DefaultCopy], write: &BTreeSe
         } else {
             copies.iter().all(|c| !write.contains(&c.file_name)).then_some(false)
         };
-        if let Some(chosen) = choice_buttons(ui, all) {
+        if let Some(chosen) = choice_buttons(ui, all, None) {
             asked.choice = Some((None, chosen));
         }
     });
@@ -90,7 +107,7 @@ pub(super) fn section(ui: &mut egui::Ui, copies: &[DefaultCopy], write: &BTreeSe
             asked.seek = copy.moments.first().map(|(_, ms)| *ms);
         }
         ui.horizontal(|ui| {
-            if let Some(chosen) = choice_buttons(ui, Some(written)) {
+            if let Some(chosen) = choice_buttons(ui, Some(written), Some(&copy.file_name)) {
                 asked.choice = Some((Some(copy.file_name.clone()), chosen));
             }
         });
@@ -146,12 +163,14 @@ mod tests {
         assert!(harness.query_by_label("soft-hitclap3.wav").is_some());
         assert!(harness.query_by_label("2 hits, first at 01:01:250 in Hard").is_some());
         assert!(harness.query_by_label_contains("different custom indexes").is_some());
-        assert_eq!(harness.query_all_by_label(WRITE).count(), 2, "one for all, one for the file");
-        assert_eq!(harness.query_all_by_label(LEAVE).count(), 2);
+        assert_eq!(harness.query_all_by_label(WRITE).count(), 1, "one for all");
+        assert_eq!(harness.query_all_by_label(LEAVE).count(), 1);
+        assert!(harness.query_by_label("Write the copy: soft-hitclap3.wav").is_some(), "the file's buttons name the file");
+        assert!(harness.query_by_label("Leave it out: soft-hitclap3.wav").is_some());
         assert!(harness.query_by_label_contains("is not written").is_some(), "Leave it out is the default");
         assert!(harness.state().0.is_empty());
 
-        harness.query_all_by_label(WRITE).last().unwrap().click();
+        harness.get_by_label("Write the copy: soft-hitclap3.wav").click();
         harness.run();
         assert!(harness.state().0.contains("soft-hitclap3.wav"));
         assert!(harness.query_by_label_contains("is not written").is_none());
@@ -171,5 +190,9 @@ mod tests {
         assert_eq!(with_written("Wrote to X".into(), Some(&["a.wav".into(), "b.wav".into()])), "Wrote to X · Default sound copies written: a.wav, b.wav");
         assert_eq!(with_written(String::new(), Some(&[])), "");
         assert_eq!(osu_time(61_250.0), "01:01:250");
+        let copies = [copy()];
+        assert_eq!(summary_text(&[], &BTreeSet::new()), None);
+        assert_eq!(summary_text(&copies, &BTreeSet::new()).as_deref(), Some("1 left out"));
+        assert_eq!(summary_text(&copies, &BTreeSet::from(["soft-hitclap3.wav".to_string()])).as_deref(), Some("1 to write"));
     }
 }
