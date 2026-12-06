@@ -522,13 +522,14 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
     let hits = st.hits.sorted(diff);
     match &diff.status {
         RowStatus::Ready => {
-            let (region_fill, rim) = if is_master { (p.warning.gamma_multiply(rows::REGION_ALPHA), p.warning) } else { region_colors(sr_tier(stars)) };
+            let (region_fill, rim) = if is_master { rows::master_region_colors(&p) } else { region_colors(sr_tier(stars), &p) };
+            let rim = egui::Stroke::new(if is_master { rows::MASTER_RIM_W } else { 1.0 }, rim);
             let lane_painter = painter.with_clip_rect(lane.intersect(painter.clip_rect()));
             let inside = paint_region(&lane_painter, lane, &m, region_fill, rim);
             // The editor's grid lines through the row, under the hits.
             crate::grid::paint_lines(&lane_painter, lane, cx.grid, lane.left(), &p);
             // One crisp mesh per row, painted live (R-OVX-REGIONS fix round).
-            let (mesh, drawn) = rows::row_mesh(tex.marks(diff), inside, &m, ui.ctx().pixels_per_point(), st.view.zoom);
+            let (mesh, drawn) = rows::row_mesh(tex.marks(diff), inside, &m, ui.ctx().pixels_per_point(), st.view.zoom, rows::guide_color(&p));
             if !mesh.is_empty() {
                 lane_painter.add(egui::Shape::mesh(mesh));
             }
@@ -571,8 +572,8 @@ pub(crate) fn header_detail(diff: &DiffSummary) -> String {
 }
 
 /// The row's region (R-OVX-REGIONS): the song from start to end as a rounded block, `fill` with a
-/// 1 px `rim` (`region_colors`). Returns the region's inside (the lanes' height).
-fn paint_region(painter: &egui::Painter, lane: Rect, m: &view::Mapping, fill: egui::Color32, rim: egui::Color32) -> Rect {
+/// `rim` (`region_colors`, `master_region_colors`). Returns the region's inside (the lanes' height).
+fn paint_region(painter: &egui::Painter, lane: Rect, m: &view::Mapping, fill: egui::Color32, rim: egui::Stroke) -> Rect {
     let top = lane.top() + REGION_INSET;
     let bottom = lane.bottom() - REGION_INSET;
     let inside = Rect::from_min_max(pos2(lane.left(), top + 1.0), pos2(lane.right(), bottom - 1.0));
@@ -580,7 +581,7 @@ fn paint_region(painter: &egui::Painter, lane: Rect, m: &view::Mapping, fill: eg
         return inside;
     }
     let region = Rect::from_min_max(pos2(m.x_of(0.0), top), pos2(m.x_of(m.duration), bottom));
-    painter.rect(region, 4.0, fill, egui::Stroke::new(1.0, rim), egui::StrokeKind::Inside);
+    painter.rect(region, 4.0, fill, rim, egui::StrokeKind::Inside);
     inside
 }
 
