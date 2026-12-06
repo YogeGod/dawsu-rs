@@ -355,7 +355,7 @@ impl Application {
             && !same_path(p, &d.path)
             && let Some(c) = pb.closed.as_ref().filter(|c| same_path(&c.path, p))
         {
-            return build_cues(self, &c.hitsounds, &[], |id| c.clips.get(id).cloned());
+            return build_cues(self, &c.hitsounds, &[], |id| self.listen_clip(&c.hitsounds, &c.clips, id).cloned());
         }
         self.scheduled_audio_and_midi(d)
     }

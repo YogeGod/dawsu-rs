@@ -120,7 +120,7 @@ impl Application {
         let clip = self
             .document()
             .and_then(|d| d.composer.lanes.get(lane_row))
-            .and_then(|lane| self.clip_for_lane(lane))
+            .and_then(|lane| self.listen_clip_for_lane(lane))
             .cloned();
 
         let Some(clip) = clip else {

@@ -596,7 +596,7 @@ impl Application {
             }
             return;
         }
-        if let (Some(a), Some(clip)) = (&self.audio, self.clip_for_lane(lane)) {
+        if let (Some(a), Some(clip)) = (&self.audio, self.listen_clip_for_lane(lane)) {
             a.audition(clip.clone(), gain * self.lane_gain(lane));
         }
     }
@@ -761,7 +761,7 @@ impl Application {
     }
     pub(crate) fn scheduled_audio_and_midi(&self, d: &Document) -> (Vec<ScheduledSound>, Vec<drum_vst::DrumMidiCue>) {
         let composer = &d.composer;
-        cue_schedule::build_cues(self, composer.hitsounds(), &composer.listen_muted, |id| self.samples.get(id).cloned())
+        cue_schedule::build_cues(self, composer.hitsounds(), &composer.listen_muted, |id| self.playback_clip(composer.hitsounds(), id))
     }
     pub(crate) fn sync_audio(&mut self) {
         if let Some(d) = &self.document {
