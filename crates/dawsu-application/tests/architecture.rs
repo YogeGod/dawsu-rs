@@ -384,7 +384,6 @@ const LEGACY_DIR_ENTRY_METADATA: &[(&str, usize)] = &[
     ("crates/dawsu-application/src/osu_link.rs", 1),
     ("crates/dawsu-application/src/pending.rs", 1),
     ("crates/dawsu-application/src/sound_sets.rs", 2),
-    ("crates/dawsu-application/src/sweep.rs", 1),
 ];
 
 /// Production files outside `dawsu-foundation` that still strip `\\?\` themselves.

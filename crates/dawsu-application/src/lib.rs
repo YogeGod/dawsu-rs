@@ -892,7 +892,7 @@ impl Application {
     }
     pub fn is_busy(&self) -> bool {
         // A sample preset job writes into the data folder: closing must wait for it too.
-        self.busy || self.async_jobs.drum_presets.is_active()
+        self.busy || self.async_jobs.drum_presets.is_active() || self.export.cleaning_up()
     }
     pub fn is_song_loading(&self) -> bool {
         self.song_loading

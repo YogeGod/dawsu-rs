@@ -1452,7 +1452,7 @@ impl Application {
             Some(Ok(result)) => Some(result),
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
                 self.jobs = None;
-                self.busy = false;
+                self.busy = self.export.cleaning_up();
                 self.job_progress = None;
                 self.error = Some(
                     "The background job stopped unexpectedly. Your open edits are kept.".into(),
@@ -1465,7 +1465,7 @@ impl Application {
         if let Some(result) = result {
             self.job_progress = None;
             self.jobs = None;
-            self.busy = false;
+            self.busy = self.export.cleaning_up();
             self.bump_view_revision();
             self.mapset_overview_after_job(&result);
             match result {
