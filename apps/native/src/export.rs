@@ -496,7 +496,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
         status_text: String,
         place_text: String,
         copies_text: Option<String>,
-        cleanup_text: Option<String>,
+        cleanup_text: Option<(String, bool)>,
         error_detail: Option<String>,
         show_refresh_link: bool,
         refresh_label: &'static str,
@@ -737,9 +737,9 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                 ui.add(egui::Label::new(RichText::new(text).size(12.0).color(p.secondary)).wrap_mode(egui::TextWrapMode::Wrap));
             }
             // What the write's clean-up moved out of the mapset, or why it stopped.
-            if let Some(text) = footer_info.as_ref().and_then(|i| i.cleanup_text.as_deref()) {
+            if let Some((text, stopped)) = footer_info.as_ref().and_then(|i| i.cleanup_text.as_ref()) {
                 ui.add_space(6.0);
-                ui.add(egui::Label::new(RichText::new(text).size(12.0).color(p.secondary)).wrap_mode(egui::TextWrapMode::Wrap));
+                cleanup_result_row(ui, text, *stopped);
             }
 
             // Optional expandable warnings drawer above the footer.

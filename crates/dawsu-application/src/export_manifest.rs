@@ -568,6 +568,30 @@ mod tests {
         assert!(mapset.join("soft-hitclap2.wav").is_file());
     }
 
+    /// The preview sees the written map: a mix the target names on disk but not in the planned
+    /// text is not kept, so the review lists it as the write will move it.
+    #[test]
+    fn folder_keeps_reads_the_planned_text_in_place_of_the_file_on_disk() {
+        let scratch = Scratch::new("export-manifest-folder-keeps");
+        let mapset = scratch.path("mapset");
+        let data = scratch.path("data");
+        fs::create_dir_all(&mapset).unwrap();
+        let map = |events: &str| {
+            format!("osu file format v14\n\n[General]\nMode:0\n\n[Events]\n{events}\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n")
+        };
+        fs::write(mapset.join("Target.osu"), map("Sample,1000,0,\"dawsu-mix-old.wav\",80")).unwrap();
+        fs::write(mapset.join("dawsu-mix-old.wav"), b"RIFFold").unwrap();
+
+        let mut on_disk = BTreeSet::new();
+        folder_keeps(&data, &mapset, &[], &mut on_disk).unwrap();
+        assert!(on_disk.contains("dawsu-mix-old.wav"), "{on_disk:?}");
+
+        let planned = dawsu_osu_format::OsuFile::read(map("").into_bytes()).file;
+        let mut written = BTreeSet::new();
+        folder_keeps(&data, &mapset, &[("Target.osu".into(), &planned)], &mut written).unwrap();
+        assert!(!written.contains("dawsu-mix-old.wav"), "{written:?}");
+    }
+
     /// Only top-level files named as osu! hitsound samples are takeover candidates: never the
     /// song, a storyboard or skin sound, or a file in a subfolder.
     #[test]

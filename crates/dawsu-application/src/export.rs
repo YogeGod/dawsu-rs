@@ -283,7 +283,6 @@ impl Slot {
 
     /// Commits ownership manifest entries and archives stale dawsu!-owned samples AFTER the
     /// background Direct export write has succeeded.
-    #[allow(clippy::disallowed_methods)]
     pub(crate) fn commit_pending_manifest(&mut self, data_root: &Path) {
         let Some(commit) = self.pending_manifest.take() else {
             return;
@@ -2695,6 +2694,11 @@ mod tests {
 
         // Committing when list_folder/reservations fails must still save ownership entries cleanly.
         state.commit_pending_manifest(&data_root);
+        assert_eq!(
+            state.cleanup.as_ref().and_then(|r| r.error.as_deref()),
+            Some(CLEANUP_UNCHECKED),
+            "a skipped clean-up says why"
+        );
         let manifest = export_manifest::load_manifest(&data_root, &missing_root);
         assert_eq!(
             manifest.owned_samples.get("soft-hitclap2.wav").map(String::as_str),
@@ -2741,5 +2745,6 @@ mod tests {
             sample_path.exists(),
             "corrupt recovery copy must abort stale cleanup rather than quarantining samples"
         );
+        assert_eq!(state.cleanup.as_ref().and_then(|r| r.error.as_deref()), Some(CLEANUP_UNCHECKED));
     }
 }

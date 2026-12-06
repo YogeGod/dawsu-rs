@@ -582,17 +582,36 @@ pub(super) fn cleanup_section(ui: &mut egui::Ui, stale_mixes: &[String], mapper_
     }
 }
 
-/// The result line after a Direct write: the files the clean-up moved, or why it stopped.
-/// None when it moved nothing and nothing went wrong.
-pub(super) fn cleanup_result_text(report: Option<&StaleCleanupReport>) -> Option<String> {
+/// The most file names the result line spells out; the rest are counted.
+const RESULT_NAMES: usize = 3;
+
+/// The result line after a Direct write: the files the clean-up moved (the first few by name),
+/// or why it stopped, and whether it stopped. None when it moved nothing and nothing went wrong.
+pub(super) fn cleanup_result_text(report: Option<&StaleCleanupReport>) -> Option<(String, bool)> {
     let report = report?;
-    let moved = (!report.moved_to_removed.is_empty()).then(|| format!("Archived: {}", report.moved_to_removed.join(", ")));
-    match (moved, report.error.as_deref()) {
-        (Some(moved), Some(error)) => Some(format!("{moved}. Then stopped: {error}")),
-        (Some(moved), None) => Some(moved),
-        (None, Some(error)) => Some(format!("Archive stopped: {error}")),
-        (None, None) => None,
-    }
+    let moved = &report.moved_to_removed;
+    let names = moved.iter().take(RESULT_NAMES).cloned().collect::<Vec<_>>().join(", ");
+    let more = moved.len().saturating_sub(RESULT_NAMES);
+    let moved = match (moved.is_empty(), more) {
+        (true, _) => None,
+        (false, 0) => Some(format!("Archived: {names}")),
+        (false, more) => Some(format!("Archived: {names} and {more} more")),
+    };
+    let text = match (moved, report.error.as_deref()) {
+        (Some(moved), Some(error)) => format!("{moved}. Then stopped: {error}"),
+        (Some(moved), None) => moved,
+        (None, Some(error)) => format!("Archive stopped: {error}"),
+        (None, None) => return None,
+    };
+    Some((text, report.error.is_some()))
+}
+
+/// The result line's row under the footer: one line, in the warning color when the clean-up
+/// stopped; the full text shows on hover.
+pub(super) fn cleanup_result_row(ui: &mut egui::Ui, text: &str, stopped: bool) {
+    let p = crate::theme::palette();
+    let color = if stopped { p.warning } else { p.secondary };
+    ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).truncate()).on_hover_text(text);
 }
 
 #[cfg(test)]
@@ -621,11 +640,25 @@ mod tests {
         assert!(empty.query_by_label(CLEANUP_TITLE).is_none(), "nothing to move: no section");
 
         let report = StaleCleanupReport { moved_to_removed: vec!["dawsu-mix-old.wav".into()], ..Default::default() };
-        assert_eq!(cleanup_result_text(Some(&report)).as_deref(), Some("Archived: dawsu-mix-old.wav"));
+        let (text, stopped) = cleanup_result_text(Some(&report)).unwrap();
+        assert_eq!((text.as_str(), stopped), ("Archived: dawsu-mix-old.wav", false));
+        let mut result = Harness::builder()
+            .with_size(egui::vec2(600.0, 100.0))
+            .allow_missing_glyphs()
+            .build_ui(move |ui| cleanup_result_row(ui, &text, stopped));
+        result.run();
+        assert!(result.query_by_label_contains("dawsu-mix-old.wav").is_some(), "the result line names the moved file");
+
         let stopped = StaleCleanupReport { error: Some("Could not archive stale sample: locked".into()), ..report };
         assert_eq!(
-            cleanup_result_text(Some(&stopped)).as_deref(),
-            Some("Archived: dawsu-mix-old.wav. Then stopped: Could not archive stale sample: locked")
+            cleanup_result_text(Some(&stopped)),
+            Some(("Archived: dawsu-mix-old.wav. Then stopped: Could not archive stale sample: locked".into(), true))
+        );
+        let many = StaleCleanupReport { moved_to_removed: (1..=5).map(|i| format!("soft-hitclap{}.wav", i + 1)).collect(), ..Default::default() };
+        assert_eq!(
+            cleanup_result_text(Some(&many)).map(|(text, _)| text).as_deref(),
+            Some("Archived: soft-hitclap2.wav, soft-hitclap3.wav, soft-hitclap4.wav and 2 more"),
+            "a long list stays one line"
         );
         assert_eq!(cleanup_result_text(Some(&StaleCleanupReport::default())), None);
         assert_eq!(cleanup_result_text(None), None);
