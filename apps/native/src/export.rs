@@ -707,7 +707,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                             let inputs = ReviewPaneInputs { c, preview: active_preview, summary: &summary, diff_totals: diff_totals.as_ref(), places: &places, pane_w };
                             jump_to = draw_review_pane(ui, inputs, &mut export.moments);
                             if let Some(pr) = active_preview {
-                                cleanup_section(ui, &pr.stale_cleanup.stale_mixes, &pr.stale_cleanup.mapper_samples);
+                                cleanup_section(ui, &pr.stale_cleanup);
                                 let asked = default_copies::section(ui, &pr.default_copies, &pr.write_copies);
                                 (copy_choice, jump_to) = (asked.choice, jump_to.or(asked.seek));
                             }

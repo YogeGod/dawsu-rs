@@ -2423,7 +2423,7 @@ mod tests {
         let cleanup = app.export_status().cleanup.expect("the write reports its clean-up");
         assert_eq!(cleanup.moved_to_removed, vec!["soft-hitclap9.wav"]);
         assert!(!unused.is_file());
-        assert!(app.data_root.join("backups").join("takeover-samples").join("soft-hitclap9.wav").is_file());
+        assert!(app.data_root.join("backups").join("takeover-samples").join(crate::project::path_digest(&map.target.parent().unwrap().canonicalize().unwrap())).join("soft-hitclap9.wav").is_file());
         assert!(played.is_file() && song.is_file());
     }
 

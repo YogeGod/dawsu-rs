@@ -73,6 +73,10 @@ pub struct StaleCleanupPlan {
     pub stale_mixes: Vec<String>,
     /// The mapper's unused samples, backed up first ("Archive unused mapper samples").
     pub mapper_samples: Vec<String>,
+    /// dawsu! mixes kept because the mapper changed their bytes.
+    pub skipped_modified: Vec<String>,
+    /// dawsu! mixes kept because something still plays them.
+    pub skipped_retained: Vec<String>,
 }
 
 /// One file the clean-up moves: its lowercase name, where it is, whether it is backed up
@@ -182,12 +186,26 @@ pub fn cleanup_stale_samples(
     let canonical = mapset_root
         .canonicalize()
         .unwrap_or_else(|_| mapset_root.to_path_buf());
-    let removed_dir = data_root
-        .join("removed-samples")
-        .join(path_digest(&canonical));
+    let digest = path_digest(&canonical);
+    let removed_dir = data_root.join("removed-samples").join(&digest);
+    if decisions.moves.is_empty() {
+        return report;
+    }
+    // The size cap never runs while files arrive (`pending::cap_removed_samples`).
+    let _lock = match crate::pending::removed_samples_lock(data_root) {
+        Ok(lock) => lock,
+        Err(error) => {
+            report.error = Some(format!("Could not lock the removed-samples folder: {error}"));
+            return report;
+        }
+    };
     for step in decisions.moves {
-        if step.backup {
-            backup_sample_file(&step.path, backups_root);
+        if step.backup
+            && let Err(error) = backup_sample_file(&step.path, &backups_root.join("takeover-samples").join(&digest))
+        {
+            // No backup, no move: the file stays in the mapset.
+            report.error.get_or_insert(error);
+            continue;
         }
         if let Err(error) = move_to_removed(&step.path, &removed_dir) {
             report.error = Some(error);
@@ -218,7 +236,11 @@ pub fn plan_stale_cleanup(
         take_over_samples,
         takeover_candidates,
     );
-    let mut plan = StaleCleanupPlan::default();
+    let mut plan = StaleCleanupPlan {
+        skipped_modified: decisions.skipped_modified,
+        skipped_retained: decisions.skipped_retained,
+        ..Default::default()
+    };
     for step in decisions.moves {
         if step.owned {
             plan.stale_mixes.push(step.name);
@@ -353,7 +375,6 @@ pub(crate) fn folder_keeps(
     let (used_indexes, used_names) =
         crate::layers::reservations_in(read.iter().map(|(name, read)| (name.as_str(), read))).ok()?;
     let copies = crate::recovery::copies_play(data_root, mapset_root).ok()?;
-    retained.extend(used_names);
     for sample in &copies {
         if let dawsu_foundation::SampleIdentity::File(name) = sample {
             retained.insert(name.to_ascii_lowercase());
@@ -361,7 +382,11 @@ pub(crate) fn folder_keeps(
     }
     for file in &files {
         let base = file.rsplit(['/', '\\']).next().unwrap_or(file);
-        if crate::sweep::in_a_copy(&copies, base)
+        // A sample named without its extension ("soft-hitclap9") plays `soft-hitclap9.wav`
+        // (osu!lazer looks the name up with each sample extension).
+        let stem = base.rsplit_once('.').map_or(base, |(stem, _)| stem).to_ascii_lowercase();
+        if used_names.contains(&stem)
+            || crate::sweep::in_a_copy(&copies, base)
             || matches!(
                 dawsu_hitsounding::rules::read_sample_file_name(base),
                 Some(dawsu_foundation::SampleIdentity::Standard { index, .. })
@@ -371,6 +396,7 @@ pub(crate) fn folder_keeps(
             retained.insert(base.to_ascii_lowercase());
         }
     }
+    retained.extend(used_names);
     Some(files)
 }
 
@@ -439,35 +465,48 @@ fn find_case_insensitive_file(dir: &Path, target_lower: &str) -> Option<PathBuf>
     None
 }
 
-fn backup_sample_file(src: &Path, backups_root: &Path) {
-    let dest_dir = backups_root.join("takeover-samples");
-    if fs::create_dir_all(&dest_dir).is_ok()
-        && let Some(name) = src.file_name()
-    {
-        let _ = fs::copy(src, dest_dir.join(name));
+/// A path in `dir` for `src`'s file name that no file holds yet: `name.wav`, then
+/// `name-2.wav`, `name-3.wav`, … so an earlier copy is never overwritten.
+fn free_path(dir: &Path, src: &Path) -> Result<PathBuf, String> {
+    let name = src.file_name().ok_or("Missing filename for stale sample removal.")?;
+    let first = dir.join(name);
+    if !first.exists() {
+        return Ok(first);
     }
+    let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = src.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    (2..10_000)
+        .map(|n| dir.join(format!("{stem}-{n}{ext}")))
+        .find(|path| !path.exists())
+        .ok_or_else(|| format!("No free name for {} in {}.", name.to_string_lossy(), dir.display()))
 }
 
+/// Copies the mapper's file into this mapset's takeover backup folder, next to any earlier
+/// backup, never over one. An error means the file must stay in the mapset.
+fn backup_sample_file(src: &Path, dest_dir: &Path) -> Result<(), String> {
+    let fail = |e: &dyn std::fmt::Display| format!("Could not back up {} before archiving it: {e}", src.display());
+    fs::create_dir_all(dest_dir).map_err(|e| fail(&e))?;
+    let dest = free_path(dest_dir, src)?;
+    dawsu_foundation::safe_write::copy_new(src, &dest).map_err(|e| fail(&e))
+}
+
+/// Moves `src` into `removed_dir` under a free name (`free_path`) and dates it today, so the
+/// removed-samples 30-day cap counts from this archive, not from when the file was made.
 fn move_to_removed(src: &Path, removed_dir: &Path) -> Result<(), String> {
     fs::create_dir_all(removed_dir)
         .map_err(|e| format!("Could not create removed-samples folder: {e}"))?;
-    let file_name = src
-        .file_name()
-        .ok_or("Missing filename for stale sample removal.")?;
-    let dest = removed_dir.join(file_name);
-    match dawsu_foundation::safe_write::rename_waiting(src, &dest) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            // Cross-device move (e.g. mapset on D: -> %LOCALAPPDATA% on C:): write atomically, then remove source.
-            let bytes = fs::read(src).map_err(|e| {
-                format!("Could not move stale sample ({err}) or read it for copy: {e}")
-            })?;
-            dawsu_foundation::safe_write::write_new(&dest, &bytes)
-                .map_err(|e| format!("Could not archive stale sample: {e}"))?;
-            fs::remove_file(src).map_err(|e| format!("Could not remove stale sample: {e}"))?;
-            Ok(())
-        }
+    let dest = free_path(removed_dir, src)?;
+    if let Err(err) = dawsu_foundation::safe_write::rename_waiting(src, &dest) {
+        // Cross-device move (e.g. mapset on D: -> %LOCALAPPDATA% on C:): write atomically, then remove source.
+        let bytes = fs::read(src).map_err(|e| {
+            format!("Could not move stale sample ({err}) or read it for copy: {e}")
+        })?;
+        dawsu_foundation::safe_write::create(&dest, &bytes)
+            .map_err(|e| format!("Could not archive stale sample: {e}"))?;
+        fs::remove_file(src).map_err(|e| format!("Could not remove stale sample: {e}"))?;
     }
+    crate::pending::touch(&dest);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -505,6 +544,9 @@ mod tests {
 
         let active = BTreeSet::from(["dawsu-mix-kept.wav".to_string()]);
         let retained = BTreeSet::from(["dawsu-mix-undo.wav".to_string()]);
+        let plan = plan_stale_cleanup(&mapset, &manifest, &active, &retained, false, &BTreeSet::new());
+        assert_eq!(plan.skipped_modified, vec!["dawsu-mix-edited.wav"], "the review counts what it keeps");
+        assert_eq!(plan.skipped_retained, vec!["dawsu-mix-undo.wav"]);
         let report = cleanup_stale_samples(
             &CleanupRoots {
                 mapset_root: &mapset,
@@ -564,7 +606,7 @@ mod tests {
         planned.extend(plan.mapper_samples.clone());
         assert_eq!(report.moved_to_removed, planned);
         assert_eq!(report.error, None);
-        assert!(backups.join("takeover-samples").join("soft-hitclap7.wav").is_file(), "backed up first");
+        assert!(backups.join("takeover-samples").join(path_digest(&mapset.canonicalize().unwrap())).join("soft-hitclap7.wav").is_file(), "backed up first");
         assert!(mapset.join("soft-hitclap2.wav").is_file());
     }
 
@@ -590,6 +632,70 @@ mod tests {
         let mut written = BTreeSet::new();
         folder_keeps(&data, &mapset, &[("Target.osu".into(), &planned)], &mut written).unwrap();
         assert!(!written.contains("dawsu-mix-old.wav"), "{written:?}");
+
+        // A sample named without its extension still plays the file.
+        fs::write(mapset.join("Target.osu"), map("Sample,1000,0,\"soft-hitclap9\",80")).unwrap();
+        fs::write(mapset.join("soft-hitclap9.wav"), b"RIFFmapper").unwrap();
+        let mut bare = BTreeSet::new();
+        folder_keeps(&data, &mapset, &[], &mut bare).unwrap();
+        assert!(bare.contains("soft-hitclap9.wav"), "{bare:?}");
+    }
+
+    fn cleanup_one(mapset: &Path, data: &Path, backups: &Path, name: &str) -> StaleCleanupReport {
+        let roots = CleanupRoots { mapset_root: mapset, data_root: data, backups_root: backups };
+        let none = BTreeSet::new();
+        let mut manifest = ExportOwnershipManifest::default();
+        cleanup_stale_samples(&roots, &mut manifest, &none, &none, true, &BTreeSet::from([name.to_string()]))
+    }
+
+    /// An archived mapper sample is dated today, so the 30-day cap of removed-samples (run at
+    /// every mapset open) does not delete an old file at once; a repeat archive of the same name
+    /// keeps the earlier copy, and the backup too.
+    #[test]
+    fn archived_files_are_dated_today_and_never_overwrite_an_earlier_copy() {
+        let scratch = Scratch::new("export-manifest-redate");
+        let mapset = scratch.path("mapset");
+        let data = scratch.path("data");
+        let backups = scratch.path("backups");
+        fs::create_dir_all(&mapset).unwrap();
+        let sample = mapset.join("soft-hitclap9.wav");
+        fs::write(&sample, b"RIFFfirst").unwrap();
+        let sixty_days = std::time::Duration::from_secs(60 * 24 * 3600);
+        fs::File::options().write(true).open(&sample).unwrap()
+            .set_modified(std::time::SystemTime::now() - sixty_days).unwrap();
+
+        let report = cleanup_one(&mapset, &data, &backups, "soft-hitclap9.wav");
+        assert_eq!((report.moved_to_removed.len(), report.error), (1, None));
+        let removed = data.join("removed-samples").join(path_digest(&mapset.canonicalize().unwrap()));
+        let cap = std::time::Duration::from_secs(crate::pending::REMOVED_SAMPLES_DAYS * 24 * 3600);
+        crate::pending::cap_removed_samples(&data, cap, crate::pending::REMOVED_SAMPLES_BYTES);
+        assert!(removed.join("soft-hitclap9.wav").is_file(), "a 60-day-old file archived today survives the cap");
+
+        fs::write(&sample, b"RIFFsecond").unwrap();
+        let again = cleanup_one(&mapset, &data, &backups, "soft-hitclap9.wav");
+        assert_eq!(again.error, None);
+        assert_eq!(fs::read(removed.join("soft-hitclap9.wav")).unwrap(), b"RIFFfirst");
+        assert_eq!(fs::read(removed.join("soft-hitclap9-2.wav")).unwrap(), b"RIFFsecond");
+        let backed = backups.join("takeover-samples").join(path_digest(&mapset.canonicalize().unwrap()));
+        assert_eq!(fs::read(backed.join("soft-hitclap9.wav")).unwrap(), b"RIFFfirst");
+        assert_eq!(fs::read(backed.join("soft-hitclap9-2.wav")).unwrap(), b"RIFFsecond");
+    }
+
+    /// No backup, no move: the mapper's file stays in the mapset and the report says why.
+    #[test]
+    fn a_failed_backup_keeps_the_file_in_the_mapset() {
+        let scratch = Scratch::new("export-manifest-backup-fails");
+        let mapset = scratch.path("mapset");
+        let data = scratch.path("data");
+        let backups = scratch.path("backups");
+        fs::create_dir_all(&mapset).unwrap();
+        fs::write(&backups, b"a file where the backup folder should be").unwrap();
+        fs::write(mapset.join("soft-hitclap9.wav"), b"RIFFmapper").unwrap();
+
+        let report = cleanup_one(&mapset, &data, &backups, "soft-hitclap9.wav");
+        assert!(report.moved_to_removed.is_empty());
+        assert!(report.error.as_deref().is_some_and(|e| e.contains("Could not back up")), "{:?}", report.error);
+        assert!(mapset.join("soft-hitclap9.wav").is_file());
     }
 
     /// Only top-level files named as osu! hitsound samples are takeover candidates: never the
