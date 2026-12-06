@@ -122,7 +122,9 @@ pub(crate) fn mark<'a>(
 
 /// `mix` marked as a default copy when its `layers` (the file's whole contents, each at its
 /// volume) are default sounds only at full volume: a whole-hit file (`Kind::Hit`, a mix or one
-/// sound passed through) or a rendered slider tick.
+/// sound passed through) or a rendered slider tick. Whole-hit files rendered with Auto-fix (which
+/// trims and fixes the sound) or with the synthetic silent hitnormal are not passed here: their
+/// bytes are not the default sounds (mixes.rs, `prepare_with_options`).
 pub(crate) fn marked(mut mix: StagedMix, layers: &[(SampleIdentity, i32)], lanes: [&Hitsounds; 2], kind: Kind) -> StagedMix {
     if let Some(sounds) = copied_sounds(layers, 100, lanes) {
         mix.default_copy = Some(Mark { sounds, reason: mix_reason(layers), kind });
@@ -704,9 +706,10 @@ mod tests {
     }
 
     /// Exports `case` twice, the copy left out and then written, and checks that writing it only
-    /// adds the copy: every other exported file is byte-identical. Answers the copy and whether
-    /// the written copy is still on disk after the write.
-    fn left_out_changes_no_other_file(case: impl Fn(&str) -> (Scratch, Application, crate::ExportOptions)) -> (DefaultCopy, bool) {
+    /// adds the copy: every other exported file is byte-identical. Answers the copy, whether the
+    /// written copy is still on disk after the write, and whether writing it added a file to
+    /// `data/removed-samples` (a sweep right after the write moved it there).
+    fn left_out_changes_no_other_file(case: impl Fn(&str) -> (Scratch, Application, crate::ExportOptions)) -> (DefaultCopy, bool, bool) {
         let (left_scratch, mut app, options) = case("left");
         let id = preview_with(&mut app, options);
         let copies = app.export_status().preview.unwrap().default_copies.clone();
@@ -720,7 +723,25 @@ mod tests {
         assert_eq!(app.export_default_copies_written(), Some(&[copies[0].file_name.clone()][..]), "the chosen copy is written");
         let on_disk = written.remove(&copies[0].file_name).is_some();
         assert_eq!(written, left, "Leave it out changes no other file");
-        (copies[0].clone(), on_disk)
+        let swept = removed_samples(&written_scratch) > removed_samples(&left_scratch);
+        (copies[0].clone(), on_disk, swept)
+    }
+
+    /// The sample files under the scratch map's `data/removed-samples` folder.
+    fn removed_samples(scratch: &Scratch) -> usize {
+        fn count(dir: &Path) -> usize {
+            std::fs::read_dir(dir).map_or(0, |entries| {
+                entries
+                    .flatten()
+                    .map(|entry| match entry.file_type() {
+                        Ok(kind) if kind.is_dir() => count(&entry.path()),
+                        Ok(kind) if kind.is_file() && entry.path().extension().is_some_and(|ext| ext != "lock") => 1,
+                        _ => 0,
+                    })
+                    .sum()
+            })
+        }
+        count(&scratch.path("data").join("removed-samples"))
     }
 
     /// A source whose one hit (`hit`, at `time`) plays only `sound` (its hitnormal taken off).
@@ -772,7 +793,7 @@ mod tests {
         // A soft slider tick alone on a circle needs a file of its own; Export passes the skin's
         // file through as it is (Single sample format: Source).
         let tick = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Slider(dawsu_foundation::SliderSound::Tick), index: CustomIndex::new(1) };
-        let (copy, on_disk) = left_out_changes_no_other_file(|run| only(&format!("default-copy-single-{run}"), tick.clone()));
+        let (copy, on_disk, _) = left_out_changes_no_other_file(|run| only(&format!("default-copy-single-{run}"), tick.clone()));
         assert!(on_disk, "Write the copy writes it");
         assert!(rules_name(&copy.file_name).is_none(), "a file name, not an indexed slot: {copy:?}");
         assert_eq!(copy.sound, "soft slider tick");
@@ -798,10 +819,11 @@ mod tests {
             let options = crate::ExportOptions { tick_policy: dawsu_hitsounding::tick_render::TickPolicy::Render, ..options(&target) };
             (scratch, app, options)
         };
-        // The write puts the chosen tick file back in the plan; whether it stays on disk after the
-        // write is the stale-sample cleanup's (a rendered tick file is swept even when it is not a
-        // default copy: reported as a finding, not checked here).
-        let (copy, _) = left_out_changes_no_other_file(case);
+        // A rendered tick file is moved to data/removed-samples right after the write, even when
+        // it is not a default copy and with stale-sample cleanup off (PL-FINDING-63). So Write the
+        // copy shows as one more removed sample than Leave it out: the file was written.
+        let (copy, on_disk, swept) = left_out_changes_no_other_file(case);
+        assert!(on_disk || swept, "Write the copy writes the tick file");
         assert!(copy.file_name.starts_with("normal-slidertick"), "{copy:?}");
         assert_eq!(copy.sound, "soft clap");
         assert!(copy.reason.starts_with("Slider ticks play only"), "{}", copy.reason);
@@ -844,5 +866,92 @@ mod tests {
         let preview = app.export_status().preview.unwrap();
         assert!(preview.default_copies.is_empty(), "{:?}", preview.default_copies);
         assert!(preview.plan.mix_paths().any(|path| path.to_string_lossy().contains("hitclap")), "the quieter clap is written");
+    }
+
+    #[test]
+    fn a_whole_hit_file_or_tick_below_full_volume_is_not_marked() {
+        let clap = standard(SampleSet::Soft, Hitsound::Clap, 1);
+        let (scratch, app, _) = mapset("default-copy-marked-volume", clap.clone());
+        let hits = app.document.as_ref().unwrap().composer.hitsounds().clone();
+        let mix = || StagedMix::indexed_bytes(&scratch.path(""), "normal-hitnormal5.wav", 5, vec![1]);
+        for kind in [Kind::Hit, Kind::Tick] {
+            assert_eq!(marked(mix(), &[(clap.clone(), 80)], [&hits; 2], kind).default_copy, None, "{kind:?} at 80");
+            assert_eq!(marked(mix(), &[(clap.clone(), 100), (clap.clone(), 99)], [&hits; 2], kind).default_copy, None, "{kind:?} with a layer at 99");
+            let full = marked(mix(), &[(clap.clone(), 100)], [&hits; 2], kind).default_copy.expect("at 100 it is a copy");
+            assert_eq!((full.kind, full.sounds.len()), (kind, 1));
+        }
+    }
+
+    #[test]
+    fn a_single_sound_rendered_with_auto_fix_is_written_without_asking() {
+        // Auto-fix trims and fixes the rendered file, so its bytes are not the default sound.
+        let tick = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Slider(dawsu_foundation::SliderSound::Tick), index: CustomIndex::new(1) };
+        let (_scratch, mut app, options) = only("default-copy-auto-fix", tick);
+        preview_with(&mut app, crate::ExportOptions { auto_fix_staged_mixes: true, ..options });
+        let preview = app.export_status().preview.unwrap();
+        assert!(preview.default_copies.is_empty(), "{:?}", preview.default_copies);
+        assert!(preview.plan.mix_paths().next().is_some(), "the rendered file is written");
+    }
+
+    #[test]
+    fn a_mix_with_the_silent_hitnormal_is_written_without_asking() {
+        // "Addition-only normal: silent" puts a silent hitnormal at a free index under the
+        // source's addition-only hit, whose whistle and clap of two sets need one mix. The
+        // source's other hit takes Export's start index (100) with no file, so the silent index
+        // moves on; the mix with it must not count as a default copy.
+        let (scratch, mut app, target) = mapset_with("default-copy-silent", "256,192,500,1,0,1:0:100:100:\n256,192,1000,1,0,0:0:0:0:", &[], &[]);
+        let composer = &mut app.document.as_mut().unwrap().composer;
+        composer.add(1000.0, standard(SampleSet::Soft, Hitsound::Whistle, 1), 100, 1.0);
+        composer.add(1000.0, standard(SampleSet::Drum, Hitsound::Clap, 1), 100, 1.0);
+        let at = composer.hitsounds().moments().iter().position(|m| m.time().ms() == 1000.0).unwrap();
+        let normal = composer.hitsounds().moments()[at]
+            .hits()
+            .find(|hit| matches!(hit, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }))
+            .cloned()
+            .unwrap();
+        composer.apply("Remove", |hits| hits.remove_hit(dawsu_hitsounding::MomentId(at), &normal));
+        let options = crate::ExportOptions { addition_only_normal: dawsu_hitsounding::index_packing::AdditionOnlyNormal::Silent, ..options(&target) };
+        let id = preview_with(&mut app, options);
+        let copies = app.export_status().preview.unwrap().default_copies.clone();
+        assert!(copies.is_empty(), "{copies:?}");
+        let written = export(&mut app, id, &scratch);
+        assert!(written.keys().any(|name| name.starts_with("dawsu-mix")), "the mix is written: {:?}", written.keys());
+    }
+
+    #[test]
+    fn a_slider_head_mix_of_default_sounds_is_a_default_copy_at_its_hit() {
+        // The source hit at 1000 ms plays a soft and a drum hitnormal (default sounds); the
+        // target's slider head there gets them in one indexed file.
+        let case = |run: &str| {
+            let (scratch, app, target) = mapset_with(
+                &format!("default-copy-slider-node-{run}"),
+                "256,192,1000,1,0,2:0:0:100:",
+                &[],
+                &[standard(SampleSet::Drum, Hitsound::Normal, 1)],
+            );
+            let slider = "100,192,1000,2,0,L|380:192,1,280,0|0,0:0|0:0,0:0:0:0:\n";
+            let target_map = MAP.replace("DIFF", "Target").replace("[TimingPoints]", "[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]");
+            std::fs::write(&target, format!("{target_map}{slider}")).unwrap();
+            (scratch, app, options(&target))
+        };
+        let (_scratch, mut app, options) = case("classify");
+        preview_with(&mut app, options);
+        let status = app.export_status();
+        let copies = &status.preview.unwrap().default_copies;
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        let copy = &copies[0];
+        assert!(copy.file_name.starts_with("normal-hitnormal"), "an indexed slider-head file: {copy:?}");
+        assert_eq!(copy.sound, "soft hitnormal and drum hitnormal");
+        assert_eq!(copy.moments, [("Target".to_string(), 1000.0)]);
+        assert_eq!(
+            copy.left_out,
+            format!("Left out: {} is not written. These hits keep their index, so players hear only their skin's normal hitnormal instead of the soft hitnormal and drum hitnormal together.", copy.file_name)
+        );
+        // Listed with its problem line, at its hit.
+        let named: Vec<_> = status.problems.iter().filter(|problem| problem.message == problem_words(copy)).collect();
+        assert_eq!(named.len(), 1, "{:?}", status.problems.iter().map(|p| &p.message).collect::<Vec<_>>());
+        assert_eq!(named[0].time, 1000.0);
+        let (_, on_disk, _) = left_out_changes_no_other_file(case);
+        assert!(on_disk, "Write the copy writes it");
     }
 }
