@@ -76,6 +76,12 @@ impl Native {
     }
 
     pub(crate) fn poll_osu_link(&mut self, ctx: &egui::Context) {
+        // The start screen's Open from osu! card asks here, so both entry points share one worker.
+        if self.osu_link_rx.is_none() && self.start.take_open_from_osu() {
+            self.spawn_open_from_osu();
+            ctx.request_repaint_after(Duration::from_millis(50));
+            return;
+        }
         let Some(rx) = &self.osu_link_rx else {
             return;
         };
@@ -87,7 +93,13 @@ impl Native {
             }
             Ok(OsuLinkDone::Open(Err(error))) => {
                 self.osu_link_rx = None;
-                self.app.set_status(format!("Open from osu!: {error}"));
+                // A toast, not the status line: the start screen has no status bar (Q-REV-1).
+                toasts::show(toasts::Input {
+                    tone: "error",
+                    title: "Open from osu!".into(),
+                    body: error,
+                    ..Default::default()
+                });
             }
             Ok(OsuLinkDone::Reload(res)) => {
                 self.osu_link_rx = None;
@@ -112,5 +124,43 @@ impl Native {
                 ctx.request_repaint_after(Duration::from_millis(50));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::smoke_tests::build_harness;
+    use egui_kittest::kittest::Queryable;
+    use dawsu_test_support::Scratch;
+
+    /// R-UX-START H1: a failed Open from osu! shows a toast, also over the start screen, where
+    /// no status bar is drawn.
+    #[test]
+    fn a_failed_open_from_osu_shows_a_toast_on_the_start_screen() {
+        let scratch = Scratch::new("native-osu-link-error-toast");
+        let mut harness = build_harness(&scratch);
+        harness.run();
+        assert!(harness.state().app.document().is_none(), "the start screen shows");
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(super::OsuLinkDone::Open(Err("osu! is not running".into()))).unwrap();
+        harness.state_mut().osu_link_rx = Some(rx);
+        harness.step();
+        harness.step();
+        assert!(harness.state().osu_link_rx.is_none(), "the answer was read");
+        assert!(harness.query_by_label_contains("osu! is not running").is_some(), "the error shows as a toast");
+        assert!(!harness.state().app.status().contains("osu! is not running"), "not on the status line");
+    }
+
+    /// The start screen's card asks the shared worker (never a search in the frame).
+    #[test]
+    fn the_start_card_asks_the_shared_worker() {
+        let scratch = Scratch::new("native-osu-link-start-card");
+        let mut harness = build_harness(&scratch);
+        harness.run();
+        harness.get_by_label("Open from osu!").click();
+        harness.step();
+        assert!(harness.state().osu_link_rx.is_none(), "the card's frame only asks");
+        harness.step();
+        assert!(harness.state().osu_link_rx.is_some(), "the next frame starts the worker");
     }
 }

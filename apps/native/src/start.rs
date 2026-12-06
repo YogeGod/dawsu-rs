@@ -13,8 +13,11 @@ use dawsu_application::songs_index::SongsSearchResult;
 use eframe::egui::{self, RichText};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+use action_card::{ActionIcon, action_card, action_card_height};
 
+mod action_card;
 mod recent;
+mod songs_empty;
 
 /// `recentMapName`: "Artist - Title (Creator) [Difficulty].osu" gives the map and "[Difficulty]";
 /// any other name shows whole.
@@ -224,7 +227,10 @@ const MODES: [(Option<u8>, &str); 5] = [(None, "All modes"), (Some(0), "osu!"), 
 pub struct Start {
     /// File › Start screen was picked while a difficulty is open (Resume editing goes back).
     pub home: bool,
-    dismissed: bool,
+    /// The Ready checklist was dismissed; `None` until the marker in the data folder is read.
+    dismissed: Option<bool>,
+    /// Open from osu! was clicked: `Native::poll_osu_link` finds the map on its worker.
+    open_from_osu: bool,
     practice_tried: bool,
     query: String,
     hide_offline: bool,
@@ -242,13 +248,15 @@ pub struct Start {
     selected: Option<String>,
     /// The panel's timing reference for a new [Hitsounds] difficulty.
     reference: Option<String>,
-    /// Create Hitsound diff…'s mapset, shown in its panel as a dialog (Tauri's intake card).
+    /// New hitsound difficulty…'s mapset, shown in its panel as a dialog (Tauri's intake card).
     intake: Option<dawsu_application::songs_index::SongMapsetEntry>,
     cache: Option<SongsIndexCache>,
     /// The search running, and the query it was asked for.
-    pending: Option<(mpsc::Receiver<SongsSearchResult>, String)>,
+    pending: Option<(mpsc::Receiver<Result<SongsSearchResult, String>>, String)>,
     asked: Option<String>,
     result: Option<SongsSearchResult>,
+    /// Why the Songs folder could not be read, from the last search.
+    folder_error: Option<String>,
     /// What the screen read from disk, and when: read again every 2 s, not every frame.
     disk: Option<Disk>,
     /// The recent maps, checked on a worker (R-UX-UITHREAD-2: never a .osu read in the frame).
@@ -278,7 +286,8 @@ impl Default for Start {
     fn default() -> Self {
         Start {
             home: false,
-            dismissed: false,
+            dismissed: None,
+            open_from_osu: false,
             practice_tried: false,
             query: String::new(),
             hide_offline: false,
@@ -297,6 +306,7 @@ impl Default for Start {
             pending: None,
             asked: None,
             result: None,
+            folder_error: None,
             disk: None,
             recent: recent::Recent::default(),
             thumbs: std::collections::HashMap::new(),
@@ -309,6 +319,11 @@ impl Default for Start {
 }
 
 impl Start {
+    /// Open from osu! was clicked since the last call (the worker that finds the map runs once).
+    pub(crate) fn take_open_from_osu(&mut self) -> bool {
+        std::mem::take(&mut self.open_from_osu)
+    }
+
     /// Drops cached GPU thumbnail textures and shuts down the background decoder worker.
     pub fn clear_thumbs(&mut self) {
         self.thumbs.clear();
@@ -418,80 +433,6 @@ fn decode_thumb_rgba(sample_osu: &str) -> Option<(usize, usize, Vec<u8>)> {
 /// What the start screen asks of the app beyond the backend calls it makes itself.
 pub enum Ask {
     Preferences(&'static str),
-}
-
-enum ActionIcon {
-    Bundled(&'static str),
-    Link,
-}
-
-fn paint_link_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
-    let s = egui::Stroke::new(1.8, color);
-    let c = rect.center();
-    let r = rect.height() * 0.22;
-    let lx = c.x - rect.width() * 0.19;
-    let rx = c.x + rect.width() * 0.19;
-    // Left half-capsule (open on right) + right half-capsule (open on left) + center bridge.
-    let mut left_pts = Vec::with_capacity(9);
-    let mut right_pts = Vec::with_capacity(9);
-    for i in 0..=8 {
-        let a = std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * (i as f32 / 8.0);
-        left_pts.push(egui::pos2(lx + a.cos() * r, c.y + a.sin() * r));
-        let b = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * (i as f32 / 8.0);
-        right_pts.push(egui::pos2(rx + b.cos() * r, c.y + b.sin() * r));
-    }
-    left_pts.insert(0, egui::pos2(lx + r * 0.65, c.y + r));
-    left_pts.push(egui::pos2(lx + r * 0.65, c.y - r));
-    right_pts.insert(0, egui::pos2(rx - r * 0.65, c.y - r));
-    right_pts.push(egui::pos2(rx - r * 0.65, c.y + r));
-    painter.add(egui::Shape::line(left_pts, s));
-    painter.add(egui::Shape::line(right_pts, s));
-    painter.line_segment([egui::pos2(lx + r * 0.35, c.y), egui::pos2(rx - r * 0.35, c.y)], s);
-}
-
-fn action_card_height(ui: &egui::Ui, width: f32, title: &str, detail: &str) -> f32 {
-    let p = crate::theme::palette();
-    let text_w = (width - 11.0 * 2.0 - 20.0 - 10.0).max(60.0);
-    let title_g = ui.painter().layout(title.to_string(), crate::theme::semibold(13.0), p.text, text_w);
-    let detail_g = ui.painter().layout(detail.to_string(), egui::FontId::proportional(12.0), p.secondary, text_w);
-    (title_g.size().y + 4.0 + detail_g.size().y + 20.0).max(64.0)
-}
-
-fn action_card(ui: &mut egui::Ui, width: f32, min_height: f32, icon: ActionIcon, title: &str, detail: &str, enabled: bool) -> bool {
-    let p = crate::theme::palette();
-    let pad_x = 11.0;
-    let pad_y = 10.0;
-    let icon_sz = 20.0;
-    let icon_gap = 10.0;
-    let text_w = (width - pad_x * 2.0 - icon_sz - icon_gap).max(60.0);
-    let title_color = if enabled { p.text } else { p.disabled };
-    let detail_color = if enabled { p.secondary } else { p.disabled };
-    let title_g = ui.painter().layout(title.to_string(), crate::theme::semibold(13.0), title_color, text_w);
-    let detail_g = ui.painter().layout(detail.to_string(), egui::FontId::proportional(12.0), detail_color, text_w);
-    let content_h = title_g.size().y + 4.0 + detail_g.size().y;
-    let height = (content_h + pad_y * 2.0).max(min_height);
-    let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), sense);
-    let hovered = enabled && response.hovered();
-    let fill = if hovered { p.chrome } else { p.panel };
-    let stroke = egui::Stroke::new(1.0, if hovered { p.accent } else { p.border });
-    let painter = ui.painter();
-    painter.rect(rect, egui::CornerRadius::same(8), fill, stroke, egui::StrokeKind::Inside);
-    let icon_rect = egui::Rect::from_min_size(egui::pos2(rect.left() + pad_x, rect.center().y - icon_sz * 0.5), egui::Vec2::splat(icon_sz));
-    let icon_tint = if enabled { p.accent } else { p.disabled };
-    match icon {
-        ActionIcon::Bundled(name) => {
-            if let Some(tex) = crate::chrome::icon(ui.ctx(), name) {
-                painter.image(tex.id(), icon_rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), icon_tint);
-            }
-        }
-        ActionIcon::Link => paint_link_icon(painter, icon_rect, icon_tint),
-    }
-    let tx = icon_rect.right() + icon_gap;
-    let ty = rect.center().y - content_h * 0.5;
-    painter.galley(egui::pos2(tx, ty), title_g.clone(), title_color);
-    painter.galley(egui::pos2(tx, ty + title_g.size().y + 4.0), detail_g, detail_color);
-    enabled && response.clicked()
 }
 
 fn checklist_pill(ui: &mut egui::Ui, width: f32, step: &Step, enabled: bool) -> bool {
@@ -635,7 +576,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                 let card_w = ((col_w - card_gap * (cols - 1) as f32) / cols as f32).floor();
                 let actions = [
                     ("open", ActionIcon::Bundled("FolderOpen"), "Open map…", "An .osu difficulty or .osz mapset"),
-                    ("createHsDiff", ActionIcon::Bundled("Plus"), "Create Hitsound diff…", "Start a blank [Hitsounds] diff for a mapset"),
+                    ("createHsDiff", ActionIcon::Bundled("Plus"), "New hitsound difficulty…", "Start a blank [Hitsounds] diff for a mapset"),
                     ("openFromOsu", ActionIcon::Link, "Open from osu!", "Open the map active in osu! editor"),
                     ("importOsz", ActionIcon::Bundled("PackageOpen"), "Import .osz…", "Unpack a mapset and open it"),
                     ("folders", ActionIcon::Bundled("Folder"), "Folders…", "Songs folder and hitsound library"),
@@ -666,7 +607,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                     });
                 }
 
-                // Ready checklist card (.home-setup): until all done or dismissed.
+                // Ready checklist card (.home-setup): until all done or dismissed (kept on this computer).
+                let dismissed_marker = app.data_root().join("start-checklist-dismissed");
+                let dismissed = *start.dismissed.get_or_insert_with(|| dismissed_marker.is_file());
                 let prefs = app.preferences();
                 let songs_folder = dawsu_foundation::display_path(&prefs.songs_folder);
                 let setup = Setup {
@@ -678,7 +621,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                     has_document: app.document().is_some(),
                     practice_tried: start.practice_tried,
                 };
-                let (visible, done, steps) = setup_checklist(&setup, start.dismissed);
+                let (visible, done, steps) = setup_checklist(&setup, dismissed);
                 if visible {
                     ui.add_space(16.0);
                     egui::Frame::new()
@@ -704,13 +647,15 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     let g = ui.painter().layout_no_wrap("Dismiss".into(), egui::FontId::proportional(11.5), p.muted);
                                     let (rect, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, 22.0), egui::Sense::click());
+                                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Dismiss"));
                                     if resp.hovered() {
                                         ui.painter().rect_filled(rect, egui::CornerRadius::same(4), p.hover);
                                     }
                                     let ink = if resp.hovered() { p.text } else { p.muted };
                                     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
                                     if resp.clicked() {
-                                        start.dismissed = true;
+                                        start.dismissed = Some(true);
+                                        let _ = std::fs::create_dir_all(app.data_root()).map(|()| dawsu_foundation::safe_write::write_new(&dismissed_marker, b"1"));
                                     }
                                 });
                             });
@@ -839,14 +784,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
             }
         }
         Some("openFromOsu") => {
-            let songs = Some(app.preferences().songs_folder.clone()).filter(|s| !s.as_os_str().is_empty());
-            match dawsu_application::osu_link::find_open_osu_map(songs.as_deref()) {
-                Ok(path) => {
-                    app.request_open(path);
-                    start.home = false;
-                }
-                Err(error) => app.set_status(format!("Open from osu!: {error}")),
-            }
+            // Found on a worker, as the menu's (`Native::poll_osu_link`); a failure shows a toast.
+            start.open_from_osu = true;
+            ui.ctx().request_repaint();
         }
         Some("importOsz") => {
             if let Some(path) = rfd::FileDialog::new().set_title("Import an .osz").add_filter("osu! beatmap archive", &["osz"]).pick_file() {
@@ -858,9 +798,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
         Some("audio") => ask = Some(Ask::Preferences("audio")),
         Some("shortcuts") => ask = Some(Ask::Preferences("shortcuts")),
         Some("tryPractice") => {
-            start.practice_tried = true;
             app.request_open_practice_mapset();
-            start.home = false;
+            // Refused (unsaved changes): its error shows and the start screen stays.
+            if app.is_busy() || app.has_pending_open() {
+                start.practice_tried = true;
+                start.home = false;
+            }
         }
         _ => {}
     }
@@ -913,7 +856,7 @@ fn open_pick(app: &mut Application, start: &mut Start, pick: Pick) {
     }
 }
 
-/// A recovery copy's time, as the system's local clock reads it (Tauri `toLocaleString`).
+/// A recovery copy's time in UTC (Tauri showed local time with `toLocaleString`).
 fn created_text(created_ms: u64) -> String {
     let secs = created_ms / 1000;
     let (days, rest) = (secs / 86_400, secs % 86_400);
@@ -933,7 +876,10 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
         && let Ok(result) = rx.try_recv()
     {
         start.asked = Some(asked.clone());
-        start.result = Some(result);
+        (start.result, start.folder_error) = match result {
+            Ok(result) => (Some(result), None),
+            Err(error) => (None, Some(error)),
+        };
         start.pending = None;
     }
     let mut refresh = false;
@@ -977,7 +923,8 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
                 let (tx, rx) = mpsc::channel();
                 let (dir, text) = (folder.to_path_buf(), query.clone());
                 std::thread::spawn(move || {
-                    let _ = tx.send(cache.search(&dir, &text, 50, refresh, &filters));
+                    let found = dawsu_application::songs_index::check_songs_folder(&dir).map(|()| cache.search(&dir, &text, 50, refresh, &filters));
+                    let _ = tx.send(found.map_err(|error| error.to_string()));
                 });
                 start.pending = Some((rx, key));
             }
@@ -1060,6 +1007,10 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
                     });
                 });
             });
+            if let Some(error) = start.folder_error.clone() {
+                songs_empty::folder_error(ui, app, folder, &error, busy);
+                return;
+            }
             let Some(result) = start.result.clone() else { return };
             let note = skipped_keywords_note(&result.skipped);
             if !note.is_empty() {
@@ -1067,24 +1018,7 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
             }
             let names = active_songs_filters(start.mode, start.stars.0, start.stars.1, &start.collection, start.group == GroupMode::MyMaps);
             if result.matches.is_empty() && result.groups.is_empty() {
-                let text = if !query.is_empty() {
-                    "No matching mapsets".to_string()
-                } else if !names.is_empty() {
-                    format!("No mapsets match these filters: {}.", names.join(", "))
-                } else if start.hide_offline {
-                    "No online mapsets found. Turn off Hide offline maps to see every mapset.".into()
-                } else {
-                    "No mapsets found in Songs folder".into()
-                };
-                ui.label(RichText::new(text).color(p.secondary));
-                if !names.is_empty() && ui.add_enabled(!busy, egui::Button::new("Clear filters")).clicked() {
-                    start.mode = None;
-                    start.converts = true;
-                    start.collection.clear();
-                    start.stars = (0.0, STARS_MAX);
-                    start.group = GroupMode::None;
-                    start.sort = SortMode::Artist;
-                }
+                songs_empty::show(ui, start, &query, &names, busy);
                 return;
             }
             // Scrollable card grid (max-height 440 px, responsive >= 230 px columns, 10 px gap).
@@ -1546,5 +1480,60 @@ mod tests {
             frame(&mut start, &mut app);
         }
         assert_eq!(start.recent.rows, vec![row(&map, true, false, false), row(&gone, false, true, false)]);
+    }
+
+    /// R-UX-START M5: a Songs folder that is gone shows why, with a button to choose another,
+    /// not "No mapsets found".
+    #[test]
+    fn a_missing_songs_folder_shows_the_error_and_a_choose_button() {
+        use egui_kittest::kittest::Queryable;
+        let scratch = dawsu_test_support::Scratch::new("native-start-songs-missing");
+        let mut harness = crate::smoke_tests::build_harness(&scratch);
+        harness.state_mut().app.update_preferences(|p| p.songs_folder = scratch.path("No Such Songs"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while harness.query_by_label("Choose Songs folder…").is_none() {
+            assert!(std::time::Instant::now() < deadline, "the Songs card never showed the error");
+            harness.run_steps(2);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(harness.query_by_label_contains("Can't read the Songs folder").is_some());
+        assert!(harness.query_by_label_contains("No mapsets found").is_none());
+    }
+
+    /// R-UX-START L3: Dismiss on the Ready checklist is kept in the data folder, so a new start
+    /// screen (the next launch) stays without it.
+    #[test]
+    fn the_ready_checklist_dismiss_is_kept() {
+        use egui_kittest::kittest::Queryable;
+        let scratch = dawsu_test_support::Scratch::new("native-start-dismiss-kept");
+        let mut harness = crate::smoke_tests::build_harness(&scratch);
+        harness.run_steps(2);
+        harness.get_by_label("Dismiss").click();
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Dismiss").is_none());
+        harness.state_mut().start = Start::default();
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Dismiss").is_none(), "a new start screen keeps it dismissed");
+    }
+
+    /// R-UX-START L2: Try practice mapset refused (unsaved changes) keeps the start screen and
+    /// does not count as tried.
+    #[test]
+    fn a_refused_practice_open_keeps_the_start_screen() {
+        use egui_kittest::kittest::Queryable;
+        let scratch = dawsu_test_support::Scratch::new("native-start-practice-refused");
+        let mut harness = crate::smoke_tests::build_harness(&scratch);
+        let map = crate::smoke_tests::copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Practice (Tests) [Test].osu");
+        crate::smoke_tests::open_copied_map(&mut harness, map);
+        harness.state_mut().app.command("selectAll");
+        harness.state_mut().app.command("delete");
+        assert!(harness.state().app.is_dirty());
+        harness.state_mut().start.home = true;
+        harness.run_steps(2);
+        harness.get_by_label("Try practice mapset").click();
+        harness.run_steps(2);
+        assert!(harness.state().start.home, "the start screen stays");
+        assert!(!harness.state().start.practice_tried);
+        assert!(harness.state().app.error().is_some_and(|e| e.contains("Save or discard")));
     }
 }
