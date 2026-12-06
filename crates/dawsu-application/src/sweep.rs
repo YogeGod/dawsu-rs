@@ -25,20 +25,28 @@ pub(crate) static BEFORE_MOVE: std::sync::Mutex<Option<fn(&Path)>> = std::sync::
 pub(crate) static HOOK_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
-fn before_move(path: &Path) {
+pub(crate) fn before_move(path: &Path) {
     let hook = *BEFORE_MOVE.lock().unwrap();
     if let Some(hook) = hook {
         hook(path);
     }
 }
 #[cfg(not(test))]
-fn before_move(_: &Path) {}
+pub(crate) fn before_move(_: &Path) {}
+
+/// One clean-up moves files at a time: the sweep and Export's clean-up after a write
+/// (`export_manifest::run_commit_cleanup`) never run at once.
+static MOVES_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn moves_turn() -> std::sync::MutexGuard<'static, ()> {
+    MOVES_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// What the mapset itself plays: the names its standard difficulties and storyboards play or
 /// name, and the indexes a taiko, catch or mania difficulty may use, read conservatively. Each
 /// difficulty and storyboard is read once.
 #[allow(clippy::disallowed_methods)]
-fn folder_uses(root: &Path) -> Result<(BTreeSet<String>, BTreeSet<u32>), String> {
+pub(crate) fn folder_uses(root: &Path) -> Result<(BTreeSet<String>, BTreeSet<u32>), String> {
     let files = list_folder(root).map_err(|e| e.to_string())?;
     let read = layers::read_beatmap_files(root, &files)?;
     let (_, mut used) = layers::reservations_in(read.iter().map(|(name, read)| (name.as_str(), read)))?;
@@ -70,15 +78,19 @@ fn old_mixes(root: &Path) -> Vec<pending::PendingSample> {
     }).collect()
 }
 
-/// The mapset's difficulties and storyboards with their sizes and change times. A change while a
-/// cleanup runs stops it (Yoge, 2026-11-21).
-fn map_stamps(root: &Path) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
-    let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
-    let mut stamps: Vec<_> = entries.filter_map(Result::ok)
-        .filter(|entry| entry.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("osu") || e.eq_ignore_ascii_case("osb")))
-        .map(|entry| {
-            let metadata = entry.metadata().ok();
-            (entry.path(), metadata.as_ref().map_or(0, std::fs::Metadata::len), metadata.and_then(|m| m.modified().ok()))
+/// The mapset's difficulties and storyboards with their sizes and change times, subfolder
+/// storyboards too (as `export_manifest::folder_keeps` reads them). A change while a cleanup
+/// runs stops it (Yoge, 2026-11-21). Sizes and times come from the file itself: on NTFS a
+/// directory entry may still hold an old size and time.
+// The whole folder, as `folder_keeps` reads it.
+#[allow(clippy::disallowed_methods)]
+pub(crate) fn map_stamps(root: &Path) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
+    let mut stamps: Vec<_> = list_folder(root).unwrap_or_default().into_iter()
+        .filter(|name| Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("osu") || e.eq_ignore_ascii_case("osb")))
+        .map(|name| {
+            let path = root.join(name);
+            let metadata = std::fs::metadata(&path).ok();
+            (path, metadata.as_ref().map_or(0, std::fs::Metadata::len), metadata.and_then(|m| m.modified().ok()))
         })
         .collect();
     stamps.sort();
@@ -93,7 +105,7 @@ fn project_text(project_root: &Path, path: &Path) -> Option<String> {
 
 /// The raw text of every project of the mapset's difficulties but `except`, lowercased: a file
 /// any of them names stays where it is.
-fn project_texts(project_root: Option<&Path>, root: &Path, except: Option<&Path>) -> Vec<String> {
+pub(crate) fn project_texts(project_root: Option<&Path>, root: &Path, except: Option<&Path>) -> Vec<String> {
     let Some(project_root) = project_root else { return Vec::new() };
     let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
     entries.filter_map(Result::ok).map(|entry| entry.path())
@@ -198,6 +210,7 @@ fn keep_removed(data_root: &Path, name: &str, sha256: &str, bytes: &[u8]) -> boo
 
 /// Runs a cleanup. Called off the editor thread.
 pub(crate) fn run(mut request: Request) -> Outcome {
+    let _turn = moves_turn();
     let mut outcome = Outcome {
         closing: request.closing, root: request.root.clone(), to_pending: Vec::new(), pending: pending::Pending::default(),
         removed: Vec::new(), problem: None, keep: None, opens: request.opens,
@@ -271,16 +284,16 @@ enum Step {
     Drop,
 }
 
-struct KeepRules<'a> {
-    used: &'a BTreeSet<String>,
-    other_mode_indexes: &'a BTreeSet<u32>,
-    projects: &'a [String],
-    own_project: Option<&'a str>,
-    copies: &'a [SampleIdentity],
+pub(crate) struct KeepRules<'a> {
+    pub(crate) used: &'a BTreeSet<String>,
+    pub(crate) other_mode_indexes: &'a BTreeSet<u32>,
+    pub(crate) projects: &'a [String],
+    pub(crate) own_project: Option<&'a str>,
+    pub(crate) copies: &'a [SampleIdentity],
 }
 
 /// Shared retention decision used by both `clean_up()` and read-only `plan_sweep()`.
-fn is_kept_by_rules(
+pub(crate) fn is_kept_by_rules(
     name: &str,
     lower: &str,
     rules: &KeepRules<'_>,
@@ -515,30 +528,45 @@ impl Application {
     /// `closing`, the open difficulty's hits no longer count: only the saved files and the
     /// projects do. Does nothing while another dawsu! session has the mapset open.
     pub(crate) fn start_sweep(&mut self, closing: bool) {
-        if self.sweep.is_some() {
+        // Export's clean-up after a write runs first, on the sweep's worker; on its own one
+        // when no sweep starts.
+        let export_cleanup = self.export.take_cleanup_work();
+        let Some(request) = self.sweep_request(closing) else {
+            if let Some(work) = export_cleanup {
+                self.spawn_export_cleanup(work);
+            }
             return;
-        }
-        let Some(document) = self.document.as_ref() else { return };
-        let Some(ledger) = document.pending.ledger() else { return };
-        let Some(root) = document.path.parent().map(Path::to_path_buf) else { return };
-        let Some(presence) = document.presence.clone().filter(|presence| !presence.others_live()) else { return };
-        let hit_files = pending::hit_files(document.composer.hitsounds());
-        // Each state names its own lanes: an older state may play a replaced lane sample.
-        let undo_files = document.composer.history.states().flat_map(pending::hit_files)
-            .filter(|name| !hit_files.contains(name)).collect();
-        let request = Request {
-            closing, root, data_root: self.data_root.clone(), project_root: self.project_root.clone(),
-            open: document.path.clone(), ledger, pending: document.pending.clone(),
-            hit_files: if closing { BTreeSet::new() } else { hit_files }, undo_files, can_list: self.project.is_some(), presence,
-            opens: self.opens,
         };
         let (send, receive) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
+            if let Some(work) = export_cleanup {
+                work();
+            }
             let _ = send.send(run(request));
         });
         self.sweep = Some(receive);
         self.busy = true;
         self.bump_view_revision();
+    }
+
+    fn sweep_request(&self, closing: bool) -> Option<Request> {
+        if self.sweep.is_some() {
+            return None;
+        }
+        let document = self.document.as_ref()?;
+        let ledger = document.pending.ledger()?;
+        let root = document.path.parent().map(Path::to_path_buf)?;
+        let presence = document.presence.clone().filter(|presence| !presence.others_live())?;
+        let hit_files = pending::hit_files(document.composer.hitsounds());
+        // Each state names its own lanes: an older state may play a replaced lane sample.
+        let undo_files = document.composer.history.states().flat_map(pending::hit_files)
+            .filter(|name| !hit_files.contains(name)).collect();
+        Some(Request {
+            closing, root, data_root: self.data_root.clone(), project_root: self.project_root.clone(),
+            open: document.path.clone(), ledger, pending: document.pending.clone(),
+            hit_files: if closing { BTreeSet::new() } else { hit_files }, undo_files, can_list: self.project.is_some(), presence,
+            opens: self.opens,
+        })
     }
 
     /// Applies the cleanup job once it finished; `wait` waits up to `sweep_wait` for it. A job
@@ -710,5 +738,24 @@ mod tests {
         app.poll_sweep(false);
         assert!(app.status.contains("x.json could not be read"), "{}", app.status);
         assert!(!app.status.contains("still finishing"), "{}", app.status);
+    }
+
+    /// A storyboard in a subfolder is stamped too, from the file itself: an edit there stops
+    /// a cleanup, as an edit to a difficulty does.
+    #[test]
+    fn map_stamps_see_an_edit_to_a_subfolder_storyboard() {
+        let scratch = dawsu_test_support::Scratch::new("sweep-stamps-subfolder");
+        let root = scratch.path("mapset");
+        std::fs::create_dir_all(root.join("sb")).unwrap();
+        std::fs::write(root.join("Map.osu"), b"osu file format v14
+").unwrap();
+        std::fs::write(root.join("sb").join("Story.osb"), b"[Events]
+").unwrap();
+        let before = map_stamps(&root);
+        assert_eq!(before.len(), 2, "{before:?}");
+        std::fs::write(root.join("sb").join("Story.osb"), b"[Events]
+Sprite,Foreground
+").unwrap();
+        assert_ne!(map_stamps(&root), before);
     }
 }

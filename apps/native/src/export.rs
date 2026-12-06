@@ -496,6 +496,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
         status_text: String,
         place_text: String,
         copies_text: Option<String>,
+        cleanup_text: Option<(String, bool)>,
         error_detail: Option<String>,
         show_refresh_link: bool,
         refresh_label: &'static str,
@@ -606,6 +607,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                 _ => String::new(),
             };
             let copies_text = default_copies::written_text(!place_text.is_empty(), app.export_default_copies_written());
+            let cleanup_text = own_written.and_then(|_| cleanup_row_text(status.cleaning_up, status.cleanup));
 
             footer_info = Some(FooterInfo {
                 can_preview,
@@ -617,6 +619,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                 status_text,
                 place_text,
                 copies_text,
+                cleanup_text,
                 error_detail,
                 show_refresh_link,
                 refresh_label,
@@ -627,7 +630,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
             let inner_w = ui.available_width();
             let warnings_h = if export.show_warnings && footer_info.as_ref().is_some_and(|i| !i.warnings.is_empty()) { 134.0 } else { 0.0 };
             let error_h = if footer_info.as_ref().is_some_and(|i| i.error_detail.is_some()) { 64.0 } else { 0.0 };
-            let copies_h = if footer_info.as_ref().is_some_and(|i| i.copies_text.is_some()) { 24.0 } else { 0.0 };
+            let copies_h = if footer_info.as_ref().is_some_and(|i| i.copies_text.is_some()) { 24.0 } else { 0.0 }
+                + if footer_info.as_ref().is_some_and(|i| i.cleanup_text.is_some()) { 24.0 } else { 0.0 };
             let body_h = (ui.available_height() - warnings_h - error_h - copies_h).clamp(200.0, 560.0);
             let gap = 12.0;
             let side_w = (inner_w * 0.34).clamp(260.0, 350.0);
@@ -703,6 +707,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                             let inputs = ReviewPaneInputs { c, preview: active_preview, summary: &summary, diff_totals: diff_totals.as_ref(), places: &places, pane_w };
                             jump_to = draw_review_pane(ui, inputs, &mut export.moments);
                             if let Some(pr) = active_preview {
+                                cleanup_section(ui, &pr.stale_cleanup);
                                 let asked = default_copies::section(ui, &pr.default_copies, &pr.write_copies);
                                 (copy_choice, jump_to) = (asked.choice, jump_to.or(asked.seek));
                             }
@@ -730,6 +735,11 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
             if let Some(text) = footer_info.as_ref().and_then(|i| i.copies_text.as_deref()) {
                 ui.add_space(6.0);
                 ui.add(egui::Label::new(RichText::new(text).size(12.0).color(p.secondary)).wrap_mode(egui::TextWrapMode::Wrap));
+            }
+            // What the write's clean-up moved out of the mapset, or why it stopped.
+            if let Some((text, stopped)) = footer_info.as_ref().and_then(|i| i.cleanup_text.as_ref()) {
+                ui.add_space(6.0);
+                cleanup_result_row(ui, text, *stopped);
             }
 
             // Optional expandable warnings drawer above the footer.

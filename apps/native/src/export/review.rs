@@ -4,7 +4,8 @@
 
 use super::{Choices, draw_progress_bar, included_targets, name_of, write_feedback::WritePlaces};
 use dawsu_application::{
-    ExportPreview, ExportWriteMode,
+    ExportPreview, ExportWriteMode, StaleCleanupReport,
+    export_manifest::StaleCleanupPlan,
     output::{OsuDiffKind, OsuDiffSummary, TargetCounts, WritePlan},
     verdict::{NothingLandedReason, TargetVerdict},
 };
@@ -558,9 +559,153 @@ pub(super) fn compare_drawer(ui: &mut egui::Ui, path: &Path, diff: &OsuDiffSumma
     });
 }
 
+pub(super) const CLEANUP_TITLE: &str = "Moved out of the mapset";
+pub(super) const STALE_MIXES: &str = "Stale dawsu! mixes";
+pub(super) const MAPPER_SAMPLES: &str = "Unused mapper samples (backed up first)";
+
+/// The review's list of what Export will move to dawsu!'s removed-samples folder: stale
+/// dawsu! mixes, and with Archive unused mapper samples the mapper's unused samples. Draws
+/// nothing when Export moves and keeps nothing. Counts the dawsu! mixes it keeps, one line each.
+pub(super) fn cleanup_section(ui: &mut egui::Ui, plan: &StaleCleanupPlan) {
+    let kept = cleanup_kept_lines(plan);
+    if plan.stale_mixes.is_empty() && plan.mapper_samples.is_empty() && kept.is_empty() {
+        return;
+    }
+    let p = crate::theme::palette();
+    ui.label(RichText::new(CLEANUP_TITLE).size(12.5).family(crate::theme::semi_family()).color(p.secondary));
+    for (title, names) in [(STALE_MIXES, &plan.stale_mixes), (MAPPER_SAMPLES, &plan.mapper_samples)] {
+        if names.is_empty() {
+            continue;
+        }
+        ui.label(RichText::new(title).size(12.0).color(p.text));
+        for name in names {
+            ui.add(egui::Label::new(RichText::new(name).size(11.5).color(p.muted)).wrap_mode(egui::TextWrapMode::Wrap));
+        }
+    }
+    for line in kept {
+        ui.add(egui::Label::new(RichText::new(line).size(11.5).color(p.muted)).wrap_mode(egui::TextWrapMode::Wrap));
+    }
+}
+
+/// The lines for the dawsu! mixes the clean-up keeps, only when some are kept.
+pub(super) fn cleanup_kept_lines(plan: &StaleCleanupPlan) -> Vec<String> {
+    let mixes = |n: usize| if n == 1 { "1 dawsu! mix".to_string() } else { format!("{n} dawsu! mixes") };
+    let mut lines = Vec::new();
+    if !plan.skipped_modified.is_empty() {
+        lines.push(format!("{} kept: changed outside dawsu!", mixes(plan.skipped_modified.len())));
+    }
+    if !plan.skipped_retained.is_empty() {
+        lines.push(format!("{} kept: still played or in undo history", mixes(plan.skipped_retained.len())));
+    }
+    lines
+}
+
+/// The most file names the result line spells out; the rest are counted.
+const RESULT_NAMES: usize = 3;
+
+/// The result line after a Direct write: the files the clean-up moved (the first few by name),
+/// or why it stopped, and whether it stopped. None when it moved nothing and nothing went wrong.
+pub(super) fn cleanup_result_text(report: Option<&StaleCleanupReport>) -> Option<(String, bool)> {
+    let report = report?;
+    let moved = &report.moved_to_removed;
+    let names = moved.iter().take(RESULT_NAMES).cloned().collect::<Vec<_>>().join(", ");
+    let more = moved.len().saturating_sub(RESULT_NAMES);
+    let moved = match (moved.is_empty(), more) {
+        (true, _) => None,
+        (false, 0) => Some(format!("Archived: {names}")),
+        (false, more) => Some(format!("Archived: {names} and {more} more")),
+    };
+    let text = match (moved, report.error.as_deref()) {
+        (Some(moved), Some(error)) => format!("{moved}. Then stopped: {error}"),
+        (Some(moved), None) => moved,
+        (None, Some(error)) => format!("Archive stopped: {error}"),
+        (None, None) => return None,
+    };
+    Some((text, report.error.is_some()))
+}
+
+/// The row while the clean-up still moves files after the write.
+pub(super) const CLEANUP_RUNNING: &str = "Archiving the listed files...";
+
+/// The clean-up row's text: running, or its result once it reported.
+pub(super) fn cleanup_row_text(running: bool, report: Option<&StaleCleanupReport>) -> Option<(String, bool)> {
+    if running {
+        return Some((CLEANUP_RUNNING.to_string(), false));
+    }
+    cleanup_result_text(report)
+}
+
+/// The result line's row under the footer: one line, in the warning color when the clean-up
+/// stopped; the full text shows on hover.
+pub(super) fn cleanup_result_row(ui: &mut egui::Ui, text: &str, stopped: bool) {
+    let p = crate::theme::palette();
+    let color = if stopped { p.warning } else { p.secondary };
+    ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).truncate()).on_hover_text(text);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    /// The review names each file Export will move, under its list; the result line names
+    /// the files the write moved, or why the clean-up stopped.
+    #[test]
+    fn the_review_and_the_result_name_the_moved_files() {
+        let plan = StaleCleanupPlan {
+            stale_mixes: vec!["dawsu-mix-old.wav".to_string()],
+            mapper_samples: vec!["soft-hitclap9.wav".to_string()],
+            skipped_modified: vec!["dawsu-mix-edited.wav".to_string()],
+            skipped_retained: Vec::new(),
+        };
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(600.0, 400.0))
+            .with_step_dt(1.0 / 60.0)
+            .allow_missing_glyphs()
+            .build_ui(move |ui| cleanup_section(ui, &plan));
+        harness.run();
+        for label in [CLEANUP_TITLE, STALE_MIXES, MAPPER_SAMPLES, "dawsu-mix-old.wav", "soft-hitclap9.wav", "1 dawsu! mix kept: changed outside dawsu!"] {
+            assert!(harness.query_by_label(label).is_some(), "{label}");
+        }
+        assert!(harness.query_by_label_contains("still played").is_none(), "no line for a zero count");
+        let mut empty = Harness::builder().with_size(egui::vec2(600.0, 400.0)).allow_missing_glyphs().build_ui(|ui| cleanup_section(ui, &StaleCleanupPlan::default()));
+        empty.run();
+        assert!(empty.query_by_label(CLEANUP_TITLE).is_none(), "nothing to move: no section");
+        let kept = StaleCleanupPlan { skipped_retained: vec!["a.wav".into(), "b.wav".into()], ..Default::default() };
+        assert_eq!(cleanup_kept_lines(&kept), vec!["2 dawsu! mixes kept: still played or in undo history"]);
+
+        let report = StaleCleanupReport { moved_to_removed: vec!["dawsu-mix-old.wav".into()], ..Default::default() };
+        let (text, stopped) = cleanup_result_text(Some(&report)).unwrap();
+        assert_eq!((text.as_str(), stopped), ("Archived: dawsu-mix-old.wav", false));
+        let mut result = Harness::builder()
+            .with_size(egui::vec2(600.0, 100.0))
+            .allow_missing_glyphs()
+            .build_ui(move |ui| cleanup_result_row(ui, &text, stopped));
+        result.run();
+        assert!(result.query_by_label_contains("dawsu-mix-old.wav").is_some(), "the result line names the moved file");
+
+        let stopped = StaleCleanupReport { error: Some("Could not archive stale sample: locked".into()), ..report };
+        assert_eq!(
+            cleanup_result_text(Some(&stopped)),
+            Some(("Archived: dawsu-mix-old.wav. Then stopped: Could not archive stale sample: locked".into(), true))
+        );
+        let many = StaleCleanupReport { moved_to_removed: (1..=5).map(|i| format!("soft-hitclap{}.wav", i + 1)).collect(), ..Default::default() };
+        assert_eq!(
+            cleanup_result_text(Some(&many)).map(|(text, _)| text).as_deref(),
+            Some("Archived: soft-hitclap2.wav, soft-hitclap3.wav, soft-hitclap4.wav and 2 more"),
+            "a long list stays one line"
+        );
+        assert_eq!(cleanup_result_text(Some(&StaleCleanupReport::default())), None);
+        assert_eq!(cleanup_result_text(None), None);
+        // While the clean-up runs the row says so, and its result replaces it.
+        assert_eq!(cleanup_row_text(true, None), Some((CLEANUP_RUNNING.to_string(), false)));
+        assert_eq!(cleanup_row_text(false, Some(&many)), cleanup_result_text(Some(&many)));
+        let mut running = Harness::builder().with_size(egui::vec2(600.0, 100.0)).allow_missing_glyphs()
+            .build_ui(|ui| cleanup_result_row(ui, CLEANUP_RUNNING, false));
+        running.run();
+        assert!(running.query_by_label_contains("Archiving the listed files").is_some());
+    }
 
     fn outside(ms: f64) -> TargetVerdict {
         TargetVerdict::NothingLanded(NothingLandedReason::AllOutsideTolerance { nearest_ms: ms })
