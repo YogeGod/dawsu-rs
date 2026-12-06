@@ -1,5 +1,5 @@
 //! R-UX-EXPORT: the Write to card comes first and names the real hitsound-only folder and the
-//! backups folder before Export; a failed Export goes to a toast once; the dry run says when it
+//! backups folder before Export; a failed Export shows its full error inline above the footer; the dry run says when it
 //! could not check.
 
 use crate::smoke_tests::{build_harness, click_menu_item, copy_synthetic_multi_diff, open_copied_map, step_until};
