@@ -2119,6 +2119,7 @@ mod tests {
         assert!(ogg_paths[0].exists());
         assert_eq!(&std::fs::read(&ogg_paths[0]).unwrap()[0..4], b"OggS");
         assert!(dawsu_audio::decode(&ogg_paths[0]).is_ok());
+        settle_folder_watch(&mut app);
 
         // Re-exporting identical mix with OggVorbis reuses the existing .ogg file byte-for-byte.
         app.request_export_preview(ogg_opts).unwrap();
