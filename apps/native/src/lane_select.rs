@@ -42,6 +42,39 @@ pub struct BulkDelete {
     pub lane_count: usize,
     pub hit_count: usize,
     pub skipped: Vec<String>,
+    /// The names of the lanes that will go, as their headers show them.
+    pub names: Vec<String>,
+}
+
+/// `count` with `one` or `many` after it: "1 lane", "2 lanes".
+fn counted(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+/// The lane names as the headers show them (a mapper's rename included), by composer lane; a lane
+/// without a header row of its own falls back to its scene name.
+fn header_names(app: &Application) -> Vec<(dawsu_foundation::SampleIdentity, String)> {
+    let (Some(doc), Some(scene)) = (app.document(), dawsu_application::view::snapshot_view(app, true).scene) else { return Vec::new() };
+    let rows = crate::timeline::lanes_with(&scene, &crate::popovers::LaneOptions::default()).rows;
+    doc.composer.lanes.iter().enumerate().map(|(scene_row, lane)| {
+        let header = rows.iter().find(|r| r.members == [scene_row]).map(|r| r.name.clone());
+        let name = header.or_else(|| scene.lanes.get(scene_row).map(|l| l.name.clone())).unwrap_or_else(|| dawsu_application::presentation::scene_lane_key(lane));
+        (lane.clone(), name)
+    }).collect()
+}
+
+/// A modal is sized on its first frame and centred on the next, so it would show one frame 21 px
+/// too low and jump. Re-running its first two frames (egui's discard pass) shows it in place at
+/// once, so the Remove button is where it is drawn from the first visible frame.
+fn settle_on_open(ctx: &egui::Context) {
+    let key = egui::Id::unique("lanes-bulk-delete-settle");
+    let frame = ctx.cumulative_frame_nr();
+    let (last, shown) = ctx.data(|d| d.get_temp::<(u64, u32)>(key)).unwrap_or((u64::MAX, 0));
+    let shown = if last == frame { shown } else if last.wrapping_add(1) == frame { shown + 1 } else { 0 };
+    ctx.data_mut(|d| d.insert_temp(key, (frame, shown)));
+    if shown < 2 {
+        ctx.request_discard("the Remove lanes dialog settles before it shows");
+    }
 }
 
 impl BulkDelete {
@@ -49,37 +82,63 @@ impl BulkDelete {
     pub fn for_selection(app: &Application) -> Option<Self> {
         let doc = app.document()?;
         let lanes = app.selected_lanes();
-        let (mut lane_count, mut hit_count, mut skipped) = (0, 0, Vec::new());
+        let known = header_names(app);
+        let name_of = |lane: &dawsu_foundation::SampleIdentity| known.iter().find(|(l, _)| l == lane).map_or_else(|| dawsu_application::presentation::scene_lane_key(lane), |(_, n)| n.clone());
+        let (mut lane_count, mut hit_count, mut skipped, mut names) = (0, 0, Vec::new(), Vec::new());
         for lane in &lanes {
             match doc.composer.deletable(lane) {
-                Ok(hits) => (lane_count, hit_count) = (lane_count + 1, hit_count + hits),
-                Err(why) => skipped.push(format!("{} ({why})", dawsu_application::presentation::scene_lane_key(lane))),
+                Ok(hits) => {
+                    (lane_count, hit_count) = (lane_count + 1, hit_count + hits);
+                    names.push(name_of(lane));
+                }
+                Err(why) => skipped.push(format!("{} ({why})", name_of(lane))),
             }
         }
-        Some(Self { map: doc.path.clone(), lanes, revision: doc.composer.history.version(), lane_count, hit_count, skipped })
+        Some(Self { map: doc.path.clone(), lanes, revision: doc.composer.history.version(), lane_count, hit_count, skipped, names })
     }
 
-    /// The confirm window; returns true once it is answered (either way).
+    /// The question the dialog asks: the counts in plurals and the lanes by name.
+    pub fn question(&self) -> String {
+        format!("Remove {} and {}: {}?", counted(self.lane_count, "lane", "lanes"), counted(self.hit_count, "hit", "hits"), self.names.join(", "))
+    }
+
+    /// The confirm dialog, a modal as the single-lane Delete lane is; returns true once it is
+    /// answered (either way, Escape and the backdrop included).
     pub fn show(&self, ctx: &egui::Context, app: &mut Application) -> bool {
-        let mut done = false;
-        egui::Window::new("Remove lanes").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            ui.label(format!("Remove {} lanes and {} hits? Undo brings them back.", self.lane_count, self.hit_count));
-            if !self.skipped.is_empty() {
-                ui.label(format!("Kept: {}", self.skipped.join(", ")));
-            }
-            ui.horizontal(|ui| {
-                if ui.add_enabled(self.lane_count > 0, egui::Button::new("Remove")).clicked() {
-                    if let Err(error) = app.delete_lanes(&self.map, &self.lanes, self.revision) {
-                        app.set_error(Some(error));
-                    }
-                    done = true;
+        let p = crate::theme::palette();
+        settle_on_open(ctx);
+        let (mut yes, mut cancel, mut open) = (false, false, true);
+        let spec = crate::chrome::ModalSpec::new("lanes-bulk-delete", "Remove lanes", 420.0);
+        crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+            m.body(|ui| {
+                if self.lane_count > 0 {
+                    ui.label(egui::RichText::new(self.question()).color(p.text));
+                    ui.label(egui::RichText::new("Undo brings them back. The sample files stay in the map folder.").size(12.0).color(p.muted));
+                } else {
+                    ui.label(egui::RichText::new("None of the selected lanes can be removed.").color(p.text));
                 }
-                if ui.button("Cancel").clicked() {
-                    done = true;
+                if !self.skipped.is_empty() {
+                    ui.label(egui::RichText::new(format!("Kept: {}", self.skipped.join(", "))).size(12.0).color(p.muted));
                 }
             });
+            m.footer(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::chrome::danger_button(ui, "Remove", true, self.lane_count > 0).clicked() {
+                        yes = true;
+                    }
+                    if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                        cancel = true;
+                    }
+                });
+            });
         });
-        done
+        if !open && !egui::Popup::is_any_open(ctx) {
+            ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        }
+        if yes && let Err(error) = app.delete_lanes(&self.map, &self.lanes, self.revision) {
+            app.set_error(Some(error));
+        }
+        yes || cancel || !open
     }
 }
 

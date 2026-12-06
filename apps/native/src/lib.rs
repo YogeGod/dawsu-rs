@@ -625,6 +625,7 @@ impl Native {
             || self.revert.modal()
             || self.midi_import.is_open()
             || self.add_lane.open
+            || self.bulk_delete.is_some()
             || self.lane_menu.modal()
             || self.inspector.modal()
             || self.copy.open

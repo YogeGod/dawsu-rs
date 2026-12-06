@@ -327,21 +327,9 @@ pub fn in_lane_reorder_zone(
     if rel_x < 60.0 {
         return true;
     }
-    let name_left = if row.family_head { 134.0 } else { 116.0 };
-    let mut right = geom.time_left - 4.0;
-    if row.remove.is_some() {
-        right -= 22.0;
-    }
-    if row.can_add_layer {
-        right -= 18.0;
-    }
-    if step_pads_mode {
-        right -= 8.0 * 8.0 + 4.0;
-    }
-    if row.vst.is_some() {
-        right -= 30.0;
-    }
-    rel_x >= name_left && x < right - 2.0
+    // The painter's own layout (UX review L10), so the zone follows controls that give way.
+    let slots = crate::timeline::header_layout::header_slots(geom.outer.left(), geom.time_left, row, step_pads_mode);
+    x >= slots.name_left && x < slots.name_right
 }
 
 /// Starts, updates, paints, and commits vertical lane-header drag-to-reorder.
@@ -663,7 +651,14 @@ mod tests {
         assert!(in_lane_reorder_zone(&geom, &row, 150.0, false));
         // VST tag (176..206) must not start a reorder drag.
         assert!(!in_lane_reorder_zone(&geom, &row, 185.0, false));
-        // With step pads on (right -= 68 -> 108), the step-pad region must not start a reorder drag.
+        // A VST row at 250 px has no room for the pads beside the tag: they give way (UX review
+        // M1), the name zone stays and the tag stays excluded.
+        assert!(in_lane_reorder_zone(&geom, &row, 150.0, true));
+        assert!(!in_lane_reorder_zone(&geom, &row, 185.0, true));
+        // Without the VST tag the pads fit (right = 250-4-22-18-68 = 138): the step-pad region
+        // must not start a reorder drag.
+        row.vst = None;
         assert!(!in_lane_reorder_zone(&geom, &row, 150.0, true));
+        assert!(in_lane_reorder_zone(&geom, &row, 135.0, true));
     }
 }

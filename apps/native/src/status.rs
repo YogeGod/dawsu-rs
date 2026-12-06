@@ -136,7 +136,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 let bar_button = |text: &str, on: bool| egui::Button::new(RichText::new(text).size(12.0).color(if on { p.accent } else { p.secondary })).fill(if on { p.selected } else { p.control }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0));
                 // Beat step pads on the lane headers (Tauri's Pads toggle, kept in the preferences).
                 let pads = app.preferences().step_pads_mode;
-                if ui.add_enabled(!busy, bar_button("Pads", pads)).on_hover_text("Show compact beat step pads on lane rows").clicked() {
+                let pads_tip = if pads && crate::timeline::header_layout::pads_hidden_for_room(ui.ctx()) { "Step pads need a wider lane header" } else { "Show compact beat step pads on lane rows" };
+                if ui.add_enabled(!busy, bar_button("Pads", pads)).on_hover_text(pads_tip).clicked() {
                     app.set_step_pads_mode(!pads);
                 }
                 if *musical_typing && ui.add(bar_button("Typing", true).selected(true)).on_hover_text("Musical Typing (Alt+K): A to ; play the visible rows top-down, without recording. Click or Alt+K to turn off").clicked() {
