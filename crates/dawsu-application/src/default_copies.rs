@@ -413,6 +413,51 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_on_two_hits_is_one_problem_at_its_earliest_hit() {
+        // The copy plays at 2000 and 1000 ms in the target: one problem, at 1000 ms, not one per hit.
+        let (scratch, mut app, _) = mapset_with(
+            "default-copy-earliest",
+            "256,192,1000,1,0,1:0:3:100:
+256,192,2000,1,0,1:0:3:100:",
+            &["normal-hitnormal3.wav"],
+            &[],
+        );
+        let target = scratch.path("target.osu");
+        std::fs::write(&target, format!("{}100,100,1000,1,0,0:0:0:0:
+100,100,2000,1,0,0:0:0:0:
+", MAP.replace("DIFF", "Target"))).unwrap();
+        let target = target.canonicalize().unwrap();
+        let composer = &mut app.document.as_mut().unwrap().composer;
+        for time in [2000.0, 1000.0] {
+            composer.add(time, standard(SampleSet::Soft, Hitsound::Clap, 1), 100, 1.0);
+        }
+        preview(&mut app, &target);
+        let status = app.export_status();
+        let copies = &status.preview.unwrap().default_copies;
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        let copy = &copies[0];
+        assert_eq!(copy.moments, [("Target".to_string(), 1000.0), ("Target".to_string(), 2000.0)]);
+        let named: Vec<_> = status.problems.iter().filter(|problem| problem.message.contains(&copy.file_name)).collect();
+        assert_eq!(named.len(), 1, "one problem per copy: {:?}", status.problems.iter().map(|p| &p.message).collect::<Vec<_>>());
+        assert_eq!((named[0].target.as_path(), named[0].time), (target.as_path(), 1000.0));
+    }
+
+    #[test]
+    fn a_mix_of_default_sounds_with_one_layer_at_another_volume_is_not_a_default_copy() {
+        // Soft clap at the hit's 100 plus drum clap at 60: a new sound, written without asking.
+        let (_scratch, mut app, target) =
+            mapset_with("default-copy-mixed-volume", "256,192,1000,1,0,1:0:3:100:", &["normal-hitnormal3.wav"], &[]);
+        let (soft, drum) = (standard(SampleSet::Soft, Hitsound::Clap, 1), standard(SampleSet::Drum, Hitsound::Clap, 1));
+        let composer = &mut app.document.as_mut().unwrap().composer;
+        composer.add(1000.0, soft, 100, 1.0);
+        composer.add(1000.0, drum.clone(), 100, 1.0);
+        composer.apply("Hit volume", |hits| hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &drum, 60));
+        preview(&mut app, &target);
+        let preview = app.export_status().preview.unwrap();
+        assert!(preview.default_copies.is_empty(), "{:?}", preview.default_copies);
+    }
+
+    #[test]
     fn a_custom_clap_mixed_with_a_default_clap_is_not_a_default_copy() {
         // The clap file holds the mapset's own normal-hitclap3.wav and the default soft clap.
         let (_scratch, mut app, target) = mapset_with(
