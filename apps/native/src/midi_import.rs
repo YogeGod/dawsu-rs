@@ -6,11 +6,11 @@ use dawsu_application::{Application, MidiImportOptions, MidiInspectResult, drum_
 use eframe::egui::{self, RichText};
 
 /// `importArgs`: the picked tracks in order; an offset that is no number is 0.
-pub fn import_args(path: &str, tracks: &[usize], use_beatmap_tempo: bool, offset_ms: &str, snap: bool, follow_volume: bool) -> MidiImportOptions {
+pub fn import_args(path: &str, tracks: &[usize], use_beatmap_tempo: bool, offset_ms: &str, snap: bool, velocity_as_volume: bool) -> MidiImportOptions {
     let mut tracks = tracks.to_vec();
     tracks.sort_unstable();
     let offset = offset_ms.trim().parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(0.0);
-    MidiImportOptions { path: path.into(), tracks, use_beatmap_tempo, offset_ms: offset, snap, follow_volume }
+    MidiImportOptions { path: path.into(), tracks, use_beatmap_tempo, offset_ms: offset, snap, velocity_as_volume }
 }
 
 /// The Offset field as a number of ms: empty is 0, text that is no finite number is `None`.
@@ -41,7 +41,7 @@ pub struct MidiImport {
     use_beatmap_tempo: bool,
     offset_ms: String,
     snap: bool,
-    follow_volume: bool,
+    velocity_as_volume: bool,
     error: String,
 }
 
@@ -134,7 +134,7 @@ impl MidiImport {
                     }
                 });
                 crate::chrome::switch_row(ui, &mut self.snap, "Snap to the grid", true);
-                crate::chrome::switch_row(ui, &mut self.follow_volume, "Follow note velocity as volume", true);
+                crate::chrome::switch_row(ui, &mut self.velocity_as_volume, "Follow note velocity as volume", true);
             });
             let mut close_now = false;
             m.footer(|ui| {
@@ -152,7 +152,7 @@ impl MidiImport {
             }
         });
         if import && let Some(info) = &self.info {
-            let options = import_args(&info.path, &self.selected, self.use_beatmap_tempo, &self.offset_ms, self.snap, self.follow_volume);
+            let options = import_args(&info.path, &self.selected, self.use_beatmap_tempo, &self.offset_ms, self.snap, self.velocity_as_volume);
             match app.apply_midi_import(&options, drums.active_map(app).cloned().as_ref()) {
                 Ok(outcome) => {
                     let tone = if outcome.added == 0 { "warning" } else { "success" };
@@ -176,7 +176,7 @@ mod tests {
     #[test]
     fn the_import_sends_and_reports_as_tauri_s() {
         let args = import_args("E:/maps/song.mid", &[3, 0, 1], false, "-12", true, true);
-        assert_eq!((args.tracks, args.use_beatmap_tempo, args.offset_ms, args.snap, args.follow_volume), (vec![0, 1, 3], false, -12.0, true, true));
+        assert_eq!((args.tracks, args.use_beatmap_tempo, args.offset_ms, args.snap, args.velocity_as_volume), (vec![0, 1, 3], false, -12.0, true, true));
         assert_eq!(import_args("x", &[0], true, "abc", true, false).offset_ms, 0.0);
         assert_eq!(import_message(12, 3), "Added 12 hits (3 skipped). Press Ctrl+Z to undo.");
         assert_eq!(import_message(1, 0), "Added 1 hit. Press Ctrl+Z to undo.");

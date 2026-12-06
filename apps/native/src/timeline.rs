@@ -10,6 +10,7 @@ use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke};
 pub(crate) mod header_layout;
 #[cfg(test)]
 mod ux_smoke;
+mod velocity_hints;
 
 /// What part of the song the timeline shows: its left edge and its zoom, and whether a press that
 /// started on the lanes is still held (its moves and release go to the editor's tools).
@@ -1698,9 +1699,11 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let mixer_tab = Rect::from_min_size(Pos2::new(lane_tab.right() + 2.0, seg.top() + 2.0), egui::vec2(half, 26.0));
     let lane_label = if keys.is_some() { "Velocity" } else { "Volume" };
     let lane_resp = ui.interact(lane_tab, ui.scope_id().with("volume-tab"), Sense::click());
+    lane_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, lane_label));
     if !view.mixer {
         painter.rect_filled(lane_tab, 4.0, p.selected);
         painter.text(lane_tab.center(), Align2::CENTER_CENTER, lane_label, crate::theme::semibold(12.5), p.accent_text_on(p.selected));
+        if keys.is_some() { lane_resp.on_hover_text(velocity_hints::TOOLTIP); }
     } else {
         if lane_resp.hovered() {
             painter.rect_filled(lane_tab, 4.0, p.hover);
@@ -1799,9 +1802,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         actions.push(Action::MomentVolume { ms, value, lanes: volume_scope.clone() });
     }
     } else if !view.mixer && keys.is_some() {
-        for (n, line) in ["Shift+drag: ramp", "+Alt ease in · +Ctrl ease out", "wheel while dragging bends"].iter().enumerate() {
-            painter.text(Pos2::new(seg.left() + 2.0, seg.bottom() + 18.0 + n as f32 * 15.0), Align2::LEFT_CENTER, *line, FontId::proportional(10.5), p.muted);
-        }
+        velocity_hints::paint(&painter, seg, volume_lane.bottom(), p.muted);
     }
     }
 
