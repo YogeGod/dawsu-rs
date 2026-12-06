@@ -73,19 +73,8 @@ pub fn open_directory(folder: &Path) -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 fn explorer_path(folder: &Path) -> PathBuf {
-    let Some(path) = folder.to_str() else {
-        return folder.into();
-    };
-    if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{unc}").into();
-    }
     // Document::read canonicalizes to a verbatim drive path; Explorer expects a regular drive path.
-    if let Some(drive) = path.strip_prefix(r"\\?\")
-        && drive.as_bytes().get(1) == Some(&b':')
-    {
-        return drive.into();
-    }
-    folder.into()
+    dawsu_foundation::path::plain_os_path(folder)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]

@@ -472,14 +472,7 @@ fn parse_beatmap_directory_from_cfg(text: &str, osu_root: &Path) -> Option<PathB
 
 pub(super) fn clean_path_for_compare(path: &Path) -> String {
     let resolved = fs::canonicalize(path).unwrap_or_else(|_| lexical_normalize(path));
-    let raw = resolved.to_string_lossy();
-    let stripped = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{unc}")
-    } else if let Some(drive) = raw.strip_prefix(r"\\?\") {
-        drive.to_string()
-    } else {
-        raw.into_owned()
-    };
+    let stripped = dawsu_foundation::display_path(&resolved);
     let unified = stripped.replace('\\', "/");
     let trimmed = unified.trim_end_matches('/');
     if cfg!(any(windows, target_os = "macos")) {

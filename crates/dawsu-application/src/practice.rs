@@ -60,18 +60,7 @@ fn canonical_practice_temp_root() -> PathBuf {
 }
 
 fn strip_windows_verbatim(path: &Path) -> PathBuf {
-    let Some(raw) = path.to_str() else {
-        return path.to_path_buf();
-    };
-    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
-        return PathBuf::from(format!(r"\\{unc}"));
-    }
-    if let Some(rest) = raw.strip_prefix(r"\\?\")
-        && rest.as_bytes().get(1) == Some(&b':')
-    {
-        return PathBuf::from(rest);
-    }
-    path.to_path_buf()
+    dawsu_foundation::path::plain_os_path(path)
 }
 
 fn normalize_component_key(component: Component<'_>) -> Option<OsString> {
