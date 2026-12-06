@@ -9,7 +9,6 @@ use dawsu_application::{
     SingleSampleFormat, Stale, TickPolicy, desktop_services::ExportCache,
     output::WritePlan,
 };
-use dawsu_foundation::{Hitsound, SampleSet};
 use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyOptions, FallbackSound, SliderEndMuteOptions};
 use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Stroke, vec2};
 use std::collections::{HashMap, HashSet};
@@ -22,13 +21,15 @@ pub const BASE_NAME: &str = "Hitsounds";
 pub const PREVIEW_DEBOUNCE_MS: u64 = 300;
 const COVERAGE_BIN_COUNT: usize = 36;
 
+mod options_card;
+use options_card::draw_options_card;
 mod review;
 use review::*;
 mod review_list;
 mod verify_text;
 pub use verify_text::*;
 mod write_feedback;
-use write_feedback::{completed_write, write_mode_label, write_success_text};
+use write_feedback::{completed_write, write_success_text};
 
 /// The window's choices, as `defaultChoices` in `lib/export.js` sets them.
 #[derive(Clone, Debug, PartialEq)]
@@ -189,39 +190,6 @@ pub fn options(choices: &Choices, targets: &[PathBuf]) -> ExportOptions {
 /// `baseStatus`: what the base `[Hitsounds]` card says once previewed.
 pub fn base_status_text(replaces: bool) -> &'static str {
     if replaces { "Replaces earlier, backed up" } else { "New difficulty" }
-}
-
-fn mix_format_label(format: MixFormat) -> &'static str {
-    match format {
-        MixFormat::Wav16 => "16-bit WAV",
-        MixFormat::Wav32f => "32-bit float WAV",
-        MixFormat::OggVorbis => "OGG Vorbis",
-    }
-}
-
-fn single_format_label(format: SingleSampleFormat) -> &'static str {
-    match format {
-        SingleSampleFormat::Source => "Keep as they are",
-        SingleSampleFormat::MatchMixFormat => "Match the mix format",
-    }
-}
-
-fn addition_only_label(policy: AdditionOnlyNormal) -> &'static str {
-    match policy {
-        AdditionOnlyNormal::Difficulty => "The difficulty's",
-        AdditionOnlyNormal::AdditionsSet => "The additions' set",
-        AdditionOnlyNormal::SkinNormal => "Skin normal",
-        AdditionOnlyNormal::SkinSoft => "Skin soft",
-        AdditionOnlyNormal::SkinDrum => "Skin drum",
-        AdditionOnlyNormal::Silent => "Silent",
-    }
-}
-
-fn tick_policy_label(policy: TickPolicy) -> &'static str {
-    match policy {
-        TickPolicy::Ignore => "Ignore unmatched ticks",
-        TickPolicy::Render => "Render them as slider ticks",
-    }
 }
 
 /// Everything a preview depends on (`optionsKey` in `lib/export.js`).
@@ -894,187 +862,6 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
     }
 }
 
-fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, source_name: &str, lanes: usize, hits: usize, col_w: f32) {
-    let p = crate::theme::palette();
-    egui::Frame::new()
-        .fill(Color32::from_rgba_unmultiplied(90, 200, 250, 15))
-        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(90, 200, 250, 72)))
-        .corner_radius(8)
-        .inner_margin(12)
-        .show(ui, |ui| {
-            let inner = (col_w - 24.0).max(160.0);
-            ui.set_width(inner);
-            ui.set_max_width(inner);
-            ui.spacing_mut().item_spacing.y = 8.0;
-
-            ui.horizontal(|ui| {
-                truncated_pill(ui, source_name, (inner - 180.0).max(120.0), p.selected, Stroke::NONE, p.text, source_name);
-                ui.label(RichText::new("Source").size(12.0).color(p.muted));
-                ui.label(
-                    RichText::new(format!(
-                        "{lanes} {} · {hits} {}",
-                        if lanes == 1 { "lane" } else { "lanes" },
-                        if hits == 1 { "hit" } else { "hits" }
-                    ))
-                    .size(11.5)
-                    .color(p.muted),
-                );
-            });
-
-            // Matching options (flat inside horizontal_wrapped so nothing ever overruns the column).
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
-                ui.label(crate::hs_labels::MATCH_WITHIN);
-                ui.add(egui::DragValue::new(&mut c.match_within).range(0.0..=1000.0).speed(0.5));
-                ui.checkbox(&mut c.copy_volumes, crate::hs_labels::COPY_VOLUMES);
-                ui.checkbox(&mut c.later_wins, crate::hs_labels::LATER_WINS)
-                    .on_hover_text("Off: combine all source hits in the match window. On: the later moment replaces earlier ones.");
-                ui.checkbox(&mut c.auto_fix_staged_mixes, "Auto-fix samples")
-                    .on_hover_text("Trim leading silence and pad samples shorter than 25 ms to meet osu! Ranking Criteria.");
-            });
-
-            // Format & destination row.
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
-                egui::ComboBox::from_id_salt("export-mix-format")
-                    .width(120.0)
-                    .selected_text(mix_format_label(c.mix_format))
-                    .show_ui(ui, |ui| {
-                        for format in [MixFormat::Wav16, MixFormat::Wav32f, MixFormat::OggVorbis] {
-                            ui.selectable_value(&mut c.mix_format, format, mix_format_label(format));
-                        }
-                    });
-                egui::ComboBox::from_id_salt("export-write-mode")
-                    .width(142.0)
-                    .selected_text(write_mode_label(c.write_mode))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut c.write_mode, ExportWriteMode::Direct, write_mode_label(ExportWriteMode::Direct));
-                        ui.selectable_value(&mut c.write_mode, ExportWriteMode::HitsoundOnly, write_mode_label(ExportWriteMode::HitsoundOnly));
-                    });
-                if c.write_mode == ExportWriteMode::HitsoundOnly {
-                    let tip = c
-                        .hitsound_only_dir
-                        .as_ref()
-                        .map_or_else(|| "Default: a folder beside the mapset".to_string(), |d| crate::prompts::display_path(&d.to_string_lossy()));
-                    let btn = if c.hitsound_only_dir.is_some() { "Change folder…" } else { "Choose folder…" };
-                    if ui.small_button(btn).on_hover_text(tip).clicked()
-                        && let Some(folder) = rfd::FileDialog::new().set_title("Hitsound-only folder").pick_folder()
-                    {
-                        c.hitsound_only_dir = Some(folder);
-                    }
-                }
-            });
-
-            // Slider-end mute & fallback sound row.
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
-                ui.checkbox(&mut c.slider_end_mute.enabled, crate::hs_labels::EXPORT_MUTE_UNMATCHED)
-                    .on_hover_text("Set unmatched slider ends to 5% volume. Ends with a matched hitsound are never muted.");
-                ui.label(RichText::new("Fallback").color(p.secondary));
-                let sets = [(None, "Off"), (Some(SampleSet::Normal), "Normal"), (Some(SampleSet::Soft), "Soft"), (Some(SampleSet::Drum), "Drum")];
-                let now = c.fallback_sound.as_ref().map(|f| f.set);
-                let shown = sets.iter().find(|(s, _)| *s == now).map_or("Off", |(_, n)| *n);
-                egui::ComboBox::from_id_salt("export-fallback-set")
-                    .width(78.0)
-                    .selected_text(shown)
-                    .show_ui(ui, |ui| {
-                        for (set, name) in sets {
-                            if ui.selectable_label(set == now, name).clicked() {
-                                let volume = c.fallback_sound.as_ref().map_or(80, |f| f.volume);
-                                c.fallback_sound = set.map(|set| FallbackSound { set, sound: Hitsound::Normal, volume });
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text("Optional hitsound for target objects that did not match any source hit");
-                if let Some(fallback) = c.fallback_sound.as_mut() {
-                    ui.add(egui::DragValue::new(&mut fallback.volume).range(5..=100).suffix(" %"));
-                }
-            });
-
-            if c.slider_end_mute.enabled {
-                egui::Frame::new()
-                    .fill(p.panel)
-                    .stroke(Stroke::new(1.0, p.border))
-                    .corner_radius(6)
-                    .inner_margin(egui::Margin::symmetric(10, 8))
-                    .show(ui, |ui| {
-                        let sub_w = (inner - 20.0).max(140.0);
-                        ui.set_width(sub_w);
-                        ui.set_max_width(sub_w);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-                            ui.label("Min length");
-                            ui.add(egui::DragValue::new(&mut c.slider_end_mute.min_beats).range(0.0..=64.0).speed(0.05).suffix(" beats"));
-                            egui::ComboBox::from_id_salt("export-mute-snap")
-                                .width(136.0)
-                                .selected_text(divisor_preset(&c.slider_end_mute.divisors))
-                                .show_ui(ui, |ui| {
-                                    for (name, divisors) in DIVISOR_PRESETS {
-                                        if ui.selectable_label(divisor_preset(&c.slider_end_mute.divisors) == name, name).clicked() {
-                                            c.slider_end_mute.divisors = divisors.to_vec();
-                                        }
-                                    }
-                                });
-                            ui.checkbox(&mut c.slider_end_mute.mute_spinner_ends, "Spinner ends");
-                            ui.checkbox(&mut c.slider_end_mute.only_unhit, "Only unmatched ends");
-                            ui.label(RichText::new("5% volume · keeps hitsounded ends").small().color(p.muted));
-                        });
-                    });
-            }
-
-            egui::CollapsingHeader::new(RichText::new("Advanced output options").size(12.0).color(p.secondary))
-                .id_salt("export-advanced-opts")
-                .show(ui, |ui| {
-                    ui.set_max_width((inner - 12.0).max(140.0));
-                    egui::Grid::new("export-adv-grid").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-                        ui.label(RichText::new("Single samples").small().color(p.secondary));
-                        egui::ComboBox::from_id_salt("export-single-fmt")
-                            .width(164.0)
-                            .selected_text(single_format_label(c.single_format))
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut c.single_format, SingleSampleFormat::Source, single_format_label(SingleSampleFormat::Source));
-                                ui.selectable_value(&mut c.single_format, SingleSampleFormat::MatchMixFormat, single_format_label(SingleSampleFormat::MatchMixFormat));
-                            });
-                        ui.end_row();
-                        ui.label(RichText::new("Addition-only normal").small().color(p.secondary));
-                        egui::ComboBox::from_id_salt("export-addition-only")
-                            .width(164.0)
-                            .selected_text(addition_only_label(c.addition_only_normal))
-                            .show_ui(ui, |ui| {
-                                for policy in [
-                                    AdditionOnlyNormal::Difficulty,
-                                    AdditionOnlyNormal::AdditionsSet,
-                                    AdditionOnlyNormal::SkinNormal,
-                                    AdditionOnlyNormal::SkinSoft,
-                                    AdditionOnlyNormal::SkinDrum,
-                                    AdditionOnlyNormal::Silent,
-                                ] {
-                                    ui.selectable_value(&mut c.addition_only_normal, policy, addition_only_label(policy));
-                                }
-                            });
-                        ui.end_row();
-                        ui.label(RichText::new("Slider ticks").small().color(p.secondary));
-                        egui::ComboBox::from_id_salt("export-tick-policy")
-                            .width(164.0)
-                            .selected_text(tick_policy_label(c.tick_policy))
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut c.tick_policy, TickPolicy::Ignore, tick_policy_label(TickPolicy::Ignore));
-                                ui.selectable_value(&mut c.tick_policy, TickPolicy::Render, tick_policy_label(TickPolicy::Render));
-                            });
-                        ui.end_row();
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(12.0, 4.0);
-                        ui.checkbox(&mut c.allow_schema_growth, "Allow new custom indexes");
-                        ui.checkbox(&mut c.auto_cleanup_stale, "Archive stale dawsu! mixes");
-                        ui.checkbox(&mut c.take_over_samples, "Archive unused mapper samples (backed up)");
-                        ui.checkbox(&mut c.apply_volume_envelope, "Apply volume envelope");
-                    });
-                });
-        });
-}
-
 fn draw_base_card(
     ui: &mut egui::Ui,
     c: &mut Choices,
@@ -1351,6 +1138,7 @@ fn draw_dry_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dawsu_foundation::{Hitsound, SampleSet};
     use dawsu_application::output::{
         ExportFileVerificationEntry, ExportVerificationSummary, FileVerificationReport, OsuDiffSummary, TargetCounts,
         VerificationCheckItem,
