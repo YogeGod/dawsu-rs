@@ -238,16 +238,19 @@ pub fn export_diff_totals(plan: Option<&WritePlan>, targets: &[PathBuf], choices
     Some(export_diff_totals_from_diffs(diffs))
 }
 
-pub(super) fn draw_review_pane(
-    ui: &mut egui::Ui,
-    c: &Choices,
-    preview: Option<&ExportPreview>,
-    summary: &ExportSummary,
-    diff_totals: Option<&ExportDiffTotals>,
-    places: &WritePlaces,
-    pane_w: f32,
-    moments: &mut super::review_list::ReviewList,
-) -> Option<f64> {
+/// Read-only inputs for [`draw_review_pane`], grouped so the pane takes few arguments.
+#[derive(Clone, Copy)]
+pub(super) struct ReviewPaneInputs<'a> {
+    pub c: &'a Choices,
+    pub preview: Option<&'a ExportPreview>,
+    pub summary: &'a ExportSummary,
+    pub diff_totals: Option<&'a ExportDiffTotals>,
+    pub places: &'a WritePlaces,
+    pub pane_w: f32,
+}
+
+pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, moments: &mut super::review_list::ReviewList) -> Option<f64> {
+    let ReviewPaneInputs { c, preview, summary, diff_totals, places, pane_w } = inputs;
     let p = crate::theme::palette();
     let card_inner = (pane_w - 24.0).max(160.0);
 

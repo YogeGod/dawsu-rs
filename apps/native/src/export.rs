@@ -694,7 +694,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                             let pane_w = (ui.available_width() - 4.0).max(200.0);
                             ui.set_max_width(pane_w);
                             ui.spacing_mut().item_spacing.y = 10.0;
-                            jump_to = draw_review_pane(ui, c, active_preview, &summary, diff_totals.as_ref(), &places, pane_w, &mut export.moments);
+                            let inputs = ReviewPaneInputs { c, preview: active_preview, summary: &summary, diff_totals: diff_totals.as_ref(), places: &places, pane_w };
+                            jump_to = draw_review_pane(ui, inputs, &mut export.moments);
                         });
                 });
             });
