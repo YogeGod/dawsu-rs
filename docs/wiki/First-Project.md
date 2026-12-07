@@ -10,7 +10,7 @@ This walkthrough takes you through a complete hitsounding session in **dawsu!**,
 2. To experiment with zero risk, click **Try practice mapset** on the Start screen. This opens a temporary 2-difficulty sandbox (`dawsu! Studio - dawsu! Demo Track [Hard]` and `[Normal]`) with a backing song and three samples (`drum-hitnormal.wav`, `drum-hitclap.wav`, `soft-hitwhistle.wav`) — it never touches your real maps, recent list, or backups.
 3. To work on your own mapset instead:
    - Click any mapset in **Songs folder** on the Start screen to open the intake card, or drag and drop a `.osu`, `.osz`, or mapset folder anywhere onto the window, or use **Open map…** / **Import .osz…** / **Open from osu!**.
-   - Choose one of the three intake paths:
+   - Choose one of the four intake paths:
      - **Start a dedicated [Hitsounds] diff → Custom samples only:** Starts blank with `0` lanes so you only see the `.wav` files you add or drop in.
      - **Start a dedicated [Hitsounds] diff → 12 osu! default lanes:** Starts blank with osu!'s 12 default skin sounds pre-organized in Drum Map order.
      - **Start a dedicated [Hitsounds] diff → Drum VST3 kit:** Starts a blank `[Hitsounds]` diff ready for a drum plugin and builds the full kit map for it.
