@@ -60,12 +60,7 @@ pub struct SectionHeaderSpec<'a> {
 /// Open state is keyed strictly on `("inspector-section", spec.id)` so dynamic titles like
 /// `"Selection · 1 hit"` -> `"Selection · 92 hits"` preserve user collapse state without leaking
 /// `egui::Memory` keys. Returns `true` when the section is currently expanded.
-pub fn cubase_section(
-    ui: &mut egui::Ui,
-    spec: SectionHeaderSpec<'_>,
-    mut dock: Option<&mut Dock>,
-    body: impl FnOnce(&mut egui::Ui),
-) -> bool {
+pub fn cubase_section(ui: &mut egui::Ui, spec: SectionHeaderSpec<'_>, mut dock: Option<&mut Dock>, body: impl FnOnce(&mut egui::Ui)) -> bool {
     let p = theme::palette();
     let persist_id = ui.make_persistent_id(("inspector-section", spec.id));
     let mut open = ui.data_mut(|d| *d.get_persisted_mut_or(persist_id, spec.default_open));
@@ -82,11 +77,7 @@ pub fn cubase_section(
     } else {
         p.chrome
     };
-    let border = if open {
-        Stroke::new(1.0, p.accent.gamma_multiply(0.62))
-    } else {
-        Stroke::new(1.0, p.border)
-    };
+    let border = if open { Stroke::new(1.0, p.accent.gamma_multiply(0.62)) } else { Stroke::new(1.0, p.border) };
     ui.painter().rect(bar_rect, CornerRadius::same(5), fill, border, egui::StrokeKind::Inside);
 
     // Left chevron indicator.
@@ -193,10 +184,7 @@ fn custom_slider(
     let pad = 6.0;
     let track_left = rect.left() + pad;
     let track_w = (rect.width() - pad * 2.0).max(1.0);
-    let track_rect = Rect::from_min_max(
-        Pos2::new(track_left, rect.center().y - 3.0),
-        Pos2::new(track_left + track_w, rect.center().y + 3.0),
-    );
+    let track_rect = Rect::from_min_max(Pos2::new(track_left, rect.center().y - 3.0), Pos2::new(track_left + track_w, rect.center().y + 3.0));
 
     let mut next_frac = frac.clamp(0.0, 1.0);
     let mut dragging = false;
@@ -261,11 +249,7 @@ fn custom_slider(
             let mid_frac = (idx as f32 + 0.5) / segments as f32;
             let vol = (5.0 + mid_frac * 95.0).round() as i32;
             let base = theme::volume_colour(vol);
-            let col = if x0 <= thumb_x {
-                if enabled { base } else { base.gamma_multiply(0.45) }
-            } else {
-                base.gamma_multiply(0.22)
-            };
+            let col = if x0 <= thumb_x { if enabled { base } else { base.gamma_multiply(0.45) } } else { base.gamma_multiply(0.22) };
             let seg_r = Rect::from_min_max(Pos2::new(x0, track_rect.top()), Pos2::new(x1, track_rect.bottom()));
             ui.painter().rect_filled(seg_r, CornerRadius::ZERO, col);
         }
@@ -294,13 +278,7 @@ fn custom_slider(
 }
 
 /// osu! blue->purple->red gradient slider (`5..=100%`) with single-undo-step commit semantics.
-pub fn volume_gradient_slider(
-    ui: &mut egui::Ui,
-    id_salt: &str,
-    enabled: bool,
-    value: i32,
-    label: &str,
-) -> SliderEvent<i32> {
+pub fn volume_gradient_slider(ui: &mut egui::Ui, id_salt: &str, enabled: bool, value: i32, label: &str) -> SliderEvent<i32> {
     let clamped = value.clamp(5, 100);
     let frac = (clamped - 5) as f32 / 95.0;
     let ev = custom_slider(ui, id_salt, enabled, frac, f64::from(clamped), label, 5.0 / 95.0, true);
@@ -309,14 +287,7 @@ pub fn volume_gradient_slider(
 }
 
 /// Cyan-filled floating slider (`0.0..=2.0` gain, etc.) with single-commit and zero-width NaN safety.
-pub fn cyan_slider_f32(
-    ui: &mut egui::Ui,
-    id_salt: &str,
-    enabled: bool,
-    value: f32,
-    range: std::ops::RangeInclusive<f32>,
-    label: &str,
-) -> SliderEvent<f32> {
+pub fn cyan_slider_f32(ui: &mut egui::Ui, id_salt: &str, enabled: bool, value: f32, range: std::ops::RangeInclusive<f32>, label: &str) -> SliderEvent<f32> {
     let (lo, hi) = (*range.start(), *range.end());
     let span = (hi - lo).max(f32::EPSILON);
     let clamped = value.clamp(lo, hi);
@@ -327,14 +298,7 @@ pub fn cyan_slider_f32(
 }
 
 /// Cyan-filled integer slider (`1..=127` MIDI velocity) sharing the exact cyan slider painter.
-pub fn cyan_slider_u8(
-    ui: &mut egui::Ui,
-    id_salt: &str,
-    enabled: bool,
-    value: u8,
-    range: std::ops::RangeInclusive<u8>,
-    label: &str,
-) -> SliderEvent<u8> {
+pub fn cyan_slider_u8(ui: &mut egui::Ui, id_salt: &str, enabled: bool, value: u8, range: std::ops::RangeInclusive<u8>, label: &str) -> SliderEvent<u8> {
     let (lo, hi) = (*range.start(), *range.end());
     let span = f32::from(hi.saturating_sub(lo)).max(1.0);
     let clamped = value.clamp(lo, hi);
@@ -407,14 +371,7 @@ mod tests {
             ui.data_mut(|d| d.insert_persisted(persist_id, false));
             open_first = cubase_section(
                 ui,
-                SectionHeaderSpec {
-                    id: "selection-core",
-                    title: "Selection · 1 hit",
-                    a11y_label: None,
-                    icon: None,
-                    default_open: true,
-                    dock: None,
-                },
+                SectionHeaderSpec { id: "selection-core", title: "Selection · 1 hit", a11y_label: None, icon: None, default_open: true, dock: None },
                 None,
                 |_| {},
             );
@@ -426,14 +383,7 @@ mod tests {
         let mut out2 = ctx.run_ui(egui::RawInput::default(), |ui| {
             open_second = cubase_section(
                 ui,
-                SectionHeaderSpec {
-                    id: "selection-core",
-                    title: "Selection · 92 hits",
-                    a11y_label: None,
-                    icon: None,
-                    default_open: true,
-                    dock: None,
-                },
+                SectionHeaderSpec { id: "selection-core", title: "Selection · 92 hits", a11y_label: None, icon: None, default_open: true, dock: None },
                 None,
                 |_| {},
             );

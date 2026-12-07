@@ -23,11 +23,7 @@ impl TestMap {
         let scratch = Scratch::new("recovery");
         let path = scratch.path("copy.osu");
         fs::write(&path, FIXTURE).unwrap();
-        Self {
-            data: scratch.path("app-data"),
-            _scratch: scratch,
-            path,
-        }
+        Self { data: scratch.path("app-data"), _scratch: scratch, path }
     }
 
     fn app(&self) -> Application {
@@ -41,11 +37,7 @@ impl TestMap {
 fn finish_job(app: &mut Application) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while app.is_busy() {
-        assert!(
-            Instant::now() < deadline,
-            "Job did not finish: {}",
-            app.status()
-        );
+        assert!(Instant::now() < deadline, "Job did not finish: {}", app.status());
         app.poll();
         thread::sleep(Duration::from_millis(2));
     }
@@ -109,15 +101,9 @@ fn recovery_restores_a_complete_unplaced_hit_and_leaves_an_open_stroke_out() {
     assert_eq!(recovered[1].place(), Place::NoObject);
     assert!(recovered[1].has_hit(&lane));
     assert_eq!(doc.composer.lanes, lanes);
-    assert_eq!(
-        hits.lane(&lane).unwrap().source,
-        LaneSource::File(sample.into())
-    );
+    assert_eq!(hits.lane(&lane).unwrap().source, LaneSource::File(sample.into()));
     assert!(restarted.is_dirty());
-    assert_eq!(
-        sha256_hex(&fs::read(&map.path).unwrap()),
-        sha256_hex(FIXTURE)
-    );
+    assert_eq!(sha256_hex(&fs::read(&map.path).unwrap()), sha256_hex(FIXTURE));
     // Save keeps an unplaced hit in the editor project, so the difficulty bytes stay the same.
     restarted.save();
     finish_job(&mut restarted);

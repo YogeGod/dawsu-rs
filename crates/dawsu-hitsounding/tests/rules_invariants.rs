@@ -2,7 +2,7 @@
 //! `rules.rs` (played and saved volumes), 5(a) and 5(b) there too, 7(a) in `oracle.rs`; invariant 3
 //! is a save's, tested with compile.
 
-use dawsu_hitsounding::rules::{answer, Answer, ObjectAnswer, Plays, Sample};
+use dawsu_hitsounding::rules::{Answer, ObjectAnswer, Plays, Sample, answer};
 use dawsu_osu_format::OsuFile;
 use dawsu_test_support::save_pack_files;
 
@@ -42,7 +42,9 @@ fn invariant_4_sample_set_0_plays_normal_and_a_missing_field_plays_the_map_defau
 fn invariant_5c_a_resolved_beatmap_file_is_always_one_in_the_folder() {
     let folder: Vec<String> = ["normal", "soft", "drum"]
         .iter()
-        .flat_map(|set| ["hitnormal", "hitwhistle", "hitfinish", "hitclap", "sliderslide", "sliderwhistle", "slidertick"].map(move |s| format!("{set}-{s}.wav")))
+        .flat_map(|set| {
+            ["hitnormal", "hitwhistle", "hitfinish", "hitclap", "sliderslide", "sliderwhistle", "slidertick"].map(move |s| format!("{set}-{s}.wav"))
+        })
         .chain(["hitnormal.ogg".to_string(), "soft-hitclap2.mp3".to_string()])
         .collect();
     let mut found = 0;

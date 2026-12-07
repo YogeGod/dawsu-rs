@@ -30,9 +30,7 @@ fn held() -> Held {
 }
 
 fn edit(app: &mut Application, volume: i32) {
-    app.document.as_mut().unwrap().composer.apply("Volume", |hits| {
-        hits.set_volume(dawsu_hitsounding::MomentId(0), volume)
-    });
+    app.document.as_mut().unwrap().composer.apply("Volume", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), volume));
 }
 
 fn files(data: &Path) -> Vec<String> {

@@ -354,8 +354,7 @@ fn normalise(curves: Curves) -> Curves {
 fn write_curves(path: &Path, curves: &Curves) -> Result<(), String> {
     let parent = path.parent().ok_or("Invalid volume curves path.")?;
     std::fs::create_dir_all(parent).map_err(|e| format!("Could not save volume curves: {e}"))?;
-    let bytes = serde_json::to_vec_pretty(&FileOut { version: CURVES_FILE_VERSION, curves })
-        .map_err(|e| format!("Could not save volume curves: {e}"))?;
+    let bytes = serde_json::to_vec_pretty(&FileOut { version: CURVES_FILE_VERSION, curves }).map_err(|e| format!("Could not save volume curves: {e}"))?;
     dawsu_foundation::safe_write::write_new(path, &bytes).map_err(|e| format!("Could not save volume curves: {e}"))
 }
 
@@ -364,21 +363,11 @@ fn load_for_editing(path: PathBuf) -> LoadMsg {
     let (curves, read_only, status) = match load(&path) {
         Loaded::Missing => (Curves::new(), false, None),
         Loaded::Curves(curves) => (curves, false, None),
-        Loaded::Newer(_) => (
-            Curves::new(),
-            true,
-            Some("Volume curves were saved by a newer dawsu!; editing is off".to_string()),
-        ),
-        Loaded::ReadError(e) => {
-            (Curves::new(), true, Some(format!("Volume curves file could not be read ({e}); editing is off")))
-        }
+        Loaded::Newer(_) => (Curves::new(), true, Some("Volume curves were saved by a newer dawsu!; editing is off".to_string())),
+        Loaded::ReadError(e) => (Curves::new(), true, Some(format!("Volume curves file could not be read ({e}); editing is off"))),
         Loaded::Corrupt(_) => match keep_aside(&path) {
             Some(name) => (Curves::new(), false, Some(format!("Volume curves file was unreadable; kept as {name}"))),
-            None => (
-                Curves::new(),
-                true,
-                Some("Volume curves file was unreadable and could not be kept aside; editing is off".to_string()),
-            ),
+            None => (Curves::new(), true, Some("Volume curves file was unreadable and could not be kept aside; editing is off".to_string())),
         },
     };
     LoadMsg { path, curves, read_only, status }
@@ -389,9 +378,7 @@ fn keep_aside(path: &Path) -> Option<String> {
     let stem = path.file_stem()?.to_string_lossy().into_owned();
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     // A rename replaces an existing target on Windows: only a free name is used.
-    let target = (0..100)
-        .map(|n| path.with_file_name(format!("{stem}.corrupt-{}.json", secs + n)))
-        .find(|t| !t.exists())?;
+    let target = (0..100).map(|n| path.with_file_name(format!("{stem}.corrupt-{}.json", secs + n))).find(|t| !t.exists())?;
     dawsu_foundation::safe_write::rename_waiting(path, &target).ok()?;
     Some(target.file_name()?.to_string_lossy().into_owned())
 }
@@ -414,20 +401,13 @@ impl Application {
     pub fn volume_curve_edit(&mut self, diff: &Path, edit: CurveEdit) -> bool {
         let Some(key) = curve_key(diff) else { return false };
         let st = &mut self.async_jobs.mapset_overview;
-        let rows: Vec<String> = st
-            .overview
-            .rows
-            .iter()
-            .filter(|r| r.mode == 0 && r.status == RowStatus::Ready)
-            .filter_map(|r| curve_key(&r.path))
-            .collect();
+        let rows: Vec<String> = st.overview.rows.iter().filter(|r| r.mode == 0 && r.status == RowStatus::Ready).filter_map(|r| curve_key(&r.path)).collect();
         let vc = &mut st.volume_curves;
         if vc.loaded != Some(false) || !rows.contains(&key) {
             return false;
         }
         let grouped: Vec<&String> = if vc.group.is_some() { rows.iter().collect() } else { vec![&key] };
-        let mut work: Curves =
-            grouped.iter().map(|k| ((*k).clone(), vc.curves.get(*k).cloned().unwrap_or_default())).collect();
+        let mut work: Curves = grouped.iter().map(|k| ((*k).clone(), vc.curves.get(*k).cloned().unwrap_or_default())).collect();
         apply_group(edit, &key, &mut work, vc.group);
         let mut next = vc.curves.clone();
         for (k, env) in work {

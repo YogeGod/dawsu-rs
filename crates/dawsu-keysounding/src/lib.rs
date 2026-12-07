@@ -10,24 +10,17 @@ pub mod generate;
 pub mod midi_import;
 pub mod model;
 
-pub use chords::{
-    chord_voicing_key, detect_chords, resolve_all_chords, resolve_chord, ChordConflict,
-    ChordResolution,
-};
+pub use chords::{ChordConflict, ChordResolution, chord_voicing_key, detect_chords, resolve_all_chords, resolve_chord};
 pub use editing::{
-    apply_velocity_ramp, deduplicate_notes, glue_notes, humanise_notes, is_pitch_in_scale,
-    quantize_notes, scale_pitch_mask, set_velocities, set_velocity, split_note_at, strum_notes,
-    transpose_notes, trim_overlaps, ScaleKind, StrumDirection,
+    ScaleKind, StrumDirection, apply_velocity_ramp, deduplicate_notes, glue_notes, humanise_notes, is_pitch_in_scale, quantize_notes, scale_pitch_mask,
+    set_velocities, set_velocity, split_note_at, strum_notes, transpose_notes, trim_overlaps,
 };
 pub use generate::{
-    plan_generate_keysounds, preview_sync, quantize_duration_ms, quantize_velocity,
-    sync_flags,
-    sample_filename, GeneratePlan, SampleManifestEntry, SyncPreview, SyncTarget, SyncedNote,
-    UnsyncedNote, KEYSOUNDS_VERSION,
+    GeneratePlan, KEYSOUNDS_VERSION, SampleManifestEntry, SyncPreview, SyncTarget, SyncedNote, UnsyncedNote, plan_generate_keysounds, preview_sync,
+    quantize_duration_ms, quantize_velocity, sample_filename, sync_flags,
 };
-pub use midi_import::{import_midi_tracks, import_timed_midi, MIDI_DRUM_CHANNEL};
+pub use midi_import::{MIDI_DRUM_CHANNEL, import_midi_tracks, import_timed_midi};
 pub use model::{
-    Bookmark, EditorTimeSignature, ExportSettings, InstrumentSettings, KeysoundDocument,
-    KeysoundNote, KeysoundProject, KeysoundTrack, ProjectError, SustainSpan, TempoPoint,
-    DEFAULT_TICKS_PER_QUARTER, PROJECT_VERSION,
+    Bookmark, DEFAULT_TICKS_PER_QUARTER, EditorTimeSignature, ExportSettings, InstrumentSettings, KeysoundDocument, KeysoundNote, KeysoundProject,
+    KeysoundTrack, PROJECT_VERSION, ProjectError, SustainSpan, TempoPoint,
 };

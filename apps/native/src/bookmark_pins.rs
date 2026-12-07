@@ -63,7 +63,9 @@ pub fn pin_tip(mark: &Bookmark) -> String {
 /// click itself stays with the ruler (`follow_ui`), which seeks to the pin.
 pub fn hover_pin(ui: &egui::Ui, ruler: Rect, marks: &[Bookmark], x_of: impl Fn(f64) -> f32) {
     let Some(pos) = ui.input(|i| i.pointer.hover_pos()) else { return };
-    if !(ruler.x_range().contains(pos.x) && pos.y >= ruler.bottom() - 16.0 && pos.y < ruler.bottom()) || ui.ctx().layer_id_at(pos).is_some_and(|l| l != ui.layer_id()) {
+    if !(ruler.x_range().contains(pos.x) && pos.y >= ruler.bottom() - 16.0 && pos.y < ruler.bottom())
+        || ui.ctx().layer_id_at(pos).is_some_and(|l| l != ui.layer_id())
+    {
         return;
     }
     let Some(ms) = pin_at(marks, pos.x, &x_of) else { return };

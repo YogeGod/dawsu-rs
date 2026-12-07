@@ -17,18 +17,11 @@ fn copying_an_empty_selection_keeps_the_clipboard() {
 #[test]
 fn duplicate_uses_a_snapped_offset_and_preserves_the_clipboard() {
     let mut c = composer();
-    c.tempo = TempoMap::new(vec![TimingSection {
-        beat_length_ms: 500.0,
-        ..TimingSection::DEFAULT
-    }]);
+    c.tempo = TempoMap::new(vec![TimingSection { beat_length_ms: 500.0, ..TimingSection::DEFAULT }]);
     c.add(900.0, clap(), 80, 0.0);
     c.copy();
 
-    let whistle = SampleIdentity::Standard {
-        set: SampleSet::Normal,
-        sound: Sound::Hit(Hitsound::Whistle),
-        index: CustomIndex::new(0),
-    };
+    let whistle = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Whistle), index: CustomIndex::new(0) };
     c.add(1110.0, whistle.clone(), 35, 0.0);
     let first = c.selected.primary().unwrap().clone();
     c.add(1400.0, whistle.clone(), 60, 0.0);
@@ -36,13 +29,8 @@ fn duplicate_uses_a_snapped_offset_and_preserves_the_clipboard() {
     c.selected.replace([first, second]);
 
     let whistle_hits = |c: &Composer| {
-        let mut hits: Vec<_> = c
-            .hitsounds()
-            .moments()
-            .iter()
-            .filter(|moment| moment.has_hit(&whistle))
-            .map(|moment| (moment.time().ms(), moment.hit_volume(&whistle)))
-            .collect();
+        let mut hits: Vec<_> =
+            c.hitsounds().moments().iter().filter(|moment| moment.has_hit(&whistle)).map(|moment| (moment.time().ms(), moment.hit_volume(&whistle))).collect();
         hits.sort_by(|a, b| a.0.total_cmp(&b.0));
         hits
     };
@@ -56,12 +44,7 @@ fn duplicate_uses_a_snapped_offset_and_preserves_the_clipboard() {
 
     c.paste(2000.0);
     assert_eq!(whistle_hits(&c), duplicated);
-    let pasted = c
-        .hitsounds()
-        .moments()
-        .iter()
-        .find(|moment| moment.time().ms() == 2000.0)
-        .expect("pasted clipboard hit");
+    let pasted = c.hitsounds().moments().iter().find(|moment| moment.time().ms() == 2000.0).expect("pasted clipboard hit");
     assert!(pasted.has_hit(&clap()));
     assert_eq!(pasted.hit_volume(&clap()), 80);
 }
@@ -71,28 +54,15 @@ fn duplicate_with_long_snap_steps_across_tempo_changes() {
     let mut c = composer();
     c.spacing = SnapSpacing::new(2, 1).unwrap();
     c.tempo = TempoMap::new(vec![
-        TimingSection {
-            beat_length_ms: 500.0,
-            ..TimingSection::DEFAULT
-        },
-        TimingSection {
-            start: SongTime::from_ms(1400.0),
-            beat_length_ms: 400.0,
-            ..TimingSection::DEFAULT
-        },
+        TimingSection { beat_length_ms: 500.0, ..TimingSection::DEFAULT },
+        TimingSection { start: SongTime::from_ms(1400.0), beat_length_ms: 400.0, ..TimingSection::DEFAULT },
     ]);
     c.add(1000.0, clap(), 70, 0.0);
     c.add(1800.0, clap(), 70, 0.0);
     c.select_all();
 
     c.duplicate();
-    let times: Vec<_> = c
-        .hitsounds()
-        .moments()
-        .iter()
-        .filter(|moment| moment.has_hit(&clap()))
-        .map(|moment| moment.time().ms())
-        .collect();
+    let times: Vec<_> = c.hitsounds().moments().iter().filter(|moment| moment.has_hit(&clap())).map(|moment| moment.time().ms()).collect();
     assert_eq!(times, [1000.0, 1800.0, 2200.0, 3000.0]);
 }
 
@@ -109,17 +79,11 @@ fn empty_edits_do_not_dirty_the_document() {
 
 fn composer() -> Composer {
     let f = OsuFile::read(b"osu file format v14\n[General]\nMode:0\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,1500,1,0,0:0:0:0:\n".to_vec()).file;
-    let Decompiled::Done(h) = decompile(&f, &[], &|| false, &mut |_, _| {}) else {
-        panic!("fixture")
-    };
+    let Decompiled::Done(h) = decompile(&f, &[], &|| false, &mut |_, _| {}) else { panic!("fixture") };
     Composer::new(h)
 }
 fn clap() -> SampleIdentity {
-    SampleIdentity::Standard {
-        set: SampleSet::Normal,
-        sound: Sound::Hit(Hitsound::Clap),
-        index: CustomIndex::new(0),
-    }
+    SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) }
 }
 #[test]
 fn add_at_an_object_undo_redo_and_clean_state_survive_save() {
@@ -140,11 +104,7 @@ fn add_at_an_object_undo_redo_and_clean_state_survive_save() {
 fn moving_a_hit_between_rows_keeps_the_source_and_destination_changes_in_one_step() {
     let mut c = composer();
     c.add(1000.0, clap(), 70, 5.0);
-    let destination = SampleIdentity::Standard {
-        set: SampleSet::Soft,
-        sound: Sound::Hit(Hitsound::Finish),
-        index: CustomIndex::new(0),
-    };
+    let destination = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Finish), index: CustomIndex::new(0) };
     c.move_selected(500.0, Some(destination.clone()), 5.0);
     assert!(!c.hitsounds().moments()[0].has_hit(&clap()));
     assert!(c.hitsounds().moments()[1].has_hit(&destination));
@@ -182,11 +142,7 @@ fn object_and_relative_snapping_use_the_kernel_settings() {
     use dawsu_editor::tools::ToolTarget;
     use dawsu_foundation::SongTime;
     let mut c = composer();
-    c.tempo = TempoMap::new(vec![TimingSection {
-        start: SongTime::from_ms(0.0),
-        beat_length_ms: 500.0,
-        beats_per_bar: 4,
-    }]);
+    c.tempo = TempoMap::new(vec![TimingSection { start: SongTime::from_ms(0.0), beat_length_ms: 500.0, beats_per_bar: 4 }]);
     c.snap_mode = SnapMode::GridRelative;
     assert_eq!(c.snap_offset(SongTime::from_ms(1050.0), 60.0), 125.0);
     c.snap_mode = SnapMode::Objects;
@@ -199,16 +155,8 @@ fn nudge_and_ruler_follow_the_tempo_change() {
     use dawsu_foundation::SongTime;
     let mut c = composer();
     c.tempo = TempoMap::new(vec![
-        TimingSection {
-            start: SongTime::from_ms(0.0),
-            beat_length_ms: 500.0,
-            beats_per_bar: 4,
-        },
-        TimingSection {
-            start: SongTime::from_ms(1100.0),
-            beat_length_ms: 250.0,
-            beats_per_bar: 3,
-        },
+        TimingSection { start: SongTime::from_ms(0.0), beat_length_ms: 500.0, beats_per_bar: 4 },
+        TimingSection { start: SongTime::from_ms(1100.0), beat_length_ms: 250.0, beats_per_bar: 3 },
     ]);
     c.add(1350.0, clap(), 80, 0.0);
     c.nudge(1);
@@ -219,19 +167,10 @@ fn nudge_and_ruler_follow_the_tempo_change() {
     c.add(1370.0, clap(), 70, 0.0);
     c.selected.add(a);
     c.nudge(1);
-    let mut times: Vec<_> = c
-        .selected
-        .items()
-        .iter()
-        .map(|k| c.hitsounds().moments()[k.moment].time().ms())
-        .collect();
+    let mut times: Vec<_> = c.selected.items().iter().map(|k| c.hitsounds().moments()[k.moment].time().ms()).collect();
     times.sort_by(f64::total_cmp);
     assert_eq!(times, [1422.5, 1432.5]);
-    let ticks: Vec<_> = c
-        .tempo
-        .ruler_ticks(950.0, 1650.0, 1.0)
-        .map(|t| t.ms())
-        .collect();
+    let ticks: Vec<_> = c.tempo.ruler_ticks(950.0, 1650.0, 1.0).map(|t| t.ms()).collect();
     assert_eq!(ticks, [1000.0, 1100.0, 1350.0, 1600.0]);
 }
 
@@ -239,14 +178,13 @@ fn nudge_and_ruler_follow_the_tempo_change() {
 fn quantize_moves_only_off_grid_loose_hits_and_keeps_them_selected() {
     use dawsu_editor::tempo::{TempoMap, TimingSection};
     use dawsu_foundation::SongTime;
-    let map = OsuFile::read(b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1270,1,0,0:0:0:0:\n".to_vec()).file;
+    let map =
+        OsuFile::read(b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1270,1,0,0:0:0:0:\n".to_vec()).file;
     let Decompiled::Done(hits) = decompile(&map, &[], &|| false, &mut |_, _| {}) else {
         panic!("fixture");
     };
     let mut c = Composer::new(hits);
-    c.tempo = TempoMap::new(vec![TimingSection {
-        start: SongTime::from_ms(0.0), beat_length_ms: 500.0, beats_per_bar: 4,
-    }]);
+    c.tempo = TempoMap::new(vec![TimingSection { start: SongTime::from_ms(0.0), beat_length_ms: 500.0, beats_per_bar: 4 }]);
     let normal = c.hitsounds().moments()[0].hits().next().unwrap().clone();
     c.add(1160.0, clap(), 80, 0.0);
     c.add(1160.0, normal.clone(), 80, 0.0);
@@ -441,10 +379,7 @@ fn ramp_moves_every_lane_together_and_keeps_their_difference() {
     let (mut c, normal) = normal_80_clap_50();
     let ramp = |c: &mut Composer, value: i32| {
         // The Ramp tool gives every hit at the moment, so the moment comes twice.
-        let values = [
-            (HitKey { moment: 0, lane: normal.clone() }, value),
-            (HitKey { moment: 0, lane: clap() }, value),
-        ];
+        let values = [(HitKey { moment: 0, lane: normal.clone() }, value), (HitKey { moment: 0, lane: clap() }, value)];
         c.begin("Ramp");
         c.set_values(&values);
         c.commit();
@@ -475,10 +410,7 @@ fn scale_by_volume_on_lanes_of_selected_hits_changes_only_those_lanes() {
     use dawsu_editor_composer::VolumeScope;
 
     let (mut c, normal) = normal_80_clap_50();
-    assert!(
-        !c.scale_by_volume(VolumeScope::SelectedLanes, 60, 100, 50.0),
-        "From and To pick lanes by their own volume: the clap is at 50"
-    );
+    assert!(!c.scale_by_volume(VolumeScope::SelectedLanes, 60, 100, 50.0), "From and To pick lanes by their own volume: the clap is at 50");
     assert!(c.scale_by_volume(VolumeScope::SelectedLanes, 0, 100, 50.0));
     assert_eq!(normal_and_clap(&c, &normal), (80, 25), "the hitnormal is not a selected lane");
     assert_eq!(c.hitsounds().moments()[0].volume(), 80);
@@ -565,11 +497,7 @@ fn set_all_puts_the_loudest_hit_at_the_value_and_keeps_every_gap() {
     use std::collections::BTreeSet;
 
     let (mut c, normal) = normal_80_clap_50();
-    let whistle = SampleIdentity::Standard {
-        set: SampleSet::Normal,
-        sound: Sound::Hit(Hitsound::Whistle),
-        index: CustomIndex::new(0),
-    };
+    let whistle = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Whistle), index: CustomIndex::new(0) };
     c.add(1000.0, whistle.clone(), 80, 5.0);
     assert!(c.volume_for_lanes(30, false, Some(&BTreeSet::from([whistle.clone()]))));
     c.selected.replace([HitKey { moment: 0, lane: normal.clone() }]);
@@ -603,10 +531,7 @@ fn scale_by_volume_picks_a_moment_by_the_volume_its_hits_play_at() {
 
     let mut c = clap_50_at_a_moment_of_80();
     let clap_volume = |c: &Composer| c.hitsounds().moments()[0].hit_volume(&clap());
-    assert!(
-        !c.scale_by_volume(VolumeScope::All, 70, 90, 50.0),
-        "no hit at the first circle plays at the deleted hitnormal's 80"
-    );
+    assert!(!c.scale_by_volume(VolumeScope::All, 70, 90, 50.0), "no hit at the first circle plays at the deleted hitnormal's 80");
     assert_eq!(clap_volume(&c), 50);
     assert!(c.scale_by_volume(VolumeScope::All, 40, 60, 50.0), "the clap plays at 50");
     assert_eq!(clap_volume(&c), 25);
@@ -646,14 +571,7 @@ fn bulk_lane_move_deduplicates_audition_requests_and_clears_move_stroke() {
     assert_eq!(unique.len(), c.audition_requests.len());
 
     // Now select ONLY 2 hits on `after_lane` and move back up: must NOT re-select the earlier Ctrl+A set.
-    let two: Vec<HitKey> = c
-        .selected
-        .items()
-        .iter()
-        .filter(|k| k.lane == after_lane)
-        .take(2)
-        .cloned()
-        .collect();
+    let two: Vec<HitKey> = c.selected.items().iter().filter(|k| k.lane == after_lane).take(2).cloned().collect();
     assert_eq!(two.len(), 2);
     c.selected.replace(two);
     c.move_rows(-1);
@@ -717,11 +635,7 @@ fn placing_and_vertical_dragging_new_hit_on_existing_object_preserves_sibling_vo
     assert_eq!(normal_and_clap(&c, &normal), (100, 60));
 
     // 2. Vertical drag on a new hit over an existing 100% object adjusts ONLY the new hit.
-    let whistle = SampleIdentity::Standard {
-        set: SampleSet::Normal,
-        sound: Sound::Hit(Hitsound::Whistle),
-        index: CustomIndex::new(0),
-    };
+    let whistle = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Whistle), index: CustomIndex::new(0) };
     let whistle_row = c.lanes.iter().position(|l| *l == whistle).unwrap() as i32;
     c.insert_volume = 80;
     let wptr = |ms: f64, y: f64| PointerInput { row: whistle_row, ..ptr(ms, y) };
@@ -735,11 +649,7 @@ fn placing_and_vertical_dragging_new_hit_on_existing_object_preserves_sibling_vo
     assert_eq!(normal_and_clap(&c, &normal), (100, 60));
 
     // Escape cancel during vertical drag rolls back only cleanly leaving (100, 60).
-    let finish = SampleIdentity::Standard {
-        set: SampleSet::Normal,
-        sound: Sound::Hit(Hitsound::Finish),
-        index: CustomIndex::new(0),
-    };
+    let finish = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Finish), index: CustomIndex::new(0) };
     let finish_row = c.lanes.iter().position(|l| *l == finish).unwrap() as i32;
     let fptr = |ms: f64, y: f64| PointerInput { row: finish_row, ..ptr(ms, y) };
     tools.down(&mut c, fptr(1500.0, 200.0));
@@ -750,10 +660,7 @@ fn placing_and_vertical_dragging_new_hit_on_existing_object_preserves_sibling_vo
 
     // 3. Stroke::Paint skips pre-existing hit within 5 ms (at 1503.0 ms) during horizontal+vertical drag.
     let mut c2 = composer();
-    c2.tempo = TempoMap::new(vec![TimingSection {
-        beat_length_ms: 500.0,
-        ..TimingSection::DEFAULT
-    }]);
+    c2.tempo = TempoMap::new(vec![TimingSection { beat_length_ms: 500.0, ..TimingSection::DEFAULT }]);
     let clap_row2 = c2.lanes.iter().position(|l| *l == clap()).unwrap() as i32;
     let whistle_row2 = c2.lanes.iter().position(|l| *l == whistle).unwrap() as i32;
     let normal2 = c2.hitsounds().moments()[0].hits().next().unwrap().clone();
@@ -801,10 +708,15 @@ fn placing_and_vertical_dragging_new_hit_on_existing_object_preserves_sibling_vo
     // 5. add_batch inherits existing object volume (100%) while empty moments use insert_volume (65%).
     let mut c4 = composer();
     c4.insert_volume = 65;
-    c4.add_batch("Batch", &[
-        BatchHit { time: 1000.0, lane: clap(), strength: 1.0, grid: Some(1000.0) },
-        BatchHit { time: 2000.0, lane: clap(), strength: 1.0, grid: Some(2000.0) },
-    ], &BatchOptions::default()).unwrap();
+    c4.add_batch(
+        "Batch",
+        &[
+            BatchHit { time: 1000.0, lane: clap(), strength: 1.0, grid: Some(1000.0) },
+            BatchHit { time: 2000.0, lane: clap(), strength: 1.0, grid: Some(2000.0) },
+        ],
+        &BatchOptions::default(),
+    )
+    .unwrap();
     assert_eq!(normal_and_clap(&c4, &normal), (100, 100));
     assert_eq!(c4.hitsounds().moments().last().unwrap().hit_volume(&clap()), 65);
 
@@ -812,10 +724,7 @@ fn placing_and_vertical_dragging_new_hit_on_existing_object_preserves_sibling_vo
     let mut c5 = composer();
     c5.add(1000.0, whistle.clone(), 100, 5.0);
     c5.add(1500.0, whistle.clone(), 100, 5.0);
-    c5.selected.replace([
-        HitKey { moment: 0, lane: whistle.clone() },
-        HitKey { moment: 1, lane: whistle.clone() },
-    ]);
+    c5.selected.replace([HitKey { moment: 0, lane: whistle.clone() }, HitKey { moment: 1, lane: whistle.clone() }]);
     assert!(c5.volume_for_lanes(60, false, Some(&BTreeSet::from([whistle.clone()]))));
     assert_eq!(c5.alternate_lane_hits(&whistle, &clap()), 1);
     assert_eq!(c5.hitsounds().moments()[1].hit_volume(&normal), 100);
@@ -849,10 +758,7 @@ fn volume_for_selected_hits_edits_only_selected_hits_with_floor_and_bounds_safet
     assert!(!c.volume_for_selected_hits(5, false));
 
     // Stale or out-of-range HitKeys are skipped without panicking.
-    c.selected.replace([
-        HitKey { moment: 999, lane: clap() },
-        HitKey { moment: 1, lane: SampleIdentity::File("missing.wav".into()) },
-    ]);
+    c.selected.replace([HitKey { moment: 999, lane: clap() }, HitKey { moment: 1, lane: SampleIdentity::File("missing.wav".into()) }]);
     assert!(!c.volume_for_selected_hits(50, false));
 
     // Equalizing all hits at a two-hit moment collapses overrides into moment.volume().

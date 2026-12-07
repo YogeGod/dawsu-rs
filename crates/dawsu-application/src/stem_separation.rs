@@ -35,12 +35,7 @@ pub enum StemSeparationJobState {
 
 impl StemSeparationJobState {
     pub fn is_running(&self) -> bool {
-        matches!(
-            self,
-            Self::DownloadingRuntime { .. }
-                | Self::DownloadingModel { .. }
-                | Self::Separating { .. }
-        )
+        matches!(self, Self::DownloadingRuntime { .. } | Self::DownloadingModel { .. } | Self::Separating { .. })
     }
 }
 
@@ -77,12 +72,10 @@ mod enabled {
     use crate::Application;
     use dawsu_audio::AudioClip;
     pub use dawsu_stems::{
-        CHUNK_SAMPLES, DEFAULT_MODEL_FILENAME, DEFAULT_MODEL_SHA256, DEFAULT_MODEL_SIZE,
-        DEFAULT_MODEL_URL, HOP_SAMPLES, ORT_PACKAGE_SHA256, ORT_PACKAGE_SIZE, ORT_PACKAGE_URL,
-        ORT_RELEASE_VERSION, TARGET_SAMPLE_RATE, chunk_starts, default_model_path,
-        file_matches_sha256, file_sha256_hex, find_onnxruntime_library, models_dir,
-        onnxruntime_lib_filename, resample_stereo_linear, separate_stereo_chunks, stem_cache_path,
-        stems_dir, write_stereo_wav_atomic,
+        CHUNK_SAMPLES, DEFAULT_MODEL_FILENAME, DEFAULT_MODEL_SHA256, DEFAULT_MODEL_SIZE, DEFAULT_MODEL_URL, HOP_SAMPLES, ORT_PACKAGE_SHA256, ORT_PACKAGE_SIZE,
+        ORT_PACKAGE_URL, ORT_RELEASE_VERSION, TARGET_SAMPLE_RATE, chunk_starts, default_model_path, file_matches_sha256, file_sha256_hex,
+        find_onnxruntime_library, models_dir, onnxruntime_lib_filename, resample_stereo_linear, separate_stereo_chunks, stem_cache_path, stems_dir,
+        write_stereo_wav_atomic,
     };
     use dawsu_stems::{download_file_atomic, ensure_onnxruntime_library, run_htdemucs_onnx};
     use std::fs;
@@ -121,8 +114,7 @@ mod enabled {
 
     impl StemSeparationManager {
         fn song_sha256_hex(&self, song_path: &Path) -> Result<String, String> {
-            let meta = fs::metadata(song_path)
-                .map_err(|e| format!("Could not read song metadata for stem cache key: {e}"))?;
+            let meta = fs::metadata(song_path).map_err(|e| format!("Could not read song metadata for stem cache key: {e}"))?;
             let len = meta.len();
             let modified = meta.modified().ok();
             if let Some(mtime) = modified {
@@ -138,23 +130,14 @@ mod enabled {
             let sha256 = file_sha256_hex(song_path)?;
             if let Some(mtime) = modified {
                 let mut guard = self.cached_song_hash.lock().unwrap_or_else(|e| e.into_inner());
-                *guard = Some(CachedSongHash {
-                    path: song_path.to_path_buf(),
-                    len,
-                    modified: Some(mtime),
-                    sha256: sha256.clone(),
-                });
+                *guard = Some(CachedSongHash { path: song_path.to_path_buf(), len, modified: Some(mtime), sha256: sha256.clone() });
             }
             Ok(sha256)
         }
 
         fn current_state(&self) -> StemSeparationJobState {
             match &self.active {
-                Some(job) => job
-                    .state
-                    .lock()
-                    .map(|g| g.clone())
-                    .unwrap_or(StemSeparationJobState::Idle),
+                Some(job) => job.state.lock().map(|g| g.clone()).unwrap_or(StemSeparationJobState::Idle),
                 None => StemSeparationJobState::Idle,
             }
         }
@@ -177,11 +160,7 @@ mod enabled {
         /// Cheap check for `poll()`: a job has finished and nobody has applied it yet.
         fn has_unapplied_done(&self) -> bool {
             self.active.as_ref().is_some_and(|job| {
-                job.generation != self.applied_generation
-                    && job
-                        .state
-                        .lock()
-                        .is_ok_and(|state| matches!(*state, StemSeparationJobState::Done { .. }))
+                job.generation != self.applied_generation && job.state.lock().is_ok_and(|state| matches!(*state, StemSeparationJobState::Done { .. }))
             })
         }
 
@@ -228,27 +207,15 @@ mod enabled {
             let model_path = default_model_path(&self.data_root);
             let model_meta = fs::metadata(&model_path).ok();
             // Size only: the full SHA-256 check runs before the model is used, not on every poll.
-            let model_ready = model_meta
-                .as_ref()
-                .is_some_and(|m| m.is_file() && m.len() == DEFAULT_MODEL_SIZE);
+            let model_ready = model_meta.as_ref().is_some_and(|m| m.is_file() && m.len() == DEFAULT_MODEL_SIZE);
             let model_size_bytes = model_meta.filter(|m| m.is_file()).map(|m| m.len());
             let runtime_ready = find_onnxruntime_library(&self.data_root, false).is_some();
             let song_path = self.open_song_path();
-            let song_name = song_path
-                .as_deref()
-                .and_then(Path::file_name)
-                .map(|n| n.to_string_lossy().into_owned());
-            let cached_stem_path = self
-                .cached_stem_for_open_song()
-                .map(|p| p.to_string_lossy().into_owned());
-            let download_bytes_needed = if runtime_ready { 0 } else { ORT_PACKAGE_SIZE }
-                + if model_ready { 0 } else { DEFAULT_MODEL_SIZE };
-            let job_matches_open_song = self
-                .stem_separation
-                .active
-                .as_ref()
-                .and_then(|job| job.song_path.as_deref())
-                .is_some_and(|job_song| song_path.as_deref() == Some(job_song));
+            let song_name = song_path.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
+            let cached_stem_path = self.cached_stem_for_open_song().map(|p| p.to_string_lossy().into_owned());
+            let download_bytes_needed = if runtime_ready { 0 } else { ORT_PACKAGE_SIZE } + if model_ready { 0 } else { DEFAULT_MODEL_SIZE };
+            let job_matches_open_song =
+                self.stem_separation.active.as_ref().and_then(|job| job.song_path.as_deref()).is_some_and(|job_song| song_path.as_deref() == Some(job_song));
 
             StemSeparationStatus {
                 job: self.stem_separation.current_state(),
@@ -273,10 +240,7 @@ mod enabled {
                 return;
             }
             let current_song = self.open_song_path();
-            if let Some(stem_path) = self
-                .stem_separation
-                .take_unapplied_done(current_song.as_deref())
-            {
+            if let Some(stem_path) = self.stem_separation.take_unapplied_done(current_song.as_deref()) {
                 self.load_drum_stem(stem_path);
             }
         }
@@ -288,20 +252,12 @@ mod enabled {
         }
 
         /// Starts background on-demand drum stem separation for the currently open song.
-        pub fn stem_separation_start(
-            &mut self,
-            options: StemSeparationStartOptions,
-        ) -> Result<StemSeparationStatus, String> {
+        pub fn stem_separation_start(&mut self, options: StemSeparationStartOptions) -> Result<StemSeparationStatus, String> {
             if self.stem_separation.is_running() {
                 return Ok(self.build_stem_separation_status());
             }
-            let song_path = self
-                .open_song_path()
-                .ok_or_else(|| "Open a map with a song first.".to_string())?;
-            let song_clip = self
-                .song
-                .clone()
-                .ok_or_else(|| "Wait for the song audio to finish loading first.".to_string())?;
+            let song_path = self.open_song_path().ok_or_else(|| "Open a map with a song first.".to_string())?;
+            let song_clip = self.song.clone().ok_or_else(|| "Wait for the song audio to finish loading first.".to_string())?;
 
             let song_hash = self.stem_separation.song_sha256_hex(&song_path)?;
             let out_stem_path = stem_cache_path(&self.data_root, &song_hash);
@@ -311,9 +267,7 @@ mod enabled {
                 let generation = self.stem_separation.generation;
                 self.stem_separation.applied_generation = generation;
                 self.stem_separation.active = Some(Arc::new(SharedJob {
-                    state: Mutex::new(StemSeparationJobState::Done {
-                        stem_path: out_stem_path.to_string_lossy().into_owned(),
-                    }),
+                    state: Mutex::new(StemSeparationJobState::Done { stem_path: out_stem_path.to_string_lossy().into_owned() }),
                     cancel: Arc::new(AtomicBool::new(false)),
                     generation,
                     song_path: Some(song_path),
@@ -322,12 +276,7 @@ mod enabled {
                 return Ok(self.build_stem_separation_status());
             }
 
-            let custom_model = options
-                .custom_model_path
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from);
+            let custom_model = options.custom_model_path.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from);
             if let Some(ref custom) = custom_model
                 && !custom.is_file()
             {
@@ -339,10 +288,7 @@ mod enabled {
             let cancel = Arc::new(AtomicBool::new(false));
             let job = Arc::new(SharedJob {
                 // No total yet: the dialog shows a moving bar, not 0%, while the runtime is looked up.
-                state: Mutex::new(StemSeparationJobState::DownloadingRuntime {
-                    downloaded_bytes: 0,
-                    total_bytes: None,
-                }),
+                state: Mutex::new(StemSeparationJobState::DownloadingRuntime { downloaded_bytes: 0, total_bytes: None }),
                 cancel: cancel.clone(),
                 generation,
                 song_path: Some(song_path),
@@ -355,19 +301,9 @@ mod enabled {
                 .spawn(move || {
                     let run_result = (|| -> Result<PathBuf, String> {
                         // 1. Ensure ONNX Runtime dynamic library is present.
-                        let runtime_lib = ensure_onnxruntime_library(
-                            &data_root,
-                            &cancel,
-                            |downloaded_bytes, total_bytes| {
-                                set_job_state(
-                                    &job,
-                                    StemSeparationJobState::DownloadingRuntime {
-                                        downloaded_bytes,
-                                        total_bytes,
-                                    },
-                                );
-                            },
-                        )?;
+                        let runtime_lib = ensure_onnxruntime_library(&data_root, &cancel, |downloaded_bytes, total_bytes| {
+                            set_job_state(&job, StemSeparationJobState::DownloadingRuntime { downloaded_bytes, total_bytes });
+                        })?;
                         if cancel.load(Ordering::SeqCst) {
                             return Err("Cancelled".into());
                         }
@@ -380,26 +316,14 @@ mod enabled {
                                 // A cached model is used only when it is the pinned file; an older
                                 // unchecked or damaged download is fetched again.
                                 if !file_matches_sha256(&default_path, DEFAULT_MODEL_SHA256) {
-                                    set_job_state(
-                                        &job,
-                                        StemSeparationJobState::DownloadingModel {
-                                            downloaded_bytes: 0,
-                                            total_bytes: None,
-                                        },
-                                    );
+                                    set_job_state(&job, StemSeparationJobState::DownloadingModel { downloaded_bytes: 0, total_bytes: None });
                                     download_file_atomic(
                                         DEFAULT_MODEL_URL,
                                         &default_path,
                                         (DEFAULT_MODEL_SHA256, DEFAULT_MODEL_SIZE),
                                         &cancel,
                                         |downloaded_bytes, total_bytes| {
-                                            set_job_state(
-                                                &job,
-                                                StemSeparationJobState::DownloadingModel {
-                                                    downloaded_bytes,
-                                                    total_bytes,
-                                                },
-                                            );
+                                            set_job_state(&job, StemSeparationJobState::DownloadingModel { downloaded_bytes, total_bytes });
                                         },
                                     )?;
                                 }
@@ -413,51 +337,22 @@ mod enabled {
                         // 3. Resample to 44,100 Hz stereo and run chunked ONNX inference.
                         let (left, right) = audio_clip_to_stereo_44100(&song_clip);
                         let total_chunks = chunk_starts(left.len(), CHUNK_SAMPLES, HOP_SAMPLES).len();
-                        set_job_state(
-                            &job,
-                            StemSeparationJobState::Separating {
-                                chunk: 0,
-                                total_chunks,
-                            },
-                        );
+                        set_job_state(&job, StemSeparationJobState::Separating { chunk: 0, total_chunks });
 
-                        let (drums_l, drums_r) = run_htdemucs_onnx(
-                            &runtime_lib,
-                            &model_path,
-                            &left,
-                            &right,
-                            &cancel,
-                            |chunk, total| {
-                                set_job_state(
-                                    &job,
-                                    StemSeparationJobState::Separating {
-                                        chunk,
-                                        total_chunks: total,
-                                    },
-                                );
-                            },
-                        )?;
+                        let (drums_l, drums_r) = run_htdemucs_onnx(&runtime_lib, &model_path, &left, &right, &cancel, |chunk, total| {
+                            set_job_state(&job, StemSeparationJobState::Separating { chunk, total_chunks: total });
+                        })?;
                         if cancel.load(Ordering::SeqCst) {
                             return Err("Cancelled".into());
                         }
 
                         // 4. Atomically write the separated drums WAV to app-data cache.
-                        write_stereo_wav_atomic(
-                            &out_stem_path,
-                            &drums_l,
-                            &drums_r,
-                            TARGET_SAMPLE_RATE,
-                        )?;
+                        write_stereo_wav_atomic(&out_stem_path, &drums_l, &drums_r, TARGET_SAMPLE_RATE)?;
                         Ok(out_stem_path)
                     })();
 
                     match run_result {
-                        Ok(path) => set_job_state(
-                            &job,
-                            StemSeparationJobState::Done {
-                                stem_path: path.to_string_lossy().into_owned(),
-                            },
-                        ),
+                        Ok(path) => set_job_state(&job, StemSeparationJobState::Done { stem_path: path.to_string_lossy().into_owned() }),
                         Err(_) if cancel.load(Ordering::SeqCst) => {
                             set_job_state(&job, StemSeparationJobState::Cancelled);
                         }
@@ -480,14 +375,11 @@ mod enabled {
         /// Deletes the downloaded 166 MB HT-Demucs model file from `<app_data>/models/` to free disk space.
         pub fn stem_separation_delete_cache(&mut self) -> Result<StemSeparationStatus, String> {
             if self.stem_separation.is_running() {
-                return Err(
-                    "Cancel the running separation before removing the downloaded model.".into(),
-                );
+                return Err("Cancel the running separation before removing the downloaded model.".into());
             }
             let model_path = default_model_path(&self.data_root);
             if model_path.is_file() {
-                fs::remove_file(&model_path)
-                    .map_err(|e| format!("Could not remove downloaded model: {e}"))?;
+                fs::remove_file(&model_path).map_err(|e| format!("Could not remove downloaded model: {e}"))?;
             }
             Ok(self.build_stem_separation_status())
         }
@@ -507,10 +399,7 @@ mod enabled {
 
             let cancel = Arc::new(AtomicBool::new(false));
             let job = Arc::new(SharedJob {
-                state: Mutex::new(StemSeparationJobState::Separating {
-                    chunk: 2,
-                    total_chunks: 10,
-                }),
+                state: Mutex::new(StemSeparationJobState::Separating { chunk: 2, total_chunks: 10 }),
                 cancel: cancel.clone(),
                 generation: 1,
                 song_path: None,
@@ -525,15 +414,7 @@ mod enabled {
             assert!(!mgr.is_running());
 
             // Mid-chunk cancellation stops separate_stereo_chunks cleanly
-            let err = separate_stereo_chunks(
-                &vec![0.0; 3000],
-                &vec![0.0; 3000],
-                1000,
-                750,
-                &cancel,
-                |l, r, _, _| Ok((l.to_vec(), r.to_vec())),
-            )
-            .unwrap_err();
+            let err = separate_stereo_chunks(&vec![0.0; 3000], &vec![0.0; 3000], 1000, 750, &cancel, |l, r, _, _| Ok((l.to_vec(), r.to_vec()))).unwrap_err();
             assert_eq!(err, "Cancelled");
         }
 
@@ -559,9 +440,7 @@ mod enabled {
         const READY: &str = "Drum stem ready. Press T to flip between Song and Drums.";
 
         fn tone(frames: usize, freq_hz: f32) -> Vec<f32> {
-            (0..frames)
-                .map(|i| (2.0 * std::f32::consts::PI * freq_hz * i as f32 / 44_100.0).sin() * 0.5)
-                .collect()
+            (0..frames).map(|i| (2.0 * std::f32::consts::PI * freq_hz * i as f32 / 44_100.0).sin() * 0.5).collect()
         }
 
         /// A headless editor with `map.osu` and its decoded `song.wav` open, app data under the scratch.
@@ -573,13 +452,7 @@ mod enabled {
             )
             .unwrap();
             let song = tone(44_100, 2000.0);
-            write_stereo_wav_atomic(
-                &scratch.path("song.wav"),
-                &song,
-                &song,
-                TARGET_SAMPLE_RATE,
-            )
-            .unwrap();
+            write_stereo_wav_atomic(&scratch.path("song.wav"), &song, &song, TARGET_SAMPLE_RATE).unwrap();
             let data_root = scratch.path("data");
             let mut app = Application::headless();
             app.project_root = Some(data_root.join("projects"));
@@ -603,9 +476,7 @@ mod enabled {
         fn finish_job(app: &mut Application, song_path: Option<PathBuf>, stem_path: &Path) {
             app.stem_separation.generation += 1;
             app.stem_separation.active = Some(Arc::new(SharedJob {
-                state: Mutex::new(StemSeparationJobState::Done {
-                    stem_path: stem_path.to_string_lossy().into_owned(),
-                }),
+                state: Mutex::new(StemSeparationJobState::Done { stem_path: stem_path.to_string_lossy().into_owned() }),
                 cancel: Arc::new(AtomicBool::new(false)),
                 generation: app.stem_separation.generation,
                 song_path,
@@ -619,10 +490,7 @@ mod enabled {
             let drums = tone(88_200, 90.0);
             let stem = scratch.path("data").join("stems").join("abc-drums.wav");
             write_stereo_wav_atomic(&stem, &drums, &drums, TARGET_SAMPLE_RATE).unwrap();
-            assert!(
-                !app.build_stem_separation_status().job_matches_open_song,
-                "no job yet"
-            );
+            assert!(!app.build_stem_separation_status().job_matches_open_song, "no job yet");
 
             let song = app.open_song_path();
             assert!(song.is_some());
@@ -631,10 +499,7 @@ mod enabled {
             let revision = app.view_revision;
             app.poll();
             assert!(app.view_revision > revision);
-            assert!(
-                app.build_stem_separation_status().active_stem_loaded,
-                "a loading stem counts as loaded"
-            );
+            assert!(app.build_stem_separation_status().active_stem_loaded, "a loading stem counts as loaded");
             // A tiny WAV can finish decoding inside the same poll; otherwise it is still loading.
             if app.drum_stem_loading {
                 assert_eq!(app.status, "Loading drum stem…");
@@ -700,10 +565,7 @@ mod enabled {
 
         #[test]
         fn stem_separation_downloading_runtime_serialises_its_progress() {
-            let state = StemSeparationJobState::DownloadingRuntime {
-                downloaded_bytes: 5,
-                total_bytes: Some(ORT_PACKAGE_SIZE),
-            };
+            let state = StemSeparationJobState::DownloadingRuntime { downloaded_bytes: 5, total_bytes: Some(ORT_PACKAGE_SIZE) };
             assert_eq!(
                 serde_json::to_value(&state).unwrap(),
                 serde_json::json!({ "state": "downloadingRuntime", "downloadedBytes": 5, "totalBytes": 121_402_697 }),
@@ -713,60 +575,43 @@ mod enabled {
 
         #[test]
         fn stem_separation_status_counts_the_bytes_still_to_download() {
-            if std::env::var_os("ORT_DYLIB_PATH").is_some()
-                || dawsu_stems::onnxruntime_package_entry().is_err()
-            {
+            if std::env::var_os("ORT_DYLIB_PATH").is_some() || dawsu_stems::onnxruntime_package_entry().is_err() {
                 return; // An explicit user library, or no pinned build for this platform.
             }
             let scratch = Scratch::new("stem-download-bytes");
             let mut app = Application::headless();
             app.data_root = scratch.path("app_data");
-            assert_eq!(
-                app.build_stem_separation_status().download_bytes_needed,
-                287_015_333
-            );
+            assert_eq!(app.build_stem_separation_status().download_bytes_needed, 287_015_333);
 
             fs::create_dir_all(models_dir(&app.data_root)).unwrap();
             let (_, _, runtime_size) = dawsu_stems::onnxruntime_package_entry().unwrap();
-            File::create(models_dir(&app.data_root).join(onnxruntime_lib_filename()))
-                .unwrap()
-                .set_len(runtime_size)
-                .unwrap();
-            assert_eq!(
-                app.build_stem_separation_status().download_bytes_needed,
-                165_612_636
-            );
+            File::create(models_dir(&app.data_root).join(onnxruntime_lib_filename())).unwrap().set_len(runtime_size).unwrap();
+            assert_eq!(app.build_stem_separation_status().download_bytes_needed, 165_612_636);
 
-            File::create(default_model_path(&app.data_root))
-                .unwrap()
-                .set_len(DEFAULT_MODEL_SIZE)
-                .unwrap();
+            File::create(default_model_path(&app.data_root)).unwrap().set_len(DEFAULT_MODEL_SIZE).unwrap();
             assert_eq!(app.build_stem_separation_status().download_bytes_needed, 0);
         }
     }
 }
 
 #[cfg(feature = "stem-separation")]
-pub use enabled::*;
-#[cfg(feature = "stem-separation")]
 pub(crate) use enabled::StemSeparationManager;
+#[cfg(feature = "stem-separation")]
+pub use enabled::*;
 
 #[cfg(not(feature = "stem-separation"))]
 mod disabled {
     use super::{StemSeparationJobState, StemSeparationStartOptions, StemSeparationStatus};
     use crate::Application;
 
-    const STEM_SEPARATION_DISABLED_MESSAGE: &str =
-        "Drum stem separation is not included in this build.";
+    const STEM_SEPARATION_DISABLED_MESSAGE: &str = "Drum stem separation is not included in this build.";
 
     #[derive(Debug, Default)]
     pub(crate) struct StemSeparationManager {}
 
     impl StemSeparationManager {
         fn current_state(&self) -> StemSeparationJobState {
-            StemSeparationJobState::Failed {
-                message: STEM_SEPARATION_DISABLED_MESSAGE.into(),
-            }
+            StemSeparationJobState::Failed { message: STEM_SEPARATION_DISABLED_MESSAGE.into() }
         }
 
         pub(crate) fn is_running(&self) -> bool {
@@ -797,10 +642,7 @@ mod disabled {
         }
 
         /// Returns a plain-English error because stem separation is disabled in this build.
-        pub fn stem_separation_start(
-            &mut self,
-            _options: StemSeparationStartOptions,
-        ) -> Result<StemSeparationStatus, String> {
+        pub fn stem_separation_start(&mut self, _options: StemSeparationStartOptions) -> Result<StemSeparationStatus, String> {
             Err(STEM_SEPARATION_DISABLED_MESSAGE.into())
         }
 

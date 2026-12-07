@@ -27,12 +27,7 @@ pub enum TargetVerdict {
 /// Precedence: ReadBackFailed > Refused > NotCopied > NothingLanded > Ok. A moment has landed when
 /// it is Matched, displaced by a later moment, or placed on a slider body. An empty `moments`
 /// (the source has no moments, or Copy hitsounds is off) is `Ok`: there was nothing to copy.
-pub fn target_verdict(
-    moments: &[MomentReport],
-    refused: bool,
-    copied: bool,
-    verification: Option<&FileVerificationReport>,
-) -> TargetVerdict {
+pub fn target_verdict(moments: &[MomentReport], refused: bool, copied: bool, verification: Option<&FileVerificationReport>) -> TargetVerdict {
     if verification.is_some_and(|v| !v.passed) {
         return TargetVerdict::ReadBackFailed;
     }
@@ -42,12 +37,9 @@ pub fn target_verdict(
     if !copied {
         return TargetVerdict::NotCopied;
     }
-    let landed = moments.iter().any(|m| {
-        matches!(
-            m.outcome,
-            MomentOutcome::Matched { .. } | MomentOutcome::DisplacedByLaterMoment { .. } | MomentOutcome::OnSliderBody { .. }
-        )
-    });
+    let landed = moments
+        .iter()
+        .any(|m| matches!(m.outcome, MomentOutcome::Matched { .. } | MomentOutcome::DisplacedByLaterMoment { .. } | MomentOutcome::OnSliderBody { .. }));
     if moments.is_empty() || landed {
         return TargetVerdict::Ok;
     }
@@ -154,10 +146,7 @@ mod tests {
     #[test]
     fn an_empty_target_lands_nothing_even_when_read_back_passes() {
         let moments = [at(0, MomentOutcome::NoTarget), at(500, MomentOutcome::NoTarget)];
-        assert_eq!(
-            target_verdict(&moments, false, true, Some(&report(true))),
-            TargetVerdict::NothingLanded(NothingLandedReason::TargetEmpty)
-        );
+        assert_eq!(target_verdict(&moments, false, true, Some(&report(true))), TargetVerdict::NothingLanded(NothingLandedReason::TargetEmpty));
     }
 
     #[test]

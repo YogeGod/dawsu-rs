@@ -27,9 +27,7 @@ pub(crate) struct Review {
 /// Takes the default copies out of a Copy hitsounds or Generate plan (Leave it out) and names
 /// each once in `problems`, at its first hit, in the review's words.
 pub(crate) fn hold_back(plan: &mut WritePlan, timeline: &Path, problems: &mut Vec<OutputProblem>) -> Review {
-    let own = plan.generated.as_ref().map_or(0, |(_, count)| {
-        plan.mixes[..(*count).min(plan.mixes.len())].iter().filter(|mix| is_held(mix)).count()
-    });
+    let own = plan.generated.as_ref().map_or(0, |(_, count)| plan.mixes[..(*count).min(plan.mixes.len())].iter().filter(|mix| is_held(mix)).count());
     let before = problems.len();
     let (copies, held) = super::hold_back(plan, timeline, problems);
     if let Some((_, count)) = plan.generated.as_mut() {

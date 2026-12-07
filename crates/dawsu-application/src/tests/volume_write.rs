@@ -155,11 +155,7 @@ fn open_set(scratch: Scratch, folder: PathBuf, paths: Vec<PathBuf>, clean: bool)
 fn objects(bytes: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(bytes);
     let objects = text.split_once("[HitObjects]").map_or("", |(_, rest)| rest);
-    objects
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| l.split(',').take(4).collect::<Vec<_>>().join(","))
-        .collect()
+    objects.lines().filter(|l| !l.trim().is_empty()).map(|l| l.split(',').take(4).collect::<Vec<_>>().join(",")).collect()
 }
 
 #[test]
@@ -308,9 +304,7 @@ fn failed_self_check_writes_nothing() {
         let before = s.bytes();
         s.curve(0, &[(1000, 50), (3000, 50)]);
         s.curve(1, &[(1000, 50), (3000, 50)]);
-        s.app.write_volume_curves_with(|_, _, _| {
-            Err(RasterError::SelfCheck { time_ms: Some(1000.0), detail: "test failure".into() })
-        });
+        s.app.write_volume_curves_with(|_, _, _| Err(RasterError::SelfCheck { time_ms: Some(1000.0), detail: "test failure".into() }));
         wait(&mut s.app);
         let error = s.app.error.clone().unwrap_or_default();
         assert!(error.contains("self-check failed") && error.contains("Nothing was written"), "{error}");
@@ -379,9 +373,7 @@ fn file_changed_on_disk_after_planning_is_refused() {
 
 #[test]
 fn redundant_lines_are_counted_with_cleanup_off_and_removed_with_cleanup_on() {
-    let cleanup = |bytes: &[u8]| {
-        dawsu_hitsounding::cleanup::clean_up_green_lines(&dawsu_osu_format::OsuFile::read(bytes.to_vec()).file).removed
-    };
+    let cleanup = |bytes: &[u8]| dawsu_hitsounding::cleanup::clean_up_green_lines(&dawsu_osu_format::OsuFile::read(bytes.to_vec()).file).removed;
     // Off: the review counts the lines and the Write keeps them.
     let mut s = set("volume-write-redundant-off", &["A"], false, true);
     s.curve(0, &[(1000, 50), (3000, 50)]);
@@ -389,9 +381,7 @@ fn redundant_lines_are_counted_with_cleanup_off_and_removed_with_cleanup_on() {
     let plan = s.app.output_review.as_ref().expect("a review");
     let n = cleanup(&plan.files[0].file.to_bytes());
     assert!(n > 0);
-    let expected = format!(
-        "{n} green lines no longer change any volume; turn on Clean redundant green lines to remove them on write."
-    );
+    let expected = format!("{n} green lines no longer change any volume; turn on Clean redundant green lines to remove them on write.");
     assert!(plan.details.contains(&expected), "{:?}", plan.details);
     s.apply();
     s.settle();

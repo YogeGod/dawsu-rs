@@ -11,27 +11,17 @@ pub(crate) enum OsuLinkDone {
 }
 
 pub(crate) fn resolve_dropped_path(paths: &[PathBuf]) -> Option<PathBuf> {
-    if let Some(file) = paths.iter().find(|p| {
-        p.extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("osu") || e.eq_ignore_ascii_case("osz"))
-    }) {
+    if let Some(file) = paths.iter().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu") || e.eq_ignore_ascii_case("osz"))) {
         return Some(file.clone());
     }
     for dir in paths.iter().filter(|p| p.is_dir()) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
         };
-        let mut osu_files: Vec<PathBuf> = entries
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")))
-            .collect();
+        let mut osu_files: Vec<PathBuf> =
+            entries.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu"))).collect();
         osu_files.sort();
-        if let Some(hs) = osu_files.iter().find(|p| {
-            p.file_stem()
-                .and_then(|s| s.to_str())
-                .is_some_and(|s| s.to_ascii_lowercase().contains("[hitsounds"))
-        }) {
+        if let Some(hs) = osu_files.iter().find(|p| p.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.to_ascii_lowercase().contains("[hitsounds"))) {
             return Some(hs.clone());
         }
         if let Some(first) = osu_files.into_iter().next() {
@@ -46,14 +36,11 @@ impl Native {
         if self.osu_link_rx.is_some() {
             return;
         }
-        let songs = Some(self.app.preferences().songs_folder.clone())
-            .filter(|s| !s.as_os_str().is_empty());
+        let songs = Some(self.app.preferences().songs_folder.clone()).filter(|s| !s.as_os_str().is_empty());
         let (tx, rx) = std::sync::mpsc::channel();
         self.osu_link_rx = Some(rx);
         std::thread::spawn(move || {
-            let _ = tx.send(OsuLinkDone::Open(
-                dawsu_application::osu_link::find_open_osu_map(songs.as_deref()),
-            ));
+            let _ = tx.send(OsuLinkDone::Open(dawsu_application::osu_link::find_open_osu_map(songs.as_deref())));
         });
     }
 
@@ -69,9 +56,7 @@ impl Native {
         let (tx, rx) = std::sync::mpsc::channel();
         self.osu_link_rx = Some(rx);
         std::thread::spawn(move || {
-            let _ = tx.send(OsuLinkDone::Reload(
-                dawsu_application::osu_link::reload_osu_editor(&path, &id),
-            ));
+            let _ = tx.send(OsuLinkDone::Reload(dawsu_application::osu_link::reload_osu_editor(&path, &id)));
         });
     }
 
@@ -94,12 +79,7 @@ impl Native {
             Ok(OsuLinkDone::Open(Err(error))) => {
                 self.osu_link_rx = None;
                 // A toast, not the status line: the start screen has no status bar (Q-REV-1).
-                toasts::show(toasts::Input {
-                    tone: "error",
-                    title: "Open from osu!".into(),
-                    body: error,
-                    ..Default::default()
-                });
+                toasts::show(toasts::Input { tone: "error", title: "Open from osu!".into(), body: error, ..Default::default() });
             }
             Ok(OsuLinkDone::Reload(res)) => {
                 self.osu_link_rx = None;
@@ -110,12 +90,7 @@ impl Native {
                 } else {
                     "warning"
                 };
-                toasts::show(toasts::Input {
-                    tone,
-                    title: "Reload in osu!".into(),
-                    body: res.message,
-                    ..Default::default()
-                });
+                toasts::show(toasts::Input { tone, title: "Reload in osu!".into(), body: res.message, ..Default::default() });
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.osu_link_rx = None;
@@ -130,8 +105,8 @@ impl Native {
 #[cfg(test)]
 mod tests {
     use crate::smoke_tests::build_harness;
-    use egui_kittest::kittest::Queryable;
     use dawsu_test_support::Scratch;
+    use egui_kittest::kittest::Queryable;
 
     /// R-UX-START H1: a failed Open from osu! shows a toast, also over the start screen, where
     /// no status bar is drawn.

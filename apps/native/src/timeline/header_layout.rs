@@ -70,17 +70,7 @@ pub fn header_slots(left: f32, time_left: f32, row: &Row, step_pads: bool) -> He
     let pads = place(pads_fit, PADS_W);
     let vst = place(row.vst.is_some(), VST_W);
     let name_left = left + indent + if head { 134.0 } else { 116.0 };
-    HeaderSlots {
-        mute: left + 62.0 + indent,
-        solo: left + 90.0 + indent,
-        minus,
-        plus,
-        pads,
-        vst,
-        arrow,
-        name_left,
-        name_right: (right - 2.0).max(name_left),
-    }
+    HeaderSlots { mute: left + 62.0 + indent, solo: left + 90.0 + indent, minus, plus, pads, vst, arrow, name_left, name_right: (right - 2.0).max(name_left) }
 }
 
 /// Marks this frame as one where View › Step pads is on but a shown lane header had no room for
@@ -107,12 +97,33 @@ pub fn mute_solo_side(row_h: f32) -> f32 {
 /// Tauri's lane M and S (`.ms`): `side` px square, half-black with a faint edge, lit in `on_fill`
 /// with black ink. `centre_left` is the left edge and the vertical centre.
 #[expect(clippy::too_many_arguments, reason = "plain inputs from the header row")]
-pub fn mute_solo(ui: &mut egui::Ui, centre_left: Pos2, side: f32, label: &str, on: bool, on_fill: egui::Color32, tip: &str, id: impl std::hash::Hash + std::fmt::Debug) -> bool {
+pub fn mute_solo(
+    ui: &mut egui::Ui,
+    centre_left: Pos2,
+    side: f32,
+    label: &str,
+    on: bool,
+    on_fill: egui::Color32,
+    tip: &str,
+    id: impl std::hash::Hash + std::fmt::Debug,
+) -> bool {
     let p = crate::theme::palette();
     let r = Rect::from_min_size(Pos2::new(centre_left.x, centre_left.y - side / 2.0), egui::vec2(side, side));
     let response = ui.interact(r, ui.scope_id().with(("ms", label, id)), Sense::click());
-    ui.painter().rect(r, 4.0, if on { on_fill } else { egui::Color32::from_black_alpha(128) }, if on { Stroke::NONE } else { Stroke::new(1.0, egui::Color32::from_white_alpha(36)) }, egui::StrokeKind::Inside);
-    let ink = if on { if on_fill == p.accent { p.accent_ink } else { egui::Color32::BLACK } } else if response.hovered() { p.text } else { p.secondary };
+    ui.painter().rect(
+        r,
+        4.0,
+        if on { on_fill } else { egui::Color32::from_black_alpha(128) },
+        if on { Stroke::NONE } else { Stroke::new(1.0, egui::Color32::from_white_alpha(36)) },
+        egui::StrokeKind::Inside,
+    );
+    let ink = if on {
+        if on_fill == p.accent { p.accent_ink } else { egui::Color32::BLACK }
+    } else if response.hovered() {
+        p.text
+    } else {
+        p.secondary
+    };
     ui.painter().text(r.center(), Align2::CENTER_CENTER, label, crate::theme::semibold((side / 2.0).clamp(9.0, 12.0)), ink);
     response.on_hover_text(tip).clicked()
 }
@@ -150,13 +161,28 @@ pub fn paint_end_controls(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appl
     if let (Some(can_delete), Some(x)) = (row.remove, c.slots.minus) {
         let minus = Rect::from_min_size(Pos2::new(x, mid - 9.0), egui::vec2(14.0, 18.0));
         let tip = format!("Remove {}", row.name);
-        if ui.add_enabled_ui(can_delete && !busy, |ui| ui.put(minus, egui::Button::new(egui::RichText::new("−").family(crate::theme::semi_family()).color(p.muted)).frame(false))).inner.on_hover_text(&tip).on_disabled_hover_text(format!("{tip}: not while busy or for a protected lane")).clicked() {
+        if ui
+            .add_enabled_ui(can_delete && !busy, |ui| {
+                ui.put(minus, egui::Button::new(egui::RichText::new("−").family(crate::theme::semi_family()).color(p.muted)).frame(false))
+            })
+            .inner
+            .on_hover_text(&tip)
+            .on_disabled_hover_text(format!("{tip}: not while busy or for a protected lane"))
+            .clicked()
+        {
             actions.push(if c.bulk { Action::RemoveSelectedLanes } else { Action::RemoveLane(row.source_key.clone()) });
         }
     }
     if let Some(x) = c.slots.plus {
         let plus = Rect::from_min_size(Pos2::new(x, mid - 9.0), egui::vec2(14.0, 18.0));
-        if ui.add_enabled_ui(!busy, |ui| ui.put(plus, egui::Button::new(egui::RichText::new("+").family(crate::theme::semi_family()).color(p.muted)).frame(false))).inner.on_hover_text(format!("Add numbered {} layer", row.name)).clicked() {
+        if ui
+            .add_enabled_ui(!busy, |ui| {
+                ui.put(plus, egui::Button::new(egui::RichText::new("+").family(crate::theme::semi_family()).color(p.muted)).frame(false))
+            })
+            .inner
+            .on_hover_text(format!("Add numbered {} layer", row.name))
+            .clicked()
+        {
             actions.push(Action::AddLayer(row.scene_row));
         }
     }
@@ -170,7 +196,13 @@ pub fn paint_end_controls(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appl
         for (i, (time, on, downbeat)) in step_pads(&sections, c.playhead_ms, document.composer.spacing.divisions(), &row.hits_ms).into_iter().enumerate() {
             let pad = Rect::from_min_size(Pos2::new(x + 2.0 + i as f32 * 8.0, mid - 7.0), egui::vec2(7.0, 14.0));
             let response = ui.interact(pad, ui.scope_id().with(("step-pad", row.scene_row, i)), Sense::click());
-            let fill = if on { p.accent } else if downbeat { p.hover } else { p.control };
+            let fill = if on {
+                p.accent
+            } else if downbeat {
+                p.hover
+            } else {
+                p.control
+            };
             painter.rect_filled(pad, 2.0, if response.hovered() && !on { p.selected } else { fill });
             if response.on_hover_text(format!("{} step {} at {time} ms", row.name, i + 1)).clicked() && !busy {
                 actions.push(Action::StepHit { row: row.scene_row, ms: time });
@@ -190,7 +222,13 @@ pub fn paint_end_controls(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appl
         let tag = Rect::from_min_size(Pos2::new(x, mid - 8.5), egui::vec2(26.0, 17.0));
         let tip = if routed { "Plays through the drum VST3. Click to bypass it" } else { "Bypassed. Click to play it through the drum VST3" };
         let response = ui.interact(tag, ui.scope_id().with(("vst", row.scene_row)), Sense::click());
-        painter.rect(tag, 3.5, if routed { p.selected } else { egui::Color32::TRANSPARENT }, Stroke::new(1.0, if routed { p.accent } else { p.border }), egui::StrokeKind::Inside);
+        painter.rect(
+            tag,
+            3.5,
+            if routed { p.selected } else { egui::Color32::TRANSPARENT },
+            Stroke::new(1.0, if routed { p.accent } else { p.border }),
+            egui::StrokeKind::Inside,
+        );
         painter.text(tag.center(), Align2::CENTER_CENTER, "VST", crate::theme::semibold(9.5), if routed { p.accent_text_on(p.selected) } else { p.muted });
         if response.on_hover_text(tip).clicked() {
             actions.push(Action::ToggleVst(row.scene_row));
@@ -248,7 +286,9 @@ mod tests {
     #[test]
     fn step_pads_never_cover_mute_and_solo_on_any_header_width() {
         for width in [170.0, 190.0, 210.0, 230.0, 250.0] {
-            for (remove, add, vst, head) in [(true, true, false, false), (true, true, true, false), (true, false, true, true), (false, false, true, false), (true, true, true, true)] {
+            for (remove, add, vst, head) in
+                [(true, true, false, false), (true, true, true, false), (true, false, true, true), (false, false, true, false), (true, true, true, true)]
+            {
                 let s = header_slots(0.0, width, &row(remove, add, vst, head), true);
                 clear_of_start(&s, 0.0, head);
             }

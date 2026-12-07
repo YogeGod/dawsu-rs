@@ -73,11 +73,7 @@ fn fast_5000_mapset_in_memory_db_parse_sidx_and_search_under_one_second() {
                 .diffs
                 .into_iter()
                 .map(|d| CachedDiff {
-                    filename: Path::new(&d.path)
-                        .file_name()
-                        .unwrap()
-                        .to_string_lossy()
-                        .into_owned(),
+                    filename: Path::new(&d.path).file_name().unwrap().to_string_lossy().into_owned(),
                     version: d.version,
                     mode: d.mode,
                     stats: DiffStats::default(),
@@ -91,11 +87,7 @@ fn fast_5000_mapset_in_memory_db_parse_sidx_and_search_under_one_second() {
         &songs_dir,
         "osu!.db",
         SOURCE_OSU_DB,
-        SongsFingerprint {
-            songs_dir: songs_dir.clone(),
-            songs_dir_mtime: (1_700_000_000, 0),
-            osu_db: None,
-        },
+        SongsFingerprint { songs_dir: songs_dir.clone(), songs_dir_mtime: (1_700_000_000, 0), osu_db: None },
         None,
         records,
         String::new(),
@@ -111,18 +103,9 @@ fn fast_5000_mapset_in_memory_db_parse_sidx_and_search_under_one_second() {
     let search_ms = start_search.elapsed();
     assert_eq!(found.len(), 1);
 
-    assert!(
-        parse_ms < Duration::from_millis(1_000),
-        "5k parse took {parse_ms:?}"
-    );
-    assert!(
-        decode_ms < Duration::from_millis(500),
-        "5k sidx decode took {decode_ms:?}"
-    );
-    assert!(
-        search_ms < Duration::from_millis(50),
-        "5k search took {search_ms:?}"
-    );
+    assert!(parse_ms < Duration::from_millis(1_000), "5k parse took {parse_ms:?}");
+    assert!(decode_ms < Duration::from_millis(500), "5k sidx decode took {decode_ms:?}");
+    assert!(search_ms < Duration::from_millis(50), "5k search took {search_ms:?}");
 }
 
 #[test]
@@ -185,46 +168,28 @@ fn songs_index_bench_5000() {
     assert_eq!(warm_cache.source, "cache");
     assert_eq!(warm_cache.mapsets.len(), MAPSETS);
 
-    println!(
-        "songs_index_bench_5000: cold_osu_db={cold_db_elapsed:?}, warm_sidx_no_db={warm_cache_elapsed:?}"
-    );
-    assert!(
-        cold_db_elapsed < Duration::from_millis(1_000),
-        "cold osu!.db took {cold_db_elapsed:?}"
-    );
-    assert!(
-        warm_cache_elapsed < Duration::from_millis(1_000),
-        "warm .sidx without osu!.db took {warm_cache_elapsed:?}"
-    );
+    println!("songs_index_bench_5000: cold_osu_db={cold_db_elapsed:?}, warm_sidx_no_db={warm_cache_elapsed:?}");
+    assert!(cold_db_elapsed < Duration::from_millis(1_000), "cold osu!.db took {cold_db_elapsed:?}");
+    assert!(warm_cache_elapsed < Duration::from_millis(1_000), "warm .sidx without osu!.db took {warm_cache_elapsed:?}");
 }
 
 #[test]
 fn multi_word_search_matches_artist_title_mapper_diff_tags_and_set_id() {
-    let rec = |set_id: i32, artist: &str, title: &str, creator: &str, tags: &str, diff: &str| {
-        FolderRecord {
-            folder: format!("{set_id} {artist} - {title}"),
-            set_id,
-            artist: artist.into(),
-            title: title.into(),
-            creator: creator.into(),
-            tags: tags.into(),
-            diffs: vec![CachedDiff {
-                version: diff.into(),
-                filename: format!("{diff}.osu"),
-                ..CachedDiff::default()
-            }],
-            ..FolderRecord::default()
-        }
+    let rec = |set_id: i32, artist: &str, title: &str, creator: &str, tags: &str, diff: &str| FolderRecord {
+        folder: format!("{set_id} {artist} - {title}"),
+        set_id,
+        artist: artist.into(),
+        title: title.into(),
+        creator: creator.into(),
+        tags: tags.into(),
+        diffs: vec![CachedDiff { version: diff.into(), filename: format!("{diff}.osu"), ..CachedDiff::default() }],
+        ..FolderRecord::default()
     };
     let idx = finalize_songs_index(
         Path::new("Songs"),
         "osu!.db",
         SOURCE_OSU_DB,
-        SongsFingerprint {
-            songs_dir: PathBuf::from("Songs"),
-            songs_dir_mtime: (0, 0),
-            osu_db: None,
-        },
+        SongsFingerprint { songs_dir: PathBuf::from("Songs"), songs_dir_mtime: (0, 0), osu_db: None },
         None,
         vec![
             rec(123456, "Camellia", "Ghost", "Monstrata", "edm bass tech", "Expert"),
@@ -276,16 +241,8 @@ fn rich_synth() -> Synth {
 }
 
 fn records_from(db: &[u8], folders: &[&str]) -> (String, HashMap<String, FolderRecord>) {
-    let subfolders = folders
-        .iter()
-        .map(|f| {
-            (f.to_lowercase(), SubfolderInfo {
-                path: PathBuf::from("Songs").join(f),
-                name: f.to_string(),
-                mtime: (1, 0),
-            })
-        })
-        .collect();
+    let subfolders =
+        folders.iter().map(|f| (f.to_lowercase(), SubfolderInfo { path: PathBuf::from("Songs").join(f), name: f.to_string(), mtime: (1, 0) })).collect();
     parse_osu_db_records(db, &subfolders).unwrap()
 }
 
@@ -294,10 +251,7 @@ fn osu_db_per_difficulty_stats_parse_for_f64_f32_and_byte_versions() {
     for (version, f32_stars) in [(20211103, false), (20250107, true), (20140608, false)] {
         let mut db = Vec::new();
         db_header(&mut db, version, 1, "Yoge God");
-        push_synth(
-            &mut db, version, "A", "", "T", "", "M", "Hard", "Hard.osu", 9, 0, "", "9 A - T",
-            f32_stars, 7, &rich_synth(),
-        );
+        push_synth(&mut db, version, "A", "", "T", "", "M", "Hard", "Hard.osu", 9, 0, "", "9 A - T", f32_stars, 7, &rich_synth());
         let (player, recs) = records_from(&db, &["9 A - T"]);
         assert_eq!(player, "Yoge God");
         let rec = &recs["9 a - t"];
@@ -366,13 +320,7 @@ fn sidx_v3_round_trip_keeps_stats_on_the_right_diff_after_the_version_sort() {
     let again = finalize_songs_index(Path::new("Songs"), "cache", SOURCE_OSU_DB, fp, None, decoded.records, decoded.player_name);
     let m = &again.mapsets[0];
     assert_eq!((m.artist_unicode.as_str(), m.title_unicode.as_str(), m.source.as_str()), ("えー", "てぃー", "S"));
-    let by_version: Vec<(&str, f64, &str)> = m
-        .entry
-        .diffs
-        .iter()
-        .zip(&m.diff_stats)
-        .map(|(d, s)| (d.version.as_str(), s.stars[0], s.md5.as_str()))
-        .collect();
+    let by_version: Vec<(&str, f64, &str)> = m.entry.diffs.iter().zip(&m.diff_stats).map(|(d, s)| (d.version.as_str(), s.stars[0], s.md5.as_str())).collect();
     assert_eq!(by_version, [("Alpha", 2.0, "2"), ("Zeta", 6.5, "6.5")]);
     assert_eq!(m.diff_stats, idx.mapsets[0].diff_stats);
 }
@@ -445,10 +393,14 @@ fn upgrading_from_a_v2_sidx_keeps_local_diffs_and_fills_osu_db_stats() {
     let cache_root = scratch.path("data");
     let cache = cache_file_path(&cache_root, &songs_dir);
     fs::create_dir_all(cache.parent().unwrap()).unwrap();
-    let v2 = v2_cache(&songs_dir, Some(&db_fp), &[
-        (folder, folder_mtime(&dir), false, &[("Hard", "Hard.osu"), ("Hitsounds", "Hitsounds.osu")]),
-        ("2 B - U", folder_mtime(&unlisted), false, &[("Easy", "Easy.osu")]),
-    ]);
+    let v2 = v2_cache(
+        &songs_dir,
+        Some(&db_fp),
+        &[
+            (folder, folder_mtime(&dir), false, &[("Hard", "Hard.osu"), ("Hitsounds", "Hitsounds.osu")]),
+            ("2 B - U", folder_mtime(&unlisted), false, &[("Easy", "Easy.osu")]),
+        ],
+    );
     fs::write(&cache, v2).unwrap();
 
     let stars_of = |idx: &SongsIndex| -> Vec<(String, f64)> {
@@ -536,8 +488,10 @@ fn real_osu_db_stats_look_sane() {
         ("stars finite, >= 0", diffs.iter().all(|d| own(d).is_finite() && own(d) >= 0.0)),
         ("AR 0..11", diffs.iter().all(|d| (0.0..=11.0).contains(&d.stats.ar))),
         ("bpm 0..2000 for most", diffs.iter().filter(|d| d.stats.bpm > 0.0 && d.stats.bpm < 2000.0).count() * 100 > diffs.len() * 95),
-        ("length >= 0 and most under 10 min", diffs.iter().all(|d| d.stats.length_ms >= 0.0)
-            && diffs.iter().filter(|d| d.stats.length_ms < 600_000.0).count() * 100 > diffs.len() * 90),
+        (
+            "length >= 0 and most under 10 min",
+            diffs.iter().all(|d| d.stats.length_ms >= 0.0) && diffs.iter().filter(|d| d.stats.length_ms < 600_000.0).count() * 100 > diffs.len() * 90,
+        ),
         ("md5 is 32 hex or empty", diffs.iter().all(|d| matches!(d.stats.md5.len(), 0 | 32))),
     ] {
         println!("{label}: {ok}");

@@ -30,7 +30,9 @@ impl Default for OszLimits {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OszImport {
     /// The new mapset folder in the Songs folder.
-    Imported { folder: PathBuf },
+    Imported {
+        folder: PathBuf,
+    },
     /// The file is not a zip archive.
     NotAnArchive(String),
     TooLarge,
@@ -58,7 +60,8 @@ fn safe_part(part: &str) -> bool {
         return false;
     }
     let stem = part.split('.').next().unwrap_or("").trim_end_matches(' ').to_uppercase();
-    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit());
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit());
     !device
 }
 
@@ -94,7 +97,13 @@ fn unique() -> String {
 /// archive's name, or `name (2)`, `name (3)` and so on, so an import never merges into an existing
 /// folder. On any failure or stop only the staging folder is removed. Folder entries are skipped,
 /// and symlink entries and names that differ only in case are refused.
-pub fn import_osz(archive: &Path, songs: &Path, limits: OszLimits, cancel: &dyn Fn() -> bool, progress: &mut dyn FnMut(usize, usize)) -> Result<OszImport, Error> {
+pub fn import_osz(
+    archive: &Path,
+    songs: &Path,
+    limits: OszLimits,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<OszImport, Error> {
     let file = fs::File::open(archive).map_err(|e| Error::io("opening the archive", archive, e))?;
     let mut zip = match zip::ZipArchive::new(file) {
         Ok(z) => z,
@@ -155,7 +164,14 @@ pub fn import_osz(archive: &Path, songs: &Path, limits: OszLimits, cancel: &dyn 
 }
 
 /// Unpacks the checked entries; `Some` is an outcome that stops the import.
-fn unpack(zip: &mut zip::ZipArchive<fs::File>, plan: &[(usize, String)], staging: &Path, max_bytes: u64, cancel: &dyn Fn() -> bool, progress: &mut dyn FnMut(usize, usize)) -> Result<Option<OszImport>, Error> {
+fn unpack(
+    zip: &mut zip::ZipArchive<fs::File>,
+    plan: &[(usize, String)],
+    staging: &Path,
+    max_bytes: u64,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<Option<OszImport>, Error> {
     let mut written = 0u64;
     for (done, (i, rel)) in plan.iter().enumerate() {
         if cancel() {
@@ -241,13 +257,13 @@ pub fn export_osz(folder: &Path, target: &Path, cancel: &dyn Fn() -> bool, progr
                 Err(e) => return Err(Error::io("writing the archive", &candidate, e)),
             }
         }
-        created.ok_or_else(|| Error::io("writing the archive", target, io::Error::new(io::ErrorKind::AlreadyExists, "could not allocate temporary archive name")))?
+        created.ok_or_else(|| {
+            Error::io("writing the archive", target, io::Error::new(io::ErrorKind::AlreadyExists, "could not allocate temporary archive name"))
+        })?
     };
     let result = write_zip(out, &root, &files, &temp, cancel, progress);
     let outcome = match result {
-        Ok(true) => dawsu_foundation::safe_write::rename_waiting(&temp, target)
-            .map(|()| OszExport::Exported)
-            .map_err(Error::Write),
+        Ok(true) => dawsu_foundation::safe_write::rename_waiting(&temp, target).map(|()| OszExport::Exported).map_err(Error::Write),
         Ok(false) => Ok(OszExport::Cancelled),
         Err(e) => Err(e),
     };
@@ -278,7 +294,14 @@ fn collect(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), Error>
 }
 
 /// Writes the archive; `false` when stopped.
-fn write_zip(out: fs::File, root: &Path, files: &[String], temp: &Path, cancel: &dyn Fn() -> bool, progress: &mut dyn FnMut(usize, usize)) -> Result<bool, Error> {
+fn write_zip(
+    out: fs::File,
+    root: &Path,
+    files: &[String],
+    temp: &Path,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<bool, Error> {
     let zip_err = |e: zip::result::ZipError| Error::io("writing the archive", temp, io::Error::other(e));
     let mut w = zip::ZipWriter::new(out);
     let options = zip::write::SimpleFileOptions::default()

@@ -376,9 +376,7 @@ impl TempoMap {
 
 fn delta_ticks_to_ms(division: TimeDivision, delta_ticks: u64, us_per_quarter: u32) -> f64 {
     match division {
-        TimeDivision::TicksPerQuarter(tpq) => {
-            (delta_ticks as f64) * (us_per_quarter as f64) / ((tpq as f64) * 1000.0)
-        }
+        TimeDivision::TicksPerQuarter(tpq) => (delta_ticks as f64) * (us_per_quarter as f64) / ((tpq as f64) * 1000.0),
         TimeDivision::Smpte { fps, ticks_per_frame } => {
             let effective_fps = if fps == 29 { 29.97 } else { fps as f64 };
             (delta_ticks as f64) * 1000.0 / (effective_fps * (ticks_per_frame as f64))
@@ -481,29 +479,12 @@ impl TimedMidi {
         let tempo_map = TempoMap::from_changes(midi.division, raw_tempos);
 
         raw_time_sigs.sort_by_key(|(tick, _)| *tick);
-        let time_signatures = raw_time_sigs
-            .into_iter()
-            .map(|(tick, signature)| TimedTimeSignature {
-                tick,
-                time_ms: tempo_map.tick_to_ms(tick),
-                signature,
-            })
-            .collect();
+        let time_signatures =
+            raw_time_sigs.into_iter().map(|(tick, signature)| TimedTimeSignature { tick, time_ms: tempo_map.tick_to_ms(tick), signature }).collect();
 
-        let tracks = midi
-            .tracks
-            .iter()
-            .enumerate()
-            .map(|(index, track)| build_timed_track(index, track, &tempo_map))
-            .collect();
+        let tracks = midi.tracks.iter().enumerate().map(|(index, track)| build_timed_track(index, track, &tempo_map)).collect();
 
-        Self {
-            format: midi.format,
-            division: midi.division,
-            tempo_map,
-            time_signatures,
-            tracks,
-        }
+        Self { format: midi.format, division: midi.division, tempo_map, time_signatures, tracks }
     }
 }
 
@@ -542,14 +523,9 @@ fn build_timed_track(index: usize, track: &MidiTrack, tempo_map: &TempoMap) -> T
                 {
                     emit_note(&mut notes, channel, pitch, old, ev.tick);
                 }
-                queue.push_back(ActiveNote {
-                    start_tick: ev.tick,
-                    velocity,
-                    released_under_sustain: false,
-                });
+                queue.push_back(ActiveNote { start_tick: ev.tick, velocity, released_under_sustain: false });
             }
-            MidiEventKind::NoteOff { channel, pitch, .. }
-            | MidiEventKind::NoteOn { channel, pitch, velocity: 0 } => {
+            MidiEventKind::NoteOff { channel, pitch, .. } | MidiEventKind::NoteOn { channel, pitch, velocity: 0 } => {
                 if let Some(queue) = active.get_mut(&(channel, pitch)) {
                     if sustain_down[usize::from(channel & 0x0F)] {
                         if let Some(note) = queue.iter_mut().find(|n| !n.released_under_sustain) {
@@ -561,25 +537,14 @@ fn build_timed_track(index: usize, track: &MidiTrack, tempo_map: &TempoMap) -> T
                 }
             }
             MidiEventKind::ProgramChange { channel, program } => {
-                program_changes.push(TimedProgramChange {
-                    tick: ev.tick,
-                    time_ms: tempo_map.tick_to_ms(ev.tick),
-                    channel,
-                    program,
-                });
+                program_changes.push(TimedProgramChange { tick: ev.tick, time_ms: tempo_map.tick_to_ms(ev.tick), channel, program });
             }
             MidiEventKind::ControlChange { channel, controller: 64, value } => {
                 let pressed = value >= 64;
                 let ch_idx = usize::from(channel & 0x0F);
                 let was_down = sustain_down[ch_idx];
                 sustain_down[ch_idx] = pressed;
-                sustain_events.push(TimedSustainEvent {
-                    tick: ev.tick,
-                    time_ms: tempo_map.tick_to_ms(ev.tick),
-                    channel,
-                    value,
-                    pressed,
-                });
+                sustain_events.push(TimedSustainEvent { tick: ev.tick, time_ms: tempo_map.tick_to_ms(ev.tick), channel, value, pressed });
                 if was_down && !pressed {
                     // Release all notes on this channel that were held only by sustain.
                     for (&(ch, pitch), queue) in &mut active {
@@ -609,20 +574,9 @@ fn build_timed_track(index: usize, track: &MidiTrack, tempo_map: &TempoMap) -> T
         }
     }
 
-    notes.sort_by(|a, b| {
-        a.start_tick
-            .cmp(&b.start_tick)
-            .then_with(|| a.pitch.cmp(&b.pitch))
-            .then_with(|| a.channel.cmp(&b.channel))
-    });
+    notes.sort_by(|a, b| a.start_tick.cmp(&b.start_tick).then_with(|| a.pitch.cmp(&b.pitch)).then_with(|| a.channel.cmp(&b.channel)));
 
-    TimedTrack {
-        index,
-        name: track.name.clone(),
-        notes,
-        program_changes,
-        sustain_events,
-    }
+    TimedTrack { index, name: track.name.clone(), notes, program_changes, sustain_events }
 }
 
 struct Cursor<'a> {
@@ -704,31 +658,23 @@ fn write_vlq(out: &mut Vec<u8>, mut value: u64) {
 }
 
 fn encode_track(track: &MidiTrack) -> Vec<u8> {
-    let mut events: Vec<(u64, usize, &MidiEventKind)> = track
-        .events
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| !matches!(e.kind, MidiEventKind::EndOfTrack))
-        .map(|(i, e)| (e.tick, i, &e.kind))
-        .collect();
+    let mut events: Vec<(u64, usize, &MidiEventKind)> =
+        track.events.iter().enumerate().filter(|(_, e)| !matches!(e.kind, MidiEventKind::EndOfTrack)).map(|(i, e)| (e.tick, i, &e.kind)).collect();
     events.sort_by_key(|(tick, idx, _)| (*tick, *idx));
 
     let mut body = Vec::new();
     let mut last_tick = 0u64;
 
     // Emit TrackName at tick 0 if set and not already present as an event.
-    let has_track_name = events
-        .iter()
-        .any(|(_, _, k)| matches!(k, MidiEventKind::TrackName(_)));
-    if !has_track_name
-        && let Some(name) = &track.name {
-            let bytes = name.as_bytes();
-            let len = bytes.len().min(u32::MAX as usize);
-            write_vlq(&mut body, 0);
-            body.extend_from_slice(&[0xFF, 0x03]);
-            write_vlq(&mut body, len as u64);
-            body.extend_from_slice(&bytes[..len]);
-        }
+    let has_track_name = events.iter().any(|(_, _, k)| matches!(k, MidiEventKind::TrackName(_)));
+    if !has_track_name && let Some(name) = &track.name {
+        let bytes = name.as_bytes();
+        let len = bytes.len().min(u32::MAX as usize);
+        write_vlq(&mut body, 0);
+        body.extend_from_slice(&[0xFF, 0x03]);
+        write_vlq(&mut body, len as u64);
+        body.extend_from_slice(&bytes[..len]);
+    }
 
     for (tick, _, kind) in events {
         let delta = tick.saturating_sub(last_tick);
@@ -781,15 +727,7 @@ fn encode_track(track: &MidiTrack) -> Vec<u8> {
             }
             MidiEventKind::TimeSignature(sig) => {
                 let dd = (sig.denominator.max(1) as f64).log2().round().clamp(0.0, 255.0) as u8;
-                body.extend_from_slice(&[
-                    0xFF,
-                    0x58,
-                    0x04,
-                    sig.numerator,
-                    dd,
-                    sig.clocks_per_click,
-                    sig.thirty_seconds_per_quarter,
-                ]);
+                body.extend_from_slice(&[0xFF, 0x58, 0x04, sig.numerator, dd, sig.clocks_per_click, sig.thirty_seconds_per_quarter]);
             }
             MidiEventKind::EndOfTrack => {}
             MidiEventKind::SysEx(data) => {
@@ -848,23 +786,12 @@ impl TimedMidi {
         let mut tracks = Vec::with_capacity(self.tracks.len() + 1);
         let mut tempo_events = Vec::new();
         for tc in self.tempo_map.changes() {
-            tempo_events.push(MidiEvent {
-                tick: tc.tick,
-                kind: MidiEventKind::SetTempo {
-                    us_per_quarter: tc.us_per_quarter,
-                },
-            });
+            tempo_events.push(MidiEvent { tick: tc.tick, kind: MidiEventKind::SetTempo { us_per_quarter: tc.us_per_quarter } });
         }
         for ts in &self.time_signatures {
-            tempo_events.push(MidiEvent {
-                tick: ts.tick,
-                kind: MidiEventKind::TimeSignature(ts.signature),
-            });
+            tempo_events.push(MidiEvent { tick: ts.tick, kind: MidiEventKind::TimeSignature(ts.signature) });
         }
-        tracks.push(MidiTrack {
-            name: Some("Tempo".into()),
-            events: tempo_events,
-        });
+        tracks.push(MidiTrack { name: Some("Tempo".into()), events: tempo_events });
 
         for t in &self.tracks {
             if t.notes.is_empty() && t.program_changes.is_empty() && t.sustain_events.is_empty() {
@@ -874,47 +801,22 @@ impl TimedMidi {
             for pc in &t.program_changes {
                 events.push(MidiEvent {
                     tick: self.tempo_map.ms_to_tick(pc.time_ms).round().max(0.0) as u64,
-                    kind: MidiEventKind::ProgramChange {
-                        channel: pc.channel,
-                        program: pc.program,
-                    },
+                    kind: MidiEventKind::ProgramChange { channel: pc.channel, program: pc.program },
                 });
             }
             for note in &t.notes {
                 let start_tick = self.tempo_map.ms_to_tick(note.start_ms).round().max(0.0) as u64;
-                let end_tick = self
-                    .tempo_map
-                    .ms_to_tick(note.end_ms)
-                    .round()
-                    .max(start_tick as f64 + 1.0) as u64;
+                let end_tick = self.tempo_map.ms_to_tick(note.end_ms).round().max(start_tick as f64 + 1.0) as u64;
                 events.push(MidiEvent {
                     tick: start_tick,
-                    kind: MidiEventKind::NoteOn {
-                        channel: note.channel,
-                        pitch: note.pitch,
-                        velocity: note.velocity.clamp(1, 127),
-                    },
+                    kind: MidiEventKind::NoteOn { channel: note.channel, pitch: note.pitch, velocity: note.velocity.clamp(1, 127) },
                 });
-                events.push(MidiEvent {
-                    tick: end_tick,
-                    kind: MidiEventKind::NoteOff {
-                        channel: note.channel,
-                        pitch: note.pitch,
-                        velocity: 0,
-                    },
-                });
+                events.push(MidiEvent { tick: end_tick, kind: MidiEventKind::NoteOff { channel: note.channel, pitch: note.pitch, velocity: 0 } });
             }
-            tracks.push(MidiTrack {
-                name: t.name.clone(),
-                events,
-            });
+            tracks.push(MidiTrack { name: t.name.clone(), events });
         }
 
-        MidiFile {
-            format: MidiFormat::MultiTrack,
-            division: self.division,
-            tracks,
-        }
+        MidiFile { format: MidiFormat::MultiTrack, division: self.division, tracks }
     }
 
     /// Encodes this [`TimedMidi`] directly into Standard MIDI File bytes.
@@ -1127,49 +1029,20 @@ mod tests {
         let timed = TimedMidi {
             format: MidiFormat::MultiTrack,
             division: TimeDivision::TicksPerQuarter(480),
-            tempo_map: TempoMap::from_changes(
-                TimeDivision::TicksPerQuarter(480),
-                [(0, 500_000), (480, 1_000_000)],
-            ),
+            tempo_map: TempoMap::from_changes(TimeDivision::TicksPerQuarter(480), [(0, 500_000), (480, 1_000_000)]),
             time_signatures: vec![TimedTimeSignature {
                 tick: 0,
                 time_ms: 0.0,
-                signature: TimeSignature {
-                    numerator: 4,
-                    denominator: 4,
-                    clocks_per_click: 24,
-                    thirty_seconds_per_quarter: 8,
-                },
+                signature: TimeSignature { numerator: 4, denominator: 4, clocks_per_click: 24, thirty_seconds_per_quarter: 8 },
             }],
             tracks: vec![TimedTrack {
                 index: 0,
                 name: Some("Keys".into()),
                 notes: vec![
-                    MidiNote {
-                        channel: 0,
-                        pitch: 60,
-                        velocity: 100,
-                        start_tick: 0,
-                        end_tick: 480,
-                        start_ms: 0.0,
-                        end_ms: 500.0,
-                    },
-                    MidiNote {
-                        channel: 0,
-                        pitch: 64,
-                        velocity: 90,
-                        start_tick: 480,
-                        end_tick: 960,
-                        start_ms: 500.0,
-                        end_ms: 1500.0,
-                    },
+                    MidiNote { channel: 0, pitch: 60, velocity: 100, start_tick: 0, end_tick: 480, start_ms: 0.0, end_ms: 500.0 },
+                    MidiNote { channel: 0, pitch: 64, velocity: 90, start_tick: 480, end_tick: 960, start_ms: 500.0, end_ms: 1500.0 },
                 ],
-                program_changes: vec![TimedProgramChange {
-                    tick: 0,
-                    time_ms: 0.0,
-                    channel: 0,
-                    program: 5,
-                }],
+                program_changes: vec![TimedProgramChange { tick: 0, time_ms: 0.0, channel: 0, program: 5 }],
                 sustain_events: Vec::new(),
             }],
         };

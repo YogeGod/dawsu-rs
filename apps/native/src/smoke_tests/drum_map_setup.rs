@@ -2,10 +2,7 @@
 //! Cubase 2-pane Drum Map Setup modal, vertical-grip drag-to-reorder, mute sync,
 //! multi-map persistence, and cramped-viewport bounds.
 
-use super::{
-    CRAMPED_SIZE, assert_label_in_viewport, build_harness, build_harness_with_size,
-    copy_fixture_map, open_copied_map, settle_jobs,
-};
+use super::{CRAMPED_SIZE, assert_label_in_viewport, build_harness, build_harness_with_size, copy_fixture_map, open_copied_map, settle_jobs};
 use dawsu_test_support::Scratch;
 use eframe::egui;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -13,11 +10,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 #[test]
 fn drum_map_setup_two_pane_lifecycle_and_no_legacy_arrows() {
     let scratch = Scratch::new("kittest-drum-map-setup-2pane");
-    let map_path = copy_fixture_map(
-        &scratch,
-        "synthetic/custom-samples-and-edges.osu",
-        "dawsu! - Drum Setup (Tests) [Test].osu",
-    );
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Setup (Tests) [Test].osu");
 
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, map_path);
@@ -25,14 +18,7 @@ fn drum_map_setup_two_pane_lifecycle_and_no_legacy_arrows() {
     // Click "Drums" once to enter Drums mode, then click again to open Drum Map Setup.
     harness.get_by_label("Drums").click();
     harness.run_steps(3);
-    assert!(
-        harness
-            .state()
-            .drum_view
-            .as_ref()
-            .is_some_and(|v| v.enabled),
-        "first click on Drums pill should enter Drums mode"
-    );
+    assert!(harness.state().drum_view.as_ref().is_some_and(|v| v.enabled), "first click on Drums pill should enter Drums mode");
 
     harness.get_by_label("Drums").click();
     harness.run_steps(3);
@@ -58,21 +44,12 @@ fn drum_map_setup_two_pane_lifecycle_and_no_legacy_arrows() {
         "+ Add Sound",
         "Done",
     ] {
-        assert!(
-            harness.query_all_by_label(label).next().is_some(),
-            "Drum Map Setup should display {label:?}"
-        );
+        assert!(harness.query_all_by_label(label).next().is_some(), "Drum Map Setup should display {label:?}");
     }
 
     // Legacy up/down arrow buttons must be completely gone.
-    assert!(
-        harness.query_by_label("↑").is_none() && harness.query_by_label("↓").is_none(),
-        "legacy up/down arrow buttons must be replaced by grip handles"
-    );
-    assert!(
-        !harness.state().drum_ui.setup_ui.grip_rects.is_empty(),
-        "each sound row should paint a leading grip drag handle"
-    );
+    assert!(harness.query_by_label("↑").is_none() && harness.query_by_label("↓").is_none(), "legacy up/down arrow buttons must be replaced by grip handles");
+    assert!(!harness.state().drum_ui.setup_ui.grip_rects.is_empty(), "each sound row should paint a leading grip drag handle");
 
     // + New Map creates a saved custom drum map and activates it, once the preset list the
     // window asked for on opening is read (drum map actions are refused while a job runs).
@@ -81,10 +58,7 @@ fn drum_map_setup_two_pane_lifecycle_and_no_legacy_arrows() {
     harness.run_steps(3);
     let view = harness.state().drum_view.as_ref().unwrap();
     assert_eq!(view.name, "Custom Drum Map", "+ New Map should create and activate Custom Drum Map");
-    assert!(
-        view.maps.iter().any(|m| m.active && !m.builtin && m.name == "Custom Drum Map"),
-        "new map should become the active custom map in the sidebar"
-    );
+    assert!(view.maps.iter().any(|m| m.active && !m.builtin && m.name == "Custom Drum Map"), "new map should become the active custom map in the sidebar");
     let custom_after_new = view.maps.iter().filter(|m| !m.builtin).count();
     assert_eq!(custom_after_new, 1, "sidebar should list 1 saved custom map");
 
@@ -101,15 +75,7 @@ fn drum_map_setup_two_pane_lifecycle_and_no_legacy_arrows() {
     harness.get_by_label("Copy").click();
     harness.run_steps(3);
     assert_eq!(
-        harness
-            .state()
-            .drum_view
-            .as_ref()
-            .unwrap()
-            .maps
-            .iter()
-            .filter(|m| !m.builtin)
-            .count(),
+        harness.state().drum_view.as_ref().unwrap().maps.iter().filter(|m| !m.builtin).count(),
         2,
         "Copy should duplicate the active map into a second custom map"
     );
@@ -120,19 +86,7 @@ fn drum_map_setup_two_pane_lifecycle_and_no_legacy_arrows() {
     harness.run_steps(3);
     harness.get_by_label("Yes, remove").click();
     harness.run_steps(3);
-    assert_eq!(
-        harness
-            .state()
-            .drum_view
-            .as_ref()
-            .unwrap()
-            .maps
-            .iter()
-            .filter(|m| !m.builtin)
-            .count(),
-        1,
-        "Remove should delete the active custom map"
-    );
+    assert_eq!(harness.state().drum_view.as_ref().unwrap().maps.iter().filter(|m| !m.builtin).count(), 1, "Remove should delete the active custom map");
 
     // Selecting a built-in preset switches back and disables Remove.
     let builtin_name = dawsu_hitsounding::drums::DEFAULT_OSU_KIT_NAME;
@@ -142,20 +96,13 @@ fn drum_map_setup_two_pane_lifecycle_and_no_legacy_arrows() {
     let view = harness.state().drum_view.as_ref().unwrap();
     assert_eq!(view.name, builtin_name);
     let remove_node = harness.get_by_label("Remove drum map");
-    assert!(
-        remove_node.accesskit_node().is_disabled(),
-        "Remove button must be disabled when a built-in preset is active"
-    );
+    assert!(remove_node.accesskit_node().is_disabled(), "Remove button must be disabled when a built-in preset is active");
 }
 
 #[test]
 fn drum_map_setup_grip_drag_reorders_rows_and_mute_syncs_across_reopen() {
     let scratch = Scratch::new("kittest-drum-map-drag-persist");
-    let map_path = copy_fixture_map(
-        &scratch,
-        "synthetic/custom-samples-and-edges.osu",
-        "dawsu! - Drum Drag (Tests) [Test].osu",
-    );
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Drag (Tests) [Test].osu");
 
     let (reordered_first_name, reordered_second_name, muted_row_name) = {
         let mut harness = build_harness(&scratch);
@@ -186,11 +133,7 @@ fn drum_map_setup_grip_drag_reorders_rows_and_mute_syncs_across_reopen() {
             modifiers: egui::Modifiers::NONE,
         });
         harness.run_steps(2);
-        assert_eq!(
-            harness.state().drum_ui.setup_ui.drag_from,
-            Some(0),
-            "pressing on row 0 grip should start drag"
-        );
+        assert_eq!(harness.state().drum_ui.setup_ui.drag_from, Some(0), "pressing on row 0 grip should start drag");
 
         harness.input_mut().events.push(egui::Event::PointerMoved(drop_target));
         harness.run_steps(2);
@@ -207,11 +150,7 @@ fn drum_map_setup_grip_drag_reorders_rows_and_mute_syncs_across_reopen() {
         assert_eq!(after_drag[2].name, first_name, "dragged row 0 should land at index 2");
 
         // Toggle inline Mute on the first assigned row (or row 0) and verify snapshot + app state.
-        let target_row = after_drag
-            .iter()
-            .find(|r| r.assigned)
-            .unwrap_or(&after_drag[0])
-            .clone();
+        let target_row = after_drag.iter().find(|r| r.assigned).unwrap_or(&after_drag[0]).clone();
         let mute_label = format!("Mute {}", target_row.name);
         settle_jobs(&mut harness, "before Mute");
         harness
@@ -221,15 +160,7 @@ fn drum_map_setup_grip_drag_reorders_rows_and_mute_syncs_across_reopen() {
             .click();
         harness.run_steps(3);
 
-        let muted_after = harness
-            .state()
-            .drum_view
-            .as_ref()
-            .unwrap()
-            .rows
-            .iter()
-            .find(|r| r.name == target_row.name)
-            .expect("muted row still present");
+        let muted_after = harness.state().drum_view.as_ref().unwrap().rows.iter().find(|r| r.name == target_row.name).expect("muted row still present");
         assert!(muted_after.muted, "clicking M should mute the drum row");
 
         // Close modal via Done button.
@@ -253,23 +184,13 @@ fn drum_map_setup_grip_drag_reorders_rows_and_mute_syncs_across_reopen() {
     let persisted_rows = &reopened.state().drum_view.as_ref().unwrap().rows;
     assert_eq!(persisted_rows[0].name, reordered_second_name, "reordered row 0 should persist");
     assert_eq!(persisted_rows[2].name, reordered_first_name, "reordered row 2 should persist");
-    assert!(
-        persisted_rows
-            .iter()
-            .find(|r| r.name == muted_row_name)
-            .is_some_and(|r| r.muted),
-        "row mute state should persist across reopen"
-    );
+    assert!(persisted_rows.iter().find(|r| r.name == muted_row_name).is_some_and(|r| r.muted), "row mute state should persist across reopen");
 }
 
 #[test]
 fn drum_map_setup_opens_from_hitsounds_mode_and_fits_cramped_viewport() {
     let scratch = Scratch::new("kittest-drum-map-cramped");
-    let map_path = copy_fixture_map(
-        &scratch,
-        "synthetic/custom-samples-and-edges.osu",
-        "dawsu! - Cramped Setup (Tests) [Test].osu",
-    );
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Cramped Setup (Tests) [Test].osu");
 
     let mut harness = build_harness_with_size(&scratch, CRAMPED_SIZE);
     open_copied_map(&mut harness, map_path);
@@ -290,11 +211,7 @@ fn drum_map_setup_opens_from_hitsounds_mode_and_fits_cramped_viewport() {
 #[test]
 fn drum_map_midi_columns_toggle() {
     let scratch = Scratch::new("kittest-drum-map-midi-columns");
-    let map_path = copy_fixture_map(
-        &scratch,
-        "synthetic/custom-samples-and-edges.osu",
-        "dawsu! - Drum Setup (Tests) [Test].osu",
-    );
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Setup (Tests) [Test].osu");
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, map_path);
     harness.state_mut().drum_ui.setup = true;
@@ -357,11 +274,21 @@ fn drums_lane_header_drag_reorders_drum_rows() {
     };
     harness.input_mut().events.push(egui::Event::PointerMoved(from));
     harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
     harness.run_steps(2);
     harness.input_mut().events.push(egui::Event::PointerMoved(to));
     harness.run_steps(2);
-    harness.input_mut().events.push(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
     harness.run_steps(4);
     let after = lane_names(&harness);
     assert_eq!(after[0], before[1], "row 1 moves up: {before:?} -> {after:?}");
@@ -380,7 +307,15 @@ fn alt_k_musical_typing_plays_visible_rows_in_hitsounds() {
     assert!(!harness.state().app.tap_recording_armed());
     let third = {
         let s = harness.state();
-        let visible: Vec<usize> = s.lanes.header.iter().filter_map(|h| match h { crate::lanes::HeaderRow::Lane(i) => Some(s.lanes.rows[*i].scene_row), _ => None }).collect();
+        let visible: Vec<usize> = s
+            .lanes
+            .header
+            .iter()
+            .filter_map(|h| match h {
+                crate::lanes::HeaderRow::Lane(i) => Some(s.lanes.rows[*i].scene_row),
+                _ => None,
+            })
+            .collect();
         assert!(visible.len() >= 3, "need three visible lanes, got {visible:?}");
         visible[2]
     };
@@ -404,7 +339,8 @@ fn musical_typing_chip_shows_state_and_keysounds_turns_it_off() {
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, map_path);
     harness.run_steps(3);
-    let chip = |h: &egui_kittest::Harness<'_, crate::Native>| h.query_by_role_and_label(egui::accesskit::Role::Button, "Typing").map(|n| n.accesskit_node().toggled());
+    let chip =
+        |h: &egui_kittest::Harness<'_, crate::Native>| h.query_by_role_and_label(egui::accesskit::Role::Button, "Typing").map(|n| n.accesskit_node().toggled());
     assert_eq!(chip(&harness), None, "no chip while typing is off");
     harness.key_press_modifiers(egui::Modifiers::ALT, egui::Key::K);
     harness.run_steps(2);
@@ -461,11 +397,7 @@ fn drum_map_setup_from_hitsounds_mode_applies_a_seeded_sample_preset() {
 fn applies_a_seeded_sample_preset(scratch_name: &str, via_drums_mode: bool) {
     use dawsu_hitsounding::drums::{DrumAudio, DrumMap, DrumRow, write_dawsudrum};
     let scratch = Scratch::new(scratch_name);
-    let map_path = copy_fixture_map(
-        &scratch,
-        "synthetic/custom-samples-and-edges.osu",
-        "dawsu! - Sample Presets (Tests) [Test].osu",
-    );
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Sample Presets (Tests) [Test].osu");
     // One sample for each hit sound of each set, so the preset fits whatever rows the kit has.
     let mut rows = Vec::new();
     let mut audio = Vec::new();

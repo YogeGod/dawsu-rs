@@ -46,7 +46,16 @@ impl Composer {
     /// moment) as one undo step, selects the hits it added, and returns the placement's id. None,
     /// with no undo step, when the set is already placed there.
     #[allow(clippy::too_many_arguments)]
-    pub fn place_sound_set(&mut self, time: f64, set_id: &str, set_digest: &str, gain: i32, hits: &[SoundSetHit], hitnormal: SetHitnormal, tolerance: f64) -> Option<u64> {
+    pub fn place_sound_set(
+        &mut self,
+        time: f64,
+        set_id: &str,
+        set_digest: &str,
+        gain: i32,
+        hits: &[SoundSetHit],
+        hitnormal: SetHitnormal,
+        tolerance: f64,
+    ) -> Option<u64> {
         if self.is_set_placed_at(time, set_id, tolerance) {
             return None;
         }
@@ -57,7 +66,12 @@ impl Composer {
             let moment = destination_at(h, time, volume, tolerance);
             // Hitnormals another set placed here belong to that set and stay.
             let kept = h.placed_lanes(moment);
-            let own: Vec<_> = h.moment(moment).hits().filter(|lane| is_hitnormal(lane) && !kept.contains(*lane) && !hits.iter().any(|(_, set_lane, _)| set_lane == *lane)).cloned().collect();
+            let own: Vec<_> = h
+                .moment(moment)
+                .hits()
+                .filter(|lane| is_hitnormal(lane) && !kept.contains(*lane) && !hits.iter().any(|(_, set_lane, _)| set_lane == *lane))
+                .cloned()
+                .collect();
             match &hitnormal {
                 SetHitnormal::Keep => {}
                 SetHitnormal::ReplaceWithSet => {
@@ -87,7 +101,12 @@ impl Composer {
                 self.lanes.push(lane.clone());
             }
         }
-        let added: Vec<_> = self.hitsounds().placements().iter().find(|p| p.id == id).into_iter()
+        let added: Vec<_> = self
+            .hitsounds()
+            .placements()
+            .iter()
+            .find(|p| p.id == id)
+            .into_iter()
             .flat_map(|p| p.applied.iter().filter(|a| a.added).map(|a| HitKey { moment: moment.0, lane: a.lane.clone() }))
             .collect();
         self.selected.replace(added);
@@ -160,9 +179,12 @@ impl Composer {
     pub fn selected_placement(&self) -> Option<u64> {
         let h = self.hitsounds();
         let selected = self.selected.items();
-        h.placements().iter().rev().filter(|p| h.is_placement_live(p)).find(|p| {
-            p.applied.iter().any(|a| a.added && selected.contains(&HitKey { moment: p.moment.0, lane: a.lane.clone() }))
-        }).map(|p| p.id)
+        h.placements()
+            .iter()
+            .rev()
+            .filter(|p| h.is_placement_live(p))
+            .find(|p| p.applied.iter().any(|a| a.added && selected.contains(&HitKey { moment: p.moment.0, lane: a.lane.clone() })))
+            .map(|p| p.id)
     }
 
     fn add_rows<'a>(&mut self, lanes: impl Iterator<Item = &'a SampleIdentity>) {

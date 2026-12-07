@@ -50,10 +50,7 @@ fn canonical_layout_key(id: &SampleIdentity) -> String {
 /// Syncs `doc.lane_layout.lane_colours` from `Hitsounds.lane_colors`. Returns `true` if changed.
 pub(crate) fn sync_document_lane_colours(doc: &mut Document) -> bool {
     let projected = projected_lane_colours(doc);
-    let current = doc
-        .lane_layout
-        .as_ref()
-        .map(|l| &l.lane_colours);
+    let current = doc.lane_layout.as_ref().map(|l| &l.lane_colours);
     if current == Some(&projected) || (current.is_none() && projected.is_empty()) {
         return false;
     }
@@ -70,24 +67,13 @@ pub(crate) fn collect_project_hit_colors(hits: &Hitsounds) -> Option<Vec<Project
     for (idx, moment) in hits.moments().iter().enumerate() {
         let time = moment.time().ms();
         for (lane, hex) in moment.hit_colors() {
-            entries.push(ProjectHitColor {
-                time,
-                lane: project::lane_key(lane),
-                color: hex.to_owned(),
-                moment_ordinal: Some(idx),
-            });
+            entries.push(ProjectHitColor { time, lane: project::lane_key(lane), color: hex.to_owned(), moment_ordinal: Some(idx) });
         }
     }
     if entries.is_empty() {
         return None;
     }
-    entries.sort_by(|a, b| {
-        a.time
-            .to_bits()
-            .cmp(&b.time.to_bits())
-            .then_with(|| a.moment_ordinal.cmp(&b.moment_ordinal))
-            .then_with(|| a.lane.cmp(&b.lane))
-    });
+    entries.sort_by(|a, b| a.time.to_bits().cmp(&b.time.to_bits()).then_with(|| a.moment_ordinal.cmp(&b.moment_ordinal)).then_with(|| a.lane.cmp(&b.lane)));
     Some(entries)
 }
 
@@ -133,26 +119,16 @@ pub(crate) fn restore_colors_on_open(doc: &mut Document, session: Option<&Sessio
                 let target_idx = entry
                     .moment_ordinal
                     .filter(|&idx| {
-                        hits.moments().get(idx).is_some_and(|m| {
-                            m.time().ms().to_bits() == entry.time.to_bits()
-                                && m.has_hit(&lane)
-                                && m.hit_color(&lane).is_none()
-                        })
+                        hits.moments()
+                            .get(idx)
+                            .is_some_and(|m| m.time().ms().to_bits() == entry.time.to_bits() && m.has_hit(&lane) && m.hit_color(&lane).is_none())
                     })
                     .or_else(|| {
                         hits.moments()
                             .iter()
                             .enumerate()
-                            .filter(|(_, m)| {
-                                (m.time().ms() - entry.time).abs() <= 1.0
-                                    && m.has_hit(&lane)
-                                    && m.hit_color(&lane).is_none()
-                            })
-                            .min_by(|(_, a), (_, b)| {
-                                (a.time().ms() - entry.time)
-                                    .abs()
-                                    .total_cmp(&(b.time().ms() - entry.time).abs())
-                            })
+                            .filter(|(_, m)| (m.time().ms() - entry.time).abs() <= 1.0 && m.has_hit(&lane) && m.hit_color(&lane).is_none())
+                            .min_by(|(_, a), (_, b)| (a.time().ms() - entry.time).abs().total_cmp(&(b.time().ms() - entry.time).abs()))
                             .map(|(idx, _)| idx)
                     });
                 if let Some(idx) = target_idx {
@@ -169,10 +145,7 @@ impl Application {
     pub(crate) fn snapshot_colors_for_history(&self) -> Option<ColorHistorySnapshot> {
         let hits = self.document.as_ref()?.composer.hitsounds();
         Some(ColorHistorySnapshot {
-            lane_colors: hits
-                .lane_colors()
-                .map(|(k, v)| (k.clone(), v.to_owned()))
-                .collect(),
+            lane_colors: hits.lane_colors().map(|(k, v)| (k.clone(), v.to_owned())).collect(),
             hit_colors: collect_project_hit_colors(hits),
         })
     }
@@ -186,10 +159,7 @@ impl Application {
                 return;
             };
             let hits = doc.composer.hitsounds();
-            let now_lane: BTreeMap<SampleIdentity, String> = hits
-                .lane_colors()
-                .map(|(k, v)| (k.clone(), v.to_owned()))
-                .collect();
+            let now_lane: BTreeMap<SampleIdentity, String> = hits.lane_colors().map(|(k, v)| (k.clone(), v.to_owned())).collect();
             let now_hit = collect_project_hit_colors(hits);
             let diff = now_lane != before.lane_colors || now_hit != before.hit_colors;
             if diff {
@@ -206,33 +176,21 @@ impl Application {
     /// Sets or clears custom track colors for one or more lanes (by `SceneLane::colour_key` /
     /// `project::lane_key`) as one undoable view step (`affects_save = false`) and persists to
     /// `SessionSettings` immediately via `safe_write`.
-    pub fn set_lanes_color(
-        &mut self,
-        colour_keys: &[String],
-        color: Option<&str>,
-    ) -> Result<bool, String> {
+    pub fn set_lanes_color(&mut self, colour_keys: &[String], color: Option<&str>) -> Result<bool, String> {
         if self.busy || self.is_stroke_open() {
             return Err("Finish the current edit before changing track colors.".into());
         }
         let normalized = match color {
-            Some(raw) => Some(
-                normalize_hex_color(raw)
-                    .ok_or_else(|| format!("Invalid hex color {raw:?}; expected #rrggbb."))?,
-            ),
+            Some(raw) => Some(normalize_hex_color(raw).ok_or_else(|| format!("Invalid hex color {raw:?}; expected #rrggbb."))?),
             None => None,
         };
-        let identities: Vec<SampleIdentity> = colour_keys
-            .iter()
-            .filter_map(|k| project::lane_identity(k))
-            .collect();
+        let identities: Vec<SampleIdentity> = colour_keys.iter().filter_map(|k| project::lane_identity(k)).collect();
         if identities.is_empty() {
             return Ok(false);
         }
         let changed = {
             let doc = self.document.as_mut().ok_or("Open a difficulty first.")?;
-            let changed = doc
-                .composer
-                .set_lanes_color(&identities, normalized.as_deref());
+            let changed = doc.composer.set_lanes_color(&identities, normalized.as_deref());
             if changed {
                 sync_document_lane_colours(doc);
             }
@@ -252,10 +210,7 @@ impl Application {
             return Err("Finish the current edit before changing event colors.".into());
         }
         let normalized = match color {
-            Some(raw) => Some(
-                normalize_hex_color(raw)
-                    .ok_or_else(|| format!("Invalid hex color {raw:?}; expected #rrggbb."))?,
-            ),
+            Some(raw) => Some(normalize_hex_color(raw).ok_or_else(|| format!("Invalid hex color {raw:?}; expected #rrggbb."))?),
             None => None,
         };
         let changed = {
@@ -281,15 +236,10 @@ impl Application {
         let moments = doc.composer.hitsounds().moments();
         let mut iter = items.iter().filter_map(|k| {
             let m = moments.get(k.moment)?;
-            m.has_hit(&k.lane)
-                .then(|| m.hit_color(&k.lane).and_then(parse_hex_rgb))
+            m.has_hit(&k.lane).then(|| m.hit_color(&k.lane).and_then(parse_hex_rgb))
         });
         let first = iter.next()?;
-        if iter.all(|c| c == first) {
-            Some(first)
-        } else {
-            Some(None)
-        }
+        if iter.all(|c| c == first) { Some(first) } else { Some(None) }
     }
 
     /// Legacy compatibility bridge: when a caller updates `LaneLayout::lane_colours` directly via

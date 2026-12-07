@@ -20,32 +20,92 @@ pub enum Ask {
 
 /// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
 pub const WINDOWS: [&str; 35] = [
-    "separateDrumsAi", "attachDrumStem", "clearDrumStem", "preferences", "folders", "startScreen", "export", "quickStart",
-    "audioOutput", "keysounds", "drumMap", "openFromOsu", "openCrashLogs", "helpWiki", "helpFaq", "helpBugReport", "revertOriginal", "undoRevert", "copyHitsounds", "importMidi", "sharedBase", "addLane", "timeSignatures",
-    "fit", "deleteActiveLane", "openKeysoundProject", "saveKeysoundProject",
-    "exportMidi", "importManiaHitsounds", "reloadInOsu",
-    "placeSoundSet", "saveSoundSet", "soundSetPlacement", "viewSettings", "mapsetOverview",
+    "separateDrumsAi",
+    "attachDrumStem",
+    "clearDrumStem",
+    "preferences",
+    "folders",
+    "startScreen",
+    "export",
+    "quickStart",
+    "audioOutput",
+    "keysounds",
+    "drumMap",
+    "openFromOsu",
+    "openCrashLogs",
+    "helpWiki",
+    "helpFaq",
+    "helpBugReport",
+    "revertOriginal",
+    "undoRevert",
+    "copyHitsounds",
+    "importMidi",
+    "sharedBase",
+    "addLane",
+    "timeSignatures",
+    "fit",
+    "deleteActiveLane",
+    "openKeysoundProject",
+    "saveKeysoundProject",
+    "exportMidi",
+    "importManiaHitsounds",
+    "reloadInOsu",
+    "placeSoundSet",
+    "saveSoundSet",
+    "soundSetPlacement",
+    "viewSettings",
+    "mapsetOverview",
 ];
 
 /// The rows that work with no difficulty open (`enabled: "idle"` in Tauri `commands.js`, plus `quickStart`).
-const WITHOUT_MAP: [&str; 11] = [
-    "preferences", "folders", "quickStart", "openFromOsu", "openCrashLogs",
-    "helpWiki", "helpFaq", "helpBugReport", "audioOutput", "importOsz", "shortcuts",
-];
+const WITHOUT_MAP: [&str; 11] =
+    ["preferences", "folders", "quickStart", "openFromOsu", "openCrashLogs", "helpWiki", "helpFaq", "helpBugReport", "audioOutput", "importOsz", "shortcuts"];
 
 /// Rows whose Tauri `enabled` rule is `"document"` (need a map and no running job; stay on in Keysounds mode and mid-stroke).
 const DOCUMENT_ROWS: [&str; 12] = [
-    "importMidi", "importManiaHitsounds", "exportMidi", "openKeysoundProject", "saveKeysoundProject",
-    "reloadInOsu", "export", "tapRecord", "separateDrumsAi", "attachDrumStem", "keysounds", "mapPreview",
+    "importMidi",
+    "importManiaHitsounds",
+    "exportMidi",
+    "openKeysoundProject",
+    "saveKeysoundProject",
+    "reloadInOsu",
+    "export",
+    "tapRecord",
+    "separateDrumsAi",
+    "attachDrumStem",
+    "keysounds",
+    "mapPreview",
 ];
 
 /// Rows that stay enabled in Keysounds mode under the default `"edit"` rule (Tauri `keysoundsSafe` in `commands.js`).
 const KEYSOUNDS_SAFE: [&str; 27] = [
-    "openFolder", "save", "startScreen",
-    "play", "stop", "goToStart", "goToEnd", "playbackStart", "returnOnStop", "follow", "cycle", "playLocatorRange", "speed", "muteSong",
+    "openFolder",
+    "save",
+    "startScreen",
+    "play",
+    "stop",
+    "goToStart",
+    "goToEnd",
+    "playbackStart",
+    "returnOnStop",
+    "follow",
+    "cycle",
+    "playLocatorRange",
+    "speed",
+    "muteSong",
     "skinSoundsOnly",
     "difficulty",
-    "browser", "inspector", "volumePanel", "laneNames", "compactToolbar", "songWaveform", "objectLines", "zoomIn", "zoomOut", "fit", "viewSettings",
+    "browser",
+    "inspector",
+    "volumePanel",
+    "laneNames",
+    "compactToolbar",
+    "songWaveform",
+    "objectLines",
+    "zoomIn",
+    "zoomOut",
+    "fit",
+    "viewSettings",
 ];
 
 /// Tauri's `PLAYBACK_SPEEDS`.
@@ -181,8 +241,20 @@ pub fn enabled(id: &str, has_map: bool, r: &Rules) -> bool {
         "cut" | "copy" | "delete" | "duplicate" | "quantize" | "repeat" | "saveSoundSet" => edit_hits && r.selection > 0,
         "editRange" => edit_hits && r.range,
         "soundSetPlacement" => edit_hits && r.placement,
-        "undo" => if r.keys_mode { !r.busy_job && r.keys_can_undo } else { edit && r.history_position != 0 },
-        "redo" => if r.keys_mode { !r.busy_job && r.keys_can_redo } else { edit && r.history_position != r.history_len },
+        "undo" => {
+            if r.keys_mode {
+                !r.busy_job && r.keys_can_undo
+            } else {
+                edit && r.history_position != 0
+            }
+        }
+        "redo" => {
+            if r.keys_mode {
+                !r.busy_job && r.keys_can_redo
+            } else {
+                edit && r.history_position != r.history_len
+            }
+        }
         "deleteActiveLane" => edit_hits && r.active_lane_deletable,
         "toggleStemMonitor" | "clearDrumStem" => edit && r.stem_loaded,
         "revertOriginal" => edit_hits && r.original_snapshot,
@@ -199,17 +271,52 @@ pub fn enabled(id: &str, has_map: bool, r: &Rules) -> bool {
 /// already changed; Keysounds goes to the editor.
 const OVERVIEW_ON: &[&str] = &[
     // File
-    "openMap", "openFromOsu", "importOsz", "openFolder", "save", "export", "startScreen", "folders", "preferences",
+    "openMap",
+    "openFromOsu",
+    "importOsz",
+    "openFolder",
+    "save",
+    "export",
+    "startScreen",
+    "folders",
+    "preferences",
     // Playback
-    "play", "stop", "goToStart", "goToEnd", "playbackStart", "returnOnStop", "follow", "speed", "muteSong", "audioOutput",
+    "play",
+    "stop",
+    "goToStart",
+    "goToEnd",
+    "playbackStart",
+    "returnOnStop",
+    "follow",
+    "speed",
+    "muteSong",
+    "audioOutput",
     "skinSoundsOnly",
     // Map
-    "difficulty", "keysounds", "previousBookmark", "nextBookmark",
+    "difficulty",
+    "keysounds",
+    "previousBookmark",
+    "nextBookmark",
     // View
-    "inspector", "browser", "volumePanel", "mapPreview", "laneNames", "compactToolbar", "songWaveform", "mapsetOverview",
-    "soundFirst", "objectLines", "usedOnly", "viewSettings",
+    "inspector",
+    "browser",
+    "volumePanel",
+    "mapPreview",
+    "laneNames",
+    "compactToolbar",
+    "songWaveform",
+    "mapsetOverview",
+    "soundFirst",
+    "objectLines",
+    "usedOnly",
+    "viewSettings",
     // Help
-    "quickStart", "shortcuts", "helpWiki", "helpFaq", "helpBugReport", "openCrashLogs",
+    "quickStart",
+    "shortcuts",
+    "helpWiki",
+    "helpFaq",
+    "helpBugReport",
+    "openCrashLogs",
 ];
 
 /// Whether a menu row may run while the Overview screen shows (the handlers check it too).
@@ -219,10 +326,8 @@ pub(crate) fn overview_allows(id: &str) -> bool {
 
 /// Exact width of the top-level menu labels + 14 px gaps so `egui::MenuBar` hugs its content cleanly.
 pub fn bar_width(ui: &egui::Ui) -> f32 {
-    let labels: f32 = MENUS
-        .iter()
-        .map(|(title, _)| ui.painter().layout_no_wrap((*title).into(), egui::FontId::proportional(13.0), egui::Color32::WHITE).size().x)
-        .sum();
+    let labels: f32 =
+        MENUS.iter().map(|(title, _)| ui.painter().layout_no_wrap((*title).into(), egui::FontId::proportional(13.0), egui::Color32::WHITE).size().x).sum();
     let gaps = 14.0 * MENUS.len().saturating_sub(1) as f32;
     (labels + gaps + 2.0).ceil()
 }
@@ -408,10 +513,14 @@ mod tests {
         let scratch = Scratch::new("native-menus");
         let app = Application::with_data_root(scratch.path("data"));
         let catalogue: Vec<String> = app.shortcuts().into_iter().map(|(id, _, _)| id.to_string()).collect();
-        let named: Vec<&str> = MENUS.iter().flat_map(|(_, rows)| rows.iter()).filter_map(|row| match row {
-            Row::Item { command: Some(c), .. } => Some(*c),
-            _ => None,
-        }).collect();
+        let named: Vec<&str> = MENUS
+            .iter()
+            .flat_map(|(_, rows)| rows.iter())
+            .filter_map(|row| match row {
+                Row::Item { command: Some(c), .. } => Some(*c),
+                _ => None,
+            })
+            .collect();
         assert!(named.len() > 20, "the menus name commands");
         for command in named {
             assert!(catalogue.iter().any(|id| id == command), "{command} is not in the catalogue");
@@ -512,17 +621,60 @@ mod tests {
     #[test]
     fn overview_leaves_only_read_only_rows_on() {
         let allowed = [
-            "openMap", "openFromOsu", "importOsz", "openFolder", "save", "export", "startScreen", "folders", "preferences",
-            "play", "stop", "goToStart", "goToEnd", "playbackStart", "returnOnStop", "follow", "speed", "muteSong", "audioOutput",
+            "openMap",
+            "openFromOsu",
+            "importOsz",
+            "openFolder",
+            "save",
+            "export",
+            "startScreen",
+            "folders",
+            "preferences",
+            "play",
+            "stop",
+            "goToStart",
+            "goToEnd",
+            "playbackStart",
+            "returnOnStop",
+            "follow",
+            "speed",
+            "muteSong",
+            "audioOutput",
             "skinSoundsOnly",
-            "difficulty", "keysounds", "previousBookmark", "nextBookmark",
-            "inspector", "browser", "volumePanel", "mapPreview", "laneNames", "compactToolbar", "songWaveform", "mapsetOverview",
-            "soundFirst", "objectLines", "usedOnly", "viewSettings",
-            "quickStart", "shortcuts", "helpWiki", "helpFaq", "helpBugReport", "openCrashLogs",
+            "difficulty",
+            "keysounds",
+            "previousBookmark",
+            "nextBookmark",
+            "inspector",
+            "browser",
+            "volumePanel",
+            "mapPreview",
+            "laneNames",
+            "compactToolbar",
+            "songWaveform",
+            "mapsetOverview",
+            "soundFirst",
+            "objectLines",
+            "usedOnly",
+            "viewSettings",
+            "quickStart",
+            "shortcuts",
+            "helpWiki",
+            "helpFaq",
+            "helpBugReport",
+            "openCrashLogs",
         ];
         let most = Rules {
-            selection: 3, range: true, placement: true, history_position: 1, history_len: 2, stem_loaded: true,
-            active_lane_deletable: true, original_snapshot: true, undo_revert: true, ..Rules::default()
+            selection: 3,
+            range: true,
+            placement: true,
+            history_position: 1,
+            history_len: 2,
+            stem_loaded: true,
+            active_lane_deletable: true,
+            original_snapshot: true,
+            undo_revert: true,
+            ..Rules::default()
         };
         let rows = MENUS.iter().flat_map(|(_, rows)| rows.iter()).filter_map(|row| match row {
             Row::Item { id, .. } => Some(*id),
@@ -533,7 +685,8 @@ mod tests {
             assert_eq!(on, allowed.contains(&id), "{id} on the Overview");
             assert_eq!(overview_allows(id), allowed.contains(&id), "{id} handler guard");
         }
-        for id in ["importMidi", "importManiaHitsounds", "copyHitsounds", "timeSignatures", "generate", "addBookmark", "addLane", "tapRecord", "undo", "paste"] {
+        for id in ["importMidi", "importManiaHitsounds", "copyHitsounds", "timeSignatures", "generate", "addBookmark", "addLane", "tapRecord", "undo", "paste"]
+        {
             assert!(!enabled(id, true, &Rules { overview: true, ..most }), "{id} edits the map");
         }
     }

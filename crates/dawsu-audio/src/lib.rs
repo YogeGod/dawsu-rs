@@ -27,10 +27,7 @@ pub use pdc::{DelayLine, PdcEdgeDelay, PdcNode, PdcPlan, compute_pdc};
 pub use probe::{AudioCodec, AudioFileMetadata, probe_metadata};
 pub use ring::{CachePadded, SpscConsumer, SpscProducer, spsc_ring};
 pub use telemetry::AudioTelemetryHandle;
-use telemetry::{
-    AudioTelemetry, LISTEN_PROGRESS_IDLE, pack_f32_pair, pack_listen_progress, unpack_f32_pair,
-    unpack_listen_progress,
-};
+use telemetry::{AudioTelemetry, LISTEN_PROGRESS_IDLE, pack_f32_pair, pack_listen_progress, unpack_f32_pair, unpack_listen_progress};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -108,9 +105,13 @@ impl Drop for NativeStream {
 }
 
 enum OutputStream {
-    System { _stream: cpal::Stream },
+    System {
+        _stream: cpal::Stream,
+    },
     #[cfg(windows)]
-    Native { _stream: NativeStream },
+    Native {
+        _stream: NativeStream,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -128,9 +129,7 @@ impl AudioClip {
         let mut peaks: Vec<f32> = (0..bars)
             .map(|bar| {
                 let (from, to) = (bar * frames / bars, (bar + 1) * frames / bars);
-                self.samples[from * channels..to * channels]
-                    .iter()
-                    .fold(0.0f32, |loudest, sample| loudest.max(sample.abs()))
+                self.samples[from * channels..to * channels].iter().fold(0.0f32, |loudest, sample| loudest.max(sample.abs()))
             })
             .collect();
         let loudest = peaks.iter().copied().fold(0.0, f32::max);
@@ -140,9 +139,7 @@ impl AudioClip {
         peaks
     }
     pub fn duration_ms(&self) -> f64 {
-        self.samples.len() as f64 * 1000.0
-            / self.channels.max(1) as f64
-            / self.sample_rate.max(1) as f64
+        self.samples.len() as f64 * 1000.0 / self.channels.max(1) as f64 / self.sample_rate.max(1) as f64
     }
     fn sample(&self, frame: f64, channel: usize) -> f32 {
         if frame < 0.0 || !frame.is_finite() {
@@ -152,20 +149,8 @@ impl AudioClip {
         let part = frame.fract() as f32;
         let channels = self.channels.max(1);
         let ch = channel.min(channels - 1);
-        let a = self
-            .samples
-            .get(at.saturating_mul(channels).saturating_add(ch))
-            .copied()
-            .unwrap_or(0.0);
-        let b = self
-            .samples
-            .get(
-                at.saturating_add(1)
-                    .saturating_mul(channels)
-                    .saturating_add(ch),
-            )
-            .copied()
-            .unwrap_or(a);
+        let a = self.samples.get(at.saturating_mul(channels).saturating_add(ch)).copied().unwrap_or(0.0);
+        let b = self.samples.get(at.saturating_add(1).saturating_mul(channels).saturating_add(ch)).copied().unwrap_or(a);
         a + (b - a) * part
     }
 }
@@ -176,23 +161,16 @@ pub fn stretch(audio: &AudioClip, speed: f64) -> Result<Arc<AudioClip>, String> 
     }
     let frames = audio.samples.len() / audio.channels.max(1);
     let frames = (frames as f64 / speed).round() as usize;
-    let count = frames
-        .checked_mul(audio.channels)
-        .ok_or("Stretched audio is too large")?;
+    let count = frames.checked_mul(audio.channels).ok_or("Stretched audio is too large")?;
     if count > 300_000_000 {
         return Err("This song is too large for the current offline speed cache".into());
     }
     let mut output = vec![0.0; count];
-    let mut processor =
-        signalsmith_stretch::Stretch::preset_default(audio.channels as u32, audio.sample_rate);
+    let mut processor = signalsmith_stretch::Stretch::preset_default(audio.channels as u32, audio.sample_rate);
     if !processor.exact(&audio.samples, &mut output) {
         return Err("The time stretcher could not process this audio".into());
     }
-    Ok(Arc::new(AudioClip {
-        samples: output,
-        channels: audio.channels,
-        sample_rate: audio.sample_rate,
-    }))
+    Ok(Arc::new(AudioClip { samples: output, channels: audio.channels, sample_rate: audio.sample_rate }))
 }
 
 pub const STRIP_DRY: u32 = 0;
@@ -230,10 +208,7 @@ impl CueIndex {
         let leaves = cues.len().div_ceil(Self::BLOCK).next_power_of_two();
         let mut max_end = vec![f64::NEG_INFINITY; 2 * leaves];
         for (i, block) in cues.chunks(Self::BLOCK).enumerate() {
-            max_end[leaves + i] = block
-                .iter()
-                .map(|c| cue_end(c, speed))
-                .fold(f64::NEG_INFINITY, f64::max);
+            max_end[leaves + i] = block.iter().map(|c| cue_end(c, speed)).fold(f64::NEG_INFINITY, f64::max);
         }
         for i in (1..leaves).rev() {
             max_end[i] = max_end[i * 2].max(max_end[i * 2 + 1]);
@@ -241,14 +216,7 @@ impl CueIndex {
         Self { max_end, leaves }
     }
 
-    fn overlaps(
-        &self,
-        cues: &[ScheduledSound],
-        limit: usize,
-        time: f64,
-        speed: f64,
-        out: &mut Vec<usize>,
-    ) {
+    fn overlaps(&self, cues: &[ScheduledSound], limit: usize, time: f64, speed: f64, out: &mut Vec<usize>) {
         if self.leaves == 0 {
             return;
         }
@@ -264,10 +232,7 @@ impl CueIndex {
                 if first >= limit {
                     break;
                 }
-                out.extend(
-                    (first..limit.min(first + Self::BLOCK))
-                        .filter(|&i| time < cue_end(&cues[i], speed)),
-                );
+                out.extend((first..limit.min(first + Self::BLOCK)).filter(|&i| time < cue_end(&cues[i], speed)));
             }
             while node > 1 && node % 2 == 1 {
                 node /= 2;
@@ -300,10 +265,7 @@ impl MasterLimiter {
     fn new(sample_rate: u32) -> Self {
         let rate = f64::from(sample_rate.max(1));
         let release_coeff = (1.0 - (-1.0 / (Self::RELEASE_SECS * rate)).exp()) as f32;
-        Self {
-            gain: 1.0,
-            release_coeff,
-        }
+        Self { gain: 1.0, release_coeff }
     }
 
     fn reset(&mut self) {
@@ -322,11 +284,7 @@ impl MasterLimiter {
                 peak = mag;
             }
         }
-        let target = if peak > Self::CEILING {
-            Self::CEILING / peak
-        } else {
-            1.0
-        };
+        let target = if peak > Self::CEILING { Self::CEILING / peak } else { 1.0 };
         if target < self.gain {
             self.gain = target;
         } else if self.gain < 1.0 {
@@ -338,11 +296,7 @@ impl MasterLimiter {
         if self.gain < 1.0 {
             for sample in frame.iter_mut() {
                 let scaled = *sample * self.gain;
-                *sample = if scaled.is_finite() {
-                    scaled.clamp(-Self::CEILING, Self::CEILING)
-                } else {
-                    0.0
-                };
+                *sample = if scaled.is_finite() { scaled.clamp(-Self::CEILING, Self::CEILING) } else { 0.0 };
             }
         }
     }
@@ -353,11 +307,7 @@ const MAX_PLAYBACK_SPEED: f64 = 2.0;
 
 #[inline]
 fn clamp_speed(speed: f64) -> f64 {
-    if speed.is_finite() && speed > 0.0 {
-        speed.clamp(MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED)
-    } else {
-        1.0
-    }
+    if speed.is_finite() && speed > 0.0 { speed.clamp(MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED) } else { 1.0 }
 }
 
 struct SongStretcher {
@@ -385,10 +335,7 @@ impl SongStretcher {
         let in_lat = stretch.input_latency();
         let out_lat = stretch.output_latency();
         // Pre-allocate worst-case buffers off the audio thread (up to 2.0x speed).
-        let max_in_frames = in_lat
-            .max(out_lat.saturating_mul(2))
-            .max(Self::CHUNK_OUT.saturating_mul(2) + 4)
-            .max(128);
+        let max_in_frames = in_lat.max(out_lat.saturating_mul(2)).max(Self::CHUNK_OUT.saturating_mul(2) + 4).max(128);
         let in_buf = vec![0.0; max_in_frames * 2];
         let mut out_buf = vec![0.0; Self::CHUNK_OUT * 2];
         let discard_buf = vec![0.0; out_lat.max(1) * 2];
@@ -423,10 +370,7 @@ impl SongStretcher {
 
     fn fill_input(&mut self, song: &AudioClip, start_frame: f64, count: usize) -> usize {
         let cap_frames = self.in_buf.len() / 2;
-        debug_assert!(
-            count <= cap_frames,
-            "SongStretcher::in_buf capacity exceeded ({count} > {cap_frames})"
-        );
+        debug_assert!(count <= cap_frames, "SongStretcher::in_buf capacity exceeded ({count} > {cap_frames})");
         let frames = count.min(cap_frames);
         let ratio = song.sample_rate as f64 / self.sample_rate as f64;
         for i in 0..frames {
@@ -459,16 +403,10 @@ impl SongStretcher {
 
         if out_lat > 0 {
             let discard_frames = out_lat.min(self.discard_buf.len() / 2);
-            debug_assert!(
-                out_lat <= self.discard_buf.len() / 2,
-                "SongStretcher::discard_buf capacity exceeded"
-            );
+            debug_assert!(out_lat <= self.discard_buf.len() / 2, "SongStretcher::discard_buf capacity exceeded");
             let req_discard_in = (discard_frames as f64 * speed).round() as usize;
             let discard_in = self.fill_input(song, self.read_frame, req_discard_in);
-            self.stretch.process(
-                &self.in_buf[..discard_in * 2],
-                &mut self.discard_buf[..discard_frames * 2],
-            );
+            self.stretch.process(&self.in_buf[..discard_in * 2], &mut self.discard_buf[..discard_frames * 2]);
             self.read_frame += discard_in as f64;
         }
 
@@ -484,11 +422,7 @@ impl SongStretcher {
     fn next_frame(&mut self, song: &AudioClip, song_time_ms: f64, speed: f64) -> [f32; 2] {
         let speed = clamp_speed(speed);
         let song_ptr = song as *const AudioClip as usize;
-        if !self.primed
-            || self.primed_song_ptr != song_ptr
-            || (self.primed_speed - speed).abs() > 1e-6
-            || (song_time_ms - self.expected_song_ms).abs() > 2.0
-        {
+        if !self.primed || self.primed_song_ptr != song_ptr || (self.primed_speed - speed).abs() > 1e-6 || (song_time_ms - self.expected_song_ms).abs() > 2.0 {
             self.prime(song, song_time_ms, speed);
         }
 
@@ -498,10 +432,7 @@ impl SongStretcher {
             self.in_frac = in_exact - req_in as f64;
             let in_frames = self.fill_input(song, self.read_frame, req_in);
             self.read_frame += in_frames as f64;
-            self.stretch.process(
-                &self.in_buf[..in_frames * 2],
-                &mut self.out_buf[..Self::CHUNK_OUT * 2],
-            );
+            self.stretch.process(&self.in_buf[..in_frames * 2], &mut self.out_buf[..Self::CHUNK_OUT * 2]);
             self.out_pos = 0;
             self.out_len = Self::CHUNK_OUT;
         }
@@ -517,24 +448,10 @@ impl SongStretcher {
 ///
 /// Implementations run on the audio output thread and must not block, lock, or allocate.
 pub trait LiveAudioSource: Send {
-    fn process_block(
-        &mut self,
-        left: &mut [f32],
-        right: &mut [f32],
-        sample_rate: u32,
-        is_playing: bool,
-    );
+    fn process_block(&mut self, left: &mut [f32], right: &mut [f32], sample_rate: u32, is_playing: bool);
 
     /// Timeline-aware stereo block processing; defaults to `process_block`.
-    fn process_timeline_block(
-        &mut self,
-        left: &mut [f32],
-        right: &mut [f32],
-        sample_rate: u32,
-        is_playing: bool,
-        _position_ms: f64,
-        _speed: f64,
-    ) {
+    fn process_timeline_block(&mut self, left: &mut [f32], right: &mut [f32], sample_rate: u32, is_playing: bool, _position_ms: f64, _speed: f64) {
         self.process_block(left, right, sample_rate, is_playing);
     }
 
@@ -554,16 +471,7 @@ const MAX_DYNAMIC_PDC_DELAY: usize = 8192;
 /// Implementations run on the audio output thread and must not block, lock, or allocate.
 pub trait AudioEffectProcessor: Send {
     #[allow(clippy::too_many_arguments)]
-    fn process_block(
-        &mut self,
-        left: &mut [f32],
-        right: &mut [f32],
-        sample_rate: u32,
-        is_playing: bool,
-        position_ms: f64,
-        speed: f64,
-        bypassed: bool,
-    );
+    fn process_block(&mut self, left: &mut [f32], right: &mut [f32], sample_rate: u32, is_playing: bool, position_ms: f64, speed: f64, bypassed: bool);
 
     fn latency_samples(&self) -> u32 {
         0
@@ -634,15 +542,7 @@ impl FxInsertSlot {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn process_block(
-        &mut self,
-        left: &mut [f32],
-        right: &mut [f32],
-        sample_rate: u32,
-        is_playing: bool,
-        position_ms: f64,
-        speed: f64,
-    ) -> bool {
+    fn process_block(&mut self, left: &mut [f32], right: &mut [f32], sample_rate: u32, is_playing: bool, position_ms: f64, speed: f64) -> bool {
         let frames = left.len().min(right.len()).min(self.dry_l.len());
         let bypassed = self.processor.is_bypassed();
         let wet_dry = {
@@ -652,33 +552,16 @@ impl FxInsertSlot {
 
         self.dry_l[..frames].copy_from_slice(&left[..frames]);
         self.dry_r[..frames].copy_from_slice(&right[..frames]);
-        self.dry_delay
-            .process_block(&mut self.dry_l[..frames], &mut self.dry_r[..frames]);
+        self.dry_delay.process_block(&mut self.dry_l[..frames], &mut self.dry_r[..frames]);
 
         if bypassed {
             self.wet_l[..frames].copy_from_slice(&left[..frames]);
             self.wet_r[..frames].copy_from_slice(&right[..frames]);
-            self.processor.process_block(
-                &mut self.wet_l[..frames],
-                &mut self.wet_r[..frames],
-                sample_rate,
-                is_playing,
-                position_ms,
-                speed,
-                true,
-            );
+            self.processor.process_block(&mut self.wet_l[..frames], &mut self.wet_r[..frames], sample_rate, is_playing, position_ms, speed, true);
             left[..frames].copy_from_slice(&self.dry_l[..frames]);
             right[..frames].copy_from_slice(&self.dry_r[..frames]);
         } else {
-            self.processor.process_block(
-                &mut left[..frames],
-                &mut right[..frames],
-                sample_rate,
-                is_playing,
-                position_ms,
-                speed,
-                false,
-            );
+            self.processor.process_block(&mut left[..frames], &mut right[..frames], sample_rate, is_playing, position_ms, speed, false);
             if (wet_dry - 1.0).abs() > 1e-6 {
                 let dry_gain = 1.0 - wet_dry;
                 for i in 0..frames {
@@ -750,38 +633,24 @@ impl MixerFxGraph {
             .iter()
             .map(|strip| pdc::PdcNode {
                 id: strip.id,
-                own_latency: strip
-                    .inserts
-                    .iter()
-                    .fold(0u32, |acc, ins| acc.saturating_add(ins.processor.latency_samples())),
+                own_latency: strip.inserts.iter().fold(0u32, |acc, ins| acc.saturating_add(ins.processor.latency_samples())),
                 outputs: strip.outputs.iter().map(|&(target, _)| target).collect(),
             })
             .collect();
         let plan = pdc::compute_pdc(&pdc_nodes)?;
 
         let find_req = |id: u32, label: &str| -> Result<usize, String> {
-            strips
-                .iter()
-                .position(|strip| strip.id == id)
-                .ok_or_else(|| format!("MixerFxGraph requires {label} strip ({id})"))
+            strips.iter().position(|strip| strip.id == id).ok_or_else(|| format!("MixerFxGraph requires {label} strip ({id})"))
         };
         let dry_idx = find_req(STRIP_DRY, "DRY")?;
         let song_idx = find_req(STRIP_SONG, "SONG")?;
         let _hitsounds_idx = find_req(STRIP_HITSOUNDS, "HITSOUNDS")?;
         let master_idx = find_req(STRIP_MASTER, "MASTER")?;
 
-        let mut strip_lookup: Vec<(u32, usize)> = strips
-            .iter()
-            .enumerate()
-            .map(|(idx, strip)| (strip.id, idx))
-            .collect();
+        let mut strip_lookup: Vec<(u32, usize)> = strips.iter().enumerate().map(|(idx, strip)| (strip.id, idx)).collect();
         strip_lookup.sort_unstable_by_key(|&(id, _)| id);
 
-        let index_of = |id: u32| -> usize {
-            strip_lookup
-                .binary_search_by_key(&id, |&(key, _)| key)
-                .map_or(dry_idx, |pos| strip_lookup[pos].1)
-        };
+        let index_of = |id: u32| -> usize { strip_lookup.binary_search_by_key(&id, |&(key, _)| key).map_or(dry_idx, |pos| strip_lookup[pos].1) };
 
         let mut nodes = Vec::with_capacity(strips.len());
         let mut own_latencies = Vec::with_capacity(strips.len());
@@ -797,11 +666,7 @@ impl MixerFxGraph {
                 let cap = (delay_samples as usize).max(MAX_DYNAMIC_PDC_DELAY);
                 let mut delay = pdc::DelayLine::new(cap, sample_rate);
                 delay.set_delay_immediate(delay_samples as usize);
-                edges.push(FxEdge {
-                    to_idx,
-                    gain: if gain.is_finite() { gain } else { 1.0 },
-                    delay,
-                });
+                edges.push(FxEdge { to_idx, gain: if gain.is_finite() { gain } else { 1.0 }, delay });
                 let from_idx = nodes.len();
                 edge_pairs.push((from_idx, to_idx));
             }
@@ -823,11 +688,7 @@ impl MixerFxGraph {
             });
         }
 
-        let topo_order: Vec<usize> = plan
-            .topo_order
-            .iter()
-            .map(|&id| index_of(id))
-            .collect();
+        let topo_order: Vec<usize> = plan.topo_order.iter().map(|&id| index_of(id)).collect();
         let node_count = nodes.len();
         let edge_count = edges.len();
 
@@ -859,9 +720,7 @@ impl MixerFxGraph {
         if strip_id == STRIP_DRY {
             return self.dry_idx;
         }
-        self.strip_lookup
-            .binary_search_by_key(&strip_id, |&(id, _)| id)
-            .map_or(self.dry_idx, |pos| self.strip_lookup[pos].1)
+        self.strip_lookup.binary_search_by_key(&strip_id, |&(id, _)| id).map_or(self.dry_idx, |pos| self.strip_lookup[pos].1)
     }
 
     fn clear_buffers(&mut self, frames: usize) {
@@ -927,14 +786,7 @@ impl MixerFxGraph {
                 let node = &mut self.nodes[u];
                 let mut strip_latency = 0u32;
                 for slot in &mut node.inserts {
-                    if slot.process_block(
-                        &mut node.buf_l[..frames],
-                        &mut node.buf_r[..frames],
-                        sample_rate,
-                        is_playing,
-                        position_ms,
-                        speed,
-                    ) {
+                    if slot.process_block(&mut node.buf_l[..frames], &mut node.buf_r[..frames], sample_rate, is_playing, position_ms, speed) {
                         any_latency_changed = true;
                     }
                     strip_latency = strip_latency.saturating_add(slot.latency);
@@ -963,8 +815,7 @@ impl MixerFxGraph {
                 self.edge_tmp_l[..frames].copy_from_slice(&self.nodes[u].buf_l[..frames]);
                 self.edge_tmp_r[..frames].copy_from_slice(&self.nodes[u].buf_r[..frames]);
                 let edge = &mut self.edges[edge_idx];
-                edge.delay
-                    .process_block(&mut self.edge_tmp_l[..frames], &mut self.edge_tmp_r[..frames]);
+                edge.delay.process_block(&mut self.edge_tmp_l[..frames], &mut self.edge_tmp_r[..frames]);
                 let gain = edge.gain;
                 let to_idx = edge.to_idx;
                 let target = &mut self.nodes[to_idx];
@@ -987,9 +838,7 @@ impl MixerFxGraph {
         {
             self.total_latency = new_total;
             for (edge_idx, &delay_samples) in self.edge_delay_scratch.iter().enumerate() {
-                self.edges[edge_idx]
-                    .delay
-                    .set_delay_crossfade(delay_samples as usize);
+                self.edges[edge_idx].delay.set_delay_crossfade(delay_samples as usize);
             }
         }
     }
@@ -1077,10 +926,7 @@ impl Mixer {
     }
     /// Replaces the live audio source, returning the previous source so callers
     /// can drop it off the audio thread.
-    pub fn set_live_source(
-        &mut self,
-        source: Option<Box<dyn LiveAudioSource>>,
-    ) -> Option<Box<dyn LiveAudioSource>> {
+    pub fn set_live_source(&mut self, source: Option<Box<dyn LiveAudioSource>>) -> Option<Box<dyn LiveAudioSource>> {
         std::mem::replace(&mut self.live_source, source)
     }
     /// Replaces the active multi-strip FX graph, returning the previous graph for off-thread drop.
@@ -1088,9 +934,7 @@ impl Mixer {
         std::mem::replace(&mut self.fx_graph, graph)
     }
     pub fn pdc_latency_samples(&self) -> u32 {
-        self.fx_graph
-            .as_ref()
-            .map_or(0, |graph| graph.total_latency_samples())
+        self.fx_graph.as_ref().map_or(0, |graph| graph.total_latency_samples())
     }
     pub fn seek(&mut self, ms: f64) {
         self.seek_internal(ms, true);
@@ -1116,11 +960,7 @@ impl Mixer {
     }
     pub fn audition(&mut self, clip: Arc<AudioClip>, gain: f32) {
         if self.voices.len() < 32 {
-            self.voices.push(Voice {
-                clip,
-                frame: 0.0,
-                gain,
-            });
+            self.voices.push(Voice { clip, frame: 0.0, gain });
         }
     }
     /// Immediately silences all ringing one-shot audition voices (e.g. on track mute/solo).
@@ -1139,8 +979,7 @@ impl Mixer {
         while offset_frames < total_frames {
             let block_speed = clamp_speed(self.speed);
             let ms_per_frame = block_speed * 1000.0 / self.sample_rate.max(1) as f64;
-            let sub_frames =
-                self.apply_cycle((total_frames - offset_frames).min(Self::LIVE_BLOCK_FRAMES), ms_per_frame);
+            let sub_frames = self.apply_cycle((total_frames - offset_frames).min(Self::LIVE_BLOCK_FRAMES), ms_per_frame);
             let block = &mut out[offset_frames * out_channels..(offset_frames + sub_frames) * out_channels];
             let block_frames = sub_frames;
             let has_live = if block_frames > 0 {
@@ -1149,14 +988,7 @@ impl Mixer {
                     let right = &mut self.live_right[..block_frames];
                     left.fill(0.0);
                     right.fill(0.0);
-                    source.process_timeline_block(
-                        left,
-                        right,
-                        self.sample_rate,
-                        self.playing,
-                        self.position_ms,
-                        block_speed,
-                    );
+                    source.process_timeline_block(left, right, self.sample_rate, self.playing, self.position_ms, block_speed);
                     true
                 } else {
                     false
@@ -1174,53 +1006,32 @@ impl Mixer {
                     if self.playing {
                         if !self.indexed {
                             self.active_cues.clear();
-                            self.next_cue = self
-                                .cues
-                                .partition_point(|cue| cue.at_ms <= self.position_ms);
+                            self.next_cue = self.cues.partition_point(|cue| cue.at_ms <= self.position_ms);
                             if self.cue_index.leaves == 0 {
-                                self.active_cues.extend((0..self.next_cue).filter(|i| {
-                                    self.position_ms < cue_end(&self.cues[*i], block_speed)
-                                }));
+                                self.active_cues.extend((0..self.next_cue).filter(|i| self.position_ms < cue_end(&self.cues[*i], block_speed)));
                             } else {
-                                self.cue_index.overlaps(
-                                    &self.cues,
-                                    self.next_cue,
-                                    self.position_ms,
-                                    block_speed,
-                                    &mut self.active_cues,
-                                );
+                                self.cue_index.overlaps(&self.cues, self.next_cue, self.position_ms, block_speed, &mut self.active_cues);
                             }
                             self.indexed = true;
                         }
-                        while self.next_cue < self.cues.len()
-                            && self.cues[self.next_cue].at_ms <= self.position_ms
-                        {
+                        while self.next_cue < self.cues.len() && self.cues[self.next_cue].at_ms <= self.position_ms {
                             self.active_cues.push(self.next_cue);
                             self.next_cue += 1;
                         }
                         let position = self.position_ms;
                         let cues = &self.cues;
                         let speed = clamp_speed(self.speed);
-                        self.active_cues
-                            .retain(|i| position < cue_end(&cues[*i], speed));
+                        self.active_cues.retain(|i| position < cue_end(&cues[*i], speed));
                     }
                     let speed = clamp_speed(self.speed);
-                    let stretched_song_frame =
-                        if self.playing && self.keep_pitch && (speed - 1.0).abs() > 1e-6 {
-                            self.song.as_ref().map(|song| {
-                                self.stretcher.next_frame(
-                                    song,
-                                    self.position_ms - self.song_offset,
-                                    speed,
-                                )
-                            })
-                        } else {
-                            None
-                        };
+                    let stretched_song_frame = if self.playing && self.keep_pitch && (speed - 1.0).abs() > 1e-6 {
+                        self.song.as_ref().map(|song| self.stretcher.next_frame(song, self.position_ms - self.song_offset, speed))
+                    } else {
+                        None
+                    };
                     let song_fade = if self.seek_fade_active {
                         self.seek_fade_pos += 1;
-                        let factor =
-                            (self.seek_fade_pos as f32 / self.seek_fade_frames as f32).min(1.0);
+                        let factor = (self.seek_fade_pos as f32 / self.seek_fade_frames as f32).min(1.0);
                         if self.seek_fade_pos >= self.seek_fade_frames {
                             self.seek_fade_active = false;
                         }
@@ -1235,15 +1046,9 @@ impl Mixer {
                                 let g = self.song_gain * song_fade;
                                 graph.add_song_frame(frame_idx, sl * g, sr * g);
                             } else if let Some(song) = &self.song {
-                                let src = (self.position_ms - self.song_offset)
-                                    * song.sample_rate as f64
-                                    / 1000.0;
+                                let src = (self.position_ms - self.song_offset) * song.sample_rate as f64 / 1000.0;
                                 let g = self.song_gain * song_fade;
-                                graph.add_song_frame(
-                                    frame_idx,
-                                    song.sample(src, 0) * g,
-                                    song.sample(src, 1) * g,
-                                );
+                                graph.add_song_frame(frame_idx, song.sample(src, 0) * g, song.sample(src, 1) * g);
                             }
                             for index in &self.active_cues {
                                 let cue = &self.cues[*index];
@@ -1251,8 +1056,7 @@ impl Mixer {
                                 if elapsed < 0.0 {
                                     continue;
                                 }
-                                let mut source =
-                                    elapsed / speed * cue.clip.sample_rate as f64 / 1000.0;
+                                let mut source = elapsed / speed * cue.clip.sample_rate as f64 / 1000.0;
                                 if let Some(end) = cue.end_ms {
                                     if self.position_ms >= end {
                                         continue;
@@ -1262,38 +1066,22 @@ impl Mixer {
                                         source %= len as f64;
                                     }
                                 }
-                                graph.add_strip_frame(
-                                    cue.strip_id,
-                                    frame_idx,
-                                    cue.clip.sample(source, 0) * cue.gain,
-                                    cue.clip.sample(source, 1) * cue.gain,
-                                );
+                                graph.add_strip_frame(cue.strip_id, frame_idx, cue.clip.sample(source, 0) * cue.gain, cue.clip.sample(source, 1) * cue.gain);
                             }
                         }
                         for voice in self.voices.iter().chain(&self.listen) {
-                            graph.add_dry_frame(
-                                frame_idx,
-                                voice.clip.sample(voice.frame, 0) * voice.gain,
-                                voice.clip.sample(voice.frame, 1) * voice.gain,
-                            );
+                            graph.add_dry_frame(frame_idx, voice.clip.sample(voice.frame, 0) * voice.gain, voice.clip.sample(voice.frame, 1) * voice.gain);
                         }
                         if has_live {
-                            graph.add_dry_frame(
-                                frame_idx,
-                                sanitize_live_sample(self.live_left[frame_idx]),
-                                sanitize_live_sample(self.live_right[frame_idx]),
-                            );
+                            graph.add_dry_frame(frame_idx, sanitize_live_sample(self.live_left[frame_idx]), sanitize_live_sample(self.live_right[frame_idx]));
                         }
                     }
 
                     for voice in self.voices.iter_mut().chain(&mut self.listen) {
                         voice.frame += voice.clip.sample_rate as f64 / self.sample_rate.max(1) as f64;
                     }
-                    self.voices
-                        .retain(|v| v.frame < (v.clip.samples.len() / v.clip.channels.max(1)) as f64);
-                    if self.listen.as_ref().is_some_and(|v| {
-                        v.frame >= (v.clip.samples.len() / v.clip.channels.max(1)) as f64
-                    }) {
+                    self.voices.retain(|v| v.frame < (v.clip.samples.len() / v.clip.channels.max(1)) as f64);
+                    if self.listen.as_ref().is_some_and(|v| v.frame >= (v.clip.samples.len() / v.clip.channels.max(1)) as f64) {
                         self.listen = None;
                     }
                     if self.playing {
@@ -1330,11 +1118,7 @@ impl Mixer {
                             self.limiter.process_frame(frame);
                         } else {
                             for value in frame.iter_mut() {
-                                *value = if value.is_finite() {
-                                    value.clamp(-1.0, 1.0)
-                                } else {
-                                    0.0
-                                };
+                                *value = if value.is_finite() { value.clamp(-1.0, 1.0) } else { 0.0 };
                             }
                         }
                     }
@@ -1346,54 +1130,33 @@ impl Mixer {
                 if self.playing {
                     if !self.indexed {
                         self.active_cues.clear();
-                        self.next_cue = self
-                            .cues
-                            .partition_point(|cue| cue.at_ms <= self.position_ms);
+                        self.next_cue = self.cues.partition_point(|cue| cue.at_ms <= self.position_ms);
                         if self.cue_index.leaves == 0 {
                             // Direct mixer users may supply their own cue vector.
-                            self.active_cues
-                                .extend((0..self.next_cue).filter(|i| {
-                                    self.position_ms < cue_end(&self.cues[*i], block_speed)
-                                }));
+                            self.active_cues.extend((0..self.next_cue).filter(|i| self.position_ms < cue_end(&self.cues[*i], block_speed)));
                         } else {
-                            self.cue_index.overlaps(
-                                &self.cues,
-                                self.next_cue,
-                                self.position_ms,
-                                block_speed,
-                                &mut self.active_cues,
-                            );
+                            self.cue_index.overlaps(&self.cues, self.next_cue, self.position_ms, block_speed, &mut self.active_cues);
                         }
                         self.indexed = true;
                     }
-                    while self.next_cue < self.cues.len()
-                        && self.cues[self.next_cue].at_ms <= self.position_ms
-                    {
+                    while self.next_cue < self.cues.len() && self.cues[self.next_cue].at_ms <= self.position_ms {
                         self.active_cues.push(self.next_cue);
                         self.next_cue += 1;
                     }
                     let position = self.position_ms;
                     let cues = &self.cues;
                     let speed = clamp_speed(self.speed);
-                    self.active_cues
-                        .retain(|i| position < cue_end(&cues[*i], speed));
+                    self.active_cues.retain(|i| position < cue_end(&cues[*i], speed));
                 }
                 let speed = clamp_speed(self.speed);
                 let stretched_song_frame = if self.playing && self.keep_pitch && (speed - 1.0).abs() > 1e-6 {
-                    self.song.as_ref().map(|song| {
-                        self.stretcher.next_frame(
-                            song,
-                            self.position_ms - self.song_offset,
-                            speed,
-                        )
-                    })
+                    self.song.as_ref().map(|song| self.stretcher.next_frame(song, self.position_ms - self.song_offset, speed))
                 } else {
                     None
                 };
                 let song_fade = if self.seek_fade_active {
                     self.seek_fade_pos += 1;
-                    let factor =
-                        (self.seek_fade_pos as f32 / self.seek_fade_frames as f32).min(1.0);
+                    let factor = (self.seek_fade_pos as f32 / self.seek_fade_frames as f32).min(1.0);
                     if self.seek_fade_pos >= self.seek_fade_frames {
                         self.seek_fade_active = false;
                     }
@@ -1419,13 +1182,8 @@ impl Mixer {
                             };
                             song_mix += sample * self.song_gain * song_fade;
                         } else if let Some(song) = &self.song {
-                            song_mix += song.sample(
-                                (self.position_ms - self.song_offset)
-                                    * song.sample_rate as f64
-                                    / 1000.0,
-                                channel,
-                            ) * self.song_gain
-                                * song_fade;
+                            song_mix +=
+                                song.sample((self.position_ms - self.song_offset) * song.sample_rate as f64 / 1000.0, channel) * self.song_gain * song_fade;
                         }
                         // Cues read by source position, so seek and cycle cannot double-trigger or skip a cue.
                         for index in &self.active_cues {
@@ -1434,8 +1192,7 @@ impl Mixer {
                             if elapsed < 0.0 {
                                 continue;
                             }
-                            let mut source =
-                                elapsed / speed * cue.clip.sample_rate as f64 / 1000.0;
+                            let mut source = elapsed / speed * cue.clip.sample_rate as f64 / 1000.0;
                             if let Some(end) = cue.end_ms {
                                 if self.position_ms >= end {
                                     continue;
@@ -1472,21 +1229,14 @@ impl Mixer {
                     self.limiter.process_frame(frame);
                 } else {
                     for value in frame.iter_mut() {
-                        *value = if value.is_finite() {
-                            value.clamp(-1.0, 1.0)
-                        } else {
-                            0.0
-                        };
+                        *value = if value.is_finite() { value.clamp(-1.0, 1.0) } else { 0.0 };
                     }
                 }
                 for voice in self.voices.iter_mut().chain(&mut self.listen) {
                     voice.frame += voice.clip.sample_rate as f64 / self.sample_rate.max(1) as f64;
                 }
-                self.voices
-                    .retain(|v| v.frame < (v.clip.samples.len() / v.clip.channels.max(1)) as f64);
-                if self.listen.as_ref().is_some_and(|v| {
-                    v.frame >= (v.clip.samples.len() / v.clip.channels.max(1)) as f64
-                }) {
+                self.voices.retain(|v| v.frame < (v.clip.samples.len() / v.clip.channels.max(1)) as f64);
+                if self.listen.as_ref().is_some_and(|v| v.frame >= (v.clip.samples.len() / v.clip.channels.max(1)) as f64) {
                     self.listen = None;
                 }
                 if self.playing {
@@ -1512,13 +1262,7 @@ impl Schedule {
         cues.sort_by(|a, b| a.at_ms.total_cmp(&b.at_ms));
         let active = Vec::with_capacity(cues.len());
         let index = CueIndex::build(&cues, speed);
-        Self {
-            song,
-            cues,
-            active,
-            index,
-            speed,
-        }
+        Self { song, cues, active, index, speed }
     }
 
     fn swap_into(mut self, mixer: &mut Mixer) -> Self {
@@ -1596,27 +1340,16 @@ pub fn buffer_ms_range(backend: OutputBackend) -> (u32, u32) {
 
 pub fn validate_buffer_ms(backend: OutputBackend, ms: u32) -> Result<(), String> {
     let (min, max) = buffer_ms_range(backend);
-    if (min..=max).contains(&ms) {
-        Ok(())
-    } else {
-        Err(format!("Enter an audio buffer between {min} and {max} ms."))
-    }
+    if (min..=max).contains(&ms) { Ok(()) } else { Err(format!("Enter an audio buffer between {min} and {max} ms.")) }
 }
 
-fn buffer_request(
-    backend: OutputBackend,
-    ms: u32,
-    rate: cpal::SampleRate,
-    supported: &cpal::SupportedBufferSize,
-) -> Result<cpal::BufferSize, String> {
+fn buffer_request(backend: OutputBackend, ms: u32, rate: cpal::SampleRate, supported: &cpal::SupportedBufferSize) -> Result<cpal::BufferSize, String> {
     validate_buffer_ms(backend, ms)?;
     let frames = ((u64::from(ms) * u64::from(rate) + 500) / 1000) as u32;
     if let cpal::SupportedBufferSize::Range { min, max } = *supported
         && !(min..=max).contains(&frames)
     {
-        return Err(format!(
-            "This device supports {min}–{max} buffer frames at {rate} Hz. The {ms} ms request needs {frames} frames."
-        ));
+        return Err(format!("This device supports {min}–{max} buffer frames at {rate} Hz. The {ms} ms request needs {frames} frames."));
     }
     Ok(cpal::BufferSize::Fixed(frames))
 }
@@ -1692,18 +1425,11 @@ struct EngineHandles {
     clock_slot: Arc<ClockSnapshotSlot>,
 }
 
-fn build_render_parts(
-    sample_rate: u32,
-    channels: usize,
-    rt_promotion: bool,
-    telemetry: Option<Arc<AudioTelemetry>>,
-) -> (StreamRender, EngineHandles) {
+fn build_render_parts(sample_rate: u32, channels: usize, rt_promotion: bool, telemetry: Option<Arc<AudioTelemetry>>) -> (StreamRender, EngineHandles) {
     let _ = monotonic_rel_ns(Instant::now());
     let (cmd_tx, cmd_rx) = spsc_ring::<Command, CMD_RING_CAPACITY>();
-    let (retire_live_tx, retire_live_rx) =
-        spsc_ring::<Box<dyn LiveAudioSource>, RETIRE_LIVE_CAPACITY>();
-    let (retire_fx_tx, retire_fx_rx) =
-        spsc_ring::<Box<MixerFxGraph>, RETIRE_FX_CAPACITY>();
+    let (retire_live_tx, retire_live_rx) = spsc_ring::<Box<dyn LiveAudioSource>, RETIRE_LIVE_CAPACITY>();
+    let (retire_fx_tx, retire_fx_rx) = spsc_ring::<Box<MixerFxGraph>, RETIRE_FX_CAPACITY>();
     let (tap_tx, tap_rx) = spsc_ring::<f32, SPECTRUM_TAP_CAP>();
     let telemetry = telemetry.unwrap_or_else(|| Arc::new(AudioTelemetry::default()));
     let spectrum_tap = Arc::new(SpectrumTap {
@@ -1725,17 +1451,7 @@ fn build_render_parts(
         Arc::clone(&clock_slot),
     )
     .with_rt_promotion(rt_promotion);
-    (
-        render,
-        EngineHandles {
-            cmd_tx,
-            retire_live_rx,
-            retire_fx_rx,
-            telemetry,
-            spectrum_tap,
-            clock_slot,
-        },
-    )
+    (render, EngineHandles { cmd_tx, retire_live_rx, retire_fx_rx, telemetry, spectrum_tap, clock_slot })
 }
 
 pub struct AudioEngine {
@@ -1766,9 +1482,7 @@ impl AudioEngine {
         Self::open_system(device_name, None, buffer_ms)
     }
 
-    pub fn open_output(
-        backend: OutputBackend, device_id: Option<&str>, buffer_ms: Option<u32>,
-    ) -> Result<Self, String> {
+    pub fn open_output(backend: OutputBackend, device_id: Option<&str>, buffer_ms: Option<u32>) -> Result<Self, String> {
         if backend == OutputBackend::System {
             return Self::open_system(None, device_id, buffer_ms);
         }
@@ -1779,8 +1493,7 @@ impl AudioEngine {
                 if !registered_asio_devices().iter().any(|device| device.id == id) {
                     return Err("Selected ASIO driver is unavailable".into());
                 }
-                let host = cpal::host_from_id(cpal::HostId::Asio)
-                    .map_err(|error| error.to_string())?;
+                let host = cpal::host_from_id(cpal::HostId::Asio).map_err(|error| error.to_string())?;
                 return Self::open_cpal(backend, host, None, Some(id), buffer_ms);
             }
             #[cfg(not(all(windows, feature = "asio-local")))]
@@ -1823,11 +1536,7 @@ impl AudioEngine {
         Err(format!("{} output is available only on Windows", backend.label()))
     }
 
-    fn open_system(
-        device_name: Option<&str>,
-        device_id: Option<&str>,
-        buffer_ms: Option<u32>,
-    ) -> Result<Self, String> {
+    fn open_system(device_name: Option<&str>, device_id: Option<&str>, buffer_ms: Option<u32>) -> Result<Self, String> {
         if let Some(ms) = buffer_ms {
             validate_buffer_ms(OutputBackend::System, ms)?;
         }
@@ -1835,42 +1544,21 @@ impl AudioEngine {
         if let Ok(engine) = Self::open_wasapi_low_latency(device_name, device_id, buffer_ms) {
             return Ok(engine);
         }
-        Self::open_cpal(
-            OutputBackend::System,
-            cpal::default_host(),
-            device_name,
-            device_id,
-            buffer_ms,
-        )
+        Self::open_cpal(OutputBackend::System, cpal::default_host(), device_name, device_id, buffer_ms)
     }
 
     #[cfg(windows)]
-    fn open_wasapi_low_latency(
-        device_name: Option<&str>,
-        device_id: Option<&str>,
-        buffer_ms: Option<u32>,
-    ) -> Result<Self, String> {
+    fn open_wasapi_low_latency(device_name: Option<&str>, device_id: Option<&str>, buffer_ms: Option<u32>) -> Result<Self, String> {
         let errors = Arc::new(AtomicU64::new(0));
         let telemetry = Arc::new(AudioTelemetry::default());
-        let opened = wasapi_low_latency::open(
-            device_name,
-            device_id,
-            buffer_ms,
-            Arc::clone(&errors),
-            Arc::clone(&telemetry),
-            {
-                let telemetry_for_render = Arc::clone(&telemetry);
-                move |sample_rate, channels| {
-                    build_render_parts(sample_rate, channels, true, Some(telemetry_for_render))
-                }
-            },
-        )?;
+        let opened = wasapi_low_latency::open(device_name, device_id, buffer_ms, Arc::clone(&errors), Arc::clone(&telemetry), {
+            let telemetry_for_render = Arc::clone(&telemetry);
+            move |sample_rate, channels| build_render_parts(sample_rate, channels, true, Some(telemetry_for_render))
+        })?;
         let effective_ms = opened.stream.buffer_ms;
         let device_name_out = opened.stream.name.clone();
         Ok(Self {
-            _stream: OutputStream::Native {
-                _stream: opened.stream,
-            },
+            _stream: OutputStream::Native { _stream: opened.stream },
             backend: OutputBackend::System,
             sample_rate: opened.sample_rate,
             effective_buffer_ms: Some(effective_ms),
@@ -1891,13 +1579,15 @@ impl AudioEngine {
 
     pub fn output_devices(backend: OutputBackend) -> Result<Vec<OutputDevice>, String> {
         match backend {
-            OutputBackend::System => cpal::default_host().output_devices()
-                .map_err(|error| error.to_string())
-                .map(|devices| devices.filter_map(|device| {
-                    let id = device.id().ok()?.to_string();
-                    let name = device.description().ok()?.name().to_owned();
-                    Some(OutputDevice { id, name })
-                }).collect()),
+            OutputBackend::System => cpal::default_host().output_devices().map_err(|error| error.to_string()).map(|devices| {
+                devices
+                    .filter_map(|device| {
+                        let id = device.id().ok()?.to_string();
+                        let name = device.description().ok()?.name().to_owned();
+                        Some(OutputDevice { id, name })
+                    })
+                    .collect()
+            }),
             OutputBackend::Asio => {
                 #[cfg(all(windows, feature = "asio-local"))]
                 return Ok(registered_asio_devices());
@@ -1926,24 +1616,15 @@ impl AudioEngine {
             return Some(ms);
         }
         let observed = self.telemetry.observed_buffer_frames.load(Ordering::Relaxed);
-        (observed > 0 && self.sample_rate > 0).then(|| {
-            ((u64::from(observed) * 1000 + u64::from(self.sample_rate) / 2)
-                / u64::from(self.sample_rate))
-            .max(1) as u32
-        })
+        (observed > 0 && self.sample_rate > 0)
+            .then(|| ((u64::from(observed) * 1000 + u64::from(self.sample_rate) / 2) / u64::from(self.sample_rate)).max(1) as u32)
     }
 
     pub fn device_id(&self) -> Option<&str> {
         self.device_id.as_deref()
     }
 
-    fn open_cpal(
-        backend: OutputBackend,
-        host: cpal::Host,
-        device_name: Option<&str>,
-        device_id: Option<&str>,
-        buffer_ms: Option<u32>,
-    ) -> Result<Self, String> {
+    fn open_cpal(backend: OutputBackend, host: cpal::Host, device_name: Option<&str>, device_id: Option<&str>, buffer_ms: Option<u32>) -> Result<Self, String> {
         if let Some(ms) = buffer_ms {
             validate_buffer_ms(backend, ms)?;
         }
@@ -1956,13 +1637,9 @@ impl AudioEngine {
                 .find(|d| d.description().is_ok_and(|desc| desc.name() == name))
                 .ok_or("Selected output device is unavailable")?
         } else {
-            host.default_output_device()
-                .ok_or("No audio output device is available")?
+            host.default_output_device().ok_or("No audio output device is available")?
         };
-        let name = device
-            .description()
-            .map(|d| d.name().to_string())
-            .unwrap_or_else(|_| "Audio output".into());
+        let name = device.description().map(|d| d.name().to_string()).unwrap_or_else(|_| "Audio output".into());
         let device_id = device.id().ok().map(|id| id.to_string());
         let supported = device.default_output_config().map_err(|e| e.to_string())?;
         let mut config = supported.config();
@@ -1974,11 +1651,7 @@ impl AudioEngine {
         if let Some(ms) = buffer_ms {
             let req = buffer_request(backend, ms, sample_rate, supported.buffer_size())?;
             if let cpal::BufferSize::Fixed(frames) = req {
-                fixed_buffer_ms = Some(
-                    ((u64::from(frames) * 1000 + u64::from(sample_rate.max(1)) / 2)
-                        / u64::from(sample_rate.max(1)))
-                    .max(1) as u32,
-                );
+                fixed_buffer_ms = Some(((u64::from(frames) * 1000 + u64::from(sample_rate.max(1)) / 2) / u64::from(sample_rate.max(1))).max(1) as u32);
             }
             config.buffer_size = req;
         }
@@ -2015,15 +1688,9 @@ impl AudioEngine {
     }
 
     fn drain_retired_live_sources(&self) {
-        let mut live_rx = self
-            .retired_live_sources
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut live_rx = self.retired_live_sources.lock().unwrap_or_else(|e| e.into_inner());
         while live_rx.try_pop().is_some() {}
-        let mut fx_rx = self
-            .retired_fx_graphs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut fx_rx = self.retired_fx_graphs.lock().unwrap_or_else(|e| e.into_inner());
         while fx_rx.try_pop().is_some() {}
     }
 
@@ -2031,39 +1698,17 @@ impl AudioEngine {
         send_command_with_retry(&self.cmd_tx, &self.retired_live_sources, &self.retired_fx_graphs, cmd, critical);
     }
 
-    fn send_sequenced_command(
-        &self,
-        build: impl Fn(u64) -> Command,
-        on_commit: impl FnOnce(),
-    ) -> bool {
-        send_sequenced_command_with_retry(
-            &self.cmd_tx,
-            &self.retired_live_sources,
-            &self.retired_fx_graphs,
-            &self.telemetry.command_seq,
-            build,
-            on_commit,
-        )
+    fn send_sequenced_command(&self, build: impl Fn(u64) -> Command, on_commit: impl FnOnce()) -> bool {
+        send_sequenced_command_with_retry(&self.cmd_tx, &self.retired_live_sources, &self.retired_fx_graphs, &self.telemetry.command_seq, build, on_commit)
     }
 
     pub fn devices() -> Vec<String> {
-        cpal::default_host()
-            .output_devices()
-            .map(|ds| {
-                ds.filter_map(|d| d.description().ok().map(|d| d.name().to_string()))
-                    .collect()
-            })
-            .unwrap_or_default()
+        cpal::default_host().output_devices().map(|ds| ds.filter_map(|d| d.description().ok().map(|d| d.name().to_string())).collect()).unwrap_or_default()
     }
     pub fn load(&self, song: Option<Arc<AudioClip>>, cues: Vec<ScheduledSound>) {
         self.load_at_speed(song, cues, 1.0);
     }
-    pub fn load_at_speed(
-        &self,
-        song: Option<Arc<AudioClip>>,
-        cues: Vec<ScheduledSound>,
-        speed: f64,
-    ) {
+    pub fn load_at_speed(&self, song: Option<Arc<AudioClip>>, cues: Vec<ScheduledSound>, speed: f64) {
         let schedule = Schedule::prepare(song, cues, speed);
         let slot = Arc::new(OnceLock::new());
         // Only producers touch this mutex. Keep ownership until the callback
@@ -2141,17 +1786,11 @@ impl AudioEngine {
     }
 
     pub fn play(&self, on: bool) {
-        self.send_sequenced_command(
-            |seq| Command::Play(on, seq),
-            || self.telemetry.playing.store(on, Ordering::Release),
-        );
+        self.send_sequenced_command(|seq| Command::Play(on, seq), || self.telemetry.playing.store(on, Ordering::Release));
     }
     pub fn seek(&self, ms: f64) {
         let clamped = if ms.is_finite() { ms.max(0.0) } else { 0.0 };
-        self.send_sequenced_command(
-            |seq| Command::Seek(clamped, seq),
-            || self.telemetry.position.store(clamped.to_bits(), Ordering::Release),
-        );
+        self.send_sequenced_command(|seq| Command::Seek(clamped, seq), || self.telemetry.position.store(clamped.to_bits(), Ordering::Release));
     }
     pub fn audition(&self, clip: Arc<AudioClip>, gain: f32) {
         let mut auditions = self.auditions.lock().unwrap_or_else(|e| e.into_inner());
@@ -2164,10 +1803,7 @@ impl AudioEngine {
         self.send_command(Command::StopAuditions, true);
     }
     pub fn gains(&self, song: f32, master: f32) {
-        self.send_command(
-            Command::Gains(song.clamp(0.0, 1.0), master.clamp(0.2, 1.0)),
-            false,
-        );
+        self.send_command(Command::Gains(song.clamp(0.0, 1.0), master.clamp(0.2, 1.0)), false);
     }
     pub fn hitsound_gain(&self, hitsound: f32) {
         self.send_command(Command::HitsoundGain(hitsound.clamp(0.0, 2.0)), false);
@@ -2394,12 +2030,7 @@ impl StreamRender {
         let cb_now = Instant::now();
         let total_frames = out.len() / self.channels;
         if total_frames > 0 {
-            let _ = self.telemetry.observed_buffer_frames.compare_exchange(
-                0,
-                total_frames as u32,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            );
+            let _ = self.telemetry.observed_buffer_frames.compare_exchange(0, total_frames as u32, Ordering::Relaxed, Ordering::Relaxed);
             if self.rt_promotion {
                 let period_secs = total_frames as f64 / self.mixer.sample_rate.max(1) as f64;
                 if period_secs >= 0.002
@@ -2522,9 +2153,7 @@ impl StreamRender {
                 }
             }
             if tap_on {
-                self.spectrum_tap
-                    .push_count
-                    .fetch_add((buffer.len() / self.channels) as u64, Ordering::Relaxed);
+                self.spectrum_tap.push_count.fetch_add((buffer.len() / self.channels) as u64, Ordering::Relaxed);
             }
         }
 
@@ -2537,65 +2166,35 @@ impl StreamRender {
         }
         if total_frames > 0 {
             let anchor_song_ms = if self.mixer.playing {
-                if self.mixer.cycle_wraps == wraps_before {
-                    song_pos_before
-                } else {
-                    self.mixer.cycle.map_or(self.mixer.position_ms, |(l, _)| l)
-                }
+                if self.mixer.cycle_wraps == wraps_before { song_pos_before } else { self.mixer.cycle.map_or(self.mixer.position_ms, |(l, _)| l) }
             } else {
                 self.mixer.position_ms
             };
-            let snap = self.clock_dll.update(
-                monotonic_rel_ns(cb_now),
-                total_frames as u32,
-                self.mixer.sample_rate,
-                anchor_song_ms,
-                speed_for_dll,
-                self.mixer.playing,
-            );
+            let snap =
+                self.clock_dll.update(monotonic_rel_ns(cb_now), total_frames as u32, self.mixer.sample_rate, anchor_song_ms, speed_for_dll, self.mixer.playing);
             self.clock_slot.store(snap);
         }
         let highest = peak_l.max(peak_r);
         self.telemetry.peak.store(highest.to_bits(), Ordering::Relaxed);
-        self.telemetry
-            .master_peak_lr
-            .store(pack_f32_pair(peak_l, peak_r), Ordering::Relaxed);
+        self.telemetry.master_peak_lr.store(pack_f32_pair(peak_l, peak_r), Ordering::Relaxed);
         let frames_denom = rendered_frames.max(1) as f64;
         let rms_l = (sum_l2 / frames_denom).sqrt() as f32;
         let rms_r = (sum_r2 / frames_denom).sqrt() as f32;
-        self.telemetry
-            .master_rms_lr
-            .store(pack_f32_pair(rms_l, rms_r), Ordering::Relaxed);
+        self.telemetry.master_rms_lr.store(pack_f32_pair(rms_l, rms_r), Ordering::Relaxed);
         let corr_denom = (sum_l2 * sum_r2).sqrt();
-        let phase_corr = if corr_denom > 1e-12 {
-            (sum_lr / corr_denom).clamp(-1.0, 1.0) as f32
-        } else {
-            0.0
-        };
+        let phase_corr = if corr_denom > 1e-12 { (sum_lr / corr_denom).clamp(-1.0, 1.0) as f32 } else { 0.0 };
         let phase_corr = if phase_corr.is_finite() { phase_corr } else { 0.0 };
-        self.telemetry
-            .phase_corr
-            .store(phase_corr.to_bits(), Ordering::Relaxed);
+        self.telemetry.phase_corr.store(phase_corr.to_bits(), Ordering::Relaxed);
         let bus_packed = pack_f32_pair(self.mixer.song_peak, self.mixer.hitsound_peak);
         self.telemetry.bus_peaks.store(bus_packed, Ordering::Relaxed);
-        self.telemetry
-            .pdc_latency_samples
-            .store(self.mixer.pdc_latency_samples(), Ordering::Relaxed);
-        self.telemetry
-            .callback_samples
-            .fetch_add(rendered_frames as u64, Ordering::Relaxed);
-        self.telemetry
-            .speed_bits
-            .store(speed_for_dll.to_bits(), Ordering::Relaxed);
+        self.telemetry.pdc_latency_samples.store(self.mixer.pdc_latency_samples(), Ordering::Relaxed);
+        self.telemetry.callback_samples.fetch_add(rendered_frames as u64, Ordering::Relaxed);
+        self.telemetry.speed_bits.store(speed_for_dll.to_bits(), Ordering::Relaxed);
 
         let synced = self.applied_seq >= self.telemetry.command_seq.load(Ordering::Acquire);
         if synced {
-            self.telemetry
-                .position
-                .store(self.mixer.position_ms.to_bits(), Ordering::Relaxed);
-            self.telemetry
-                .playing
-                .store(self.mixer.playing, Ordering::Relaxed);
+            self.telemetry.position.store(self.mixer.position_ms.to_bits(), Ordering::Relaxed);
+            self.telemetry.playing.store(self.mixer.playing, Ordering::Relaxed);
             self.telemetry.applied_seq.store(self.applied_seq, Ordering::Release);
         }
         if self.applied_listen_seq >= self.telemetry.listen_seq.load(Ordering::Acquire) {
@@ -2603,9 +2202,7 @@ impl StreamRender {
                 let pos_ms = v.frame * 1000.0 / f64::from(v.clip.sample_rate.max(1));
                 pack_listen_progress(pos_ms, v.clip.duration_ms())
             });
-            self.telemetry
-                .listen_progress
-                .store(packed, Ordering::Release);
+            self.telemetry.listen_progress.store(packed, Ordering::Release);
         }
     }
 }
@@ -2620,32 +2217,17 @@ pub struct RtBenchHarness {
 impl RtBenchHarness {
     pub fn new(sample_rate: u32, channels: usize) -> Self {
         let (render, handles) = build_render_parts(sample_rate, channels, false, None);
-        Self {
-            handles,
-            retirements: Vec::with_capacity(16),
-            render,
-        }
+        Self { handles, retirements: Vec::with_capacity(16), render }
     }
 
-    pub fn prepare_load(
-        &mut self,
-        song: Option<Arc<AudioClip>>,
-        cues: Vec<ScheduledSound>,
-        speed: f64,
-    ) -> PreparedLoad {
+    pub fn prepare_load(&mut self, song: Option<Arc<AudioClip>>, cues: Vec<ScheduledSound>, speed: f64) -> PreparedLoad {
         let slot = Arc::new(OnceLock::new());
         self.retirements.push(slot.clone());
-        PreparedLoad {
-            schedule: Schedule::prepare(song, cues, speed),
-            slot,
-        }
+        PreparedLoad { schedule: Schedule::prepare(song, cues, speed), slot }
     }
 
     pub fn push_prepared_load(&mut self, load: PreparedLoad) {
-        let _ = self
-            .handles
-            .cmd_tx
-            .try_push(Command::Load(load.schedule, load.slot));
+        let _ = self.handles.cmd_tx.try_push(Command::Load(load.schedule, load.slot));
     }
 
     pub fn play(&mut self, on: bool) {
@@ -2679,14 +2261,9 @@ impl RtBenchHarness {
     }
 
     pub fn listen(&mut self, clip: Option<Arc<AudioClip>>) {
-        let initial = clip
-            .as_ref()
-            .map_or(LISTEN_PROGRESS_IDLE, |c| pack_listen_progress(0.0, c.duration_ms()));
+        let initial = clip.as_ref().map_or(LISTEN_PROGRESS_IDLE, |c| pack_listen_progress(0.0, c.duration_ms()));
         let seq = self.handles.telemetry.listen_seq.fetch_add(1, Ordering::AcqRel) + 1;
-        self.handles
-            .telemetry
-            .listen_progress
-            .store(initial, Ordering::Release);
+        self.handles.telemetry.listen_progress.store(initial, Ordering::Release);
         let _ = self.handles.cmd_tx.try_push(Command::Listen(clip, seq));
     }
 
@@ -2713,10 +2290,7 @@ impl RtBenchHarness {
     }
 
     pub fn pdc_latency_samples(&self) -> u32 {
-        self.handles
-            .telemetry
-            .pdc_latency_samples
-            .load(Ordering::Relaxed)
+        self.handles.telemetry.pdc_latency_samples.load(Ordering::Relaxed)
     }
 
     pub fn stereo_peaks(&self) -> (f32, f32) {
@@ -2762,8 +2336,7 @@ fn stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
         .map_err(|e| e.to_string())
 }
 fn cue_end(cue: &ScheduledSound, speed: f64) -> f64 {
-    cue.end_ms
-        .unwrap_or(cue.at_ms + cue.clip.duration_ms() * speed)
+    cue.end_ms.unwrap_or(cue.at_ms + cue.clip.duration_ms() * speed)
 }
 
 #[cfg(test)]
@@ -2775,10 +2348,7 @@ mod asio_tests {
     fn saved_asio_backend_is_readable_even_without_local_sdk_support() {
         let saved = serde::de::value::StrDeserializer::<serde::de::value::Error>::new("asio");
         assert_eq!(OutputBackend::deserialize(saved).unwrap(), OutputBackend::Asio);
-        assert_eq!(
-            OutputBackend::available().contains(&OutputBackend::Asio),
-            cfg!(all(windows, feature = "asio-local")),
-        );
+        assert_eq!(OutputBackend::available().contains(&OutputBackend::Asio), cfg!(all(windows, feature = "asio-local")),);
         assert!(AudioEngine::open_output(OutputBackend::Asio, None, None).is_err());
     }
 
@@ -2816,48 +2386,22 @@ mod callback_benchmark {
         let send = &mut handles.cmd_tx;
         let telemetry = &handles.telemetry;
         assert!(send.try_push(Command::Seek(400.0, 1)).is_ok());
-        assert!(
-            send.try_push(Command::Audition(
-                Arc::new(AudioClip {
-                    samples: vec![0.25; 2],
-                    channels: 1,
-                    sample_rate: 48_000,
-                }),
-                1.0,
-            ))
-            .is_ok()
-        );
+        assert!(send.try_push(Command::Audition(Arc::new(AudioClip { samples: vec![0.25; 2], channels: 1, sample_rate: 48_000 }), 1.0,)).is_ok());
         let mut pcm = [0_i16; 4];
         render.fill(&mut pcm);
         assert_eq!(pcm, [8192; 4]);
-        assert_eq!(
-            f32::from_bits(telemetry.peak.load(Ordering::Relaxed)),
-            0.25
-        );
-        assert_eq!(
-            unpack_f32_pair(telemetry.master_peak_lr.load(Ordering::Relaxed)),
-            (0.25, 0.25)
-        );
-        assert_eq!(
-            unpack_f32_pair(telemetry.master_rms_lr.load(Ordering::Relaxed)),
-            (0.25, 0.25)
-        );
-        assert!(
-            (f32::from_bits(telemetry.phase_corr.load(Ordering::Relaxed)) - 1.0).abs() < 1e-6
-        );
-        assert_eq!(
-            f64::from_bits(telemetry.position.load(Ordering::Relaxed)),
-            400.0
-        );
+        assert_eq!(f32::from_bits(telemetry.peak.load(Ordering::Relaxed)), 0.25);
+        assert_eq!(unpack_f32_pair(telemetry.master_peak_lr.load(Ordering::Relaxed)), (0.25, 0.25));
+        assert_eq!(unpack_f32_pair(telemetry.master_rms_lr.load(Ordering::Relaxed)), (0.25, 0.25));
+        assert!((f32::from_bits(telemetry.phase_corr.load(Ordering::Relaxed)) - 1.0).abs() < 1e-6);
+        assert_eq!(f64::from_bits(telemetry.position.load(Ordering::Relaxed)), 400.0);
     }
 
     #[test]
     fn send_command_never_drops_critical_stop_or_unload_under_full_ring() {
         let (tx, mut rx) = spsc_ring::<Command, CMD_RING_CAPACITY>();
-        let (_retire_tx, retire_rx) =
-            spsc_ring::<Box<dyn LiveAudioSource>, RETIRE_LIVE_CAPACITY>();
-        let (_retire_fx_tx, retire_fx_rx) =
-            spsc_ring::<Box<MixerFxGraph>, RETIRE_FX_CAPACITY>();
+        let (_retire_tx, retire_rx) = spsc_ring::<Box<dyn LiveAudioSource>, RETIRE_LIVE_CAPACITY>();
+        let (_retire_fx_tx, retire_fx_rx) = spsc_ring::<Box<MixerFxGraph>, RETIRE_FX_CAPACITY>();
         let tx = Arc::new(Mutex::new(tx));
         let retire_rx = Mutex::new(retire_rx);
         let retire_fx_rx = Mutex::new(retire_fx_rx);
@@ -2944,14 +2488,9 @@ mod callback_benchmark {
             }
         }
 
-        let audio = AudioEngine::open_output(OutputBackend::System, None, None)
-            .expect("default WASAPI output opens");
+        let audio = AudioEngine::open_output(OutputBackend::System, None, None).expect("default WASAPI output opens");
         let eff = audio.effective_buffer_ms();
-        eprintln!(
-            "WASAPI default device '{}' ({} Hz) effective_buffer_ms={eff:?}",
-            audio.device_name,
-            audio.sample_rate()
-        );
+        eprintln!("WASAPI default device '{}' ({} Hz) effective_buffer_ms={eff:?}", audio.device_name, audio.sample_rate());
         assert!(eff.is_some_and(|ms| ms <= 10), "expected low-latency WASAPI buffer, got {eff:?}");
         audio.seek(500.0);
         wait_for(|| audio.position_ms() == 500.0);
@@ -2965,11 +2504,7 @@ mod callback_benchmark {
 
     #[test]
     fn polling_releases_replaced_song_without_another_load() {
-        let song = Arc::new(AudioClip {
-            samples: vec![0.1],
-            channels: 1,
-            sample_rate: 48_000,
-        });
+        let song = Arc::new(AudioClip { samples: vec![0.1], channels: 1, sample_rate: 48_000 });
         let weak = Arc::downgrade(&song);
         let mut mixer = Mixer::new(48_000);
         mixer.song = Some(song);
@@ -2985,26 +2520,14 @@ mod callback_benchmark {
 
     #[test]
     fn prepared_overlap_index_matches_scan_across_blocks_and_long_tails() {
-        let clip = Arc::new(AudioClip {
-            samples: vec![0.1; 4],
-            channels: 1,
-            sample_rate: 1000,
-        });
+        let clip = Arc::new(AudioClip { samples: vec![0.1; 4], channels: 1, sample_rate: 1000 });
         let cues: Vec<_> = (0..500)
-            .map(|i| ScheduledSound {
-                at_ms: i as f64,
-                end_ms: (i % 69 == 0).then_some(i as f64 + 92.0),
-                clip: clip.clone(),
-                gain: 1.0,
-                strip_id: 0,
-            })
+            .map(|i| ScheduledSound { at_ms: i as f64, end_ms: (i % 69 == 0).then_some(i as f64 + 92.0), clip: clip.clone(), gain: 1.0, strip_id: 0 })
             .collect();
         let index = CueIndex::build(&cues, 0.75);
         for time in (0..550).map(|i| i as f64 + 0.5) {
             let limit = cues.partition_point(|cue| cue.at_ms <= time);
-            let expected: Vec<_> = (0..limit)
-                .filter(|&i| cue_end(&cues[i], 0.75) > time)
-                .collect();
+            let expected: Vec<_> = (0..limit).filter(|&i| cue_end(&cues[i], 0.75) > time).collect();
             let mut found = Vec::new();
             index.overlaps(&cues, limit, time, 0.75, &mut found);
             assert_eq!(found, expected, "seek to {time}");
@@ -3014,21 +2537,9 @@ mod callback_benchmark {
     #[test]
     #[ignore = "explicit offline callback timing measurement"]
     fn dense_late_loop() {
-        let clip = Arc::new(AudioClip {
-            samples: vec![0.1; 48],
-            channels: 1,
-            sample_rate: 48_000,
-        });
+        let clip = Arc::new(AudioClip { samples: vec![0.1; 48], channels: 1, sample_rate: 48_000 });
         let mut mixer = Mixer::new(48_000);
-        mixer.cues = (0..100_000)
-            .map(|i| ScheduledSound {
-                at_ms: i as f64,
-                end_ms: None,
-                clip: clip.clone(),
-                gain: 1.0,
-                strip_id: 0,
-            })
-            .collect();
+        mixer.cues = (0..100_000).map(|i| ScheduledSound { at_ms: i as f64, end_ms: None, clip: clip.clone(), gain: 1.0, strip_id: 0 }).collect();
         let cues = std::mem::take(&mut mixer.cues);
         let mut replacement = Schedule::prepare(None, cues.clone(), 1.0);
         Schedule::prepare(None, cues, 1.0).swap_into(&mut mixer);
@@ -3044,10 +2555,7 @@ mod callback_benchmark {
             assert!(buffer[0] > 0.0);
         }
         times.sort();
-        eprintln!(
-            "100k cues, 64 frames at 48 kHz, 200 callbacks: median {:?}, max {:?}",
-            times[100], times[199]
-        );
+        eprintln!("100k cues, 64 frames at 48 kHz, 200 callbacks: median {:?}, max {:?}", times[100], times[199]);
         times.clear();
         for _ in 0..200 {
             let slot = OnceLock::new();
@@ -3059,13 +2567,9 @@ mod callback_benchmark {
             replacement = slot.into_inner().unwrap();
         }
         times.sort();
-        eprintln!(
-            "Same callback with a prepared schedule replacement: median {:?}, max {:?}",
-            times[100], times[199]
-        );
+        eprintln!("Same callback with a prepared schedule replacement: median {:?}, max {:?}", times[100], times[199]);
     }
 }
-
 
 #[cfg(test)]
 mod buffer_tests {
@@ -3075,36 +2579,13 @@ mod buffer_tests {
     fn buffer_requests_use_frames_and_respect_reported_device_limits() {
         use cpal::{BufferSize, SupportedBufferSize};
         let limited = SupportedBufferSize::Range { min: 128, max: 512 };
-        assert_eq!(
-            buffer_request(OutputBackend::System, 2, 48_000, &SupportedBufferSize::Unknown),
-            Ok(BufferSize::Fixed(96))
-        );
-        assert!(
-            buffer_request(OutputBackend::Mme, 5, 48_000, &SupportedBufferSize::Unknown)
-                .unwrap_err()
-                .contains("10 and 500")
-        );
-        assert_eq!(
-            buffer_request(OutputBackend::System, 10, 48_000, &limited),
-            Ok(BufferSize::Fixed(480))
-        );
-        assert_eq!(
-            buffer_request(OutputBackend::System, 11, 44_100, &SupportedBufferSize::Unknown),
-            Ok(BufferSize::Fixed(485))
-        );
-        assert!(
-            buffer_request(OutputBackend::System, 30, 48_000, &limited)
-                .unwrap_err()
-                .contains("1440 frames")
-        );
-        assert!(
-            buffer_request(OutputBackend::System, 1, 48_000, &SupportedBufferSize::Unknown)
-                .is_err()
-        );
-        assert!(
-            buffer_request(OutputBackend::System, 501, 48_000, &SupportedBufferSize::Unknown)
-                .is_err()
-        );
+        assert_eq!(buffer_request(OutputBackend::System, 2, 48_000, &SupportedBufferSize::Unknown), Ok(BufferSize::Fixed(96)));
+        assert!(buffer_request(OutputBackend::Mme, 5, 48_000, &SupportedBufferSize::Unknown).unwrap_err().contains("10 and 500"));
+        assert_eq!(buffer_request(OutputBackend::System, 10, 48_000, &limited), Ok(BufferSize::Fixed(480)));
+        assert_eq!(buffer_request(OutputBackend::System, 11, 44_100, &SupportedBufferSize::Unknown), Ok(BufferSize::Fixed(485)));
+        assert!(buffer_request(OutputBackend::System, 30, 48_000, &limited).unwrap_err().contains("1440 frames"));
+        assert!(buffer_request(OutputBackend::System, 1, 48_000, &SupportedBufferSize::Unknown).is_err());
+        assert!(buffer_request(OutputBackend::System, 501, 48_000, &SupportedBufferSize::Unknown).is_err());
     }
 }
 #[cfg(test)]
@@ -3229,11 +2710,7 @@ mod limiter_tests {
         let mut mixer = Mixer::new(1000);
         mixer.playing = true;
         // Below ceiling (0.5): output is bit-exact.
-        mixer.song = Some(Arc::new(AudioClip {
-            samples: vec![0.5; 20],
-            channels: 2,
-            sample_rate: 1000,
-        }));
+        mixer.song = Some(Arc::new(AudioClip { samples: vec![0.5; 20], channels: 2, sample_rate: 1000 }));
         let mut quiet = vec![0.0; 8];
         mixer.render(&mut quiet, 2);
         assert_eq!(quiet, vec![0.5; 8]);
@@ -3241,19 +2718,11 @@ mod limiter_tests {
         // Overload: stereo song (L=0.86, R=0.43) + click (L=0.50, R=0.25) -> L=1.36, R=0.68.
         let mut mixer = Mixer::new(1000);
         mixer.playing = true;
-        mixer.song = Some(Arc::new(AudioClip {
-            samples: [0.86_f32, 0.43].repeat(300),
-            channels: 2,
-            sample_rate: 1000,
-        }));
+        mixer.song = Some(Arc::new(AudioClip { samples: [0.86_f32, 0.43].repeat(300), channels: 2, sample_rate: 1000 }));
         mixer.cues = vec![ScheduledSound {
             at_ms: 0.0,
             end_ms: None,
-            clip: Arc::new(AudioClip {
-                samples: [0.50_f32, 0.25].repeat(2),
-                channels: 2,
-                sample_rate: 1000,
-            }),
+            clip: Arc::new(AudioClip { samples: [0.50_f32, 0.25].repeat(2), channels: 2, sample_rate: 1000 }),
             gain: 1.0,
             strip_id: 0,
         }];
@@ -3270,11 +2739,7 @@ mod limiter_tests {
         // Seek resets gain reduction immediately.
         let mut seek_mixer = Mixer::new(1000);
         seek_mixer.playing = true;
-        seek_mixer.song = Some(Arc::new(AudioClip {
-            samples: vec![1.5; 40],
-            channels: 2,
-            sample_rate: 1000,
-        }));
+        seek_mixer.song = Some(Arc::new(AudioClip { samples: vec![1.5; 40], channels: 2, sample_rate: 1000 }));
         let mut hot = vec![0.0; 4];
         seek_mixer.render(&mut hot, 2);
         assert!(seek_mixer.limiter.gain < 0.7);
@@ -3290,19 +2755,11 @@ mod limiter_tests {
         mixer.song_gain = 0.7;
         mixer.hitsound_gain = 1.0;
         mixer.master_gain = 1.0;
-        mixer.song = Some(Arc::new(AudioClip {
-            samples: [0.98_f32, -0.98].repeat(128),
-            channels: 2,
-            sample_rate: 48_000,
-        }));
+        mixer.song = Some(Arc::new(AudioClip { samples: [0.98_f32, -0.98].repeat(128), channels: 2, sample_rate: 48_000 }));
         mixer.cues = vec![ScheduledSound {
             at_ms: 0.0,
             end_ms: None,
-            clip: Arc::new(AudioClip {
-                samples: [0.95_f32, -0.95].repeat(64),
-                channels: 2,
-                sample_rate: 48_000,
-            }),
+            clip: Arc::new(AudioClip { samples: [0.95_f32, -0.95].repeat(64), channels: 2, sample_rate: 48_000 }),
             gain: 1.0,
             strip_id: 0,
         }];
@@ -3310,14 +2767,8 @@ mod limiter_tests {
         mixer.render(&mut out, 2);
         let peak = out.iter().fold(0.0_f32, |acc, &s| acc.max(s.abs()));
         assert!(peak.is_finite() && peak > 0.5, "expected audible output, got {peak}");
-        assert!(
-            peak <= MASTER_LIMITER_CEILING + 1e-6,
-            "peak {peak} exceeded MASTER_LIMITER_CEILING ({MASTER_LIMITER_CEILING})"
-        );
-        assert!(
-            peak < MIXER_RED_CLIP_THRESHOLD,
-            "default song + hitsounds must stay below red-clip threshold {MIXER_RED_CLIP_THRESHOLD}, got {peak}"
-        );
+        assert!(peak <= MASTER_LIMITER_CEILING + 1e-6, "peak {peak} exceeded MASTER_LIMITER_CEILING ({MASTER_LIMITER_CEILING})");
+        assert!(peak < MIXER_RED_CLIP_THRESHOLD, "default song + hitsounds must stay below red-clip threshold {MIXER_RED_CLIP_THRESHOLD}, got {peak}");
     }
 }
 
@@ -3333,11 +2784,7 @@ mod streaming_stretch_tests {
             samples.push(v);
             samples.push(v);
         }
-        Arc::new(AudioClip {
-            samples,
-            channels: 2,
-            sample_rate,
-        })
+        Arc::new(AudioClip { samples, channels: 2, sample_rate })
     }
 
     #[test]
@@ -3359,22 +2806,12 @@ mod streaming_stretch_tests {
                 mixer.render(chunk, 2);
             }
 
-            assert!(
-                out.iter().all(|s| s.is_finite() && s.abs() <= 1.0),
-                "speed {speed}: output must be finite and bounded"
-            );
+            assert!(out.iter().all(|s| s.is_finite() && s.abs() <= 1.0), "speed {speed}: output must be finite and bounded");
             let peak = out.iter().fold(0.0_f32, |a, &b| a.max(b.abs()));
-            assert!(
-                peak > 0.1,
-                "speed {speed}: expected non-silent stretched output, peak={peak}"
-            );
+            assert!(peak > 0.1, "speed {speed}: expected non-silent stretched output, peak={peak}");
             // Position advances by rendered_ms * speed.
             let expected_pos = 500.0 + 500.0 * speed;
-            assert!(
-                (mixer.position_ms - expected_pos).abs() < 1.0,
-                "speed {speed}: expected pos ~{expected_pos}, got {}",
-                mixer.position_ms
-            );
+            assert!((mixer.position_ms - expected_pos).abs() < 1.0, "speed {speed}: expected pos ~{expected_pos}, got {}", mixer.position_ms);
         }
     }
 }
@@ -3391,13 +2828,7 @@ mod live_source_tests {
     }
 
     impl LiveAudioSource for ConstantLiveSource {
-        fn process_block(
-            &mut self,
-            left: &mut [f32],
-            right: &mut [f32],
-            sample_rate: u32,
-            is_playing: bool,
-        ) {
+        fn process_block(&mut self, left: &mut [f32], right: &mut [f32], sample_rate: u32, is_playing: bool) {
             self.last_sample_rate.store(sample_rate, Ordering::Relaxed);
             self.last_playing.store(is_playing, Ordering::Relaxed);
             left.fill(self.left_value);
@@ -3430,11 +2861,7 @@ mod live_source_tests {
         // 2. Live source + song overload is caught by MasterLimiter, preserving 2:1 stereo ratio.
         let mut mixer = Mixer::new(1000);
         mixer.playing = true;
-        mixer.song = Some(Arc::new(AudioClip {
-            samples: [0.60_f32, 0.30].repeat(64),
-            channels: 2,
-            sample_rate: 1000,
-        }));
+        mixer.song = Some(Arc::new(AudioClip { samples: [0.60_f32, 0.30].repeat(64), channels: 2, sample_rate: 1000 }));
         mixer.set_live_source(Some(Box::new(ConstantLiveSource {
             left_value: 0.90,
             right_value: 0.45,
@@ -3444,16 +2871,8 @@ mod live_source_tests {
         let mut out = vec![0.0_f32; 64];
         mixer.render(&mut out, 2);
         assert!(playing_seen.load(Ordering::Relaxed));
-        assert!(
-            (out[0] - MasterLimiter::CEILING).abs() < 1e-5,
-            "expected left limited to ceiling, got {}",
-            out[0]
-        );
-        assert!(
-            (out[1] - MasterLimiter::CEILING * 0.5).abs() < 1e-5,
-            "expected right to preserve 2:1 ratio, got {}",
-            out[1]
-        );
+        assert!((out[0] - MasterLimiter::CEILING).abs() < 1e-5, "expected left limited to ceiling, got {}", out[0]);
+        assert!((out[1] - MasterLimiter::CEILING * 0.5).abs() < 1e-5, "expected right to preserve 2:1 ratio, got {}", out[1]);
         assert!(out.iter().all(|s| s.is_finite() && s.abs() <= MasterLimiter::CEILING + 1e-5));
 
         // 3. Non-finite samples from a live source are sanitized and do not poison output.
@@ -3506,25 +2925,11 @@ mod live_source_tests {
             calls: Vec<(usize, f64, bool)>,
         }
         impl LiveAudioSource for WrapRecorder {
-            fn process_block(
-                &mut self,
-                left: &mut [f32],
-                right: &mut [f32],
-                _sample_rate: u32,
-                _is_playing: bool,
-            ) {
+            fn process_block(&mut self, left: &mut [f32], right: &mut [f32], _sample_rate: u32, _is_playing: bool) {
                 left.fill(0.0);
                 right.fill(0.0);
             }
-            fn process_timeline_block(
-                &mut self,
-                left: &mut [f32],
-                right: &mut [f32],
-                _sample_rate: u32,
-                _is_playing: bool,
-                position_ms: f64,
-                _speed: f64,
-            ) {
+            fn process_timeline_block(&mut self, left: &mut [f32], right: &mut [f32], _sample_rate: u32, _is_playing: bool, position_ms: f64, _speed: f64) {
                 let post_reset = self.was_reset;
                 self.was_reset = false;
                 self.calls.push((left.len(), position_ms, post_reset));
@@ -3552,11 +2957,7 @@ mod live_source_tests {
         mixer.limiter_enabled = false;
         mixer.cycle = Some((cycle_left, cycle_right));
         mixer.seek(cycle_right - 64.0 * ms_per_frame);
-        let calls_box = Box::new(WrapRecorder {
-            resets: 0,
-            was_reset: false,
-            calls: Vec::new(),
-        });
+        let calls_box = Box::new(WrapRecorder { resets: 0, was_reset: false, calls: Vec::new() });
         mixer.set_live_source(Some(calls_box));
 
         let mut out = vec![0.0_f32; 256 * 2];
@@ -3572,12 +2973,7 @@ mod live_source_tests {
         // Retrieve source via set_live_source(None)? Box<dyn LiveAudioSource> can't downcast directly,
         // so also inspect cycle_wraps == 1 and position_ms == cycle_left + 192 * ms_per_frame.
         let expected_pos = cycle_left + 192.0 * ms_per_frame;
-        assert!(
-            (mixer.position_ms - expected_pos).abs() < 1e-6,
-            "expected {}, got {}",
-            expected_pos,
-            mixer.position_ms
-        );
+        assert!((mixer.position_ms - expected_pos).abs() < 1e-6, "expected {}, got {}", expected_pos, mixer.position_ms);
     }
 }
 
@@ -3595,11 +2991,7 @@ mod playback_tests {
             samples.push(v);
             samples.push(v);
         }
-        let song = Arc::new(AudioClip {
-            samples,
-            channels: 2,
-            sample_rate: rate,
-        });
+        let song = Arc::new(AudioClip { samples, channels: 2, sample_rate: rate });
 
         let mut direct = Mixer::new(rate);
         direct.song = Some(song.clone());
@@ -3619,22 +3011,11 @@ mod playback_tests {
 
         // Zero-crossing count on direct 0.5x playback should be roughly half of pitch-preserved 0.5x.
         let crossings = |buf: &[f32]| -> usize {
-            buf.as_chunks::<2>()
-                .0
-                .iter()
-                .skip(512)
-                .map(|f| f[0])
-                .collect::<Vec<_>>()
-                .windows(2)
-                .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
-                .count()
+            buf.as_chunks::<2>().0.iter().skip(512).map(|f| f[0]).collect::<Vec<_>>().windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count()
         };
         let zc_direct = crossings(&buf_direct);
         let zc_pitched = crossings(&buf_pitched);
-        assert!(
-            zc_pitched > zc_direct + 8,
-            "keep_pitch=true ({zc_pitched} cycles) should preserve ~440Hz vs direct 0.5x ({zc_direct} cycles)"
-        );
+        assert!(zc_pitched > zc_direct + 8, "keep_pitch=true ({zc_pitched} cycles) should preserve ~440Hz vs direct 0.5x ({zc_direct} cycles)");
     }
 
     #[test]
@@ -3754,31 +3135,11 @@ mod playback_tests {
         let graph = MixerFxGraph::new(
             sr,
             vec![
-                FxStripSpec {
-                    id: STRIP_DRY,
-                    inserts: vec![],
-                    outputs: vec![(STRIP_HITSOUNDS, 1.0)],
-                },
-                FxStripSpec {
-                    id: STRIP_LANE_BASE,
-                    inserts: vec![FxInsertSpec::new(Box::new(fx))],
-                    outputs: vec![(STRIP_HITSOUNDS, 1.0)],
-                },
-                FxStripSpec {
-                    id: STRIP_HITSOUNDS,
-                    inserts: vec![],
-                    outputs: vec![(STRIP_MASTER, 1.0)],
-                },
-                FxStripSpec {
-                    id: STRIP_SONG,
-                    inserts: vec![],
-                    outputs: vec![(STRIP_MASTER, 1.0)],
-                },
-                FxStripSpec {
-                    id: STRIP_MASTER,
-                    inserts: vec![],
-                    outputs: vec![],
-                },
+                FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
+                FxStripSpec { id: STRIP_LANE_BASE, inserts: vec![FxInsertSpec::new(Box::new(fx))], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
+                FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+                FxStripSpec { id: STRIP_SONG, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+                FxStripSpec { id: STRIP_MASTER, inserts: vec![], outputs: vec![] },
             ],
         )
         .unwrap();
@@ -3786,39 +3147,21 @@ mod playback_tests {
 
         let mut impulse = vec![0.0_f32; 2048];
         impulse[0] = 0.4;
-        let clip = Arc::new(AudioClip {
-            samples: impulse,
-            channels: 1,
-            sample_rate: sr,
-        });
+        let clip = Arc::new(AudioClip { samples: impulse, channels: 1, sample_rate: sr });
 
         let mut mixer = Mixer::new(sr);
         mixer.limiter_enabled = false;
         mixer.set_fx_graph(Some(Box::new(graph)));
         mixer.cues = vec![
-            ScheduledSound {
-                at_ms: 0.0,
-                end_ms: None,
-                clip: clip.clone(),
-                gain: 1.0,
-                strip_id: STRIP_DRY,
-            },
-            ScheduledSound {
-                at_ms: 0.0,
-                end_ms: None,
-                clip: clip.clone(),
-                gain: 1.0,
-                strip_id: STRIP_LANE_BASE,
-            },
+            ScheduledSound { at_ms: 0.0, end_ms: None, clip: clip.clone(), gain: 1.0, strip_id: STRIP_DRY },
+            ScheduledSound { at_ms: 0.0, end_ms: None, clip: clip.clone(), gain: 1.0, strip_id: STRIP_LANE_BASE },
         ];
         mixer.playing = true;
         let mut out = vec![0.0_f32; 1024 * 2];
         mixer.render(&mut out, 2);
 
         // Dry (0.4) + 0.5x wet (0.2) both arrive at exact sample 512 => 0.6!
-        let peak_sample = (0..1024)
-            .find(|&i| out[i * 2] > 0.1)
-            .expect("aligned impulse at 512");
+        let peak_sample = (0..1024).find(|&i| out[i * 2] > 0.1).expect("aligned impulse at 512");
         assert_eq!(peak_sample, 512);
         assert!((out[512 * 2] - 0.6).abs() < 1e-5, "got {}", out[512 * 2]);
 
@@ -3878,47 +3221,23 @@ mod playback_tests {
         direct.playing = true;
         direct.speed = 4.0;
         direct.render(&mut out, 2);
-        assert!(
-            (direct.position_ms - 20.0).abs() < 1e-6,
-            "expected clamped 2.0x advance (20.0 ms), got {}",
-            direct.position_ms
-        );
+        assert!((direct.position_ms - 20.0).abs() < 1e-6, "expected clamped 2.0x advance (20.0 ms), got {}", direct.position_ms);
 
         direct.seek(0.0);
         direct.speed = f64::NAN;
         out.fill(0.0);
         direct.render(&mut out, 2);
-        assert!(
-            (direct.position_ms - 10.0).abs() < 1e-6,
-            "expected NaN fallback 1.0x advance (10.0 ms), got {}",
-            direct.position_ms
-        );
+        assert!((direct.position_ms - 10.0).abs() < 1e-6, "expected NaN fallback 1.0x advance (10.0 ms), got {}", direct.position_ms);
         assert!(out.iter().all(|s| s.is_finite()));
 
         // MixerFxGraph path: identical clamped position advance and finite output.
         let graph = MixerFxGraph::new(
             sr,
             vec![
-                FxStripSpec {
-                    id: STRIP_DRY,
-                    inserts: vec![],
-                    outputs: vec![(STRIP_HITSOUNDS, 1.0)],
-                },
-                FxStripSpec {
-                    id: STRIP_SONG,
-                    inserts: vec![],
-                    outputs: vec![(STRIP_MASTER, 1.0)],
-                },
-                FxStripSpec {
-                    id: STRIP_HITSOUNDS,
-                    inserts: vec![],
-                    outputs: vec![(STRIP_MASTER, 1.0)],
-                },
-                FxStripSpec {
-                    id: STRIP_MASTER,
-                    inserts: vec![FxInsertSpec::new(Box::new(UnityFx))],
-                    outputs: vec![],
-                },
+                FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
+                FxStripSpec { id: STRIP_SONG, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+                FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+                FxStripSpec { id: STRIP_MASTER, inserts: vec![FxInsertSpec::new(Box::new(UnityFx))], outputs: vec![] },
             ],
         )
         .unwrap();
@@ -3928,21 +3247,13 @@ mod playback_tests {
         fx_mixer.speed = 4.0;
         out.fill(0.0);
         fx_mixer.render(&mut out, 2);
-        assert!(
-            (fx_mixer.position_ms - 20.0).abs() < 1e-6,
-            "expected FX clamped 2.0x advance (20.0 ms), got {}",
-            fx_mixer.position_ms
-        );
+        assert!((fx_mixer.position_ms - 20.0).abs() < 1e-6, "expected FX clamped 2.0x advance (20.0 ms), got {}", fx_mixer.position_ms);
 
         fx_mixer.seek(0.0);
         fx_mixer.speed = f64::NAN;
         out.fill(0.0);
         fx_mixer.render(&mut out, 2);
-        assert!(
-            (fx_mixer.position_ms - 10.0).abs() < 1e-6,
-            "expected FX NaN fallback 1.0x advance (10.0 ms), got {}",
-            fx_mixer.position_ms
-        );
+        assert!((fx_mixer.position_ms - 10.0).abs() < 1e-6, "expected FX NaN fallback 1.0x advance (10.0 ms), got {}", fx_mixer.position_ms);
         assert!(out.iter().all(|s| s.is_finite()));
     }
 
@@ -3961,10 +3272,8 @@ mod playback_tests {
     #[test]
     fn send_sequenced_command_does_not_advance_seq_when_ring_is_full() {
         let (mut cmd_tx, _cmd_rx) = spsc_ring::<Command, CMD_RING_CAPACITY>();
-        let (_retire_live_tx, retire_live_rx) =
-            spsc_ring::<Box<dyn LiveAudioSource>, RETIRE_LIVE_CAPACITY>();
-        let (_retire_fx_tx, retire_fx_rx) =
-            spsc_ring::<Box<MixerFxGraph>, RETIRE_FX_CAPACITY>();
+        let (_retire_live_tx, retire_live_rx) = spsc_ring::<Box<dyn LiveAudioSource>, RETIRE_LIVE_CAPACITY>();
+        let (_retire_fx_tx, retire_fx_rx) = spsc_ring::<Box<MixerFxGraph>, RETIRE_FX_CAPACITY>();
 
         for _ in 0..CMD_RING_CAPACITY {
             assert!(cmd_tx.try_push(Command::Gains(1.0, 1.0)).is_ok());
@@ -3985,35 +3294,21 @@ mod playback_tests {
         );
         assert!(!pushed, "full ring must fail to push");
         assert!(!committed.load(Ordering::Acquire), "full ring must not publish optimistic telemetry");
-        assert_eq!(
-            seq.load(Ordering::Acquire),
-            7,
-            "dropped sequenced command must not advance command_seq"
-        );
+        assert_eq!(seq.load(Ordering::Acquire), 7, "dropped sequenced command must not advance command_seq");
     }
 
     #[test]
     fn stop_auditions_immediately_silences_active_preview_voices() {
         let mut engine = RtBenchHarness::new(48_000, 2);
-        let clip = Arc::new(AudioClip {
-            samples: vec![0.5; 4800],
-            channels: 1,
-            sample_rate: 48_000,
-        });
+        let clip = Arc::new(AudioClip { samples: vec![0.5; 4800], channels: 1, sample_rate: 48_000 });
         engine.audition(clip, 1.0);
         let mut before = vec![0.0f32; 128];
         engine.fill(&mut before);
-        assert!(
-            before.iter().any(|&s| s.abs() > 0.1),
-            "audition voice must emit audio before stop_auditions"
-        );
+        assert!(before.iter().any(|&s| s.abs() > 0.1), "audition voice must emit audio before stop_auditions");
         engine.stop_auditions();
         let mut after = vec![0.0f32; 128];
         engine.fill(&mut after);
-        assert!(
-            after.iter().all(|&s| s.abs() < 1e-6),
-            "stop_auditions must immediately silence active audition voices"
-        );
+        assert!(after.iter().all(|&s| s.abs() < 1e-6), "stop_auditions must immediately silence active audition voices");
     }
 
     #[test]
@@ -4022,23 +3317,9 @@ mod playback_tests {
         let impulse_frame = 480usize; // 10.0 ms at 48 kHz
         let mut song_samples = vec![0.0f32; 2400];
         song_samples[impulse_frame] = 0.4;
-        let song = Arc::new(AudioClip {
-            samples: song_samples,
-            channels: 1,
-            sample_rate: rate,
-        });
-        let hit = Arc::new(AudioClip {
-            samples: vec![0.3, 0.0, 0.0, 0.0],
-            channels: 1,
-            sample_rate: rate,
-        });
-        let cue = ScheduledSound {
-            at_ms: 10.0,
-            end_ms: None,
-            clip: hit,
-            gain: 1.0,
-            strip_id: 0,
-        };
+        let song = Arc::new(AudioClip { samples: song_samples, channels: 1, sample_rate: rate });
+        let hit = Arc::new(AudioClip { samples: vec![0.3, 0.0, 0.0, 0.0], channels: 1, sample_rate: rate });
+        let cue = ScheduledSound { at_ms: 10.0, end_ms: None, clip: hit, gain: 1.0, strip_id: 0 };
 
         let mut engine = RtBenchHarness::new(rate, 2);
         let load = engine.prepare_load(Some(song), vec![cue], 1.0);
@@ -4050,10 +3331,7 @@ mod playback_tests {
         engine.fill(&mut buf);
 
         let left_at_10ms = buf[impulse_frame * 2];
-        assert!(
-            (left_at_10ms - 0.7).abs() < 0.02,
-            "song (0.4) + hitsound (0.3) must sum at exact 0-sample offset (got {left_at_10ms})"
-        );
+        assert!((left_at_10ms - 0.7).abs() < 0.02, "song (0.4) + hitsound (0.3) must sum at exact 0-sample offset (got {left_at_10ms})");
         let handle = AudioTelemetryHandle(Arc::clone(&engine.handles.telemetry));
         assert_eq!(handle.callback_samples(), 960);
         // Visual playhead subtracts the 20 ms hardware buffer (960 frames) while playing.
@@ -4067,11 +3345,7 @@ mod playback_tests {
 
         // Seeking while playing must not jump the visual playhead backwards before the next callback.
         engine.seek(500.0);
-        engine
-            .handles
-            .telemetry
-            .position
-            .store(500.0_f64.to_bits(), Ordering::Release);
+        engine.handles.telemetry.position.store(500.0_f64.to_bits(), Ordering::Release);
         assert!((handle.visual_position_ms() - 500.0).abs() < 1e-3);
         engine.fill(&mut buf);
         assert!((handle.position_ms() - 520.0).abs() < 1e-3);

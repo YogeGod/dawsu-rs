@@ -133,41 +133,50 @@ impl Stack {
         let p = crate::theme::palette();
         let width = 380f32.min(ctx.content_rect().width() - 32.0);
         let mut dismiss = None;
-        let area = egui::Area::new(egui::Id::unique("toast-stack")).order(egui::Order::Foreground).anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -46.0]).show(ctx, |ui| {
-            ui.set_width(width);
-            let errors = self.list.iter().filter(|t| t.tone == "error");
-            let others = self.list.iter().filter(|t| t.tone != "error");
-            for t in errors.chain(others) {
-                let bar = match t.tone {
-                    "warning" => p.warning,
-                    "success" => p.play,
-                    "error" => p.error,
-                    _ => p.accent,
-                };
-                egui::Frame::new().fill(p.chrome).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(8).inner_margin(egui::Margin::symmetric(14, 12)).shadow(egui::Shadow { offset: [0, 14], blur: 36, spread: 0, color: egui::Color32::from_black_alpha(133) }).show(ui, |ui| {
-                    ui.set_width(width - 28.0);
-                    ui.horizontal_top(|ui| {
-                        let (rect, _) = ui.allocate_exact_size(egui::vec2(3.0, 18.0), egui::Sense::hover());
-                        ui.painter().rect_filled(rect, 2.0, bar);
-                        ui.add_space(8.0);
-                        ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(&t.title).strong());
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Dismiss").clicked() {
-                                        dismiss = Some(t.id);
+        let area = egui::Area::new(egui::Id::unique("toast-stack")).order(egui::Order::Foreground).anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -46.0]).show(
+            ctx,
+            |ui| {
+                ui.set_width(width);
+                let errors = self.list.iter().filter(|t| t.tone == "error");
+                let others = self.list.iter().filter(|t| t.tone != "error");
+                for t in errors.chain(others) {
+                    let bar = match t.tone {
+                        "warning" => p.warning,
+                        "success" => p.play,
+                        "error" => p.error,
+                        _ => p.accent,
+                    };
+                    egui::Frame::new()
+                        .fill(p.chrome)
+                        .stroke(egui::Stroke::new(1.0, p.border))
+                        .corner_radius(8)
+                        .inner_margin(egui::Margin::symmetric(14, 12))
+                        .shadow(egui::Shadow { offset: [0, 14], blur: 36, spread: 0, color: egui::Color32::from_black_alpha(133) })
+                        .show(ui, |ui| {
+                            ui.set_width(width - 28.0);
+                            ui.horizontal_top(|ui| {
+                                let (rect, _) = ui.allocate_exact_size(egui::vec2(3.0, 18.0), egui::Sense::hover());
+                                ui.painter().rect_filled(rect, 2.0, bar);
+                                ui.add_space(8.0);
+                                ui.vertical(|ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(&t.title).strong());
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Dismiss").clicked() {
+                                                dismiss = Some(t.id);
+                                            }
+                                        });
+                                    });
+                                    if !t.body.is_empty() {
+                                        ui.label(RichText::new(&t.body).small().color(p.secondary));
                                     }
                                 });
                             });
-                            if !t.body.is_empty() {
-                                ui.label(RichText::new(&t.body).small().color(p.secondary));
-                            }
                         });
-                    });
-                });
-                ui.add_space(10.0);
-            }
-        });
+                    ui.add_space(10.0);
+                }
+            },
+        );
         if let Some(id) = dismiss {
             self.list.retain(|t| t.id != id);
         }
@@ -196,7 +205,10 @@ mod tests {
     #[test]
     fn toasts_behave_as_tauri_s() {
         let toast = make_toast(&input("", "Saved"), 7);
-        assert_eq!((toast.id, toast.tone, toast.title.as_str(), toast.body.as_str(), toast.sticky, toast.remaining_ms), (7, "info", "Saved", "", false, Some(5000.0)));
+        assert_eq!(
+            (toast.id, toast.tone, toast.title.as_str(), toast.body.as_str(), toast.sticky, toast.remaining_ms),
+            (7, "info", "Saved", "", false, Some(5000.0))
+        );
         assert_eq!(make_toast(&Input { duration_ms: Some(1200.0), ..Input::default() }, 1).remaining_ms, Some(1200.0));
         assert_eq!(make_toast(&Input::default(), 2).title, "Notice");
 

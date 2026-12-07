@@ -97,31 +97,19 @@ impl MediaPreviewState {
     }
 
     pub(crate) fn has_active_work(&self, owner: ListenOwner) -> bool {
-        self.job.is_some()
-            || (owner == ListenOwner::MediaPreview && self.headless_playback.is_some())
+        self.job.is_some() || (owner == ListenOwner::MediaPreview && self.headless_playback.is_some())
     }
 }
 
 impl Application {
     /// Requests preview outline (and optional playback) for an already-loaded mapset lane.
-    pub fn request_media_preview_lane(
-        &mut self,
-        key: String,
-        label: String,
-        lane_row: usize,
-        metadata: Option<AudioFileMetadata>,
-        auto_play: bool,
-    ) {
+    pub fn request_media_preview_lane(&mut self, key: String, label: String, lane_row: usize, metadata: Option<AudioFileMetadata>, auto_play: bool) {
         self.media_preview.cancel_pending_job();
         self.media_preview.active_key = Some(key);
         self.media_preview.label = label;
         self.media_preview.error = None;
 
-        let clip = self
-            .document()
-            .and_then(|d| d.composer.lanes.get(lane_row))
-            .and_then(|lane| self.listen_clip_for_lane(lane))
-            .cloned();
+        let clip = self.document().and_then(|d| d.composer.lanes.get(lane_row)).and_then(|lane| self.listen_clip_for_lane(lane)).cloned();
 
         let Some(clip) = clip else {
             self.media_preview.outline = None;
@@ -153,14 +141,7 @@ impl Application {
     }
 
     /// Requests non-blocking background preview decode (and optional playback) for an audio file.
-    pub fn request_media_preview_file(
-        &mut self,
-        key: String,
-        label: String,
-        path: PathBuf,
-        metadata: Option<AudioFileMetadata>,
-        auto_play: bool,
-    ) {
+    pub fn request_media_preview_file(&mut self, key: String, label: String, path: PathBuf, metadata: Option<AudioFileMetadata>, auto_play: bool) {
         self.media_preview.cancel_pending_job();
         let gen_id = self.media_preview.generation;
         self.media_preview.active_key = Some(key);
@@ -197,19 +178,13 @@ impl Application {
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
         let (tx, rx) = mpsc::channel();
-        let spawn_result = std::thread::Builder::new()
-            .name("dawsu-media-preview".into())
-            .spawn(move || {
-                let outcome = decode_preview_background(&path, gen_id, &worker_cancel);
-                let _ = tx.send(outcome);
-            });
+        let spawn_result = std::thread::Builder::new().name("dawsu-media-preview".into()).spawn(move || {
+            let outcome = decode_preview_background(&path, gen_id, &worker_cancel);
+            let _ = tx.send(outcome);
+        });
         match spawn_result {
             Ok(_) => {
-                self.media_preview.job = Some(PreviewJob {
-                    auto_play,
-                    cancel,
-                    rx,
-                });
+                self.media_preview.job = Some(PreviewJob { auto_play, cancel, rx });
             }
             Err(err) => {
                 self.media_preview.error = Some(format!("Preview worker unavailable: {err}"));
@@ -291,46 +266,27 @@ impl Application {
         if let Some((outcome, auto_play)) = received {
             let current_gen = self.media_preview.generation;
             match outcome {
-                PreviewDecodeOutcome::Ready {
-                    generation,
-                    path,
-                    stamp,
-                    clip,
-                    outline,
-                    metadata,
-                } if generation == current_gen => {
+                PreviewDecodeOutcome::Ready { generation, path, stamp, clip, outline, metadata } if generation == current_gen => {
                     self.media_preview.outline = Some(outline);
                     self.media_preview.metadata = Some(metadata);
                     self.media_preview.error = None;
                     self.media_preview.active_clip = Some(Arc::clone(&clip));
                     if let Some(stamp) = stamp {
-                        self.media_preview.cached_file_clip = Some(CachedPreviewClip {
-                            path,
-                            stamp,
-                            clip: Arc::clone(&clip),
-                            metadata,
-                        });
+                        self.media_preview.cached_file_clip = Some(CachedPreviewClip { path, stamp, clip: Arc::clone(&clip), metadata });
                     }
                     if auto_play && clip.duration_ms() > 0.0 {
                         self.start_media_preview_clip(clip);
                     }
                     self.bump_view_revision();
                 }
-                PreviewDecodeOutcome::Silent {
-                    generation,
-                    outline,
-                    metadata,
-                } if generation == current_gen => {
+                PreviewDecodeOutcome::Silent { generation, outline, metadata } if generation == current_gen => {
                     self.media_preview.outline = Some(outline);
                     self.media_preview.metadata = Some(metadata);
                     self.media_preview.active_clip = None;
                     self.media_preview.error = None;
                     self.bump_view_revision();
                 }
-                PreviewDecodeOutcome::Error {
-                    generation,
-                    message,
-                } if generation == current_gen => {
+                PreviewDecodeOutcome::Error { generation, message } if generation == current_gen => {
                     self.media_preview.outline = None;
                     self.media_preview.active_clip = None;
                     self.media_preview.error = Some(message);
@@ -340,8 +296,7 @@ impl Application {
             }
         }
 
-        if self.listen_owner == ListenOwner::MediaPreview && self.media_preview_playback().is_none()
-        {
+        if self.listen_owner == ListenOwner::MediaPreview && self.media_preview_playback().is_none() {
             self.listen_owner = ListenOwner::None;
             self.media_preview.headless_playback = None;
             self.bump_view_revision();
@@ -371,13 +326,7 @@ impl Application {
         let (playing, position_ms, duration_ms) = match playback {
             Some((pos, dur)) => (true, pos, dur),
             None => {
-                let dur = self
-                    .media_preview
-                    .outline
-                    .as_ref()
-                    .map(|o| o.ms)
-                    .or_else(|| self.media_preview.metadata.map(|m| m.duration_ms))
-                    .unwrap_or(0.0);
+                let dur = self.media_preview.outline.as_ref().map(|o| o.ms).or_else(|| self.media_preview.metadata.map(|m| m.duration_ms)).unwrap_or(0.0);
                 (false, 0.0, dur)
             }
         };
@@ -396,19 +345,11 @@ impl Application {
 
     pub(crate) fn media_preview_has_active_work(&self) -> bool {
         self.media_preview.has_active_work(self.listen_owner)
-            || (self.listen_owner == ListenOwner::MediaPreview
-                && self
-                    .audio
-                    .as_ref()
-                    .is_some_and(dawsu_audio::AudioEngine::is_listening))
+            || (self.listen_owner == ListenOwner::MediaPreview && self.audio.as_ref().is_some_and(dawsu_audio::AudioEngine::is_listening))
     }
 }
 
-fn decode_preview_background(
-    path: &Path,
-    generation: u64,
-    cancel: &AtomicBool,
-) -> PreviewDecodeOutcome {
+fn decode_preview_background(path: &Path, generation: u64, cancel: &AtomicBool) -> PreviewDecodeOutcome {
     let stopped = || cancel.load(Ordering::Relaxed);
     if stopped() {
         return PreviewDecodeOutcome::Cancelled;
@@ -419,14 +360,7 @@ fn decode_preview_background(
         && m.codec == AudioCodec::Wav
         && m.duration_ms == 0.0
     {
-        return PreviewDecodeOutcome::Silent {
-            generation,
-            outline: SampleOutline {
-                ms: 0.0,
-                peaks: vec![0.0; PREVIEW_BARS],
-            },
-            metadata: m,
-        };
+        return PreviewDecodeOutcome::Silent { generation, outline: SampleOutline { ms: 0.0, peaks: vec![0.0; PREVIEW_BARS] }, metadata: m };
     }
 
     let stamp = sample_watch::file_stamp(path);
@@ -450,19 +384,9 @@ fn decode_preview_background(
                 bit_depth: None,
                 codec: AudioCodec::from_path(path).unwrap_or(AudioCodec::Wav),
             });
-            PreviewDecodeOutcome::Ready {
-                generation,
-                path: path.to_path_buf(),
-                stamp,
-                clip,
-                outline: SampleOutline { ms, peaks },
-                metadata,
-            }
+            PreviewDecodeOutcome::Ready { generation, path: path.to_path_buf(), stamp, clip, outline: SampleOutline { ms, peaks }, metadata }
         }
-        Err(message) => PreviewDecodeOutcome::Error {
-            generation,
-            message,
-        },
+        Err(message) => PreviewDecodeOutcome::Error { generation, message },
     }
 }
 

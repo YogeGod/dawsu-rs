@@ -34,25 +34,10 @@ pub const CUBASE_SWATCHES: [(&str, &str, Color32); 16] = [
 /// What an open Cubase 8×2 color popover will colorize on click.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ColorTarget {
-    HitsoundTracks {
-        keys: Vec<String>,
-        label: String,
-        current: Option<String>,
-    },
-    HitsoundEvents {
-        count: usize,
-        current: Option<String>,
-    },
-    KeysoundTrack {
-        track_id: u64,
-        label: String,
-        current: Option<String>,
-    },
-    KeysoundNotes {
-        track_id: u64,
-        indices: Vec<usize>,
-        current: Option<String>,
-    },
+    HitsoundTracks { keys: Vec<String>, label: String, current: Option<String> },
+    HitsoundEvents { count: usize, current: Option<String> },
+    KeysoundTrack { track_id: u64, label: String, current: Option<String> },
+    KeysoundNotes { track_id: u64, indices: Vec<usize>, current: Option<String> },
 }
 
 impl ColorTarget {
@@ -74,11 +59,7 @@ impl ColorTarget {
     }
 
     fn heading(&self) -> &'static str {
-        if self.is_track() {
-            "Choose Track Color"
-        } else {
-            "Choose Event Color"
-        }
+        if self.is_track() { "Choose Track Color" } else { "Choose Event Color" }
     }
 
     fn badge(&self) -> String {
@@ -90,11 +71,7 @@ impl ColorTarget {
     }
 
     fn footer_hint(&self) -> &'static str {
-        if self.is_track() {
-            "Propagates to non-overridden notes"
-        } else {
-            "Overrides track color for selected"
-        }
+        if self.is_track() { "Propagates to non-overridden notes" } else { "Overrides track color for selected" }
     }
 }
 
@@ -137,51 +114,37 @@ pub fn toolbar_event_color_well(
         let count = indices.len();
         let hex = roll.selected_note_color().flatten();
         let rgb = hex.as_deref().and_then(parse_hex_color32);
-        let target = roll
-            .track_id()
-            .filter(|_| count > 0)
-            .map(|track_id| ColorTarget::KeysoundNotes {
-                track_id,
-                indices,
-                current: hex.clone(),
-            });
+        let target = roll.track_id().filter(|_| count > 0).map(|track_id| ColorTarget::KeysoundNotes { track_id, indices, current: hex.clone() });
         (count, hex, rgb, target)
     } else {
-        let count = scene
-            .and_then(|s| s.selection.as_ref())
-            .map_or(0, |s| s.count);
+        let count = scene.and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
         let rgb_arr = app.selected_event_color().flatten();
         let hex = rgb_arr.map(rgb_to_hex);
         let rgb = rgb_arr.map(|[r, g, b]| Color32::from_rgb(r, g, b));
-        let target = (count > 0).then(|| ColorTarget::HitsoundEvents {
-            count,
-            current: hex.clone(),
-        });
+        let target = (count > 0).then(|| ColorTarget::HitsoundEvents { count, current: hex.clone() });
         (count, hex, rgb, target)
     };
 
     let enabled = target_opt.is_some() && !app.is_busy() && !app.is_stroke_open();
-    let active = popover
-        .open
-        .as_ref()
-        .is_some_and(|(_, t, _)| !t.is_track());
+    let active = popover.open.as_ref().is_some_and(|(_, t, _)| !t.is_track());
 
     crate::chrome::well(ui, 32.0, |ui| {
         let swatch_only = compact || ui.ctx().content_rect().width() < 1680.0;
         let label = "Color";
         let font = if active { crate::theme::semibold(12.0) } else { FontId::proportional(12.0) };
-        let ink = if !enabled { p.disabled } else if active { p.accent_text_on(p.selected) } else { p.text };
+        let ink = if !enabled {
+            p.disabled
+        } else if active {
+            p.accent_text_on(p.selected)
+        } else {
+            p.text
+        };
         let galley = (!swatch_only).then(|| ui.painter().layout_no_wrap(label.into(), font, ink));
         let total_w = galley.as_ref().map_or(26.0, |g| g.size().x + 36.0);
-        let (rect, resp) = ui.allocate_exact_size(
-            vec2(total_w, 26.0),
-            if enabled { Sense::click() } else { Sense::hover() },
-        );
+        let (rect, resp) = ui.allocate_exact_size(vec2(total_w, 26.0), if enabled { Sense::click() } else { Sense::hover() });
         let visible = rect.intersect(ui.clip_rect());
         popover.toolbar_rect = visible.is_positive().then_some(visible);
-        resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Event Color")
-        });
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Event Color"));
         let fill = if active {
             p.selected
         } else if enabled && resp.hovered() {
@@ -193,50 +156,25 @@ pub fn toolbar_event_color_well(
             ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
         }
         if active {
-            ui.painter().rect_stroke(
-                rect,
-                CornerRadius::same(4),
-                Stroke::new(1.0, p.accent),
-                egui::StrokeKind::Inside,
-            );
+            ui.painter().rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
         }
 
         // Swatch preview chip (centered in compact/narrow mode, left of label on wide viewports).
-        let chip_center = if swatch_only {
-            rect.center()
-        } else {
-            Pos2::new(rect.left() + 13.0, rect.center().y)
-        };
+        let chip_center = if swatch_only { rect.center() } else { Pos2::new(rect.left() + 13.0, rect.center().y) };
         let chip = Rect::from_center_size(chip_center, vec2(13.0, 13.0));
         if let Some(c) = preview_rgb {
-            ui.painter().rect(
-                chip,
-                CornerRadius::same(3),
-                c,
-                Stroke::new(1.0, Color32::from_white_alpha(190)),
-                egui::StrokeKind::Inside,
-            );
+            ui.painter().rect(chip, CornerRadius::same(3), c, Stroke::new(1.0, Color32::from_white_alpha(190)), egui::StrokeKind::Inside);
         } else {
             // Subtle neutral swatch indicating track-inherited / default color.
             let chip_fill = if enabled { p.control } else { p.panel };
-            ui.painter().rect(
-                chip,
-                CornerRadius::same(3),
-                chip_fill,
-                Stroke::new(1.0, if enabled { p.secondary } else { p.border }),
-                egui::StrokeKind::Inside,
-            );
+            ui.painter().rect(chip, CornerRadius::same(3), chip_fill, Stroke::new(1.0, if enabled { p.secondary } else { p.border }), egui::StrokeKind::Inside);
             ui.painter().line_segment(
                 [Pos2::new(chip.left() + 2.5, chip.bottom() - 2.5), Pos2::new(chip.right() - 2.5, chip.top() + 2.5)],
                 Stroke::new(1.0, if enabled { p.muted } else { p.disabled }),
             );
         }
         if let Some(g) = galley {
-            ui.painter().galley(
-                Pos2::new(chip.right() + 7.0, rect.center().y - g.size().y * 0.5),
-                g,
-                ink,
-            );
+            ui.painter().galley(Pos2::new(chip.right() + 7.0, rect.center().y - g.size().y * 0.5), g, ink);
         }
 
         let tip = if let Some(hex) = current_hex.as_deref() {
@@ -268,41 +206,26 @@ pub fn inline_swatch_grid(
     let mut picked: Option<Option<String>> = None;
     let current_lower = current.map(str::to_ascii_lowercase);
 
-    egui::Grid::new(id_salt)
-        .spacing(vec2(5.0, 5.0))
-        .min_col_width(24.0)
-        .show(ui, |ui| {
-            for (i, (name, hex, color)) in CUBASE_SWATCHES.into_iter().enumerate() {
-                let selected = current_lower.as_deref() == Some(hex);
-                let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
-                resp.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::Button, true, selected, format!("{name} ({hex})"))
-                });
-                let inner = rect.shrink(if selected { 2.0 } else { 1.0 });
-                ui.painter().rect_filled(inner, CornerRadius::same(5), color);
-                if selected {
-                    ui.painter().rect_stroke(
-                        rect,
-                        CornerRadius::same(6),
-                        Stroke::new(2.0, Color32::WHITE),
-                        egui::StrokeKind::Inside,
-                    );
-                } else if resp.hovered() {
-                    ui.painter().rect_stroke(
-                        rect,
-                        CornerRadius::same(6),
-                        Stroke::new(1.5, Color32::from_white_alpha(200)),
-                        egui::StrokeKind::Inside,
-                    );
-                }
-                if resp.on_hover_text(format!("{name} ({hex})")).clicked() {
-                    picked = Some(Some(hex.to_string()));
-                }
-                if i % 8 == 7 {
-                    ui.end_row();
-                }
+    egui::Grid::new(id_salt).spacing(vec2(5.0, 5.0)).min_col_width(24.0).show(ui, |ui| {
+        for (i, (name, hex, color)) in CUBASE_SWATCHES.into_iter().enumerate() {
+            let selected = current_lower.as_deref() == Some(hex);
+            let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, format!("{name} ({hex})")));
+            let inner = rect.shrink(if selected { 2.0 } else { 1.0 });
+            ui.painter().rect_filled(inner, CornerRadius::same(5), color);
+            if selected {
+                ui.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(2.0, Color32::WHITE), egui::StrokeKind::Inside);
+            } else if resp.hovered() {
+                ui.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.5, Color32::from_white_alpha(200)), egui::StrokeKind::Inside);
             }
-        });
+            if resp.on_hover_text(format!("{name} ({hex})")).clicked() {
+                picked = Some(Some(hex.to_string()));
+            }
+            if i % 8 == 7 {
+                ui.end_row();
+            }
+        }
+    });
 
     ui.add_space(8.0);
     ui.horizontal(|ui| {
@@ -326,14 +249,7 @@ pub fn inline_swatch_grid(
 }
 
 /// Renders the floating Cubase 8×2 color swatch popover when open and dispatches color mutations.
-pub fn show_popover(
-    ctx: &egui::Context,
-    state: &mut ColorPopoverState,
-    app: &mut Application,
-    roll: &mut crate::roll::Roll,
-    dismiss: bool,
-    keys_mode: bool,
-) {
+pub fn show_popover(ctx: &egui::Context, state: &mut ColorPopoverState, app: &mut Application, roll: &mut crate::roll::Roll, dismiss: bool, keys_mode: bool) {
     if dismiss {
         state.toolbar_rect = None;
         state.close();
@@ -360,59 +276,30 @@ pub fn show_popover(
     );
 
     let mut chosen: Option<Option<String>> = None;
-    let area = egui::Area::new(egui::Id::unique("cubase-color-popover"))
-        .order(egui::Order::Foreground)
-        .fixed_pos(pos)
-        .interactable(true)
-        .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(p.panel)
-                .stroke(Stroke::new(1.0, p.border))
-                .corner_radius(8)
-                .inner_margin(12)
-                .shadow(egui::Shadow {
-                    offset: [0, 8],
-                    blur: 24,
-                    spread: 0,
-                    color: Color32::from_black_alpha(160),
-                })
-                .show(ui, |ui| {
-                    ui.set_min_width(pop_w - 24.0);
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(target.heading())
-                                .size(12.5)
-                                .family(crate::theme::semi_family())
-                                .color(p.text),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let badge = target.badge();
-                            let bg = p.control;
-                            let g = ui.painter().layout_no_wrap(badge, FontId::proportional(10.0), p.muted);
-                            let (br, _) = ui.allocate_exact_size(vec2(g.size().x + 12.0, 18.0), Sense::hover());
-                            ui.painter().rect(
-                                br,
-                                CornerRadius::same(4),
-                                bg,
-                                Stroke::new(1.0, p.border),
-                                egui::StrokeKind::Inside,
-                            );
-                            ui.painter().galley(
-                                Pos2::new(br.center().x - g.size().x * 0.5, br.center().y - g.size().y * 0.5),
-                                g,
-                                p.muted,
-                            );
-                        });
+    let area = egui::Area::new(egui::Id::unique("cubase-color-popover")).order(egui::Order::Foreground).fixed_pos(pos).interactable(true).show(ctx, |ui| {
+        egui::Frame::new()
+            .fill(p.panel)
+            .stroke(Stroke::new(1.0, p.border))
+            .corner_radius(8)
+            .inner_margin(12)
+            .shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(160) })
+            .show(ui, |ui| {
+                ui.set_min_width(pop_w - 24.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(target.heading()).size(12.5).family(crate::theme::semi_family()).color(p.text));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let badge = target.badge();
+                        let bg = p.control;
+                        let g = ui.painter().layout_no_wrap(badge, FontId::proportional(10.0), p.muted);
+                        let (br, _) = ui.allocate_exact_size(vec2(g.size().x + 12.0, 18.0), Sense::hover());
+                        ui.painter().rect(br, CornerRadius::same(4), bg, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                        ui.painter().galley(Pos2::new(br.center().x - g.size().x * 0.5, br.center().y - g.size().y * 0.5), g, p.muted);
                     });
-                    ui.add_space(8.0);
-                    chosen = inline_swatch_grid(
-                        ui,
-                        "cubase-popover-swatches",
-                        target.current_hex(),
-                        Some(target.footer_hint()),
-                    );
                 });
-        });
+                ui.add_space(8.0);
+                chosen = inline_swatch_grid(ui, "cubase-popover-swatches", target.current_hex(), Some(target.footer_hint()));
+            });
+    });
 
     if let Some(choice) = chosen {
         dispatch_choice(app, roll, &target, choice);
@@ -427,10 +314,7 @@ pub fn show_popover(
         let toolbar_rect = state.toolbar_rect;
         let outside_click = ctx.input(|i| {
             (i.pointer.primary_pressed() || i.pointer.secondary_pressed())
-                && i.pointer.interact_pos().is_some_and(|pos| {
-                    !area.response.rect.contains(pos)
-                        && !toolbar_rect.is_some_and(|r| r.contains(pos))
-                })
+                && i.pointer.interact_pos().is_some_and(|pos| !area.response.rect.contains(pos) && !toolbar_rect.is_some_and(|r| r.contains(pos)))
         });
         if outside_click {
             state.close();
@@ -438,12 +322,7 @@ pub fn show_popover(
     }
 }
 
-fn dispatch_choice(
-    app: &mut Application,
-    roll: &mut crate::roll::Roll,
-    target: &ColorTarget,
-    choice: Option<String>,
-) {
+fn dispatch_choice(app: &mut Application, roll: &mut crate::roll::Roll, target: &ColorTarget, choice: Option<String>) {
     match target {
         ColorTarget::HitsoundTracks { keys, .. } => {
             if let Err(err) = app.set_lanes_color(keys, choice.as_deref()) {
@@ -480,20 +359,13 @@ fn dispatch_choice(
 }
 
 /// Helper to draw an `Alt`-clickable track-header color badge in the Left Inspector.
-pub fn inspector_track_color_pill(
-    ui: &mut egui::Ui,
-    current: Option<&str>,
-    label: &str,
-) -> egui::Response {
+pub fn inspector_track_color_pill(ui: &mut egui::Ui, current: Option<&str>, label: &str) -> egui::Response {
     let p = crate::theme::palette();
     let chip_color = current.and_then(parse_hex_color32).unwrap_or(p.disabled);
     let name = current
         .and_then(|hex| {
             let lower = hex.to_ascii_lowercase();
-            CUBASE_SWATCHES
-                .iter()
-                .find(|(_, h, _)| *h == lower)
-                .map(|(n, _, _)| *n)
+            CUBASE_SWATCHES.iter().find(|(_, h, _)| *h == lower).map(|(n, _, _)| *n)
         })
         .or_else(|| current.map(crate::colour::tint_name))
         .unwrap_or("Default");
@@ -510,11 +382,7 @@ pub fn inspector_track_color_pill(
         Stroke::new(1.0, Color32::from_white_alpha(140)),
         egui::StrokeKind::Inside,
     );
-    ui.painter().galley(
-        Pos2::new(rect.left() + 28.0, rect.center().y - g.size().y * 0.5),
-        g,
-        p.text,
-    );
+    ui.painter().galley(Pos2::new(rect.left() + 28.0, rect.center().y - g.size().y * 0.5), g, p.text);
     resp
 }
 

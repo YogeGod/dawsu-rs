@@ -129,13 +129,7 @@ impl Hitsounds {
 
     /// Adds a hit with stored volume and optional explicit color override.
     /// An existing hit at `(moment, lane)` keeps its volume and color untouched.
-    pub fn add_hit_with_volume_and_color(
-        &mut self,
-        moment: MomentId,
-        lane: SampleIdentity,
-        volume: i32,
-        color: Option<&str>,
-    ) {
+    pub fn add_hit_with_volume_and_color(&mut self, moment: MomentId, lane: SampleIdentity, volume: i32, color: Option<&str>) {
         if !self.moments[moment.0].has_hit(&lane) {
             self.add_hit_with_volume(moment, lane.clone(), volume);
             if let Some(hex) = color {
@@ -149,15 +143,11 @@ impl Hitsounds {
 mod tests {
     use super::*;
     use crate::model::Hitsounds;
-    use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound, SongTime};
+    use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, SongTime, Sound};
     use std::collections::{BTreeMap, BTreeSet};
 
     fn std_lane(sound: Hitsound) -> SampleIdentity {
-        SampleIdentity::Standard {
-            set: SampleSet::Normal,
-            sound: Sound::Hit(sound),
-            index: CustomIndex::new(0),
-        }
+        SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(sound), index: CustomIndex::new(0) }
     }
 
     fn empty_hs() -> Hitsounds {

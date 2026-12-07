@@ -45,23 +45,16 @@ pub struct SnapshotPreview {
 }
 
 fn canonical_mapset_key(mapset_folder: &Path) -> String {
-    let key_path = mapset_folder
-        .canonicalize()
-        .unwrap_or_else(|_| mapset_folder.to_path_buf());
+    let key_path = mapset_folder.canonicalize().unwrap_or_else(|_| mapset_folder.to_path_buf());
     mapset_key(&key_path)
 }
 
 fn snapshot_dir(data_root: &Path, mapset_folder: &Path) -> PathBuf {
-    data_root
-        .join("original-snapshots")
-        .join(canonical_mapset_key(mapset_folder))
+    data_root.join("original-snapshots").join(canonical_mapset_key(mapset_folder))
 }
 
 fn now_unix_ms() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()
 }
 
 fn format_unix_date(unix_ms: u64) -> String {
@@ -81,32 +74,21 @@ fn format_unix_date(unix_ms: u64) -> String {
 
 fn read_beatmap_ids(bytes: &[u8]) -> BeatmapIds {
     let read = OsuFile::read(bytes.to_vec());
-    let clean = |key: &str| {
-        read.file
-            .value("Metadata", key)
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
-    };
-    BeatmapIds {
-        beatmap_id: clean("BeatmapID"),
-        beatmap_set_id: clean("BeatmapSetID"),
-    }
+    let clean = |key: &str| read.file.value("Metadata", key).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    BeatmapIds { beatmap_id: clean("BeatmapID"), beatmap_set_id: clean("BeatmapSetID") }
 }
 
 fn osu_entries(folder: &Path) -> Result<Vec<(String, PathBuf)>, String> {
-    let entries = std::fs::read_dir(folder)
-        .map_err(|e| format!("Reading {}: {e}", folder.display()))?;
+    let entries = std::fs::read_dir(folder).map_err(|e| format!("Reading {}: {e}", folder.display()))?;
     let mut files = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_file()
-            && path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("osu"))
-            && let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                files.push((name.to_owned(), path));
-            }
+            && path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("osu"))
+            && let Some(name) = path.file_name().and_then(|n| n.to_str())
+        {
+            files.push((name.to_owned(), path));
+        }
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(files)
@@ -129,24 +111,16 @@ fn find_meta_entry<'a>(files: &'a BTreeMap<String, BeatmapIds>, name: &str) -> O
     if let Some(exact) = files.get(name) {
         return Some(exact);
     }
-    files
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case(name))
-        .map(|(_, v)| v)
+    files.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v)
 }
 
 fn meta_from_osu_entries(entries: &[(String, PathBuf)], unix_ms: u64) -> Result<SnapshotMeta, String> {
     let mut files = BTreeMap::new();
     for (name, path) in entries {
-        let bytes = std::fs::read(path)
-            .map_err(|e| format!("Reading snapshot {name}: {e}"))?;
+        let bytes = std::fs::read(path).map_err(|e| format!("Reading snapshot {name}: {e}"))?;
         files.insert(name.clone(), read_beatmap_ids(&bytes));
     }
-    Ok(SnapshotMeta {
-        created_unix_ms: unix_ms,
-        snapshot_date: format_unix_date(unix_ms),
-        files,
-    })
+    Ok(SnapshotMeta { created_unix_ms: unix_ms, snapshot_date: format_unix_date(unix_ms), files })
 }
 
 fn read_or_synthesize_meta(dir: &Path, originals: &[(String, PathBuf)]) -> Result<SnapshotMeta, String> {
@@ -166,21 +140,9 @@ fn read_or_synthesize_meta(dir: &Path, originals: &[(String, PathBuf)]) -> Resul
     meta_from_osu_entries(originals, fallback_ms)
 }
 
-fn verify_mapset_identity(
-    meta: &SnapshotMeta,
-    current_files: &[(String, Vec<u8>)],
-) -> Result<(), String> {
-    let mismatch = || {
-        format!(
-            "This mapset looks like a different download than the one dawsu! saved on {}.",
-            meta.snapshot_date
-        )
-    };
-    let snap_set_ids: BTreeSet<&str> = meta
-        .files
-        .values()
-        .filter_map(|ids| ids.beatmap_set_id.as_deref())
-        .collect();
+fn verify_mapset_identity(meta: &SnapshotMeta, current_files: &[(String, Vec<u8>)]) -> Result<(), String> {
+    let mismatch = || format!("This mapset looks like a different download than the one dawsu! saved on {}.", meta.snapshot_date);
+    let snap_set_ids: BTreeSet<&str> = meta.files.values().filter_map(|ids| ids.beatmap_set_id.as_deref()).collect();
     for (cur_name, cur_bytes) in current_files {
         let cur_ids = read_beatmap_ids(cur_bytes);
         let snap_entry = find_meta_entry(&meta.files, cur_name);
@@ -222,27 +184,19 @@ pub(crate) fn capture_once(data_root: &Path, mapset_folder: &Path) -> Result<boo
     std::fs::create_dir_all(&dir).map_err(|e| format!("Creating snapshot folder: {e}"))?;
     let mut meta_files = BTreeMap::new();
     for (name, path) in files {
-        let bytes =
-            std::fs::read(&path).map_err(|e| format!("Reading {name} for snapshot: {e}"))?;
+        let bytes = std::fs::read(&path).map_err(|e| format!("Reading {name} for snapshot: {e}"))?;
         meta_files.insert(name.clone(), read_beatmap_ids(&bytes));
         let target = dir.join(&name);
         if !target.exists() {
-            safe_write::write_new(&target, &bytes)
-                .map_err(|e| format!("Saving original snapshot for {name}: {e}"))?;
+            safe_write::write_new(&target, &bytes).map_err(|e| format!("Saving original snapshot for {name}: {e}"))?;
         }
     }
     let meta_path = dir.join(META_FILE);
     if !meta_path.exists() {
         let created_unix_ms = now_unix_ms() as u64;
-        let meta = SnapshotMeta {
-            created_unix_ms,
-            snapshot_date: format_unix_date(created_unix_ms),
-            files: meta_files,
-        };
-        let meta_bytes = serde_json::to_vec_pretty(&meta)
-            .map_err(|e| format!("Serializing snapshot metadata: {e}"))?;
-        safe_write::write_new(&meta_path, &meta_bytes)
-            .map_err(|e| format!("Saving snapshot metadata: {e}"))?;
+        let meta = SnapshotMeta { created_unix_ms, snapshot_date: format_unix_date(created_unix_ms), files: meta_files };
+        let meta_bytes = serde_json::to_vec_pretty(&meta).map_err(|e| format!("Serializing snapshot metadata: {e}"))?;
+        safe_write::write_new(&meta_path, &meta_bytes).map_err(|e| format!("Saving snapshot metadata: {e}"))?;
     }
     Ok(true)
 }
@@ -255,11 +209,7 @@ pub(crate) fn has_snapshot(data_root: &Path, mapset_folder: &Path) -> bool {
     };
     entries.flatten().any(|entry| {
         let path = entry.path();
-        path.is_file()
-            && path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("osu"))
+        path.is_file() && path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("osu"))
     })
 }
 
@@ -324,17 +274,11 @@ pub(crate) fn preview(data_root: &Path, mapset_folder: &Path) -> Result<Snapshot
             deleted_files.push(name);
         }
     }
-    Ok(SnapshotPreview {
-        snapshot_date: meta.snapshot_date,
-        existing_files,
-        deleted_files,
-        can_undo_revert: has_pre_revert_backup(data_root, mapset_folder),
-    })
+    Ok(SnapshotPreview { snapshot_date: meta.snapshot_date, existing_files, deleted_files, can_undo_revert: has_pre_revert_backup(data_root, mapset_folder) })
 }
 
 fn create_unique_backup_dir(backups_root: &Path, prefix: &str) -> Result<(u128, PathBuf), String> {
-    std::fs::create_dir_all(backups_root)
-        .map_err(|e| format!("Creating backup root folder: {e}"))?;
+    std::fs::create_dir_all(backups_root).map_err(|e| format!("Creating backup root folder: {e}"))?;
     let mut ts = now_unix_ms();
     loop {
         let dir = backups_root.join(format!("{prefix}{ts}"));
@@ -363,8 +307,7 @@ fn restore_from_dir(
     let current_entries = osu_entries(mapset_folder)?;
     let mut current_files = Vec::with_capacity(current_entries.len());
     for (name, path) in &current_entries {
-        let bytes =
-            std::fs::read(path).map_err(|e| format!("Reading {name} before restore: {e}"))?;
+        let bytes = std::fs::read(path).map_err(|e| format!("Reading {name} before restore: {e}"))?;
         current_files.push((name.clone(), bytes));
     }
 
@@ -375,23 +318,15 @@ fn restore_from_dir(
         let existing = current_files
             .iter()
             .find(|(cur_name, _)| cur_name == &name)
-            .or_else(|| {
-                current_files
-                    .iter()
-                    .find(|(cur_name, _)| cur_name.eq_ignore_ascii_case(&name))
-            });
+            .or_else(|| current_files.iter().find(|(cur_name, _)| cur_name.eq_ignore_ascii_case(&name)));
         let (target_name, prev_bytes) = if let Some((cur_name, cur_bytes)) = existing {
             (cur_name.clone(), Some(cur_bytes.clone()))
-        } else if include_deleted
-            .iter()
-            .any(|wanted| wanted.eq_ignore_ascii_case(&name))
-        {
+        } else if include_deleted.iter().any(|wanted| wanted.eq_ignore_ascii_case(&name)) {
             (name.clone(), None)
         } else {
             continue;
         };
-        let orig_bytes = std::fs::read(&src_path)
-            .map_err(|e| format!("Reading snapshot {name}: {e}"))?;
+        let orig_bytes = std::fs::read(&src_path).map_err(|e| format!("Reading snapshot {name}: {e}"))?;
         plan.push((target_name, orig_bytes, prev_bytes));
     }
 
@@ -401,26 +336,19 @@ fn restore_from_dir(
 
     let (ts, backup_dir) = create_unique_backup_dir(&data_root.join("backups"), backup_prefix)?;
     for (name, bytes) in &current_files {
-        safe_write::write_new(&backup_dir.join(name), bytes)
-            .map_err(|e| format!("Writing backup for {name}: {e}"))?;
+        safe_write::write_new(&backup_dir.join(name), bytes).map_err(|e| format!("Writing backup for {name}: {e}"))?;
     }
     if write_backup_meta {
-        let meta = PreRevertMeta {
-            mapset_key: canonical_mapset_key(mapset_folder),
-            created_unix_ms: ts as u64,
-        };
-        let meta_bytes = serde_json::to_vec_pretty(&meta)
-            .map_err(|e| format!("Serializing pre-revert backup metadata: {e}"))?;
-        safe_write::write_new(&backup_dir.join(PRE_REVERT_META_FILE), &meta_bytes)
-            .map_err(|e| format!("Writing pre-revert backup metadata: {e}"))?;
+        let meta = PreRevertMeta { mapset_key: canonical_mapset_key(mapset_folder), created_unix_ms: ts as u64 };
+        let meta_bytes = serde_json::to_vec_pretty(&meta).map_err(|e| format!("Serializing pre-revert backup metadata: {e}"))?;
+        safe_write::write_new(&backup_dir.join(PRE_REVERT_META_FILE), &meta_bytes).map_err(|e| format!("Writing pre-revert backup metadata: {e}"))?;
     }
 
     let mut backups: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
     let mut restored = 0usize;
     for (target_name, orig_bytes, prev) in plan {
         let target = mapset_folder.join(&target_name);
-        let write_res = safe_write::write_new(&target, &orig_bytes)
-            .map_err(|e| format!("Restoring {target_name}: {e}"));
+        let write_res = safe_write::write_new(&target, &orig_bytes).map_err(|e| format!("Restoring {target_name}: {e}"));
         if let Err(err) = write_res {
             for (prev_path, prev_bytes) in backups.into_iter().rev() {
                 match prev_bytes {
@@ -444,26 +372,14 @@ fn restore_from_dir(
 /// Backs up current `.osu` files to `data_root/backups/pre-revert-<unix_ms>/` and
 /// restores the original snapshot bytes into `mapset_folder` for existing `.osu` files
 /// (plus any deleted `.osu` files explicitly listed in `include_deleted`).
-pub(crate) fn restore_with_options(
-    data_root: &Path,
-    mapset_folder: &Path,
-    include_deleted: &[String],
-) -> Result<usize, String> {
+pub(crate) fn restore_with_options(data_root: &Path, mapset_folder: &Path, include_deleted: &[String]) -> Result<usize, String> {
     let dir = snapshot_dir(data_root, mapset_folder);
     let originals = osu_entries(&dir)?;
     if originals.is_empty() {
         return Err("No original snapshot is saved for this mapset.".into());
     }
     let meta = read_or_synthesize_meta(&dir, &originals)?;
-    restore_from_dir(
-        data_root,
-        mapset_folder,
-        &dir,
-        &meta,
-        include_deleted,
-        PRE_REVERT_PREFIX,
-        true,
-    )
+    restore_from_dir(data_root, mapset_folder, &dir, &meta, include_deleted, PRE_REVERT_PREFIX, true)
 }
 
 /// Convenience wrapper for `restore_with_options` that keeps deleted difficulties deleted.
@@ -480,15 +396,7 @@ pub(crate) fn undo_revert(data_root: &Path, mapset_folder: &Path) -> Result<usiz
     };
     let originals = osu_entries(&backup_dir)?;
     let meta = meta_from_osu_entries(&originals, ts as u64)?;
-    restore_from_dir(
-        data_root,
-        mapset_folder,
-        &backup_dir,
-        &meta,
-        &[],
-        "pre-undo-revert-",
-        false,
-    )
+    restore_from_dir(data_root, mapset_folder, &backup_dir, &meta, &[], "pre-undo-revert-", false)
 }
 
 #[cfg(test)]
@@ -530,15 +438,8 @@ mod tests {
         assert_eq!(std::fs::read(&osu_a).unwrap(), orig_bytes);
 
         let backups_root = data_root.join("backups");
-        let pre_revert_dirs: Vec<_> = std::fs::read_dir(&backups_root)
-            .unwrap()
-            .flatten()
-            .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with("pre-revert-")
-            })
-            .collect();
+        let pre_revert_dirs: Vec<_> =
+            std::fs::read_dir(&backups_root).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("pre-revert-")).collect();
         assert_eq!(pre_revert_dirs.len(), 1);
         let backed_up = pre_revert_dirs[0].path().join("DiffA.osu");
         assert_eq!(std::fs::read(&backed_up).unwrap(), edited_bytes);
@@ -604,10 +505,7 @@ mod tests {
         std::fs::write(&osu_a, other).unwrap();
 
         let err = restore(&data_root, &mapset).unwrap_err();
-        assert_eq!(
-            err,
-            format!("This mapset looks like a different download than the one dawsu! saved on {date}.")
-        );
+        assert_eq!(err, format!("This mapset looks like a different download than the one dawsu! saved on {date}."));
         assert_eq!(std::fs::read(&osu_a).unwrap(), other);
         assert!(!data_root.join("backups").exists(), "refused revert must create no backup");
 
@@ -672,12 +570,7 @@ mod tests {
         let mix_name = format!("dawsu-mix-{mix_sha}-0.wav");
         std::fs::write(folder.join(&mix_name), mix_bytes).unwrap();
         let ledger = app.document().unwrap().pending.ledger().unwrap();
-        ledger
-            .add(&[pending::PendingSample {
-                name: mix_name.clone(),
-                sha256: mix_sha,
-            }])
-            .unwrap();
+        ledger.add(&[pending::PendingSample { name: mix_name.clone(), sha256: mix_sha }]).unwrap();
         let edited = format!(
             "osu file format v14\r\n\r\n[General]\r\nMode: 0\r\n\r\n[Metadata]\r\nTitle:Sweep\r\nBeatmapID:50\r\nBeatmapSetID:60\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:{mix_name}\r\n"
         );

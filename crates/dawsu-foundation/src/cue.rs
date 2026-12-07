@@ -16,13 +16,7 @@ pub struct Cue {
 
 impl Cue {
     pub fn new(time: SongTime, sample: SampleIdentity, gain: f64, loop_end: Option<SongTime>) -> Cue {
-        Cue {
-            time,
-            sample,
-            gain,
-            loop_end,
-            strip_id: 0,
-        }
+        Cue { time, sample, gain, loop_end, strip_id: 0 }
     }
 
     pub fn with_strip_id(mut self, strip_id: u32) -> Self {

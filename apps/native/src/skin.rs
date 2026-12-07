@@ -291,10 +291,14 @@ mod tests {
     }
 
     fn texts(output: &egui::FullOutput) -> Vec<String> {
-        output.shapes.iter().filter_map(|s| match &s.shape {
-            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
-            _ => None,
-        }).collect()
+        output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// While the skin folders are still being listed, a built-in pick is not shown as

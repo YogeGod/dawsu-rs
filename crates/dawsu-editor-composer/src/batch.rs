@@ -132,9 +132,8 @@ impl Composer {
     /// set) and that line spacing in ms. Before the first red line the spacing is infinite, so
     /// nothing there counts as off the grid (3.1.4).
     pub fn grid_line(&self, time: f64, divisor: u32) -> (f64, f64) {
-        let spacing = SnapSpacing::new(self.spacing.beats(), divisor.max(1))
-            .or_else(|_| SnapSpacing::fraction(divisor.max(1)))
-            .expect("a divisor of at least 1");
+        let spacing =
+            SnapSpacing::new(self.spacing.beats(), divisor.max(1)).or_else(|_| SnapSpacing::fraction(divisor.max(1))).expect("a divisor of at least 1");
         let snapped = self.tempo.snap(SongTime::from_ms(time), spacing).ms();
         let mapped = self.tempo.sections().first().is_some_and(|first| first.start.ms() <= time);
         let step = if mapped { spacing.step_ms(self.tempo.beat_length_at(SongTime::from_ms(time))) } else { f64::INFINITY };
@@ -157,13 +156,16 @@ impl Composer {
         let inside = |time: f64| options.range.is_none_or(|(from, to)| time >= from && time < to);
         // Sorted by time, so each hit finds its nearest object by a binary search: the drum window
         // re-plans thousands of hits after every edit.
-        let mut objects: Vec<(MomentId, f64)> = model.moments().iter().enumerate()
+        let mut objects: Vec<(MomentId, f64)> = model
+            .moments()
+            .iter()
+            .enumerate()
             .filter(|(_, m)| m.place() != Place::NoObject && inside(m.time().ms()))
-            .map(|(i, m)| (MomentId(i), m.time().ms())).collect();
+            .map(|(i, m)| (MomentId(i), m.time().ms()))
+            .collect();
         objects.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.0.cmp(&b.0.0)));
-        let loose_existing: Vec<(MomentId, f64)> = model.moments().iter().enumerate()
-            .filter(|(_, m)| m.place() == Place::NoObject)
-            .map(|(i, m)| (MomentId(i), m.time().ms())).collect();
+        let loose_existing: Vec<(MomentId, f64)> =
+            model.moments().iter().enumerate().filter(|(_, m)| m.place() == Place::NoObject).map(|(i, m)| (MomentId(i), m.time().ms())).collect();
         // Every hit already there and every hit this batch places: sorted times per lane, for duplicates.
         let mut taken: HashMap<&SampleIdentity, Vec<f64>> = HashMap::new();
         for m in model.moments() {
@@ -179,8 +181,7 @@ impl Composer {
             times.get(at).is_some_and(|t| (t - time).abs() <= options.dedupe_ms)
         };
         let mut new_moments: Vec<f64> = Vec::new();
-        let mut rows: Vec<BatchRow> = hits.iter().enumerate()
-            .map(|(hit, h)| BatchRow { hit, time: h.time, lands: Lands::Skipped }).collect();
+        let mut rows: Vec<BatchRow> = hits.iter().enumerate().map(|(hit, h)| BatchRow { hit, time: h.time, lands: Lands::Skipped }).collect();
         let mut targets = Vec::new();
         let mut counts = BatchCounts::default();
         let mut order: Vec<usize> = (0..hits.len()).collect();
@@ -189,7 +190,10 @@ impl Composer {
             let at = objects.partition_point(|o| o.1 < time);
             // The last object before the time (the first at that time) and the first after it.
             let before = at.checked_sub(1).map(|i| objects.partition_point(|o| o.1 < objects[i].1));
-            [before, Some(at)].into_iter().flatten().filter_map(|i| objects.get(i))
+            [before, Some(at)]
+                .into_iter()
+                .flatten()
+                .filter_map(|i| objects.get(i))
                 .map(|&(id, t)| (id, t, (t - time).abs()))
                 .min_by(|a, b| a.2.total_cmp(&b.2))
                 .filter(|o| o.2 <= options.object_ms)
@@ -257,8 +261,11 @@ impl Composer {
                     // The nearest no-object moment within the dedupe distance, made earlier or in this batch.
                     let existing = loose_existing.iter().map(|&(id, t)| (Target::Existing(id), t));
                     let made = new_moments.iter().enumerate().map(|(n, &t)| (Target::New(n), t));
-                    match existing.chain(made).filter(|(_, t)| (t - time).abs() <= options.dedupe_ms)
-                        .min_by(|a, b| (a.1 - time).abs().total_cmp(&(b.1 - time).abs())) {
+                    match existing
+                        .chain(made)
+                        .filter(|(_, t)| (t - time).abs() <= options.dedupe_ms)
+                        .min_by(|a, b| (a.1 - time).abs().total_cmp(&(b.1 - time).abs()))
+                    {
                         Some((target, t)) => {
                             rows[index].time = t;
                             target
@@ -281,16 +288,20 @@ impl Composer {
 
     /// Adds the planned hits as one undo step labelled `label` and selects them. Adds no step when
     /// nothing lands. Refused while a step is open or when a target lane is gone.
-    pub fn add_batch(&mut self, label: &str, hits: &[BatchHit], options: &BatchOptions)
-        -> Result<BatchReport, BatchRefusal> {
+    pub fn add_batch(&mut self, label: &str, hits: &[BatchHit], options: &BatchOptions) -> Result<BatchReport, BatchRefusal> {
         self.add_batch_with_volumes(label, hits, options, &[])
     }
 
     /// [`Composer::add_batch`] with a volume for each input hit (`volumes[i]` for `hits[i]`), set in
     /// the same undo step (MIDI import's "Follow note velocity as volume"). `None`, or no entry,
     /// keeps the volume the hit would get anyway; a volume is kept between the saved floor and 100.
-    pub fn add_batch_with_volumes(&mut self, label: &str, hits: &[BatchHit], options: &BatchOptions, volumes: &[Option<i32>])
-        -> Result<BatchReport, BatchRefusal> {
+    pub fn add_batch_with_volumes(
+        &mut self,
+        label: &str,
+        hits: &[BatchHit],
+        options: &BatchOptions,
+        volumes: &[Option<i32>],
+    ) -> Result<BatchReport, BatchRefusal> {
         if self.history.is_transaction_open() {
             return Err(BatchRefusal::StepOpen);
         }
@@ -301,9 +312,7 @@ impl Composer {
         if targets.is_empty() {
             return Ok(BatchReport { counts: plan.counts, added: Vec::new() });
         }
-        let volume = self
-            .insert_volume
-            .clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
+        let volume = self.insert_volume.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
         let mut added = Vec::new();
         let _ = self.history.apply(label, true, |h| {
             let created: Vec<MomentId> = new_moments.iter().map(|&t| h.add_moment(SongTime::from_ms(t), volume)).collect();

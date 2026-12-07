@@ -14,17 +14,15 @@ use windows::Win32::{
     Foundation::{CloseHandle, HANDLE, RPC_E_CHANGED_MODE, S_FALSE, S_OK, WAIT_OBJECT_0, WAIT_TIMEOUT},
     Media::{
         Audio::{
-            AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, DEVICE_STATE_ACTIVE,
-            IAudioClient3, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
-            WAVEFORMATEX, WAVEFORMATEXTENSIBLE, eConsole, eRender,
+            AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, DEVICE_STATE_ACTIVE, IAudioClient3, IAudioRenderClient, IMMDevice,
+            IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX, WAVEFORMATEXTENSIBLE, eConsole, eRender,
         },
         KernelStreaming::WAVE_FORMAT_EXTENSIBLE,
         Multimedia::{KSDATAFORMAT_SUBTYPE_IEEE_FLOAT, WAVE_FORMAT_IEEE_FLOAT},
     },
     System::{
         Com::{
-            CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-            CoUninitialize, STGM_READ, StructuredStorage::PropVariantClear,
+            CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, STGM_READ, StructuredStorage::PropVariantClear,
         },
         Threading::{CreateEventW, WaitForSingleObject},
         Variant::VT_LPWSTR,
@@ -72,9 +70,7 @@ struct EventHandle(HANDLE);
 impl EventHandle {
     fn create() -> Result<Self, String> {
         // SAFETY: Auto-reset unnamed Win32 event with default security.
-        unsafe { CreateEventW(None, false, false, None) }
-            .map(Self)
-            .map_err(|e| format!("WASAPI CreateEventW failed: {e}"))
+        unsafe { CreateEventW(None, false, false, None) }.map(Self).map_err(|e| format!("WASAPI CreateEventW failed: {e}"))
     }
 }
 
@@ -137,11 +133,7 @@ fn friendly_name(device: &IMMDevice) -> Option<String> {
     None
 }
 
-fn resolve_device(
-    enumerator: &IMMDeviceEnumerator,
-    device_id: Option<&str>,
-    device_name: Option<&str>,
-) -> Result<IMMDevice, String> {
+fn resolve_device(enumerator: &IMMDeviceEnumerator, device_id: Option<&str>, device_name: Option<&str>) -> Result<IMMDevice, String> {
     if let Some(raw_id) = device_id {
         let want_id = match raw_id.parse::<cpal::DeviceId>() {
             Ok(parsed) => {
@@ -158,15 +150,12 @@ fn resolve_device(
         {
             return Ok(dev);
         }
-        let collection = unsafe { enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) }
-            .map_err(|e| format!("EnumAudioEndpoints failed: {e}"))?;
+        let collection = unsafe { enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) }.map_err(|e| format!("EnumAudioEndpoints failed: {e}"))?;
         let count = unsafe { collection.GetCount() }.unwrap_or(0);
         for index in 0..count {
             if let Ok(dev) = unsafe { collection.Item(index) } {
-                let id_matches = endpoint_id_string(&dev)
-                    .is_ok_and(|ep| ep.eq_ignore_ascii_case(&want_id));
-                let name_matches = friendly_name(&dev)
-                    .is_some_and(|name| name.eq_ignore_ascii_case(&want_id));
+                let id_matches = endpoint_id_string(&dev).is_ok_and(|ep| ep.eq_ignore_ascii_case(&want_id));
+                let name_matches = friendly_name(&dev).is_some_and(|name| name.eq_ignore_ascii_case(&want_id));
                 if id_matches || name_matches {
                     return Ok(dev);
                 }
@@ -176,8 +165,7 @@ fn resolve_device(
     }
 
     if let Some(want_name) = device_name {
-        let collection = unsafe { enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) }
-            .map_err(|e| format!("EnumAudioEndpoints failed: {e}"))?;
+        let collection = unsafe { enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) }.map_err(|e| format!("EnumAudioEndpoints failed: {e}"))?;
         let count = unsafe { collection.GetCount() }.unwrap_or(0);
         for index in 0..count {
             if let Ok(dev) = unsafe { collection.Item(index) }
@@ -189,8 +177,7 @@ fn resolve_device(
         return Err("Selected WASAPI output device is unavailable".into());
     }
 
-    unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }
-        .map_err(|e| format!("GetDefaultAudioEndpoint failed: {e}"))
+    unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }.map_err(|e| format!("GetDefaultAudioEndpoint failed: {e}"))
 }
 
 fn align_period_frames(target: u32, fund: u32, min_p: u32, max_p: u32) -> u32 {
@@ -233,27 +220,13 @@ pub(super) fn open<T: Send + 'static>(
                     return;
                 }
             };
-            run_on_worker(
-                owned_name.as_deref(),
-                owned_id.as_deref(),
-                buffer_ms,
-                errors,
-                telemetry,
-                &worker_stop,
-                build_render,
-                ready_tx,
-            );
+            run_on_worker(owned_name.as_deref(), owned_id.as_deref(), buffer_ms, errors, telemetry, &worker_stop, build_render, ready_tx);
         })
         .map_err(|e| format!("Starting WASAPI RT worker failed: {e}"))?;
 
     match ready_rx.recv_timeout(Duration::from_secs(5)) {
         Ok(Ok(ready)) => Ok(WasapiLowLatencyOpen {
-            stream: NativeStream {
-                name: ready.name,
-                buffer_ms: ready.buffer_ms,
-                stop,
-                thread: Some(thread),
-            },
+            stream: NativeStream { name: ready.name, buffer_ms: ready.buffer_ms, stop, thread: Some(thread) },
             sample_rate: ready.sample_rate,
             device_id: Some(ready.device_id),
             payload: ready.payload,
@@ -282,14 +255,13 @@ fn run_on_worker<T: Send + 'static>(
     ready_tx: mpsc::SyncSender<Result<WorkerReady<T>, String>>,
 ) {
     // SAFETY: MTA COM apartment was initialized cleanly by `ComApartment::init()` in caller scope.
-    let enumerator: IMMDeviceEnumerator =
-        match unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) } {
-            Ok(e) => e,
-            Err(e) => {
-                let _ = ready_tx.send(Err(format!("CoCreateInstance(MMDeviceEnumerator) failed: {e}")));
-                return;
-            }
-        };
+    let enumerator: IMMDeviceEnumerator = match unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) } {
+        Ok(e) => e,
+        Err(e) => {
+            let _ = ready_tx.send(Err(format!("CoCreateInstance(MMDeviceEnumerator) failed: {e}")));
+            return;
+        }
+    };
 
     let device = match resolve_device(&enumerator, device_id, device_name) {
         Ok(d) => d,
@@ -364,9 +336,7 @@ fn run_on_worker<T: Send + 'static>(
     }
 
     let (mut default_p, mut fund_p, mut min_p, mut max_p) = (0u32, 0u32, 0u32, 0u32);
-    if let Err(e) = unsafe {
-        audio_client.GetSharedModeEnginePeriod(fmt_ptr, &mut default_p, &mut fund_p, &mut min_p, &mut max_p)
-    } {
+    if let Err(e) = unsafe { audio_client.GetSharedModeEnginePeriod(fmt_ptr, &mut default_p, &mut fund_p, &mut min_p, &mut max_p) } {
         let _ = ready_tx.send(Err(format!("GetSharedModeEnginePeriod failed: {e}")));
         return;
     }
@@ -375,9 +345,7 @@ fn run_on_worker<T: Send + 'static>(
         Some(ms) => {
             let req = ((u64::from(ms) * u64::from(sample_rate) + 500) / 1000).max(1) as u32;
             if req > max_p.max(min_p).max(1) {
-                let _ = ready_tx.send(Err(format!(
-                    "Requested {ms} ms ({req} frames) exceeds shared WaveRT max period ({max_p} frames)"
-                )));
+                let _ = ready_tx.send(Err(format!("Requested {ms} ms ({req} frames) exceeds shared WaveRT max period ({max_p} frames)")));
                 return;
             }
             align_period_frames(req, fund_p, min_p, max_p)
@@ -385,14 +353,7 @@ fn run_on_worker<T: Send + 'static>(
         None => align_period_frames(min_p, fund_p, min_p, max_p),
     };
 
-    if let Err(e) = unsafe {
-        audio_client.InitializeSharedAudioStream(
-            AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-            period_frames,
-            fmt_ptr,
-            None,
-        )
-    } {
+    if let Err(e) = unsafe { audio_client.InitializeSharedAudioStream(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, period_frames, fmt_ptr, None) } {
         let _ = ready_tx.send(Err(format!("InitializeSharedAudioStream failed: {e}")));
         return;
     }
@@ -442,23 +403,10 @@ fn run_on_worker<T: Send + 'static>(
         return;
     }
 
-    let effective_ms =
-        ((u64::from(period_frames) * 1000 + u64::from(sample_rate) / 2) / u64::from(sample_rate))
-            .max(1) as u32;
-    telemetry
-        .observed_buffer_frames
-        .store(period_frames, Ordering::Release);
+    let effective_ms = ((u64::from(period_frames) * 1000 + u64::from(sample_rate) / 2) / u64::from(sample_rate)).max(1) as u32;
+    telemetry.observed_buffer_frames.store(period_frames, Ordering::Release);
 
-    if ready_tx
-        .send(Ok(WorkerReady {
-            name,
-            buffer_ms: effective_ms,
-            sample_rate,
-            device_id: canonical_id,
-            payload,
-        }))
-        .is_err()
-    {
+    if ready_tx.send(Ok(WorkerReady { name, buffer_ms: effective_ms, sample_rate, device_id: canonical_id, payload })).is_err() {
         let _ = unsafe { audio_client.Stop() };
         return;
     }
@@ -492,8 +440,7 @@ fn run_on_worker<T: Send + 'static>(
                 let sample_count = avail as usize * channels;
                 // SAFETY: `GetBuffer(avail)` returns exclusive writable memory for `sample_count`
                 // 32-bit float samples until `ReleaseBuffer(avail, 0)`.
-                let slice =
-                    unsafe { std::slice::from_raw_parts_mut(ptr.cast::<f32>(), sample_count) };
+                let slice = unsafe { std::slice::from_raw_parts_mut(ptr.cast::<f32>(), sample_count) };
                 render.fill(slice);
                 if let Err(err) = unsafe { render_client.ReleaseBuffer(avail, 0) } {
                     if err.code() == AUDCLNT_E_DEVICE_INVALIDATED || !stop.load(Ordering::Acquire) {

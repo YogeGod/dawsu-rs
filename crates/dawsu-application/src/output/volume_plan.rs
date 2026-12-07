@@ -16,11 +16,7 @@ impl WritePlan {
     /// else. `source` must be the open document's [`Source`], so `apply_output` accepts it.
     pub fn volume_only(source: &Source, files: Vec<(PathBuf, OsuFile, Vec<u8>)>, details: Vec<String>) -> WritePlan {
         // The files verification reads back against: the mapset folder on disk.
-        let disk_files = source
-            .path
-            .parent()
-            .and_then(|root| crate::pending::listing(root, &crate::pending::Pending::default()).ok())
-            .unwrap_or_default();
+        let disk_files = source.path.parent().and_then(|root| crate::pending::listing(root, &crate::pending::Pending::default()).ok()).unwrap_or_default();
         let files = files
             .into_iter()
             .map(|(path, file, expected)| {

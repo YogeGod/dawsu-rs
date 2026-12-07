@@ -7,11 +7,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Extracts planar stereo `(left, right)` from interleaved samples and resamples to 44,100 Hz.
-pub fn interleaved_to_stereo_44100(
-    samples: &[f32],
-    channels: usize,
-    sample_rate: u32,
-) -> (Vec<f32>, Vec<f32>) {
+pub fn interleaved_to_stereo_44100(samples: &[f32], channels: usize, sample_rate: u32) -> (Vec<f32>, Vec<f32>) {
     let channels = channels.max(1);
     let frames = samples.len() / channels;
     let mut left = Vec::with_capacity(frames);
@@ -34,12 +30,7 @@ pub fn interleaved_to_stereo_44100(
 }
 
 /// Linearly resamples planar stereo audio from `src_rate` to `dst_rate`.
-pub fn resample_stereo_linear(
-    left: &[f32],
-    right: &[f32],
-    src_rate: u32,
-    dst_rate: u32,
-) -> (Vec<f32>, Vec<f32>) {
+pub fn resample_stereo_linear(left: &[f32], right: &[f32], src_rate: u32, dst_rate: u32) -> (Vec<f32>, Vec<f32>) {
     let src_len = left.len().min(right.len());
     if src_len == 0 || src_rate == 0 || dst_rate == 0 {
         return (Vec::new(), Vec::new());
@@ -131,16 +122,8 @@ where
             return Err("Stem model returned fewer samples than expected.".into());
         }
 
-        let fade_in = if chunk_idx > 0 && overlap > 0 {
-            overlap.min(copy_len)
-        } else {
-            0
-        };
-        let fade_out = if chunk_idx + 1 < total_chunks && overlap > 0 {
-            overlap.min(copy_len)
-        } else {
-            0
-        };
+        let fade_in = if chunk_idx > 0 && overlap > 0 { overlap.min(copy_len) } else { 0 };
+        let fade_out = if chunk_idx + 1 < total_chunks && overlap > 0 { overlap.min(copy_len) } else { 0 };
 
         for i in 0..copy_len {
             let mut w = 1.0f64;
@@ -174,23 +157,15 @@ where
 }
 
 /// Atomically writes a 16-bit PCM stereo WAV file at `sample_rate` Hz.
-pub fn write_stereo_wav_atomic(
-    path: &Path,
-    left: &[f32],
-    right: &[f32],
-    sample_rate: u32,
-) -> Result<(), String> {
+pub fn write_stereo_wav_atomic(path: &Path, left: &[f32], right: &[f32], sample_rate: u32) -> Result<(), String> {
     let frames = left.len().min(right.len());
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Could not create stems cache folder: {e}"))?;
+        fs::create_dir_all(parent).map_err(|e| format!("Could not create stems cache folder: {e}"))?;
     }
 
     let tmp = unique_temp_path(path);
     let write_res = (|| -> Result<(), String> {
-        let mut out = BufWriter::new(
-            File::create(&tmp).map_err(|e| format!("Could not create temp stem WAV: {e}"))?,
-        );
+        let mut out = BufWriter::new(File::create(&tmp).map_err(|e| format!("Could not create temp stem WAV: {e}"))?);
         let channels: u16 = 2;
         let bits_per_sample: u16 = 16;
         let block_align = channels * (bits_per_sample / 8);
@@ -199,9 +174,7 @@ pub fn write_stereo_wav_atomic(
             .checked_mul(block_align as u64)
             .and_then(|n| u32::try_from(n).ok())
             .ok_or_else(|| "Separated stem is too large for WAV format.".to_string())?;
-        let riff_size = 36u32
-            .checked_add(data_bytes)
-            .ok_or_else(|| "Separated stem exceeds WAV size limit.".to_string())?;
+        let riff_size = 36u32.checked_add(data_bytes).ok_or_else(|| "Separated stem exceeds WAV size limit.".to_string())?;
 
         out.write_all(b"RIFF")
             .and_then(|_| out.write_all(&riff_size.to_le_bytes()))
@@ -221,12 +194,9 @@ pub fn write_stereo_wav_atomic(
         for i in 0..frames {
             let l = (left[i].clamp(-1.0, 1.0) * 32767.0).round() as i16;
             let r = (right[i].clamp(-1.0, 1.0) * 32767.0).round() as i16;
-            out.write_all(&l.to_le_bytes())
-                .and_then(|_| out.write_all(&r.to_le_bytes()))
-                .map_err(|e| format!("Could not write WAV samples: {e}"))?;
+            out.write_all(&l.to_le_bytes()).and_then(|_| out.write_all(&r.to_le_bytes())).map_err(|e| format!("Could not write WAV samples: {e}"))?;
         }
-        out.flush()
-            .map_err(|e| format!("Could not flush WAV file: {e}"))?;
+        out.flush().map_err(|e| format!("Could not flush WAV file: {e}"))?;
         drop(out);
         atomic_rename(&tmp, path).map_err(|e| format!("Could not finalize stem WAV: {e}"))?;
         Ok(())
@@ -249,49 +219,31 @@ mod tests {
         let cancel = AtomicBool::new(false);
 
         // Empty input
-        let (el, er) = separate_stereo_chunks(&[], &[], 1024, 768, &cancel, |l, r, _, _| {
-            Ok((l.to_vec(), r.to_vec()))
-        })
-        .unwrap();
+        let (el, er) = separate_stereo_chunks(&[], &[], 1024, 768, &cancel, |l, r, _, _| Ok((l.to_vec(), r.to_vec()))).unwrap();
         assert!(el.is_empty() && er.is_empty());
 
         // Test short (< chunk), exact (= chunk), and multi-chunk (> 2.5 chunks)
         let chunk_len = 1000usize;
         let hop = 750usize;
         for total_len in [237usize, 1000, 1500, 2631] {
-            let left: Vec<f32> = (0..total_len)
-                .map(|i| ((i as f32) * 0.031).sin() * 0.8)
-                .collect();
-            let right: Vec<f32> = (0..total_len)
-                .map(|i| ((i as f32) * 0.053).cos() * 0.7)
-                .collect();
+            let left: Vec<f32> = (0..total_len).map(|i| ((i as f32) * 0.031).sin() * 0.8).collect();
+            let right: Vec<f32> = (0..total_len).map(|i| ((i as f32) * 0.053).cos() * 0.7).collect();
 
             let mut seen_chunks = Vec::new();
-            let (out_l, out_r) =
-                separate_stereo_chunks(&left, &right, chunk_len, hop, &cancel, |l, r, idx, tot| {
-                    assert_eq!(l.len(), chunk_len);
-                    assert_eq!(r.len(), chunk_len);
-                    seen_chunks.push((idx, tot));
-                    Ok((l.to_vec(), r.to_vec()))
-                })
-                .unwrap();
+            let (out_l, out_r) = separate_stereo_chunks(&left, &right, chunk_len, hop, &cancel, |l, r, idx, tot| {
+                assert_eq!(l.len(), chunk_len);
+                assert_eq!(r.len(), chunk_len);
+                seen_chunks.push((idx, tot));
+                Ok((l.to_vec(), r.to_vec()))
+            })
+            .unwrap();
 
             assert_eq!(out_l.len(), total_len);
             assert_eq!(out_r.len(), total_len);
             assert!(!seen_chunks.is_empty());
             for i in 0..total_len {
-                assert!(
-                    (out_l[i] - left[i]).abs() < 1e-5,
-                    "len={total_len} left mismatch at {i}: {} vs {}",
-                    out_l[i],
-                    left[i]
-                );
-                assert!(
-                    (out_r[i] - right[i]).abs() < 1e-5,
-                    "len={total_len} right mismatch at {i}: {} vs {}",
-                    out_r[i],
-                    right[i]
-                );
+                assert!((out_l[i] - left[i]).abs() < 1e-5, "len={total_len} left mismatch at {i}: {} vs {}", out_l[i], left[i]);
+                assert!((out_r[i] - right[i]).abs() < 1e-5, "len={total_len} right mismatch at {i}: {} vs {}", out_r[i], right[i]);
             }
         }
     }
@@ -348,10 +300,7 @@ mod tests {
         assert!((decoded.samples[20] - left[10]).abs() < 1e-3);
         assert!((decoded.samples[21] - right[10]).abs() < 1e-3);
 
-        let mapset_entries: Vec<_> = fs::read_dir(&mapset_dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
+        let mapset_entries: Vec<_> = fs::read_dir(&mapset_dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(mapset_entries, vec!["audio.mp3"]);
     }
 }

@@ -267,12 +267,8 @@ pub(crate) fn poll_scan(app: &mut Application, state: &mut DrumUi) {
     match result {
         Ok(found) => {
             state.sidecar = found.sidecar_available;
-            let mut choices: Vec<Choice> = found
-                .plugins
-                .into_iter()
-                .filter(|p| p.is_instrument)
-                .map(|p| Choice { name: p.name, vendor: p.vendor, uid: p.uid, path: p.path })
-                .collect();
+            let mut choices: Vec<Choice> =
+                found.plugins.into_iter().filter(|p| p.is_instrument).map(|p| Choice { name: p.name, vendor: p.vendor, uid: p.uid, path: p.path }).collect();
             choices.sort_by_key(|c| c.name.to_lowercase());
             state.plugins = Some(choices);
         }
@@ -315,11 +311,7 @@ pub fn mode_bar_compact(
     let open = app.document().is_some();
     let pill = |ui: &mut egui::Ui, icon: &str, text: &str, on: bool| {
         ui.add_enabled_ui(open, |ui| {
-            crate::chrome::pill_compact(
-                ui,
-                crate::chrome::Pill { font: 12.0, icon_size: 13.0, ..crate::chrome::Pill::new(Some(icon), text, on) },
-                compact,
-            )
+            crate::chrome::pill_compact(ui, crate::chrome::Pill { font: 12.0, icon_size: 13.0, ..crate::chrome::Pill::new(Some(icon), text, on) }, compact)
         })
         .inner
     };
@@ -363,9 +355,9 @@ pub fn drum_instrument_well(
     keys: bool,
 ) -> bool {
     let enabled = view.is_some_and(|v| v.enabled);
-    let live = app.drum_vst().map(|v| {
-        (v.plugin_name.clone(), v.plugin_uid.clone().unwrap_or_default(), v.plugin_path.clone(), v.is_enabled(), v.routed_notes().len())
-    });
+    let live = app
+        .drum_vst()
+        .map(|v| (v.plugin_name.clone(), v.plugin_uid.clone().unwrap_or_default(), v.plugin_path.clone(), v.is_enabled(), v.routed_notes().len()));
     if (enabled && !keys) || live.is_some() || state.force_open_picker {
         crate::chrome::well(ui, 32.0, |ui| instrument_slot(ui, app, drums, live, state));
         true
@@ -444,21 +436,21 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
         }
         // A long list scrolls, so Scan, Drum Map and Bounce stay at the bottom edge (as in Tauri).
         egui::ScrollArea::vertical().id_salt("drum-instruments").max_height(320.0).show(ui, |ui| {
-        for choice in plugins {
-            let choice_path = choice.path.to_string_lossy();
-            let on = active.is_some_and(|l| is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
-            let label = if choice.vendor.is_empty() { choice.name.clone() } else { format!("{} · {}", choice.name, choice.vendor) };
-            if ui.add(egui::Button::selectable(on, label)).clicked() {
-                let same = live.as_ref().is_some_and(|l| is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
-                if same {
-                    app.set_drum_vst_enabled(true);
-                } else {
-                    // Loads on the worker; `windows` takes the result in and builds the drum map.
-                    state.load.start(app, choice.path.clone(), Some(choice.uid.clone()), Some(choice.name.clone()));
+            for choice in plugins {
+                let choice_path = choice.path.to_string_lossy();
+                let on = active.is_some_and(|l| is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
+                let label = if choice.vendor.is_empty() { choice.name.clone() } else { format!("{} · {}", choice.name, choice.vendor) };
+                if ui.add(egui::Button::selectable(on, label)).clicked() {
+                    let same = live.as_ref().is_some_and(|l| is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
+                    if same {
+                        app.set_drum_vst_enabled(true);
+                    } else {
+                        // Loads on the worker; `windows` takes the result in and builds the drum map.
+                        state.load.start(app, choice.path.clone(), Some(choice.uid.clone()), Some(choice.name.clone()));
+                    }
+                    ui.close();
                 }
-                ui.close();
             }
-        }
         });
         ui.separator();
         // Clicking Scan VST3 keeps the popover open (PR #172).
@@ -466,7 +458,11 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
             app.spawn_vst3_scan(false);
             state.scanning = true;
         }
-        if ui.add_enabled(live.is_some(), egui::Button::new("Rebuild from instrument")).on_hover_text("Rebuild rows and MIDI notes from the loaded drum VST3").clicked() {
+        if ui
+            .add_enabled(live.is_some(), egui::Button::new("Rebuild from instrument"))
+            .on_hover_text("Rebuild rows and MIDI notes from the loaded drum VST3")
+            .clicked()
+        {
             rebuild_from_instrument(app, drums);
             ui.close();
         }
@@ -492,7 +488,11 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
     };
     menu.0.on_hover_text(title);
     let loaded = live.as_ref().map(|l| l.0.clone());
-    let edit = ui.add_enabled_ui(loaded.is_some(), |ui| crate::chrome::icon_button(ui, "EditInstrument", egui::vec2(31.0, 26.0), 13.0, egui::Color32::TRANSPARENT, p.selected, false, p.text)).inner;
+    let edit = ui
+        .add_enabled_ui(loaded.is_some(), |ui| {
+            crate::chrome::icon_button(ui, "EditInstrument", egui::vec2(31.0, 26.0), 13.0, egui::Color32::TRANSPARENT, p.selected, false, p.text)
+        })
+        .inner;
     let edit = edit.on_hover_text(loaded.as_ref().map_or("Load a VST3 instrument first".into(), |n| format!("Open {n}'s window")));
     if edit.clicked() {
         let result = app.open_drum_vst_editor();
@@ -501,7 +501,14 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
 }
 
 /// Drum Map Setup and the Drum Map Editor, when open.
-pub fn windows(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, view: Option<&DrumViewSnapshot>, scene: Option<&SceneSnapshot>, state: &mut DrumUi) {
+pub fn windows(
+    ctx: &egui::Context,
+    app: &mut Application,
+    drums: &mut DrumView,
+    view: Option<&DrumViewSnapshot>,
+    scene: Option<&SceneSnapshot>,
+    state: &mut DrumUi,
+) {
     if let Some(result) = state.load.poll(app, drums) {
         report(app, result);
     }
@@ -566,7 +573,11 @@ fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, vi
     ui.horizontal_wrapped(|ui| {
         preset_picker(ui, app, drums, view, true);
         let can_rebuild = app.drum_vst().is_some();
-        if ui.add_enabled(can_rebuild, egui::Button::new("Rebuild from instrument")).on_hover_text(if can_rebuild { "Rebuild rows and MIDI notes from the loaded drum VST3" } else { "Load a Drum VST3 instrument first" }).clicked() {
+        if ui
+            .add_enabled(can_rebuild, egui::Button::new("Rebuild from instrument"))
+            .on_hover_text(if can_rebuild { "Rebuild rows and MIDI notes from the loaded drum VST3" } else { "Load a Drum VST3 instrument first" })
+            .clicked()
+        {
             rebuild_from_instrument(app, drums);
         }
         if ui.button("Import…").clicked()
@@ -622,12 +633,22 @@ fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, vi
 
 /// Saves the active drum map as a .dawsudrum file, as the Tauri `export_dawsudrum` action does.
 fn export(app: &Application, drums: &DrumView, suggested_name: &str) -> Result<(), String> {
-    let Some(path) = rfd::FileDialog::new().set_title("Save drum map").set_file_name(format!("{suggested_name}.dawsudrum")).add_filter("dawsu! drum map", &["dawsudrum"]).save_file() else {
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("Save drum map")
+        .set_file_name(format!("{suggested_name}.dawsudrum"))
+        .add_filter("dawsu! drum map", &["dawsudrum"])
+        .save_file()
+    else {
         return Ok(());
     };
     drums.export_active_to_path(app, Path::new(&path))?;
     // Tauri `DrumStudioHost`'s toast for a saved map.
-    crate::toasts::show(crate::toasts::Input { tone: "success", title: "Saved drum map".into(), body: dawsu_foundation::display_path(&path), ..Default::default() });
+    crate::toasts::show(crate::toasts::Input {
+        tone: "success",
+        title: "Saved drum map".into(),
+        body: dawsu_foundation::display_path(&path),
+        ..Default::default()
+    });
     Ok(())
 }
 
@@ -686,12 +707,17 @@ mod tests {
         let (lanes, rows) = shown(&app, &drums);
         let rows = rows.expect("the kit is on");
         assert!(!rows.is_empty());
-        let names: Vec<String> = lanes.header.iter().map(|h| match h {
-            HeaderRow::Lane(i) => lanes.rows[*i].name.clone(),
-            HeaderRow::Drum { name, .. } => name.clone(),
-            HeaderRow::Folder { .. } => panic!("no folders in the Drums view"),
-        }).collect();
-        let want: Vec<String> = rows.iter().map(|r| r.name.clone().unwrap_or_else(|| lanes.rows.iter().find(|l| Some(l.scene_row) == r.row).unwrap().name.clone())).collect();
+        let names: Vec<String> = lanes
+            .header
+            .iter()
+            .map(|h| match h {
+                HeaderRow::Lane(i) => lanes.rows[*i].name.clone(),
+                HeaderRow::Drum { name, .. } => name.clone(),
+                HeaderRow::Folder { .. } => panic!("no folders in the Drums view"),
+            })
+            .collect();
+        let want: Vec<String> =
+            rows.iter().map(|r| r.name.clone().unwrap_or_else(|| lanes.rows.iter().find(|l| Some(l.scene_row) == r.row).unwrap().name.clone())).collect();
         assert_eq!(names, want);
         let hits_of = |row: usize| plain.rows.iter().find(|r| r.scene_row == row).map_or(0, |r| r.hits_ms.len());
         let mut shown_hits = 0;
@@ -726,7 +752,14 @@ mod tests {
         let mut drums = DrumView::for_editor();
         load_kit(&mut app, &mut drums);
         let (lanes, _) = shown(&app, &drums);
-        let visible: Vec<usize> = lanes.header.iter().filter_map(|h| match h { HeaderRow::Lane(i) => Some(lanes.rows[*i].scene_row), _ => None }).collect();
+        let visible: Vec<usize> = lanes
+            .header
+            .iter()
+            .filter_map(|h| match h {
+                HeaderRow::Lane(i) => Some(lanes.rows[*i].scene_row),
+                _ => None,
+            })
+            .collect();
         let target = lanes.rows.iter().find(|r| !r.hits_ms.is_empty()).expect("a drum row with hits");
         let (row, before) = (target.scene_row, target.hits_ms.len());
         app.set_snap_options(false, 1, 4, dawsu_editor::tempo::SnapMode::Grid);
@@ -853,13 +886,8 @@ mod tests {
         ("(snare)", 38),
         ("[hat]", 42),
     ];
-    const ROWS: [(&str, Option<u8>, u8); 5] = [
-        ("Kick", Some(40), 40),
-        ("Kick", Some(128), 36),
-        ("Snare", None, 38),
-        ("Ride", Some(0), 0),
-        ("Ride", Some(127), 127),
-    ];
+    const ROWS: [(&str, Option<u8>, u8); 5] =
+        [("Kick", Some(40), 40), ("Kick", Some(128), 36), ("Snare", None, 38), ("Ride", Some(0), 0), ("Ride", Some(127), 127)];
     const LATENCY: [(u32, u32, &str); 7] = [
         (512, 48000, "10.7 ms"),
         (256, 44100, "5.8 ms"),
@@ -881,13 +909,7 @@ mod tests {
         (Some(127), "G8 (127)"),
         (None, "Unassigned"),
     ];
-    const CHOKES: [(Option<u8>, &str); 5] = [
-        (None, "None"),
-        (Some(0), "None"),
-        (Some(1), "A"),
-        (Some(2), "B"),
-        (Some(3), "None"),
-    ];
+    const CHOKES: [(Option<u8>, &str); 5] = [(None, "None"), (Some(0), "None"), (Some(1), "A"), (Some(2), "B"), (Some(3), "None")];
 
     #[test]
     fn drum_helpers_match_the_js() {
@@ -907,7 +929,10 @@ mod tests {
             assert_eq!(format_choke_group(group), want, "{group:?}");
         }
         let names = ["Full kit, all 12 samples", "GGD Matt Garstka", "SD3 Default", "General MIDI", "Invasion", "Superior Drummer", "Yoge Expanded Kit"];
-        assert_eq!(group_drum_presets(&names), (vec!["Full kit, all 12 samples", "General MIDI", "Yoge Expanded Kit"], vec!["GGD Matt Garstka", "SD3 Default", "Invasion", "Superior Drummer"]));
+        assert_eq!(
+            group_drum_presets(&names),
+            (vec!["Full kit, all 12 samples", "General MIDI", "Yoge Expanded Kit"], vec!["GGD Matt Garstka", "SD3 Default", "Invasion", "Superior Drummer"])
+        );
     }
 
     #[test]

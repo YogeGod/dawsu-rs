@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub mod check;
-pub use check::{check_chords, ChordCheck, ChordCheckKind};
+pub use check::{ChordCheck, ChordCheckKind, check_chords};
 
 /// Deterministic chord resolution policy for osu!standard hit circles.
 /// Intentionally omits any storyboard `.osb` policy (`tdd-keysounding.md:42`).
@@ -61,11 +61,7 @@ pub fn detect_chords(doc: &KeysoundDocument, osu: &OsuFile, tolerance_ms: f64) -
     if slots.is_empty() {
         return Vec::new();
     }
-    let mut sorted_slots: Vec<(usize, f64)> = slots
-        .iter()
-        .enumerate()
-        .map(|(i, slot)| (i, slot.time_ms))
-        .collect();
+    let mut sorted_slots: Vec<(usize, f64)> = slots.iter().enumerate().map(|(i, slot)| (i, slot.time_ms)).collect();
     sorted_slots.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
 
     let any_solo = doc.tracks.iter().any(|t| t.solo);
@@ -76,13 +72,7 @@ pub fn detect_chords(doc: &KeysoundDocument, osu: &OsuFile, tolerance_ms: f64) -
         }
         // Match unmuted notes (sorted by time, then highest pitch first) against free slots,
         // mirroring `generate::preview_sync`.
-        let mut notes: Vec<(usize, f64, u8)> = track
-            .notes
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| !n.muted)
-            .map(|(idx, n)| (idx, n.start_ms, n.pitch))
-            .collect();
+        let mut notes: Vec<(usize, f64, u8)> = track.notes.iter().enumerate().filter(|(_, n)| !n.muted).map(|(idx, n)| (idx, n.start_ms, n.pitch)).collect();
         notes.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| b.2.cmp(&a.2)).then_with(|| a.0.cmp(&b.0)));
 
         let mut used_slots = vec![false; sorted_slots.len()];
@@ -135,30 +125,15 @@ pub fn detect_chords(doc: &KeysoundDocument, osu: &OsuFile, tolerance_ms: f64) -
             let mut pitches: Vec<u8> = group.iter().map(|&(_, p)| p).collect();
             pitches.sort_unstable();
             let suggested_name = chord_voicing_key(&pitches);
-            conflicts.push(ChordConflict {
-                time_ms,
-                object_index: obj_idx,
-                track_id: track.id,
-                note_indices,
-                pitches,
-                suggested_name,
-            });
+            conflicts.push(ChordConflict { time_ms, object_index: obj_idx, track_id: track.id, note_indices, pitches, suggested_name });
         }
     }
-    conflicts.sort_by(|a, b| {
-        a.time_ms
-            .total_cmp(&b.time_ms)
-            .then_with(|| a.track_id.cmp(&b.track_id))
-    });
+    conflicts.sort_by(|a, b| a.time_ms.total_cmp(&b.time_ms).then_with(|| a.track_id.cmp(&b.track_id)));
     conflicts
 }
 
 /// Applies `resolution` to one detected chord conflict.
-pub fn resolve_chord(
-    doc: &mut KeysoundDocument,
-    conflict: &ChordConflict,
-    resolution: ChordResolution,
-) -> bool {
+pub fn resolve_chord(doc: &mut KeysoundDocument, conflict: &ChordConflict, resolution: ChordResolution) -> bool {
     let Some(track) = doc.tracks.iter_mut().find(|t| t.id == conflict.track_id) else {
         return false;
     };
@@ -215,12 +190,7 @@ pub fn resolve_chord(
 }
 
 /// Detects and resolves all chord conflicts in `doc` against `osu`, returning count resolved.
-pub fn resolve_all_chords(
-    doc: &mut KeysoundDocument,
-    osu: &OsuFile,
-    tolerance_ms: f64,
-    resolution: ChordResolution,
-) -> usize {
+pub fn resolve_all_chords(doc: &mut KeysoundDocument, osu: &OsuFile, tolerance_ms: f64, resolution: ChordResolution) -> usize {
     let conflicts = detect_chords(doc, osu, tolerance_ms);
     let mut resolved = 0;
     for conflict in &conflicts {
@@ -238,10 +208,7 @@ mod tests {
 
     #[test]
     fn detects_and_resolves_chords_without_storyboard() {
-        let osu = OsuFile::read(
-            b"osu file format v14\n[General]\nMode:0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n".to_vec(),
-        )
-        .file;
+        let osu = OsuFile::read(b"osu file format v14\n[General]\nMode:0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n".to_vec()).file;
         let mut doc = KeysoundDocument::default();
         let mut track = KeysoundTrack::new(1, "Piano", 0, false);
         track.notes.push(KeysoundNote::new(1000.0, 1200.0, 60, 100));
@@ -306,10 +273,7 @@ mod tests {
 
     #[test]
     fn detect_chords_respects_track_solo() {
-        let osu = OsuFile::read(
-            b"osu file format v14\n[General]\nMode:0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n".to_vec(),
-        )
-        .file;
+        let osu = OsuFile::read(b"osu file format v14\n[General]\nMode:0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n".to_vec()).file;
         let mut doc = KeysoundDocument::default();
         let mut soloed = KeysoundTrack::new(1, "Soloed", 0, false);
         soloed.solo = true;

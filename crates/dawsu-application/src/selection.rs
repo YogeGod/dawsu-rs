@@ -37,10 +37,7 @@ pub struct SliderBodySelection {
     pub whistle_set: &'static str,
 }
 
-pub fn summary<'a>(
-    hits: &Hitsounds,
-    selection: impl Iterator<Item = (usize, &'a SampleIdentity)>,
-) -> Option<SelectionSummary> {
+pub fn summary<'a>(hits: &Hitsounds, selection: impl Iterator<Item = (usize, &'a SampleIdentity)>) -> Option<SelectionSummary> {
     let mut count = 0;
     let mut start = f64::INFINITY;
     let mut anchored = HashSet::new();
@@ -48,11 +45,7 @@ pub fn summary<'a>(
     let mut sets = HashSet::new();
     let mut has_custom_file = false;
     for (index, lane) in selection {
-        let Some(moment) = hits
-            .moments()
-            .get(index)
-            .filter(|moment| moment.has_hit(lane))
-        else {
+        let Some(moment) = hits.moments().get(index).filter(|moment| moment.has_hit(lane)) else {
             continue;
         };
         count += 1;
@@ -85,9 +78,7 @@ pub fn summary<'a>(
     let addition_state = |kind: Hitsound| -> &'static str {
         let mut with = 0usize;
         for &idx in &selected_moments {
-            let has = hits.moments()[idx].hits().any(|lane| {
-                matches!(lane, SampleIdentity::Standard { sound, .. } if *sound == Sound::Hit(kind))
-            });
+            let has = hits.moments()[idx].hits().any(|lane| matches!(lane, SampleIdentity::Standard { sound, .. } if *sound == Sound::Hit(kind)));
             if has {
                 with += 1;
             }
@@ -100,11 +91,8 @@ pub fn summary<'a>(
             "mixed"
         }
     };
-    let additions = Some(SelectionAdditions {
-        whistle: addition_state(Hitsound::Whistle),
-        finish: addition_state(Hitsound::Finish),
-        clap: addition_state(Hitsound::Clap),
-    });
+    let additions =
+        Some(SelectionAdditions { whistle: addition_state(Hitsound::Whistle), finish: addition_state(Hitsound::Finish), clap: addition_state(Hitsound::Clap) });
     let object = match anchored.len() {
         0 => "No object".into(),
         1 => {
@@ -115,10 +103,7 @@ pub fn summary<'a>(
                     Place::SpinnerEnd(_) => "Spinner end",
                     Place::SliderNode { node: 0, .. } => "Slider head",
                     Place::SliderNode { object, .. }
-                        if hits.bodies().iter().any(|body| {
-                            body.object() == object
-                                && (body.end().ms() - moment.time().ms()).abs() < 0.001
-                        }) =>
+                        if hits.bodies().iter().any(|body| body.object() == object && (body.end().ms() - moment.time().ms()).abs() < 0.001) =>
                     {
                         "Slider end"
                     }
@@ -132,13 +117,5 @@ pub fn summary<'a>(
         }
         count => format!("{count} object moments"),
     };
-    Some(SelectionSummary {
-        count,
-        object,
-        slider_body: None,
-        start,
-        sample_set,
-        additions,
-        has_custom_file,
-    })
+    Some(SelectionSummary { count, object, slider_body: None, start, sample_set, additions, has_custom_file })
 }

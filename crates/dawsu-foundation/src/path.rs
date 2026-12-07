@@ -25,11 +25,7 @@ pub fn plain_os_path(path: &Path) -> PathBuf {
     };
     let bytes = rest.as_bytes();
     let unc = bytes.get(..4).is_some_and(|b| b.eq_ignore_ascii_case(br"UNC\"));
-    if unc || bytes.get(1) == Some(&b':') {
-        PathBuf::from(display_path(path))
-    } else {
-        path.to_path_buf()
-    }
+    if unc || bytes.get(1) == Some(&b':') { PathBuf::from(display_path(path)) } else { path.to_path_buf() }
 }
 
 #[cfg(test)]
@@ -57,14 +53,8 @@ mod tests {
     #[test]
     fn strips_windows_verbatim_and_unc_prefixes() {
         assert_eq!(display_path(r"\\?\E:\Maps\Song\diff.osu"), r"E:\Maps\Song\diff.osu");
-        assert_eq!(
-            display_path(r"\\?\UNC\server\share\Songs\diff.osu"),
-            r"\\server\share\Songs\diff.osu"
-        );
-        assert_eq!(
-            display_path(r"\\?\unc\server\share\diff.osu"),
-            r"\\server\share\diff.osu"
-        );
+        assert_eq!(display_path(r"\\?\UNC\server\share\Songs\diff.osu"), r"\\server\share\Songs\diff.osu");
+        assert_eq!(display_path(r"\\?\unc\server\share\diff.osu"), r"\\server\share\diff.osu");
         assert_eq!(display_path(r"\\?\音楽\song.osu"), r"音楽\song.osu");
         assert_eq!(display_path(Path::new(r"\\?\C:\Tools\dawsu.exe")), r"C:\Tools\dawsu.exe");
         assert_eq!(display_path(r"E:\Maps\Song\diff.osu"), r"E:\Maps\Song\diff.osu");

@@ -47,19 +47,13 @@ pub(crate) fn resolve_seed() -> u64 {
             return v;
         }
     }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0x5A17_C0DE_u64, |d| d.as_nanos() as u64);
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0x5A17_C0DE_u64, |d| d.as_nanos() as u64);
     nanos ^ (u64::from(std::process::id()) << 32)
 }
 
 /// Resolves the sample count from `DAWSU_CORPUS_COUNT` (default `5`).
 pub(crate) fn resolve_corpus_count() -> usize {
-    std::env::var("DAWSU_CORPUS_COUNT")
-        .ok()
-        .and_then(|raw| raw.trim().parse::<usize>().ok())
-        .filter(|&n| n > 0)
-        .unwrap_or(5)
+    std::env::var("DAWSU_CORPUS_COUNT").ok().and_then(|raw| raw.trim().parse::<usize>().ok()).filter(|&n| n > 0).unwrap_or(5)
 }
 
 /// Recursively indexes all `.osu` files under `root` using `entry.file_type()` (NTFS-fast:
@@ -81,9 +75,7 @@ pub(crate) fn index_osu_files(root: &Path) -> Vec<PathBuf> {
             let path = entry.path();
             if ft.is_dir() {
                 stack.push(path);
-            } else if ft.is_file()
-                && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu"))
-            {
+            } else if ft.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")) {
                 files.push(path);
             }
         }
@@ -127,11 +119,7 @@ pub(crate) struct StageOptions {
 
 impl Default for StageOptions {
     fn default() -> Self {
-        Self {
-            copy_siblings: true,
-            copy_osb: false,
-            copy_referenced_samples: false,
-        }
+        Self { copy_siblings: true, copy_osb: false, copy_referenced_samples: false }
     }
 }
 
@@ -145,19 +133,13 @@ pub(crate) struct StagedMapset {
 
 /// Copies only the selected `.osu` (and optionally sibling `.osu` diffs, `.osb`, or referenced
 /// hitsound samples) into `scratch/sub_dir`. Never copies videos, backgrounds, or unused media.
-pub(crate) fn stage_mapset(
-    scratch: &Scratch,
-    sub_dir: &str,
-    source_osu: &Path,
-    opts: StageOptions,
-) -> StagedMapset {
+pub(crate) fn stage_mapset(scratch: &Scratch, sub_dir: &str, source_osu: &Path, opts: StageOptions) -> StagedMapset {
     let dir = scratch.path(sub_dir);
     fs::create_dir_all(&dir).expect("create staged mapset dir");
 
     let file_name = source_osu.file_name().expect("source .osu file name");
     let staged_osu = dir.join(file_name);
-    fs::copy(source_osu, &staged_osu)
-        .unwrap_or_else(|e| panic!("copy primary .osu {}: {e}", source_osu.display()));
+    fs::copy(source_osu, &staged_osu).unwrap_or_else(|e| panic!("copy primary .osu {}: {e}", source_osu.display()));
 
     let mut staged_siblings = Vec::new();
     if let Some(parent) = source_osu.parent()
@@ -186,8 +168,7 @@ pub(crate) fn stage_mapset(
         for src in sibling_sources {
             if let Some(name) = src.file_name() {
                 let dst = dir.join(name);
-                fs::copy(&src, &dst)
-                    .unwrap_or_else(|e| panic!("copy sibling .osu {}: {e}", src.display()));
+                fs::copy(&src, &dst).unwrap_or_else(|e| panic!("copy sibling .osu {}: {e}", src.display()));
                 staged_siblings.push(dst);
             }
         }
@@ -195,8 +176,7 @@ pub(crate) fn stage_mapset(
         for src in osb_sources {
             if let Some(name) = src.file_name() {
                 let dst = dir.join(name);
-                fs::copy(&src, &dst)
-                    .unwrap_or_else(|e| panic!("copy .osb {}: {e}", src.display()));
+                fs::copy(&src, &dst).unwrap_or_else(|e| panic!("copy .osb {}: {e}", src.display()));
             }
         }
         if opts.copy_referenced_samples {
@@ -204,12 +184,7 @@ pub(crate) fn stage_mapset(
         }
     }
 
-    StagedMapset {
-        source_osu: source_osu.to_path_buf(),
-        staged_osu,
-        staged_siblings,
-        dir,
-    }
+    StagedMapset { source_osu: source_osu.to_path_buf(), staged_osu, staged_siblings, dir }
 }
 
 fn stage_referenced_samples(src_root: &Path, dst_root: &Path, osu_path: &Path) {
@@ -267,9 +242,7 @@ fn is_safe_relative_sample_path(path: &Path) -> bool {
         match comp {
             std::path::Component::Normal(_) => has_normal = true,
             std::path::Component::CurDir => {}
-            std::path::Component::ParentDir
-            | std::path::Component::RootDir
-            | std::path::Component::Prefix(_) => return false,
+            std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_) => return false,
         }
     }
     has_normal
@@ -279,21 +252,13 @@ fn is_audio_sample_ref(name: &str) -> bool {
     if name.is_empty() {
         return false;
     }
-    let ext = Path::new(name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
-    ext.eq_ignore_ascii_case("wav")
-        || ext.eq_ignore_ascii_case("ogg")
-        || ext.eq_ignore_ascii_case("mp3")
+    let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("");
+    ext.eq_ignore_ascii_case("wav") || ext.eq_ignore_ascii_case("ogg") || ext.eq_ignore_ascii_case("mp3")
 }
 
 /// Formats a copy-pasteable 1-command replay string for a sampled corpus run.
 pub(crate) fn replay_hint(seed: u64, count: usize, map: &Path) -> String {
-    format!(
-        "DAWSU_SEED={seed} DAWSU_CORPUS_COUNT={count} map={}",
-        map.display()
-    )
+    format!("DAWSU_SEED={seed} DAWSU_CORPUS_COUNT={count} map={}", map.display())
 }
 
 #[cfg(test)]

@@ -69,28 +69,36 @@ pub fn menus_row(ui: &mut egui::Ui, app: &mut Application, checks: Checks, cente
     let was_folded = ui.ctx().data(|d| d.get_temp(folded_id())).unwrap_or(false);
     let folded = center_x.is_some_and(|c| fold_menus(was_folded, ui.cursor().left(), menus_w, width, c));
     ui.ctx().data_mut(|d| d.insert_temp(folded_id(), folded));
-    egui::Frame::new().fill(p.panel).corner_radius(6).inner_margin(egui::Margin::symmetric(MENU_PAD as i8, 0)).show(ui, |ui| {
-        ui.set_height(32.0);
-        if folded {
-            return fold_button(ui, app, checks);
-        }
-        ui.set_max_width(menus_w);
-        ui.horizontal_centered(|ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
-                ui.spacing_mut().item_spacing.x = 14.0;
-                ui.spacing_mut().button_padding = egui::vec2(0.0, 4.0);
-                ui.visuals_mut().button_frame = false;
-                ui.visuals_mut().widgets.inactive.fg_stroke.color = p.text;
-                ui.visuals_mut().widgets.hovered.bg_fill = egui::Color32::TRANSPARENT;
-                ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
-                ui.visuals_mut().widgets.open.bg_fill = egui::Color32::TRANSPARENT;
-                ui.visuals_mut().widgets.open.weak_bg_fill = egui::Color32::TRANSPARENT;
-                ui.visuals_mut().widgets.hovered.fg_stroke.color = crate::schemes::text_on(p.focus, p.chrome);
-                ui.visuals_mut().widgets.open.fg_stroke.color = crate::schemes::text_on(p.focus, p.chrome);
-                menus::show(ui, app, checks)
-            }).inner
-        }).inner
-    }).inner
+    egui::Frame::new()
+        .fill(p.panel)
+        .corner_radius(6)
+        .inner_margin(egui::Margin::symmetric(MENU_PAD as i8, 0))
+        .show(ui, |ui| {
+            ui.set_height(32.0);
+            if folded {
+                return fold_button(ui, app, checks);
+            }
+            ui.set_max_width(menus_w);
+            ui.horizontal_centered(|ui| {
+                egui::MenuBar::new()
+                    .ui(ui, |ui| {
+                        ui.spacing_mut().item_spacing.x = 14.0;
+                        ui.spacing_mut().button_padding = egui::vec2(0.0, 4.0);
+                        ui.visuals_mut().button_frame = false;
+                        ui.visuals_mut().widgets.inactive.fg_stroke.color = p.text;
+                        ui.visuals_mut().widgets.hovered.bg_fill = egui::Color32::TRANSPARENT;
+                        ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
+                        ui.visuals_mut().widgets.open.bg_fill = egui::Color32::TRANSPARENT;
+                        ui.visuals_mut().widgets.open.weak_bg_fill = egui::Color32::TRANSPARENT;
+                        ui.visuals_mut().widgets.hovered.fg_stroke.color = crate::schemes::text_on(p.focus, p.chrome);
+                        ui.visuals_mut().widgets.open.fg_stroke.color = crate::schemes::text_on(p.focus, p.chrome);
+                        menus::show(ui, app, checks)
+                    })
+                    .inner
+            })
+            .inner
+        })
+        .inner
 }
 
 /// The folded menus: one icon button whose popup holds File…Help as submenus, built by the same
@@ -99,8 +107,7 @@ fn fold_button(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Opti
     let p = crate::theme::palette();
     ui.visuals_mut().button_frame = false;
     let mut asked = None;
-    let image = crate::chrome::icon(ui.ctx(), "ListCollapse")
-        .map(|t| egui::Image::new(&t).fit_to_exact_size(egui::vec2(16.0, 16.0)).tint(p.text));
+    let image = crate::chrome::icon(ui.ctx(), "ListCollapse").map(|t| egui::Image::new(&t).fit_to_exact_size(egui::vec2(16.0, 16.0)).tint(p.text));
     let response = match image {
         Some(image) => ui.menu_image_button(image, |ui| asked = menus::show(ui, app, checks)).response,
         None => ui.menu_button("≡", |ui| asked = menus::show(ui, app, checks)).response,

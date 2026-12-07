@@ -49,18 +49,14 @@ pub mod areas {
     }
 
     pub const HS_MAP_FILES: CommandArea = area("Hitsound – Map files", EditorScope::Hitsound, 0);
-    pub const HS_OSU_CONNECTION: CommandArea =
-        area("Hitsound – osu! connection", EditorScope::Hitsound, 1);
+    pub const HS_OSU_CONNECTION: CommandArea = area("Hitsound – osu! connection", EditorScope::Hitsound, 1);
     pub const HS_LANES: CommandArea = area("Hitsound – Lanes", EditorScope::Hitsound, 2);
-    pub const HS_HIT_EDITING: CommandArea =
-        area("Hitsound – Hit editing", EditorScope::Hitsound, 3);
-    pub const HS_TIMELINE: CommandArea =
-        area("Hitsound – Timeline navigation", EditorScope::Hitsound, 4);
+    pub const HS_HIT_EDITING: CommandArea = area("Hitsound – Hit editing", EditorScope::Hitsound, 3);
+    pub const HS_TIMELINE: CommandArea = area("Hitsound – Timeline navigation", EditorScope::Hitsound, 4);
     pub const HS_VOLUME: CommandArea = area("Hitsound – Volume control", EditorScope::Hitsound, 5);
     pub const HS_MAP_OUTPUT: CommandArea = area("Hitsound – Map output", EditorScope::Hitsound, 6);
     pub const HS_PLAYBACK: CommandArea = area("Hitsound – Playback", EditorScope::Hitsound, 7);
-    pub const KS_NOTE_EDITING: CommandArea =
-        area("Keysound – Note editing", EditorScope::Keysound, 8);
+    pub const KS_NOTE_EDITING: CommandArea = area("Keysound – Note editing", EditorScope::Keysound, 8);
     pub const KS_NOTE_INPUT: CommandArea = area("Keysound – Note input", EditorScope::Keysound, 9);
     pub const KS_SYNC: CommandArea = area("Keysound – Gameplay sync", EditorScope::Keysound, 10);
     pub const KS_OUTPUT: CommandArea = area("Keysound – Output", EditorScope::Keysound, 11);
@@ -114,14 +110,7 @@ pub struct CommandDefinition {
 
 impl CommandDefinition {
     pub fn new(id: impl Into<String>, description: impl Into<String>) -> CommandDefinition {
-        CommandDefinition {
-            id: id.into(),
-            description: description.into(),
-            default_keys: Vec::new(),
-            osu_keys: None,
-            cubase: None,
-            legacy_ids: Vec::new(),
-        }
+        CommandDefinition { id: id.into(), description: description.into(), default_keys: Vec::new(), osu_keys: None, cubase: None, legacy_ids: Vec::new() }
     }
 
     pub fn keys(mut self, keys: &[KeyCombination]) -> Self {
@@ -168,9 +157,7 @@ pub struct CommandFamily {
 
 impl CommandFamily {
     pub fn members(&self) -> Vec<(u32, CommandDefinition)> {
-        (self.from..=self.to)
-            .map(|n| (n, (self.define)(n)))
-            .collect()
+        (self.from..=self.to).map(|n| (n, (self.define)(n))).collect()
     }
 }
 
@@ -189,33 +176,15 @@ pub type FamilyRunFn<C> = fn(&mut C, u32) -> Result<(), String>;
 pub type FamilyCanRunFn<C> = fn(&C, u32) -> bool;
 
 enum Handler<C> {
-    Plain {
-        run: RunFn<C>,
-        can_run: Option<CanRunFn<C>>,
-    },
-    Family {
-        run: FamilyRunFn<C>,
-        can_run: Option<FamilyCanRunFn<C>>,
-        value: u32,
-    },
+    Plain { run: RunFn<C>, can_run: Option<CanRunFn<C>> },
+    Family { run: FamilyRunFn<C>, can_run: Option<FamilyCanRunFn<C>>, value: u32 },
 }
 
 impl<C> Clone for Handler<C> {
     fn clone(&self) -> Self {
         match self {
-            Handler::Plain { run, can_run } => Handler::Plain {
-                run: *run,
-                can_run: *can_run,
-            },
-            Handler::Family {
-                run,
-                can_run,
-                value,
-            } => Handler::Family {
-                run: *run,
-                can_run: *can_run,
-                value: *value,
-            },
+            Handler::Plain { run, can_run } => Handler::Plain { run: *run, can_run: *can_run },
+            Handler::Family { run, can_run, value } => Handler::Family { run: *run, can_run: *can_run, value: *value },
         }
     }
 }
@@ -242,12 +211,7 @@ pub trait CommandContributor<C> {
 
 impl<C> Default for CommandRegistry<C> {
     fn default() -> Self {
-        CommandRegistry {
-            definitions: Vec::new(),
-            bindings: Vec::new(),
-            mouse: Vec::new(),
-            known_areas: areas::ALL.to_vec(),
-        }
+        CommandRegistry { definitions: Vec::new(), bindings: Vec::new(), mouse: Vec::new(), known_areas: areas::ALL.to_vec() }
     }
 }
 
@@ -258,10 +222,7 @@ impl<C> CommandRegistry<C> {
 
     /// A registry that knows other areas than `areas::ALL` (tests).
     pub fn with_areas(known_areas: &[CommandArea]) -> Self {
-        CommandRegistry {
-            known_areas: known_areas.to_vec(),
-            ..Self::default()
-        }
+        CommandRegistry { known_areas: known_areas.to_vec(), ..Self::default() }
     }
 
     /// Declares a command. Declaring the same definition again is harmless; a different definition
@@ -274,39 +235,15 @@ impl<C> CommandRegistry<C> {
         self.definitions.len() - 1
     }
 
-    pub fn bind(
-        &mut self,
-        definition: &CommandDefinition,
-        area: CommandArea,
-        run: RunFn<C>,
-        can_run: Option<CanRunFn<C>>,
-    ) {
+    pub fn bind(&mut self, definition: &CommandDefinition, area: CommandArea, run: RunFn<C>, can_run: Option<CanRunFn<C>>) {
         let index = self.declare(definition);
-        self.bindings.push(Binding {
-            definition: index,
-            area,
-            handler: Handler::Plain { run, can_run },
-        });
+        self.bindings.push(Binding { definition: index, area, handler: Handler::Plain { run, can_run } });
     }
 
-    pub fn bind_family(
-        &mut self,
-        family: &CommandFamily,
-        area: CommandArea,
-        run: FamilyRunFn<C>,
-        can_run: Option<FamilyCanRunFn<C>>,
-    ) {
+    pub fn bind_family(&mut self, family: &CommandFamily, area: CommandArea, run: FamilyRunFn<C>, can_run: Option<FamilyCanRunFn<C>>) {
         for (value, definition) in family.members() {
             let index = self.declare(&definition);
-            self.bindings.push(Binding {
-                definition: index,
-                area,
-                handler: Handler::Family {
-                    run,
-                    can_run,
-                    value,
-                },
-            });
+            self.bindings.push(Binding { definition: index, area, handler: Handler::Family { run, can_run, value } });
         }
     }
 
@@ -329,12 +266,7 @@ pub enum CatalogProblem {
     /// A binding names an area that is not known.
     UnknownArea { command: String, area: &'static str },
     /// One key runs two commands that can be active in the same scope.
-    KeyClash {
-        preset: KeyPreset,
-        key: KeyCombination,
-        first: String,
-        second: String,
-    },
+    KeyClash { preset: KeyPreset, key: KeyCombination, first: String, second: String },
 }
 
 impl fmt::Display for CatalogProblem {
@@ -344,20 +276,9 @@ impl fmt::Display for CatalogProblem {
             CatalogProblem::Unbound(id) => {
                 write!(f, "the command {id:?} has no handler in any area")
             }
-            CatalogProblem::UnknownArea { command, area } => write!(
-                f,
-                "the command {command:?} is bound to the unknown area {area:?}"
-            ),
-            CatalogProblem::KeyClash {
-                preset,
-                key,
-                first,
-                second,
-            } => {
-                write!(
-                    f,
-                    "{key} runs both {first:?} and {second:?} in the {preset:?} preset"
-                )
+            CatalogProblem::UnknownArea { command, area } => write!(f, "the command {command:?} is bound to the unknown area {area:?}"),
+            CatalogProblem::KeyClash { preset, key, first, second } => {
+                write!(f, "{key} runs both {first:?} and {second:?} in the {preset:?} preset")
             }
         }
     }
@@ -434,11 +355,7 @@ impl KeyMap {
         if self.keys.iter().any(|(i, k)| i == id && !k.is_empty()) {
             return;
         }
-        let free: Vec<KeyCombination> = combinations
-            .iter()
-            .copied()
-            .filter(|c| self.command_for(*c).is_none())
-            .collect();
+        let free: Vec<KeyCombination> = combinations.iter().copied().filter(|c| self.command_for(*c).is_none()).collect();
         if !free.is_empty() {
             self.keys.retain(|(i, _)| i != id);
             self.keys.push((id.to_owned(), free));
@@ -456,24 +373,15 @@ impl KeyMap {
 
     /// Every command the combination is on, in map order.
     pub fn commands_for(&self, combination: KeyCombination) -> impl Iterator<Item = &str> {
-        self.keys
-            .iter()
-            .filter(move |(_, k)| k.contains(&combination))
-            .map(|(i, _)| i.as_str())
+        self.keys.iter().filter(move |(_, k)| k.contains(&combination)).map(|(i, _)| i.as_str())
     }
 
     pub fn command_for(&self, combination: KeyCombination) -> Option<&str> {
-        self.keys
-            .iter()
-            .find(|(_, k)| k.contains(&combination))
-            .map(|(i, _)| i.as_str())
+        self.keys.iter().find(|(_, k)| k.contains(&combination)).map(|(i, _)| i.as_str())
     }
 
     pub fn keys_of(&self, id: &str) -> &[KeyCombination] {
-        self.keys
-            .iter()
-            .find(|(i, _)| i == id)
-            .map_or(&[], |(_, k)| k)
+        self.keys.iter().find(|(i, _)| i == id).map_or(&[], |(_, k)| k)
     }
 }
 
@@ -507,19 +415,10 @@ impl<C> CommandCatalog<C> {
         }
         for b in &registry.bindings {
             if !registry.known_areas.contains(&b.area) {
-                problems.push(CatalogProblem::UnknownArea {
-                    command: defs[b.definition].id.clone(),
-                    area: b.area.name,
-                });
+                problems.push(CatalogProblem::UnknownArea { command: defs[b.definition].id.clone(), area: b.area.name });
             }
         }
-        let scopes = |i: usize| {
-            registry
-                .bindings
-                .iter()
-                .filter(move |b| b.definition == i)
-                .map(|b| b.area.scope)
-        };
+        let scopes = |i: usize| registry.bindings.iter().filter(move |b| b.definition == i).map(|b| b.area.scope);
         for preset in [KeyPreset::DawLike, KeyPreset::Osu] {
             for i in 0..defs.len() {
                 for j in i + 1..defs.len() {
@@ -529,12 +428,7 @@ impl<C> CommandCatalog<C> {
                     }
                     for key in defs[i].keys_for(preset) {
                         if defs[j].keys_for(preset).contains(key) {
-                            problems.push(CatalogProblem::KeyClash {
-                                preset,
-                                key: *key,
-                                first: defs[i].id.clone(),
-                                second: defs[j].id.clone(),
-                            });
+                            problems.push(CatalogProblem::KeyClash { preset, key: *key, first: defs[i].id.clone(), second: defs[j].id.clone() });
                         }
                     }
                 }
@@ -542,11 +436,7 @@ impl<C> CommandCatalog<C> {
         }
 
         if problems.is_empty() {
-            Ok(CommandCatalog {
-                definitions: registry.definitions,
-                bindings: registry.bindings,
-                mouse: registry.mouse,
-            })
+            Ok(CommandCatalog { definitions: registry.definitions, bindings: registry.bindings, mouse: registry.mouse })
         } else {
             Err(problems)
         }
@@ -558,10 +448,7 @@ impl<C> CommandCatalog<C> {
 
     /// Every (command, area) pair: what F1 help, Preferences > Keys and menus list (Responsibility 8).
     pub fn bindings(&self) -> Vec<(&CommandDefinition, CommandArea)> {
-        self.bindings
-            .iter()
-            .map(|b| (&self.definitions[b.definition], b.area))
-            .collect()
+        self.bindings.iter().map(|b| (&self.definitions[b.definition], b.area)).collect()
     }
 
     /// The command answering to `id`, current or legacy (Responsibility 11).
@@ -571,38 +458,22 @@ impl<C> CommandCatalog<C> {
 
     /// The ids in `ids` no command answers to (a key file or preferences loaded from 3.1.x).
     pub fn unknown_ids<'a>(&self, ids: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-        ids.into_iter()
-            .filter(|id| self.find(id).is_none())
-            .map(str::to_owned)
-            .collect()
+        ids.into_iter().filter(|id| self.find(id).is_none()).map(str::to_owned).collect()
     }
 
     /// The binding that handles command `id` in the focused scope, else in Global.
     fn binding_for(&self, id: &str, focused: EditorScope) -> Option<&Binding<C>> {
         let def = self.definitions.iter().position(|d| d.answers_to(id))?;
-        let in_scope = |scope: EditorScope| {
-            self.bindings
-                .iter()
-                .find(|b| b.definition == def && b.area.scope == scope)
-        };
+        let in_scope = |scope: EditorScope| self.bindings.iter().find(|b| b.definition == def && b.area.scope == scope);
         in_scope(focused).or_else(|| in_scope(EditorScope::Global))
     }
 
     /// The command a key press runs in the focused scope (the focused editor first, then Global).
-    pub fn resolve(
-        &self,
-        keys: &KeyMap,
-        chord: KeyChord,
-        focused: EditorScope,
-    ) -> Option<&CommandDefinition> {
+    pub fn resolve(&self, keys: &KeyMap, chord: KeyChord, focused: EditorScope) -> Option<&CommandDefinition> {
         // The focused scope wins over Global when a key sits on commands of both.
         let ids: Vec<&str> = keys.commands_for(chord.combination()).collect();
         let in_scope = |scope: EditorScope| {
-            ids.iter().find_map(|id| {
-                self.binding_for(id, focused)
-                    .filter(|b| b.area.scope == scope)
-                    .map(|b| &self.definitions[b.definition])
-            })
+            ids.iter().find_map(|id| self.binding_for(id, focused).filter(|b| b.area.scope == scope).map(|b| &self.definitions[b.definition]))
         };
         in_scope(focused).or_else(|| in_scope(EditorScope::Global))
     }
@@ -611,9 +482,7 @@ impl<C> CommandCatalog<C> {
     pub fn can_run(&self, context: &C, id: &str, focused: EditorScope) -> bool {
         match self.binding_for(id, focused).map(|b| &b.handler) {
             Some(Handler::Plain { can_run, .. }) => can_run.is_none_or(|f| f(context)),
-            Some(Handler::Family { can_run, value, .. }) => {
-                can_run.is_none_or(|f| f(context, *value))
-            }
+            Some(Handler::Family { can_run, value, .. }) => can_run.is_none_or(|f| f(context, *value)),
             None => false,
         }
     }
@@ -633,11 +502,7 @@ impl<C> CommandCatalog<C> {
                 }
                 run(context)
             }
-            Handler::Family {
-                run,
-                can_run,
-                value,
-            } => {
+            Handler::Family { run, can_run, value } => {
                 if can_run.is_some_and(|f| !f(context, value)) {
                     return RunOutcome::CannotRun;
                 }
@@ -646,21 +511,12 @@ impl<C> CommandCatalog<C> {
         };
         match result {
             Ok(()) => RunOutcome::Ran,
-            Err(message) => RunOutcome::Failed {
-                id: def.id.clone(),
-                message,
-            },
+            Err(message) => RunOutcome::Failed { id: def.id.clone(), message },
         }
     }
 
     /// A key press: resolves it and runs the command, or hands the key back unhandled.
-    pub fn handle_key(
-        &self,
-        context: &mut C,
-        keys: &KeyMap,
-        chord: KeyChord,
-        focused: EditorScope,
-    ) -> KeyOutcome {
+    pub fn handle_key(&self, context: &mut C, keys: &KeyMap, chord: KeyChord, focused: EditorScope) -> KeyOutcome {
         match self.resolve(keys, chord, focused) {
             None => KeyOutcome::Unhandled(chord),
             Some(def) => {
@@ -675,12 +531,7 @@ impl<C> CommandCatalog<C> {
     /// actions as "<area> (mouse)". Empty groups are left out.
     pub fn help(&self, keys: &KeyMap) -> Vec<HelpGroup> {
         let mut areas: Vec<CommandArea> = Vec::new();
-        for area in self
-            .bindings
-            .iter()
-            .map(|b| b.area)
-            .chain(self.mouse.iter().map(|m| m.0))
-        {
+        for area in self.bindings.iter().map(|b| b.area).chain(self.mouse.iter().map(|m| m.0)) {
             if !areas.contains(&area) {
                 areas.push(area);
             }
@@ -694,35 +545,21 @@ impl<C> CommandCatalog<C> {
                 .filter(|b| b.area == area)
                 .map(|b| &self.definitions[b.definition])
                 .map(|d| HelpEntry {
-                    keys: keys
-                        .keys_of(&d.id)
-                        .iter()
-                        .map(|k| k.to_string())
-                        .collect::<Vec<_>>()
-                        .join(", "),
+                    keys: keys.keys_of(&d.id).iter().map(|k| k.to_string()).collect::<Vec<_>>().join(", "),
                     description: d.description.clone(),
                 })
                 .collect();
             if !entries.is_empty() {
-                groups.push(HelpGroup {
-                    title: area.name.to_owned(),
-                    entries,
-                });
+                groups.push(HelpGroup { title: area.name.to_owned(), entries });
             }
             let mouse: Vec<HelpEntry> = self
                 .mouse
                 .iter()
                 .filter(|m| m.0 == area)
-                .map(|m| HelpEntry {
-                    keys: m.1.gesture.to_owned(),
-                    description: m.1.description.to_owned(),
-                })
+                .map(|m| HelpEntry { keys: m.1.gesture.to_owned(), description: m.1.description.to_owned() })
                 .collect();
             if !mouse.is_empty() {
-                groups.push(HelpGroup {
-                    title: area.mouse_group(),
-                    entries: mouse,
-                });
+                groups.push(HelpGroup { title: area.mouse_group(), entries: mouse });
             }
         }
         groups

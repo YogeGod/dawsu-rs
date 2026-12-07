@@ -15,16 +15,12 @@ fn shown(path: &std::path::Path) -> String {
 }
 
 fn pick_hitsound_only(harness: &mut egui_kittest::Harness<'_, crate::Native>) {
-    harness
-        .get_by(|node| node.role() == egui::accesskit::Role::ComboBox && node.value().as_deref() == Some("Into the mapset"))
-        .click();
+    harness.get_by(|node| node.role() == egui::accesskit::Role::ComboBox && node.value().as_deref() == Some("Into the mapset")).click();
     harness.run_steps(2);
     harness.get_by_label("Hitsound-only folder").click();
     step_until(harness, Duration::from_secs(10), |native| {
         let status = native.app.export_status();
-        !status.running
-            && !status.waiting
-            && status.preview.is_some_and(|preview| preview.options.write_mode == ExportWriteMode::HitsoundOnly)
+        !status.running && !status.waiting && status.preview.is_some_and(|preview| preview.options.write_mode == ExportWriteMode::HitsoundOnly)
     });
     harness.run_steps(3);
 }

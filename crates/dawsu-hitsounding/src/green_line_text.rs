@@ -9,15 +9,8 @@ use dawsu_osu_format::{OsuFile, TimingPoint};
 /// (preserving file order within each kind, matching osu!lazer R7).
 pub(crate) fn points_at_or_before(trial: &OsuFile, offset: f64, time: f64) -> Vec<TimingPoint> {
     let points = trial.timing_points();
-    let latest = points
-        .iter()
-        .map(|t| t.time() + offset)
-        .filter(|t| *t <= time)
-        .fold(f64::NEG_INFINITY, f64::max);
-    let mut at_latest: Vec<_> = points
-        .into_iter()
-        .filter(|t| t.time() + offset == latest)
-        .collect();
+    let latest = points.iter().map(|t| t.time() + offset).filter(|t| *t <= time).fold(f64::NEG_INFINITY, f64::max);
+    let mut at_latest: Vec<_> = points.into_iter().filter(|t| t.time() + offset == latest).collect();
     at_latest.sort_by_key(|a| std::cmp::Reverse(a.uninherited()));
     at_latest
 }
@@ -26,25 +19,14 @@ pub(crate) fn points_at_or_before(trial: &OsuFile, offset: f64, time: f64) -> Ve
 /// or -100 (velocity 1) after a red line or before any line.
 pub(crate) fn beat_length_text(trial: &OsuFile, offset: f64, time: f64) -> String {
     let at_latest = points_at_or_before(trial, offset, time);
-    at_latest
-        .iter()
-        .rev()
-        .find(|tp| !tp.uninherited())
-        .map(|tp| time_text(tp.beat_length()))
-        .unwrap_or_else(|| "-100".to_string())
+    at_latest.iter().rev().find(|tp| !tp.uninherited()).map(|tp| time_text(tp.beat_length())).unwrap_or_else(|| "-100".to_string())
 }
 
 pub(crate) fn meter_and_effects(trial: &OsuFile, offset: f64, time: f64) -> (String, String) {
     let at_latest = points_at_or_before(trial, offset, time);
     let last = at_latest.last();
-    let meter = last
-        .and_then(|tp| tp.meter())
-        .unwrap_or(4)
-        .to_string();
-    let effects = last
-        .and_then(|tp| tp.effects())
-        .unwrap_or(0)
-        .to_string();
+    let meter = last.and_then(|tp| tp.meter()).unwrap_or(4).to_string();
+    let effects = last.and_then(|tp| tp.effects()).unwrap_or(0).to_string();
     (meter, effects)
 }
 
@@ -57,9 +39,8 @@ mod tests {
     use super::*;
 
     fn file(timing: &str) -> OsuFile {
-        let raw = format!(
-            "osu file format v14\r\n\r\n[General]\r\nMode: 0\r\n\r\n[TimingPoints]\r\n{timing}\r\n\r\n[HitObjects]\r\n256,192,1500,1,0,0:0:0:0:\r\n"
-        );
+        let raw =
+            format!("osu file format v14\r\n\r\n[General]\r\nMode: 0\r\n\r\n[TimingPoints]\r\n{timing}\r\n\r\n[HitObjects]\r\n256,192,1500,1,0,0:0:0:0:\r\n");
         OsuFile::read(raw.into_bytes()).file
     }
 

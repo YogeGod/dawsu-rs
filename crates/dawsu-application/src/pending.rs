@@ -4,9 +4,9 @@
 //! `pending-names/<mapset key>/` so no other allocation, here or in another window, takes it.
 //! A Save writes a pending file into the mapset only when the written `.osu` plays it.
 
+use dawsu_foundation::SampleIdentity;
 use dawsu_foundation::{digest::sha256_hex, safe_write};
 use dawsu_hitsounding::rules::read_sample_file_name;
-use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::rules::{Answer, Plays, Sample, answer};
 use dawsu_hitsounding::{Hitsounds, LaneSource};
 use dawsu_osu_format::{OsuFile, list_folder};
@@ -77,7 +77,6 @@ impl Pending {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-
         self.files.is_empty()
     }
 
@@ -102,16 +101,20 @@ impl Pending {
     /// name up starts playing it.
     pub(crate) fn claimed_names(&self) -> BTreeSet<String> {
         let Some(store) = &self.store else { return BTreeSet::new() };
-        std::fs::read_dir(&store.claims).map(|entries| entries.filter_map(Result::ok)
-            .map(|entry| entry.file_name().to_string_lossy().to_ascii_lowercase()).collect()).unwrap_or_default()
+        std::fs::read_dir(&store.claims)
+            .map(|entries| entries.filter_map(Result::ok).map(|entry| entry.file_name().to_string_lossy().to_ascii_lowercase()).collect())
+            .unwrap_or_default()
     }
 
     /// The custom indexes of the taken names.
     pub(crate) fn taken_indexes(&self) -> BTreeSet<u32> {
-        self.taken_names().iter().filter_map(|name| match read_sample_file_name(name)? {
-            SampleIdentity::Standard { index, .. } => Some(index.get()),
-            SampleIdentity::File(_) => None,
-        }).collect()
+        self.taken_names()
+            .iter()
+            .filter_map(|name| match read_sample_file_name(name)? {
+                SampleIdentity::Standard { index, .. } => Some(index.get()),
+                SampleIdentity::File(_) => None,
+            })
+            .collect()
     }
 
     /// Keeps `bytes` as the pending file `name`. The name is claimed atomically: a name another
@@ -125,8 +128,7 @@ impl Pending {
         // The claim comes first: a kept copy is never there without a claim that names it.
         std::fs::create_dir_all(&store.claims).map_err(|e| format!("Could not keep {name}: {e}"))?;
         let claim = store.claims.join(name.to_ascii_lowercase());
-        safe_write::create(&claim, sha256.as_bytes())
-            .map_err(|_| format!("{name} was just taken by another dawsu! window. Try again."))?;
+        safe_write::create(&claim, sha256.as_bytes()).map_err(|_| format!("{name} was just taken by another dawsu! window. Try again."))?;
         let kept = || std::fs::read(&path).is_ok_and(|stored| stored == bytes);
         let _prune_lock = store.samples.parent().and_then(|root| removed_samples_lock(root).ok());
         let stored = std::fs::create_dir_all(&store.samples).map_err(|e| e.to_string()).and_then(|()| {
@@ -204,12 +206,7 @@ impl Pending {
 /// A pending file's name is one file in the mapset folder itself: no folder, drive, `.osu`
 /// delimiter (`,` or `|`), or `..`.
 fn bare_name(name: &str) -> Result<(), String> {
-    if name.is_empty()
-        || name == "."
-        || name == ".."
-        || name.contains(['/', '\\', ':', ',', '|'])
-        || name.chars().any(char::is_control)
-    {
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':', ',', '|']) || name.chars().any(char::is_control) {
         return Err(format!("{name:?} is not a sample file name in the mapset folder."));
     }
     Ok(())
@@ -258,10 +255,13 @@ fn samples(file: &OsuFile, folder: &[String]) -> Vec<Sample> {
 
 /// The folder files the samples of `file` play.
 pub(crate) fn played_names(file: &OsuFile, folder: &[String]) -> BTreeSet<String> {
-    plays(file, folder).into_iter().filter_map(|plays| match plays {
-        Plays::BeatmapFile(name) => Some(name),
-        Plays::Skin { .. } => None,
-    }).collect()
+    plays(file, folder)
+        .into_iter()
+        .filter_map(|plays| match plays {
+            Plays::BeatmapFile(name) => Some(name),
+            Plays::Skin { .. } => None,
+        })
+        .collect()
 }
 
 /// What plays for every sample of every object of `file`, in lazer's order.
@@ -277,10 +277,13 @@ pub(crate) fn used(file: &OsuFile, root: &Path, pending: &Pending, planned: &[St
     }
     let mut folder = listing(root, pending)?;
     folder.extend(planned.iter().cloned());
-    let names: BTreeSet<String> = plays(file, &folder).into_iter().filter_map(|plays| match plays {
-        Plays::BeatmapFile(name) => Some(name),
-        Plays::Skin { .. } => None,
-    }).collect();
+    let names: BTreeSet<String> = plays(file, &folder)
+        .into_iter()
+        .filter_map(|plays| match plays {
+            Plays::BeatmapFile(name) => Some(name),
+            Plays::Skin { .. } => None,
+        })
+        .collect();
     let mut used = Vec::new();
     for name in names {
         let Some(file) = pending.get(&name) else { continue };
@@ -306,8 +309,8 @@ pub(crate) fn check_written(file: &OsuFile, root: &Path, writes: &[String], edit
     let claimed = pending.claimed_names();
     for sample in written_samples.iter().filter(|sample| matches!(sample.plays, Plays::Skin { .. }) && sample.lazer.use_beatmap_samples) {
         for name in sample.lazer.legacy_lookup_names(true) {
-            let lost = ["", ".wav", ".mp3", ".ogg"].iter().map(|ext| format!("{name}{ext}"))
-                .find(|candidate| claimed.contains(&candidate.to_ascii_lowercase()));
+            let lost =
+                ["", ".wav", ".mp3", ".ogg"].iter().map(|ext| format!("{name}{ext}")).find(|candidate| claimed.contains(&candidate.to_ascii_lowercase()));
             if let Some(lost) = lost {
                 return Err(format!("dawsu! made {lost} for this map, but its sound is missing. Nothing was saved."));
             }
@@ -339,21 +342,19 @@ pub(crate) fn check_indexes_free(root: &Path, saved: &Path, writes: &[String]) -
 
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn check_indexes_free_except(root: &Path, skip: &[&Path], writes: &[String]) -> Result<(), String> {
-    let indexes: BTreeMap<u32, &String> = writes.iter().filter_map(|name| match read_sample_file_name(name)? {
-        SampleIdentity::Standard { index, .. } => Some((index.get(), name)),
-        SampleIdentity::File(_) => None,
-    }).collect();
+    let indexes: BTreeMap<u32, &String> = writes
+        .iter()
+        .filter_map(|name| match read_sample_file_name(name)? {
+            SampleIdentity::Standard { index, .. } => Some((index.get(), name)),
+            SampleIdentity::File(_) => None,
+        })
+        .collect();
     if indexes.is_empty() {
         return Ok(());
     }
-    let skipped: BTreeSet<String> = skip
-        .iter()
-        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()))
-        .collect();
+    let skipped: BTreeSet<String> = skip.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase())).collect();
     for other in list_folder(root).map_err(|e| e.to_string())? {
-        if !Path::new(&other).extension().is_some_and(|e| e.eq_ignore_ascii_case("osu"))
-            || skipped.contains(&other.to_ascii_lowercase())
-        {
+        if !Path::new(&other).extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")) || skipped.contains(&other.to_ascii_lowercase()) {
             continue;
         }
         let (used, _) = crate::layers::reservations(root, std::slice::from_ref(&other))?;
@@ -367,12 +368,17 @@ pub(crate) fn check_indexes_free_except(root: &Path, skip: &[&Path], writes: &[S
 /// The files the drawn hits play, lowercased: those of moments (sound set placements included)
 /// and slider bodies. A lane no hit uses plays nothing.
 pub(crate) fn hit_files(hits: &Hitsounds) -> BTreeSet<String> {
-    let lanes = hits.moments().iter().flat_map(|moment| moment.hits().cloned())
+    let lanes = hits
+        .moments()
+        .iter()
+        .flat_map(|moment| moment.hits().cloned())
         .chain(hits.bodies().iter().flat_map(|body| [body.slide().clone(), body.whistle_lane(), body.tick().clone()]));
-    lanes.filter_map(|lane| match hits.lane(&lane).map(|lane| &lane.source) {
-        Some(LaneSource::File(name)) => Some(name.to_ascii_lowercase()),
-        _ => None,
-    }).collect()
+    lanes
+        .filter_map(|lane| match hits.lane(&lane).map(|lane| &lane.source) {
+            Some(LaneSource::File(name)) => Some(name.to_ascii_lowercase()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The pending files the drawn hits play that this Save does not write.
@@ -434,7 +440,9 @@ impl Presence {
         // unlocked lock file of a live session and removes it as ended.
         let making = path.with_extension(format!("lock{MAKING}"));
         let file = std::fs::File::create(&making).map_err(|e| format!("{}: {e}", making.display()))?;
-        let locked = file.try_lock().map_err(|e| format!("Locking {}: {e}", making.display()))
+        let locked = file
+            .try_lock()
+            .map_err(|e| format!("Locking {}: {e}", making.display()))
             .and_then(|()| safe_write::rename_waiting(&making, &path).map_err(|e| e.to_string()));
         if let Err(error) = locked {
             drop(file);
@@ -456,7 +464,10 @@ impl Presence {
                 continue;
             }
             if path.to_string_lossy().ends_with(MAKING) {
-                let old = entry.metadata().and_then(|m| m.modified()).ok()
+                let old = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
                     .and_then(|modified| modified.elapsed().ok())
                     .is_some_and(|age| age > std::time::Duration::from_secs(60));
                 if old {
@@ -527,8 +538,7 @@ impl Ledger {
                 return None;
             }
             // A link where the file system has them, a copy where it doesn't.
-            let linked = std::fs::hard_link(&self.path, &aside).is_ok()
-                || safe_write::create(&aside, &bytes).is_ok();
+            let linked = std::fs::hard_link(&self.path, &aside).is_ok() || safe_write::create(&aside, &bytes).is_ok();
             linked.then_some(aside)
         });
         let Some(aside) = kept else {
@@ -554,8 +564,13 @@ impl Ledger {
         let folder = self.path.parent().ok_or("The ledger has no folder.")?;
         std::fs::create_dir_all(folder).map_err(|e| format!("Recording new sample files: {e}"))?;
         let lock_path = self.path.with_extension("lock");
-        let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)
-            .open(&lock_path).map_err(|e| format!("Opening {}: {e}", lock_path.display()))?;
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .map_err(|e| format!("Opening {}: {e}", lock_path.display()))?;
         lock.lock().map_err(|e| format!("Locking {}: {e}", lock_path.display()))?;
         let result = change();
         let _ = lock.unlock();
@@ -637,8 +652,8 @@ pub(crate) fn removed_samples_lock(data_root: &Path) -> Result<std::fs::File, St
     let folder = data_root.join("removed-samples");
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let path = data_root.join("removed-samples.lock");
-    let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)
-        .open(&path).map_err(|e| format!("Opening {}: {e}", path.display()))?;
+    let lock =
+        std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&path).map_err(|e| format!("Opening {}: {e}", path.display()))?;
     lock.lock().map_err(|e| format!("Locking {}: {e}", path.display()))?;
     Ok(lock)
 }
@@ -682,15 +697,18 @@ pub(crate) fn keep_removed(data_root: &Path, name: &str, sha256: &str, bytes: &[
 pub(crate) fn prune_kept_copies(data_root: &Path, project_root: Option<&Path>, min_age: std::time::Duration) -> usize {
     let Some(project_root) = project_root else { return 0 };
     let Ok(_lock) = removed_samples_lock(data_root) else { return 0 };
-    let copies: Vec<PathBuf> = files_under(&data_root.join("pending-samples")).into_iter()
-        .filter(|path| age(path).is_some_and(|age| age >= min_age)).collect();
+    let copies: Vec<PathBuf> = files_under(&data_root.join("pending-samples")).into_iter().filter(|path| age(path).is_some_and(|age| age >= min_age)).collect();
     if copies.is_empty() {
         return 0;
     }
     let mut named = String::new();
     for folder in [
-        project_root.to_path_buf(), data_root.join("recovery"), data_root.join("created-samples"),
-        data_root.join("pending-names"), data_root.join("sound-set-snapshots"), data_root.join("kept-samples"),
+        project_root.to_path_buf(),
+        data_root.join("recovery"),
+        data_root.join("created-samples"),
+        data_root.join("pending-names"),
+        data_root.join("sound-set-snapshots"),
+        data_root.join("kept-samples"),
     ] {
         for record in files_under(&folder) {
             // A record that can't be read could name anything: nothing moves.
@@ -719,11 +737,13 @@ pub(crate) fn prune_kept_copies(data_root: &Path, project_root: Option<&Path>, m
 /// under its lock. The only place dawsu! deletes a sample outright. Returns how many went.
 pub(crate) fn cap_removed_samples(data_root: &Path, max_age: std::time::Duration, max_bytes: u64) -> usize {
     let Ok(_lock) = removed_samples_lock(data_root) else { return 0 };
-    let mut files: Vec<(std::time::Duration, u64, PathBuf)> = files_under(&data_root.join("removed-samples")).into_iter()
+    let mut files: Vec<(std::time::Duration, u64, PathBuf)> = files_under(&data_root.join("removed-samples"))
+        .into_iter()
         .filter_map(|path| {
             let size = std::fs::metadata(&path).ok()?.len();
             Some((age(&path).unwrap_or_default(), size, path))
-        }).collect();
+        })
+        .collect();
     // Oldest first.
     files.sort_by_key(|file| std::cmp::Reverse(file.0));
     let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();

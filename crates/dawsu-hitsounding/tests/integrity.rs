@@ -1,9 +1,9 @@
 //! Cross-difficulty integrity (P3-03 S2) against real files and through a real Import write.
 
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
-use dawsu_hitsounding::copy::{copy_hitsounds, CopyOutcome, TargetOutcome, TargetPlan};
-use dawsu_hitsounding::integrity::{check, import_options, IntegrityOutcome, IntegrityReport};
-use dawsu_hitsounding::{decompile, Decompiled, Hitsounds};
+use dawsu_hitsounding::copy::{CopyOutcome, TargetOutcome, TargetPlan, copy_hitsounds};
+use dawsu_hitsounding::integrity::{IntegrityOutcome, IntegrityReport, check, import_options};
+use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
 use dawsu_osu_format::OsuFile;
 
 fn read(bytes: Vec<u8>) -> OsuFile {
@@ -83,7 +83,16 @@ fn catalyst_pair_reports_real_blocking_count() {
     let r = report(&master, &master_file, &child_file, &folder);
     eprintln!(
         "catalyst: blocking={} not_checked={} missing={} extra={} volume_only={} child_only={} uncovered_neutral={} pile_ups={} covered={} child_objects={}",
-        r.blocking, r.not_checked, r.missing, r.extra, r.volume_only, r.child_only, r.uncovered_neutral, r.pile_ups.len(), r.covered, r.child_objects
+        r.blocking,
+        r.not_checked,
+        r.missing,
+        r.extra,
+        r.volume_only,
+        r.child_only,
+        r.uncovered_neutral,
+        r.pile_ups.len(),
+        r.covered,
+        r.child_objects
     );
     assert_eq!((r.blocking, r.not_checked), (14, 14), "{r:?}");
     assert!(r.pile_ups.is_empty());

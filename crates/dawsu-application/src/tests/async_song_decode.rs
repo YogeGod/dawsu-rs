@@ -60,23 +60,11 @@ fn document_is_open_and_editable_before_song_ready_and_pending_play_starts_on_ar
     assert_eq!(app.duration_ms(), 3000.0);
 
     // Edits work immediately while the song is still decoding.
-    let hit_lane = app
-        .document()
-        .unwrap()
-        .composer
-        .hitsounds()
-        .moments()[0]
-        .hits()
-        .next()
-        .unwrap()
-        .clone();
+    let hit_lane = app.document().unwrap().composer.hitsounds().moments()[0].hits().next().unwrap().clone();
     app.select_hit(HitKey { moment: 0, lane: hit_lane }, false);
     app.selection_volume(55, false);
     assert!(app.is_dirty());
-    assert_eq!(
-        app.document().unwrap().composer.hitsounds().moments()[0].volume(),
-        55
-    );
+    assert_eq!(app.document().unwrap().composer.hitsounds().moments()[0].volume(), 55);
 
     // Pressing Play while song_loading queues playback rather than starting out of sync.
     app.play_pause_from(Some(250.0));
@@ -142,11 +130,7 @@ fn opening_a_second_map_cancels_first_decode_and_drops_late_song_ready() {
 
     // Inject a stale SongReady from the first generation and ensure it is dropped cleanly.
     app.pending_play_on_song = false;
-    let stale_clip = Arc::new(AudioClip {
-        samples: vec![0.5; 48_000 * 5],
-        channels: 1,
-        sample_rate: 48_000,
-    });
+    let stale_clip = Arc::new(AudioClip { samples: vec![0.5; 48_000 * 5], channels: 1, sample_rate: 48_000 });
     app.apply_song_job_result(JobResult::SongReady {
         generation: gen1,
         song: Some(stale_clip.clone()),
@@ -196,68 +180,34 @@ fn failed_drum_vst_load_and_restore_preserve_saved_session_and_preset() {
     std::fs::write(&map, include_bytes!("../../tests/project-fixture.osu")).unwrap();
     let canonical = map.canonicalize().unwrap();
 
-    let saved_vst = project::DrumVstSession {
-        plugin_path: "missing.vst3".into(),
-        plugin_uid: Some("uid-1".into()),
-        enabled: true,
-        state_b64: Some("abc".into()),
-    };
+    let saved_vst =
+        project::DrumVstSession { plugin_path: "missing.vst3".into(), plugin_uid: Some("uid-1".into()), enabled: true, state_b64: Some("abc".into()) };
     let mut proj = project::Project::load(&root, None, &canonical).unwrap();
-    proj.save(project::SessionSettings {
-        drum_vst: Some(saved_vst.clone()),
-        ..proj.settings.clone()
-    })
-    .unwrap();
+    proj.save(project::SessionSettings { drum_vst: Some(saved_vst.clone()), ..proj.settings.clone() }).unwrap();
 
     let mut app = Application::headless();
     app.project_root = Some(root.clone());
     app.request_open(map.clone());
     wait_open(&mut app);
     assert!(app.drum_vst.is_none());
-    assert_eq!(
-        project::Project::load(&root, None, &canonical)
-            .unwrap()
-            .settings
-            .drum_vst,
-        Some(saved_vst.clone())
-    );
+    assert_eq!(project::Project::load(&root, None, &canonical).unwrap().settings.drum_vst, Some(saved_vst.clone()));
 
     // A failing replacement load must not wipe the saved Drum VST3 choice or preset.
     assert!(app.load_drum_vst(PathBuf::from("other-missing.vst3"), None).is_err());
-    assert_eq!(
-        project::Project::load(&root, None, &canonical)
-            .unwrap()
-            .settings
-            .drum_vst,
-        Some(saved_vst.clone())
-    );
+    assert_eq!(project::Project::load(&root, None, &canonical).unwrap().settings.drum_vst, Some(saved_vst.clone()));
 
     // Saving other session changes while the Drum VST3 is unavailable keeps it intact.
     app.save_session().unwrap();
-    assert_eq!(
-        project::Project::load(&root, None, &canonical)
-            .unwrap()
-            .settings
-            .drum_vst,
-        Some(saved_vst.clone())
-    );
+    assert_eq!(project::Project::load(&root, None, &canonical).unwrap().settings.drum_vst, Some(saved_vst.clone()));
 
     // Explicit unload still clears the saved Drum VST3 session.
     app.unload_drum_vst();
-    assert!(
-        project::Project::load(&root, None, &canonical)
-            .unwrap()
-            .settings
-            .drum_vst
-            .is_none()
-    );
+    assert!(project::Project::load(&root, None, &canonical).unwrap().settings.drum_vst.is_none());
 }
 
 fn stored(app: &Application) -> project::SessionSettings {
     let path = &app.document().unwrap().path;
-    project::Project::load(app.project_root.as_ref().unwrap(), None, path)
-        .unwrap()
-        .settings
+    project::Project::load(app.project_root.as_ref().unwrap(), None, path).unwrap().settings
 }
 
 fn wait_drum_vst(app: &mut Application) {
@@ -274,11 +224,7 @@ fn opening_map_with_saved_drum_vst_is_nonblocking_and_preserves_session_on_error
     let scratch = Scratch::new("async-drum-vst-open");
     let projects = scratch.path("projects");
     let map = scratch.path("Map.osu");
-    std::fs::write(
-        &map,
-        b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
-    )
-    .unwrap();
+    std::fs::write(&map, b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n").unwrap();
     let plugin_path = scratch.path("DummyKit.vst3");
     std::fs::write(&plugin_path, b"dummy vst3").unwrap();
 
@@ -296,8 +242,7 @@ fn opening_map_with_saved_drum_vst_is_nonblocking_and_preserves_session_on_error
     let hold = Arc::new(AtomicBool::new(true));
     let mut app = Application::headless();
     app.project_root = Some(projects.clone());
-    app.vst3 = vst3::Vst3Manager::with_search_dirs(Vec::new())
-        .with_host_executable(scratch.path("missing-dawsu-vst3-host.exe"));
+    app.vst3 = vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(scratch.path("missing-dawsu-vst3-host.exe"));
     app.drum_vst_restore_hold = Some(hold.clone());
     app.request_open(map.clone());
     wait_open(&mut app);
@@ -307,22 +252,9 @@ fn opening_map_with_saved_drum_vst_is_nonblocking_and_preserves_session_on_error
     assert!(!app.busy);
     assert!(app.drum_vst_loading);
     assert!(app.drum_vst.is_none());
-    assert!(
-        app.status.contains("Loading drum kit…"),
-        "unexpected status while loading drum kit: {}",
-        app.status
-    );
+    assert!(app.status.contains("Loading drum kit…"), "unexpected status while loading drum kit: {}", app.status);
 
-    let hit_lane = app
-        .document()
-        .unwrap()
-        .composer
-        .hitsounds()
-        .moments()[0]
-        .hits()
-        .next()
-        .unwrap()
-        .clone();
+    let hit_lane = app.document().unwrap().composer.hitsounds().moments()[0].hits().next().unwrap().clone();
     app.select_hit(HitKey { moment: 0, lane: hit_lane }, false);
     app.selection_volume(60, false);
     assert!(app.is_dirty());
@@ -335,11 +267,7 @@ fn opening_map_with_saved_drum_vst_is_nonblocking_and_preserves_session_on_error
     hold.store(false, Ordering::Relaxed);
     wait_drum_vst(&mut app);
     assert!(!app.drum_vst_loading);
-    assert!(
-        app.status.contains("Drum VST3 unavailable:"),
-        "unexpected status after unavailable VST3: {}",
-        app.status
-    );
+    assert!(app.status.contains("Drum VST3 unavailable:"), "unexpected status after unavailable VST3: {}", app.status);
     app.save_session().unwrap();
     assert_eq!(stored(&app).drum_vst.as_ref(), Some(&saved_vst));
 
@@ -350,11 +278,7 @@ fn opening_map_with_saved_drum_vst_is_nonblocking_and_preserves_session_on_error
     reopened.request_open(map);
     wait_open(&mut reopened);
     assert!(!reopened.drum_vst_loading);
-    assert!(
-        reopened.status.contains("Drum VST3 unavailable:"),
-        "unexpected status for missing plugin file: {}",
-        reopened.status
-    );
+    assert!(reopened.status.contains("Drum VST3 unavailable:"), "unexpected status for missing plugin file: {}", reopened.status);
     reopened.save_session().unwrap();
     assert_eq!(stored(&reopened).drum_vst.as_ref(), Some(&saved_vst));
 }
@@ -365,16 +289,8 @@ fn opening_second_map_cancels_first_drum_vst_restore_and_drops_stale_ready() {
     let projects = scratch.path("projects");
     let first = scratch.path("First.osu");
     let second = scratch.path("Second.osu");
-    std::fs::write(
-        &first,
-        b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
-    )
-    .unwrap();
-    std::fs::write(
-        &second,
-        b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
-    )
-    .unwrap();
+    std::fs::write(&first, b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n").unwrap();
+    std::fs::write(&second, b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n").unwrap();
     let plugin_path = scratch.path("DummyKit.vst3");
     std::fs::write(&plugin_path, b"dummy vst3").unwrap();
 
@@ -392,8 +308,7 @@ fn opening_second_map_cancels_first_drum_vst_restore_and_drops_stale_ready() {
     let hold = Arc::new(AtomicBool::new(true));
     let mut app = Application::headless();
     app.project_root = Some(projects);
-    app.vst3 = vst3::Vst3Manager::with_search_dirs(Vec::new())
-        .with_host_executable(scratch.path("missing-dawsu-vst3-host.exe"));
+    app.vst3 = vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(scratch.path("missing-dawsu-vst3-host.exe"));
     app.drum_vst_restore_hold = Some(hold.clone());
 
     app.request_open(first);
@@ -406,10 +321,7 @@ fn opening_second_map_cancels_first_drum_vst_restore_and_drops_stale_ready() {
     // Switch to the second map (which has no saved VST3).
     hold.store(false, Ordering::Relaxed);
     app.request_open(second);
-    assert!(
-        first_cancel.load(Ordering::Relaxed),
-        "switching maps cancels old drum VST3 restore"
-    );
+    assert!(first_cancel.load(Ordering::Relaxed), "switching maps cancels old drum VST3 restore");
     wait_open(&mut app);
     wait_drum_vst(&mut app);
 
@@ -432,7 +344,8 @@ fn opening_second_map_cancels_first_drum_vst_restore_and_drops_stale_ready() {
     assert!(app.drum_vst_saved.is_none());
 }
 
-const ONE_HIT_MAP: &[u8] = b"osu file format v14\n[General]\nMode:0\nAudioFilename: song.wav\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
+const ONE_HIT_MAP: &[u8] =
+    b"osu file format v14\n[General]\nMode:0\nAudioFilename: song.wav\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
 const NO_SONG_MAP: &[u8] = b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
 
 fn open_map(app: &mut Application, path: &std::path::Path, hold: Option<Arc<AtomicBool>>) {

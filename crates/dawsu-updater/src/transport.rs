@@ -6,27 +6,14 @@ use std::process::{Child, Command, Stdio};
 use crate::CURRENT_VERSION;
 use crate::release::require_https;
 
-fn format_curl_error(
-    context: &str,
-    is_release_check: bool,
-    stderr: &str,
-    status: std::process::ExitStatus,
-) -> String {
+fn format_curl_error(context: &str, is_release_check: bool, stderr: &str, status: std::process::ExitStatus) -> String {
     if is_release_check && stderr.contains("404") {
         return "No public release was found (if the repository is still private, automatic update checks will work once it is public).".into();
     }
-    if stderr.is_empty() {
-        format!("{context} failed (status {status}).")
-    } else {
-        format!("{context} failed: {stderr}")
-    }
+    if stderr.is_empty() { format!("{context} failed (status {status}).") } else { format!("{context} failed: {stderr}") }
 }
 
-pub(super) fn build_curl_command(
-    timeout_secs: u64,
-    max_filesize: u64,
-    accept: Option<&str>,
-) -> Command {
+pub(super) fn build_curl_command(timeout_secs: u64, max_filesize: u64, accept: Option<&str>) -> Command {
     let user_agent = format!("dawsu-updater/{CURRENT_VERSION}");
     let mut cmd = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
     let timeout = timeout_secs.to_string();
@@ -73,9 +60,7 @@ pub(super) enum BoundedRead {
 /// Reads at most `max_bytes` from `reader` without unbounded allocation.
 pub(super) fn read_bounded<R: Read>(reader: R, max_bytes: u64) -> std::io::Result<BoundedRead> {
     let mut buf = Vec::new();
-    reader
-        .take(max_bytes.saturating_add(1))
-        .read_to_end(&mut buf)?;
+    reader.take(max_bytes.saturating_add(1)).read_to_end(&mut buf)?;
     if buf.len() as u64 > max_bytes {
         return Ok(BoundedRead::Exceeded);
     }
@@ -85,27 +70,14 @@ pub(super) fn read_bounded<R: Read>(reader: R, max_bytes: u64) -> std::io::Resul
 /// Collects stdout/stderr from a piped child while strictly bounding memory to `max_bytes`
 /// (+ `MAX_CURL_STDERR_BYTES` for stderr). Kills and reaps the child immediately if stdout
 /// exceeds `max_bytes` (even on chunked responses with no `Content-Length`).
-pub(super) fn collect_bounded_output(
-    mut child: Child,
-    context: &str,
-    is_release_check: bool,
-    max_bytes: u64,
-) -> Result<Vec<u8>, String> {
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| format!("Could not capture stdout for {context}."))?;
-    let mut stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| format!("Could not capture stderr for {context}."))?;
+pub(super) fn collect_bounded_output(mut child: Child, context: &str, is_release_check: bool, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let stdout = child.stdout.take().ok_or_else(|| format!("Could not capture stdout for {context}."))?;
+    let mut stderr = child.stderr.take().ok_or_else(|| format!("Could not capture stderr for {context}."))?;
 
     let (stdout_res, stderr_bytes) = std::thread::scope(|scope| {
         let stderr_handle = scope.spawn(move || {
             let mut err_buf = Vec::new();
-            let _ = (&mut stderr)
-                .take(MAX_CURL_STDERR_BYTES)
-                .read_to_end(&mut err_buf);
+            let _ = (&mut stderr).take(MAX_CURL_STDERR_BYTES).read_to_end(&mut err_buf);
             let _ = std::io::copy(&mut stderr, &mut std::io::sink());
             err_buf
         });
@@ -131,17 +103,10 @@ pub(super) fn collect_bounded_output(
         }
     };
 
-    let status = child
-        .wait()
-        .map_err(|e| format!("Could not wait for {context} ({e})."))?;
+    let status = child.wait().map_err(|e| format!("Could not wait for {context} ({e})."))?;
     if !status.success() {
         let stderr_text = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
-        return Err(format_curl_error(
-            context,
-            is_release_check,
-            &stderr_text,
-            status,
-        ));
+        return Err(format_curl_error(context, is_release_check, &stderr_text, status));
     }
     Ok(buf)
 }
@@ -156,32 +121,18 @@ pub(super) fn curl_https_bytes(
 ) -> Result<Vec<u8>, String> {
     let url = require_https(url, context)?;
     let mut cmd = build_curl_command(timeout_secs, max_filesize, accept);
-    cmd.arg("--")
-        .arg(&url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.arg("--").arg(&url).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
 
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("Could not run HTTPS request ({e})."))?;
+    let child = cmd.spawn().map_err(|e| format!("Could not run HTTPS request ({e})."))?;
     collect_bounded_output(child, context, is_release_check, max_filesize)
 }
 
-pub(super) fn curl_https_to_file(
-    url: &str,
-    dest: &Path,
-    context: &str,
-    timeout_secs: u64,
-    max_filesize: u64,
-) -> Result<(), String> {
+pub(super) fn curl_https_to_file(url: &str, dest: &Path, context: &str, timeout_secs: u64, max_filesize: u64) -> Result<(), String> {
     let url = require_https(url, context)?;
     let mut cmd = build_curl_command(timeout_secs, max_filesize, None);
     cmd.arg("--output").arg(dest).arg("--").arg(&url);
 
-    let output = cmd
-        .output()
-        .map_err(|e| format!("Could not run HTTPS download ({e})."))?;
+    let output = cmd.output().map_err(|e| format!("Could not run HTTPS download ({e})."))?;
 
     if !output.status.success() {
         let _ = fs::remove_file(dest);

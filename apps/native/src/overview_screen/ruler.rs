@@ -46,7 +46,14 @@ pub(crate) struct Out {
 
 /// Draws the ruler row. `proxy` is the editor `View` the editor's ruler code reads and writes
 /// (it keeps the cycle drag and the scrub between frames); its zoom drag comes back into `view`.
-pub(crate) fn show(ui: &mut egui::Ui, app: &Application, view: &mut View, proxy: &mut crate::timeline::View, cache: &mut sections_ui::Cache, duration: f64) -> Out {
+pub(crate) fn show(
+    ui: &mut egui::Ui,
+    app: &Application,
+    view: &mut View,
+    proxy: &mut crate::timeline::View,
+    cache: &mut sections_ui::Cache,
+    duration: f64,
+) -> Out {
     let p = crate::theme::palette();
     let has_sections = !cache.get(app).is_empty();
     let height = RULER_H + if has_sections { sections_ui::LANE_H } else { 0.0 };
@@ -129,5 +136,17 @@ pub(crate) fn paint_over(ui: &egui::Ui, app: &Application, proxy: &crate::timeli
     let main = Rect::from_min_max(ruler_band.min, pos2(ruler_band.right(), rows.bottom().max(ruler_band.bottom())));
     let reduced_motion = app.preferences().reduced_motion || ui.style().animation_time == 0.0;
     let time = ui.input(|i| i.time);
-    crate::timeline_ux::paint_playheads(painter, main, time_left, proxy, playhead, app.return_position_ms(), app.preferences().return_on_stop, app.is_playing(), reduced_motion, time, &p);
+    crate::timeline_ux::paint_playheads(
+        painter,
+        main,
+        time_left,
+        proxy,
+        playhead,
+        app.return_position_ms(),
+        app.preferences().return_on_stop,
+        app.is_playing(),
+        reduced_motion,
+        time,
+        &p,
+    );
 }

@@ -18,7 +18,11 @@ fn brand_inner(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
     let c = rect.center();
     let r = 8.0;
-    ui.painter().add(egui::Shape::convex_polygon(vec![egui::pos2(c.x, c.y - r), egui::pos2(c.x + r, c.y), egui::pos2(c.x, c.y + r), egui::pos2(c.x - r, c.y)], p.accent, egui::Stroke::NONE));
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![egui::pos2(c.x, c.y - r), egui::pos2(c.x + r, c.y), egui::pos2(c.x, c.y + r), egui::pos2(c.x - r, c.y)],
+        p.accent,
+        egui::Stroke::NONE,
+    ));
     ui.add_space(6.0);
     ui.label(RichText::new("dawsu!").size(18.0).family(crate::theme::semi_family()).color(p.text));
 }
@@ -28,7 +32,8 @@ fn brand_inner(ui: &mut egui::Ui) {
 pub fn map_chip(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, max_width: f32) {
     let p = crate::theme::palette();
     let Some(scene) = scene else { return };
-    let title = if scene.map_title.is_empty() { scene.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() } else { scene.map_title.clone() };
+    let title =
+        if scene.map_title.is_empty() { scene.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() } else { scene.map_title.clone() };
     let show_version = !scene.version.is_empty() && scene.version != title;
     // Reserve padding + chevron (plus version pill padding & gap when shown).
     let chrome_w = if show_version { 68.0 } else { 44.0 };
@@ -96,7 +101,10 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
     let dirty = open && app.is_dirty();
     ui.add_enabled_ui(open, |ui| {
         let save_label = if dirty { "Save •" } else { "Save" };
-        let save = chrome::pill(ui, chrome::Pill { height: 32.0, icon_size: 15.0, semibold: true, accent_border: dirty, ..chrome::Pill::new(Some("Save"), save_label, dirty) });
+        let save = chrome::pill(
+            ui,
+            chrome::Pill { height: 32.0, icon_size: 15.0, semibold: true, accent_border: dirty, ..chrome::Pill::new(Some("Save"), save_label, dirty) },
+        );
         let save_tip = if dirty { "Save unsaved changes (Ctrl+S)" } else { "Save the difficulty (Ctrl+S)" };
         if save.on_hover_text(save_tip).clicked() {
             app.command("save");
@@ -112,7 +120,13 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
     let font = crate::theme::semibold(13.0);
     let g = ui.painter().layout_no_wrap("Export…".into(), font, p.accent_ink);
     let (rect, response) = ui.allocate_exact_size(vec2(12.0 + 15.0 + 6.0 + g.size().x + 12.0, 32.0), if open { Sense::click() } else { Sense::hover() });
-    let fill = if !open { p.control } else if response.hovered() { p.focus } else { p.accent };
+    let fill = if !open {
+        p.control
+    } else if response.hovered() {
+        p.focus
+    } else {
+        p.accent
+    };
     ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
     if let Some(t) = chrome::icon(ui.ctx(), "Export") {
         let r = egui::Rect::from_min_size(egui::pos2(rect.left() + 12.0, rect.center().y - 7.5), vec2(15.0, 15.0));

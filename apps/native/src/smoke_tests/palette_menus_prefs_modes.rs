@@ -2,9 +2,8 @@
 //! (`palette.rs`, `menus.rs`, `prefs.rs`, `mixer.rs`, `roll.rs`, `start.rs`).
 
 use super::{
-    CRAMPED_SIZE, CTRL, Scratch, assert_label_in_viewport, assert_rect_in_viewport, build_harness,
-    build_harness_with_size, click_menu_item, copy_synthetic_multi_diff, open_copied_map,
-    replace_focused_text, selection_count, total_hits,
+    CRAMPED_SIZE, CTRL, Scratch, assert_label_in_viewport, assert_rect_in_viewport, build_harness, build_harness_with_size, click_menu_item,
+    copy_synthetic_multi_diff, open_copied_map, replace_focused_text, selection_count, total_hits,
 };
 use eframe::egui;
 use egui_kittest::kittest::Queryable;
@@ -32,9 +31,7 @@ fn command_palette_typing_isolation_arrow_nav_execute_and_esc() {
     harness.run_steps(3);
     assert!(harness.state().palette.is_open(), "Ctrl+K must open Command Palette");
     assert!(
-        harness
-            .query_by_role_and_label(egui::accesskit::Role::TextInput, "Command palette search")
-            .is_some(),
+        harness.query_by_role_and_label(egui::accesskit::Role::TextInput, "Command palette search").is_some(),
         "Command Palette search input must expose accessible label"
     );
 
@@ -42,20 +39,9 @@ fn command_palette_typing_isolation_arrow_nav_execute_and_esc() {
     for query in ["delete", "a", "z", "s"] {
         replace_focused_text(&mut harness, query);
         harness.run_steps(2);
-        assert_eq!(
-            total_hits(harness.state()),
-            initial_hits,
-            "Typing {query:?} in Command Palette must NOT delete or add beatmap hits"
-        );
-        assert_eq!(
-            harness.state().app.tool(),
-            initial_tool,
-            "Typing {query:?} in Command Palette must NOT switch editor tool"
-        );
-        assert!(
-            !harness.state().app.is_dirty(),
-            "Typing {query:?} in Command Palette must NOT dirty the beatmap"
-        );
+        assert_eq!(total_hits(harness.state()), initial_hits, "Typing {query:?} in Command Palette must NOT delete or add beatmap hits");
+        assert_eq!(harness.state().app.tool(), initial_tool, "Typing {query:?} in Command Palette must NOT switch editor tool");
+        assert!(!harness.state().app.is_dirty(), "Typing {query:?} in Command Palette must NOT dirty the beatmap");
     }
 
     // 3. Esc closes cleanly without running any command or mutating the map.
@@ -78,9 +64,7 @@ fn command_palette_typing_isolation_arrow_nav_execute_and_esc() {
     replace_focused_text(&mut harness, "select all");
     harness.run_steps(2);
     assert!(
-        harness
-            .query_by_role_and_label(egui::accesskit::Role::Button, "Select all hits")
-            .is_some(),
+        harness.query_by_role_and_label(egui::accesskit::Role::Button, "Select all hits").is_some(),
         "Command Palette matching rows must expose accessible Button labels"
     );
 
@@ -92,15 +76,8 @@ fn command_palette_typing_isolation_arrow_nav_execute_and_esc() {
     harness.key_press(egui::Key::Enter);
     harness.run_steps(3);
 
-    assert!(
-        !harness.state().palette.is_open(),
-        "Enter on Command Palette must close the palette"
-    );
-    assert_eq!(
-        selection_count(harness.state()),
-        initial_hits,
-        "Executing 'Select all' from Command Palette must select all hits"
-    );
+    assert!(!harness.state().palette.is_open(), "Enter on Command Palette must close the palette");
+    assert_eq!(selection_count(harness.state()), initial_hits, "Executing 'Select all' from Command Palette must select all hits");
     assert_eq!(total_hits(harness.state()), initial_hits);
     assert!(!harness.state().app.is_dirty());
     assert!(harness.state().app.error().is_none());
@@ -123,74 +100,45 @@ fn menus_and_workspace_mode_switching_with_start_screen_shortcut_gating() {
 
     // 1. Toggle Mixer drawer on via real Header button, verify visible strips + Mute toggle,
     //    then close via View -> Volume and Mixer menu.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").click();
     harness.run_steps(3);
     assert!(harness.state().mixer.open, "Header Mixer button must open Mixer drawer");
     assert!(harness.state().mixer_rect.is_some(), "Mixer drawer must paint a non-empty rect");
     assert!(harness.query_by_label("Master output").is_some());
 
     let mute_before = harness.state().app.preferences().song_muted;
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Mute Song")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Mute Song").click();
     harness.run_steps(2);
-    assert_ne!(
-        harness.state().app.preferences().song_muted,
-        mute_before,
-        "Clicking Mixer 'Mute Song' button must toggle song mute state"
-    );
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Mute Song")
-        .click();
+    assert_ne!(harness.state().app.preferences().song_muted, mute_before, "Clicking Mixer 'Mute Song' button must toggle song mute state");
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Mute Song").click();
     harness.run_steps(2);
     assert_eq!(harness.state().app.preferences().song_muted, mute_before);
 
     click_menu_item(&mut harness, "View", "Volume and Mixer");
-    assert!(
-        !harness.state().view.mixer && !harness.state().app.preferences().show_controller,
-        "View -> Volume and Mixer must hide the Volume and Mixer panel"
-    );
+    assert!(!harness.state().view.mixer && !harness.state().app.preferences().show_controller, "View -> Volume and Mixer must hide the Volume and Mixer panel");
     assert!(harness.state().mixer_rect.is_none());
     // Re-enable Volume and Mixer via Header button, then close Mixer tab cleanly via Header button.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").click();
     harness.run_steps(3);
     assert!(harness.state().view.mixer && harness.state().mixer_rect.is_some());
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").click();
     harness.run_steps(2);
     assert!(!harness.state().mixer.open && harness.state().mixer_rect.is_none());
 
     // 2. Switch to Keysounds piano roll via real mode pill, verify visible Keysounds markers,
     //    then switch back to Hitsounds via the Hitsounds mode pill.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds").click();
     harness.run_steps(3);
     assert!(harness.state().keys_mode, "Clicking 'Keysounds' pill must enter Keysounds mode");
+    assert!(harness.state().roll.summary.is_some(), "Keysounds mode must load the piano roll summary");
     assert!(
-        harness.state().roll.summary.is_some(),
-        "Keysounds mode must load the piano roll summary"
-    );
-    assert!(
-        harness
-            .query_by_role_and_label(egui::accesskit::Role::Button, "Generate [Keysounds]")
-            .is_some(),
+        harness.query_by_role_and_label(egui::accesskit::Role::Button, "Generate [Keysounds]").is_some(),
         "Keysounds Inspector footer must render accessible 'Generate [Keysounds]' button"
     );
 
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Hitsounds")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Hitsounds").click();
     harness.run_steps(3);
-    assert!(
-        !harness.state().keys_mode,
-        "Clicking 'Hitsounds' pill must return to Hitsounds editor mode"
-    );
+    assert!(!harness.state().keys_mode, "Clicking 'Hitsounds' pill must return to Hitsounds editor mode");
     assert_eq!(total_hits(harness.state()), initial_hits);
 
     // 3. Select all hits, switch to Start screen via File -> Start screen, verify editing shortcuts
@@ -201,14 +149,9 @@ fn menus_and_workspace_mode_switching_with_start_screen_shortcut_gating() {
 
     click_menu_item(&mut harness, "File", "Start screen");
     assert!(harness.state().start.home, "File -> Start screen must open Start screen");
+    assert!(harness.query_by_label("Open a map to start hitsounding").is_some(), "Start screen hero heading must render");
     assert!(
-        harness.query_by_label("Open a map to start hitsounding").is_some(),
-        "Start screen hero heading must render"
-    );
-    assert!(
-        harness
-            .query_by_role_and_label(egui::accesskit::Role::Button, "Resume editing")
-            .is_some(),
+        harness.query_by_role_and_label(egui::accesskit::Role::Button, "Resume editing").is_some(),
         "Start screen must render accessible 'Resume editing' button while map is open"
     );
 
@@ -222,23 +165,13 @@ fn menus_and_workspace_mode_switching_with_start_screen_shortcut_gating() {
     harness.key_press(egui::Key::Space);
     harness.run_steps(2);
 
-    assert_eq!(
-        total_hits(harness.state()),
-        initial_hits,
-        "Delete on Start screen must NOT mutate hidden open beatmap"
-    );
-    assert_eq!(
-        harness.state().app.tool(),
-        initial_tool,
-        "Tool key on Start screen must NOT change editor tool"
-    );
+    assert_eq!(total_hits(harness.state()), initial_hits, "Delete on Start screen must NOT mutate hidden open beatmap");
+    assert_eq!(harness.state().app.tool(), initial_tool, "Tool key on Start screen must NOT change editor tool");
     assert!(!harness.state().app.is_dirty());
     assert!(!harness.state().app.is_playing());
 
     // Return to editor via real 'Resume editing' button and confirm open map + selection intact.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Resume editing")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Resume editing").click();
     harness.run_steps(3);
     assert!(!harness.state().start.home, "'Resume editing' must return to editor");
     assert_eq!(total_hits(harness.state()), initial_hits);
@@ -270,8 +203,7 @@ fn preferences_f1_tabs_filter_isolation_toggle_and_close() {
     assert_eq!(harness.state().prefs.tab, "shortcuts", "F1 must open Shortcuts tab");
 
     // 2. Type shortcut-colliding keys inside Shortcuts search input; verify zero map leakage.
-    let filter_input = harness
-        .get_by_role_and_label(egui::accesskit::Role::TextInput, "Search commands or keys");
+    let filter_input = harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search commands or keys");
     filter_input.click();
     harness.run_steps(2);
     for text in ["delete", "z", "3"] {
@@ -283,10 +215,7 @@ fn preferences_f1_tabs_filter_isolation_toggle_and_close() {
     }
     replace_focused_text(&mut harness, "delete");
     harness.run_steps(2);
-    assert!(
-        harness.query_all_by_label_contains("Delete").next().is_some(),
-        "Shortcuts filter 'delete' must show matching Delete command"
-    );
+    assert!(harness.query_all_by_label_contains("Delete").next().is_some(), "Shortcuts filter 'delete' must show matching Delete command");
 
     // Close via Esc.
     harness.key_press(egui::Key::Escape);
@@ -298,37 +227,20 @@ fn preferences_f1_tabs_filter_isolation_toggle_and_close() {
     assert!(harness.state().prefs.open);
     assert_eq!(harness.state().prefs.tab, "general");
 
-    for (tab_label, expected_id) in [
-        ("Folders", "folders"),
-        ("Audio output", "audio"),
-        ("Editor view", "view"),
-        ("Shortcuts", "shortcuts"),
-        ("Editor view", "view"),
-    ] {
-        harness
-            .get_by_role_and_label(egui::accesskit::Role::Button, tab_label)
-            .click();
+    for (tab_label, expected_id) in
+        [("Folders", "folders"), ("Audio output", "audio"), ("Editor view", "view"), ("Shortcuts", "shortcuts"), ("Editor view", "view")]
+    {
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, tab_label).click();
         harness.run_steps(2);
-        assert_eq!(
-            harness.state().prefs.tab, expected_id,
-            "Clicking Preferences tab {tab_label:?} must activate {expected_id:?}"
-        );
+        assert_eq!(harness.state().prefs.tab, expected_id, "Clicking Preferences tab {tab_label:?} must activate {expected_id:?}");
     }
 
     let before_obj_lines = harness.state().app.preferences().object_lines;
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::CheckBox, "Show object lines")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Show object lines").click();
     harness.run_steps(2);
-    assert_ne!(
-        harness.state().app.preferences().object_lines,
-        before_obj_lines,
-        "Toggling 'Show object lines' in Preferences must update preferences"
-    );
+    assert_ne!(harness.state().app.preferences().object_lines, before_obj_lines, "Toggling 'Show object lines' in Preferences must update preferences");
     // Restore original value.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::CheckBox, "Show object lines")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Show object lines").click();
     harness.run_steps(2);
     assert_eq!(harness.state().app.preferences().object_lines, before_obj_lines);
 
@@ -359,9 +271,7 @@ fn phase3_palette_prefs_mixer_and_keysounds_fit_cramped_viewport() {
     harness.key_press_modifiers(CTRL, egui::Key::K);
     harness.run_steps(3);
     assert!(harness.state().palette.is_open());
-    let search_rect = harness
-        .get_by_role_and_label(egui::accesskit::Role::TextInput, "Command palette search")
-        .rect();
+    let search_rect = harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Command palette search").rect();
     assert_rect_in_viewport(search_rect, viewport, "Palette search input (1024x640)");
     replace_focused_text(&mut harness, "select all");
     harness.run_steps(2);
@@ -373,62 +283,36 @@ fn phase3_palette_prefs_mixer_and_keysounds_fit_cramped_viewport() {
     click_menu_item(&mut harness, "File", "Preferences…");
     assert!(harness.state().prefs.open);
     for label in ["General", "Shortcuts", "Editor view"] {
-        let r = harness
-            .get_by_role_and_label(egui::accesskit::Role::Button, label)
-            .rect();
+        let r = harness.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
         assert_rect_in_viewport(r, viewport, &format!("Preferences {label} (1024x640)"));
     }
-    let close_buttons: Vec<_> = harness
-        .query_all_by_role_and_label(egui::accesskit::Role::Button, "Close")
-        .collect();
-    assert!(
-        close_buttons.len() >= 2,
-        "Preferences must render both header '×' and footer 'Close' buttons"
-    );
+    let close_buttons: Vec<_> = harness.query_all_by_role_and_label(egui::accesskit::Role::Button, "Close").collect();
+    assert!(close_buttons.len() >= 2, "Preferences must render both header '×' and footer 'Close' buttons");
     for (idx, btn) in close_buttons.into_iter().enumerate() {
-        assert_rect_in_viewport(
-            btn.rect(),
-            viewport,
-            &format!("Preferences Close[{idx}] (1024x640)"),
-        );
+        assert_rect_in_viewport(btn.rect(), viewport, &format!("Preferences Close[{idx}] (1024x640)"));
     }
     harness.key_press(egui::Key::Escape);
     harness.run_steps(2);
 
     // 3. Mixer drawer at 1024x640.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").click();
     harness.run_steps(3);
-    let mixer_rect = harness
-        .state()
-        .mixer_rect
-        .expect("Mixer rect must be painted at 1024x640");
+    let mixer_rect = harness.state().mixer_rect.expect("Mixer rect must be painted at 1024x640");
     assert_rect_in_viewport(mixer_rect, viewport, "Mixer drawer (1024x640)");
     assert_label_in_viewport(&harness, "Master output", "Mixer Master output (1024x640)");
-    let mute_rect = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Mute Song")
-        .rect();
+    let mute_rect = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Mute Song").rect();
     assert_rect_in_viewport(mute_rect, viewport, "Mixer Mute Song (1024x640)");
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").click();
     harness.run_steps(2);
 
     // 4. Keysounds mode at 1024x640.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds").click();
     harness.run_steps(3);
     for label in ["Hitsounds", "Keysounds", "Generate [Keysounds]"] {
-        let r = harness
-            .get_by_role_and_label(egui::accesskit::Role::Button, label)
-            .rect();
+        let r = harness.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
         assert_rect_in_viewport(r, viewport, &format!("Keysounds {label} (1024x640)"));
     }
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Hitsounds")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Hitsounds").click();
     harness.run_steps(2);
 
     assert!(harness.state().app.error().is_none());

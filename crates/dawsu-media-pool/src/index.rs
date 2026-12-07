@@ -47,11 +47,7 @@ impl MediaPoolIndex {
         for (idx, item) in entries.iter().enumerate() {
             by_path.insert(item.rel_path.clone(), idx);
         }
-        Self {
-            root,
-            entries,
-            by_path,
-        }
+        Self { root, entries, by_path }
     }
 
     pub fn len(&self) -> usize {
@@ -67,9 +63,7 @@ impl MediaPoolIndex {
     }
 
     pub fn entry(&self, rel_path: &str) -> Option<&MediaSampleEntry> {
-        self.by_path
-            .get(rel_path)
-            .and_then(|&idx| self.entries.get(idx))
+        self.by_path.get(rel_path).and_then(|&idx| self.entries.get(idx))
     }
 
     pub fn cache_file_path(root: &Path, cache_dir: &Path) -> PathBuf {
@@ -84,12 +78,7 @@ impl MediaPoolIndex {
 
     /// Walks `root` without following symlinks, reuses cached entries whose `(rel_path, size_bytes,
     /// mtime_ms)` match live `std::fs::metadata(&path)`, and probes headers for new/changed files.
-    pub fn scan_with_cache(
-        root: &Path,
-        cache_dir: &Path,
-        max_files: usize,
-        progress: Option<&AtomicUsize>,
-    ) -> Result<Self, String> {
+    pub fn scan_with_cache(root: &Path, cache_dir: &Path, max_files: usize, progress: Option<&AtomicUsize>) -> Result<Self, String> {
         if !root.is_dir() {
             return Err(format!("Folder is unavailable: {}", root.display()));
         }
@@ -122,11 +111,7 @@ impl MediaPoolIndex {
                 if name.starts_with('.') || name.contains('\\') {
                     continue;
                 }
-                let rel = if rel_dir.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{rel_dir}/{name}")
-                };
+                let rel = if rel_dir.is_empty() { name.clone() } else { format!("{rel_dir}/{name}") };
                 if ft.is_dir() {
                     subdirs.push((item.path(), rel));
                 } else if ft.is_file() && AudioCodec::from_path(Path::new(&name)).is_some() {
@@ -182,16 +167,11 @@ impl MediaPoolIndex {
     fn save_to_cache(&self, cache_dir: &Path) -> Result<(), String> {
         let cache_file = Self::cache_file_path(&self.root, cache_dir);
         if let Some(parent) = cache_file.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("Creating media pool cache dir: {e}"))?;
+            std::fs::create_dir_all(parent).map_err(|e| format!("Creating media pool cache dir: {e}"))?;
         }
-        let persisted = PersistedPoolCache {
-            version: CACHE_VERSION,
-            entries: self.entries.clone(),
-        };
+        let persisted = PersistedPoolCache { version: CACHE_VERSION, entries: self.entries.clone() };
         let json = serde_json::to_vec(&persisted).map_err(|e| e.to_string())?;
-        dawsu_foundation::safe_write::write_new(&cache_file, &json)
-            .map_err(|e| format!("Saving media pool cache: {e}"))
+        dawsu_foundation::safe_write::write_new(&cache_file, &json).map_err(|e| format!("Saving media pool cache: {e}"))
     }
 }
 
@@ -239,11 +219,7 @@ impl Drop for PoolScanGuard {
 
 impl MediaPoolCache {
     pub fn new(cache_dir: PathBuf) -> Self {
-        Self {
-            cache_dir,
-            inner: Arc::new(Mutex::new(HashMap::new())),
-            write_lock: Arc::new(Mutex::new(())),
-        }
+        Self { cache_dir, inner: Arc::new(Mutex::new(HashMap::new())), write_lock: Arc::new(Mutex::new(())) }
     }
 
     pub fn invalidate(&self, root: &Path) {
@@ -272,26 +248,20 @@ impl MediaPoolCache {
     }
 
     pub fn ensure_scan(&self, root: PathBuf) -> bool {
-        self.ensure_scan_with(root, false, |root, cache_dir, progress| {
-            MediaPoolIndex::scan_with_cache(root, cache_dir, MAX_MEDIA_POOL_FILES, Some(progress))
-        })
+        self.ensure_scan_with(root, false, |root, cache_dir, progress| MediaPoolIndex::scan_with_cache(root, cache_dir, MAX_MEDIA_POOL_FILES, Some(progress)))
     }
 
     /// Rescans `root` while keeping its current list on show until the new one is ready (the
     /// Media tab's folder watcher, P2-04 S6), unlike `invalidate`, which empties it first.
     pub fn refresh(&self, root: PathBuf) -> bool {
-        self.ensure_scan_with(root, true, |root, cache_dir, progress| {
-            MediaPoolIndex::scan_with_cache(root, cache_dir, MAX_MEDIA_POOL_FILES, Some(progress))
-        })
+        self.ensure_scan_with(root, true, |root, cache_dir, progress| MediaPoolIndex::scan_with_cache(root, cache_dir, MAX_MEDIA_POOL_FILES, Some(progress)))
     }
 
     fn ensure_scan_with(
         &self,
         root: PathBuf,
         keep_shown: bool,
-        scan: impl FnOnce(&Path, &Path, &AtomicUsize) -> Result<MediaPoolIndex, String>
-        + Send
-        + 'static,
+        scan: impl FnOnce(&Path, &Path, &AtomicUsize) -> Result<MediaPoolIndex, String> + Send + 'static,
     ) -> bool {
         let key = normalize_root_key(&root);
         let (my_gen, progress) = {
@@ -310,11 +280,7 @@ impl MediaPoolCache {
             (next_gen, Arc::clone(&entry.progress))
         };
 
-        let guard = PoolScanGuard {
-            inner: Arc::clone(&self.inner),
-            key: key.clone(),
-            my_gen,
-        };
+        let guard = PoolScanGuard { inner: Arc::clone(&self.inner), key: key.clone(), my_gen };
         let cache = self.clone();
         std::thread::Builder::new()
             .name("dawsu-media-scan".into())
@@ -356,8 +322,7 @@ impl MediaPoolCache {
         let _write_guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let is_current = {
             let map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            map.get(key)
-                .is_some_and(|entry| entry.generation == expected_gen)
+            map.get(key).is_some_and(|entry| entry.generation == expected_gen)
         };
         if is_current {
             let _ = index.save_to_cache(&self.cache_dir);
@@ -383,13 +348,8 @@ pub fn resolve_media_path(root: &Path, rel_path: &str) -> Result<PathBuf, String
     if !has_normal {
         return Err("Choose a path inside the selected media folder.".into());
     }
-    let canonical_root = root
-        .canonicalize()
-        .map_err(|e| format!("Opening media folder: {e}"))?;
-    let canonical_file = canonical_root
-        .join(rel)
-        .canonicalize()
-        .map_err(|e| format!("Opening sample entry: {e}"))?;
+    let canonical_root = root.canonicalize().map_err(|e| format!("Opening media folder: {e}"))?;
+    let canonical_file = canonical_root.join(rel).canonicalize().map_err(|e| format!("Opening sample entry: {e}"))?;
     if !canonical_file.starts_with(&canonical_root) {
         return Err("The sample path leaves the selected media folder.".into());
     }
@@ -508,10 +468,7 @@ mod tests {
         release.wait();
         std::thread::sleep(Duration::from_millis(40));
         assert!(cache.snapshot(&lib).index.is_none());
-        assert!(
-            !MediaPoolIndex::cache_file_path(&lib, &cache_dir).exists(),
-            "stale scan must not write cache JSON after invalidation"
-        );
+        assert!(!MediaPoolIndex::cache_file_path(&lib, &cache_dir).exists(), "stale scan must not write cache JSON after invalidation");
     }
 
     #[test]

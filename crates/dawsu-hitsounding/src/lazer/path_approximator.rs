@@ -105,10 +105,7 @@ impl CircularArcProperties {
         let a_sq = a.length_squared();
         let b_sq = b.length_squared();
         let c_sq = c.length_squared();
-        let centre = Vector2::new(
-            a_sq * (b - c).y + b_sq * (c - a).y + c_sq * (a - b).y,
-            a_sq * (c - b).x + b_sq * (a - c).x + c_sq * (b - a).x,
-        ) / d;
+        let centre = Vector2::new(a_sq * (b - c).y + b_sq * (c - a).y + c_sq * (a - b).y, a_sq * (c - b).x + b_sq * (a - c).x + c_sq * (b - a).x) / d;
         let d_a = a - centre;
         let d_c = c - centre;
         let radius = d_a.length();
@@ -214,7 +211,13 @@ fn bezier_subdivide(control_points: &[Vector2], l: &mut [Vector2], r: &mut [Vect
     }
 }
 
-fn bezier_approximate(control_points: &[Vector2], output: &mut Vec<Vector2>, subdivision_buffer1: &mut [Vector2], subdivision_buffer2: &mut [Vector2], count: usize) {
+fn bezier_approximate(
+    control_points: &[Vector2],
+    output: &mut Vec<Vector2>,
+    subdivision_buffer1: &mut [Vector2],
+    subdivision_buffer2: &mut [Vector2],
+    count: usize,
+) {
     // In the original, l is subdivisionBuffer2 and r is subdivisionBuffer1, and subdivisionBuffer1 is
     // also passed as the midpoint buffer, so r and the midpoints are one array.
     let l = subdivision_buffer2;

@@ -55,26 +55,36 @@ pub struct Model {
 impl Model {
     pub fn new(preempt: f64, fade_in: f64, radius: f64, colours: Vec<String>, objects: Vec<Object>) -> Model {
         let mut max = f64::NEG_INFINITY;
-        let max_ends = objects.iter().map(|o| { max = max.max(fade_end(o)); max }).collect();
+        let max_ends = objects
+            .iter()
+            .map(|o| {
+                max = max.max(fade_end(o));
+                max
+            })
+            .collect();
         Model { preempt, fade_in, radius, colours, objects, max_ends }
     }
 }
 
 impl From<&MapPreviewData> for Model {
     fn from(data: &MapPreviewData) -> Model {
-        let objects = data.objects.iter().map(|o| Object {
-            kind: o.kind.to_string(),
-            time: o.time,
-            end: o.end,
-            x: o.x,
-            y: o.y,
-            combo: o.combo,
-            colour: o.colour,
-            path: o.path.clone().unwrap_or_default(),
-            lengths: o.lengths.clone().unwrap_or_default(),
-            spans: o.spans.unwrap_or(1),
-            ticks: o.ticks.clone().unwrap_or_default(),
-        }).collect();
+        let objects = data
+            .objects
+            .iter()
+            .map(|o| Object {
+                kind: o.kind.to_string(),
+                time: o.time,
+                end: o.end,
+                x: o.x,
+                y: o.y,
+                combo: o.combo,
+                colour: o.colour,
+                path: o.path.clone().unwrap_or_default(),
+                lengths: o.lengths.clone().unwrap_or_default(),
+                spans: o.spans.unwrap_or(1),
+                ticks: o.ticks.clone().unwrap_or_default(),
+            })
+            .collect();
         Model::new(data.preempt, data.fade_in, f64::from(data.radius), data.colours.clone(), objects)
     }
 }
@@ -264,15 +274,19 @@ pub fn ticks_shown(model: &Model, o: &Object, time: f64) -> Vec<(f64, f64, f64)>
     if duration.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
         return Vec::new();
     }
-    o.ticks.iter().filter(|&&at| at > time).filter_map(|&at| {
-        let span = ((o.spans.max(1) - 1) as f64).min(((at - o.time) / duration).floor().max(0.0));
-        let span_start = o.time + span * duration;
-        let appears = at - ((at - span_start) / 2.0 + if span > 0.0 { 200.0 } else { model.preempt * 0.66 });
-        (time >= appears).then(|| {
-            let (x, y) = ball_at(o, at);
-            (x, y, time - appears)
+    o.ticks
+        .iter()
+        .filter(|&&at| at > time)
+        .filter_map(|&at| {
+            let span = ((o.spans.max(1) - 1) as f64).min(((at - o.time) / duration).floor().max(0.0));
+            let span_start = o.time + span * duration;
+            let appears = at - ((at - span_start) / 2.0 + if span > 0.0 { 200.0 } else { model.preempt * 0.66 });
+            (time >= appears).then(|| {
+                let (x, y) = ball_at(o, at);
+                (x, y, time - appears)
+            })
         })
-    }).collect()
+        .collect()
 }
 
 /// `arrowsShown`: the reverse arrows still to come, one per turn (x, y, angle, since, fade).
@@ -282,18 +296,21 @@ pub fn arrows_shown(model: &Model, o: &Object, time: f64) -> Vec<(f64, f64, f64,
     }
     let duration = span_duration(o);
     let length = path_length(o);
-    (1..o.spans).rev().filter_map(|node| {
-        let node_time = o.time + node as f64 * duration;
-        let appears = if node == 1 { o.time - model.preempt + model.preempt / 3.0 } else { node_time - duration * 2.0 };
-        if time < appears || time >= node_time {
-            return None;
-        }
-        let at_end = node % 2 == 1;
-        let at = point_at(o, if at_end { length } else { 0.0 });
-        let towards = point_at(o, if at_end { (length - 4.0).max(0.0) } else { length.min(4.0) });
-        let fade = if node == 1 { 150.0 } else { duration.min(150.0) };
-        Some((at.0, at.1, (towards.1 - at.1).atan2(towards.0 - at.0), time - appears, fade))
-    }).collect()
+    (1..o.spans)
+        .rev()
+        .filter_map(|node| {
+            let node_time = o.time + node as f64 * duration;
+            let appears = if node == 1 { o.time - model.preempt + model.preempt / 3.0 } else { node_time - duration * 2.0 };
+            if time < appears || time >= node_time {
+                return None;
+            }
+            let at_end = node % 2 == 1;
+            let at = point_at(o, if at_end { length } else { 0.0 });
+            let towards = point_at(o, if at_end { (length - 4.0).max(0.0) } else { length.min(4.0) });
+            let fade = if node == 1 { 150.0 } else { duration.min(150.0) };
+            Some((at.0, at.1, (towards.1 - at.1).atan2(towards.0 - at.0), time - appears, fade))
+        })
+        .collect()
 }
 
 /// What the preview holds: the model for the open difficulty (asked for once per difficulty).
@@ -491,19 +508,24 @@ mod tests {
     fn model_of(v: &Value) -> Model {
         let f = |x: &Value, k: &str| x[k].as_f64().unwrap_or(0.0);
         let list = |x: &Value, k: &str| -> Vec<f64> { x[k].as_array().map(|a| a.iter().map(|v| v.as_f64().unwrap()).collect()).unwrap_or_default() };
-        let objects = v["objects"].as_array().unwrap().iter().map(|o| Object {
-            kind: o["kind"].as_str().unwrap().into(),
-            time: f(o, "time"),
-            end: f(o, "end"),
-            x: f(o, "x"),
-            y: f(o, "y"),
-            combo: o["combo"].as_u64().unwrap() as u32,
-            colour: o["colour"].as_u64().unwrap() as usize,
-            path: list(o, "path"),
-            lengths: list(o, "lengths"),
-            spans: o["spans"].as_u64().unwrap_or(1) as usize,
-            ticks: list(o, "ticks"),
-        }).collect();
+        let objects = v["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| Object {
+                kind: o["kind"].as_str().unwrap().into(),
+                time: f(o, "time"),
+                end: f(o, "end"),
+                x: f(o, "x"),
+                y: f(o, "y"),
+                combo: o["combo"].as_u64().unwrap() as u32,
+                colour: o["colour"].as_u64().unwrap() as usize,
+                path: list(o, "path"),
+                lengths: list(o, "lengths"),
+                spans: o["spans"].as_u64().unwrap_or(1) as usize,
+                ticks: list(o, "ticks"),
+            })
+            .collect();
         let colours = v["colours"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()).collect();
         Model::new(f(v, "preempt"), f(v, "fadeIn"), f(v, "radius"), colours, objects)
     }

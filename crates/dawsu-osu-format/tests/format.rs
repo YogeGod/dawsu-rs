@@ -2,10 +2,9 @@
 
 use dawsu_foundation::safe_write::BackupPolicy;
 use dawsu_osu_format::{
-    check_map_path, find_case_insensitive, list_folder, round_trip_check, FolderIndex, LineEnding, OsuFile, PathRefusal, Refusal, SaveOutcome,
-    SetOutcome,
+    FolderIndex, LineEnding, OsuFile, PathRefusal, Refusal, SaveOutcome, SetOutcome, check_map_path, find_case_insensitive, list_folder, round_trip_check,
 };
-use dawsu_test_support::{save_pack_bytes, save_pack_files, Scratch};
+use dawsu_test_support::{Scratch, save_pack_bytes, save_pack_files};
 use std::fs;
 
 fn read(name: &str) -> OsuFile {
@@ -122,10 +121,13 @@ fn typed_timing_point_and_hit_object_fields() {
 fn a_slider_node_entry_is_read_in_full() {
     // lazer reads a node entry's third, fourth and fifth parts as its own index, volume and file
     // name (ConvertHitObjectParser.cs:127 and :231-237 at 131fe72).
-    let read = OsuFile::read(b"osu file format v14\r\n\r\n[HitObjects]\r\n100,100,1000,2,0,L|300:100,2,200,0|8|0,2:0:3:40|0:0:0:-5|1:0:2:0:kick.wav,0:0:0:0:\r\n".to_vec());
+    let read = OsuFile::read(
+        b"osu file format v14\r\n\r\n[HitObjects]\r\n100,100,1000,2,0,L|300:100,2,200,0|8|0,2:0:3:40|0:0:0:-5|1:0:2:0:kick.wav,0:0:0:0:\r\n".to_vec(),
+    );
     let objects = read.file.hit_objects();
     let sets = objects[0].slider().unwrap().edge_sets.clone().unwrap();
-    let parts: Vec<(i32, i32, i32, i32, Option<String>)> = sets.into_iter().map(|s| s.map(|h| (h.normal_set, h.addition_set, h.index, h.volume, h.filename)).unwrap()).collect();
+    let parts: Vec<(i32, i32, i32, i32, Option<String>)> =
+        sets.into_iter().map(|s| s.map(|h| (h.normal_set, h.addition_set, h.index, h.volume, h.filename)).unwrap()).collect();
     assert_eq!(parts, vec![(2, 0, 3, 40, None), (0, 0, 0, 0, None), (1, 0, 2, 0, Some("kick.wav".into()))], "a negative volume reads as 0");
 }
 
@@ -296,8 +298,7 @@ fn a_folder_is_listed_and_found_case_insensitively() {
 #[test]
 fn a_folder_index_finds_what_the_listing_search_finds() {
     // Two names that differ only in case (possible on Linux): the first listed wins, as before.
-    let listing: Vec<String> = ["A.wav", "Soft-HitClap2.wav", "a.wav", "sb/A.png", "sb/a.png"]
-        .map(String::from).to_vec();
+    let listing: Vec<String> = ["A.wav", "Soft-HitClap2.wav", "a.wav", "sb/A.png", "sb/a.png"].map(String::from).to_vec();
     let index = FolderIndex::new(&listing);
     for name in ["a.wav", "A.WAV", "soft-hitclap2.wav", "SB/a.PNG", r"sb\a.png", "missing.wav", ""] {
         assert_eq!(index.find(name), find_case_insensitive(&listing, name), "{name}");

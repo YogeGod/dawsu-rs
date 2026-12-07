@@ -177,10 +177,7 @@ pub fn apply(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let fonts_dir = include_bytes!("../assets/fonts/Inter-Variable.ttf");
     fonts.font_data.insert("Inter".into(), Arc::new(FontData::from_static(fonts_dir)));
-    fonts.font_data.insert(
-        "Roboto Mono".into(),
-        Arc::new(FontData::from_static(include_bytes!("../assets/fonts/RobotoMono-Regular.ttf"))),
-    );
+    fonts.font_data.insert("Roboto Mono".into(), Arc::new(FontData::from_static(include_bytes!("../assets/fonts/RobotoMono-Regular.ttf"))));
     fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "Inter".into());
     // Tauri's `font-weight: 600`: the same variable Inter with its weight axis at 600, as its own
     // family so painter text can ask for it too. The fallbacks stay those of the regular family.
@@ -269,12 +266,30 @@ mod tests {
         };
         let p = &DARK;
         for (name, colour) in [
-            ("canvas", p.canvas), ("panel", p.panel), ("chrome", p.chrome), ("control", p.control),
-            ("hover", p.hover), ("selected", p.selected), ("border", p.border), ("grid", p.grid),
-            ("major", p.major), ("text", p.text), ("secondary", p.secondary), ("muted", p.muted),
-            ("disabled", p.disabled), ("accent", p.accent), ("accentink", p.accent_ink), ("focus", p.focus),
-            ("play", p.play), ("error", p.error), ("warning", p.warning), ("kick", p.kick), ("hat", p.hat),
-            ("percussion", p.percussion), ("clap", p.clap), ("teal", p.teal),
+            ("canvas", p.canvas),
+            ("panel", p.panel),
+            ("chrome", p.chrome),
+            ("control", p.control),
+            ("hover", p.hover),
+            ("selected", p.selected),
+            ("border", p.border),
+            ("grid", p.grid),
+            ("major", p.major),
+            ("text", p.text),
+            ("secondary", p.secondary),
+            ("muted", p.muted),
+            ("disabled", p.disabled),
+            ("accent", p.accent),
+            ("accentink", p.accent_ink),
+            ("focus", p.focus),
+            ("play", p.play),
+            ("error", p.error),
+            ("warning", p.warning),
+            ("kick", p.kick),
+            ("hat", p.hat),
+            ("percussion", p.percussion),
+            ("clap", p.clap),
+            ("teal", p.teal),
         ] {
             assert_eq!(colour, token(name), "--dark-{name}");
         }
@@ -284,7 +299,7 @@ mod tests {
     /// focus color, for every scheme and brightness 0.05 to 1.0 (R-UX-ACCENT-TEXT).
     #[test]
     fn a_dark_custom_accent_gives_readable_accent_text() {
-        use crate::schemes::{contrast32, native_palette, ColorConfig, Hsb, SCHEMES};
+        use crate::schemes::{ColorConfig, Hsb, SCHEMES, contrast32, native_palette};
         for (scheme, _, _) in SCHEMES {
             for b in [0.05, 0.1, 0.2, 0.35, 0.5, 0.6, 0.8, 1.0] {
                 for h in [0.0, 120.0, 220.0, 280.0] {
@@ -294,7 +309,8 @@ mod tests {
                     let text = p.accent_text();
                     assert!(contrast32(text, p.panel) >= 4.5, "{scheme} h={h} b={b}: accent text {text:?} on panel {:?}", p.panel);
                     // Every opaque fill accent text is drawn on across the screens.
-                    for (fill_name, fill) in [("canvas", p.canvas), ("chrome", p.chrome), ("control", p.control), ("hover", p.hover), ("selected", p.selected)] {
+                    for (fill_name, fill) in [("canvas", p.canvas), ("chrome", p.chrome), ("control", p.control), ("hover", p.hover), ("selected", p.selected)]
+                    {
                         let on_fill = p.accent_text_on(fill);
                         assert!(contrast32(on_fill, fill) >= 4.5, "{scheme} h={h} b={b}: accent text {on_fill:?} on {fill_name} {fill:?}");
                         let focus_on = crate::schemes::text_on(p.focus, fill);
@@ -315,7 +331,109 @@ mod tests {
     /// every volume 0 to 100 (2026-11-29). Volumes outside 0..=100 clamp, as `limit` does there.
     #[test]
     fn volume_colours_match_the_js_palette_at_every_volume() {
-        const JS: [[u8; 3]; 101] = [[58, 108, 240], [59, 107, 239], [61, 106, 239], [63, 105, 238], [65, 105, 238], [67, 104, 237], [69, 103, 237], [71, 102, 236], [73, 102, 236], [75, 101, 235], [77, 100, 235], [79, 100, 234], [81, 99, 234], [82, 98, 233], [84, 97, 233], [86, 97, 232], [88, 96, 232], [90, 95, 231], [92, 95, 231], [94, 94, 230], [96, 93, 230], [98, 92, 229], [100, 92, 229], [102, 91, 228], [104, 90, 228], [106, 90, 228], [107, 89, 227], [109, 88, 227], [111, 87, 226], [113, 87, 226], [115, 86, 225], [117, 85, 225], [119, 84, 224], [121, 84, 224], [123, 83, 223], [125, 82, 223], [127, 82, 222], [129, 81, 222], [130, 80, 221], [132, 79, 221], [134, 79, 220], [136, 78, 220], [138, 77, 219], [140, 77, 219], [142, 76, 218], [144, 75, 218], [146, 74, 217], [148, 74, 217], [150, 73, 216], [152, 72, 216], [154, 72, 216], [155, 71, 212], [157, 71, 209], [158, 71, 206], [160, 70, 203], [162, 70, 200], [163, 70, 197], [165, 70, 193], [167, 69, 190], [168, 69, 187], [170, 69, 184], [172, 68, 181], [173, 68, 178], [175, 68, 174], [176, 68, 171], [178, 67, 168], [180, 67, 165], [181, 67, 162], [183, 66, 159], [185, 66, 155], [186, 66, 152], [188, 66, 149], [190, 65, 146], [191, 65, 143], [193, 65, 140], [195, 65, 137], [196, 64, 133], [198, 64, 130], [199, 64, 127], [201, 63, 124], [203, 63, 121], [204, 63, 118], [206, 63, 114], [208, 62, 111], [209, 62, 108], [211, 62, 105], [213, 61, 102], [214, 61, 99], [216, 61, 95], [217, 61, 92], [219, 60, 89], [221, 60, 86], [222, 60, 83], [224, 59, 80], [226, 59, 76], [227, 59, 73], [229, 59, 70], [231, 58, 67], [232, 58, 64], [234, 58, 61], [236, 58, 58]];
+        const JS: [[u8; 3]; 101] = [
+            [58, 108, 240],
+            [59, 107, 239],
+            [61, 106, 239],
+            [63, 105, 238],
+            [65, 105, 238],
+            [67, 104, 237],
+            [69, 103, 237],
+            [71, 102, 236],
+            [73, 102, 236],
+            [75, 101, 235],
+            [77, 100, 235],
+            [79, 100, 234],
+            [81, 99, 234],
+            [82, 98, 233],
+            [84, 97, 233],
+            [86, 97, 232],
+            [88, 96, 232],
+            [90, 95, 231],
+            [92, 95, 231],
+            [94, 94, 230],
+            [96, 93, 230],
+            [98, 92, 229],
+            [100, 92, 229],
+            [102, 91, 228],
+            [104, 90, 228],
+            [106, 90, 228],
+            [107, 89, 227],
+            [109, 88, 227],
+            [111, 87, 226],
+            [113, 87, 226],
+            [115, 86, 225],
+            [117, 85, 225],
+            [119, 84, 224],
+            [121, 84, 224],
+            [123, 83, 223],
+            [125, 82, 223],
+            [127, 82, 222],
+            [129, 81, 222],
+            [130, 80, 221],
+            [132, 79, 221],
+            [134, 79, 220],
+            [136, 78, 220],
+            [138, 77, 219],
+            [140, 77, 219],
+            [142, 76, 218],
+            [144, 75, 218],
+            [146, 74, 217],
+            [148, 74, 217],
+            [150, 73, 216],
+            [152, 72, 216],
+            [154, 72, 216],
+            [155, 71, 212],
+            [157, 71, 209],
+            [158, 71, 206],
+            [160, 70, 203],
+            [162, 70, 200],
+            [163, 70, 197],
+            [165, 70, 193],
+            [167, 69, 190],
+            [168, 69, 187],
+            [170, 69, 184],
+            [172, 68, 181],
+            [173, 68, 178],
+            [175, 68, 174],
+            [176, 68, 171],
+            [178, 67, 168],
+            [180, 67, 165],
+            [181, 67, 162],
+            [183, 66, 159],
+            [185, 66, 155],
+            [186, 66, 152],
+            [188, 66, 149],
+            [190, 65, 146],
+            [191, 65, 143],
+            [193, 65, 140],
+            [195, 65, 137],
+            [196, 64, 133],
+            [198, 64, 130],
+            [199, 64, 127],
+            [201, 63, 124],
+            [203, 63, 121],
+            [204, 63, 118],
+            [206, 63, 114],
+            [208, 62, 111],
+            [209, 62, 108],
+            [211, 62, 105],
+            [213, 61, 102],
+            [214, 61, 99],
+            [216, 61, 95],
+            [217, 61, 92],
+            [219, 60, 89],
+            [221, 60, 86],
+            [222, 60, 83],
+            [224, 59, 80],
+            [226, 59, 76],
+            [227, 59, 73],
+            [229, 59, 70],
+            [231, 58, 67],
+            [232, 58, 64],
+            [234, 58, 61],
+            [236, 58, 58],
+        ];
         for (volume, [r, g, b]) in JS.into_iter().enumerate() {
             assert_eq!(volume_colour(volume as i32), Color32::from_rgb(r, g, b), "volume {volume}");
         }

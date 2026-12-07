@@ -63,9 +63,7 @@ impl SampleFingerprintIndex {
     }
 
     pub fn entry(&self, rel_path: &str) -> Option<&SampleFingerprint> {
-        self.by_path
-            .get(rel_path)
-            .and_then(|&idx| self.entries.get(idx))
+        self.by_path.get(rel_path).and_then(|&idx| self.entries.get(idx))
     }
 
     pub fn similarity_between(&self, anchor_rel: &str, candidate_rel: &str) -> Option<f32> {
@@ -122,11 +120,7 @@ impl SampleFingerprintIndex {
                 if name.starts_with('.') {
                     continue;
                 }
-                let rel = if rel_dir.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{rel_dir}/{name}")
-                };
+                let rel = if rel_dir.is_empty() { name.clone() } else { format!("{rel_dir}/{name}") };
                 if ft.is_dir() {
                     subdirs.push((item.path(), rel));
                 } else if ft.is_file() && is_audio_file(&name) {
@@ -148,10 +142,7 @@ impl SampleFingerprintIndex {
                     continue;
                 }
                 let size = meta.len();
-                let mtime_ms = meta
-                    .modified()
-                    .ok()
-                    .map_or(0, system_time_to_ms);
+                let mtime_ms = meta.modified().ok().map_or(0, system_time_to_ms);
                 if let Some(cached) = existing.get(&rel_path)
                     && cached.size == size
                     && cached.mtime_ms == mtime_ms
@@ -171,33 +162,18 @@ impl SampleFingerprintIndex {
         if let Some(parent) = cache_file.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let persisted = PersistedCache {
-            version: CACHE_VERSION,
-            entries: index.entries.clone(),
-        };
+        let persisted = PersistedCache { version: CACHE_VERSION, entries: index.entries.clone() };
         if let Ok(json) = serde_json::to_vec(&persisted) {
             let _ = dawsu_foundation::safe_write::write_new(&cache_file, &json);
         }
         index
     }
 
-    pub fn query(
-        &self,
-        tag: Option<&str>,
-        similar_to: Option<&str>,
-        filter: Option<&str>,
-        limit: usize,
-    ) -> SampleQueryResult {
+    pub fn query(&self, tag: Option<&str>, similar_to: Option<&str>, filter: Option<&str>, limit: usize) -> SampleQueryResult {
         let cap = limit.clamp(1, MAX_QUERY_RESULTS);
-        let filter_lower = filter
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_ascii_lowercase);
+        let filter_lower = filter.map(str::trim).filter(|s| !s.is_empty()).map(str::to_ascii_lowercase);
         let tag_filter = tag.map(str::trim).filter(|s| !s.is_empty());
-        let anchor = similar_to
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .and_then(|rel| self.entry(rel));
+        let anchor = similar_to.map(str::trim).filter(|s| !s.is_empty()).and_then(|rel| self.entry(rel));
 
         let mut tags_set = Vec::new();
         for entry in &self.entries {
@@ -212,9 +188,7 @@ impl SampleFingerprintIndex {
             .iter()
             .filter(|entry| {
                 tag_filter.is_none_or(|wanted| entry.tag.eq_ignore_ascii_case(wanted))
-                    && filter_lower.as_deref().is_none_or(|needle| {
-                        entry.rel_path.to_ascii_lowercase().contains(needle)
-                    })
+                    && filter_lower.as_deref().is_none_or(|needle| entry.rel_path.to_ascii_lowercase().contains(needle))
             })
             .map(|entry| {
                 let sim = anchor.map_or(1.0, |ref_fp| similarity_score(&ref_fp.vector, &entry.vector));
@@ -237,11 +211,7 @@ impl SampleFingerprintIndex {
             })
             .collect();
 
-        SampleQueryResult {
-            total_indexed: self.entries.len(),
-            tags: tags_set,
-            entries,
-        }
+        SampleQueryResult { total_indexed: self.entries.len(), tags: tags_set, entries }
     }
 }
 
@@ -283,22 +253,11 @@ fn fingerprint_file(path: &Path, rel_path: String, size: u64, mtime_ms: i128) ->
     let tag = classify_sample_tag(&rel_path, features).to_owned();
     let duration_ms = clip.as_deref().map_or(0.0, dawsu_audio::AudioClip::duration_ms);
     let vector = features_to_vector(features);
-    SampleFingerprint {
-        rel_path,
-        size,
-        mtime_ms,
-        tag,
-        duration_ms,
-        vector,
-    }
+    SampleFingerprint { rel_path, size, mtime_ms, tag, duration_ms, vector }
 }
 
 fn is_audio_file(name: &str) -> bool {
-    Path::new(name).extension().is_some_and(|ext| {
-        ["wav", "ogg", "mp3", "flac"]
-            .iter()
-            .any(|candidate| ext.eq_ignore_ascii_case(candidate))
-    })
+    Path::new(name).extension().is_some_and(|ext| ["wav", "ogg", "mp3", "flac"].iter().any(|candidate| ext.eq_ignore_ascii_case(candidate)))
 }
 
 fn system_time_to_ms(ts: SystemTime) -> i128 {

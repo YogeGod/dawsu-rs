@@ -17,7 +17,9 @@ fn write_dense_map(scratch: &Scratch, length_ms: u32, step_ms: u32) -> std::path
     let mapset = scratch.path("mapset");
     std::fs::create_dir_all(&mapset).unwrap();
     let map = mapset.join("dawsu! - Perf (Tests) [Dense].osu");
-    let mut osu = String::from("osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 0\n\n[Metadata]\nTitle:Perf\nArtist:dawsu!\nCreator:Tests\nVersion:Dense\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,70,1,0\n\n[HitObjects]\n");
+    let mut osu = String::from(
+        "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 0\n\n[Metadata]\nTitle:Perf\nArtist:dawsu!\nCreator:Tests\nVersion:Dense\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,70,1,0\n\n[HitObjects]\n",
+    );
     let additions = [0, 2, 4, 8, 2 | 8, 4 | 8];
     for (i, t) in (1000..length_ms).step_by(step_ms as usize).enumerate() {
         let set = 1 + (i / 7) % 3; // normal, soft, drum
@@ -42,10 +44,13 @@ fn setup(name: &str, length_ms: u32, step_ms: u32) -> (Scratch, H) {
 /// Shapes and mesh vertices in the last frame's output.
 fn shape_count(h: &H) -> (usize, usize) {
     let shapes = &h.output().shapes;
-    let vertices = shapes.iter().map(|c| match &c.shape {
-        egui::Shape::Mesh(m) => m.vertices.len(),
-        _ => 0,
-    }).sum();
+    let vertices = shapes
+        .iter()
+        .map(|c| match &c.shape {
+            egui::Shape::Mesh(m) => m.vertices.len(),
+            _ => 0,
+        })
+        .sum();
     (shapes.len(), vertices)
 }
 

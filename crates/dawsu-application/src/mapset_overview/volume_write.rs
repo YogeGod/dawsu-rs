@@ -45,8 +45,7 @@ impl Application {
             Some(_) if self.is_dirty() => Some(format!("{SAVE_FIRST}.")),
             Some(d) => {
                 let vc = self.volume_curves();
-                (vc.load_state() == CurveLoad::Loading || d.path.parent() != Some(vc.folder()))
-                    .then(|| "Volume curves are still loading.".to_string())
+                (vc.load_state() == CurveLoad::Loading || d.path.parent() != Some(vc.folder())).then(|| "Volume curves are still loading.".to_string())
             }
         };
         if let Some(refusal) = refusal {
@@ -54,8 +53,7 @@ impl Application {
             self.bump_view_revision();
             return;
         }
-        let curves: Curves =
-            self.volume_curves().curves().iter().filter(|(_, c)| !c.is_empty()).map(|(k, c)| (k.clone(), c.clone())).collect();
+        let curves: Curves = self.volume_curves().curves().iter().filter(|(_, c)| !c.is_empty()).map(|(k, c)| (k.clone(), c.clone())).collect();
         if curves.is_empty() {
             self.error = Some(format!("{NOTHING_TO_WRITE}."));
             self.bump_view_revision();
@@ -71,13 +69,10 @@ impl Application {
 /// The `.osu` files of a folder listing (each entry: its path and whether it is a file). An
 /// entry the listing cannot read, or an `.osu` entry whose type cannot be read, stops the plan:
 /// a difficulty with a curve is never skipped without a word.
-pub(crate) fn osu_paths(
-    entries: impl IntoIterator<Item = std::io::Result<(PathBuf, std::io::Result<bool>)>>,
-) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn osu_paths(entries: impl IntoIterator<Item = std::io::Result<(PathBuf, std::io::Result<bool>)>>) -> Result<Vec<PathBuf>, String> {
     let mut paths = Vec::new();
     for entry in entries {
-        let (path, is_file) =
-            entry.map_err(|e| format!("Could not read an entry of the mapset folder: {e}. Nothing was written."))?;
+        let (path, is_file) = entry.map_err(|e| format!("Could not read an entry of the mapset folder: {e}. Nothing was written."))?;
         if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")) {
             continue;
         }
@@ -150,9 +145,7 @@ pub(crate) fn plan_volume_write(
         return Err(nothing_to_write(&not_written));
     }
     if !clean_redundant_greenlines && redundant > 0 {
-        details.push(format!(
-            "{redundant} green lines no longer change any volume; turn on Clean redundant green lines to remove them on write."
-        ));
+        details.push(format!("{redundant} green lines no longer change any volume; turn on Clean redundant green lines to remove them on write."));
     }
     details.push(ONE_WAY.to_string());
     let mut plan = WritePlan::volume_only(source, files, details);

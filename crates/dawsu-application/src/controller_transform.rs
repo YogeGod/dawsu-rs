@@ -5,9 +5,7 @@
 //! `cancel_open_tool_stroke()`, and menu busy gating automatically cover active handle drags.
 
 use crate::{Application, controller};
-use dawsu_editor::volume_transform::{
-    TransformMode, ValueBounds, normalized_u, selection_mean, transform_value,
-};
+use dawsu_editor::volume_transform::{TransformMode, ValueBounds, normalized_u, selection_mean, transform_value};
 use dawsu_editor_composer::Composer;
 use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::{Hitsounds, Moment, MomentId};
@@ -24,56 +22,26 @@ struct TransformBar {
 }
 
 impl TransformBar {
-    fn new(
-        id: MomentId,
-        moment: &Moment,
-        scope: Option<&BTreeSet<SampleIdentity>>,
-        active_lane: Option<&SampleIdentity>,
-        hits: &Hitsounds,
-    ) -> Option<Self> {
+    fn new(id: MomentId, moment: &Moment, scope: Option<&BTreeSet<SampleIdentity>>, active_lane: Option<&SampleIdentity>, hits: &Hitsounds) -> Option<Self> {
         let time_ms = moment.time().ms();
         if let Some(lanes) = scope {
-            let gains: Vec<_> = moment
-                .hits()
-                .filter(|lane| lanes.contains(hits.lane_slot(lane).unwrap_or(lane)))
-                .map(|lane| (lane.clone(), moment.hit_volume(lane)))
-                .collect();
+            let gains: Vec<_> =
+                moment.hits().filter(|lane| lanes.contains(hits.lane_slot(lane).unwrap_or(lane))).map(|lane| (lane.clone(), moment.hit_volume(lane))).collect();
             if gains.is_empty() {
                 return None;
             }
             let primary_vol = active_lane
-                .and_then(|active| {
-                    gains.iter().find(|(lane, _)| {
-                        lane == active || hits.lane_slot(lane).unwrap_or(lane) == active
-                    })
-                })
+                .and_then(|active| gains.iter().find(|(lane, _)| lane == active || hits.lane_slot(lane).unwrap_or(lane) == active))
                 .or_else(|| gains.first())
                 .map(|(_, gain)| *gain)
                 .unwrap_or_else(|| moment.reference_volume());
-            Some(Self {
-                moment: id,
-                time_ms,
-                shared: primary_vol,
-                gains,
-                scoped_only: true,
-                primary_vol,
-            })
+            Some(Self { moment: id, time_ms, shared: primary_vol, gains, scoped_only: true, primary_vol })
         } else {
-            let gains: Vec<_> = moment
-                .hits()
-                .map(|lane| (lane.clone(), moment.hit_volume(lane)))
-                .collect();
+            let gains: Vec<_> = moment.hits().map(|lane| (lane.clone(), moment.hit_volume(lane))).collect();
             if gains.is_empty() {
                 return None;
             }
-            Some(Self {
-                moment: id,
-                time_ms,
-                shared: moment.volume(),
-                gains,
-                scoped_only: false,
-                primary_vol: moment.reference_volume(),
-            })
+            Some(Self { moment: id, time_ms, shared: moment.volume(), gains, scoped_only: false, primary_vol: moment.reference_volume() })
         }
     }
 }
@@ -86,17 +54,8 @@ pub(super) struct VolumeTransformStroke {
 }
 
 impl VolumeTransformStroke {
-    fn new(
-        composer: &Composer,
-        scope: Option<&BTreeSet<SampleIdentity>>,
-        active_lane: Option<&SampleIdentity>,
-    ) -> Option<Self> {
-        let mut moment_ids: Vec<usize> = composer
-            .selected
-            .items()
-            .iter()
-            .map(|key| key.moment)
-            .collect();
+    fn new(composer: &Composer, scope: Option<&BTreeSet<SampleIdentity>>, active_lane: Option<&SampleIdentity>) -> Option<Self> {
+        let mut moment_ids: Vec<usize> = composer.selected.items().iter().map(|key| key.moment).collect();
         moment_ids.sort_unstable();
         moment_ids.dedup();
         if moment_ids.len() < 2 {
@@ -114,21 +73,10 @@ impl VolumeTransformStroke {
         if bars.len() < 2 {
             return None;
         }
-        let t_min = bars
-            .iter()
-            .map(|b| b.time_ms)
-            .fold(f64::INFINITY, f64::min);
-        let t_max = bars
-            .iter()
-            .map(|b| b.time_ms)
-            .fold(f64::NEG_INFINITY, f64::max);
+        let t_min = bars.iter().map(|b| b.time_ms).fold(f64::INFINITY, f64::min);
+        let t_max = bars.iter().map(|b| b.time_ms).fold(f64::NEG_INFINITY, f64::max);
         let mean = selection_mean(bars.iter().map(|b| b.primary_vol), ValueBounds::HITSOUNDS);
-        Some(Self {
-            bars,
-            t_min,
-            t_max,
-            mean,
-        })
+        Some(Self { bars, t_min, t_max, mean })
     }
 
     pub(super) fn mean(&self) -> f64 {
@@ -141,9 +89,7 @@ impl VolumeTransformStroke {
             let Some(current) = moments.get(bar.moment.0) else {
                 return false;
             };
-            bar.gains
-                .iter()
-                .all(|(lane, gain)| current.hit_volume(lane) == *gain)
+            bar.gains.iter().all(|(lane, gain)| current.hit_volume(lane) == *gain)
         })
     }
 
@@ -189,8 +135,7 @@ impl VolumeTransformStroke {
             for bar in &self.bars {
                 let u = normalized_u(bar.time_ms, self.t_min, self.t_max);
                 if !bar.scoped_only {
-                    let next_shared =
-                        transform_value(bar.shared, u, self.mean, mode, delta_v, bounds);
+                    let next_shared = transform_value(bar.shared, u, self.mean, mode, delta_v, bounds);
                     hits.set_volume(bar.moment, next_shared);
                 }
                 for (lane, gain) in &bar.gains {
@@ -207,21 +152,14 @@ impl VolumeTransformStroke {
 
 fn resolve_scope(composer: &Composer, rows: &[usize]) -> BTreeSet<SampleIdentity> {
     let hits = composer.hitsounds();
-    rows.iter()
-        .filter_map(|&row| composer.lanes.get(row))
-        .map(|lane| hits.lane_slot(lane).unwrap_or(lane).clone())
-        .collect()
+    rows.iter().filter_map(|&row| composer.lanes.get(row)).map(|lane| hits.lane_slot(lane).unwrap_or(lane).clone()).collect()
 }
 
 impl Application {
     /// Starts an interactive Volume-lane smart-handle transform over the currently selected moments
     /// (requires `>= 2` distinct selected moments). Returns `false` if busy, another stroke is
     /// already open, or fewer than 2 moments are selected.
-    pub fn begin_volume_transform(
-        &mut self,
-        mode: TransformMode,
-        volume_lanes: Option<&[usize]>,
-    ) -> bool {
+    pub fn begin_volume_transform(&mut self, mode: TransformMode, volume_lanes: Option<&[usize]>) -> bool {
         if self.busy || self.is_stroke_open() {
             return false;
         }
@@ -230,20 +168,9 @@ impl Application {
         let Some(d) = self.document.as_mut() else {
             return false;
         };
-        let scope = volume_lanes
-            .filter(|rows| !rows.is_empty())
-            .map(|rows| resolve_scope(&d.composer, rows))
-            .or(fallback_scope);
-        let active_slot = d.composer.lanes.get(active_lane_idx).map(|lane| {
-            d.composer
-                .hitsounds()
-                .lane_slot(lane)
-                .unwrap_or(lane)
-                .clone()
-        });
-        let Some(stroke) =
-            VolumeTransformStroke::new(&d.composer, scope.as_ref(), active_slot.as_ref())
-        else {
+        let scope = volume_lanes.filter(|rows| !rows.is_empty()).map(|rows| resolve_scope(&d.composer, rows)).or(fallback_scope);
+        let active_slot = d.composer.lanes.get(active_lane_idx).map(|lane| d.composer.hitsounds().lane_slot(lane).unwrap_or(lane).clone());
+        let Some(stroke) = VolumeTransformStroke::new(&d.composer, scope.as_ref(), active_slot.as_ref()) else {
             return false;
         };
         d.composer.history.begin(mode.undo_label());
@@ -255,9 +182,7 @@ impl Application {
     /// Updates the active Volume-lane smart-handle transform live from the immutable pre-drag
     /// snapshot. Safe to switch `mode` mid-drag (e.g. toggling `Alt`).
     pub fn update_volume_transform(&mut self, mode: TransformMode, delta_v: f64) {
-        let Some(controller::ControllerStroke::Transform(stroke)) =
-            self.controller_stroke.as_ref()
-        else {
+        let Some(controller::ControllerStroke::Transform(stroke)) = self.controller_stroke.as_ref() else {
             return;
         };
         let Some(d) = self.document.as_mut() else {
@@ -271,8 +196,7 @@ impl Application {
     /// Finishes the active Volume-lane smart-handle transform, committing 1 undo step if any hit
     /// changed or cancelling cleanly without dirtying the map when unchanged (including drag-and-return).
     pub fn finish_volume_transform(&mut self) {
-        let Some(controller::ControllerStroke::Transform(stroke)) = self.controller_stroke.take()
-        else {
+        let Some(controller::ControllerStroke::Transform(stroke)) = self.controller_stroke.take() else {
             return;
         };
         if let Some(d) = self.document.as_mut() {
@@ -285,10 +209,7 @@ impl Application {
     /// Cancels an active Volume-lane smart-handle transform, restoring pre-drag volumes while
     /// preserving the current selection.
     pub fn cancel_volume_transform(&mut self) {
-        if matches!(
-            self.controller_stroke,
-            Some(controller::ControllerStroke::Transform(_))
-        ) {
+        if matches!(self.controller_stroke, Some(controller::ControllerStroke::Transform(_))) {
             self.cancel_controller_stroke();
             self.refresh_recovery_edit();
             self.bump_view_revision();
@@ -335,23 +256,13 @@ mod tests {
     }
 
     fn moment_volumes(app: &Application) -> Vec<i32> {
-        app.document()
-            .unwrap()
-            .composer
-            .hitsounds()
-            .moments()
-            .iter()
-            .map(|m| m.reference_volume())
-            .collect()
+        app.document().unwrap().composer.hitsounds().moments().iter().map(|m| m.reference_volume()).collect()
     }
 
     #[test]
     fn volume_transform_commits_single_undo_step_and_respects_floor() {
         let scratch = Scratch::new("ctrl-transform-undo");
-        let mut app = open_test_map(
-            &scratch,
-            "256,192,1000,1,0,0:0:0:60:\n256,192,1500,1,0,0:0:0:60:\n256,192,2000,1,0,0:0:0:60:",
-        );
+        let mut app = open_test_map(&scratch, "256,192,1000,1,0,0:0:0:60:\n256,192,1500,1,0,0:0:0:60:\n256,192,2000,1,0,0:0:0:60:");
         app.command("selectAll");
         assert_eq!(moment_volumes(&app), vec![60, 60, 60]);
 
@@ -382,10 +293,7 @@ mod tests {
     #[test]
     fn drag_and_return_to_zero_cancels_without_dirtying_or_undo_step() {
         let scratch = Scratch::new("ctrl-transform-noop");
-        let mut app = open_test_map(
-            &scratch,
-            "256,192,1000,1,0,0:0:0:40:\n256,192,2000,1,0,0:0:0:80:",
-        );
+        let mut app = open_test_map(&scratch, "256,192,1000,1,0,0:0:0:40:\n256,192,2000,1,0,0:0:0:80:");
         app.command("selectAll");
 
         assert!(app.begin_volume_transform(TransformMode::MoveVertically, None));
@@ -402,10 +310,7 @@ mod tests {
     #[test]
     fn cancel_volume_transform_restores_originals_and_preserves_selection() {
         let scratch = Scratch::new("ctrl-transform-cancel");
-        let mut app = open_test_map(
-            &scratch,
-            "256,192,1000,1,0,0:0:0:40:\n256,192,2000,1,0,0:0:0:80:",
-        );
+        let mut app = open_test_map(&scratch, "256,192,1000,1,0,0:0:0:40:\n256,192,2000,1,0,0:0:0:80:");
         app.command("selectAll");
         let sel_before = app.document().unwrap().composer.selected.items().len();
 
@@ -417,20 +322,13 @@ mod tests {
         assert!(!app.is_stroke_open());
         assert!(!app.is_dirty());
         assert_eq!(moment_volumes(&app), vec![40, 80]);
-        assert_eq!(
-            app.document().unwrap().composer.selected.items().len(),
-            sel_before,
-            "cancelling volume transform must preserve selection"
-        );
+        assert_eq!(app.document().unwrap().composer.selected.items().len(), sel_before, "cancelling volume transform must preserve selection");
     }
 
     #[test]
     fn stray_pointer_up_during_transform_preserves_open_stroke_and_history() {
         let scratch = Scratch::new("ctrl-transform-stray-up");
-        let mut app = open_test_map(
-            &scratch,
-            "256,192,1000,1,0,0:0:0:50:\n256,192,2000,1,0,0:0:0:70:",
-        );
+        let mut app = open_test_map(&scratch, "256,192,1000,1,0,0:0:0:50:\n256,192,2000,1,0,0:0:0:70:");
         app.command("selectAll");
 
         assert!(app.begin_volume_transform(TransformMode::MoveVertically, None));

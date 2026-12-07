@@ -4,10 +4,7 @@
 //! Every journey drives the real `Native::draw_ui` loop via AccessKit queries, real pointer
 //! drags, and real keyboard modifiers/shortcuts (never bypassing via backend mutators).
 
-use super::{
-    CRAMPED_SIZE, CTRL, assert_rect_in_viewport, build_harness, build_harness_with_size,
-    open_copied_map, selection_count, total_hits,
-};
+use super::{CRAMPED_SIZE, CTRL, assert_rect_in_viewport, build_harness, build_harness_with_size, open_copied_map, selection_count, total_hits};
 use dawsu_test_support::Scratch;
 use eframe::egui;
 use egui_kittest::Harness;
@@ -15,21 +12,9 @@ use egui_kittest::kittest::Queryable;
 use std::fs;
 use std::path::PathBuf;
 
-const HANDLE_LABELS_BASE: [&str; 5] = [
-    "Tilt Left",
-    "Scale Vertically",
-    "Move Vertically",
-    "Tilt Right",
-    "Scale Around Absolute Center",
-];
+const HANDLE_LABELS_BASE: [&str; 5] = ["Tilt Left", "Scale Vertically", "Move Vertically", "Tilt Right", "Scale Around Absolute Center"];
 
-const HANDLE_LABELS_ALT: [&str; 5] = [
-    "Compress Left",
-    "Scale Vertically",
-    "Move Vertically",
-    "Compress Right",
-    "Scale Around Relative Center",
-];
+const HANDLE_LABELS_ALT: [&str; 5] = ["Compress Left", "Scale Vertically", "Move Vertically", "Compress Right", "Scale Around Relative Center"];
 
 fn write_three_hit_map(scratch: &Scratch, vols: [i32; 3]) -> PathBuf {
     let mapset = scratch.path("mapset");
@@ -64,25 +49,11 @@ Version:Hard
 }
 
 fn moment_volumes(native: &crate::Native) -> Vec<i32> {
-    native
-        .app
-        .document()
-        .unwrap()
-        .composer
-        .hitsounds()
-        .moments()
-        .iter()
-        .map(|m| m.reference_volume())
-        .collect()
+    native.app.document().unwrap().composer.hitsounds().moments().iter().map(|m| m.reference_volume()).collect()
 }
 
 fn time_left(native: &crate::Native) -> f32 {
-    native
-        .view
-        .header_rects
-        .first()
-        .map(|(_, r)| r.right())
-        .expect("timeline must paint lane headers")
+    native.view.header_rects.first().map(|(_, r)| r.right()).expect("timeline must paint lane headers")
 }
 
 fn volume_lane_mid_y(harness: &Harness<'_, crate::Native>) -> f32 {
@@ -91,55 +62,30 @@ fn volume_lane_mid_y(harness: &Harness<'_, crate::Native>) -> f32 {
 }
 
 fn set_mods(harness: &mut Harness<'_, crate::Native>, mods: egui::Modifiers) {
-    harness
-        .input_mut()
-        .events
-        .push(egui::Event::ModifiersChanged(mods));
+    harness.input_mut().events.push(egui::Event::ModifiersChanged(mods));
 }
 
-fn drag_with_mods(
-    harness: &mut Harness<'_, crate::Native>,
-    from: egui::Pos2,
-    to: egui::Pos2,
-    mods: egui::Modifiers,
-) {
+fn drag_with_mods(harness: &mut Harness<'_, crate::Native>, from: egui::Pos2, to: egui::Pos2, mods: egui::Modifiers) {
     set_mods(harness, mods);
     harness.input_mut().events.push(egui::Event::PointerMoved(from));
     harness.step();
     set_mods(harness, mods);
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: from,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: mods,
-    });
+    harness.input_mut().events.push(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: mods });
     harness.step();
     set_mods(harness, mods);
     harness.input_mut().events.push(egui::Event::PointerMoved(to));
     harness.step();
     set_mods(harness, mods);
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: to,
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: mods,
-    });
+    harness.input_mut().events.push(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: mods });
     harness.step();
     set_mods(harness, egui::Modifiers::NONE);
     harness.run_steps(2);
 }
 
-fn drag_handle_by_label(
-    harness: &mut Harness<'_, crate::Native>,
-    label: &str,
-    dy: f32,
-    mods: egui::Modifiers,
-) {
+fn drag_handle_by_label(harness: &mut Harness<'_, crate::Native>, label: &str, dy: f32, mods: egui::Modifiers) {
     set_mods(harness, mods);
     harness.step();
-    let handle_rect = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, label)
-        .rect();
+    let handle_rect = harness.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
     let start = handle_rect.center();
     let end = egui::pos2(start.x, start.y + dy);
     drag_with_mods(harness, start, end, mods);
@@ -160,17 +106,8 @@ fn volume_lane_marquee_all_eight_modes_undo_escape_and_alt_swap() {
     let x0 = tl + harness.state().view.x_of(850.0);
     let x1 = tl + harness.state().view.x_of(2150.0);
     let mid_y = volume_lane_mid_y(&harness);
-    drag_with_mods(
-        &mut harness,
-        egui::pos2(x0, mid_y),
-        egui::pos2(x1, mid_y),
-        egui::Modifiers::NONE,
-    );
-    assert_eq!(
-        selection_count(harness.state()),
-        3,
-        "Volume marquee drag must select all 3 bars"
-    );
+    drag_with_mods(&mut harness, egui::pos2(x0, mid_y), egui::pos2(x1, mid_y), egui::Modifiers::NONE);
+    assert_eq!(selection_count(harness.state()), 3, "Volume marquee drag must select all 3 bars");
 
     let viewport = harness.ctx.content_rect();
     for label in HANDLE_LABELS_BASE {
@@ -240,12 +177,7 @@ fn volume_lane_marquee_all_eight_modes_undo_escape_and_alt_swap() {
     assert_eq!(moment_volumes(harness.state()), vec![40, 60, 80]);
 
     // Mode 8: Scale Around Absolute Center (52.5%) — drag down collapses toward 52%.
-    drag_handle_by_label(
-        &mut harness,
-        "Scale Around Absolute Center",
-        80.0,
-        egui::Modifiers::NONE,
-    );
+    drag_handle_by_label(&mut harness, "Scale Around Absolute Center", 80.0, egui::Modifiers::NONE);
     let v = moment_volumes(harness.state());
     assert!(v[0] > 40 && v[1] < 60 && v[2] < 80, "Scale Abs Center down: {v:?}");
     harness.key_press_modifiers(CTRL, egui::Key::Z);
@@ -253,12 +185,7 @@ fn volume_lane_marquee_all_eight_modes_undo_escape_and_alt_swap() {
     assert_eq!(moment_volumes(harness.state()), vec![40, 60, 80]);
 
     // Mode 9: Alt + Scale Around Relative Center (mean = 60%) — drag down collapses toward 60%.
-    drag_handle_by_label(
-        &mut harness,
-        "Scale Around Relative Center",
-        80.0,
-        egui::Modifiers::ALT,
-    );
+    drag_handle_by_label(&mut harness, "Scale Around Relative Center", 80.0, egui::Modifiers::ALT);
     let v = moment_volumes(harness.state());
     assert!(v[0] > 40 && v[1] == 60 && v[2] < 80, "Scale Rel Center down: {v:?}");
     harness.key_press_modifiers(CTRL, egui::Key::Z);
@@ -266,10 +193,7 @@ fn volume_lane_marquee_all_eight_modes_undo_escape_and_alt_swap() {
     assert_eq!(moment_volumes(harness.state()), vec![40, 60, 80]);
 
     // 3. Escape mid-drag cancels cleanly without deselecting or dirtying the map (C2).
-    let tl_pos = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Tilt Left")
-        .rect()
-        .center();
+    let tl_pos = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Tilt Left").rect().center();
     harness.input_mut().events.push(egui::Event::PointerMoved(tl_pos));
     harness.step();
     harness.input_mut().events.push(egui::Event::PointerButton {
@@ -279,10 +203,7 @@ fn volume_lane_marquee_all_eight_modes_undo_escape_and_alt_swap() {
         modifiers: egui::Modifiers::NONE,
     });
     harness.step();
-    harness
-        .input_mut()
-        .events
-        .push(egui::Event::PointerMoved(egui::pos2(tl_pos.x, tl_pos.y - 45.0)));
+    harness.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(tl_pos.x, tl_pos.y - 45.0)));
     harness.step();
     assert_ne!(moment_volumes(harness.state()), vec![40, 60, 80], "live preview must update");
 
@@ -300,10 +221,7 @@ fn volume_lane_marquee_all_eight_modes_undo_escape_and_alt_swap() {
     assert_eq!(selection_count(harness.state()), 3, "Esc cancel must preserve selection");
 
     // 4. Mid-drag Alt toggle (start Tilt Left without Alt, hold Alt mid-drag -> Compress Left).
-    let tl_mid = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Tilt Left")
-        .rect()
-        .center();
+    let tl_mid = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Tilt Left").rect().center();
     harness.input_mut().events.push(egui::Event::PointerMoved(tl_mid));
     harness.step();
     harness.input_mut().events.push(egui::Event::PointerButton {
@@ -316,10 +234,7 @@ fn volume_lane_marquee_all_eight_modes_undo_escape_and_alt_swap() {
     // Hold Alt mid-drag and drag down 60 px -> Compress Left pulls left bar (40) UP toward mean (60),
     // opposite of Tilt Left dragging down (which would push 40 DOWN)!
     set_mods(&mut harness, egui::Modifiers::ALT);
-    harness
-        .input_mut()
-        .events
-        .push(egui::Event::PointerMoved(egui::pos2(tl_mid.x, tl_mid.y + 60.0)));
+    harness.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(tl_mid.x, tl_mid.y + 60.0)));
     harness.step();
     set_mods(&mut harness, egui::Modifiers::ALT);
     harness.input_mut().events.push(egui::Event::PointerButton {
@@ -332,35 +247,20 @@ fn volume_lane_marquee_all_eight_modes_undo_escape_and_alt_swap() {
     set_mods(&mut harness, egui::Modifiers::NONE);
     harness.run_steps(2);
     let swapped = moment_volumes(harness.state());
-    assert!(
-        swapped[0] > 40 && swapped[2] == 80,
-        "Mid-drag Alt toggle must live-switch Tilt Left -> Compress Left: {swapped:?}"
-    );
+    assert!(swapped[0] > 40 && swapped[2] == 80, "Mid-drag Alt toggle must live-switch Tilt Left -> Compress Left: {swapped:?}");
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(2);
     assert_eq!(moment_volumes(harness.state()), vec![40, 60, 80]);
     assert!(!harness.state().app.is_dirty());
 
     // 5. Upper box border strip drag performs MoveVertically (Cubase #4 fidelity).
-    let tl_r = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Tilt Left")
-        .rect();
-    let scl_r = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Scale Vertically")
-        .rect();
+    let tl_r = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Tilt Left").rect();
+    let scl_r = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Scale Vertically").rect();
     let border_pt = egui::pos2(0.5 * (tl_r.right() + scl_r.left()), tl_r.top() + 2.0);
-    drag_with_mods(
-        &mut harness,
-        border_pt,
-        egui::pos2(border_pt.x, border_pt.y - 25.0),
-        egui::Modifiers::NONE,
-    );
+    drag_with_mods(&mut harness, border_pt, egui::pos2(border_pt.x, border_pt.y - 25.0), egui::Modifiers::NONE);
     let v_border = moment_volumes(harness.state());
     let bdelta = v_border[0] - 40;
-    assert!(
-        bdelta > 5 && v_border[1] - 60 == bdelta && v_border[2] - 80 == bdelta,
-        "Upper border strip drag must Move Vertically uniformly: {v_border:?}"
-    );
+    assert!(bdelta > 5 && v_border[1] - 60 == bdelta && v_border[2] - 80 == bdelta, "Upper border strip drag must Move Vertically uniformly: {v_border:?}");
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(2);
     assert_eq!(moment_volumes(harness.state()), vec![40, 60, 80]);
@@ -388,29 +288,18 @@ fn narrow_selection_renders_option_x_rail_and_cramped_viewport_stays_in_bounds()
     let viewport = harness.ctx.content_rect();
     let mut rects = Vec::new();
     for label in HANDLE_LABELS_BASE {
-        let rect = harness
-            .get_by_role_and_label(egui::accesskit::Role::Button, label)
-            .rect();
+        let rect = harness.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
         assert_rect_in_viewport(rect, viewport, &format!("narrow 1024x640 {label}"));
         rects.push((label, rect));
     }
     // Option X places all 5 pills on one horizontal rail with non-overlapping visual centers.
     let y0 = rects[0].1.center().y;
     for (label, r) in &rects {
-        assert!(
-            (r.center().y - y0).abs() < 1.5,
-            "Option X rail pills must align on top rail: {label} at {:?}",
-            r.center()
-        );
+        assert!((r.center().y - y0).abs() < 1.5, "Option X rail pills must align on top rail: {label} at {:?}", r.center());
     }
     for i in 0..rects.len() {
         for j in (i + 1)..rects.len() {
-            assert!(
-                (rects[i].1.center().x - rects[j].1.center().x).abs() >= 20.0,
-                "Option X pills {:?} and {:?} must not overlap",
-                rects[i].0,
-                rects[j].0
-            );
+            assert!((rects[i].1.center().x - rects[j].1.center().x).abs() >= 20.0, "Option X pills {:?} and {:?} must not overlap", rects[i].0, rects[j].0);
         }
     }
     // Insert Vol preset button must stay fully visible and clickable at 1024x640.
@@ -432,9 +321,7 @@ fn keysounds_velocity_marquee_handle_drag_and_undo() {
     open_copied_map(&mut harness, map);
 
     // Switch to Keysounds mode via the real mode bar pill.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds").click();
     harness.run_steps(3);
     assert!(harness.state().keys_mode);
 
@@ -459,39 +346,15 @@ fn keysounds_velocity_marquee_handle_drag_and_undo() {
     harness.run_steps(3);
 
     // Marquee drag in Keysounds Velocity lane selects all 3 notes and reveals the 5 handles.
-    let tl = harness
-        .state()
-        .zones
-        .left_inspector
-        .map_or(harness.ctx.content_rect().left(), |r| r.right())
+    let tl = harness.state().zones.left_inspector.map_or(harness.ctx.content_rect().left(), |r| r.right())
         + crate::timeline::header_width(harness.ctx.content_rect().width());
     let x0 = tl + harness.state().view.x_of(850.0);
     let x1 = tl + harness.state().view.x_of(2150.0);
     let mid_y = volume_lane_mid_y(&harness);
-    drag_with_mods(
-        &mut harness,
-        egui::pos2(x0, mid_y),
-        egui::pos2(x1, mid_y),
-        egui::Modifiers::NONE,
-    );
-    assert_eq!(
-        harness.state().roll.selected_notes.len(),
-        3,
-        "Velocity marquee drag must select all 3 keysound notes"
-    );
+    drag_with_mods(&mut harness, egui::pos2(x0, mid_y), egui::pos2(x1, mid_y), egui::Modifiers::NONE);
+    assert_eq!(harness.state().roll.selected_notes.len(), 3, "Velocity marquee drag must select all 3 keysound notes");
 
-    let vels = |n: &crate::Native| -> Vec<u8> {
-        n.roll
-            .summary
-            .as_ref()
-            .unwrap()
-            .active()
-            .unwrap()
-            .notes
-            .iter()
-            .map(|note| note.velocity)
-            .collect()
-    };
+    let vels = |n: &crate::Native| -> Vec<u8> { n.roll.summary.as_ref().unwrap().active().unwrap().notes.iter().map(|note| note.velocity).collect() };
     assert_eq!(vels(harness.state()), vec![40, 80, 120]);
 
     // Drag Tilt Left handle down -> lowers left note velocity, anchors right note at 120.
@@ -505,10 +368,7 @@ fn keysounds_velocity_marquee_handle_drag_and_undo() {
     assert_eq!(vels(harness.state()), vec![40, 80, 120], "single Ctrl+Z undoes batch set_velocities");
 
     // Escape mid-drag in Keysounds Velocity lane cancels without clearing multi-selection (C2).
-    let mv_pos = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Move Vertically")
-        .rect()
-        .center();
+    let mv_pos = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Move Vertically").rect().center();
     harness.input_mut().events.push(egui::Event::PointerMoved(mv_pos));
     harness.step();
     harness.input_mut().events.push(egui::Event::PointerButton {
@@ -518,10 +378,7 @@ fn keysounds_velocity_marquee_handle_drag_and_undo() {
         modifiers: egui::Modifiers::NONE,
     });
     harness.step();
-    harness
-        .input_mut()
-        .events
-        .push(egui::Event::PointerMoved(egui::pos2(mv_pos.x, mv_pos.y - 30.0)));
+    harness.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(mv_pos.x, mv_pos.y - 30.0)));
     harness.step();
     assert!(harness.state().roll.vel_handles.is_dragging());
     harness.key_press(egui::Key::Escape);
@@ -545,63 +402,36 @@ fn keysounds_velocity_marquee_handle_drag_and_undo() {
     harness.key_press(egui::Key::Escape);
     harness.run_steps(2);
     assert!(harness.state().roll.selected_notes.is_empty());
-    assert!(
-        harness
-            .query_by_role_and_label(egui::accesskit::Role::Button, "Tilt Left")
-            .is_none()
-    );
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Tilt Left").is_none());
     // Ctrl+click bar 0 (1 selected -> still hidden), then Ctrl+click bar 2 near its top (2 selected -> immediate reveal, no drag!).
     drag_with_mods(&mut harness, bar0, bar0, CTRL);
     assert_eq!(harness.state().roll.selected_notes.len(), 1);
-    assert!(
-        harness
-            .query_by_role_and_label(egui::accesskit::Role::Button, "Tilt Left")
-            .is_none()
-    );
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Tilt Left").is_none());
     set_mods(&mut harness, CTRL);
     harness.input_mut().events.push(egui::Event::PointerMoved(bar2_top));
     harness.step();
     set_mods(&mut harness, CTRL);
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: bar2_top,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: CTRL,
-    });
+    harness.input_mut().events.push(egui::Event::PointerButton { pos: bar2_top, button: egui::PointerButton::Primary, pressed: true, modifiers: CTRL });
     harness.step();
     assert_eq!(harness.state().roll.selected_notes.len(), 2);
     assert!(
-        harness
-            .query_by_role_and_label(egui::accesskit::Role::Button, "Tilt Left")
-            .is_some(),
+        harness.query_by_role_and_label(egui::accesskit::Role::Button, "Tilt Left").is_some(),
         "Ctrl+clicking 2nd bar must reveal smart handles on the same frame"
     );
-    assert!(
-        !harness.state().roll.vel_handles.is_dragging(),
-        "Ctrl+clicking 2nd bar in a handle hit zone must not start a phantom transform drag"
-    );
+    assert!(!harness.state().roll.vel_handles.is_dragging(), "Ctrl+clicking 2nd bar in a handle hit zone must not start a phantom transform drag");
     // Slight pointer drift before button release must not mutate any velocity.
     let drifted = egui::pos2(bar2_top.x, bar2_top.y + 18.0);
     set_mods(&mut harness, CTRL);
     harness.input_mut().events.push(egui::Event::PointerMoved(drifted));
     harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: drifted,
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: CTRL,
-    });
+    harness.input_mut().events.push(egui::Event::PointerButton { pos: drifted, button: egui::PointerButton::Primary, pressed: false, modifiers: CTRL });
     set_mods(&mut harness, egui::Modifiers::NONE);
     harness.run_steps(2);
     assert_eq!(vels(harness.state()), vec![40, 80, 120]);
 
     // Ctrl+clicking bar 2 again directly underneath the live TopRight pill must deselect it without dragging.
     drag_with_mods(&mut harness, bar2_top, bar2_top, CTRL);
-    assert_eq!(
-        harness.state().roll.selected_notes.len(),
-        1,
-        "Ctrl+clicking a bar under a live smart-handle pill must toggle it off"
-    );
+    assert_eq!(harness.state().roll.selected_notes.len(), 1, "Ctrl+clicking a bar under a live smart-handle pill must toggle it off");
     assert!(!harness.state().roll.vel_handles.is_dragging());
     assert_eq!(vels(harness.state()), vec![40, 80, 120]);
 
@@ -616,17 +446,11 @@ fn cubase_drum_editor_insert_vol_presets_and_select_double_click_drag() {
     open_copied_map(&mut harness, map);
 
     // 1. Pick "35% Ghost" from toolbar Insert Vol preset dropdown.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Insert volume presets")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Insert volume presets").click();
     harness.run_steps(2);
     harness.get_by_label("35% Ghost").click();
     harness.run_steps(2);
-    assert_eq!(
-        harness.state().scene.as_ref().unwrap().insert_volume,
-        35,
-        "Toolbar Insert Vol preset must sync scene.insert_volume"
-    );
+    assert_eq!(harness.state().scene.as_ref().unwrap().insert_volume, 35, "Toolbar Insert Vol preset must sync scene.insert_volume");
 
     // Switch Snap from Objects to Grid via the real toolbar pill so empty grid slots accept hits.
     if let Some(btn) = harness.query_by_label("Objects") {
@@ -688,11 +512,7 @@ fn cubase_drum_editor_insert_vol_presets_and_select_double_click_drag() {
         total_hits(harness.state())
     );
     let new_vols = moment_volumes(harness.state());
-    assert_eq!(
-        *new_vols.last().unwrap(),
-        35,
-        "Newly inserted hit must use toolbar Insert Vol (35%): {new_vols:?}"
-    );
+    assert_eq!(*new_vols.last().unwrap(), 35, "Newly inserted hit must use toolbar Insert Vol (35%): {new_vols:?}");
     // Single Ctrl+Z reverts the entire double-click paint drag.
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(2);
@@ -703,11 +523,7 @@ fn cubase_drum_editor_insert_vol_presets_and_select_double_click_drag() {
     let wipe_to = egui::pos2(tl + harness.state().view.x_of(1500.0), lane_y);
     // Pause past 0.45 s isn't needed because start_pos and wipe_from are far apart (> 6 px).
     double_click_drag(&mut harness, wipe_from, wipe_to);
-    assert_eq!(
-        total_hits(harness.state()),
-        hits_before - 2,
-        "Select double-click-and-drag on existing hit must wipe both 1000 ms and 1500 ms hits"
-    );
+    assert_eq!(total_hits(harness.state()), hits_before - 2, "Select double-click-and-drag on existing hit must wipe both 1000 ms and 1500 ms hits");
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(2);
     assert_eq!(total_hits(harness.state()), hits_before);
@@ -724,9 +540,7 @@ fn cubase_drum_editor_draw_alt_lane_and_shift_time_via_ui() {
         btn.click();
         harness.run_steps(2);
     }
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Draw")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Draw").click();
     harness.run_steps(2);
     assert_eq!(harness.state().app.tool(), dawsu_editor::tools::ToolKind::Draw);
 
@@ -770,15 +584,8 @@ fn cubase_drum_editor_draw_alt_lane_and_shift_time_via_ui() {
     harness.run_steps(2);
 
     let row1_hits = &harness.state().lanes.rows[row1_idx].hits_ms;
-    assert_eq!(
-        row1_hits.len(),
-        row1_before + 1,
-        "Alt lane move + Shift time shift must place the single hit onto row 1"
-    );
-    assert!(
-        row1_hits.iter().any(|&t| (t - 3250.0).abs() < 2.0),
-        "Shifted hit must land at snapped 3250 ms on row 1, got {row1_hits:?}"
-    );
+    assert_eq!(row1_hits.len(), row1_before + 1, "Alt lane move + Shift time shift must place the single hit onto row 1");
+    assert!(row1_hits.iter().any(|&t| (t - 3250.0).abs() < 2.0), "Shifted hit must land at snapped 3250 ms on row 1, got {row1_hits:?}");
     // Single Ctrl+Z undoes the entire insert + lane move + time shift cleanly.
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(2);
@@ -807,17 +614,8 @@ fn smooth_volume_and_velocity_draw_with_draw_tool_and_alt() {
     let x_before = tl + harness.state().view.x_of(850.0);
     let x_after = tl + harness.state().view.x_of(2150.0);
     // Single fast drag from low (near 20%) to high (near 90%) across all 3 hits (1000, 1500, 2000 ms).
-    drag_with_mods(
-        &mut harness,
-        egui::pos2(x_before, lane_bot - 30.0),
-        egui::pos2(x_after, lane_top + 15.0),
-        egui::Modifiers::NONE,
-    );
-    assert_eq!(
-        selection_count(harness.state()),
-        0,
-        "Draw tool sweep from empty space in Volume lane must paint, not marquee-select"
-    );
+    drag_with_mods(&mut harness, egui::pos2(x_before, lane_bot - 30.0), egui::pos2(x_after, lane_top + 15.0), egui::Modifiers::NONE);
+    assert_eq!(selection_count(harness.state()), 0, "Draw tool sweep from empty space in Volume lane must paint, not marquee-select");
     let after_draw = moment_volumes(harness.state());
     assert!(
         after_draw[0] < 45 && after_draw[1] > after_draw[0] && after_draw[2] > after_draw[1] && after_draw[2] >= 75,
@@ -825,24 +623,12 @@ fn smooth_volume_and_velocity_draw_with_draw_tool_and_alt() {
     );
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(2);
-    assert_eq!(
-        moment_volumes(harness.state()),
-        vec![80, 80, 80],
-        "Single Ctrl+Z must undo the entire Draw volume stroke atomically"
-    );
+    assert_eq!(moment_volumes(harness.state()), vec![80, 80, 80], "Single Ctrl+Z must undo the entire Draw volume stroke atomically");
 
     // Dragging below the bottom of the Volume lane must clamp to 5% rather than jumping to 100%.
-    drag_with_mods(
-        &mut harness,
-        egui::pos2(x_before, mid_y),
-        egui::pos2(x_after, lane_bot + 30.0),
-        egui::Modifiers::NONE,
-    );
+    drag_with_mods(&mut harness, egui::pos2(x_before, mid_y), egui::pos2(x_after, lane_bot + 30.0), egui::Modifiers::NONE);
     let clamped = moment_volumes(harness.state());
-    assert!(
-        clamped[2] <= 20,
-        "Dragging below the bottom of the Volume lane must clamp downward toward 5%, not snap to 100%: {clamped:?}"
-    );
+    assert!(clamped[2] <= 20, "Dragging below the bottom of the Volume lane must clamp downward toward 5%, not snap to 100%: {clamped:?}");
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(2);
     assert_eq!(moment_volumes(harness.state()), vec![80, 80, 80]);
@@ -851,12 +637,7 @@ fn smooth_volume_and_velocity_draw_with_draw_tool_and_alt() {
     harness.get_by_label("Select").click();
     harness.run_steps(2);
     assert_eq!(harness.state().app.tool(), dawsu_editor::tools::ToolKind::Select);
-    drag_with_mods(
-        &mut harness,
-        egui::pos2(x_before, lane_top + 15.0),
-        egui::pos2(x_after, lane_bot - 25.0),
-        egui::Modifiers::ALT,
-    );
+    drag_with_mods(&mut harness, egui::pos2(x_before, lane_top + 15.0), egui::pos2(x_after, lane_bot - 25.0), egui::Modifiers::ALT);
     let after_alt = moment_volumes(harness.state());
     assert!(
         after_alt[0] >= 70 && after_alt[1] < after_alt[0] && after_alt[2] < after_alt[1] && after_alt[2] <= 40,
@@ -864,53 +645,29 @@ fn smooth_volume_and_velocity_draw_with_draw_tool_and_alt() {
     );
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(2);
-    assert_eq!(
-        moment_volumes(harness.state()),
-        vec![80, 80, 80],
-        "Single Ctrl+Z must undo the entire Alt volume paint stroke"
-    );
+    assert_eq!(moment_volumes(harness.state()), vec![80, 80, 80], "Single Ctrl+Z must undo the entire Alt volume paint stroke");
 
     // 2b. Ctrl+drag on a selected bar directly underneath a live TopRight pill runs Spread cleanly.
     // First give bars distinct volumes (40, 80, 100) via a Draw sweep, then marquee-select all 3.
     harness.get_by_label("Draw").click();
     harness.run_steps(2);
-    drag_with_mods(
-        &mut harness,
-        egui::pos2(x_before, lane_bot - 50.0),
-        egui::pos2(x_after, lane_top + 5.0),
-        egui::Modifiers::NONE,
-    );
+    drag_with_mods(&mut harness, egui::pos2(x_before, lane_bot - 50.0), egui::pos2(x_after, lane_top + 5.0), egui::Modifiers::NONE);
     let pre_spread = moment_volumes(harness.state());
     assert!(pre_spread[2] > pre_spread[0] + 20, "need distinct volumes before spread: {pre_spread:?}");
     harness.get_by_label("Select").click();
     harness.run_steps(2);
-    drag_with_mods(
-        &mut harness,
-        egui::pos2(x_before, mid_y),
-        egui::pos2(x_after, mid_y),
-        egui::Modifiers::NONE,
-    );
+    drag_with_mods(&mut harness, egui::pos2(x_before, mid_y), egui::pos2(x_after, mid_y), egui::Modifiers::NONE);
     assert_eq!(selection_count(harness.state()), 3);
     let bar2_under_pill = egui::pos2(tl + harness.state().view.x_of(2000.0), lane_top + 15.0);
-    drag_with_mods(
-        &mut harness,
-        bar2_under_pill,
-        egui::pos2(bar2_under_pill.x, bar2_under_pill.y + 40.0),
-        CTRL,
-    );
+    drag_with_mods(&mut harness, bar2_under_pill, egui::pos2(bar2_under_pill.x, bar2_under_pill.y + 40.0), CTRL);
     let after_spread = moment_volumes(harness.state());
-    assert_ne!(
-        after_spread, pre_spread,
-        "Ctrl+drag on a selected bar under a live handle pill must trigger volume spread, not be swallowed"
-    );
+    assert_ne!(after_spread, pre_spread, "Ctrl+drag on a selected bar under a live handle pill must trigger volume spread, not be swallowed");
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(2);
     assert_eq!(moment_volumes(harness.state()), pre_spread);
 
     // 3. Keysounds Velocity lane with Draw tool and Select+Alt: smooth multi-bar paint in 1 undo step.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds").click();
     harness.run_steps(3);
     assert!(harness.state().keys_mode);
     {
@@ -929,27 +686,16 @@ fn smooth_volume_and_velocity_draw_with_draw_tool_and_alt() {
         }
     }
     harness.run_steps(3);
-    let ks_tl = harness
-        .state()
-        .zones
-        .left_inspector
-        .map_or(harness.ctx.content_rect().left(), |r| r.right())
+    let ks_tl = harness.state().zones.left_inspector.map_or(harness.ctx.content_rect().left(), |r| r.right())
         + crate::timeline::header_width(harness.ctx.content_rect().width());
     let ks_x0 = ks_tl + harness.state().view.x_of(850.0);
     let ks_x1 = ks_tl + harness.state().view.x_of(2150.0);
-    let vels = |n: &crate::Native| -> Vec<u8> {
-        n.roll.summary.as_ref().unwrap().active().unwrap().notes.iter().map(|note| note.velocity).collect()
-    };
+    let vels = |n: &crate::Native| -> Vec<u8> { n.roll.summary.as_ref().unwrap().active().unwrap().notes.iter().map(|note| note.velocity).collect() };
     assert_eq!(vels(harness.state()), vec![80, 80, 80]);
 
     harness.get_by_label("Draw").click();
     harness.run_steps(2);
-    drag_with_mods(
-        &mut harness,
-        egui::pos2(ks_x0, lane_bot - 25.0),
-        egui::pos2(ks_x1, lane_top + 15.0),
-        egui::Modifiers::NONE,
-    );
+    drag_with_mods(&mut harness, egui::pos2(ks_x0, lane_bot - 25.0), egui::pos2(ks_x1, lane_top + 15.0), egui::Modifiers::NONE);
     let ks_draw = vels(harness.state());
     assert!(
         ks_draw[0] < 50 && ks_draw[1] > ks_draw[0] && ks_draw[2] > ks_draw[1] && ks_draw[2] >= 95,
@@ -961,12 +707,7 @@ fn smooth_volume_and_velocity_draw_with_draw_tool_and_alt() {
 
     // Keysounds Draw vertical scrub clicking right edge of bar 0 (x + 4.5 px) stays anchored smoothly.
     let bar0_right_edge = ks_tl + harness.state().view.x_of(1000.0) + 4.5;
-    drag_with_mods(
-        &mut harness,
-        egui::pos2(bar0_right_edge, mid_y),
-        egui::pos2(bar0_right_edge, lane_top + 12.0),
-        egui::Modifiers::NONE,
-    );
+    drag_with_mods(&mut harness, egui::pos2(bar0_right_edge, mid_y), egui::pos2(bar0_right_edge, lane_top + 12.0), egui::Modifiers::NONE);
     let ks_scrub = vels(harness.state());
     assert!(
         ks_scrub[0] >= 105 && ks_scrub[1] == 80 && ks_scrub[2] == 80,
@@ -979,12 +720,7 @@ fn smooth_volume_and_velocity_draw_with_draw_tool_and_alt() {
     // Keysounds Select tool + Alt held: smooth multi-bar velocity paint in 1 undo step.
     harness.get_by_label("Select").click();
     harness.run_steps(2);
-    drag_with_mods(
-        &mut harness,
-        egui::pos2(ks_x0, lane_top + 15.0),
-        egui::pos2(ks_x1, lane_bot - 25.0),
-        egui::Modifiers::ALT,
-    );
+    drag_with_mods(&mut harness, egui::pos2(ks_x0, lane_top + 15.0), egui::pos2(ks_x1, lane_bot - 25.0), egui::Modifiers::ALT);
     let ks_alt = vels(harness.state());
     assert!(
         ks_alt[0] >= 90 && ks_alt[1] < ks_alt[0] && ks_alt[2] < ks_alt[1] && ks_alt[2] <= 50,

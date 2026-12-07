@@ -5,8 +5,7 @@
 //! right-to-center Media drag-and-drop, and `1024x640` cramped viewport verification.
 
 use super::{
-    CRAMPED_SIZE, CTRL, DEFAULT_SIZE, assert_rect_in_viewport, build_harness,
-    build_harness_with_size, copy_synthetic_multi_diff, open_copied_map, total_hits,
+    CRAMPED_SIZE, CTRL, DEFAULT_SIZE, assert_rect_in_viewport, build_harness, build_harness_with_size, copy_synthetic_multi_diff, open_copied_map, total_hits,
 };
 use crate::{Native, theme, updater};
 use dawsu_application::Application;
@@ -69,54 +68,28 @@ fn wave2_q1_three_zone_layout_panel_toggles_and_right_zone_tabs() {
     harness.run_steps(3);
 
     // 1. Verify Left Inspector is strictly left of timeline and Right Zone is strictly right of timeline.
-    let left_insp = harness
-        .state()
-        .zones
-        .left_inspector
-        .expect("Left Inspector must render by default");
+    let left_insp = harness.state().zones.left_inspector.expect("Left Inspector must render by default");
     // P2-02: the Side Panel starts closed; the header "Side Panel" toggle opens it.
     assert!(harness.state().zones.right_zone.is_none(), "Side Panel must start closed by default");
     assert!(!harness.state().app.preferences().show_browser);
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Side Panel")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Side Panel").click();
     harness.run_steps(3);
-    let right_zone = harness
-        .state()
-        .zones
-        .right_zone
-        .expect("Right Zone must render once the Side Panel is opened");
+    let right_zone = harness.state().zones.right_zone.expect("Right Zone must render once the Side Panel is opened");
     let (_, first_lane_header) = harness.state().view.header_rects[0];
-    assert!(
-        left_insp.right() <= first_lane_header.left() + 2.0,
-        "Left Inspector ({left_insp:?}) must sit to the left of timeline ({first_lane_header:?})"
-    );
-    assert!(
-        right_zone.left() >= first_lane_header.right(),
-        "Right Zone ({right_zone:?}) must sit to the right of timeline ({first_lane_header:?})"
-    );
+    assert!(left_insp.right() <= first_lane_header.left() + 2.0, "Left Inspector ({left_insp:?}) must sit to the left of timeline ({first_lane_header:?})");
+    assert!(right_zone.left() >= first_lane_header.right(), "Right Zone ({right_zone:?}) must sit to the right of timeline ({first_lane_header:?})");
     assert_eq!(harness.state().app.preferences().right_zone_tab, "media");
 
     // 2. Click in-panel fold buttons ("Hide Left Inspector" / "Hide Side Panel") and verify they
     //    actually collapse their panels and persist (regression check for show_collapsible clobber).
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Hide Left Inspector")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Hide Left Inspector").click();
     harness.run_steps(3);
-    assert!(
-        harness.state().zones.left_inspector.is_none(),
-        "Hide Left Inspector fold button must collapse Left Inspector"
-    );
+    assert!(harness.state().zones.left_inspector.is_none(), "Hide Left Inspector fold button must collapse Left Inspector");
     assert!(!harness.state().app.preferences().show_inspector);
 
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Hide Side Panel")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Hide Side Panel").click();
     harness.run_steps(3);
-    assert!(
-        harness.state().zones.right_zone.is_none(),
-        "Hide Right Zone fold button must collapse Right Zone"
-    );
+    assert!(harness.state().zones.right_zone.is_none(), "Hide Right Zone fold button must collapse Right Zone");
     assert!(!harness.state().app.preferences().show_browser);
 
     // Confirm folded state persisted on disk.
@@ -125,24 +98,14 @@ fn wave2_q1_three_zone_layout_panel_toggles_and_right_zone_tabs() {
     assert!(!reloaded_closed.preferences().show_browser);
 
     // 3. Reopen both zones via remapped header switches ("Left Inspector" and "Side Panel").
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Left Inspector")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Left Inspector").click();
     harness.run_steps(3);
-    assert!(
-        harness.state().zones.left_inspector.is_some(),
-        "Header Left Inspector toggle must reopen Left Inspector"
-    );
+    assert!(harness.state().zones.left_inspector.is_some(), "Header Left Inspector toggle must reopen Left Inspector");
     assert!(harness.state().app.preferences().show_inspector);
 
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Side Panel")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Side Panel").click();
     harness.run_steps(3);
-    assert!(
-        harness.state().zones.right_zone.is_some(),
-        "Header Right Zone toggle must reopen Right Zone"
-    );
+    assert!(harness.state().zones.right_zone.is_some(), "Header Right Zone toggle must reopen Right Zone");
     assert!(harness.state().app.preferences().show_browser);
 
     // 4. Make one edit so History has a jumpable step, then walk all 4 Right Zone tabs.
@@ -153,54 +116,36 @@ fn wave2_q1_three_zone_layout_panel_toggles_and_right_zone_tabs() {
     assert_eq!(total_hits(harness.state()), hits_before + 1);
 
     // Switch to History tab -> verify "Opened difficulty" renders and clicking it jumps history back.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Tab, "History")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Tab, "History").click();
     harness.run_steps(3);
     assert_eq!(harness.state().app.preferences().right_zone_tab, "history");
     harness.get_by_label("Opened difficulty").click();
     harness.run_steps(3);
-    assert_eq!(
-        total_hits(harness.state()),
-        hits_before,
-        "Clicking Opened difficulty in Right Zone History tab must undo back to initial state"
-    );
+    assert_eq!(total_hits(harness.state()), hits_before, "Clicking Opened difficulty in Right Zone History tab must undo back to initial state");
 
     // Switch to Bookmarks tab -> verify "+ Add" / "Previous" / "Next" render.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Tab, "Bookmarks")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Bookmarks").click();
     harness.run_steps(3);
     assert_eq!(harness.state().app.preferences().right_zone_tab, "bookmarks");
     assert!(
-        harness
-            .query_by_role_and_label(egui::accesskit::Role::Button, "Add bookmark")
-            .is_some(),
+        harness.query_by_role_and_label(egui::accesskit::Role::Button, "Add bookmark").is_some(),
         "Bookmarks tab must render accessible Add bookmark button"
     );
     assert!(harness.query_by_label("Previous").is_some());
     assert!(harness.query_by_label("Next").is_some());
 
     // Switch to Difficulty tab -> verify action buttons render and persist across reload.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Tab, "Difficulty")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Difficulty").click();
     harness.run_steps(3);
     assert_eq!(harness.state().app.preferences().right_zone_tab, "difficulty");
     assert!(harness.query_by_label("Generate…").is_some());
     assert!(harness.query_by_label("Merge settings…").is_some());
 
     let reloaded_tab = Application::headless_persistent(scratch.path("data"));
-    assert_eq!(
-        reloaded_tab.preferences().right_zone_tab,
-        "difficulty",
-        "Selected Right Zone tab must persist across restart"
-    );
+    assert_eq!(reloaded_tab.preferences().right_zone_tab, "difficulty", "Selected Right Zone tab must persist across restart");
 
     // Switch back to Media tab -> verify Wave 4 Media search & filter controls render.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Tab, "Media")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Media").click();
     harness.run_steps(3);
     assert_eq!(harness.state().app.preferences().right_zone_tab, "media");
     assert!(harness.query_by_label("Filters").is_some());
@@ -219,67 +164,37 @@ fn wave2_q1_media_right_to_center_sample_drag_and_cramped_1024x640() {
     let mut harness = build_harness_with_size(&scratch, super::CRAMPED_SIZE);
     open_copied_map(&mut harness, source);
     harness.state_mut().app.reset_fresh_open_for_tests();
-    harness
-        .state_mut()
-        .app
-        .update_preferences(|p| {
-            p.hitsound_library = Some(lib_dir.clone());
-            p.show_browser = true;
-        });
+    harness.state_mut().app.update_preferences(|p| {
+        p.hitsound_library = Some(lib_dir.clone());
+        p.show_browser = true;
+    });
     harness.run_steps(3);
 
     let viewport = harness.ctx.content_rect();
-    let left_insp = harness
-        .state()
-        .zones
-        .left_inspector
-        .expect("Left Inspector must render at 1024x640");
-    let right_zone = harness
-        .state()
-        .zones
-        .right_zone
-        .expect("Right Zone must render at 1024x640");
+    let left_insp = harness.state().zones.left_inspector.expect("Left Inspector must render at 1024x640");
+    let right_zone = harness.state().zones.right_zone.expect("Right Zone must render at 1024x640");
     assert_rect_in_viewport(left_insp, viewport, "1024x640 Left Inspector");
     assert_rect_in_viewport(right_zone, viewport, "1024x640 Right Zone");
 
     // Verify all 4 Right Zone tabs + Hide Right Zone fold button fit inside right_zone with zero overlap.
     let mut tab_rects = Vec::new();
     for label in ["Media", "History", "Bookmarks", "Difficulty"] {
-        let r = harness
-            .get_by_role_and_label(egui::accesskit::Role::Tab, label)
-            .rect();
+        let r = harness.get_by_role_and_label(egui::accesskit::Role::Tab, label).rect();
         assert_rect_in_viewport(r, right_zone, &format!("1024x640 Right Zone tab {label}"));
         tab_rects.push((label, r));
     }
-    let fold_rect = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Hide Side Panel")
-        .rect();
+    let fold_rect = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Hide Side Panel").rect();
     assert_rect_in_viewport(fold_rect, right_zone, "1024x640 Hide Right Zone button");
     for w in tab_rects.windows(2) {
-        assert!(
-            w[0].1.right() <= w[1].1.left() + 1.0,
-            "Right Zone tabs {:?} ({:?}) and {:?} ({:?}) must not overlap",
-            w[0].0,
-            w[0].1,
-            w[1].0,
-            w[1].1
-        );
+        assert!(w[0].1.right() <= w[1].1.left() + 1.0, "Right Zone tabs {:?} ({:?}) and {:?} ({:?}) must not overlap", w[0].0, w[0].1, w[1].0, w[1].1);
     }
-    assert!(
-        tab_rects.last().unwrap().1.right() <= fold_rect.left() + 1.0,
-        "Last tab must sit left of Hide Right Zone button"
-    );
+    assert!(tab_rects.last().unwrap().1.right() <= fold_rect.left() + 1.0, "Last tab must sit left of Hide Right Zone button");
 
     // Media top bar controls (Refresh + Filters) must fit cleanly inside Right Zone without clipping.
-    let refresh_btn = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Refresh media folder")
-        .rect();
-    let filters_btn = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Filters")
-        .rect();
+    let refresh_btn = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Refresh media folder").rect();
+    let filters_btn = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Filters").rect();
     assert!(
-        (right_zone.width() - crate::workspace_zones::RIGHT_ZONE_W).abs() <= 2.0
-            && filters_btn.right() <= right_zone.right() - 2.0,
+        (right_zone.width() - crate::workspace_zones::RIGHT_ZONE_W).abs() <= 2.0 && filters_btn.right() <= right_zone.right() - 2.0,
         "Right Zone width/buttons overflow: right_zone={right_zone:?}, refresh_btn={refresh_btn:?}, filters_btn={filters_btn:?}"
     );
     assert_rect_in_viewport(refresh_btn, right_zone, "1024x640 Media button Refresh media folder");
@@ -287,13 +202,8 @@ fn wave2_q1_media_right_to_center_sample_drag_and_cramped_1024x640() {
 
     // Drag a library sample right-to-center from Right Zone Media tab onto a timeline lane header.
     harness.state_mut().browser.location = dawsu_application::media_pool::MediaLocation::HitsoundLibrary;
-    let lib_cache = dawsu_application::media_pool::MediaPoolIndex::cache_file_path(
-        &lib_dir,
-        &scratch.path("data/media-pool"),
-    );
-    super::step_until(&mut harness, std::time::Duration::from_secs(5), |_| {
-        lib_cache.is_file()
-    });
+    let lib_cache = dawsu_application::media_pool::MediaPoolIndex::cache_file_path(&lib_dir, &scratch.path("data/media-pool"));
+    super::step_until(&mut harness, std::time::Duration::from_secs(5), |_| lib_cache.is_file());
     harness.run_steps(3);
     let sample_pos = harness
         .query_all_by_label_contains("right_zone_snare.wav")
@@ -315,9 +225,7 @@ fn wave2_q1_media_right_to_center_sample_drag_and_cramped_1024x640() {
         .expect("replaceable lane header at 1024x640");
     let drop_target = egui::pos2(header_rect.right() - 24.0, header_rect.center().y);
     let target_scene_row = harness.state().lanes.rows[lane_idx].scene_row;
-    let before_sample = harness.state().scene.as_ref().unwrap().lanes[target_scene_row]
-        .sample
-        .clone();
+    let before_sample = harness.state().scene.as_ref().unwrap().lanes[target_scene_row].sample.clone();
 
     harness.input_mut().events.push(egui::Event::PointerMoved(sample_pos));
     harness.input_mut().events.push(egui::Event::PointerButton {
@@ -327,10 +235,7 @@ fn wave2_q1_media_right_to_center_sample_drag_and_cramped_1024x640() {
         modifiers: egui::Modifiers::NONE,
     });
     harness.step();
-    harness
-        .input_mut()
-        .events
-        .push(egui::Event::PointerMoved(egui::pos2(sample_pos.x - 24.0, sample_pos.y)));
+    harness.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(sample_pos.x - 24.0, sample_pos.y)));
     harness.step();
     harness.input_mut().events.push(egui::Event::PointerMoved(drop_target));
     harness.step();
@@ -342,11 +247,7 @@ fn wave2_q1_media_right_to_center_sample_drag_and_cramped_1024x640() {
     });
     harness.run_steps(3);
 
-    assert!(
-        harness.state().app.error().is_none(),
-        "Right-to-center Media drag must succeed, got {:?}",
-        harness.state().app.error()
-    );
+    assert!(harness.state().app.error().is_none(), "Right-to-center Media drag must succeed, got {:?}", harness.state().app.error());
     let active_row = harness.state().app.active_lane();
     assert_ne!(
         harness.state().scene.as_ref().unwrap().lanes[active_row].sample,
@@ -365,90 +266,52 @@ fn wave2_q2_track_header_mute_solo_gain_and_presets() {
     harness.run_steps(3);
 
     // 1. Verify vertical ordering: Track Header -> Selection -> Sample & Routing -> Map Preview.
-    let mute_rect = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Track mute")
-        .rect();
-    let sel_rect = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Selection")
-        .rect();
-    let sample_routing_rect = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Sample & Routing")
-        .rect();
-    let map_preview_rect = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Map Preview")
-        .rect();
+    let mute_rect = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Track mute").rect();
+    let sel_rect = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Selection").rect();
+    let sample_routing_rect = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Sample & Routing").rect();
+    let map_preview_rect = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Map Preview").rect();
     assert!(
-        mute_rect.bottom() <= sel_rect.top() + 8.0
-            && sel_rect.bottom() <= sample_routing_rect.top()
-            && sample_routing_rect.bottom() <= map_preview_rect.top(),
+        mute_rect.bottom() <= sel_rect.top() + 8.0 && sel_rect.bottom() <= sample_routing_rect.top() && sample_routing_rect.bottom() <= map_preview_rect.top(),
         "Left Inspector vertical order mismatch: mute={mute_rect:?}, sel={sel_rect:?}, sample_routing={sample_routing_rect:?}, map_preview={map_preview_rect:?}"
     );
 
     // 2. Toggle Track Header Mute / Solo in Hitsounds mode and verify timeline lane state updates.
     let active = harness.state().app.active_lane();
     let muted_before = harness.state().scene.as_ref().unwrap().lanes[active].muted;
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Track mute")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Track mute").click();
     harness.run_steps(2);
-    assert_ne!(
-        harness.state().scene.as_ref().unwrap().lanes[active].muted,
-        muted_before,
-        "Track mute button must toggle active lane mute state"
-    );
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Track mute")
-        .click();
+    assert_ne!(harness.state().scene.as_ref().unwrap().lanes[active].muted, muted_before, "Track mute button must toggle active lane mute state");
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Track mute").click();
     harness.run_steps(2);
 
     let solo_before = harness.state().scene.as_ref().unwrap().lanes[active].solo;
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Track solo")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Track solo").click();
     harness.run_steps(2);
-    assert_ne!(
-        harness.state().scene.as_ref().unwrap().lanes[active].solo,
-        solo_before,
-        "Track solo button must toggle active lane solo state"
-    );
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Track solo")
-        .click();
+    assert_ne!(harness.state().scene.as_ref().unwrap().lanes[active].solo, solo_before, "Track solo button must toggle active lane solo state");
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Track solo").click();
     harness.run_steps(2);
 
     // 3. Apply a Track Preset gain ("Soft (70%)") and confirm scene lane gain updates.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Track presets")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Track presets").click();
     harness.run_steps(2);
     harness.get_by_label("Soft (70%)").click();
     harness.run_steps(2);
     let gain_after = harness.state().scene.as_ref().unwrap().lanes[active].gain;
-    assert!(
-        (gain_after - 0.70).abs() < 0.02,
-        "Soft (70%) Track Preset must set active lane gain to 0.70, got {gain_after}"
-    );
+    assert!((gain_after - 0.70).abs() < 0.02, "Soft (70%) Track Preset must set active lane gain to 0.70, got {gain_after}");
 
     // 4. Drums mode: Track presets offers "Open Drum Map…" and opens Drum setup modal.
     harness.get_by_label("Drums").click();
     harness.run_steps(3);
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Track presets")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Track presets").click();
     harness.run_steps(2);
     harness.get_by_label("Open Drum Map…").click();
     harness.run_steps(2);
-    assert!(
-        harness.state().drum_ui.setup,
-        "Open Drum Map… inside Track presets must open the Drum Map setup dialog"
-    );
+    assert!(harness.state().drum_ui.setup, "Open Drum Map… inside Track presets must open the Drum Map setup dialog");
     harness.state_mut().drum_ui.setup = false;
     harness.run_steps(2);
 
     // 5. Keysounds mode: works cleanly with 0 tracks ("No tracks") and with >=1 track (M/S + velocity).
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds").click();
     harness.run_steps(3);
     assert!(harness.state().keys_mode);
     {
@@ -458,29 +321,17 @@ fn wave2_q2_track_header_mute_solo_gain_and_presets() {
         s.roll.send(&mut s.app, serde_json::json!({ "kind": "select_track", "trackId": tid }));
     }
     harness.run_steps(3);
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Track mute")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Track mute").click();
     harness.run_steps(2);
+    assert!(harness.state().roll.summary.as_ref().unwrap().active().unwrap().muted, "Track mute in Keysounds mode must mute the active keysound track");
     assert!(
-        harness.state().roll.summary.as_ref().unwrap().active().unwrap().muted,
-        "Track mute in Keysounds mode must mute the active keysound track"
-    );
-    assert!(
-        harness
-            .query_by_role_and_label(egui::accesskit::Role::Slider, "Track velocity")
-            .is_some(),
+        harness.query_by_role_and_label(egui::accesskit::Role::Slider, "Track velocity").is_some(),
         "Keysounds Track Header must expose accessible Track velocity slider"
     );
     harness.state_mut().roll.typing.velocity = 127;
     harness.run_steps(2);
-    let vel_rect = harness
-        .get_by_role_and_label(egui::accesskit::Role::Label, "Vel 127")
-        .rect();
-    assert!(
-        vel_rect.height() <= 22.0,
-        "Keysounds 'Vel 127' readout must remain single-line without wrapping: {vel_rect:?}"
-    );
+    let vel_rect = harness.get_by_role_and_label(egui::accesskit::Role::Label, "Vel 127").rect();
+    assert!(vel_rect.height() <= 22.0, "Keysounds 'Vel 127' readout must remain single-line without wrapping: {vel_rect:?}");
     assert!(harness.state().app.error().is_none());
 }
 
@@ -493,53 +344,32 @@ fn wave2_q3_decluttered_selection_subsections_scale_undo_and_no_dupes() {
     harness.state_mut().app.reset_fresh_open_for_tests();
     harness.run_steps(3);
 
-    let left_insp = harness
-        .state()
-        .zones
-        .left_inspector
-        .expect("Left Inspector must render at 1024x640");
+    let left_insp = harness.state().zones.left_inspector.expect("Left Inspector must render at 1024x640");
 
     // 1. Empty selection: "Insert volume" duplicate is gone; with no selection and no range the
     //    Batch Volume & Scale section is hidden (P2-02, owner decision 2026-12-03; Edit range… and
     //    Scale by volume… stay in the Edit menu).
-    assert!(
-        harness.query_by_label("Insert volume").is_none(),
-        "Insert volume duplicate must be removed from Selection Inspector"
-    );
-    assert!(
-        harness.query_by_label("Batch Volume & Scale").is_none(),
-        "Batch Volume & Scale must be hidden with no selection and no range"
-    );
+    assert!(harness.query_by_label("Insert volume").is_none(), "Insert volume duplicate must be removed from Selection Inspector");
+    assert!(harness.query_by_label("Batch Volume & Scale").is_none(), "Batch Volume & Scale must be hidden with no selection and no range");
     assert!(harness.query_by_label("Scale by volume…").is_none());
 
     // 2. Select all hits -> verify Selection · N hits core controls + pills fit inside Left Inspector at 1024x640.
     harness.key_press_modifiers(CTRL, egui::Key::A);
     harness.run_steps(3);
-    let sel_count = harness
-        .state()
-        .scene
-        .as_ref()
-        .and_then(|s| s.selection.as_ref())
-        .map_or(0, |s| s.count);
+    let sel_count = harness.state().scene.as_ref().and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
     assert!(sel_count >= 2, "expected multiple hits selected, got {sel_count}");
     let header_label = format!("Selection · {sel_count} hits");
-    let header_rect = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, &header_label)
-        .rect();
+    let header_rect = harness.get_by_role_and_label(egui::accesskit::Role::Button, &header_label).rect();
     assert_rect_in_viewport(header_rect, left_insp, "1024x640 Selection header");
     for label in ["Move", "−5", "+5", "Quantize…", "Repeat…", "Duplicate", "Delete"] {
-        let r = harness
-            .get_by_role_and_label(egui::accesskit::Role::Button, label)
-            .rect();
+        let r = harness.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
         assert_rect_in_viewport(r, left_insp, &format!("1024x640 Selection button {label}"));
     }
 
     // 3. Multi-step drag on osu! gradient slider must commit release-frame value in exactly ONE undo step.
     let hist_before = harness.state().scene.as_ref().unwrap().history.len();
     let vol_before = crate::inspector::selected_volume_range(&harness.state().lanes).unwrap();
-    let slider_rect = harness
-        .get_by_role_and_label(egui::accesskit::Role::Slider, "Selection volume")
-        .rect();
+    let slider_rect = harness.get_by_role_and_label(egui::accesskit::Role::Slider, "Selection volume").rect();
     let p_start = egui::pos2(slider_rect.left() + slider_rect.width() * 0.25, slider_rect.center().y);
     let p_mid = egui::pos2(slider_rect.left() + slider_rect.width() * 0.55, slider_rect.center().y);
     let p_end = egui::pos2(slider_rect.left() + slider_rect.width() * 0.90, slider_rect.center().y);
@@ -566,11 +396,7 @@ fn wave2_q3_decluttered_selection_subsections_scale_undo_and_no_dupes() {
     });
     harness.run_steps(3);
     let hist_after_drag = harness.state().scene.as_ref().unwrap().history.len();
-    assert_eq!(
-        hist_after_drag,
-        hist_before + 1,
-        "Multi-step drag on volume gradient slider must create exactly 1 History entry"
-    );
+    assert_eq!(hist_after_drag, hist_before + 1, "Multi-step drag on volume gradient slider must create exactly 1 History entry");
     let vol_after_drag = crate::inspector::selected_volume_range(&harness.state().lanes).unwrap();
     let mid = crate::inspector::volume_slider_value(vol_before.0, vol_before.1);
     let expected_after_drag = if vol_before.0 == vol_before.1 {
@@ -580,22 +406,15 @@ fn wave2_q3_decluttered_selection_subsections_scale_undo_and_no_dupes() {
         ((vol_before.0 + delta).clamp(5, 100), (vol_before.1 + delta).clamp(5, 100))
     };
     assert_eq!(
-        vol_after_drag,
-        expected_after_drag,
+        vol_after_drag, expected_after_drag,
         "Gradient slider release must commit the release-frame position (100%, expected {expected_after_drag:?}), got {vol_after_drag:?}"
     );
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(2);
-    assert_eq!(
-        crate::inspector::selected_volume_range(&harness.state().lanes).unwrap(),
-        vol_before,
-        "Single Ctrl+Z must undo the entire gradient slider drag"
-    );
+    assert_eq!(crate::inspector::selected_volume_range(&harness.state().lanes).unwrap(), vol_before, "Single Ctrl+Z must undo the entire gradient slider drag");
 
     // 4. Expand Batch Volume & Scale (scroll Left Inspector into view at 1024x640), apply Scale % (50%), verify volume drops, and undo cleanly.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Batch Volume & Scale")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Batch Volume & Scale").click();
     harness.run_steps(2);
     let scroll_pt = egui::pos2(left_insp.center().x, left_insp.bottom() - 120.0);
     let combo_rect = harness.get_by_value("Set all").rect();
@@ -606,11 +425,7 @@ fn wave2_q3_decluttered_selection_subsections_scale_undo_and_no_dupes() {
     harness.run_steps(2);
     harness.get_by_label("Scale %").click();
     harness.run_steps(2);
-    assert_eq!(
-        harness.state().inspector.selection.change_volume.mode,
-        crate::inspector::VolumeChangeMode::Scale,
-        "Clicking Scale % must switch mode to Scale"
-    );
+    assert_eq!(harness.state().inspector.selection.change_volume.mode, crate::inspector::VolumeChangeMode::Scale, "Clicking Scale % must switch mode to Scale");
     let before_scale = crate::inspector::selected_volume_range(&harness.state().lanes).unwrap();
     harness.state_mut().inspector.selection.change_volume.amount = 50;
     harness.run_steps(1);
@@ -624,17 +439,10 @@ fn wave2_q3_decluttered_selection_subsections_scale_undo_and_no_dupes() {
     harness.get_by_label("Apply").click();
     harness.run_steps(2);
     let after_scale = crate::inspector::selected_volume_range(&harness.state().lanes).unwrap();
-    assert!(
-        after_scale.1 < before_scale.1,
-        "Batch Volume Scale % (50%) must scale selected volumes down: before={before_scale:?}, after={after_scale:?}"
-    );
+    assert!(after_scale.1 < before_scale.1, "Batch Volume Scale % (50%) must scale selected volumes down: before={before_scale:?}, after={after_scale:?}");
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(2);
-    assert_eq!(
-        crate::inspector::selected_volume_range(&harness.state().lanes).unwrap(),
-        before_scale,
-        "Ctrl+Z must undo Batch Volume Scale % cleanly"
-    );
+    assert_eq!(crate::inspector::selected_volume_range(&harness.state().lanes).unwrap(), before_scale, "Ctrl+Z must undo Batch Volume Scale % cleanly");
 
     // 5. Pattern Stamp is removed (P2-02 S1): no Rhythm Gallery section.
     assert!(harness.query_by_label("Rhythm Gallery").is_none(), "Rhythm Gallery must be gone");
@@ -643,9 +451,7 @@ fn wave2_q3_decluttered_selection_subsections_scale_undo_and_no_dupes() {
     //    -> confirm section stays collapsed via stable spec.id!
     super::scroll_at(&mut harness, scroll_pt, 1200.0);
     harness.run_steps(8);
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, &header_label)
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, &header_label).click();
     harness.run_steps(2);
     assert!(harness.query_by_label("Move").is_none());
     harness.key_press(egui::Key::Escape);
@@ -695,15 +501,9 @@ fn wave2_q4_compact_toolbar_and_pinned_edges() {
     assert!(harness.state().app.preferences().compact_toolbar, "Compact toolbar toggle must enable compact mode");
 
     let compact_select_w = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Select").rect().width();
-    assert!(
-        compact_select_w < full_select_w - 15.0,
-        "Compact mode must shrink Select pill to icon-only ({compact_select_w} vs {full_select_w})"
-    );
+    assert!(compact_select_w < full_select_w - 15.0, "Compact mode must shrink Select pill to icon-only ({compact_select_w} vs {full_select_w})");
     super::assert_label_in_viewport(&harness, "Insert volume presets", "Compact mode keeps Vol presets full & visible");
-    let snap_pill = harness
-        .query_by_label("Grid")
-        .or_else(|| harness.query_by_label("Objects"))
-        .expect("Compact mode keeps Snap mode pill full & visible");
+    let snap_pill = harness.query_by_label("Grid").or_else(|| harness.query_by_label("Objects")).expect("Compact mode keeps Snap mode pill full & visible");
     assert_rect_in_viewport(snap_pill.rect(), harness.ctx.content_rect(), "Compact mode Snap mode pill at 1024x640");
 
     let aud_r = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Audition").rect();

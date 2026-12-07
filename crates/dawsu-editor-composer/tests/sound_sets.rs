@@ -7,14 +7,14 @@ use dawsu_hitsounding::{Decompiled, decompile};
 use dawsu_osu_format::OsuFile;
 
 fn composer() -> Composer {
-    let f = OsuFile::read(b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n".to_vec()).file;
+    let f =
+        OsuFile::read(b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n".to_vec()).file;
     let Decompiled::Done(h) = decompile(&f, &[], &|| false, &mut |_, _| {}) else { panic!("fixture") };
     Composer::new(h)
 }
 
 fn set_hits() -> Vec<(String, SampleIdentity, i32)> {
-    ["drum-hitnormal2.wav", "drum-hitclap2.wav"].iter().enumerate()
-        .map(|(i, name)| (format!("m{i}"), read_sample_file_name(name).unwrap(), 60)).collect()
+    ["drum-hitnormal2.wav", "drum-hitclap2.wav"].iter().enumerate().map(|(i, name)| (format!("m{i}"), read_sample_file_name(name).unwrap(), 60)).collect()
 }
 
 #[test]
@@ -51,8 +51,10 @@ fn placing_on_an_object_snaps_to_it_and_a_second_placement_of_the_set_there_chan
 
 fn hitnormals(c: &Composer, moment: usize) -> Vec<(String, i32)> {
     let m = &c.hitsounds().moments()[moment];
-    m.hits().filter(|l| matches!(l, SampleIdentity::Standard { sound: dawsu_foundation::Sound::Hit(dawsu_foundation::Hitsound::Normal), .. }))
-        .map(|l| (format!("{l:?}"), m.hit_volume(l))).collect()
+    m.hits()
+        .filter(|l| matches!(l, SampleIdentity::Standard { sound: dawsu_foundation::Sound::Hit(dawsu_foundation::Hitsound::Normal), .. }))
+        .map(|l| (format!("{l:?}"), m.hit_volume(l)))
+        .collect()
 }
 
 #[test]
@@ -119,8 +121,8 @@ fn updating_every_placement_of_a_set_is_one_undo_step_and_its_new_lanes_are_rows
     let b = c.place_sound_set(1500.0, "set", "d1", 50, &set_hits(), SetHitnormal::Keep, 5.0).unwrap();
     let before = c.hitsounds().clone();
     let at = steps(&c);
-    let new: Vec<_> = ["drum-hitnormal3.wav", "drum-hitclap3.wav"].iter().enumerate()
-        .map(|(i, name)| (format!("m{i}"), read_sample_file_name(name).unwrap(), 70)).collect();
+    let new: Vec<_> =
+        ["drum-hitnormal3.wav", "drum-hitclap3.wav"].iter().enumerate().map(|(i, name)| (format!("m{i}"), read_sample_file_name(name).unwrap(), 70)).collect();
     c.update_placements("Update sound set Kick", &[(a, "d2".to_string(), 100, new.clone()), (b, "d2".to_string(), 50, new.clone())]);
     assert_eq!(steps(&c), at + 1, "one undo step");
     assert_eq!(c.history.steps().last().copied(), Some("Update sound set Kick"));

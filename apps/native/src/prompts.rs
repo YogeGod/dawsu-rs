@@ -113,15 +113,11 @@ fn modal_sized(
         m.body(|ui| {
             let inner_w = ui.available_width();
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-            egui::ScrollArea::vertical()
-                .id_salt((&modal_id, "scroll"))
-                .max_height(scroll_h)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    ui.set_width(inner_w);
-                    ui.set_max_width(inner_w);
-                    body(ui);
-                });
+            egui::ScrollArea::vertical().id_salt((&modal_id, "scroll")).max_height(scroll_h).auto_shrink([false, true]).show(ui, |ui| {
+                ui.set_width(inner_w);
+                ui.set_max_width(inner_w);
+                body(ui);
+            });
         });
         m.footer(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -169,65 +165,72 @@ fn draw_output_review(
     let mut audition = None;
     let mut asked = Asked::default();
     let label = review["label"].as_str().unwrap_or("Files this action will write").to_string();
-    let (picked, rect) = modal_sized(ctx, &label, 680.0, 520.0, |ui| {
-        if let Some(map) = map {
-            ui.label(format!("Editing {map}"));
-        }
-        ui.label(RichText::new("Files this action will write").strong());
-        for file in review["files"].as_array().into_iter().flatten() {
-            let verb = if file["replace"].as_bool().unwrap_or(false) { "Replace" } else { "Create" };
-            let shown = display_path(file["path"].as_str().unwrap_or(""));
-            ui.add(egui::Label::new(RichText::new(format!("{verb}: {shown}")).monospace().small()).wrap_mode(egui::TextWrapMode::Wrap));
-            ui.add(
-                egui::Label::new(
-                    RichText::new(format!(
-                        "{} objects changed · {} added · {} removed · {} timing lines affected",
-                        file["changed"], file["added"], file["removed"], file["timing"]
-                    ))
-                    .small()
-                    .color(p.secondary),
-                )
-                .wrap_mode(egui::TextWrapMode::Wrap),
-            );
-        }
-        // New and reused .wav files apart, each mix keeping its audition index (`reviewMixSections`).
-        let (sections, volumes, details) = review_mix_sections(review);
-        for (title, rows) in sections {
-            ui.add_space(4.0);
-            ui.label(RichText::new(title).strong());
-            for (path, index) in rows {
-                let shown = display_path(&path);
-                ui.horizontal(|ui| {
-                    ui.set_max_width(ui.available_width());
-                    if let Some(index) = index
-                        && ui.small_button("Audition mix").clicked()
-                    {
-                        audition = Some(index);
-                    }
-                    ui.add(egui::Label::new(RichText::new(&shown).small()).wrap_mode(egui::TextWrapMode::Wrap));
-                });
+    let (picked, rect) = modal_sized(
+        ctx,
+        &label,
+        680.0,
+        520.0,
+        |ui| {
+            if let Some(map) = map {
+                ui.label(format!("Editing {map}"));
             }
-        }
-        if !volumes.is_empty() {
-            ui.add_space(4.0);
-            ui.label(RichText::new("Volumes").strong());
-            for line in &volumes {
-                ui.add(egui::Label::new(RichText::new(line).small()).wrap_mode(egui::TextWrapMode::Wrap));
+            ui.label(RichText::new("Files this action will write").strong());
+            for file in review["files"].as_array().into_iter().flatten() {
+                let verb = if file["replace"].as_bool().unwrap_or(false) { "Replace" } else { "Create" };
+                let shown = display_path(file["path"].as_str().unwrap_or(""));
+                ui.add(egui::Label::new(RichText::new(format!("{verb}: {shown}")).monospace().small()).wrap_mode(egui::TextWrapMode::Wrap));
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "{} objects changed · {} added · {} removed · {} timing lines affected",
+                            file["changed"], file["added"], file["removed"], file["timing"]
+                        ))
+                        .small()
+                        .color(p.secondary),
+                    )
+                    .wrap_mode(egui::TextWrapMode::Wrap),
+                );
             }
-        }
-        // True-peak and other sample warnings (`reviewSampleWarnings`).
-        for warning in review_sample_warnings(review) {
-            ui.add(egui::Label::new(RichText::new(format!("⚠ {warning}")).small().color(p.warning)).wrap_mode(egui::TextWrapMode::Wrap));
-        }
-        for line in details {
-            ui.add(egui::Label::new(RichText::new(line).small().color(p.secondary)).wrap_mode(egui::TextWrapMode::Wrap));
-        }
-        // Default sound copies: Leave it out unless chosen (R-DEFAULT-COPY-COPY-GENERATE).
-        if !copies.0.is_empty() {
-            ui.add_space(4.0);
-            asked = section_with(ui, copies.0, copies.1, COPIES_INTRO);
-        }
-    }, &["Cancel", "Write files"]);
+            // New and reused .wav files apart, each mix keeping its audition index (`reviewMixSections`).
+            let (sections, volumes, details) = review_mix_sections(review);
+            for (title, rows) in sections {
+                ui.add_space(4.0);
+                ui.label(RichText::new(title).strong());
+                for (path, index) in rows {
+                    let shown = display_path(&path);
+                    ui.horizontal(|ui| {
+                        ui.set_max_width(ui.available_width());
+                        if let Some(index) = index
+                            && ui.small_button("Audition mix").clicked()
+                        {
+                            audition = Some(index);
+                        }
+                        ui.add(egui::Label::new(RichText::new(&shown).small()).wrap_mode(egui::TextWrapMode::Wrap));
+                    });
+                }
+            }
+            if !volumes.is_empty() {
+                ui.add_space(4.0);
+                ui.label(RichText::new("Volumes").strong());
+                for line in &volumes {
+                    ui.add(egui::Label::new(RichText::new(line).small()).wrap_mode(egui::TextWrapMode::Wrap));
+                }
+            }
+            // True-peak and other sample warnings (`reviewSampleWarnings`).
+            for warning in review_sample_warnings(review) {
+                ui.add(egui::Label::new(RichText::new(format!("⚠ {warning}")).small().color(p.warning)).wrap_mode(egui::TextWrapMode::Wrap));
+            }
+            for line in details {
+                ui.add(egui::Label::new(RichText::new(line).small().color(p.secondary)).wrap_mode(egui::TextWrapMode::Wrap));
+            }
+            // Default sound copies: Leave it out unless chosen (R-DEFAULT-COPY-COPY-GENERATE).
+            if !copies.0.is_empty() {
+                ui.add_space(4.0);
+                asked = section_with(ui, copies.0, copies.1, COPIES_INTRO);
+            }
+        },
+        &["Cancel", "Write files"],
+    );
     (picked, audition, rect, asked)
 }
 
@@ -243,7 +246,16 @@ pub struct PromptCache {
 pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache) -> bool {
     let p = &crate::theme::palette();
     if let Some(error) = app.error().map(str::to_string) {
-        if modal(ctx, "Editor message", |ui| { ui.label(&error); }, &["OK"]).is_some() {
+        if modal(
+            ctx,
+            "Editor message",
+            |ui| {
+                ui.label(&error);
+            },
+            &["OK"],
+        )
+        .is_some()
+        {
             app.clear_error();
         }
         return true;
@@ -260,23 +272,30 @@ pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache)
         };
         let title = format!("Save hitsounds · {} {}", problems.len(), if problems.len() == 1 { "problem" } else { "problems" });
         let buttons: &[&str] = if reviewed { &["Show first problem", "Cancel", "Save"] } else { &["Cancel", "Show first problem", "Continue to Save"] };
-        let (picked, _) = modal_sized(ctx, &title, 640.0, 480.0, |ui| {
-            ui.label(RichText::new(format!("Difficulty  {}", name_of(&map))).strong());
-            ui.label(RichText::new(note).small().color(p.secondary));
-            for (index, problem) in problems.iter().enumerate() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(&problem.message);
-                    if problem.target != map {
-                        ui.label(RichText::new(name_of(&problem.target)).small().color(p.muted));
-                    }
-                    let time = format!("{}{}", if problem.time < 0.0 { "−" } else { "" }, crate::transport::clock(problem.time.abs()));
-                    ui.label(RichText::new(&time).monospace());
-                    if ui.small_button("Show").on_hover_text(format!("Show the problem at {time}")).clicked() {
-                        show_at = Some(index);
-                    }
-                });
-            }
-        }, buttons);
+        let (picked, _) = modal_sized(
+            ctx,
+            &title,
+            640.0,
+            480.0,
+            |ui| {
+                ui.label(RichText::new(format!("Difficulty  {}", name_of(&map))).strong());
+                ui.label(RichText::new(note).small().color(p.secondary));
+                for (index, problem) in problems.iter().enumerate() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(&problem.message);
+                        if problem.target != map {
+                            ui.label(RichText::new(name_of(&problem.target)).small().color(p.muted));
+                        }
+                        let time = format!("{}{}", if problem.time < 0.0 { "−" } else { "" }, crate::transport::clock(problem.time.abs()));
+                        ui.label(RichText::new(&time).monospace());
+                        if ui.small_button("Show").on_hover_text(format!("Show the problem at {time}")).clicked() {
+                            show_at = Some(index);
+                        }
+                    });
+                }
+            },
+            buttons,
+        );
         let first = |app: &mut Application, index: usize| {
             app.dismiss_save_problem_review();
             if let Some(problem) = app.output_problems().get(index) {
@@ -295,18 +314,29 @@ pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache)
         }
         return true;
     }
-    if let Some(files) = app.save_review_files().map(|f| f.into_iter().map(|(op, path)| format!("{op} · {}", display_path(&path.to_string_lossy()))).collect::<Vec<_>>()) {
+    if let Some(files) =
+        app.save_review_files().map(|f| f.into_iter().map(|(op, path)| format!("{op} · {}", display_path(&path.to_string_lossy()))).collect::<Vec<_>>())
+    {
         let map = app.document().map(|d| name_of(&d.path)).unwrap_or_default();
         let last = if files.is_empty() { "Done" } else { "Save" };
-        match modal_sized(ctx, "Review Save", 680.0, 520.0, |ui| {
-            ui.label(format!("Editing {map}"));
-            if files.is_empty() {
-                ui.label("No files need to change.");
-            }
-            for file in &files {
-                ui.add(egui::Label::new(RichText::new(file).monospace().small()).wrap_mode(egui::TextWrapMode::Wrap));
-            }
-        }, &["Cancel", last]).0 {
+        match modal_sized(
+            ctx,
+            "Review Save",
+            680.0,
+            520.0,
+            |ui| {
+                ui.label(format!("Editing {map}"));
+                if files.is_empty() {
+                    ui.label("No files need to change.");
+                }
+                for file in &files {
+                    ui.add(egui::Label::new(RichText::new(file).monospace().small()).wrap_mode(egui::TextWrapMode::Wrap));
+                }
+            },
+            &["Cancel", last],
+        )
+        .0
+        {
             Some(1) => app.answer_save_review(true),
             Some(_) => app.answer_save_review(false),
             None => {}
@@ -314,7 +344,14 @@ pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache)
         return true;
     }
     if app.has_pending_open() {
-        match modal(ctx, "Save changes before opening?", |ui| { ui.label("The open difficulty has unsaved changes."); }, &["Cancel", "Discard", "Save"]) {
+        match modal(
+            ctx,
+            "Save changes before opening?",
+            |ui| {
+                ui.label("The open difficulty has unsaved changes.");
+            },
+            &["Cancel", "Discard", "Save"],
+        ) {
             Some(2) => app.save(),
             Some(1) => app.discard_and_open(),
             Some(_) => app.clear_pending_open(),
@@ -323,7 +360,14 @@ pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache)
         return true;
     }
     if app.revert_requested() {
-        match modal(ctx, "Revert to saved difficulty?", |ui| { ui.label("This reloads the saved difficulty from disk."); }, &["Cancel", "Revert"]) {
+        match modal(
+            ctx,
+            "Revert to saved difficulty?",
+            |ui| {
+                ui.label("This reloads the saved difficulty from disk.");
+            },
+            &["Cancel", "Revert"],
+        ) {
             Some(1) => app.confirm_revert(),
             Some(_) => app.cancel_revert(),
             None => {}
@@ -365,11 +409,16 @@ pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache)
     }
     if app.first_launch() {
         let summary = crate::status::preset_summary;
-        match modal(ctx, "Choose your keyboard preset", |ui| {
-            ui.label(summary("osu!"));
-            ui.add_space(4.0);
-            ui.label(summary("DAW"));
-        }, &["DAW-like", "osu! Editor"]) {
+        match modal(
+            ctx,
+            "Choose your keyboard preset",
+            |ui| {
+                ui.label(summary("osu!"));
+                ui.add_space(4.0);
+                ui.label(summary("DAW"));
+            },
+            &["DAW-like", "osu! Editor"],
+        ) {
             Some(1) => app.choose_key_preset("osu!"),
             Some(_) => app.choose_key_preset("DAW"),
             None => {}
@@ -388,7 +437,15 @@ pub fn review_mix_sections(review: &serde_json::Value) -> (Vec<(&'static str, Ve
     let mixes = strings("mixes");
     let volumes = strings("volumeSummary");
     let details: Vec<String> = strings("details").into_iter().filter(|line| !volumes.contains(line)).collect();
-    let rows = |paths: Vec<String>| -> Vec<(String, Option<usize>)> { paths.into_iter().map(|path| { let index = mixes.iter().position(|m| *m == path); (path, index) }).collect() };
+    let rows = |paths: Vec<String>| -> Vec<(String, Option<usize>)> {
+        paths
+            .into_iter()
+            .map(|path| {
+                let index = mixes.iter().position(|m| *m == path);
+                (path, index)
+            })
+            .collect()
+    };
     let split = review["createdMixes"].is_array() || review["reusedMixes"].is_array();
     let sections = if split {
         vec![("New .wav files dawsu! creates", rows(strings("createdMixes"))), ("Existing .wav files reused (left as they are)", rows(strings("reusedMixes")))]
@@ -448,10 +505,7 @@ mod review_tests {
             "details": ["All gameplay objects are removed in the generated difficulty."],
             "sampleWarnings": []
         });
-        let raw = |w: f32, h: f32| egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
-            ..Default::default()
-        };
+        let raw = |w: f32, h: f32| egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))), ..Default::default() };
         let mut rect_720 = egui::Rect::NOTHING;
         for _ in 0..2 {
             let mut out = ctx.run_ui(raw(1280.0, 720.0), |ui| {
@@ -481,10 +535,13 @@ mod review_tests {
         let review = json!({ "details": ["Copy from Hard", volume, mixes_line], "mixes": ["soft-hitclap2.wav", "normal-hitwhistle3.wav"],
             "createdMixes": ["normal-hitwhistle3.wav"], "reusedMixes": ["soft-hitclap2.wav"], "volumeSummary": [volume, mixes_line] });
         let (sections, volumes, details) = review_mix_sections(&review);
-        assert_eq!(sections, vec![
-            ("New .wav files dawsu! creates", vec![("normal-hitwhistle3.wav".to_string(), Some(1))]),
-            ("Existing .wav files reused (left as they are)", vec![("soft-hitclap2.wav".to_string(), Some(0))]),
-        ]);
+        assert_eq!(
+            sections,
+            vec![
+                ("New .wav files dawsu! creates", vec![("normal-hitwhistle3.wav".to_string(), Some(1))]),
+                ("Existing .wav files reused (left as they are)", vec![("soft-hitclap2.wav".to_string(), Some(0))]),
+            ]
+        );
         assert_eq!(volumes, vec![volume.to_string(), mixes_line.to_string()]);
         assert_eq!(details, vec!["Copy from Hard".to_string()]);
         let (sections, volumes, details) = review_mix_sections(&json!({ "details": ["a"], "mixes": ["x.wav"] }));
@@ -511,13 +568,7 @@ mod review_tests {
         dlg.open(&app);
         assert!(dlg.open);
 
-        let enter = egui::Event::Key {
-            key: egui::Key::Enter,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        };
+        let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
             events: vec![enter],

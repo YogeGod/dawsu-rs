@@ -34,9 +34,7 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 fn osu_files(dir: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = fs::read_dir(dir)
-        .map(|rd| rd.flatten().map(|e| e.path()).collect())
-        .unwrap_or_default();
+    let mut files: Vec<PathBuf> = fs::read_dir(dir).map(|rd| rd.flatten().map(|e| e.path()).collect()).unwrap_or_default();
     files.retain(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")));
     files.sort();
     files
@@ -60,19 +58,14 @@ fn inputs(staging: &Path) -> Vec<(String, PathBuf)> {
         }
     }
     let demo = staging.join("demo");
-    let made = Command::new("node")
-        .arg(repo().join("tools/make-demo-mapset.mjs"))
-        .arg(&demo)
-        .status()
-        .is_ok_and(|s| s.success());
+    let made = Command::new("node").arg(repo().join("tools/make-demo-mapset.mjs")).arg(&demo).status().is_ok_and(|s| s.success());
     if made {
         sets.push(("demo".into(), demo));
     } else {
         eprintln!("mv_cases: node tools/make-demo-mapset.mjs failed; demo set skipped");
     }
-    let songs = std::env::var_os("MV_SONGS_DIR").map(PathBuf::from).or_else(|| {
-        std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("osu!").join("Songs"))
-    });
+    let songs =
+        std::env::var_os("MV_SONGS_DIR").map(PathBuf::from).or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("osu!").join("Songs")));
     let limit: usize = std::env::var("MV_SONGS_LIMIT").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
     if let Some(songs) = songs.filter(|p| p.is_dir()) {
         let mut dirs: Vec<PathBuf> = fs::read_dir(&songs).unwrap().flatten().map(|e| e.path()).collect();
@@ -113,13 +106,7 @@ fn op_edit(after: &Path, backups: &Path) -> Result<(), String> {
     let mut edited = 0;
     for osu in &files {
         let mut doc = Document::read(osu)?;
-        let Some(m) = doc
-            .composer
-            .hitsounds()
-            .moments()
-            .iter()
-            .find(|m| (m.time().ms() - t).abs() <= SAME_MOMENT_MS)
-        else {
+        let Some(m) = doc.composer.hitsounds().moments().iter().find(|m| (m.time().ms() - t).abs() <= SAME_MOMENT_MS) else {
             continue;
         };
         if m.has_hit(&clap) {
@@ -180,9 +167,7 @@ fn ours_refuses_a_foreign_folder() {
 #[test]
 #[ignore = "writes MV oracle cases; run with --ignored, then node tools/mv-oracle/run.mjs"]
 fn write_mv_oracle_cases() {
-    let cases_dir = std::env::var_os("MV_CASES_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| repo().join("target/mv-oracle/cases"));
+    let cases_dir = std::env::var_os("MV_CASES_DIR").map(PathBuf::from).unwrap_or_else(|| repo().join("target/mv-oracle/cases"));
     let work = cases_dir.parent().unwrap().join("work");
     // Wipe only what an earlier run made, so a wrong MV_CASES_DIR never deletes someone's folder.
     assert!(ours(&cases_dir, "manifest.txt"), "refusing to clear {}: not empty and no manifest.txt", cases_dir.display());

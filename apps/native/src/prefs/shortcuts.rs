@@ -21,7 +21,13 @@ pub(super) fn shortcuts(ui: &mut egui::Ui, app: &mut Application, state: &mut Pr
     let entries: Vec<(String, String, String)> = app
         .shortcuts()
         .into_iter()
-        .map(|(id, label, keys)| (id.to_string(), if label.is_empty() { id.to_string() } else { label.to_string() }, if keys.is_empty() { "Unbound".to_string() } else { keys.join(", ") }))
+        .map(|(id, label, keys)| {
+            (
+                id.to_string(),
+                if label.is_empty() { id.to_string() } else { label.to_string() },
+                if keys.is_empty() { "Unbound".to_string() } else { keys.join(", ") },
+            )
+        })
         .filter(|(_, label, keys)| query.is_empty() || label.to_lowercase().contains(&query) || keys.to_lowercase().contains(&query))
         .collect();
     if entries.is_empty() && !query.is_empty() {
@@ -78,7 +84,9 @@ pub(super) fn capture(ctx: &egui::Context, app: &mut Application, state: &mut Pr
     if key == egui::Key::Escape && !modifiers.ctrl && !modifiers.shift && !modifiers.alt {
         return;
     }
-    let result = crate::input::chord(key, modifiers).ok_or_else(|| "This key is unavailable for shortcuts.".to_string()).and_then(|chord| app.change_shortcut(id, Some(chord.combination())));
+    let result = crate::input::chord(key, modifiers)
+        .ok_or_else(|| "This key is unavailable for shortcuts.".to_string())
+        .and_then(|chord| app.change_shortcut(id, Some(chord.combination())));
     if let Err(error) = result {
         toast("error", "Shortcut", error);
     }

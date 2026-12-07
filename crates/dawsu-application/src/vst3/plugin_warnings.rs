@@ -7,9 +7,7 @@
 //! [`crate::Application::set_status_after_plugin_render`]. A warning never aborts a render.
 
 use super::{PluginRole, Vst3Error};
-use dawsu_audio_instruments::host::{
-    HostError, HostSession, ProcessTransport, RenderResult, Vst3HostConfig,
-};
+use dawsu_audio_instruments::host::{HostError, HostSession, ProcessTransport, RenderResult, Vst3HostConfig};
 use std::path::Path;
 
 /// Queued warnings plus the text last put on the status line by `show_plugin_warnings`.
@@ -38,13 +36,7 @@ fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> R {
 
 /// The plug-in name shown to the user: the bundle file name without `.vst3`.
 pub(crate) fn plugin_name(plugin_path: &Path) -> String {
-    plugin_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("The plug-in")
-        .to_string()
+    plugin_path.file_stem().and_then(|s| s.to_str()).map(str::trim).filter(|s| !s.is_empty()).unwrap_or("The plug-in").to_string()
 }
 
 /// Instruments may be samplers whose settings carry the loaded library; effects get plain words.
@@ -70,11 +62,7 @@ pub(crate) fn no_sound_message(name: &str) -> String {
 }
 
 /// The warning for a failed `set_state`, if it failed.
-pub(crate) fn rejected_state_warning<E>(
-    result: &Result<(), E>,
-    plugin_path: &Path,
-    role: PluginRole,
-) -> Option<String> {
+pub(crate) fn rejected_state_warning<E>(result: &Result<(), E>, plugin_path: &Path, role: PluginRole) -> Option<String> {
     result.is_err().then(|| state_rejected_message(&plugin_name(plugin_path), role))
 }
 
@@ -94,11 +82,7 @@ pub(crate) fn apply_fx_state<E>(result: Result<(), E>, plugin_path: &Path) {
     apply_state_as(result, plugin_path, PluginRole::Effect);
 }
 
-fn state_or_warn_as(
-    result: Result<String, Vst3Error>,
-    plugin_path: &Path,
-    role: PluginRole,
-) -> Option<String> {
+fn state_or_warn_as(result: Result<String, Vst3Error>, plugin_path: &Path, role: PluginRole) -> Option<String> {
     match result {
         Ok(state) => Some(state),
         Err(Vst3Error::PluginNotFound(_)) => None,
@@ -122,10 +106,7 @@ pub(crate) fn fx_state_or_warn(result: Result<String, Vst3Error>, plugin_path: &
 
 /// Spawns an offline render session and loads `state_b64` into it. A rejected state queues a
 /// warning and the session still renders (with the plug-in's default sound).
-pub(crate) fn spawn_offline(
-    config: &Vst3HostConfig,
-    state_b64: Option<&str>,
-) -> Result<(HostSession<ProcessTransport>, SilenceCheck), HostError> {
+pub(crate) fn spawn_offline(config: &Vst3HostConfig, state_b64: Option<&str>) -> Result<(HostSession<ProcessTransport>, SilenceCheck), HostError> {
     let mut session = HostSession::spawn(config)?;
     if let Some(state) = state_b64
         && !state.is_empty()
@@ -245,14 +226,12 @@ mod tests {
     }
 
     const KONTAKT_REJECTED: &str = "Kontakt 7 did not accept its saved settings (for a sampler like Kontakt: the loaded library); it plays its default sound.";
-    const KONTAKT_SILENT: &str =
-        "Kontakt 7 made no sound. Check its license or the loaded kit or library in the plug-in window.";
+    const KONTAKT_SILENT: &str = "Kontakt 7 made no sound. Check its license or the loaded kit or library in the plug-in window.";
 
     #[test]
     fn a_rejected_state_warns_in_plain_words_and_the_render_still_runs() {
         let mut session = FakeSession { reject_state: true, peak: 0.5, renders: 0 };
-        let warning =
-            rejected_state_warning(&session.set_state("blob"), kontakt(), PluginRole::Instrument);
+        let warning = rejected_state_warning(&session.set_state("blob"), kontakt(), PluginRole::Instrument);
         let mut silence = SilenceCheck::default();
         let rendered = silence.note(session.render().expect("render runs"));
         assert_eq!(session.renders, 1, "the render must still run after a rejected state");
@@ -272,10 +251,7 @@ mod tests {
     fn effects_get_plain_words_without_the_sampler_hint() {
         let reverb = Path::new("Valhalla Room.vst3");
         let rejected = rejected_state_warning(&Err::<(), _>("no"), reverb, PluginRole::Effect);
-        assert_eq!(
-            rejected.as_deref(),
-            Some("Valhalla Room did not accept its saved settings; it plays its default sound.")
-        );
+        assert_eq!(rejected.as_deref(), Some("Valhalla Room did not accept its saved settings; it plays its default sound."));
         assert!(!state_unreadable_message("Valhalla Room", PluginRole::Effect).contains("Kontakt"));
     }
 
@@ -320,10 +296,7 @@ mod tests {
         assert_eq!(state_or_warn(Ok("blob".into()), kontakt()).as_deref(), Some("blob"));
         let failed = fx_state_or_warn(Err(Vst3Error::Bounce("pipe".into())), kontakt());
         assert_eq!(failed, None);
-        assert_eq!(
-            take_all(),
-            vec!["Kontakt 7 did not hand over its settings; renders and saves may use its default sound."]
-        );
+        assert_eq!(take_all(), vec!["Kontakt 7 did not hand over its settings; renders and saves may use its default sound."]);
     }
 
     #[test]
@@ -362,10 +335,7 @@ mod tests {
         push(no_sound_message("Kontakt 7"));
         app.apply_plugin_warnings();
         app.set_status_after_plugin_render("Bounced VST3 drums: staged 3 samples across 9 hits.");
-        assert_eq!(
-            app.status,
-            format!("{KONTAKT_SILENT} Bounced VST3 drums: staged 3 samples across 9 hits.")
-        );
+        assert_eq!(app.status, format!("{KONTAKT_SILENT} Bounced VST3 drums: staged 3 samples across 9 hits."));
         // Not yet drained (no poll in between): still comes first.
         push(no_sound_message("Kontakt 7"));
         app.set_status_after_plugin_render("Done.");

@@ -1,11 +1,11 @@
 //! Bounded fallback scanning of .osu headers.
 
-use super::{
-    CachedDiff, DiffStats, FolderRecord, HEADER_MAX_BYTES, HEADER_MAX_LINES, MAX_SCAN_WORKERS,
-    PARALLEL_THRESHOLD, SongMapsetEntry, SubfolderInfo, list_subfolders,
-};
 use super::binary::records_to_entries;
 use super::build::is_safe_osu_filename;
+use super::{
+    CachedDiff, DiffStats, FolderRecord, HEADER_MAX_BYTES, HEADER_MAX_LINES, MAX_SCAN_WORKERS, PARALLEL_THRESHOLD, SongMapsetEntry, SubfolderInfo,
+    list_subfolders,
+};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -25,16 +25,10 @@ pub(super) fn scan_folders_parallel(folders: &[SubfolderInfo]) -> Vec<FolderReco
     }
     if folders.len() <= PARALLEL_THRESHOLD {
         let mut buf = Vec::with_capacity(512);
-        return folders
-            .iter()
-            .map(|f| scan_single_folder_with_buf(f, &mut buf))
-            .collect();
+        return folders.iter().map(|f| scan_single_folder_with_buf(f, &mut buf)).collect();
     }
 
-    let worker_count = std::thread::available_parallelism()
-        .map(|n| n.get().clamp(1, MAX_SCAN_WORKERS))
-        .unwrap_or(4)
-        .min(folders.len().max(1));
+    let worker_count = std::thread::available_parallelism().map(|n| n.get().clamp(1, MAX_SCAN_WORKERS)).unwrap_or(4).min(folders.len().max(1));
 
     let next_idx = AtomicUsize::new(0);
     let mut buckets: Vec<Vec<(usize, FolderRecord)>> = std::thread::scope(|scope| {
@@ -53,10 +47,7 @@ pub(super) fn scan_folders_parallel(folders: &[SubfolderInfo]) -> Vec<FolderReco
                 local
             }));
         }
-        handles
-            .into_iter()
-            .map(|h| h.join().unwrap_or_default())
-            .collect()
+        handles.into_iter().map(|h| h.join().unwrap_or_default()).collect()
     });
 
     let mut ordered: Vec<(usize, FolderRecord)> = Vec::with_capacity(folders.len());
@@ -73,12 +64,7 @@ pub(super) fn scan_single_folder(folder: &SubfolderInfo) -> FolderRecord {
 }
 
 fn scan_single_folder_with_buf(folder: &SubfolderInfo, line_buf: &mut Vec<u8>) -> FolderRecord {
-    let mut rec = FolderRecord {
-        folder: folder.name.clone(),
-        folder_mtime: folder.mtime,
-        set_id: -1,
-        ..FolderRecord::default()
-    };
+    let mut rec = FolderRecord { folder: folder.name.clone(), folder_mtime: folder.mtime, set_id: -1, ..FolderRecord::default() };
     let Ok(files) = fs::read_dir(&folder.path) else {
         return rec;
     };
@@ -110,19 +96,11 @@ fn scan_single_folder_with_buf(folder: &SubfolderInfo, line_buf: &mut Vec<u8>) -
         }
 
         let version = if header.version.is_empty() {
-            Path::new(&filename)
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| filename.clone())
+            Path::new(&filename).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| filename.clone())
         } else {
             header.version
         };
-        rec.diffs.push(CachedDiff {
-            version,
-            filename,
-            mode: header.mode,
-            stats: DiffStats::default(),
-        });
+        rec.diffs.push(CachedDiff { version, filename, mode: header.mode, stats: DiffStats::default() });
     }
     rec
 }

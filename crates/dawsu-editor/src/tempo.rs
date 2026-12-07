@@ -30,54 +30,18 @@ pub enum SnapSpacingError {
 impl SnapSpacing {
     /// The values the snap menu offers (Responsibility 4): 4/1, 3/1, 2/1, then 1/1 to 1/9.
     pub const OPTIONS: [SnapSpacing; 12] = [
-        SnapSpacing {
-            beats: 4,
-            divisions: 1,
-        },
-        SnapSpacing {
-            beats: 3,
-            divisions: 1,
-        },
-        SnapSpacing {
-            beats: 2,
-            divisions: 1,
-        },
-        SnapSpacing {
-            beats: 1,
-            divisions: 1,
-        },
-        SnapSpacing {
-            beats: 1,
-            divisions: 2,
-        },
-        SnapSpacing {
-            beats: 1,
-            divisions: 3,
-        },
-        SnapSpacing {
-            beats: 1,
-            divisions: 4,
-        },
-        SnapSpacing {
-            beats: 1,
-            divisions: 5,
-        },
-        SnapSpacing {
-            beats: 1,
-            divisions: 6,
-        },
-        SnapSpacing {
-            beats: 1,
-            divisions: 7,
-        },
-        SnapSpacing {
-            beats: 1,
-            divisions: 8,
-        },
-        SnapSpacing {
-            beats: 1,
-            divisions: 9,
-        },
+        SnapSpacing { beats: 4, divisions: 1 },
+        SnapSpacing { beats: 3, divisions: 1 },
+        SnapSpacing { beats: 2, divisions: 1 },
+        SnapSpacing { beats: 1, divisions: 1 },
+        SnapSpacing { beats: 1, divisions: 2 },
+        SnapSpacing { beats: 1, divisions: 3 },
+        SnapSpacing { beats: 1, divisions: 4 },
+        SnapSpacing { beats: 1, divisions: 5 },
+        SnapSpacing { beats: 1, divisions: 6 },
+        SnapSpacing { beats: 1, divisions: 7 },
+        SnapSpacing { beats: 1, divisions: 8 },
+        SnapSpacing { beats: 1, divisions: 9 },
     ];
 
     pub fn new(beats: u32, divisions: u32) -> Result<SnapSpacing, SnapSpacingError> {
@@ -113,12 +77,8 @@ impl SnapSpacing {
 
     /// The next finer (`direction` > 0) or coarser option in `OPTIONS` (Alt+wheel), clamped.
     pub fn neighbour(self, direction: i32) -> SnapSpacing {
-        let i = SnapSpacing::OPTIONS
-            .iter()
-            .position(|o| *o == self)
-            .unwrap_or(3) as i32;
-        SnapSpacing::OPTIONS
-            [(i + direction.signum()).clamp(0, SnapSpacing::OPTIONS.len() as i32 - 1) as usize]
+        let i = SnapSpacing::OPTIONS.iter().position(|o| *o == self).unwrap_or(3) as i32;
+        SnapSpacing::OPTIONS[(i + direction.signum()).clamp(0, SnapSpacing::OPTIONS.len() as i32 - 1) as usize]
     }
 }
 
@@ -132,11 +92,7 @@ pub struct TimingSection {
 
 impl TimingSection {
     /// lazer's `TimingControlPoint.DEFAULT`: 60 BPM, 4/4, from time 0.
-    pub const DEFAULT: TimingSection = TimingSection {
-        start: SongTime::from_ms(0.0),
-        beat_length_ms: 1000.0,
-        beats_per_bar: 4,
-    };
+    pub const DEFAULT: TimingSection = TimingSection { start: SongTime::from_ms(0.0), beat_length_ms: 1000.0, beats_per_bar: 4 };
 }
 
 /// A bar and beat position, both counted from 1; `beat_fraction` is how far into the beat (0 to <1).
@@ -175,20 +131,14 @@ impl TempoMap {
     /// else the default (lazer's `TimingPointAt`).
     pub fn section_at(&self, time: SongTime) -> TimingSection {
         match self.sections.partition_point(|s| s.start.ms() <= time.ms()) {
-            0 => self
-                .sections
-                .first()
-                .copied()
-                .unwrap_or(TimingSection::DEFAULT),
+            0 => self.sections.first().copied().unwrap_or(TimingSection::DEFAULT),
             n => self.sections[n - 1],
         }
     }
 
     /// The first section starting strictly after `time` (lazer's `TimingPointAfter`).
     pub fn section_after(&self, time: SongTime) -> Option<TimingSection> {
-        self.sections
-            .get(self.sections.partition_point(|s| s.start.ms() <= time.ms()))
-            .copied()
+        self.sections.get(self.sections.partition_point(|s| s.start.ms() <= time.ms())).copied()
     }
 
     pub fn beat_length_at(&self, time: SongTime) -> f64 {
@@ -201,9 +151,7 @@ impl TempoMap {
         let section = self.section_at(time);
         let snapped = closest_positive_snapped_time(section, time.ms(), spacing);
         match self.section_after(time) {
-            Some(after) if (time.ms() - after.start.ms()).abs() <= (time.ms() - snapped).abs() => {
-                after.start
-            }
+            Some(after) if (time.ms() - after.start.ms()).abs() <= (time.ms() - snapped).abs() => after.start,
             _ => SongTime::from_ms(snapped),
         }
     }
@@ -243,37 +191,20 @@ impl TempoMap {
             return time;
         }
         let fraction = (time.ms() - left.ms()) / (right.ms() - left.ms());
-        let (start, end) = if direction < 0 {
-            (self.grid_step(left, -1, spacing), left)
-        } else {
-            (right, self.grid_step(right, 1, spacing))
-        };
+        let (start, end) = if direction < 0 { (self.grid_step(left, -1, spacing), left) } else { (right, self.grid_step(right, 1, spacing)) };
         SongTime::from_ms(start.ms() + fraction * (end.ms() - start.ms()))
     }
 
     /// Visible ruler ticks use the active section's beat or bar at the requested zoom.
-    pub fn ruler_ticks(
-        &self,
-        start: f64,
-        end: f64,
-        pixels_per_ms: f64,
-    ) -> impl Iterator<Item = SongTime> + '_ {
+    pub fn ruler_ticks(&self, start: f64, end: f64, pixels_per_ms: f64) -> impl Iterator<Item = SongTime> + '_ {
         let spacing_at = move |time| {
             let section = self.section_at(time);
-            let beats = if section.beat_length_ms * pixels_per_ms < 35.0 {
-                section.beats_per_bar.max(1)
-            } else {
-                1
-            };
+            let beats = if section.beat_length_ms * pixels_per_ms < 35.0 { section.beats_per_bar.max(1) } else { 1 };
             SnapSpacing::new(beats, 1).expect("beats >= 1 and denominator is 1")
         };
         let left = SongTime::from_ms(start);
         let snapped = self.snap(left, spacing_at(left));
-        let first = if (snapped.ms() - start).abs() < 1e-6 {
-            left
-        } else {
-            self.grid_step(left, 1, spacing_at(left))
-        };
+        let first = if (snapped.ms() - start).abs() < 1e-6 { left } else { self.grid_step(left, 1, spacing_at(left)) };
         std::iter::successors(Some(first), move |&time| {
             let next = self.grid_step(time, 1, spacing_at(time));
             (next.ms() > time.ms()).then_some(next)
@@ -291,20 +222,14 @@ impl TempoMap {
                 break;
             }
             let bar_ms = pair[0].beat_length_ms * pair[0].beats_per_bar as f64;
-            bar += ((pair[1].start.ms() - pair[0].start.ms()) / bar_ms - 1e-9)
-                .ceil()
-                .max(0.0) as i64;
+            bar += ((pair[1].start.ms() - pair[0].start.ms()) / bar_ms - 1e-9).ceil().max(0.0) as i64;
         }
         let beats = (time.ms() - current.start.ms()) / current.beat_length_ms;
         let whole = (beats + 1e-9).floor();
         let per_bar = current.beats_per_bar.max(1) as i64;
         let whole_i = whole as i64;
         bar += whole_i.div_euclid(per_bar);
-        BarBeat {
-            bar,
-            beat: whole_i.rem_euclid(per_bar) as u32 + 1,
-            beat_fraction: (beats - whole).max(0.0),
-        }
+        BarBeat { bar, beat: whole_i.rem_euclid(per_bar) as u32 + 1, beat_fraction: (beats - whole).max(0.0) }
     }
 }
 
@@ -314,11 +239,7 @@ fn closest_positive_snapped_time(section: TimingSection, time: f64, spacing: Sna
     let beats = (time.max(0.0) - section.start.ms()) / step;
     // C#'s Math.Round(x, MidpointRounding.AwayFromZero) is Rust's f64::round.
     let snapped = section.start.ms() + beats.round() * step;
-    if snapped >= 0.0 {
-        snapped
-    } else {
-        snapped + step
-    }
+    if snapped >= 0.0 { snapped } else { snapped + step }
 }
 
 /// The snap modes (Responsibility 4a).
@@ -343,14 +264,7 @@ pub struct Snap {
 
 impl Default for Snap {
     fn default() -> Self {
-        Snap {
-            on: true,
-            mode: SnapMode::Grid,
-            spacing: SnapSpacing {
-                beats: 1,
-                divisions: 4,
-            },
-        }
+        Snap { on: true, mode: SnapMode::Grid, spacing: SnapSpacing { beats: 1, divisions: 4 } }
     }
 }
 
@@ -368,25 +282,12 @@ impl Snap {
 
     /// The snapped offset for dragging an item at `from` by `raw_ms`: with Grid relative by whole
     /// grid steps (the item keeps its offset from its line), otherwise to where `from + raw` snaps.
-    pub fn offset(
-        &self,
-        tempo: &TempoMap,
-        objects: &[SongTime],
-        from: SongTime,
-        raw_ms: f64,
-    ) -> f64 {
+    pub fn offset(&self, tempo: &TempoMap, objects: &[SongTime], from: SongTime, raw_ms: f64) -> f64 {
         self.offset_with_relative_flip(tempo, objects, from, raw_ms, false)
     }
 
     /// Like [`Self::offset`], flipping between `Grid` and `GridRelative` while `flip_relative` is true.
-    pub fn offset_with_relative_flip(
-        &self,
-        tempo: &TempoMap,
-        objects: &[SongTime],
-        from: SongTime,
-        raw_ms: f64,
-        flip_relative: bool,
-    ) -> f64 {
+    pub fn offset_with_relative_flip(&self, tempo: &TempoMap, objects: &[SongTime], from: SongTime, raw_ms: f64, flip_relative: bool) -> f64 {
         let moved = SongTime::from_ms(from.ms() + raw_ms);
         if self.on {
             let use_relative = match self.mode {
@@ -407,11 +308,7 @@ fn closest_object(objects: &[SongTime], time: SongTime) -> Option<SongTime> {
     let before = next.checked_sub(1).map(|i| objects[i]);
     let after = objects.get(next).copied();
     match (before, after) {
-        (Some(b), Some(a)) => Some(if time.ms() - b.ms() <= a.ms() - time.ms() {
-            b
-        } else {
-            a
-        }),
+        (Some(b), Some(a)) => Some(if time.ms() - b.ms() <= a.ms() - time.ms() { b } else { a }),
         (b, a) => b.or(a),
     }
 }
@@ -422,11 +319,7 @@ mod tests {
 
     #[test]
     fn offset_with_relative_flip_toggles_grid_and_grid_relative() {
-        let tempo = TempoMap::new(vec![TimingSection {
-            start: SongTime::from_ms(0.0),
-            beat_length_ms: 500.0,
-            beats_per_bar: 4,
-        }]);
+        let tempo = TempoMap::new(vec![TimingSection { start: SongTime::from_ms(0.0), beat_length_ms: 500.0, beats_per_bar: 4 }]);
         let spacing = SnapSpacing::fraction(4).unwrap(); // 125 ms steps
         let off_grid = SongTime::from_ms(140.0); // nearest grid line is 125 ms (+15 ms)
 

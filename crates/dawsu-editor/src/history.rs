@@ -5,7 +5,6 @@
 //! Yoge 2026-11-15): undo or redo swaps the step's other-side snapshot with the current
 //! document. External metadata can be refreshed across all snapshots without adding an edit.
 
-
 use std::fmt;
 
 /// A failed edit inside a transaction. The document is back as it was before the transaction began.
@@ -64,15 +63,7 @@ pub struct EditHistory<D: Clone> {
 impl<D: Clone> EditHistory<D> {
     /// A history over a freshly opened document, which counts as saved.
     pub fn new(doc: D) -> Self {
-        EditHistory {
-            doc,
-            done: Vec::new(),
-            undone: Vec::new(),
-            clean: Some(0),
-            open: None,
-            version: 0,
-            evicted: 0,
-        }
+        EditHistory { doc, done: Vec::new(), undone: Vec::new(), clean: Some(0), open: None, version: 0, evicted: 0 }
     }
 
     pub fn document(&self) -> &D {
@@ -93,15 +84,7 @@ impl<D: Clone> EditHistory<D> {
     pub fn begin(&mut self, label: &str) {
         match &mut self.open {
             Some(open) => open.depth += 1,
-            None => {
-                self.open = Some(OpenTransaction {
-                    label: label.to_owned(),
-                    before: self.doc.clone(),
-                    affects_save: false,
-                    edited: false,
-                    depth: 1,
-                })
-            }
+            None => self.open = Some(OpenTransaction { label: label.to_owned(), before: self.doc.clone(), affects_save: false, edited: false, depth: 1 }),
         }
     }
 
@@ -112,11 +95,7 @@ impl<D: Clone> EditHistory<D> {
     /// Changes the document inside the open transaction. The change is visible at once (a drag's
     /// live preview). If `change` fails, the whole transaction is rolled back and closed.
     /// `affects_save` is false for view-only changes such as lane order.
-    pub fn edit<T, E>(
-        &mut self,
-        affects_save: bool,
-        change: impl FnOnce(&mut D) -> Result<T, E>,
-    ) -> Result<T, EditError<E>> {
+    pub fn edit<T, E>(&mut self, affects_save: bool, change: impl FnOnce(&mut D) -> Result<T, E>) -> Result<T, EditError<E>> {
         let Some(open) = &mut self.open else {
             return Err(EditError::NoOpenTransaction);
         };
@@ -134,12 +113,7 @@ impl<D: Clone> EditHistory<D> {
     }
 
     /// One change as its own undo step: begin, edit, commit.
-    pub fn apply<T, E>(
-        &mut self,
-        label: &str,
-        affects_save: bool,
-        change: impl FnOnce(&mut D) -> Result<T, E>,
-    ) -> Result<T, EditError<E>> {
+    pub fn apply<T, E>(&mut self, label: &str, affects_save: bool, change: impl FnOnce(&mut D) -> Result<T, E>) -> Result<T, EditError<E>> {
         self.begin(label);
         let value = self.edit(affects_save, change)?;
         self.commit();
@@ -162,11 +136,7 @@ impl<D: Clone> EditHistory<D> {
             self.clean = None;
         }
         self.undone.clear();
-        self.done.push(Step {
-            label: open.label,
-            affects_save: open.affects_save,
-            other: open.before,
-        });
+        self.done.push(Step { label: open.label, affects_save: open.affects_save, other: open.before });
         while self.done.len() > MAX_HISTORY_STEPS {
             self.done.remove(0);
             self.evicted = self.evicted.saturating_add(1);
@@ -179,10 +149,11 @@ impl<D: Clone> EditHistory<D> {
     /// exactly as before `begin` (invariant 2).
     pub fn cancel(&mut self) {
         if let Some(open) = self.open.take()
-            && open.edited {
-                self.doc = open.before;
-                self.version += 1;
-            }
+            && open.edited
+        {
+            self.doc = open.before;
+            self.version += 1;
+        }
     }
 
     pub fn can_undo(&self) -> bool {
@@ -248,9 +219,7 @@ impl<D: Clone> EditHistory<D> {
     /// Every state undo or redo can reach, the current one first, then the done and undone
     /// steps' and an open transaction's. Read-only.
     pub fn states(&self) -> impl Iterator<Item = &D> {
-        std::iter::once(&self.doc)
-            .chain(self.done.iter().chain(&self.undone).map(|step| &step.other))
-            .chain(self.open.iter().map(|open| &open.before))
+        std::iter::once(&self.doc).chain(self.done.iter().chain(&self.undone).map(|step| &step.other)).chain(self.open.iter().map(|open| &open.before))
     }
 
     /// The number of done steps.
@@ -260,11 +229,7 @@ impl<D: Clone> EditHistory<D> {
 
     /// Step labels for "recent edits": the done ones, then the undone ones, oldest first.
     pub fn steps(&self) -> Vec<&str> {
-        self.done
-            .iter()
-            .chain(self.undone.iter().rev())
-            .map(|s| s.label.as_str())
-            .collect()
+        self.done.iter().chain(self.undone.iter().rev()).map(|s| s.label.as_str()).collect()
     }
 
     /// After a successful save. The steps stay, so undo still reaches edits made before the save
@@ -287,11 +252,7 @@ impl<D: Clone> EditHistory<D> {
 
     /// Step `i` of the whole list (done, then undone oldest first).
     fn step_at(&self, i: usize) -> &Step<D> {
-        if i < self.done.len() {
-            &self.done[i]
-        } else {
-            &self.undone[self.undone.len() - 1 - (i - self.done.len())]
-        }
+        if i < self.done.len() { &self.done[i] } else { &self.undone[self.undone.len() - 1 - (i - self.done.len())] }
     }
 }
 

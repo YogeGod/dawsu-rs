@@ -12,10 +12,9 @@ use windows::Win32::{
     Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     Media::{
         Audio::{
-            CALLBACK_EVENT, HWAVEOUT, WAVE_FORMAT_PCM, WAVE_MAPPER, WAVEFORMATEX, WAVEHDR,
-            WAVEOUTCAPSW, WHDR_DONE, WHDR_INQUEUE, waveOutClose, waveOutGetDevCapsW,
-            waveOutGetErrorTextW, waveOutGetNumDevs, waveOutMessage, waveOutOpen,
-            waveOutPrepareHeader, waveOutReset, waveOutUnprepareHeader, waveOutWrite,
+            CALLBACK_EVENT, HWAVEOUT, WAVE_FORMAT_PCM, WAVE_MAPPER, WAVEFORMATEX, WAVEHDR, WAVEOUTCAPSW, WHDR_DONE, WHDR_INQUEUE, waveOutClose,
+            waveOutGetDevCapsW, waveOutGetErrorTextW, waveOutGetNumDevs, waveOutMessage, waveOutOpen, waveOutPrepareHeader, waveOutReset,
+            waveOutUnprepareHeader, waveOutWrite,
         },
         Multimedia::{DRV_QUERYFUNCTIONINSTANCEID, DRV_QUERYFUNCTIONINSTANCEIDSIZE},
     },
@@ -34,9 +33,7 @@ struct BufferPlan {
 
 impl BufferPlan {
     fn new(buffer_ms: Option<u32>) -> Self {
-        Self {
-            block_ms: (buffer_ms.unwrap_or(30) / BUFFER_COUNT as u32).max(20),
-        }
+        Self { block_ms: (buffer_ms.unwrap_or(30) / BUFFER_COUNT as u32).max(20) }
     }
 
     fn effective_ms(&self) -> u32 {
@@ -48,13 +45,8 @@ impl BufferPlan {
     }
 }
 
-fn completed_in_order(
-    next: usize,
-    done: [bool; BUFFER_COUNT],
-) -> impl ExactSizeIterator<Item = usize> {
-    let count = (0..BUFFER_COUNT)
-        .take_while(|offset| done[(next + offset) % BUFFER_COUNT])
-        .count();
+fn completed_in_order(next: usize, done: [bool; BUFFER_COUNT]) -> impl ExactSizeIterator<Item = usize> {
+    let count = (0..BUFFER_COUNT).take_while(|offset| done[(next + offset) % BUFFER_COUNT]).count();
     (0..count).map(move |offset| (next + offset) % BUFFER_COUNT)
 }
 
@@ -64,25 +56,13 @@ fn device_entries() -> impl Iterator<Item = (u32, OutputDevice)> {
     (0..count).filter_map(|index| {
         let mut capabilities = WAVEOUTCAPSW::default();
         // SAFETY: The native function writes one capabilities struct during this call.
-        let status = unsafe {
-            waveOutGetDevCapsW(
-                index as usize,
-                &mut capabilities,
-                size_of::<WAVEOUTCAPSW>() as u32,
-            )
-        };
+        let status = unsafe { waveOutGetDevCapsW(index as usize, &mut capabilities, size_of::<WAVEOUTCAPSW>() as u32) };
         if status != 0 {
             return None;
         }
         let id = endpoint_id(index)?;
         let name = capabilities.szPname;
-        Some((
-            index,
-            OutputDevice {
-                id,
-                name: wide_string(&name),
-            },
-        ))
+        Some((index, OutputDevice { id, name: wide_string(&name) }))
     })
 }
 
@@ -97,25 +77,14 @@ fn endpoint_id(index: u32) -> Option<String> {
     // SAFETY: The first call writes a byte count. The second gets an initialized aligned buffer
     // of exactly that size. Neither API retains these caller-owned addresses.
     unsafe {
-        if waveOutMessage(
-            device_id,
-            DRV_QUERYFUNCTIONINSTANCEIDSIZE,
-            (&mut bytes as *mut u32) as usize,
-            0,
-        ) != 0
+        if waveOutMessage(device_id, DRV_QUERYFUNCTIONINSTANCEIDSIZE, (&mut bytes as *mut u32) as usize, 0) != 0
             || !(2..=65_536).contains(&bytes)
             || !bytes.is_multiple_of(2)
         {
             return None;
         }
         let mut name = vec![0u16; (bytes / 2) as usize];
-        if waveOutMessage(
-            device_id,
-            DRV_QUERYFUNCTIONINSTANCEID,
-            name.as_mut_ptr() as usize,
-            bytes as usize,
-        ) != 0
-        {
+        if waveOutMessage(device_id, DRV_QUERYFUNCTIONINSTANCEID, name.as_mut_ptr() as usize, bytes as usize) != 0 {
             return None;
         }
         let id = wide_string(&name);
@@ -162,10 +131,7 @@ pub(super) fn open(
                 return;
             }
             let _rt = crate::rt_thread::promote_current_thread();
-            if device
-                .run(&worker_stop, &mut render, &errors, buffer_ms)
-                .is_err()
-            {
+            if device.run(&worker_stop, &mut render, &errors, buffer_ms).is_err() {
                 errors.fetch_add(1, Ordering::Relaxed);
             }
             if !device.close() {
@@ -175,12 +141,7 @@ pub(super) fn open(
         .map_err(|error| format!("Starting the MME output worker failed: {error}"))?;
 
     match opened.recv_timeout(Duration::from_secs(5)) {
-        Ok(Ok(())) => Ok(NativeStream {
-            name,
-            buffer_ms,
-            stop,
-            thread: Some(thread),
-        }),
+        Ok(Ok(())) => Ok(NativeStream { name, buffer_ms, stop, thread: Some(thread) }),
         Err(mpsc::RecvTimeoutError::Timeout) => {
             // A driver call can be blocked. The worker will clean up on return when it
             // finds the ready receiver closed, so the caller must not join it here.
@@ -189,10 +150,7 @@ pub(super) fn open(
         }
         result => {
             let _ = thread.join();
-            Err(result
-                .ok()
-                .and_then(Result::err)
-                .unwrap_or_else(|| "The MME output worker exited before opening the device".into()))
+            Err(result.ok().and_then(Result::err).unwrap_or_else(|| "The MME output worker exited before opening the device".into()))
         }
     }
 }
@@ -202,9 +160,7 @@ struct CompletionEvent(HANDLE);
 impl CompletionEvent {
     fn new() -> Result<Self, String> {
         // SAFETY: An unnamed event with default security has no borrowed parameters.
-        unsafe { CreateEventW(None, false, false, None) }
-            .map(Self)
-            .map_err(|error| format!("Creating the MME completion event failed: {error}"))
+        unsafe { CreateEventW(None, false, false, None) }.map(Self).map_err(|error| format!("Creating the MME completion event failed: {error}"))
     }
 }
 
@@ -229,16 +185,8 @@ struct Buffer {
 impl Buffer {
     fn new(count: usize) -> Self {
         let mut samples = vec![0i16; count].into_boxed_slice();
-        let header = WAVEHDR {
-            lpData: PSTR(samples.as_mut_ptr().cast()),
-            dwBufferLength: (count * size_of::<i16>()) as u32,
-            ..WAVEHDR::default()
-        };
-        Self {
-            header: Box::new(WaveHeader(UnsafeCell::new(header))),
-            samples,
-            prepared: false,
-        }
+        let header = WAVEHDR { lpData: PSTR(samples.as_mut_ptr().cast()), dwBufferLength: (count * size_of::<i16>()) as u32, ..WAVEHDR::default() };
+        Self { header: Box::new(WaveHeader(UnsafeCell::new(header))), samples, prepared: false }
     }
 
     fn ptr(&self) -> *mut WAVEHDR {
@@ -274,44 +222,21 @@ impl WaveOut {
         let mut handle = HWAVEOUT::default();
         // SAFETY: The format is valid PCM. WinMM borrows it during open and may signal the event
         // until the device closes. WaveOut owns the event for that entire time.
-        check("Opening MME output", unsafe {
-            waveOutOpen(
-                Some(&mut handle),
-                index,
-                &format,
-                Some(event.0.0 as usize),
-                None,
-                CALLBACK_EVENT,
-            )
-        })?;
-        let mut device = Self {
-            handle,
-            event: Some(event),
-            buffers: (0..BUFFER_COUNT).map(|_| Buffer::new(samples)).collect(),
-        };
+        check("Opening MME output", unsafe { waveOutOpen(Some(&mut handle), index, &format, Some(event.0.0 as usize), None, CALLBACK_EVENT) })?;
+        let mut device = Self { handle, event: Some(event), buffers: (0..BUFFER_COUNT).map(|_| Buffer::new(samples)).collect() };
         for buffer in &mut device.buffers {
             // SAFETY: Each prepared header and its backing samples stay at fixed addresses.
-            check("Preparing the MME buffer", unsafe {
-                waveOutPrepareHeader(handle, buffer.ptr(), HEADER_BYTES)
-            })?;
+            check("Preparing the MME buffer", unsafe { waveOutPrepareHeader(handle, buffer.ptr(), HEADER_BYTES) })?;
             buffer.prepared = true;
         }
         for buffer in &device.buffers {
             // SAFETY: The prepared buffer contains initial silence. WinMM owns it until DONE.
-            check("Priming the MME buffer", unsafe {
-                waveOutWrite(handle, buffer.ptr(), HEADER_BYTES)
-            })?;
+            check("Priming the MME buffer", unsafe { waveOutWrite(handle, buffer.ptr(), HEADER_BYTES) })?;
         }
         Ok(device)
     }
 
-    fn run(
-        &mut self,
-        stop: &AtomicBool,
-        render: &mut impl FnMut(&mut [i16]),
-        errors: &AtomicU64,
-        effective_ms: u32,
-    ) -> Result<(), String> {
+    fn run(&mut self, stop: &AtomicBool, render: &mut impl FnMut(&mut [i16]), errors: &AtomicU64, effective_ms: u32) -> Result<(), String> {
         let mut next = 0;
         let mut last_completed = Instant::now();
         let max_stall = Duration::from_millis(u64::from((4 * effective_ms).max(1000)));
@@ -323,10 +248,7 @@ impl WaveOut {
                 break;
             }
             if waited != WAIT_OBJECT_0 && waited != WAIT_TIMEOUT {
-                return Err(format!(
-                    "Waiting for MME playback failed (status {})",
-                    waited.0
-                ));
+                return Err(format!("Waiting for MME playback failed (status {})", waited.0));
             }
 
             let done = std::array::from_fn(|i| self.buffers[i].done());
@@ -342,9 +264,7 @@ impl WaveOut {
                 // DONE confirms WinMM has returned the sample block to the producer.
                 render(&mut buffer.samples);
                 // SAFETY: The returned buffer still has a prepared, stable header.
-                check("Submitting the MME buffer", unsafe {
-                    waveOutWrite(self.handle, buffer.ptr(), HEADER_BYTES)
-                })?;
+                check("Submitting the MME buffer", unsafe { waveOutWrite(self.handle, buffer.ptr(), HEADER_BYTES) })?;
                 next = (index + 1) % BUFFER_COUNT;
                 last_completed = Instant::now();
             }
@@ -361,9 +281,7 @@ impl WaveOut {
         unsafe {
             let _ = waveOutReset(self.handle);
             for buffer in &mut self.buffers {
-                if buffer.prepared
-                    && waveOutUnprepareHeader(self.handle, buffer.ptr(), HEADER_BYTES) == 0
-                {
+                if buffer.prepared && waveOutUnprepareHeader(self.handle, buffer.ptr(), HEADER_BYTES) == 0 {
                     buffer.prepared = false;
                 }
             }

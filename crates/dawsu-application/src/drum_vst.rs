@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use dawsu_audio::{LiveAudioSource, SpscConsumer, SpscProducer, spsc_ring};
-use dawsu_audio_instruments::{MAX_EVENTS, MidiStateTracker, ShmChannel};
 pub use dawsu_audio_instruments::ShmEvent;
+use dawsu_audio_instruments::{MAX_EVENTS, MidiStateTracker, ShmChannel};
 use dawsu_foundation::{Hitsound, SampleIdentity, Sound};
 
 /// Fixed MIDI Channel 10 (0-indexed 9) status bytes, matching v3.1.4 `DrumInstrumentPlayback`.
@@ -28,13 +28,7 @@ pub struct DrumMidiCue {
 /// Trait over the stereo audio/MIDI block processor so `DrumVstLiveSource` can be tested
 /// without spawning a real VST3 sidecar binary.
 pub trait DrumBlockProcessor: Send {
-    fn process_block(
-        &mut self,
-        sample_rate: f64,
-        events: &[ShmEvent],
-        left: &mut [f32],
-        right: &mut [f32],
-    ) -> bool;
+    fn process_block(&mut self, sample_rate: f64, events: &[ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool;
 
     /// Plug-in processing latency in samples (for MIDI lookahead delay compensation).
     fn latency_samples(&self) -> u32 {
@@ -43,13 +37,7 @@ pub trait DrumBlockProcessor: Send {
 }
 
 impl DrumBlockProcessor for ShmChannel {
-    fn process_block(
-        &mut self,
-        sample_rate: f64,
-        events: &[ShmEvent],
-        left: &mut [f32],
-        right: &mut [f32],
-    ) -> bool {
+    fn process_block(&mut self, sample_rate: f64, events: &[ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
         ShmChannel::process_block(self, sample_rate, events, left, right)
     }
 
@@ -234,24 +222,11 @@ impl DrumVstLiveSource {
         let d2 = data2 & 0x7F;
         self.midi_state.track_event(status, d1, d2);
         if self.events.len() < MAX_EVENTS {
-            self.events.push(ShmEvent {
-                offset: offset as i32,
-                status,
-                data1: d1,
-                data2: d2,
-                pad: 0,
-            });
+            self.events.push(ShmEvent { offset: offset as i32, status, data1: d1, data2: d2, pad: 0 });
         }
     }
 
-    fn trigger_note(
-        &mut self,
-        offset: usize,
-        note: u8,
-        velocity: u8,
-        release_frames: usize,
-        sample_rate: u32,
-    ) {
+    fn trigger_note(&mut self, offset: usize, note: u8, velocity: u8, release_frames: usize, sample_rate: u32) {
         let note = note & 0x7F;
         let velocity = velocity.clamp(1, 127);
         // Lock-free choke group lookup on the real-time audio thread: notes in a choke group hold
@@ -261,9 +236,7 @@ impl DrumVstLiveSource {
             let mut i = 0;
             while i < self.active_releases.len() {
                 let (active_note, _) = self.active_releases[i];
-                if active_note != note
-                    && self.choke_groups[(active_note & 0x7F) as usize].load(Ordering::Relaxed) == gid
-                {
+                if active_note != note && self.choke_groups[(active_note & 0x7F) as usize].load(Ordering::Relaxed) == gid {
                     self.push_event(offset, NOTE_OFF_CH10, active_note, 0);
                     self.active_releases.swap_remove(i);
                 } else {
@@ -286,25 +259,11 @@ impl DrumVstLiveSource {
 }
 
 impl LiveAudioSource for DrumVstLiveSource {
-    fn process_block(
-        &mut self,
-        left: &mut [f32],
-        right: &mut [f32],
-        sample_rate: u32,
-        is_playing: bool,
-    ) {
+    fn process_block(&mut self, left: &mut [f32], right: &mut [f32], sample_rate: u32, is_playing: bool) {
         self.process_timeline_block(left, right, sample_rate, is_playing, 0.0, 1.0);
     }
 
-    fn process_timeline_block(
-        &mut self,
-        left: &mut [f32],
-        right: &mut [f32],
-        sample_rate: u32,
-        is_playing: bool,
-        position_ms: f64,
-        speed: f64,
-    ) {
+    fn process_timeline_block(&mut self, left: &mut [f32], right: &mut [f32], sample_rate: u32, is_playing: bool, position_ms: f64, speed: f64) {
         let frames = left.len().min(right.len());
         if frames == 0 {
             return;
@@ -318,12 +277,7 @@ impl LiveAudioSource for DrumVstLiveSource {
                 self.events.clear();
                 self.midi_state.flush_channel(9, 0, &mut self.events, MAX_EVENTS);
                 if !self.events.is_empty() {
-                    let _ = self.processor.process_block(
-                        rate,
-                        &self.events,
-                        &mut left[..frames],
-                        &mut right[..frames],
-                    );
+                    let _ = self.processor.process_block(rate, &self.events, &mut left[..frames], &mut right[..frames]);
                 }
             }
             if !self.active_releases.is_empty() || self.needs_reset {
@@ -387,9 +341,7 @@ impl LiveAudioSource for DrumVstLiveSource {
                 None => {
                     let reach_back = position_ms.min(lookahead_pos);
                     match self.fired_until {
-                        Some((prev_pos, fired)) if position_ms >= prev_pos - 1e-6 => {
-                            (reach_back.max(fired), lookahead_pos)
-                        }
+                        Some((prev_pos, fired)) if position_ms >= prev_pos - 1e-6 => (reach_back.max(fired), lookahead_pos),
                         _ => (reach_back, lookahead_pos),
                     }
                 }
@@ -406,8 +358,7 @@ impl LiveAudioSource for DrumVstLiveSource {
                         break;
                     }
                     let rel_ms = (cue.at_ms - offset_origin).max(0.0);
-                    let offset = ((rel_ms * rate / (eff_speed * 1000.0)).round() as usize)
-                        .min(frames.saturating_sub(1));
+                    let offset = ((rel_ms * rate / (eff_speed * 1000.0)).round() as usize).min(frames.saturating_sub(1));
                     self.trigger_note(offset, cue.note, cue.velocity, release_frames, sample_rate);
                 }
             }
@@ -419,9 +370,7 @@ impl LiveAudioSource for DrumVstLiveSource {
         // Enforce 1.5 ms same-pitch Note-Off before Note-On gap and stable offset ordering
         // without allocating on the audio thread.
         dawsu_audio_instruments::enforce_same_pitch_note_off_gap(&mut self.events, sample_rate, frames);
-        let _ = self
-            .processor
-            .process_block(rate, &self.events, &mut left[..frames], &mut right[..frames]);
+        let _ = self.processor.process_block(rate, &self.events, &mut left[..frames], &mut right[..frames]);
     }
 
     fn reset(&mut self) {
@@ -463,24 +412,12 @@ mod tests {
     impl RecordingProcessor {
         fn new(fill_value: f32) -> (Self, Arc<Mutex<Vec<Vec<ShmEvent>>>>) {
             let calls = Arc::new(Mutex::new(Vec::new()));
-            (
-                Self {
-                    calls: calls.clone(),
-                    fill_value,
-                },
-                calls,
-            )
+            (Self { calls: calls.clone(), fill_value }, calls)
         }
     }
 
     impl DrumBlockProcessor for RecordingProcessor {
-        fn process_block(
-            &mut self,
-            _sample_rate: f64,
-            events: &[ShmEvent],
-            left: &mut [f32],
-            right: &mut [f32],
-        ) -> bool {
+        fn process_block(&mut self, _sample_rate: f64, events: &[ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
             self.calls.lock().unwrap().push(events.to_vec());
             left.fill(self.fill_value);
             right.fill(self.fill_value);
@@ -491,18 +428,8 @@ mod tests {
     #[test]
     fn schedules_timeline_cues_previews_retriggers_and_resets_cc120_123() {
         let (proc, _calls) = RecordingProcessor::new(0.25);
-        let (handle, mut source) = DrumVstLiveHandle::new(
-            "vst3-1".into(),
-            "Test Kit".into(),
-            "kit.vst3".into(),
-            None,
-            true,
-            Box::new(proc),
-        );
-        handle.set_schedule(vec![
-            DrumMidiCue { at_ms: 0.0, note: 36, velocity: 100 },
-            DrumMidiCue { at_ms: 5.0, note: 36, velocity: 120 },
-        ]);
+        let (handle, mut source) = DrumVstLiveHandle::new("vst3-1".into(), "Test Kit".into(), "kit.vst3".into(), None, true, Box::new(proc));
+        handle.set_schedule(vec![DrumMidiCue { at_ms: 0.0, note: 36, velocity: 100 }, DrumMidiCue { at_ms: 5.0, note: 36, velocity: 120 }]);
         let mut l = [0.0f32; 512];
         let mut r = [0.0f32; 512];
         // Block 1: playing at 0 ms (44100 Hz -> 512 frames ~= 11.61 ms), fires both kicks with retrigger Note Off.
@@ -528,14 +455,7 @@ mod tests {
     #[test]
     fn cycle_wrap_flushes_sustain_and_all_notes_off() {
         let (proc, calls) = RecordingProcessor::new(0.25);
-        let (handle, mut source) = DrumVstLiveHandle::new(
-            "vst3-cycle".into(),
-            "Test Kit".into(),
-            "kit.vst3".into(),
-            None,
-            true,
-            Box::new(proc),
-        );
+        let (handle, mut source) = DrumVstLiveHandle::new("vst3-cycle".into(), "Test Kit".into(), "kit.vst3".into(), None, true, Box::new(proc));
         // A kick at 10 ms rings for 100 ms, so it is still held when the 0..50 ms loop wraps.
         handle.set_schedule(vec![DrumMidiCue { at_ms: 10.0, note: 36, velocity: 110 }]);
         source.midi_state.track_event(CC_CH10, 64, 127);
@@ -556,12 +476,7 @@ mod tests {
             .expect("a block after the wrap must flush with CC 123");
         let kinds: Vec<(u8, u8)> = wrap_block.iter().map(|e| (e.status, e.data1)).collect();
         let at = |k: (u8, u8)| kinds.iter().position(|x| *x == k).unwrap_or_else(|| panic!("missing {k:?} in {kinds:?}"));
-        let (pedal, off, notes_off, sound_off) = (
-            at((CC_CH10, 64)),
-            at((NOTE_OFF_CH10, 36)),
-            at((CC_CH10, CC_ALL_NOTES_OFF)),
-            at((CC_CH10, CC_ALL_SOUND_OFF)),
-        );
+        let (pedal, off, notes_off, sound_off) = (at((CC_CH10, 64)), at((NOTE_OFF_CH10, 36)), at((CC_CH10, CC_ALL_NOTES_OFF)), at((CC_CH10, CC_ALL_SOUND_OFF)));
         assert!(wrap_block[pedal].data2 == 0, "sustain must be released: {kinds:?}");
         // `enforce_same_pitch_note_off_gap` puts Note Offs first at a shared offset, so only the
         // pedal and the note need to come before the CC 123 / CC 120 safety resets.
@@ -575,13 +490,7 @@ mod tests {
     }
 
     impl DrumBlockProcessor for LatentRecorder {
-        fn process_block(
-            &mut self,
-            _rate: f64,
-            events: &[ShmEvent],
-            left: &mut [f32],
-            right: &mut [f32],
-        ) -> bool {
+        fn process_block(&mut self, _rate: f64, events: &[ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
             self.calls.lock().unwrap().push(events.to_vec());
             left.fill(0.0);
             right.fill(0.0);
@@ -595,21 +504,11 @@ mod tests {
     /// Plays `cues` through a `Mixer` with `cycle` from `start_ms` for `blocks` × 128 frames at
     /// 48 kHz, with a 480-sample (10 ms) plug-in latency, and counts Note Ons per note. Also checks
     /// that the block with the last Note On for note 36 flushes (CC 123, CC 120) before it, at offset 0.
-    fn note_ons_through_cycle(
-        cycle: (f64, f64),
-        start_ms: f64,
-        blocks: usize,
-        cues: Vec<DrumMidiCue>,
-    ) -> HashMap<u8, usize> {
+    fn note_ons_through_cycle(cycle: (f64, f64), start_ms: f64, blocks: usize, cues: Vec<DrumMidiCue>) -> HashMap<u8, usize> {
         let (counts, recorded) = record_through_cycle(cycle, start_ms, blocks, cues);
-        let catch_up = recorded
-            .iter()
-            .rev()
-            .find(|blk| blk.iter().any(|e| e.status == NOTE_ON_CH10 && e.data1 == 36))
-            .expect("note 36 must fire after the jump");
-        let pos = |status: u8, data1: u8| {
-            catch_up.iter().position(|e| e.status == status && e.data1 == data1)
-        };
+        let catch_up =
+            recorded.iter().rev().find(|blk| blk.iter().any(|e| e.status == NOTE_ON_CH10 && e.data1 == 36)).expect("note 36 must fire after the jump");
+        let pos = |status: u8, data1: u8| catch_up.iter().position(|e| e.status == status && e.data1 == data1);
         let on = pos(NOTE_ON_CH10, 36).unwrap();
         assert_eq!(catch_up[on].offset, 0, "catch-up hit lands at offset 0: {catch_up:?}");
         let notes_off = pos(CC_CH10, CC_ALL_NOTES_OFF).expect("jump block flushes CC 123");
@@ -618,22 +517,10 @@ mod tests {
         counts
     }
 
-    fn record_through_cycle(
-        cycle: (f64, f64),
-        start_ms: f64,
-        blocks: usize,
-        cues: Vec<DrumMidiCue>,
-    ) -> (HashMap<u8, usize>, Vec<Vec<ShmEvent>>) {
+    fn record_through_cycle(cycle: (f64, f64), start_ms: f64, blocks: usize, cues: Vec<DrumMidiCue>) -> (HashMap<u8, usize>, Vec<Vec<ShmEvent>>) {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let proc = LatentRecorder { latency: 480, calls: calls.clone() };
-        let (handle, source) = DrumVstLiveHandle::new(
-            "vst3-wrap-lat".into(),
-            "Latent Kit".into(),
-            "kit.vst3".into(),
-            None,
-            true,
-            Box::new(proc),
-        );
+        let (handle, source) = DrumVstLiveHandle::new("vst3-wrap-lat".into(), "Latent Kit".into(), "kit.vst3".into(), None, true, Box::new(proc));
         handle.set_schedule(cues);
         let mut mixer = dawsu_audio::Mixer::new(48_000);
         mixer.limiter_enabled = false;
@@ -659,10 +546,7 @@ mod tests {
     fn forward_skip_shorter_than_latency_fires_each_cue_once() {
         // Skip 200..205 with 10 ms latency: the lookahead before the jump already fired the cue at
         // 207 (and 203 inside the span); the jump to 205 must not send 207 again. 212 is a control.
-        let cues = vec![
-            DrumMidiCue { at_ms: 207.0, note: 36, velocity: 100 },
-            DrumMidiCue { at_ms: 212.0, note: 40, velocity: 100 },
-        ];
+        let cues = vec![DrumMidiCue { at_ms: 207.0, note: 36, velocity: 100 }, DrumMidiCue { at_ms: 212.0, note: 40, velocity: 100 }];
         // 150..200, then 205..232: 29 × 128 frames = 77.3 ms.
         let (counts, _) = record_through_cycle((205.0, 200.0), 150.0, 29, cues);
         for note in [36, 40] {
@@ -706,14 +590,7 @@ mod tests {
 
         for speed in [0.75_f64, 1.5_f64] {
             let (proc, calls) = RecordingProcessor::new(0.0);
-            let (handle, mut source) = DrumVstLiveHandle::new(
-                "vst3-jitter".into(),
-                "Test Kit".into(),
-                "kit.vst3".into(),
-                None,
-                true,
-                Box::new(proc),
-            );
+            let (handle, mut source) = DrumVstLiveHandle::new("vst3-jitter".into(), "Test Kit".into(), "kit.vst3".into(), None, true, Box::new(proc));
 
             let block_ms = FRAMES as f64 * speed * 1000.0 / SAMPLE_RATE as f64;
             // Place cues near block boundaries (including inside the +-3 ms jitter band) and mid-block.
@@ -738,11 +615,7 @@ mod tests {
             let total_blocks = (max_at_ms / block_ms).ceil() as usize + 2;
             for block_idx in 0..total_blocks {
                 let nominal = block_idx as f64 * block_ms;
-                let jitter = if block_idx == 0 {
-                    0.0
-                } else {
-                    jitter_pattern[block_idx % jitter_pattern.len()]
-                };
+                let jitter = if block_idx == 0 { 0.0 } else { jitter_pattern[block_idx % jitter_pattern.len()] };
                 let pos = (nominal + jitter).max(0.0);
                 source.process_timeline_block(&mut l, &mut r, SAMPLE_RATE, true, pos, speed);
             }
@@ -757,10 +630,7 @@ mod tests {
             }
 
             for ((note, velocity), count) in &note_on_counts {
-                assert_eq!(
-                    *count, 1,
-                    "speed={speed}: expected cue (note={note}, vel={velocity}) to fire once, got {count}"
-                );
+                assert_eq!(*count, 1, "speed={speed}: expected cue (note={note}, vel={velocity}) to fire once, got {count}");
             }
         }
     }
@@ -770,14 +640,7 @@ mod tests {
         const SAMPLE_RATE: u32 = 44_100;
         const FRAMES: usize = 512;
         let (proc, calls) = RecordingProcessor::new(0.0);
-        let (handle, mut source) = DrumVstLiveHandle::new(
-            "vst3-sort".into(),
-            "Test Kit".into(),
-            "kit.vst3".into(),
-            None,
-            true,
-            Box::new(proc),
-        );
+        let (handle, mut source) = DrumVstLiveHandle::new("vst3-sort".into(), "Test Kit".into(), "kit.vst3".into(), None, true, Box::new(proc));
 
         let block_ms = FRAMES as f64 * 1000.0 / SAMPLE_RATE as f64;
         // Block 0: trigger 12 notes so `active_releases` holds pending Note Offs expiring in block 8.
@@ -800,14 +663,7 @@ mod tests {
         let mut l = [0.0f32; FRAMES];
         let mut r = [0.0f32; FRAMES];
         for block_idx in 0..8 {
-            source.process_timeline_block(
-                &mut l,
-                &mut r,
-                SAMPLE_RATE,
-                true,
-                block_idx as f64 * block_ms,
-                1.0,
-            );
+            source.process_timeline_block(&mut l, &mut r, SAMPLE_RATE, true, block_idx as f64 * block_ms, 1.0);
         }
 
         // Queue previews at offset 0 on already-active notes so Note Off + Note On appear at offset 0 too.
@@ -817,15 +673,8 @@ mod tests {
 
         let recorded = calls.lock().unwrap();
         let block8_events = &recorded[8];
-        assert!(
-            block8_events.len() > 30,
-            "expected > 30 events in block 8, got {}",
-            block8_events.len()
-        );
-        assert!(
-            block8_events.windows(2).all(|w| w[0].offset <= w[1].offset),
-            "events must be sorted by non-decreasing offset: {block8_events:?}"
-        );
+        assert!(block8_events.len() > 30, "expected > 30 events in block 8, got {}", block8_events.len());
+        assert!(block8_events.windows(2).all(|w| w[0].offset <= w[1].offset), "events must be sorted by non-decreasing offset: {block8_events:?}");
 
         // Verify that for every retriggered note at the same offset, Note Off precedes Note On.
         for note in 36..48u8 {
@@ -837,10 +686,7 @@ mod tests {
                 if statuses.contains(&NOTE_OFF_CH10) && statuses.contains(&NOTE_ON_CH10) {
                     let first_off = statuses.iter().position(|&s| s == NOTE_OFF_CH10).unwrap();
                     let first_on = statuses.iter().position(|&s| s == NOTE_ON_CH10).unwrap();
-                    assert!(
-                        first_off < first_on,
-                        "note {note} at offset {offset}: Note Off must precede Note On, got {statuses:?}"
-                    );
+                    assert!(first_off < first_on, "note {note} at offset {offset}: Note Off must precede Note On, got {statuses:?}");
                 }
             }
         }
@@ -848,34 +694,19 @@ mod tests {
 
     #[test]
     fn skin_defaults_match_v3_1_4() {
-        let mk = |sound| SampleIdentity::Standard {
-            set: SampleSet::Normal,
-            sound: Sound::Hit(sound),
-            index: CustomIndex::new(0),
-        };
+        let mk = |sound| SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(sound), index: CustomIndex::new(0) };
         assert_eq!(default_skin_midi_note(&mk(Hitsound::Normal)), Some(36));
         assert_eq!(default_skin_midi_note(&mk(Hitsound::Clap)), Some(38));
         assert_eq!(default_skin_midi_note(&mk(Hitsound::Whistle)), Some(42));
         assert_eq!(default_skin_midi_note(&mk(Hitsound::Finish)), Some(49));
-        let custom = SampleIdentity::Standard {
-            set: SampleSet::Normal,
-            sound: Sound::Hit(Hitsound::Normal),
-            index: CustomIndex::new(2),
-        };
+        let custom = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(2) };
         assert_eq!(default_skin_midi_note(&custom), None);
     }
 
     #[test]
     fn bypass_and_cycle_reset_flush_active_notes_before_next_trigger() {
         let (proc, calls) = RecordingProcessor::new(0.25);
-        let (handle, mut source) = DrumVstLiveHandle::new(
-            "vst3-flush".into(),
-            "Test Kit".into(),
-            "kit.vst3".into(),
-            None,
-            true,
-            Box::new(proc),
-        );
+        let (handle, mut source) = DrumVstLiveHandle::new("vst3-flush".into(), "Test Kit".into(), "kit.vst3".into(), None, true, Box::new(proc));
         handle.set_schedule(vec![DrumMidiCue { at_ms: 100.0, note: 36, velocity: 110 }]);
         let mut l = [0.0f32; 512];
         let mut r = [0.0f32; 512];
@@ -915,13 +746,7 @@ mod tests {
             events: Arc<Mutex<Vec<Vec<ShmEvent>>>>,
         }
         impl DrumBlockProcessor for LatentProcessor {
-            fn process_block(
-                &mut self,
-                _sample_rate: f64,
-                events: &[ShmEvent],
-                left: &mut [f32],
-                right: &mut [f32],
-            ) -> bool {
+            fn process_block(&mut self, _sample_rate: f64, events: &[ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
                 self.events.lock().unwrap().push(events.to_vec());
                 left.fill(0.0);
                 right.fill(0.0);
@@ -936,14 +761,7 @@ mod tests {
             latency: 480, // 10.0 ms at 48 kHz
             events: events.clone(),
         };
-        let (handle, mut source) = DrumVstLiveHandle::new(
-            "vst3-pdc".into(),
-            "Latent Kit".into(),
-            "kit.vst3".into(),
-            None,
-            true,
-            Box::new(proc),
-        );
+        let (handle, mut source) = DrumVstLiveHandle::new("vst3-pdc".into(), "Latent Kit".into(), "kit.vst3".into(), None, true, Box::new(proc));
         handle.set_schedule(vec![DrumMidiCue { at_ms: 100.0, note: 24, velocity: 110 }]);
         let mut l = [0.0f32; 480];
         let mut r = [0.0f32; 480];
@@ -961,14 +779,7 @@ mod tests {
     #[test]
     fn stop_transition_flushes_timeline_and_preserves_live_preview_note_and_release() {
         let (proc, calls) = RecordingProcessor::new(0.25);
-        let (handle, mut source) = DrumVstLiveHandle::new(
-            "vst3-stop-preview".into(),
-            "Test Kit".into(),
-            "kit.vst3".into(),
-            None,
-            true,
-            Box::new(proc),
-        );
+        let (handle, mut source) = DrumVstLiveHandle::new("vst3-stop-preview".into(), "Test Kit".into(), "kit.vst3".into(), None, true, Box::new(proc));
         handle.set_schedule(vec![DrumMidiCue { at_ms: 0.0, note: 36, velocity: 110 }]);
         let mut l = [0.0f32; 512];
         let mut r = [0.0f32; 512];
@@ -987,18 +798,9 @@ mod tests {
 
         let recorded = calls.lock().unwrap();
         let stop_block = &recorded[1];
-        assert!(
-            stop_block.iter().any(|e| e.status == NOTE_OFF_CH10 && e.data1 == 36),
-            "stop block must flush active timeline note 36: {stop_block:?}"
-        );
-        assert!(
-            stop_block.iter().any(|e| e.status == CC_CH10 && e.data1 == 64 && e.data2 == 0),
-            "stop block must emit CC 64 = 0: {stop_block:?}"
-        );
-        assert!(
-            stop_block.iter().any(|e| e.status == CC_CH10 && e.data1 == CC_ALL_NOTES_OFF),
-            "stop block must emit CC 123 = 0: {stop_block:?}"
-        );
+        assert!(stop_block.iter().any(|e| e.status == NOTE_OFF_CH10 && e.data1 == 36), "stop block must flush active timeline note 36: {stop_block:?}");
+        assert!(stop_block.iter().any(|e| e.status == CC_CH10 && e.data1 == 64 && e.data2 == 0), "stop block must emit CC 64 = 0: {stop_block:?}");
+        assert!(stop_block.iter().any(|e| e.status == CC_CH10 && e.data1 == CC_ALL_NOTES_OFF), "stop block must emit CC 123 = 0: {stop_block:?}");
         assert_eq!(
             stop_block.last().map(|e| (e.status, e.data1)),
             Some((NOTE_ON_CH10, 38)),

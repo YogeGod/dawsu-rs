@@ -85,8 +85,21 @@ pub fn lane_shades(colour: Option<&str>) -> LaneShades {
 
 /// The Inspector's name for a picked colour, by its OKLCH hue (v3 8b); near-grey has none.
 pub fn tint_name(colour: &str) -> &'static str {
-    const BANDS: [(f64, &str); 13] = [(40.0, "Red"), (70.0, "Orange"), (100.0, "Amber"), (125.0, "Yellow"), (145.0, "Lime"), (165.0, "Green"),
-        (190.0, "Teal"), (220.0, "Cyan"), (255.0, "Blue"), (285.0, "Indigo"), (315.0, "Violet"), (340.0, "Magenta"), (361.0, "Pink")];
+    const BANDS: [(f64, &str); 13] = [
+        (40.0, "Red"),
+        (70.0, "Orange"),
+        (100.0, "Amber"),
+        (125.0, "Yellow"),
+        (145.0, "Lime"),
+        (165.0, "Green"),
+        (190.0, "Teal"),
+        (220.0, "Cyan"),
+        (255.0, "Blue"),
+        (285.0, "Indigo"),
+        (315.0, "Violet"),
+        (340.0, "Magenta"),
+        (361.0, "Pink"),
+    ];
     let [_, chroma, hue] = to_oklch(&colour.to_lowercase());
     if chroma < 0.02 {
         return "Grey";
@@ -487,9 +500,23 @@ mod tests {
     fn colours_match_the_js() {
         assert_eq!(lane_grey(), "#9e9e9e");
         assert_eq!(mix_into_canvas(&lane_grey(), 0.0, CANVAS), CANVAS);
-        assert_eq!(palette(), ["#d04932", "#db642b", "#d78628", "#deab27", "#c9bc30", "#a6be32", "#70be3d", "#44ba4b", "#23b76c", "#21af91", "#24abb2", "#289dc9", "#388ada", "#5776d4", "#7464ce", "#945ac5", "#b751bb", "#cc50a2", "#b0412e", "#b95728", "#b57326", "#bb9125", "#aa9f2c", "#8da12e", "#61a137", "#3d9e43", "#229b5e", "#20957c", "#239197", "#2686aa", "#3376b8", "#4c66b3", "#6457ae", "#7e4fa7", "#9b479e", "#ac478a", "#91392b", "#984b26", "#966124", "#9a7923", "#8d8429", "#76862b", "#538632", "#36833b", "#218150", "#1f7c68", "#21797e", "#24708d", "#2e6498", "#435794", "#554b90", "#6a458a", "#813f84", "#8f3e73", "#74342a", "#794126", "#775125", "#7a6224", "#706a29", "#606b2a", "#476b2f", "#326935", "#226845", "#226456", "#236266", "#255c70", "#2c5378", "#3b4976", "#494173", "#583c6f", "#68386a", "#72385e"]);
+        assert_eq!(
+            palette(),
+            [
+                "#d04932", "#db642b", "#d78628", "#deab27", "#c9bc30", "#a6be32", "#70be3d", "#44ba4b", "#23b76c", "#21af91", "#24abb2", "#289dc9", "#388ada",
+                "#5776d4", "#7464ce", "#945ac5", "#b751bb", "#cc50a2", "#b0412e", "#b95728", "#b57326", "#bb9125", "#aa9f2c", "#8da12e", "#61a137", "#3d9e43",
+                "#229b5e", "#20957c", "#239197", "#2686aa", "#3376b8", "#4c66b3", "#6457ae", "#7e4fa7", "#9b479e", "#ac478a", "#91392b", "#984b26", "#966124",
+                "#9a7923", "#8d8429", "#76862b", "#538632", "#36833b", "#218150", "#1f7c68", "#21797e", "#24708d", "#2e6498", "#435794", "#554b90", "#6a458a",
+                "#813f84", "#8f3e73", "#74342a", "#794126", "#775125", "#7a6224", "#706a29", "#606b2a", "#476b2f", "#326935", "#226845", "#226456", "#236266",
+                "#255c70", "#2c5378", "#3b4976", "#494173", "#583c6f", "#68386a", "#72385e"
+            ]
+        );
         for (colour, [strip, tile, header, hover, selected]) in SHADES {
-            assert_eq!(lane_shades(colour), LaneShades { strip: strip.into(), tile: tile.into(), header: header.into(), hover: hover.into(), selected: selected.into() }, "{colour:?}");
+            assert_eq!(
+                lane_shades(colour),
+                LaneShades { strip: strip.into(), tile: tile.into(), header: header.into(), hover: hover.into(), selected: selected.into() },
+                "{colour:?}"
+            );
         }
         for (colour, name) in TINTS {
             assert_eq!(tint_name(colour), name, "{colour}");

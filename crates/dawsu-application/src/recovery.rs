@@ -2,10 +2,7 @@
 
 use super::{Document, compile_snapshot};
 use dawsu_editor::EditHistory;
-use dawsu_foundation::{
-    CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound,
-    digest::sha256_hex, safe_write,
-};
+use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound, digest::sha256_hex, safe_write};
 use dawsu_hitsounding::{Hitsounds, MomentId};
 use serde::{Deserialize, Serialize, de};
 use std::{
@@ -13,8 +10,9 @@ use std::{
     io::{BufReader, ErrorKind},
     path::{Path, PathBuf},
     sync::{
-        Arc, mpsc,
+        Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc,
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -44,9 +42,7 @@ pub fn autosave_due(last: Option<Instant>, now: Instant, interval_secs: u32) -> 
     if interval_secs == 0 {
         return false;
     }
-    last.is_none_or(|last| {
-        now.saturating_duration_since(last) >= Duration::from_secs(u64::from(interval_secs))
-    })
+    last.is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_secs(u64::from(interval_secs)))
 }
 
 /// What a recovery copy holds: the edit, the pending files and the HS mode it was taken at.
@@ -276,15 +272,9 @@ fn pending_list(document: &Document) -> Vec<crate::pending::PendingSample> {
 }
 
 impl Checkpoint {
-
     pub(super) fn new(document: &Document) -> Self {
-        let metadata = |key: &str, fallback: &str| {
-            document
-                .file
-                .value("Metadata", key)
-                .filter(|name| !name.trim().is_empty())
-                .unwrap_or_else(|| fallback.to_owned())
-        };
+        let metadata =
+            |key: &str, fallback: &str| document.file.value("Metadata", key).filter(|name| !name.trim().is_empty()).unwrap_or_else(|| fallback.to_owned());
         Self {
             revision: document.composer.history.version(),
             pending_revision: document.pending.revision(),
@@ -309,20 +299,22 @@ impl Checkpoint {
     ) -> Self {
         let mut checkpoint = Self::new(document);
         let original = document.compile_base.original_bytes();
-        let mixed = mixed.map(|target| {
-            target
-                .moments()
-                .iter()
-                .enumerate()
-                .filter(|(_, m)| m.is_changed())
-                .map(|(index, m)| MixedMoment {
-                    index,
-                    time_bits: m.time().ms().to_bits(),
-                    volume: m.volume(),
-                    hits: m.hits().cloned().map(Sample).collect(),
-                })
-                .collect()
-        }).unwrap_or_default();
+        let mixed = mixed
+            .map(|target| {
+                target
+                    .moments()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| m.is_changed())
+                    .map(|(index, m)| MixedMoment {
+                        index,
+                        time_bits: m.time().ms().to_bits(),
+                        volume: m.volume(),
+                        hits: m.hits().cloned().map(Sample).collect(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         checkpoint.last_save = Some(Arc::new(LastSave {
             original: (original != document.file.original_bytes()).then(|| original.to_vec()),
             hits: WorkingHits::capture(hits),
@@ -343,9 +335,7 @@ impl Checkpoint {
             self.pending_revision = document.pending.revision();
         }
         let history = &document.composer.history;
-        if !history.is_transaction_open()
-            && (self.revision != history.version() || self.working.hs_mode != document.hs_mode)
-        {
+        if !history.is_transaction_open() && (self.revision != history.version() || self.working.hs_mode != document.hs_mode) {
             self.working = WorkingSnapshot::capture(document);
             self.revision = history.version();
         }
@@ -360,15 +350,8 @@ impl Checkpoint {
     }
 
     /// As [`Self::write`]; `before_create` runs right before the file is created and can stop it.
-    pub(super) fn write_with(
-        &self,
-        root: &Path,
-        before_create: impl FnOnce() -> Result<(), String>,
-    ) -> Result<RecoveryOffer, String> {
-        let created_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|error| error.to_string())?
-            .as_millis() as u64;
+    pub(super) fn write_with(&self, root: &Path, before_create: impl FnOnce() -> Result<(), String>) -> Result<RecoveryOffer, String> {
+        let created_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| error.to_string())?.as_millis() as u64;
         let id = format!(
             "{} - {} - {created_ms}-{}-{}.json",
             filename_part(&self.mapset),
@@ -384,22 +367,13 @@ impl Checkpoint {
             working: self.working.to_working(),
             pending: &self.pending,
         };
-        let record = Record {
-            version: VERSION,
-            offer: RecoveryOffer {
-                id,
-                mapset: self.mapset.clone(),
-                difficulty: self.difficulty.clone(),
-                created_ms,
-            },
-            checkpoint,
-        };
+        let record =
+            Record { version: VERSION, offer: RecoveryOffer { id, mapset: self.mapset.clone(), difficulty: self.difficulty.clone(), created_ms }, checkpoint };
         let directory = root.join("recovery");
         fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         let bytes = serde_json::to_vec(&record).map_err(|error| error.to_string())?;
         before_create()?;
-        safe_write::create(&directory.join(&record.offer.id), &bytes)
-            .map_err(|error| error.to_string())?;
+        safe_write::create(&directory.join(&record.offer.id), &bytes).map_err(|error| error.to_string())?;
         Ok(record.offer)
     }
 }
@@ -427,31 +401,15 @@ impl WorkingSnapshot {
 impl WorkingHits {
     fn capture(hits: &Hitsounds) -> Self {
         Self {
-            lanes: hits
-                .lanes()
-                .iter()
-                .map(|lane| Sample(lane.identity.clone()))
-                .collect(),
+            lanes: hits.lanes().iter().map(|lane| Sample(lane.identity.clone())).collect(),
             moments: hits
                 .moments()
                 .iter()
                 .map(|moment| {
                     let volume = moment.volume();
-                    let volumes: Vec<i32> = moment
-                        .hits()
-                        .map(|lane| moment.hit_volume(lane))
-                        .collect();
-                    let hit_volumes = if volumes.iter().any(|&v| v != volume) {
-                        volumes
-                    } else {
-                        Vec::new()
-                    };
-                    WorkingMoment {
-                        time_bits: moment.time().ms().to_bits(),
-                        volume,
-                        hits: moment.hits().cloned().map(Sample).collect(),
-                        hit_volumes,
-                    }
+                    let volumes: Vec<i32> = moment.hits().map(|lane| moment.hit_volume(lane)).collect();
+                    let hit_volumes = if volumes.iter().any(|&v| v != volume) { volumes } else { Vec::new() };
+                    WorkingMoment { time_bits: moment.time().ms().to_bits(), volume, hits: moment.hits().cloned().map(Sample).collect(), hit_volumes }
                 })
                 .collect(),
             placements: hits
@@ -464,9 +422,11 @@ impl WorkingHits {
                     accepted_digest: p.accepted_digest.clone(),
                     moment: p.moment.0,
                     gain: p.gain,
-                    applied: p.applied.iter().map(|a| WorkingApplied {
-                        member_id: a.member_id.clone(), lane: Sample(a.lane.clone()), volume: a.volume, added: a.added,
-                    }).collect(),
+                    applied: p
+                        .applied
+                        .iter()
+                        .map(|a| WorkingApplied { member_id: a.member_id.clone(), lane: Sample(a.lane.clone()), volume: a.volume, added: a.added })
+                        .collect(),
                 })
                 .collect(),
         }
@@ -520,17 +480,29 @@ impl WorkingHits {
                 base.remove_hit(MomentId(0), lane);
             }
         }
-        base.restore_placements(self.placements.iter().map(|p| dawsu_hitsounding::sound_sets::SoundSetPlacement {
-            id: p.id,
-            set_id: p.set_id.clone(),
-            set_digest: p.set_digest.clone(),
-            accepted_digest: p.accepted_digest.clone(),
-            moment: MomentId(p.moment),
-            gain: p.gain,
-            applied: p.applied.iter().map(|a| dawsu_hitsounding::sound_sets::Applied {
-                member_id: a.member_id.clone(), lane: a.lane.0.clone(), volume: a.volume, added: a.added,
-            }).collect(),
-        }).collect());
+        base.restore_placements(
+            self.placements
+                .iter()
+                .map(|p| dawsu_hitsounding::sound_sets::SoundSetPlacement {
+                    id: p.id,
+                    set_id: p.set_id.clone(),
+                    set_digest: p.set_digest.clone(),
+                    accepted_digest: p.accepted_digest.clone(),
+                    moment: MomentId(p.moment),
+                    gain: p.gain,
+                    applied: p
+                        .applied
+                        .iter()
+                        .map(|a| dawsu_hitsounding::sound_sets::Applied {
+                            member_id: a.member_id.clone(),
+                            lane: a.lane.0.clone(),
+                            volume: a.volume,
+                            added: a.added,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        );
         Ok(base)
     }
 }
@@ -554,9 +526,7 @@ impl RecoveryCopy {
 
     pub(super) fn verify_source(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
         if path != self.source() {
-            return Err(
-                "The difficulty has moved. Put it back at its original path and retry. Use Discard to remove this card.".into(),
-            );
+            return Err("The difficulty has moved. Put it back at its original path and retry. Use Discard to remove this card.".into());
         }
         if sha256_hex(bytes) != self.checkpoint.digest {
             return Err("The difficulty changed on disk. The recovery copy was kept. Use Discard to remove this card.".into());
@@ -564,27 +534,14 @@ impl RecoveryCopy {
         Ok(())
     }
 
-    pub(super) fn apply(
-        &self,
-        document: &mut Document,
-        loose_hits_saved_in_project: bool,
-        cancel: &AtomicBool,
-    ) -> Result<(), String> {
+    pub(super) fn apply(&self, document: &mut Document, loose_hits_saved_in_project: bool, cancel: &AtomicBool) -> Result<(), String> {
         let working = &self.checkpoint.working;
         let base = document.composer.hitsounds();
         let restored = working.hits.apply(base.clone(), cancel)?;
         let saved = if let Some(last_save) = &self.checkpoint.last_save {
-            let reproduce_err = || -> Result<(), String> {
-                Err("The recovery copy could not reproduce the last saved difficulty.".into())
-            };
+            let reproduce_err = || -> Result<(), String> { Err("The recovery copy could not reproduce the last saved difficulty.".into()) };
             let hits = last_save.hits.apply(base.clone(), cancel)?;
-            let (mut file, problems) = compile_snapshot(
-                document,
-                &hits,
-                last_save.hs_mode,
-                loose_hits_saved_in_project,
-                &|| cancel.load(Ordering::Relaxed),
-            )?;
+            let (mut file, problems) = compile_snapshot(document, &hits, last_save.hs_mode, loose_hits_saved_in_project, &|| cancel.load(Ordering::Relaxed))?;
             // Save places mixes on green lines in both modes.
             let placement = dawsu_hitsounding::Placement::GreenLines;
             if last_save.mixed.is_empty() {
@@ -592,16 +549,10 @@ impl RecoveryCopy {
                     reproduce_err()?;
                 }
             } else {
-                if problems
-                    .iter()
-                    .any(|p| !crate::mixes::can_render(p, placement))
-                {
+                if problems.iter().any(|p| !crate::mixes::can_render(p, placement)) {
                     reproduce_err()?;
                 }
-                let problem_places: std::collections::BTreeSet<_> = problems
-                    .iter()
-                    .filter_map(|p| crate::mixes::mix_place(p.place))
-                    .collect();
+                let problem_places: std::collections::BTreeSet<_> = problems.iter().filter_map(|p| crate::mixes::mix_place(p.place)).collect();
                 if problem_places.is_empty() {
                     reproduce_err()?;
                 }
@@ -609,12 +560,7 @@ impl RecoveryCopy {
                 target_files.extend(self.checkpoint.pending.iter().map(|p| p.name.clone()));
                 target_files.sort();
                 target_files.dedup();
-                let mut target = match dawsu_hitsounding::decompile(
-                    &file,
-                    &target_files,
-                    &|| cancel.load(Ordering::Relaxed),
-                    &mut |_, _| {},
-                ) {
+                let mut target = match dawsu_hitsounding::decompile(&file, &target_files, &|| cancel.load(Ordering::Relaxed), &mut |_, _| {}) {
                     dawsu_hitsounding::Decompiled::Done(target) => target,
                     dawsu_hitsounding::Decompiled::Cancelled => {
                         return Err("Restore cancelled.".into());
@@ -640,28 +586,13 @@ impl RecoveryCopy {
                     if !problem_places.contains(&place) || !applied_places.insert(place) {
                         reproduce_err()?;
                     }
-                    crate::mixes::replace_moment_with_volume(
-                        &mut target,
-                        MomentId(m.index),
-                        m.hits.iter().map(|s| s.0.clone()),
-                        m.volume,
-                    );
+                    crate::mixes::replace_moment_with_volume(&mut target, MomentId(m.index), m.hits.iter().map(|s| s.0.clone()), m.volume);
                 }
                 if applied_places.len() != problem_places.len() {
                     reproduce_err()?;
                 }
-                file = match dawsu_hitsounding::compile(
-                    &file,
-                    &target,
-                    placement,
-                    &|| cancel.load(Ordering::Relaxed),
-                    &mut |_, _| {},
-                ) {
-                    dawsu_hitsounding::Compiled::Done { file, problems }
-                        if problems.is_empty() =>
-                    {
-                        file
-                    }
+                file = match dawsu_hitsounding::compile(&file, &target, placement, &|| cancel.load(Ordering::Relaxed), &mut |_, _| {}) {
+                    dawsu_hitsounding::Compiled::Done { file, problems } if problems.is_empty() => file,
                     dawsu_hitsounding::Compiled::Done { .. } => {
                         reproduce_err()?;
                         unreachable!();
@@ -690,9 +621,7 @@ impl RecoveryCopy {
 
         if working.dirty {
             document.composer.history = EditHistory::new(saved);
-            document
-                .composer
-                .apply("Restore recovery copy", |hits| *hits = restored);
+            document.composer.apply("Restore recovery copy", |hits| *hits = restored);
         } else {
             document.composer.history = EditHistory::new(restored);
         }
@@ -708,33 +637,13 @@ impl RecoveryCopy {
 }
 
 fn filename_part(value: &str) -> String {
-    let safe: String = value
-        .chars()
-        .take(24)
-        .map(|c| {
-            if c.is_alphanumeric() || c == ' ' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
+    let safe: String = value.chars().take(24).map(|c| if c.is_alphanumeric() || c == ' ' { c } else { '-' }).collect();
     let safe = safe.trim_matches([' ', '-']);
-    if safe.is_empty() {
-        "untitled".into()
-    } else {
-        safe.into()
-    }
+    if safe.is_empty() { "untitled".into() } else { safe.into() }
 }
 
 fn valid_id(id: &str) -> bool {
-    id.strip_suffix(".json").is_some_and(|name| {
-        !name.is_empty()
-            && name.len() <= 250
-            && name
-                .chars()
-                .all(|c| c.is_alphanumeric() || c == ' ' || c == '-')
-    })
+    id.strip_suffix(".json").is_some_and(|name| !name.is_empty() && name.len() <= 250 && name.chars().all(|c| c.is_alphanumeric() || c == ' ' || c == '-'))
 }
 
 pub(super) fn pending_path(root: &Path, id: &str) -> Result<PathBuf, String> {
@@ -749,10 +658,7 @@ pub(super) fn archive(root: &Path, id: &str) -> Result<(), String> {
     let directory = root.join("recovery").join("archive");
     fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
     let destination = directory.join(id);
-    if destination
-        .try_exists()
-        .map_err(|error| error.to_string())?
-    {
+    if destination.try_exists().map_err(|error| error.to_string())? {
         return Err("The archive already contains a copy with this name.".into());
     }
     fs::rename(source, destination).map_err(|error| error.to_string())
@@ -760,13 +666,9 @@ pub(super) fn archive(root: &Path, id: &str) -> Result<(), String> {
 
 fn read_record<T: de::DeserializeOwned>(path: &Path) -> Result<Record<T>, String> {
     let file = File::open(path).map_err(|error| format!("Opening the recovery copy: {error}"))?;
-    let record: Record<T> = serde_json::from_reader(BufReader::new(file))
-        .map_err(|error| format!("Reading the recovery copy: {error}"))?;
+    let record: Record<T> = serde_json::from_reader(BufReader::new(file)).map_err(|error| format!("Reading the recovery copy: {error}"))?;
     if record.version != VERSION {
-        return Err(format!(
-            "Unsupported recovery copy version {}.",
-            record.version
-        ));
+        return Err(format!("Unsupported recovery copy version {}.", record.version));
     }
     if path.file_name().and_then(|name| name.to_str()) != Some(record.offer.id.as_str()) {
         return Err("The recovery copy has the wrong identifier.".into());
@@ -781,11 +683,7 @@ pub(super) fn read_copy(path: &Path) -> Result<RecoveryCopy, String> {
     }
     let copy: RecoveryCopy = read_record(path)?;
     let source = copy.source();
-    if !source.is_absolute()
-        || !source
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("osu"))
-    {
+    if !source.is_absolute() || !source.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("osu")) {
         return Err("Invalid source path in the recovery copy.".into());
     }
     Ok(copy)
@@ -807,12 +705,7 @@ pub(super) fn offers(root: &Path) -> Result<Vec<RecoveryOffer>, String> {
             offers.push(record.offer);
         }
     }
-    offers.sort_by(|left, right| {
-        right
-            .created_ms
-            .cmp(&left.created_ms)
-            .then_with(|| left.id.cmp(&right.id))
-    });
+    offers.sort_by(|left, right| right.created_ms.cmp(&left.created_ms).then_with(|| left.id.cmp(&right.id)));
     Ok(offers)
 }
 
@@ -820,7 +713,9 @@ impl WorkingHits {
     /// The samples its hits play. Its lanes are left out on purpose: a lane with no hit keeps no
     /// file in the mapset, in a recovery copy as in the open difficulty (Yoge, 2026-11-21).
     fn samples(&self) -> impl Iterator<Item = &SampleIdentity> {
-        self.moments.iter().flat_map(|moment| &moment.hits)
+        self.moments
+            .iter()
+            .flat_map(|moment| &moment.hits)
             .chain(self.placements.iter().flat_map(|placement| placement.applied.iter().map(|applied| &applied.lane)))
             .map(|sample| &sample.0)
     }
@@ -830,12 +725,8 @@ impl WorkingHits {
 /// could belong to any mapset: it is an error that names the copy.
 pub(super) fn mapset_copies(data_root: &Path, mapset: &Path) -> Result<Vec<RecoveryCopy>, String> {
     let Ok(entries) = fs::read_dir(data_root.join("recovery")) else { return Ok(Vec::new()) };
-    let same = |folder: &Path| folder == mapset
-        || folder.canonicalize().ok().zip(mapset.canonicalize().ok()).is_some_and(|(a, b)| a == b);
-    let paths = entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_str().is_some_and(valid_id))
-        .map(|entry| entry.path());
+    let same = |folder: &Path| folder == mapset || folder.canonicalize().ok().zip(mapset.canonicalize().ok()).is_some_and(|(a, b)| a == b);
+    let paths = entries.filter_map(Result::ok).filter(|entry| entry.file_name().to_str().is_some_and(valid_id)).map(|entry| entry.path());
     let mut out = Vec::new();
     for copy in read_listed_copies(paths)? {
         if copy.source().parent().is_some_and(same) {
@@ -867,10 +758,7 @@ pub(super) fn copies_play(data_root: &Path, mapset: &Path) -> Result<Vec<SampleI
     for copy in mapset_copies(data_root, mapset)? {
         let data = &copy.checkpoint;
         let saved = data.last_save.iter().flat_map(|save| {
-            save.hits
-                .samples()
-                .chain(save.drawn.iter().flat_map(WorkingHits::samples))
-                .chain(save.mixed.iter().flat_map(|m| m.hits.iter().map(|s| &s.0)))
+            save.hits.samples().chain(save.drawn.iter().flat_map(WorkingHits::samples)).chain(save.mixed.iter().flat_map(|m| m.hits.iter().map(|s| &s.0)))
         });
         out.extend(data.working.hits.samples().chain(saved).cloned());
         out.extend(data.pending.iter().map(|file| SampleIdentity::File(file.name.clone())));
@@ -898,57 +786,87 @@ mod tests {
                     original: save.original.clone(),
                     hits: WorkingHits {
                         lanes: save.hits.lanes.iter().map(|s| Sample(s.0.clone())).collect(),
-                        moments: save.hits.moments.iter().map(|m| WorkingMoment {
-                            time_bits: m.time_bits,
-                            volume: m.volume,
-                            hits: m.hits.iter().map(|s| Sample(s.0.clone())).collect(),
-                            hit_volumes: m.hit_volumes.clone(),
-                        }).collect(),
-                        placements: save.hits.placements.iter().map(|p| WorkingPlacement {
-                            id: p.id,
-                            set_id: p.set_id.clone(),
-                            set_digest: p.set_digest.clone(),
-                            accepted_digest: p.accepted_digest.clone(),
-                            moment: p.moment,
-                            gain: p.gain,
-                            applied: p.applied.iter().map(|a| WorkingApplied {
-                                member_id: a.member_id.clone(),
-                                lane: Sample(a.lane.0.clone()),
-                                volume: a.volume,
-                                added: a.added,
-                            }).collect(),
-                        }).collect(),
+                        moments: save
+                            .hits
+                            .moments
+                            .iter()
+                            .map(|m| WorkingMoment {
+                                time_bits: m.time_bits,
+                                volume: m.volume,
+                                hits: m.hits.iter().map(|s| Sample(s.0.clone())).collect(),
+                                hit_volumes: m.hit_volumes.clone(),
+                            })
+                            .collect(),
+                        placements: save
+                            .hits
+                            .placements
+                            .iter()
+                            .map(|p| WorkingPlacement {
+                                id: p.id,
+                                set_id: p.set_id.clone(),
+                                set_digest: p.set_digest.clone(),
+                                accepted_digest: p.accepted_digest.clone(),
+                                moment: p.moment,
+                                gain: p.gain,
+                                applied: p
+                                    .applied
+                                    .iter()
+                                    .map(|a| WorkingApplied {
+                                        member_id: a.member_id.clone(),
+                                        lane: Sample(a.lane.0.clone()),
+                                        volume: a.volume,
+                                        added: a.added,
+                                    })
+                                    .collect(),
+                            })
+                            .collect(),
                     },
                     hs_mode: save.hs_mode,
                     drawn: save.drawn.as_ref().map(|d| WorkingHits {
                         lanes: d.lanes.iter().map(|s| Sample(s.0.clone())).collect(),
-                        moments: d.moments.iter().map(|m| WorkingMoment {
+                        moments: d
+                            .moments
+                            .iter()
+                            .map(|m| WorkingMoment {
+                                time_bits: m.time_bits,
+                                volume: m.volume,
+                                hits: m.hits.iter().map(|s| Sample(s.0.clone())).collect(),
+                                hit_volumes: m.hit_volumes.clone(),
+                            })
+                            .collect(),
+                        placements: d
+                            .placements
+                            .iter()
+                            .map(|p| WorkingPlacement {
+                                id: p.id,
+                                set_id: p.set_id.clone(),
+                                set_digest: p.set_digest.clone(),
+                                accepted_digest: p.accepted_digest.clone(),
+                                moment: p.moment,
+                                gain: p.gain,
+                                applied: p
+                                    .applied
+                                    .iter()
+                                    .map(|a| WorkingApplied {
+                                        member_id: a.member_id.clone(),
+                                        lane: Sample(a.lane.0.clone()),
+                                        volume: a.volume,
+                                        added: a.added,
+                                    })
+                                    .collect(),
+                            })
+                            .collect(),
+                    }),
+                    mixed: save
+                        .mixed
+                        .iter()
+                        .map(|m| MixedMoment {
+                            index: m.index,
                             time_bits: m.time_bits,
                             volume: m.volume,
                             hits: m.hits.iter().map(|s| Sample(s.0.clone())).collect(),
-                            hit_volumes: m.hit_volumes.clone(),
-                        }).collect(),
-                        placements: d.placements.iter().map(|p| WorkingPlacement {
-                            id: p.id,
-                            set_id: p.set_id.clone(),
-                            set_digest: p.set_digest.clone(),
-                            accepted_digest: p.accepted_digest.clone(),
-                            moment: p.moment,
-                            gain: p.gain,
-                            applied: p.applied.iter().map(|a| WorkingApplied {
-                                member_id: a.member_id.clone(),
-                                lane: Sample(a.lane.0.clone()),
-                                volume: a.volume,
-                                added: a.added,
-                            }).collect(),
-                        }).collect(),
-                    }),
-                    mixed: save.mixed.iter().map(|m| MixedMoment {
-                        index: m.index,
-                        time_bits: m.time_bits,
-                        volume: m.volume,
-                        hits: m.hits.iter().map(|s| Sample(s.0.clone())).collect(),
-                    }).collect(),
+                        })
+                        .collect(),
                     cleaned_greenlines: save.cleaned_greenlines,
                 }),
                 working: Working {
@@ -1011,8 +929,7 @@ mod tests {
         // And check after_save with mixed target + cleaned_greenlines populated.
         let mut mixed_target = compiled.clone();
         mixed_target.set_volume(MomentId(0), 85);
-        let mut mixed_after_save =
-            Checkpoint::after_save(&document, &compiled, &drawn, Some(&mixed_target), true, document.hs_mode);
+        let mut mixed_after_save = Checkpoint::after_save(&document, &compiled, &drawn, Some(&mixed_target), true, document.hs_mode);
         mixed_after_save.refresh(&document);
 
         let offer = mixed_after_save.write(&data_root).unwrap();
@@ -1040,8 +957,21 @@ mod tests {
     #[test]
     fn autosave_interval_normalizes_to_the_nearest_choice_and_keeps_off() {
         let cases = [
-            (0, 0), (1, 15), (5, 15), (15, 15), (22, 15), (23, 30), (30, 30), (45, 30),
-            (46, 60), (60, 60), (90, 60), (91, 120), (120, 120), (999, 120), (u32::MAX, 120),
+            (0, 0),
+            (1, 15),
+            (5, 15),
+            (15, 15),
+            (22, 15),
+            (23, 30),
+            (30, 30),
+            (45, 30),
+            (46, 60),
+            (60, 60),
+            (90, 60),
+            (91, 120),
+            (120, 120),
+            (999, 120),
+            (u32::MAX, 120),
         ];
         for (input, expected) in cases {
             assert_eq!(normalize_autosave_interval_secs(input), expected, "{input}");

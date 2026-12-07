@@ -2,8 +2,8 @@
 //! objects), one row per lane that has hits with each hit a diamond in its volume's colour, the
 //! overview strip of the whole song, and the playhead.
 
-pub use crate::lanes::{LaneIcon, draw_lane_icon};
 use crate::lanes::{HeaderRow, header_rows, lane_caption, lane_sound};
+pub use crate::lanes::{LaneIcon, draw_lane_icon};
 use dawsu_application::{Application, drum_view::DrumRowSnapshot, view::SceneSnapshot};
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke};
 
@@ -93,7 +93,39 @@ pub(crate) struct RenderCache {
 
 impl Default for View {
     fn default() -> Self {
-        View { start_ms: 0.0, ms_per_px: 5.0, pressing: false, last_pointer: None, press_at: None, last_row: None, mixer: false, mixer_rect: None, snap_group: None, row_scroll: 0.0, middle_panning: false, card: Default::default(), show_waveform: true, sound_first: false, header_rects: Vec::new(), press_right: false, volume_stroke: false, vol_handles: Default::default(), last_lane_click: None, drop_geom: Default::default(), lane_reorder: None, folder_drag: None, song_height: crate::timeline_ux::SONG_H_DEFAULT, song_resizing: false, ruler_scrubbing: false, last_scrub_ms: None, ruler_axis: Default::default(), cycle_drag: None, zero_rect_retried: false, zoom_steps: 0, cache: RenderCache::default() }
+        View {
+            start_ms: 0.0,
+            ms_per_px: 5.0,
+            pressing: false,
+            last_pointer: None,
+            press_at: None,
+            last_row: None,
+            mixer: false,
+            mixer_rect: None,
+            snap_group: None,
+            row_scroll: 0.0,
+            middle_panning: false,
+            card: Default::default(),
+            show_waveform: true,
+            sound_first: false,
+            header_rects: Vec::new(),
+            press_right: false,
+            volume_stroke: false,
+            vol_handles: Default::default(),
+            last_lane_click: None,
+            drop_geom: Default::default(),
+            lane_reorder: None,
+            folder_drag: None,
+            song_height: crate::timeline_ux::SONG_H_DEFAULT,
+            song_resizing: false,
+            ruler_scrubbing: false,
+            last_scrub_ms: None,
+            ruler_axis: Default::default(),
+            cycle_drag: None,
+            zero_rect_retried: false,
+            zoom_steps: 0,
+            cache: RenderCache::default(),
+        }
     }
 }
 
@@ -276,7 +308,11 @@ fn finish(scene: &SceneSnapshot, mut rows: Vec<Row>) -> Lanes {
     let layout = scene.lane_layout.as_ref();
     fold_families(scene, &mut rows);
     // The default skin lanes left out of the scene's lane order (Tauri `hiddenSkinCount`).
-    let hidden_skin = if scene.lane_order.is_empty() { 0 } else { scene.lanes.iter().enumerate().filter(|(i, l)| !scene.lane_order.contains(i) && l.index == Some(0) && l.group.is_some()).count() };
+    let hidden_skin = if scene.lane_order.is_empty() {
+        0
+    } else {
+        scene.lanes.iter().enumerate().filter(|(i, l)| !scene.lane_order.contains(i) && l.index == Some(0) && l.group.is_some()).count()
+    };
     if layout.is_some_and(|l| l.plain_list()) {
         let header = (0..rows.len()).map(HeaderRow::Lane).collect();
         return Lanes { rows, header, hidden_skin, overview: overview_moments(scene) };
@@ -317,10 +353,14 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
             continue;
         };
         let members: Vec<usize> = if drum.rows.is_empty() { vec![primary] } else { drum.rows.iter().copied().filter(|&r| r < all.len()).collect() };
-        let mut hits: Vec<_> = members.iter().flat_map(|&m| {
-            let lane = &all[m];
-            (0..lane.hits_ms.len()).map(|i| (lane.hits_ms[i], lane.volumes[i], lane.selected[i], lane.gains[i], lane.on_object[i], lane.hit_colors.get(i).copied().flatten()))
-        }).collect();
+        let mut hits: Vec<_> = members
+            .iter()
+            .flat_map(|&m| {
+                let lane = &all[m];
+                (0..lane.hits_ms.len())
+                    .map(|i| (lane.hits_ms[i], lane.volumes[i], lane.selected[i], lane.gains[i], lane.on_object[i], lane.hit_colors.get(i).copied().flatten()))
+            })
+            .collect();
         hits.sort_by(|a, b| a.0.total_cmp(&b.0));
         let lane = &all[primary];
         let row = Row {
@@ -394,10 +434,17 @@ fn fold_families(scene: &SceneSnapshot, rows: &mut Vec<Row>) {
     for &(layer, main) in &folded {
         let from = &rows[layer];
         let from_key = from.colour_key.clone();
-        let moved: Vec<_> = (0..from.hits_ms.len()).map(|h| (from.hits_ms[h], from.volumes[h], from.selected[h], from.gains[h], from.on_object[h], from.hit_colors.get(h).copied().flatten())).collect();
+        let moved: Vec<_> = (0..from.hits_ms.len())
+            .map(|h| (from.hits_ms[h], from.volumes[h], from.selected[h], from.gains[h], from.on_object[h], from.hit_colors.get(h).copied().flatten()))
+            .collect();
         let head = &mut rows[main];
-        if !head.member_colour_keys.contains(&from_key) { head.member_colour_keys.push(from_key); }
-        let mut all: Vec<_> = (0..head.hits_ms.len()).map(|h| (head.hits_ms[h], head.volumes[h], head.selected[h], head.gains[h], head.on_object[h], head.hit_colors.get(h).copied().flatten())).chain(moved).collect();
+        if !head.member_colour_keys.contains(&from_key) {
+            head.member_colour_keys.push(from_key);
+        }
+        let mut all: Vec<_> = (0..head.hits_ms.len())
+            .map(|h| (head.hits_ms[h], head.volumes[h], head.selected[h], head.gains[h], head.on_object[h], head.hit_colors.get(h).copied().flatten()))
+            .chain(moved)
+            .collect();
         all.sort_by(|a, b| a.0.total_cmp(&b.0));
         head.hits_ms = all.iter().map(|h| h.0).collect();
         head.volumes = all.iter().map(|h| h.1).collect();
@@ -479,7 +526,38 @@ fn lane_rows(scene: &SceneSnapshot, visible: bool) -> Vec<Row> {
             let name = layout.and_then(|l| l.lane_name(&lane.colour_key)).map_or(sound.name, str::to_string);
             let caption = lane_caption(lane.sample.as_deref(), &name, false);
             let colour = layout.and_then(|l| l.lane_colour(&lane.colour_key)).map(str::to_string);
-            Row { scene_row, key: lane.key.clone(), members: vec![scene_row], keys: vec![lane.key.clone()], colour_key: lane.colour_key.clone(), member_colour_keys: vec![lane.colour_key.clone()], colour, name, caption, set: sound.set, icon: sound.icon, group: lane.group, muted: lane.muted, solo: lane.solo, family: lane.family.clone(), family_head: false, layer: false, can_add_layer: lane.can_add_layer, remove: Some(lane.can_delete), can_replace: lane.can_replace, default_name: lane.name.clone(), hit_count: lane.hit_count, source_key: lane.source_key.clone(), vst: vst_tag(lane.vst_routed, lane.vst_bypassed), hits_ms: Vec::new(), volumes: Vec::new(), gains: Vec::new(), on_object: Vec::new(), selected: Vec::new(), hit_colors: Vec::new() }
+            Row {
+                scene_row,
+                key: lane.key.clone(),
+                members: vec![scene_row],
+                keys: vec![lane.key.clone()],
+                colour_key: lane.colour_key.clone(),
+                member_colour_keys: vec![lane.colour_key.clone()],
+                colour,
+                name,
+                caption,
+                set: sound.set,
+                icon: sound.icon,
+                group: lane.group,
+                muted: lane.muted,
+                solo: lane.solo,
+                family: lane.family.clone(),
+                family_head: false,
+                layer: false,
+                can_add_layer: lane.can_add_layer,
+                remove: Some(lane.can_delete),
+                can_replace: lane.can_replace,
+                default_name: lane.name.clone(),
+                hit_count: lane.hit_count,
+                source_key: lane.source_key.clone(),
+                vst: vst_tag(lane.vst_routed, lane.vst_bypassed),
+                hits_ms: Vec::new(),
+                volumes: Vec::new(),
+                gains: Vec::new(),
+                on_object: Vec::new(),
+                selected: Vec::new(),
+                hit_colors: Vec::new(),
+            }
         })
         .collect();
     for ((time, volume, hits), (_, on_object)) in scene.moments.hits_by_time().zip(scene.moments.times()) {
@@ -535,11 +613,18 @@ pub fn nearest_hit_ms(lanes: &Lanes, ms: f64, scope: &[usize], tolerance: f64) -
     best.map(|b| b.1)
 }
 
-
 /// Tauri `timeline.js`'s grid pointer: on a lane (`scope`, its scene rows), a right press or a
 /// Select, Erase, Mute or Ramp press lands on the lane's nearest visible hit, and so do the
 /// right button's, Erase's and Mute's drags; otherwise the time stays where the pointer is.
-pub fn grid_hit_ms(lanes: &Lanes, ms: f64, scope: &[usize], ms_per_px: f64, phase: dawsu_application::PointerPhase, tool: dawsu_editor::tools::ToolKind, right: bool) -> f64 {
+pub fn grid_hit_ms(
+    lanes: &Lanes,
+    ms: f64,
+    scope: &[usize],
+    ms_per_px: f64,
+    phase: dawsu_application::PointerPhase,
+    tool: dawsu_editor::tools::ToolKind,
+    right: bool,
+) -> f64 {
     use dawsu_application::PointerPhase;
     use dawsu_editor::tools::ToolKind;
     let snaps = match phase {
@@ -607,7 +692,12 @@ pub struct Keys<'a> {
 pub enum Action {
     Seek(f64),
     /// A gesture on the ruler's cycle strip, committed on release (raw press and release times).
-    Ruler { gesture: dawsu_application::presentation::RulerGesture, from: f64, to: f64, bypass: bool },
+    Ruler {
+        gesture: dawsu_application::presentation::RulerGesture,
+        from: f64,
+        to: f64,
+        bypass: bool,
+    },
     /// Primary or secondary pointer pressed inside the timeline canvas (suspends `FollowMode` while playing).
     TimelineInteract,
     /// The wheel stepped the snap to 1/x.
@@ -636,27 +726,64 @@ pub enum Action {
     /// A sample-set folder's fold button.
     ToggleFolder(String),
     /// A beat step pad clicked: toggle the lane's hit at that time.
-    StepHit { row: usize, ms: f64 },
+    StepHit {
+        row: usize,
+        ms: f64,
+    },
     /// A Browser sample let go on a lane row (its scene row).
-    DropSample { row: usize, drag: crate::browser::SampleDrag },
+    DropSample {
+        row: usize,
+        drag: crate::browser::SampleDrag,
+    },
     /// A Browser library sample let go on empty timeline lane space to add as a new lane.
-    DropNewLaneSample { drag: crate::browser::SampleDrag },
+    DropNewLaneSample {
+        drag: crate::browser::SampleDrag,
+    },
     /// Vertical drag-to-reorder on lane headers committed on release.
-    ReorderLanes { moving_key: String, target_key: String, after: bool },
+    ReorderLanes {
+        moving_key: String,
+        target_key: String,
+        after: bool,
+    },
     /// A press, move or release on the lanes, for the editor's tools (`Application::pointer_in_view`):
     /// the time and scene row under the pointer (-1 off the lanes), and the rows on screen in order.
     /// `volume_lanes` are the rows the volume panel shows, which a stroke's volume edits keep to.
-    Pointer { phase: dawsu_application::PointerPhase, ms: f64, row: i32, x: f64, y: f64, right: bool, clicks: u32, visible_rows: Vec<usize>, value: Option<f64>, volume_lanes: Vec<usize> },
+    Pointer {
+        phase: dawsu_application::PointerPhase,
+        ms: f64,
+        row: i32,
+        x: f64,
+        y: f64,
+        right: bool,
+        clicks: u32,
+        visible_rows: Vec<usize>,
+        value: Option<f64>,
+        volume_lanes: Vec<usize>,
+    },
     /// A click or drag in the volume lane: the moment at `ms` takes `value` on the shown `lanes`
     /// (the Tauri MomentVolume with its `volume_lanes`).
-    MomentVolume { ms: f64, value: i32, lanes: Vec<usize> },
+    MomentVolume {
+        ms: f64,
+        value: i32,
+        lanes: Vec<usize>,
+    },
     /// A click on a lane's number strip or name: Click / Ctrl / Shift pick lanes (P2-04) and the
     /// clicked lane becomes active. `members` are the row's scene rows, `shown` every shown lane.
-    SelectLane { members: Vec<usize>, click: dawsu_application::lane_selection::LaneClick, shown: Vec<usize> },
+    SelectLane {
+        members: Vec<usize>,
+        click: dawsu_application::lane_selection::LaneClick,
+        shown: Vec<usize>,
+    },
     /// M (`mute`) or S on a one-lane header: the lane selection when the lane is in it (P2-04).
-    HeaderMix { row: usize, mute: bool },
+    HeaderMix {
+        row: usize,
+        mute: bool,
+    },
     /// M/S on a folded row of several lanes (`keys`): also the lane selection when the row is in it.
-    RowMix { keys: Vec<String>, mute: bool },
+    RowMix {
+        keys: Vec<String>,
+        mute: bool,
+    },
     /// A double-click on a lane header: play the lane's sample (its scene row).
     AuditionLane(usize),
     /// The bottom panel's Mixer tab was picked.
@@ -684,15 +811,31 @@ pub enum Action {
     /// The fold arrow on a family's main lane.
     ToggleFamily(String),
     /// Ctrl+wheel on a lane's header: the lane (by its layout key) takes this colour, or none.
-    Colour { keys: Vec<String>, colour: Option<String> },
+    Colour {
+        keys: Vec<String>,
+        colour: Option<String>,
+    },
     /// Alt/Opt-click on a lane's color bar or header: opens the Cubase 8x2 Track Color popover.
-    OpenTrackColor { keys: Vec<String>, label: String, current: Option<String>, at: Pos2 },
+    OpenTrackColor {
+        keys: Vec<String>,
+        label: String,
+        current: Option<String>,
+        at: Pos2,
+    },
     /// Right-click on a lane's header (index into `Lanes::rows`): its menu opens at `at`.
-    LaneMenu { row: usize, at: Pos2 },
+    LaneMenu {
+        row: usize,
+        at: Pos2,
+    },
     /// Volume-lane smart-handle transform lifecycle (Cubase 8 vertical modes).
     VolumeTransform(crate::volume_handles::TransformAction),
     /// Volume-lane marquee box selection.
-    VolumeMarquee { from_ms: f64, to_ms: f64, rows: Vec<usize>, additive: bool },
+    VolumeMarquee {
+        from_ms: f64,
+        to_ms: f64,
+        rows: Vec<usize>,
+        additive: bool,
+    },
 }
 
 /// The volume (5 to 100) at `y` in a volume lane from `top` to `top + height`: 100 at the top.
@@ -766,7 +909,11 @@ pub fn song(app: &Application) -> Song {
         moments: document.composer.hitsounds().moments().iter().map(|m| (m.time().ms(), m.volume())).collect(),
         points: overlay.points.clone(),
         combos: combo.objects.iter().map(|&(number, _)| number).collect(),
-        colours: combo.objects.iter().map(|&(_, index)| combo.colours.get(index).and_then(|c| crate::wave::hex_colour(c)).unwrap_or(crate::wave::OBJECT_WHITE)).collect(),
+        colours: combo
+            .objects
+            .iter()
+            .map(|&(_, index)| combo.colours.get(index).and_then(|c| crate::wave::hex_colour(c)).unwrap_or(crate::wave::OBJECT_WHITE))
+            .collect(),
         max_span_ms: gameplay_spans.iter().map(|s| s.2 - s.1).fold(0.0, f64::max),
         gameplay_spans,
     }
@@ -822,7 +969,16 @@ pub(crate) const MIN_START_MS: f64 = -1000.0;
 /// (`status::wheel_intent`); a click on the overview moves the view there. Returns the time a click on the ruler, the song row or the lanes asks
 /// the playhead to move to.
 #[expect(clippy::too_many_arguments, reason = "the editor's state the timeline draws, each owned elsewhere")]
-pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Song, view: &mut View, playhead_ms: f64, mut keys: Option<Keys<'_>>, skin: &mut crate::skin::Skin) -> Vec<Action> {
+pub fn show(
+    ui: &mut egui::Ui,
+    app: &Application,
+    lanes_data: &Lanes,
+    song: &Song,
+    view: &mut View,
+    playhead_ms: f64,
+    mut keys: Option<Keys<'_>>,
+    skin: &mut crate::skin::Skin,
+) -> Vec<Action> {
     let p = &crate::theme::palette();
     view.mixer_rect = None;
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
@@ -844,18 +1000,12 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     let mut actions = Vec::new();
     let song_top = rect.top() + RULER_H;
     let prev_song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, OVERVIEW_H);
-    let song_splitter_active = crate::timeline_ux::update_song_bar_splitter(
-        ui,
-        song_top,
-        song_top + prev_song_h,
-        rect.left(),
-        rect.right(),
-        view,
-        &mut actions,
-    );
+    let song_splitter_active =
+        crate::timeline_ux::update_song_bar_splitter(ui, song_top, song_top + prev_song_h, rect.left(), rect.right(), view, &mut actions);
     let song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, OVERVIEW_H);
     // The overview row's right end holds the time-zoom strip (P2-02 S3).
-    let overview = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), Pos2::new(rect.right() - crate::zoom_sliders::STRIP_W, rect.bottom()));
+    let overview =
+        Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), Pos2::new(rect.right() - crate::zoom_sliders::STRIP_W, rect.bottom()));
     let max_lower = (rect.height() - RULER_H - song_h - OVERVIEW_H - 40.0).max(0.0);
     let lower_h = if !app.preferences().show_controller {
         0.0
@@ -881,24 +1031,35 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let hover = ui.input(|i| i.pointer.hover_pos());
         let on_mixer = view.mixer && hover.is_some_and(|p| volume_lane.contains(p));
         // One wheel notch is one step: read the raw wheel events, not the (possibly smoothed) zoom.
-        let notch = ui.input(|i| i.events.iter().find_map(|e| match e {
-            egui::Event::MouseWheel { delta, modifiers, .. } if modifiers.command && delta.y != 0.0 => Some(delta.y),
-            _ => None,
-        }));
+        let notch = ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::MouseWheel { delta, modifiers, .. } if modifiers.command && delta.y != 0.0 => Some(delta.y),
+                _ => None,
+            })
+        });
         if on_mixer {
             // The docked Mixer owns wheel gestures over its canvas (horizontal scroll, fader fine step).
         } else if hover.is_some_and(|p| p.x < time_left) {
-            let alt_step = ui.input(|i| i.events.iter().find_map(|e| match e {
-                egui::Event::MouseWheel { delta, modifiers, .. } => header_layout::header_wheel_step(*modifiers, delta.y),
-                _ => None,
-            }));
+            let alt_step = ui.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::MouseWheel { delta, modifiers, .. } => header_layout::header_wheel_step(*modifiers, delta.y),
+                    _ => None,
+                })
+            });
             header_wheel = hover.zip(alt_step).map(|(p, step)| (p.y, step));
             // A plain wheel over the lane names scrolls the rows, as over the lanes (Tauri's column scrolls).
             if notch.is_none() && keys.is_none() {
-                let dy: f32 = ui.input(|i| i.events.iter().filter_map(|e| match e {
-                    egui::Event::MouseWheel { unit, delta, modifiers, .. } if !(modifiers.ctrl || modifiers.command) => Some(delta.y * if matches!(unit, egui::MouseWheelUnit::Line) { 40.0 } else { 1.0 }),
-                    _ => None,
-                }).sum());
+                let dy: f32 = ui.input(|i| {
+                    i.events
+                        .iter()
+                        .filter_map(|e| match e {
+                            egui::Event::MouseWheel { unit, delta, modifiers, .. } if !(modifiers.ctrl || modifiers.command) => {
+                                Some(delta.y * if matches!(unit, egui::MouseWheelUnit::Line) { 40.0 } else { 1.0 })
+                            }
+                            _ => None,
+                        })
+                        .sum()
+                });
                 view.row_scroll -= dy;
             }
         } else if keys.as_ref().is_some_and(|k| k.roll.wants_wheel()) || view.vol_handles.is_active() {
@@ -967,7 +1128,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
     }
     // A middle-button drag that starts over the time area pans the view (time and lanes).
-    let (middle_pressed, middle_down, press_at, delta) = ui.input(|i| (i.pointer.button_pressed(egui::PointerButton::Middle), i.pointer.middle_down(), i.pointer.press_origin(), i.pointer.delta()));
+    let (middle_pressed, middle_down, press_at, delta) =
+        ui.input(|i| (i.pointer.button_pressed(egui::PointerButton::Middle), i.pointer.middle_down(), i.pointer.press_origin(), i.pointer.delta()));
     if middle_pressed && over_timeline && press_at.is_some_and(|p| p.x >= time_left && main.contains(p)) {
         view.middle_panning = true;
     }
@@ -983,7 +1145,12 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     crate::cycle_ruler::update_cycle_band(ui, app, view, response.hovered(), ruler_blocked, time_left, main.right(), main.top(), &mut actions);
     crate::follow_ui::update_ruler_scrub(ui, app, view, response.hovered(), ruler_blocked, time_left, main.right(), main.top(), lanes.top(), &mut actions);
     // A middle-drag pan that crosses the overview keeps panning rather than re-centring the view.
-    if !song_splitter_active && !view.ruler_scrubbing && !view.pressing && !view.vol_handles.is_active() && !roll_dragging && !view.middle_panning
+    if !song_splitter_active
+        && !view.ruler_scrubbing
+        && !view.pressing
+        && !view.vol_handles.is_active()
+        && !roll_dragging
+        && !view.middle_panning
         && let Some(pos) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged())
         && overview.contains(pos)
         && let Some(at) = overview_time(pos.x, time_left, overview.right() - 8.0 - time_left, song.duration_ms)
@@ -1003,7 +1170,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     // The scroll bar at the lanes' right edge (drag its thumb).
     // It shrinks to leave the scroll bar 28 px on short lanes, and hides below 32 px.
     let slider_h = crate::zoom_sliders::LANE_SLIDER.y.min(lanes.height() - 28.0);
-    let lane_slider = (keys.is_none() && slider_h >= 32.0).then(|| Rect::from_min_max(Pos2::new(main.right() - crate::zoom_sliders::LANE_SLIDER.x, lanes.bottom() - slider_h), lanes.right_bottom()));
+    let lane_slider = (keys.is_none() && slider_h >= 32.0)
+        .then(|| Rect::from_min_max(Pos2::new(main.right() - crate::zoom_sliders::LANE_SLIDER.x, lanes.bottom() - slider_h), lanes.right_bottom()));
     let bar_bottom = lane_slider.map_or(lanes.bottom(), |r| (r.top() - 2.0).max(lanes.top()));
     let scrollbar = Rect::from_min_max(Pos2::new(main.right() - 8.0, lanes.top()), Pos2::new(main.right(), bar_bottom));
     let mut thumb = None;
@@ -1016,7 +1184,10 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
         let thumb_top = lanes.top() + view.row_scroll / max_scroll * travel;
         // Painted after the rows, which would cover it.
-        thumb = Some((Rect::from_min_max(Pos2::new(scrollbar.left() + 2.0, thumb_top), Pos2::new(scrollbar.right() - 1.0, thumb_top + thumb_h)), if bar.hovered() || bar.dragged() { p.text } else { p.muted }));
+        thumb = Some((
+            Rect::from_min_max(Pos2::new(scrollbar.left() + 2.0, thumb_top), Pos2::new(scrollbar.right() - 1.0, thumb_top + thumb_h)),
+            if bar.hovered() || bar.dragged() { p.text } else { p.muted },
+        ));
     }
 
     // Populate volume bar cache before pointer handling so smart handles can hit-test (C4).
@@ -1024,149 +1195,200 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     if keys.is_none() && !view.cache.volume_bars.as_ref().is_some_and(|(t, a, _)| *t == vtok && *a == vlane) {
         view.cache.volume_bars = Some((vtok, vlane, volume_bars(lanes_data, vlane)));
     }
-    let vol_handle_bars = if keys.is_none() { crate::volume_handles::from_timeline_bars(&view.cache.volume_bars.as_ref().expect("populated above").2) } else { Vec::new() };
+    let vol_handle_bars =
+        if keys.is_none() { crate::volume_handles::from_timeline_bars(&view.cache.volume_bars.as_ref().expect("populated above").2) } else { Vec::new() };
     let was_pressing = view.pressing;
     // The lanes: presses, moves and releases go to the editor's tools as the Tauri canvas sends them.
     if keys.is_none() {
-    let visible_rows: Vec<usize> = lanes_data.header.iter().filter_map(|h| match h { HeaderRow::Lane(i) => Some(lanes_data.rows[*i].scene_row), _ => None }).collect();
-    // The lane at `y`, as the Tauri pointer finds it: `clamp` keeps a drag on the first or last row
-    // when it leaves the lanes; a folder row has no lane.
-    let lane_at = |y: f32, clamp: bool| -> Option<i32> {
-        let slot = ((y - rows_top) / ROW_H).floor();
-        let last = lanes_data.header.len().checked_sub(1)?.min(last_slot);
-        let slot = if clamp {
-            (slot.max(0.0) as usize).clamp(first_slot.min(last), last)
-        } else if slot < first_slot as f32 || slot as usize > last {
-            return None;
-        } else {
-            slot as usize
-        };
-        match lanes_data.header.get(slot) {
-            Some(HeaderRow::Lane(i)) => Some(lanes_data.rows[*i].scene_row as i32),
-            _ => None,
-        }
-    };
-    let (pos, pressed_left, pressed_right, released_left, released_right, any_down) = ui.input(|i| {
-        (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.secondary_pressed(), i.pointer.primary_released(), i.pointer.secondary_released(), i.pointer.any_down())
-    });
-    let prev_pointer = view.last_pointer;
-    let moved = pos.is_some() && pos != view.last_pointer;
-    if pos.is_some() {
-        view.last_pointer = pos;
-    }
-    if view.pressing && !any_down && pos.is_none() {
-        // Mouse released outside the OS window: close the active stroke using the last pointer position.
-        let fallback = prev_pointer.unwrap_or_else(|| lanes.center());
-        let ms = view.ms_of(fallback.x - time_left).max(0.0);
-        let in_vol = view.volume_stroke;
-        let row = if in_vol { -1 } else { view.last_row.unwrap_or(-1) };
-        let right = view.press_right;
-        view.pressing = false;
-        view.volume_stroke = false;
-        view.press_right = false;
-        view.press_at = None;
-        actions.push(Action::Pointer {
-            phase: dawsu_application::PointerPhase::Up,
-            ms,
-            row,
-            x: f64::from(fallback.x - time_left),
-            y: f64::from(fallback.y - rows_top),
-            right,
-            clicks: 1,
-            visible_rows: visible_rows.clone(),
-            value: (in_vol || volume_lane.contains(fallback)).then(|| f64::from(volume_at(fallback.y, volume_lane.top(), volume_lane.height()))),
-            volume_lanes: volume_scope.clone(),
-        });
-    }
-    if let Some(pos) = pos {
-        let ms = view.ms_of(pos.x - time_left).max(0.0);
-        // A press starts a new gesture; its row is the last lane it passed over (-1 until one).
-        if !view.pressing && (pressed_left || pressed_right) {
-            view.last_row = None;
-            view.press_right = pressed_right;
-        }
-        if let Some(row) = lane_at(pos.y, true) {
-            view.last_row = Some(row);
-        }
-        let row = view.last_row.unwrap_or(-1);
-        let right = view.press_right;
-        let released = if right { released_right } else { released_left };
-        // The lane right under the pointer (not clamped), and its rows: a drum row's lanes too.
-        let scope: Vec<usize> = lane_at(pos.y, false).and_then(|r| lanes_data.rows.iter().find(|row| row.scene_row as i32 == r)).map(|row| row.members.clone()).unwrap_or_default();
-        // Alt draws (Tauri: `event.altKey ? "Draw"`).
-        let tool = crate::timeline_ux::effective_tool(app.tool(), ui.input(|i| i.modifiers.alt));
-        let (ms_per_px, at, in_vol_stroke) = (view.ms_per_px, ms, view.volume_stroke);
-        let pointer = |phase, clicks, right| Action::Pointer {
-            phase,
-            ms: if in_vol_stroke { at } else { grid_hit_ms(lanes_data, at, &scope, ms_per_px, phase, tool, right) },
-            row: if in_vol_stroke { -1 } else { row },
-            x: f64::from(pos.x - time_left),
-            y: f64::from(pos.y - rows_top),
-            right,
-            clicks,
-            visible_rows: visible_rows.clone(),
-            value: (in_vol_stroke || volume_lane.contains(pos)).then(|| f64::from(volume_at(pos.y, volume_lane.top(), volume_lane.height()))),
-            volume_lanes: volume_scope.clone(),
-        };
-        // Select and Range can start a box anywhere on the lanes; the other tools need a lane.
-        let boxes = !pressed_right && matches!(app.tool(), dawsu_editor::tools::ToolKind::Select | dawsu_editor::tools::ToolKind::Range);
-        let draw_tool = app.tool() == dawsu_editor::tools::ToolKind::Draw;
-        let ramp = app.tool() == dawsu_editor::tools::ToolKind::Ramp || ui.input(|i| i.modifiers.shift);
-        let vh_suppressed = ramp || draw_tool;
-        let vol_owned = !view.mixer && !view.ruler_scrubbing && !view.pressing && view.vol_handles.owns_pointer(volume_lane, &vol_handle_bars, |t| time_left + view.x_of(t), pos, ui.input(|i| i.modifiers), vh_suppressed, pressed_left, 10.0);
-        let on_lanes = !song_splitter_active && !view.ruler_scrubbing && !vol_owned && lanes.contains(pos) && !(max_scroll > 0.0 && scrollbar.contains(pos)) && !lane_slider.is_some_and(|r| r.contains(pos)) && response.hovered() && (boxes || lane_at(pos.y, false).is_some());
-        let vol_hover = response.hovered() || ((vh_suppressed || ui.input(|i| i.modifiers.ctrl || i.modifiers.command)) && !egui::Popup::is_any_open(ui.ctx()) && ui.ctx().layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background) && view.vol_handles.contains_handle(pos));
-        let on_volume = !view.mixer && !view.ruler_scrubbing && !vol_owned && volume_lane.contains(pos) && vol_hover;
-        let value = volume_at(pos.y, volume_lane.top(), volume_lane.height());
-        let pressed_at = if on_volume_press(pressed_left || pressed_right, ui.input(|i| i.modifiers.alt)) { nearest_hit_ms(lanes_data, ms, &volume_scope, crate::timeline_paint::hit_reach_ms(view.ms_per_px)).unwrap_or(ms) } else { ms };
-        if !view.pressing && on_volume && (pressed_left || (ramp && pressed_right)) {
-            let vol_action = |phase| {
-                let mut act = pointer(phase, 1, right);
-                if let Action::Pointer { value: v, row, ms: at, .. } = &mut act {
-                    (*v, *row) = (Some(f64::from(value)), -1);
-                    if ramp { *at = pressed_at; }
-                }
-                act
-            };
-            (view.pressing, view.volume_stroke) = (!released, !released);
-            if released { view.press_right = false; }
-            actions.push(vol_action(dawsu_application::PointerPhase::Down));
-            if released { actions.push(vol_action(dawsu_application::PointerPhase::Up)); }
-        } else if view.pressing && view.volume_stroke && !right && pressed_right {
-            (view.pressing, view.volume_stroke, view.press_right) = (false, false, false);
-            actions.push(pointer(dawsu_application::PointerPhase::Cancel, 1, false));
-        } else if !view.pressing && (pressed_left || pressed_right) && on_lanes {
-            let now_s = ui.input(|i| i.time);
-            let on_lane_row = lane_at(pos.y, false).is_some();
-            let clicks = if !right && on_lane_row && view.last_lane_click.is_some_and(|(t, p)| now_s - t <= 0.45 && p.distance(pos) <= 6.0) {
-                view.last_lane_click = None;
-                2
+        let visible_rows: Vec<usize> = lanes_data
+            .header
+            .iter()
+            .filter_map(|h| match h {
+                HeaderRow::Lane(i) => Some(lanes_data.rows[*i].scene_row),
+                _ => None,
+            })
+            .collect();
+        // The lane at `y`, as the Tauri pointer finds it: `clamp` keeps a drag on the first or last row
+        // when it leaves the lanes; a folder row has no lane.
+        let lane_at = |y: f32, clamp: bool| -> Option<i32> {
+            let slot = ((y - rows_top) / ROW_H).floor();
+            let last = lanes_data.header.len().checked_sub(1)?.min(last_slot);
+            let slot = if clamp {
+                (slot.max(0.0) as usize).clamp(first_slot.min(last), last)
+            } else if slot < first_slot as f32 || slot as usize > last {
+                return None;
             } else {
-                view.last_lane_click = (!right && on_lane_row).then_some((now_s, pos));
-                1
+                slot as usize
             };
-            view.pressing = true;
-            view.press_at = Some((ms, pos.y));
-            actions.push(pointer(dawsu_application::PointerPhase::Down, clicks, right));
-            // A click whose press and release land in one frame (a quick tap) still ends its stroke;
-            // otherwise the editor waits for an Up that never comes and ignores the next press.
-            if released {
-                view.pressing = false;
-                view.press_right = false;
-                view.press_at = None;
-                actions.push(pointer(dawsu_application::PointerPhase::Up, clicks, right));
+            match lanes_data.header.get(slot) {
+                Some(HeaderRow::Lane(i)) => Some(lanes_data.rows[*i].scene_row as i32),
+                _ => None,
             }
-        } else if view.pressing && (released || !any_down) {
-            let up = pointer(dawsu_application::PointerPhase::Up, 1, right);
+        };
+        let (pos, pressed_left, pressed_right, released_left, released_right, any_down) = ui.input(|i| {
+            (
+                i.pointer.interact_pos(),
+                i.pointer.primary_pressed(),
+                i.pointer.secondary_pressed(),
+                i.pointer.primary_released(),
+                i.pointer.secondary_released(),
+                i.pointer.any_down(),
+            )
+        });
+        let prev_pointer = view.last_pointer;
+        let moved = pos.is_some() && pos != view.last_pointer;
+        if pos.is_some() {
+            view.last_pointer = pos;
+        }
+        if view.pressing && !any_down && pos.is_none() {
+            // Mouse released outside the OS window: close the active stroke using the last pointer position.
+            let fallback = prev_pointer.unwrap_or_else(|| lanes.center());
+            let ms = view.ms_of(fallback.x - time_left).max(0.0);
+            let in_vol = view.volume_stroke;
+            let row = if in_vol { -1 } else { view.last_row.unwrap_or(-1) };
+            let right = view.press_right;
             view.pressing = false;
             view.volume_stroke = false;
             view.press_right = false;
             view.press_at = None;
-            actions.push(up);
-        } else if view.pressing && moved {
-            actions.push(pointer(dawsu_application::PointerPhase::Move, 1, right));
+            actions.push(Action::Pointer {
+                phase: dawsu_application::PointerPhase::Up,
+                ms,
+                row,
+                x: f64::from(fallback.x - time_left),
+                y: f64::from(fallback.y - rows_top),
+                right,
+                clicks: 1,
+                visible_rows: visible_rows.clone(),
+                value: (in_vol || volume_lane.contains(fallback)).then(|| f64::from(volume_at(fallback.y, volume_lane.top(), volume_lane.height()))),
+                volume_lanes: volume_scope.clone(),
+            });
         }
-    }
+        if let Some(pos) = pos {
+            let ms = view.ms_of(pos.x - time_left).max(0.0);
+            // A press starts a new gesture; its row is the last lane it passed over (-1 until one).
+            if !view.pressing && (pressed_left || pressed_right) {
+                view.last_row = None;
+                view.press_right = pressed_right;
+            }
+            if let Some(row) = lane_at(pos.y, true) {
+                view.last_row = Some(row);
+            }
+            let row = view.last_row.unwrap_or(-1);
+            let right = view.press_right;
+            let released = if right { released_right } else { released_left };
+            // The lane right under the pointer (not clamped), and its rows: a drum row's lanes too.
+            let scope: Vec<usize> = lane_at(pos.y, false)
+                .and_then(|r| lanes_data.rows.iter().find(|row| row.scene_row as i32 == r))
+                .map(|row| row.members.clone())
+                .unwrap_or_default();
+            // Alt draws (Tauri: `event.altKey ? "Draw"`).
+            let tool = crate::timeline_ux::effective_tool(app.tool(), ui.input(|i| i.modifiers.alt));
+            let (ms_per_px, at, in_vol_stroke) = (view.ms_per_px, ms, view.volume_stroke);
+            let pointer = |phase, clicks, right| Action::Pointer {
+                phase,
+                ms: if in_vol_stroke { at } else { grid_hit_ms(lanes_data, at, &scope, ms_per_px, phase, tool, right) },
+                row: if in_vol_stroke { -1 } else { row },
+                x: f64::from(pos.x - time_left),
+                y: f64::from(pos.y - rows_top),
+                right,
+                clicks,
+                visible_rows: visible_rows.clone(),
+                value: (in_vol_stroke || volume_lane.contains(pos)).then(|| f64::from(volume_at(pos.y, volume_lane.top(), volume_lane.height()))),
+                volume_lanes: volume_scope.clone(),
+            };
+            // Select and Range can start a box anywhere on the lanes; the other tools need a lane.
+            let boxes = !pressed_right && matches!(app.tool(), dawsu_editor::tools::ToolKind::Select | dawsu_editor::tools::ToolKind::Range);
+            let draw_tool = app.tool() == dawsu_editor::tools::ToolKind::Draw;
+            let ramp = app.tool() == dawsu_editor::tools::ToolKind::Ramp || ui.input(|i| i.modifiers.shift);
+            let vh_suppressed = ramp || draw_tool;
+            let vol_owned = !view.mixer
+                && !view.ruler_scrubbing
+                && !view.pressing
+                && view.vol_handles.owns_pointer(
+                    volume_lane,
+                    &vol_handle_bars,
+                    |t| time_left + view.x_of(t),
+                    pos,
+                    ui.input(|i| i.modifiers),
+                    vh_suppressed,
+                    pressed_left,
+                    10.0,
+                );
+            let on_lanes = !song_splitter_active
+                && !view.ruler_scrubbing
+                && !vol_owned
+                && lanes.contains(pos)
+                && !(max_scroll > 0.0 && scrollbar.contains(pos))
+                && !lane_slider.is_some_and(|r| r.contains(pos))
+                && response.hovered()
+                && (boxes || lane_at(pos.y, false).is_some());
+            let vol_hover = response.hovered()
+                || ((vh_suppressed || ui.input(|i| i.modifiers.ctrl || i.modifiers.command))
+                    && !egui::Popup::is_any_open(ui.ctx())
+                    && ui.ctx().layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background)
+                    && view.vol_handles.contains_handle(pos));
+            let on_volume = !view.mixer && !view.ruler_scrubbing && !vol_owned && volume_lane.contains(pos) && vol_hover;
+            let value = volume_at(pos.y, volume_lane.top(), volume_lane.height());
+            let pressed_at = if on_volume_press(pressed_left || pressed_right, ui.input(|i| i.modifiers.alt)) {
+                nearest_hit_ms(lanes_data, ms, &volume_scope, crate::timeline_paint::hit_reach_ms(view.ms_per_px)).unwrap_or(ms)
+            } else {
+                ms
+            };
+            if !view.pressing && on_volume && (pressed_left || (ramp && pressed_right)) {
+                let vol_action = |phase| {
+                    let mut act = pointer(phase, 1, right);
+                    if let Action::Pointer { value: v, row, ms: at, .. } = &mut act {
+                        (*v, *row) = (Some(f64::from(value)), -1);
+                        if ramp {
+                            *at = pressed_at;
+                        }
+                    }
+                    act
+                };
+                (view.pressing, view.volume_stroke) = (!released, !released);
+                if released {
+                    view.press_right = false;
+                }
+                actions.push(vol_action(dawsu_application::PointerPhase::Down));
+                if released {
+                    actions.push(vol_action(dawsu_application::PointerPhase::Up));
+                }
+            } else if view.pressing && view.volume_stroke && !right && pressed_right {
+                (view.pressing, view.volume_stroke, view.press_right) = (false, false, false);
+                actions.push(pointer(dawsu_application::PointerPhase::Cancel, 1, false));
+            } else if !view.pressing && (pressed_left || pressed_right) && on_lanes {
+                let now_s = ui.input(|i| i.time);
+                let on_lane_row = lane_at(pos.y, false).is_some();
+                let clicks = if !right && on_lane_row && view.last_lane_click.is_some_and(|(t, p)| now_s - t <= 0.45 && p.distance(pos) <= 6.0) {
+                    view.last_lane_click = None;
+                    2
+                } else {
+                    view.last_lane_click = (!right && on_lane_row).then_some((now_s, pos));
+                    1
+                };
+                view.pressing = true;
+                view.press_at = Some((ms, pos.y));
+                actions.push(pointer(dawsu_application::PointerPhase::Down, clicks, right));
+                // A click whose press and release land in one frame (a quick tap) still ends its stroke;
+                // otherwise the editor waits for an Up that never comes and ignores the next press.
+                if released {
+                    view.pressing = false;
+                    view.press_right = false;
+                    view.press_at = None;
+                    actions.push(pointer(dawsu_application::PointerPhase::Up, clicks, right));
+                }
+            } else if view.pressing && (released || !any_down) {
+                let up = pointer(dawsu_application::PointerPhase::Up, 1, right);
+                view.pressing = false;
+                view.volume_stroke = false;
+                view.press_right = false;
+                view.press_at = None;
+                actions.push(up);
+            } else if view.pressing && moved {
+                actions.push(pointer(dawsu_application::PointerPhase::Move, 1, right));
+            }
+        }
     }
     // Record lane drop geometry and handle Browser SampleDrag, OS audio hover, and lane drag-reorder.
     view.drop_geom = crate::timeline_dnd::LaneDropGeometry {
@@ -1234,7 +1456,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     }
     crate::cycle_ruler::paint_cycle_band(ui, &painter, ruler_band, lanes, app, view, time_left, p);
     painter.hline(time_left..=main.right(), main.top() + RULER_H - 0.5, Stroke::new(1.0, p.border));
-    let shown_marks = app.document().map_or(&[][..], |d| crate::bookmark_pins::visible(d.bookmarks(), view.ms_of(-8.0), view.ms_of(main.right() - time_left + 8.0)));
+    let shown_marks =
+        app.document().map_or(&[][..], |d| crate::bookmark_pins::visible(d.bookmarks(), view.ms_of(-8.0), view.ms_of(main.right() - time_left + 8.0)));
     crate::bookmark_pins::paint_pins(&painter.with_clip_rect(ruler_band), ruler_band, shown_marks, |ms| time_left + view.x_of(ms), p.accent);
     crate::bookmark_pins::hover_pin(ui, ruler_band, shown_marks, |ms| time_left + view.x_of(ms));
 
@@ -1315,18 +1538,26 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 let r = Rect::from_min_max(Pos2::new(left, object_y - track / 2.0), Pos2::new(right, object_y + track / 2.0));
                 objects_painter.rect_filled(r, track.min(r.width()) / 2.0, crate::wave::track_shade(colour_of(object)));
                 let inner = r.shrink(ring_w * 0.5);
-                objects_painter.rect_stroke(inner, inner.height().min(inner.width()) / 2.0, Stroke::new(ring_w, egui::Color32::from_white_alpha(217)), egui::StrokeKind::Middle);
+                objects_painter.rect_stroke(
+                    inner,
+                    inner.height().min(inner.width()) / 2.0,
+                    Stroke::new(ring_w, egui::Color32::from_white_alpha(217)),
+                    egui::StrokeKind::Middle,
+                );
             } else {
-                objects_painter.rect_filled(Rect::from_min_max(Pos2::new(left.max(time_left), object_y - spin_half), Pos2::new(right.min(main.right()).max(left.max(time_left) + 1.0), object_y + spin_half)), 0.0, crate::wave::OBJECT_WHITE);
+                objects_painter.rect_filled(
+                    Rect::from_min_max(
+                        Pos2::new(left.max(time_left), object_y - spin_half),
+                        Pos2::new(right.min(main.right()).max(left.max(time_left) + 1.0), object_y + spin_half),
+                    ),
+                    0.0,
+                    crate::wave::OBJECT_WHITE,
+                );
             }
         }
         let token = app.view_state_token();
         let diam_bits = diameter.to_bits();
-        let radii_cached = view
-            .cache
-            .node_radii
-            .as_ref()
-            .is_some_and(|(t, d, _)| *t == token && *d == diam_bits);
+        let radii_cached = view.cache.node_radii.as_ref().is_some_and(|(t, d, _)| *t == token && *d == diam_bits);
         if !radii_cached {
             view.cache.node_radii = Some((token, diam_bits, crate::wave::node_radii(&song.points, diameter)));
         }
@@ -1455,7 +1686,12 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 let response = ui.interact(fold, ui.scope_id().with(("fold", group.as_str())), Sense::click());
                 painter.rect_filled(fold, 0.0, if response.hovered() { p.muted } else { p.disabled });
                 if let Some(t) = crate::chrome::icon(ui.ctx(), if folded { "Folder" } else { "FolderOpen" }) {
-                    painter.image(t.id(), Rect::from_center_size(fold.center(), egui::vec2(15.0, 15.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), egui::Color32::BLACK);
+                    painter.image(
+                        t.id(),
+                        Rect::from_center_size(fold.center(), egui::vec2(15.0, 15.0)),
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        egui::Color32::BLACK,
+                    );
                 }
                 if response.on_hover_text(format!("{} {}", if folded { "Show" } else { "Hide" }, crate::lanes::folder_name(group))).clicked() {
                     actions.push(Action::ToggleFolder(group.clone()));
@@ -1463,10 +1699,28 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 let keys: Vec<String> = lanes_data.rows.iter().filter(|r| r.group == Some(group.as_str())).flat_map(|r| r.keys.clone()).collect();
                 let all_muted = lanes_data.rows.iter().filter(|r| r.group == Some(group.as_str())).all(|r| r.muted);
                 let all_solo = lanes_data.rows.iter().filter(|r| r.group == Some(group.as_str())).all(|r| r.solo);
-                if header_layout::mute_solo(ui, Pos2::new(rect.left() + 34.0, mid), header_layout::mute_solo_side(ROW_H), "M", all_muted, p.accent, &format!("Mute {}", crate::lanes::folder_name(group)), ("folder", group.as_str())) {
+                if header_layout::mute_solo(
+                    ui,
+                    Pos2::new(rect.left() + 34.0, mid),
+                    header_layout::mute_solo_side(ROW_H),
+                    "M",
+                    all_muted,
+                    p.accent,
+                    &format!("Mute {}", crate::lanes::folder_name(group)),
+                    ("folder", group.as_str()),
+                ) {
                     actions.push(Action::Mute(keys.clone()));
                 }
-                if header_layout::mute_solo(ui, Pos2::new(rect.left() + 62.0, mid), header_layout::mute_solo_side(ROW_H), "S", all_solo, p.warning, &format!("Solo {}", crate::lanes::folder_name(group)), ("folder", group.as_str())) {
+                if header_layout::mute_solo(
+                    ui,
+                    Pos2::new(rect.left() + 62.0, mid),
+                    header_layout::mute_solo_side(ROW_H),
+                    "S",
+                    all_solo,
+                    p.warning,
+                    &format!("Solo {}", crate::lanes::folder_name(group)),
+                    ("folder", group.as_str()),
+                ) {
                     actions.push(Action::Solo(keys));
                 }
                 painter.text(Pos2::new(rect.left() + 92.0, mid), Align2::LEFT_CENTER, crate::lanes::folder_name(group), crate::theme::semibold(13.0), p.text);
@@ -1479,7 +1733,11 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
                 // A drum with no lane yet: its name, greyed; a click opens Drum Map Setup.
                 let band = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H));
                 painter.text(Pos2::new(rect.left() + 12.0, mid), Align2::LEFT_CENTER, format!("{name} · Unassigned"), FontId::proportional(13.0), p.muted);
-                if ui.interact(band, ui.scope_id().with(("drum-row", i)), Sense::click()).on_hover_text(format!("{name} · Unassigned. Click to set it up")).clicked() {
+                if ui
+                    .interact(band, ui.scope_id().with(("drum-row", i)), Sense::click())
+                    .on_hover_text(format!("{name} · Unassigned. Click to set it up"))
+                    .clicked()
+                {
                     actions.push(Action::DrumSetup(*index));
                 }
                 continue;
@@ -1506,7 +1764,20 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         {
             actions.push(Action::LaneMenu { row: lane_index, at });
         }
-        painter.rect_filled(header_rect, 0.0, crate::colour::colour32(if active { &shades.selected } else if hovered { &shades.hover } else { &shades.header }, 255));
+        painter.rect_filled(
+            header_rect,
+            0.0,
+            crate::colour::colour32(
+                if active {
+                    &shades.selected
+                } else if hovered {
+                    &shades.hover
+                } else {
+                    &shades.header
+                },
+                255,
+            ),
+        );
         // A selected lane's header acts on every selected lane (P2-04 S2): colour, M/S and remove.
         let row_picked = row.members.iter().any(|m| picked_rows.contains(m));
         let colour_keys = if row_picked { crate::lane_select::picked_colour_keys(lanes_data, &picked_rows) } else { row.member_colour_keys.clone() };
@@ -1531,9 +1802,18 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
         if num_resp.clicked() {
             if ui.input(|i| i.modifiers.alt) {
-                actions.push(Action::OpenTrackColor { keys: colour_keys.clone(), label: row.name.clone(), current: row.colour.clone(), at: num.right_bottom() });
+                actions.push(Action::OpenTrackColor {
+                    keys: colour_keys.clone(),
+                    label: row.name.clone(),
+                    current: row.colour.clone(),
+                    at: num.right_bottom(),
+                });
             } else {
-                actions.push(Action::SelectLane { members: row.members.clone(), click: crate::lane_select::click_of(ui), shown: crate::lane_select::shown_rows(lanes_data) });
+                actions.push(Action::SelectLane {
+                    members: row.members.clone(),
+                    click: crate::lane_select::click_of(ui),
+                    shown: crate::lane_select::shown_rows(lanes_data),
+                });
             }
         }
         if !row.layer {
@@ -1547,7 +1827,11 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
         // The row across the timeline takes the picked colour at 8 %, 16 % when active (v3).
         if let Some(colour) = &row.colour {
-            painter.rect_filled(Rect::from_min_max(Pos2::new(time_left, top), Pos2::new(main.right(), top + ROW_H)), 0.0, crate::colour::colour32(colour, if active { 0x29 } else { 0x14 }));
+            painter.rect_filled(
+                Rect::from_min_max(Pos2::new(time_left, top), Pos2::new(main.right(), top + ROW_H)),
+                0.0,
+                crate::colour::colour32(colour, if active { 0x29 } else { 0x14 }),
+            );
             object_lines(top, top + ROW_H);
         }
         if let Some((_, step)) = header_wheel.filter(|(y, _)| (top..top + ROW_H).contains(y)) {
@@ -1558,10 +1842,18 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let slots = header_layout::header_slots(rect.left(), time_left, row, app.preferences().step_pads_mode);
         let side = header_layout::mute_solo_side(ROW_H);
         if header_layout::mute_solo(ui, Pos2::new(slots.mute, mid), side, "M", row.muted, p.accent, &format!("Mute {}", row.name), row.scene_row) {
-            actions.push(if row.members.len() == 1 { Action::HeaderMix { row: row.scene_row, mute: true } } else { Action::RowMix { keys: row.keys.clone(), mute: true } });
+            actions.push(if row.members.len() == 1 {
+                Action::HeaderMix { row: row.scene_row, mute: true }
+            } else {
+                Action::RowMix { keys: row.keys.clone(), mute: true }
+            });
         }
         if header_layout::mute_solo(ui, Pos2::new(slots.solo, mid), side, "S", row.solo, p.warning, &format!("Solo {}", row.name), row.scene_row) {
-            actions.push(if row.members.len() == 1 { Action::HeaderMix { row: row.scene_row, mute: false } } else { Action::RowMix { keys: row.keys.clone(), mute: false } });
+            actions.push(if row.members.len() == 1 {
+                Action::HeaderMix { row: row.scene_row, mute: false }
+            } else {
+                Action::RowMix { keys: row.keys.clone(), mute: false }
+            });
         }
         let collapsed = row.family.as_ref().is_some_and(|family| !lanes_data.rows.iter().any(|r| r.layer && r.family.as_ref() == Some(family)));
         let end = header_layout::EndControls { row, slots, mid, playhead_ms, bulk: row_picked && picked_rows.len() > 1, collapsed };
@@ -1572,15 +1864,26 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             Some(sample) => format!("{}\n{sample}", row.name),
             None => row.name.clone(),
         };
-        let name_resp = ui.interact(name_rect, ui.scope_id().with(("lane-name", row.scene_row)), Sense::click()).on_hover_text(format!("{name_tip}\nDouble-click to hear the sample"));
+        let name_resp = ui
+            .interact(name_rect, ui.scope_id().with(("lane-name", row.scene_row)), Sense::click())
+            .on_hover_text(format!("{name_tip}\nDouble-click to hear the sample"));
         if name_resp.double_clicked() {
             actions.push(Action::AuditionLane(row.scene_row));
         }
         if name_resp.clicked() {
             if ui.input(|i| i.modifiers.alt) {
-                actions.push(Action::OpenTrackColor { keys: colour_keys.clone(), label: row.name.clone(), current: row.colour.clone(), at: name_rect.left_bottom() });
+                actions.push(Action::OpenTrackColor {
+                    keys: colour_keys.clone(),
+                    label: row.name.clone(),
+                    current: row.colour.clone(),
+                    at: name_rect.left_bottom(),
+                });
             } else {
-                actions.push(Action::SelectLane { members: row.members.clone(), click: crate::lane_select::click_of(ui), shown: crate::lane_select::shown_rows(lanes_data) });
+                actions.push(Action::SelectLane {
+                    members: row.members.clone(),
+                    click: crate::lane_select::click_of(ui),
+                    shown: crate::lane_select::shown_rows(lanes_data),
+                });
             }
         }
         // The name gives way to the buttons at the header's end (hidden when View › Lane names is off).
@@ -1590,7 +1893,9 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             let name_painter = ui.painter_at(name_rect);
             let max_w = (name_rect.width() - 6.0).max(8.0);
             let ink = if row.muted { p.muted } else { p.text };
-            if ROW_H >= CAPTION_MIN_ROW_H && let Some(caption) = &row.caption {
+            if ROW_H >= CAPTION_MIN_ROW_H
+                && let Some(caption) = &row.caption
+            {
                 let mut main_job = egui::text::LayoutJob::simple_singleline(row.name.clone(), crate::theme::semibold(12.5), ink);
                 main_job.wrap = egui::text::TextWrapping::truncate_at_width(max_w);
                 let main_g = ui.fonts_mut(|f| f.layout_job(main_job));
@@ -1629,9 +1934,20 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         }
         let ink = if busy { p.disabled } else { p.secondary };
         if let Some(t) = crate::chrome::icon(ui.ctx(), "Plus") {
-            ui.painter().image(t.id(), Rect::from_center_size(Pos2::new(rect.left() + 23.0, r.center().y), egui::vec2(14.0, 14.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), ink);
+            ui.painter().image(
+                t.id(),
+                Rect::from_center_size(Pos2::new(rect.left() + 23.0, r.center().y), egui::vec2(14.0, 14.0)),
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                ink,
+            );
         }
-        ui.painter().text(Pos2::new(rect.left() + 38.0, r.center().y), Align2::LEFT_CENTER, label, FontId::proportional(13.0), if busy { p.disabled } else { p.text });
+        ui.painter().text(
+            Pos2::new(rect.left() + 38.0, r.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(13.0),
+            if busy { p.disabled } else { p.text },
+        );
         response.on_hover_text(tip).clicked()
     };
     if keys.is_none()
@@ -1643,7 +1959,11 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         actions.push(Action::ShowDefaultLanes);
     }
     let add_top = show_top + if lanes_data.hidden_skin > 0 { ROW_H } else { 0.0 };
-    if keys.is_none() && add_top >= lanes.top() - 0.5 && add_top + ROW_H <= lanes.bottom() + 0.5 && row_button(ui, add_top, "Add lane", "Add a lane for a sample in the map folder, or show a hidden lane") {
+    if keys.is_none()
+        && add_top >= lanes.top() - 0.5
+        && add_top + ROW_H <= lanes.bottom() + 0.5
+        && row_button(ui, add_top, "Add lane", "Add a lane for a sample in the map folder, or show a hidden lane")
+    {
         actions.push(Action::AddLane);
     }
     if let Some((rect, colour)) = thumb {
@@ -1652,9 +1972,8 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
 
     // The hit card: the hit nearest the pointer on its lane, within the diamond's reach (Tauri `hitCardAt`), while
     // nothing is being pressed or dragged.
-    let hovered_hit = ui.input(|i| i.pointer.hover_pos())
-        .filter(|pos| response.hovered() && !view.pressing && keys.is_none() && lanes.contains(*pos))
-        .and_then(|pos| {
+    let hovered_hit =
+        ui.input(|i| i.pointer.hover_pos()).filter(|pos| response.hovered() && !view.pressing && keys.is_none() && lanes.contains(*pos)).and_then(|pos| {
             let index = ((pos.y - rows_top) / ROW_H).floor() as usize;
             if index < first_slot || index > last_slot {
                 return None;
@@ -1665,9 +1984,7 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
             let reach = crate::timeline_paint::hit_reach_ms(view.ms_per_px);
             let lo = row.hits_ms.partition_point(|&t| t < ms - reach);
             let hi = row.hits_ms.partition_point(|&t| t <= ms + reach);
-            let (hit, time) = (lo..hi)
-                .map(|i| (i, &row.hits_ms[i]))
-                .min_by(|a, b| (a.1 - ms).abs().total_cmp(&(b.1 - ms).abs()))?;
+            let (hit, time) = (lo..hi).map(|i| (i, &row.hits_ms[i])).min_by(|a, b| (a.1 - ms).abs().total_cmp(&(b.1 - ms).abs()))?;
             let on_object = row.on_object.get(hit).copied().unwrap_or(false);
             let object = crate::hit_card::object_name(*time, on_object, &song.points, &song.combos);
             let set = row.group.map(crate::lanes::folder_name).filter(|_| row.set.as_str() != "");
@@ -1681,129 +1998,162 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     // control, plus either the Volume lane (Hitsounds), Velocity lane (Keysounds, drawn in roll.rs),
     // or the docked Mixer (drawn by main.rs inside view.mixer_rect).
     if app.preferences().show_controller && lower_h > 0.0 {
-    let volume_header = Rect::from_min_max(Pos2::new(rect.left(), volume_lane.top()), Pos2::new(time_left, volume_lane.bottom()));
-    painter.rect_filled(volume_header, 0.0, p.panel);
-    if view.mixer {
-        painter.rect_filled(volume_lane, 0.0, p.canvas);
-        view.mixer_rect = Some(volume_lane);
-    } else if keys.is_none() {
-        painter.rect_filled(volume_lane, 0.0, p.canvas);
-    }
-    painter.hline(rect.left()..=rect.right(), volume_lane.top() + 0.5, Stroke::new(1.0, p.border));
-    painter.vline(time_left - 0.5, volume_lane.top()..=volume_lane.bottom(), Stroke::new(1.0, p.border));
-    // Tauri's bottom-panel head: Volume/Velocity and Mixer as a segmented control.
-    let seg = Rect::from_min_size(Pos2::new(rect.left() + 12.0, volume_lane.top() + 12.0), egui::vec2(HEADER_W - 25.0, 30.0));
-    painter.rect(seg, 6.0, p.chrome, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-    let half = (seg.width() - 6.0) / 2.0;
-    let lane_tab = Rect::from_min_size(Pos2::new(seg.left() + 2.0, seg.top() + 2.0), egui::vec2(half, 26.0));
-    let mixer_tab = Rect::from_min_size(Pos2::new(lane_tab.right() + 2.0, seg.top() + 2.0), egui::vec2(half, 26.0));
-    let lane_label = if keys.is_some() { "Velocity" } else { "Volume" };
-    let lane_resp = ui.interact(lane_tab, ui.scope_id().with("volume-tab"), Sense::click());
-    lane_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, lane_label));
-    if !view.mixer {
-        painter.rect_filled(lane_tab, 4.0, p.selected);
-        painter.text(lane_tab.center(), Align2::CENTER_CENTER, lane_label, crate::theme::semibold(12.5), p.accent_text_on(p.selected));
-        if keys.is_some() { lane_resp.on_hover_text(velocity_hints::TOOLTIP); }
-    } else {
-        if lane_resp.hovered() {
-            painter.rect_filled(lane_tab, 4.0, p.hover);
+        let volume_header = Rect::from_min_max(Pos2::new(rect.left(), volume_lane.top()), Pos2::new(time_left, volume_lane.bottom()));
+        painter.rect_filled(volume_header, 0.0, p.panel);
+        if view.mixer {
+            painter.rect_filled(volume_lane, 0.0, p.canvas);
+            view.mixer_rect = Some(volume_lane);
+        } else if keys.is_none() {
+            painter.rect_filled(volume_lane, 0.0, p.canvas);
         }
-        painter.text(lane_tab.center(), Align2::CENTER_CENTER, lane_label, FontId::proportional(12.5), p.secondary);
-        if lane_resp.on_hover_text("The lane in this panel").clicked() {
-            actions.push(Action::CloseMixer);
+        painter.hline(rect.left()..=rect.right(), volume_lane.top() + 0.5, Stroke::new(1.0, p.border));
+        painter.vline(time_left - 0.5, volume_lane.top()..=volume_lane.bottom(), Stroke::new(1.0, p.border));
+        // Tauri's bottom-panel head: Volume/Velocity and Mixer as a segmented control.
+        let seg = Rect::from_min_size(Pos2::new(rect.left() + 12.0, volume_lane.top() + 12.0), egui::vec2(HEADER_W - 25.0, 30.0));
+        painter.rect(seg, 6.0, p.chrome, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+        let half = (seg.width() - 6.0) / 2.0;
+        let lane_tab = Rect::from_min_size(Pos2::new(seg.left() + 2.0, seg.top() + 2.0), egui::vec2(half, 26.0));
+        let mixer_tab = Rect::from_min_size(Pos2::new(lane_tab.right() + 2.0, seg.top() + 2.0), egui::vec2(half, 26.0));
+        let lane_label = if keys.is_some() { "Velocity" } else { "Volume" };
+        let lane_resp = ui.interact(lane_tab, ui.scope_id().with("volume-tab"), Sense::click());
+        lane_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, lane_label));
+        if !view.mixer {
+            painter.rect_filled(lane_tab, 4.0, p.selected);
+            painter.text(lane_tab.center(), Align2::CENTER_CENTER, lane_label, crate::theme::semibold(12.5), p.accent_text_on(p.selected));
+            if keys.is_some() {
+                lane_resp.on_hover_text(velocity_hints::TOOLTIP);
+            }
+        } else {
+            if lane_resp.hovered() {
+                painter.rect_filled(lane_tab, 4.0, p.hover);
+            }
+            painter.text(lane_tab.center(), Align2::CENTER_CENTER, lane_label, FontId::proportional(12.5), p.secondary);
+            if lane_resp.on_hover_text("The lane in this panel").clicked() {
+                actions.push(Action::CloseMixer);
+            }
         }
-    }
-    let mixer_resp = ui.interact(mixer_tab, ui.scope_id().with("mixer-tab"), Sense::click());
-    if view.mixer {
-        painter.rect_filled(mixer_tab, 4.0, p.selected);
-        painter.text(mixer_tab.center(), Align2::CENTER_CENTER, "Mixer", crate::theme::semibold(12.5), p.accent_text_on(p.selected));
-    } else {
-        if mixer_resp.hovered() {
-            painter.rect_filled(mixer_tab, 4.0, p.hover);
+        let mixer_resp = ui.interact(mixer_tab, ui.scope_id().with("mixer-tab"), Sense::click());
+        if view.mixer {
+            painter.rect_filled(mixer_tab, 4.0, p.selected);
+            painter.text(mixer_tab.center(), Align2::CENTER_CENTER, "Mixer", crate::theme::semibold(12.5), p.accent_text_on(p.selected));
+        } else {
+            if mixer_resp.hovered() {
+                painter.rect_filled(mixer_tab, 4.0, p.hover);
+            }
+            painter.text(mixer_tab.center(), Align2::CENTER_CENTER, "Mixer", FontId::proportional(12.5), p.secondary);
+            if mixer_resp.on_hover_text("The mixer in this panel").clicked() {
+                actions.push(Action::OpenMixer);
+            }
         }
-        painter.text(mixer_tab.center(), Align2::CENTER_CENTER, "Mixer", FontId::proportional(12.5), p.secondary);
-        if mixer_resp.on_hover_text("The mixer in this panel").clicked() {
-            actions.push(Action::OpenMixer);
-        }
-    }
-    if !view.mixer && keys.is_none() {
-    let shape_rect = Rect::from_min_size(Pos2::new(seg.left(), seg.bottom() + 12.0), egui::vec2(seg.width(), 28.0));
-    {
-        use dawsu_editor::volume_ramp::RampShape;
-        let shapes = [(RampShape::Linear, "Linear"), (RampShape::EaseIn, "Ease in"), (RampShape::EaseOut, "Ease out"), (RampShape::SCurve, "S-curve")];
-        let now = app.ramp_shape();
-        let shown = shapes.iter().find(|(s, _)| *s == now).map_or("Linear", |(_, n)| *n);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(shape_rect), |ui| {
-            egui::ComboBox::from_id_salt("ramp-shape").width(shape_rect.width() - 8.0).selected_text(egui::RichText::new(shown).size(13.0).color(p.muted)).show_ui(ui, |ui| {
-                for (shape, name) in shapes {
-                    if ui.selectable_label(shape == now, name).clicked() && shape != now {
-                        actions.push(Action::RampShape(shape));
-                    }
+        if !view.mixer && keys.is_none() {
+            let shape_rect = Rect::from_min_size(Pos2::new(seg.left(), seg.bottom() + 12.0), egui::vec2(seg.width(), 28.0));
+            {
+                use dawsu_editor::volume_ramp::RampShape;
+                let shapes = [(RampShape::Linear, "Linear"), (RampShape::EaseIn, "Ease in"), (RampShape::EaseOut, "Ease out"), (RampShape::SCurve, "S-curve")];
+                let now = app.ramp_shape();
+                let shown = shapes.iter().find(|(s, _)| *s == now).map_or("Linear", |(_, n)| *n);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(shape_rect), |ui| {
+                    egui::ComboBox::from_id_salt("ramp-shape")
+                        .width(shape_rect.width() - 8.0)
+                        .selected_text(egui::RichText::new(shown).size(13.0).color(p.muted))
+                        .show_ui(ui, |ui| {
+                            for (shape, name) in shapes {
+                                if ui.selectable_label(shape == now, name).clicked() && shape != now {
+                                    actions.push(Action::RampShape(shape));
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text("Shape for the Ramp tool and Shift+drag");
+                });
+            }
+            // Tauri's guides: 100, 50 and 0 in #2b2b30, 75 and 25 fainter, each numbered under its line in
+            // 10 px #a3a3a3 (0 above it).
+            let lane_h = volume_lane.height();
+            let y_of = |volume: f32| volume_lane.top() + lane_h - 1.0 - volume.clamp(0.0, 100.0) * (lane_h - 3.0) / 100.0;
+            let volume_painter = painter.with_clip_rect(volume_lane);
+            volume_painter.rect_filled(volume_lane, 0.0, p.volume);
+            for percent in [100.0f32, 75.0, 50.0, 25.0, 0.0] {
+                let y = y_of(percent);
+                let major = percent == 100.0 || percent == 50.0 || percent == 0.0;
+                volume_painter.hline(volume_lane.x_range(), y, Stroke::new(1.0, if major { p.border } else { p.grid_sub }));
+                if if major { lane_h >= 64.0 } else { lane_h >= 96.0 } {
+                    let (at, align) = if percent == 0.0 { (y - 1.0, Align2::LEFT_BOTTOM) } else { (y + 2.0, Align2::LEFT_TOP) };
+                    volume_painter.text(Pos2::new(time_left + 5.0, at), align, format!("{percent}"), FontId::proportional(10.0), p.muted);
                 }
-            }).response.on_hover_text("Shape for the Ramp tool and Shift+drag");
-        });
-    }
-    // Tauri's guides: 100, 50 and 0 in #2b2b30, 75 and 25 fainter, each numbered under its line in
-    // 10 px #a3a3a3 (0 above it).
-    let lane_h = volume_lane.height();
-    let y_of = |volume: f32| volume_lane.top() + lane_h - 1.0 - volume.clamp(0.0, 100.0) * (lane_h - 3.0) / 100.0;
-    let volume_painter = painter.with_clip_rect(volume_lane);
-    volume_painter.rect_filled(volume_lane, 0.0, p.volume);
-    for percent in [100.0f32, 75.0, 50.0, 25.0, 0.0] {
-        let y = y_of(percent);
-        let major = percent == 100.0 || percent == 50.0 || percent == 0.0;
-        volume_painter.hline(volume_lane.x_range(), y, Stroke::new(1.0, if major { p.border } else { p.grid_sub }));
-        if if major { lane_h >= 64.0 } else { lane_h >= 96.0 } {
-            let (at, align) = if percent == 0.0 { (y - 1.0, Align2::LEFT_BOTTOM) } else { (y + 2.0, Align2::LEFT_TOP) };
-            volume_painter.text(Pos2::new(time_left + 5.0, at), align, format!("{percent}"), FontId::proportional(10.0), p.muted);
+            }
+            // Pass 1 (M5): ghost pre-drag bars behind live bars; then bars + Pass 2 smart handles overlay.
+            crate::volume_handles::paint_ghosts(&volume_painter, &view.vol_handles, volume_lane, true, |ms| time_left + view.x_of(ms), y_of);
+            let shown = &view.cache.volume_bars.as_ref().expect("populated above").2;
+            let mut previous: Option<Pos2> = None;
+            // Bars come in time order; draw the visible ones plus one each side for the edge lines (P2-05).
+            let r = crate::song_cull::point_range(|i| shown[i].ms, shown.len(), view.ms_of(-8.0), view.ms_of(volume_lane.right() - time_left + 8.0));
+            for bar in &shown[r.start.saturating_sub(1)..(r.end + 1).min(shown.len())] {
+                let x = time_left + view.x_of(bar.ms);
+                let top = y_of(bar.volume as f32);
+                let point = Pos2::new(x, top);
+                if let Some(from) = previous
+                    && from.x <= volume_lane.right() + 8.0
+                    && x >= time_left - 8.0
+                {
+                    volume_painter.line_segment([from, point], Stroke::new(1.25, egui::Color32::from_white_alpha(56)));
+                }
+                previous = Some(point);
+                if x < time_left - 8.0 || x > volume_lane.right() + 8.0 {
+                    continue;
+                }
+                let colour = crate::event_color::resolve_volume_stem_color(bar.volume, bar.color);
+                volume_painter.rect_filled(Rect::from_min_max(Pos2::new(x - 2.5, top), Pos2::new(x + 2.5, volume_lane.bottom())), 0.0, colour);
+                volume_painter.rect_filled(
+                    Rect::from_min_size(Pos2::new(x - 2.5, (top - 2.0).max(volume_lane.top())), egui::vec2(5.0, 5.0)),
+                    0.0,
+                    if bar.selected { egui::Color32::WHITE } else { colour },
+                );
+                for &other in &bar.others {
+                    volume_painter.rect_filled(
+                        Rect::from_min_size(Pos2::new(x - 3.0, y_of(other as f32) - 0.5), egui::vec2(6.0, 1.5)),
+                        0.0,
+                        egui::Color32::WHITE,
+                    );
+                }
+            }
+            let bars: Vec<(f64, i32)> = shown.iter().map(|b| (b.ms, b.volume)).collect();
+            let vh_cfg = crate::volume_handles::Config {
+                id_salt: "hitsounds-vol",
+                lane: volume_lane,
+                bounds: dawsu_editor::volume_transform::ValueBounds::HITSOUNDS,
+                suffix: "%",
+                bar_reach_px: 10.0,
+                ramp_active: matches!(app.tool(), dawsu_editor::tools::ToolKind::Ramp | dawsu_editor::tools::ToolKind::Draw) || ui.input(|i| i.modifiers.shift),
+                backend_stroke_open: Some(app.is_stroke_open()),
+                mean_override: app.active_volume_transform_mean(),
+                scope_rows: &volume_scope,
+                allow_marquee: !app.is_busy() && !view.pressing && app.tool() != dawsu_editor::tools::ToolKind::Draw,
+            };
+            let (vstart, vscale) = (view.start_ms, view.ms_per_px);
+            let vh_events = crate::volume_handles::show_overlay(
+                ui,
+                &volume_painter,
+                &mut view.vol_handles,
+                &vol_handle_bars,
+                &vh_cfg,
+                |ms| time_left + ((ms - vstart) / vscale) as f32,
+                y_of,
+            );
+            crate::volume_handles::push_timeline_actions(vh_events, &volume_scope, |x| view.ms_of(x - time_left), &mut actions);
+            // The volume bubble: suppressed while smart handles or a volume stroke are active (C4).
+            let hover = ui.input(|i| i.pointer.hover_pos()).filter(|p| {
+                volume_lane.contains(*p) && response.hovered() && !view.pressing && !view.vol_handles.is_active() && !view.vol_handles.contains_handle(*p)
+            });
+            let double = hover.is_some() && ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary));
+            if let Some((ms, value)) =
+                crate::volume_bubble::show(ui, &bars, volume_lane, view.ms_per_px, |ms| time_left + view.x_of(ms), |x| view.ms_of(x - time_left), hover, double)
+            {
+                actions.push(Action::MomentVolume { ms, value, lanes: volume_scope.clone() });
+            }
+        } else if !view.mixer && keys.is_some() {
+            velocity_hints::paint(&painter, seg, volume_lane.bottom(), p.muted);
         }
-    }
-    // Pass 1 (M5): ghost pre-drag bars behind live bars; then bars + Pass 2 smart handles overlay.
-    crate::volume_handles::paint_ghosts(&volume_painter, &view.vol_handles, volume_lane, true, |ms| time_left + view.x_of(ms), y_of);
-    let shown = &view.cache.volume_bars.as_ref().expect("populated above").2;
-    let mut previous: Option<Pos2> = None;
-    // Bars come in time order; draw the visible ones plus one each side for the edge lines (P2-05).
-    let r = crate::song_cull::point_range(|i| shown[i].ms, shown.len(), view.ms_of(-8.0), view.ms_of(volume_lane.right() - time_left + 8.0));
-    for bar in &shown[r.start.saturating_sub(1)..(r.end + 1).min(shown.len())] {
-        let x = time_left + view.x_of(bar.ms);
-        let top = y_of(bar.volume as f32);
-        let point = Pos2::new(x, top);
-        if let Some(from) = previous
-            && from.x <= volume_lane.right() + 8.0
-            && x >= time_left - 8.0
-        {
-            volume_painter.line_segment([from, point], Stroke::new(1.25, egui::Color32::from_white_alpha(56)));
-        }
-        previous = Some(point);
-        if x < time_left - 8.0 || x > volume_lane.right() + 8.0 {
-            continue;
-        }
-        let colour = crate::event_color::resolve_volume_stem_color(bar.volume, bar.color);
-        volume_painter.rect_filled(Rect::from_min_max(Pos2::new(x - 2.5, top), Pos2::new(x + 2.5, volume_lane.bottom())), 0.0, colour);
-        volume_painter.rect_filled(Rect::from_min_size(Pos2::new(x - 2.5, (top - 2.0).max(volume_lane.top())), egui::vec2(5.0, 5.0)), 0.0, if bar.selected { egui::Color32::WHITE } else { colour });
-        for &other in &bar.others {
-            volume_painter.rect_filled(Rect::from_min_size(Pos2::new(x - 3.0, y_of(other as f32) - 0.5), egui::vec2(6.0, 1.5)), 0.0, egui::Color32::WHITE);
-        }
-    }
-    let bars: Vec<(f64, i32)> = shown.iter().map(|b| (b.ms, b.volume)).collect();
-    let vh_cfg = crate::volume_handles::Config {
-        id_salt: "hitsounds-vol", lane: volume_lane, bounds: dawsu_editor::volume_transform::ValueBounds::HITSOUNDS,
-        suffix: "%", bar_reach_px: 10.0, ramp_active: matches!(app.tool(), dawsu_editor::tools::ToolKind::Ramp | dawsu_editor::tools::ToolKind::Draw) || ui.input(|i| i.modifiers.shift),
-        backend_stroke_open: Some(app.is_stroke_open()), mean_override: app.active_volume_transform_mean(),
-        scope_rows: &volume_scope, allow_marquee: !app.is_busy() && !view.pressing && app.tool() != dawsu_editor::tools::ToolKind::Draw,
-    };
-    let (vstart, vscale) = (view.start_ms, view.ms_per_px);
-    let vh_events = crate::volume_handles::show_overlay(ui, &volume_painter, &mut view.vol_handles, &vol_handle_bars, &vh_cfg, |ms| time_left + ((ms - vstart) / vscale) as f32, y_of);
-    crate::volume_handles::push_timeline_actions(vh_events, &volume_scope, |x| view.ms_of(x - time_left), &mut actions);
-    // The volume bubble: suppressed while smart handles or a volume stroke are active (C4).
-    let hover = ui.input(|i| i.pointer.hover_pos()).filter(|p| volume_lane.contains(*p) && response.hovered() && !view.pressing && !view.vol_handles.is_active() && !view.vol_handles.contains_handle(*p));
-    let double = hover.is_some() && ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary));
-    if let Some((ms, value)) = crate::volume_bubble::show(ui, &bars, volume_lane, view.ms_per_px, |ms| time_left + view.x_of(ms), |x| view.ms_of(x - time_left), hover, double) {
-        actions.push(Action::MomentVolume { ms, value, lanes: volume_scope.clone() });
-    }
-    } else if !view.mixer && keys.is_some() {
-        velocity_hints::paint(&painter, seg, volume_lane.bottom(), p.muted);
-    }
     }
 
     // Overview: every moment of the song as a dot in its volume band, and the clamped part in view.
@@ -1813,34 +2163,19 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
         let token = app.view_state_token();
         let dur_bits = song.duration_ms.to_bits();
         if overview.height() >= 28.0 {
-            let dots_cached = view
-                .cache
-                .overview_dots
-                .as_ref()
-                .is_some_and(|(t, c, d, _)| *t == token && *c == columns && *d == dur_bits);
+            let dots_cached = view.cache.overview_dots.as_ref().is_some_and(|(t, c, d, _)| *t == token && *c == columns && *d == dur_bits);
             if !dots_cached {
                 view.cache.overview_dots = Some((token, columns, dur_bits, overview_dots(&lanes_data.overview, song.duration_ms, columns)));
             }
         }
-        let bins_cached = view
-            .cache
-            .overview_bins
-            .as_ref()
-            .is_some_and(|(t, d, _)| *t == token && *d == dur_bits);
+        let bins_cached = view.cache.overview_bins.as_ref().is_some_and(|(t, d, _)| *t == token && *d == dur_bits);
         if !bins_cached {
             view.cache.overview_bins = Some((token, dur_bits, overview_bins(&song.points, song.duration_ms)));
         }
     }
-    let dots: &[OverviewDot] = if song.duration_ms > 0.0 && overview.height() >= 28.0 {
-        view.cache.overview_dots.as_ref().map_or(&[], |c| c.3.as_slice())
-    } else {
-        &[]
-    };
-    let bins: &[OverviewBin] = if song.duration_ms > 0.0 {
-        view.cache.overview_bins.as_ref().map_or(&[], |c| c.2.as_slice())
-    } else {
-        &[]
-    };
+    let dots: &[OverviewDot] =
+        if song.duration_ms > 0.0 && overview.height() >= 28.0 { view.cache.overview_dots.as_ref().map_or(&[], |c| c.3.as_slice()) } else { &[] };
+    let bins: &[OverviewBin] = if song.duration_ms > 0.0 { view.cache.overview_bins.as_ref().map_or(&[], |c| c.2.as_slice()) } else { &[] };
     crate::timeline_ux::paint_overview_strip(
         &painter,
         overview,
@@ -1877,7 +2212,11 @@ pub fn show(ui: &mut egui::Ui, app: &Application, lanes_data: &Lanes, song: &Son
     // pointer, as the Tauri canvas draws it.
     // The bottom panel's tabs: the lane shown here, or the Mixer in its place.
 
-    let marquee = keys.is_none() && matches!(app.document().map(|d| d.composer.preview), Some(dawsu_editor::tools::ToolPreview::Marquee { .. } | dawsu_editor::tools::ToolPreview::RangeBand { .. }));
+    let marquee = keys.is_none()
+        && matches!(
+            app.document().map(|d| d.composer.preview),
+            Some(dawsu_editor::tools::ToolPreview::Marquee { .. } | dawsu_editor::tools::ToolPreview::RangeBand { .. })
+        );
     if let (true, Some((ms, y)), Some(to)) = (marquee && view.pressing, view.press_at, view.last_pointer) {
         let from = Pos2::new(time_left + view.x_of(ms), y);
         if from.distance(to) > 3.0 {
@@ -1928,7 +2267,11 @@ mod tests {
     fn opened(name: &str, objects: &str) -> (dawsu_test_support::Scratch, Application) {
         let scratch = dawsu_test_support::Scratch::new(name);
         let map = scratch.path("Artist - Song (Me) [Hard].osu");
-        std::fs::write(&map, format!("osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n{objects}")).unwrap();
+        std::fs::write(
+            &map,
+            format!("osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n{objects}"),
+        )
+        .unwrap();
         let mut app = Application::with_data_root(scratch.path("data"));
         app.request_open(map);
         while app.is_busy() {
@@ -2039,7 +2382,8 @@ mod tests {
         let mut view = View { start_ms: 0.0, ms_per_px: 5.0, ..View::default() };
         let mut skin = crate::skin::Skin::default();
         let ctx = egui::Context::default();
-        let frame = |events| egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 720.0))), events, ..Default::default() };
+        let frame =
+            |events| egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 720.0))), events, ..Default::default() };
         let run_frame = |app: &Application, view: &mut View, skin: &mut crate::skin::Skin, events| {
             let scene = dawsu_application::view::snapshot_view(app, true).scene.unwrap();
             let lanes_data = lanes_with(&scene, &crate::popovers::LaneOptions::default());
@@ -2047,7 +2391,9 @@ mod tests {
             let mut actions = Vec::new();
             ctx.run_ui(frame(events), |ui| {
                 actions = show(ui, app, &lanes_data, &song_data, view, 0.0, None, skin);
-            }).textures_delta.clear();
+            })
+            .textures_delta
+            .clear();
             actions
         };
         let apply_pointers = |app: &mut Application, actions: &[Action]| {
@@ -2064,37 +2410,61 @@ mod tests {
         let grid_pos = Pos2::new(header_rect.right() + view.x_of(1020.0), header_rect.center().y);
         let header_pos = header_rect.center();
 
-        let actions = run_frame(&app, &mut view, &mut skin, vec![
-            egui::Event::PointerMoved(grid_pos),
-            egui::Event::PointerButton { pos: grid_pos, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE },
-            egui::Event::PointerButton { pos: grid_pos, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE },
-        ]);
+        let actions = run_frame(
+            &app,
+            &mut view,
+            &mut skin,
+            vec![
+                egui::Event::PointerMoved(grid_pos),
+                egui::Event::PointerButton { pos: grid_pos, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE },
+                egui::Event::PointerButton { pos: grid_pos, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE },
+            ],
+        );
         assert!(!view.pressing);
         assert!(!actions.iter().any(|a| matches!(a, Action::LaneMenu { .. })));
-        assert!(actions.iter().any(|a| matches!(a, Action::Pointer { phase: dawsu_application::PointerPhase::Down, ms, right: true, .. } if (*ms - 1000.0).abs() < 1e-6)));
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, Action::Pointer { phase: dawsu_application::PointerPhase::Down, ms, right: true, .. } if (*ms - 1000.0).abs() < 1e-6))
+        );
         assert!(actions.iter().any(|a| matches!(a, Action::Pointer { phase: dawsu_application::PointerPhase::Up, right: true, .. })));
         apply_pointers(&mut app, &actions);
         assert!(!app.is_stroke_open());
         assert_eq!(super::lanes(&app).rows[0].hits_ms, [2000.0]);
 
-        let actions = run_frame(&app, &mut view, &mut skin, vec![
-            egui::Event::PointerMoved(header_pos),
-            egui::Event::PointerButton { pos: header_pos, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE },
-            egui::Event::PointerButton { pos: header_pos, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE },
-        ]);
+        let actions = run_frame(
+            &app,
+            &mut view,
+            &mut skin,
+            vec![
+                egui::Event::PointerMoved(header_pos),
+                egui::Event::PointerButton { pos: header_pos, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE },
+                egui::Event::PointerButton { pos: header_pos, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE },
+            ],
+        );
         assert!(actions.iter().any(|a| matches!(a, Action::LaneMenu { row, .. } if *row == lane_idx)));
         assert!(!actions.iter().any(|a| matches!(a, Action::Pointer { .. })));
         assert_eq!(super::lanes(&app).rows[0].hits_ms, [2000.0]);
 
-        let drag_down = run_frame(&app, &mut view, &mut skin, vec![
-            egui::Event::PointerMoved(grid_pos),
-            egui::Event::PointerButton { pos: grid_pos, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE },
-        ]);
+        let drag_down = run_frame(
+            &app,
+            &mut view,
+            &mut skin,
+            vec![
+                egui::Event::PointerMoved(grid_pos),
+                egui::Event::PointerButton { pos: grid_pos, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE },
+            ],
+        );
         apply_pointers(&mut app, &drag_down);
-        let drag_up = run_frame(&app, &mut view, &mut skin, vec![
-            egui::Event::PointerMoved(header_pos),
-            egui::Event::PointerButton { pos: header_pos, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE },
-        ]);
+        let drag_up = run_frame(
+            &app,
+            &mut view,
+            &mut skin,
+            vec![
+                egui::Event::PointerMoved(header_pos),
+                egui::Event::PointerButton { pos: header_pos, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE },
+            ],
+        );
         apply_pointers(&mut app, &drag_up);
         assert!(!drag_up.iter().any(|a| matches!(a, Action::LaneMenu { .. })), "right-drag from grid onto header must not open lane menu");
         assert!(!view.pressing);
@@ -2109,10 +2479,14 @@ mod tests {
         let mut output = ctx.run_ui(frame, |ui| actions = show(ui, app, &lanes(app), &song(app), view, 0.0, None, &mut skin));
         output.textures_delta.clear();
         let accent = crate::theme::palette().accent;
-        let pins = output.shapes.iter().filter_map(|c| match &c.shape {
-            egui::Shape::Path(path) if path.closed && path.points.len() == 5 && path.fill == accent => Some(c.shape.visual_bounding_rect()),
-            _ => None,
-        }).collect();
+        let pins = output
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Path(path) if path.closed && path.points.len() == 5 && path.fill == accent => Some(c.shape.visual_bounding_rect()),
+                _ => None,
+            })
+            .collect();
         (actions, pins)
     }
 
@@ -2162,10 +2536,14 @@ mod tests {
         });
         output.textures_delta.clear();
         let time_left = view.drop_geom.time_left;
-        let fills = output.shapes.iter().find(|clipped| {
-            let egui::Shape::Mesh(mesh) = &clipped.shape else { return false };
-            mesh.vertices.len() == 4 && (mesh.vertices[0].pos.x - time_left).abs() < 0.5
-        }).expect("the hit's diamond fill at the lane's left edge");
+        let fills = output
+            .shapes
+            .iter()
+            .find(|clipped| {
+                let egui::Shape::Mesh(mesh) = &clipped.shape else { return false };
+                mesh.vertices.len() == 4 && (mesh.vertices[0].pos.x - time_left).abs() < 0.5
+            })
+            .expect("the hit's diamond fill at the lane's left edge");
         let egui::Shape::Mesh(mesh) = &fills.shape else { unreachable!() };
         assert_eq!(mesh.vertices[1].pos.x - mesh.vertices[0].pos.x, 14.0, "zoomed-in diamond is 14 px wide each side");
         assert_eq!(fills.clip_rect.left(), time_left, "the diamond must stay out of the lane header");
@@ -2196,7 +2574,15 @@ mod tests {
     /// `familyMains`: lane 1 is the main lane, else the first lane 0; no family, no main.
     #[test]
     fn a_family_s_main_lane_is_its_lane_1_else_its_first_lane_0() {
-        let mains = family_mains(&[(Some("clap"), Some(0)), (Some("clap"), Some(2)), (Some("clap"), Some(1)), (None, Some(1)), (Some("finish"), Some(0)), (Some("finish"), Some(0)), (Some("whistle"), Some(3))]);
+        let mains = family_mains(&[
+            (Some("clap"), Some(0)),
+            (Some("clap"), Some(2)),
+            (Some("clap"), Some(1)),
+            (None, Some(1)),
+            (Some("finish"), Some(0)),
+            (Some("finish"), Some(0)),
+            (Some("whistle"), Some(3)),
+        ]);
         assert_eq!(mains, vec![("clap".to_string(), 2), ("finish".to_string(), 4)]);
     }
 
@@ -2290,7 +2676,9 @@ mod tests {
         let frame = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(200.0, 40.0))), ..Default::default() };
         let mut output = ctx.run_ui(frame, |ui| {
             let painter = ui.painter();
-            for (i, icon) in [LaneIcon::Normal, LaneIcon::Whistle, LaneIcon::Finish, LaneIcon::Clap, LaneIcon::Slide, LaneIcon::Tick, LaneIcon::File].into_iter().enumerate() {
+            for (i, icon) in
+                [LaneIcon::Normal, LaneIcon::Whistle, LaneIcon::Finish, LaneIcon::Clap, LaneIcon::Slide, LaneIcon::Tick, LaneIcon::File].into_iter().enumerate()
+            {
                 let rect = Rect::from_min_size(Pos2::new(4.0 + i as f32 * 24.0, 4.0), egui::vec2(14.0, 14.0));
                 draw_lane_icon(painter, rect, icon, egui::Color32::WHITE);
             }
@@ -2302,7 +2690,9 @@ mod tests {
     fn open_test_map(name: &str) -> (Scratch, Application) {
         let scratch = Scratch::new(name);
         let map = scratch.path("Artist - Song (Me) [Hard].osu");
-        std::fs::write(&map, "osu file format v14
+        std::fs::write(
+            &map,
+            "osu file format v14
 
 [General]
 Mode:0
@@ -2316,7 +2706,9 @@ Version:Hard
 [HitObjects]
 256,192,1000,1,2,0:0:0:0:
 256,192,1500,1,0,0:0:0:0:
-").unwrap();
+",
+        )
+        .unwrap();
         let mut app = Application::with_data_root(scratch.path("data"));
         app.request_open(map);
         while app.is_busy() {

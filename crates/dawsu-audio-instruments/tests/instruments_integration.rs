@@ -5,8 +5,7 @@
 
 use dawsu_audio::{AudioClip, LiveAudioSource, Mixer};
 use dawsu_audio_instruments::{
-    MidiEvent, MidiStateTracker, ShmEvent, enforce_same_pitch_note_off_gap,
-    enforce_same_pitch_note_off_gap_frames, same_pitch_gap_samples,
+    MidiEvent, MidiStateTracker, ShmEvent, enforce_same_pitch_note_off_gap, enforce_same_pitch_note_off_gap_frames, same_pitch_gap_samples,
 };
 use std::sync::{
     Arc,
@@ -14,23 +13,14 @@ use std::sync::{
 };
 
 fn shm(offset: i32, status: u8, d1: u8, d2: u8) -> ShmEvent {
-    ShmEvent {
-        offset,
-        status,
-        data1: d1,
-        data2: d2,
-        pad: 0,
-    }
+    ShmEvent { offset, status, data1: d1, data2: d2, pad: 0 }
 }
 
 #[test]
 fn same_pitch_retrigger_enforces_1_5ms_note_off_gap_at_44k1_and_48k() {
     for rate in [44_100u32, 48_000u32] {
         let gap = same_pitch_gap_samples(rate);
-        assert!(
-            (44..=96).contains(&gap),
-            "1.5 ms gap at {rate} Hz must be in 1..2 ms range (got {gap})"
-        );
+        assert!((44..=96).contains(&gap), "1.5 ms gap at {rate} Hz must be in 1..2 ms range (got {gap})");
         let mut events = vec![
             shm(200, 0x80, 60, 0),
             shm(200, 0x90, 60, 100),
@@ -67,14 +57,8 @@ fn flush_channel_always_emits_cc64_zero_and_cc123_even_when_sustain_untracked() 
     let mut tracker = MidiStateTracker::new();
     let mut out = Vec::new();
     tracker.flush_channel(0, 0, &mut out, 64);
-    assert!(
-        out.iter().any(|e| e.status == 0xB0 && e.data1 == 64 && e.data2 == 0),
-        "stop/seek/loop flush must always emit CC 64 = 0"
-    );
-    assert!(
-        out.iter().any(|e| e.status == 0xB0 && e.data1 == 123 && e.data2 == 0),
-        "stop/seek/loop flush must always emit CC 123 = 0"
-    );
+    assert!(out.iter().any(|e| e.status == 0xB0 && e.data1 == 64 && e.data2 == 0), "stop/seek/loop flush must always emit CC 64 = 0");
+    assert!(out.iter().any(|e| e.status == 0xB0 && e.data1 == 123 && e.data2 == 0), "stop/seek/loop flush must always emit CC 123 = 0");
 }
 
 struct MockKeysoundVstSource {
@@ -88,15 +72,7 @@ impl LiveAudioSource for MockKeysoundVstSource {
         self.process_timeline_block(left, right, rate, playing, 0.0, 1.0);
     }
 
-    fn process_timeline_block(
-        &mut self,
-        left: &mut [f32],
-        right: &mut [f32],
-        _rate: u32,
-        is_playing: bool,
-        _pos_ms: f64,
-        _speed: f64,
-    ) {
+    fn process_timeline_block(&mut self, left: &mut [f32], right: &mut [f32], _rate: u32, is_playing: bool, _pos_ms: f64, _speed: f64) {
         if is_playing {
             self.was_playing = true;
             left.fill(0.25);
@@ -105,8 +81,7 @@ impl LiveAudioSource for MockKeysoundVstSource {
             if self.was_playing {
                 let mut ev = Vec::new();
                 self.tracker.flush_channel(0, 0, &mut ev, 32);
-                let ok = ev.iter().any(|e| e.data1 == 64 && e.data2 == 0)
-                    && ev.iter().any(|e| e.data1 == 123 && e.data2 == 0);
+                let ok = ev.iter().any(|e| e.data1 == 64 && e.data2 == 0) && ev.iter().any(|e| e.data1 == 123 && e.data2 == 0);
                 self.flushed.store(ok, Ordering::Release);
                 self.was_playing = false;
             }
@@ -118,27 +93,18 @@ impl LiveAudioSource for MockKeysoundVstSource {
     fn reset(&mut self) {
         let mut ev = Vec::new();
         self.tracker.flush_channel(0, 0, &mut ev, 32);
-        let ok = ev.iter().any(|e| e.data1 == 64 && e.data2 == 0)
-            && ev.iter().any(|e| e.data1 == 123 && e.data2 == 0);
+        let ok = ev.iter().any(|e| e.data1 == 64 && e.data2 == 0) && ev.iter().any(|e| e.data1 == 123 && e.data2 == 0);
         self.flushed.store(ok, Ordering::Release);
     }
 }
 
 #[test]
 fn live_keysound_source_sums_cleanly_with_song_in_mixer() {
-    let song = Arc::new(AudioClip {
-        samples: vec![0.2; 4800],
-        channels: 1,
-        sample_rate: 48_000,
-    });
+    let song = Arc::new(AudioClip { samples: vec![0.2; 4800], channels: 1, sample_rate: 48_000 });
     let flushed = Arc::new(AtomicBool::new(false));
     let mut mixer = Mixer::new(48_000);
     mixer.song = Some(song);
-    mixer.set_live_source(Some(Box::new(MockKeysoundVstSource {
-        tracker: MidiStateTracker::new(),
-        flushed: flushed.clone(),
-        was_playing: false,
-    })));
+    mixer.set_live_source(Some(Box::new(MockKeysoundVstSource { tracker: MidiStateTracker::new(), flushed: flushed.clone(), was_playing: false })));
     mixer.playing = true;
     let mut out = vec![0.0f32; 256 * 2];
     mixer.render(&mut out, 2);
@@ -156,20 +122,10 @@ fn live_keysound_source_sums_cleanly_with_song_in_mixer() {
 
 #[test]
 fn same_pitch_offset_zero_bump_never_inverts_subsequent_note_off_or_triple_notes() {
-    let mut events = vec![
-        shm(0, 0x80, 60, 0),
-        shm(0, 0x90, 60, 100),
-        shm(1, 0x80, 60, 0),
-        shm(1, 0x90, 60, 110),
-        shm(2, 0x80, 60, 0),
-    ];
+    let mut events = vec![shm(0, 0x80, 60, 0), shm(0, 0x90, 60, 100), shm(1, 0x80, 60, 0), shm(1, 0x90, 60, 110), shm(2, 0x80, 60, 0)];
     enforce_same_pitch_note_off_gap(&mut events, 48_000, 512);
     let seq: Vec<(u8, i32)> = events.iter().map(|e| (e.status, e.offset)).collect();
-    assert_eq!(
-        seq,
-        vec![(0x80, 0), (0x90, 1), (0x80, 2), (0x90, 3), (0x80, 4)],
-        "bumping at offset 0 must cascade without inverting Note-On / Note-Off"
-    );
+    assert_eq!(seq, vec![(0x80, 0), (0x90, 1), (0x80, 2), (0x90, 3), (0x80, 4)], "bumping at offset 0 must cascade without inverting Note-On / Note-Off");
 
     // Offline MidiEvent variant must preserve Note-On before its own Note-Off too.
     let mut offline = vec![

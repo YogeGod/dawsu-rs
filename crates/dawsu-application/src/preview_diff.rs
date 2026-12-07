@@ -4,7 +4,7 @@
 //! (taiko/catch/mania) cleanly via `PreviewDiffStatus::UnsupportedMode`, and projects up to
 //! 4 sibling difficulties into bucketed `[matched, unmatched, silent]` coverage strips.
 
-use dawsu_osu_format::{OsuFile, ObjectKind};
+use dawsu_osu_format::{ObjectKind, OsuFile};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -74,39 +74,23 @@ impl PreviewDiffCache {
         }
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         let osu = OsuFile::read(bytes).file;
-        let mode = osu
-            .general("Mode")
-            .and_then(|v| v.trim().parse::<i32>().ok())
-            .unwrap_or(0);
+        let mode = osu.general("Mode").and_then(|v| v.trim().parse::<i32>().ok()).unwrap_or(0);
         let version = osu
             .value("Metadata", "Version")
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| {
-                path.file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("Difficulty")
-                    .to_string()
-            });
+            .unwrap_or_else(|| path.file_stem().and_then(|s| s.to_str()).unwrap_or("Difficulty").to_string());
         let object_times_ms: Vec<f64> = if mode == 0 {
             osu.hit_objects()
                 .iter()
                 .filter_map(|obj| match obj.kind() {
-                    ObjectKind::Circle | ObjectKind::Slider(_) | ObjectKind::Spinner { .. } => {
-                        Some(obj.time())
-                    }
+                    ObjectKind::Circle | ObjectKind::Slider(_) | ObjectKind::Spinner { .. } => Some(obj.time()),
                     _ => None,
                 })
                 .collect()
         } else {
             Vec::new()
         };
-        Ok(CachedDiff {
-            mtime,
-            len,
-            version,
-            mode,
-            object_times_ms,
-        })
+        Ok(CachedDiff { mtime, len, version, mode, object_times_ms })
     }
 
     fn insert_bounded(&mut self, path: PathBuf, diff: CachedDiff) {
@@ -124,19 +108,11 @@ impl PreviewDiffCache {
             && hit.mtime == mtime
             && hit.len == len
         {
-            let status = if hit.mode == 0 {
-                PreviewDiffStatus::Ready
-            } else {
-                PreviewDiffStatus::UnsupportedMode { mode: hit.mode }
-            };
+            let status = if hit.mode == 0 { PreviewDiffStatus::Ready } else { PreviewDiffStatus::UnsupportedMode { mode: hit.mode } };
             return Ok((hit.version.clone(), status, hit.object_times_ms.clone()));
         }
         let parsed = Self::parse_sibling(path)?;
-        let status = if parsed.mode == 0 {
-            PreviewDiffStatus::Ready
-        } else {
-            PreviewDiffStatus::UnsupportedMode { mode: parsed.mode }
-        };
+        let status = if parsed.mode == 0 { PreviewDiffStatus::Ready } else { PreviewDiffStatus::UnsupportedMode { mode: parsed.mode } };
         let result = (parsed.version.clone(), status, parsed.object_times_ms.clone());
         self.insert_bounded(path.to_path_buf(), parsed);
         Ok(result)
@@ -144,10 +120,7 @@ impl PreviewDiffCache {
 
     /// Validates that `path` is a `.osu` file inside `allowed_root` (preventing path traversal).
     pub fn validate_sibling_path(allowed_root: &Path, path: &Path) -> Result<PathBuf, String> {
-        let is_osu = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("osu"));
+        let is_osu = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("osu"));
         if !is_osu {
             return Err("Only .osu difficulties can be previewed.".to_string());
         }
@@ -184,11 +157,7 @@ impl PreviewDiffCache {
                     Err(message) => {
                         return DiffRibbonRow {
                             path: raw_path.clone(),
-                            version: raw_path
-                                .file_stem()
-                                .and_then(|s| s.to_str())
-                                .unwrap_or("Difficulty")
-                                .to_string(),
+                            version: raw_path.file_stem().and_then(|s| s.to_str()).unwrap_or("Difficulty").to_string(),
                             status: PreviewDiffStatus::Unreadable { message },
                             buckets: Vec::new(),
                         };
@@ -199,11 +168,7 @@ impl PreviewDiffCache {
                     Err(e) => {
                         return DiffRibbonRow {
                             path: raw_path.clone(),
-                            version: raw_path
-                                .file_stem()
-                                .and_then(|s| s.to_str())
-                                .unwrap_or("Difficulty")
-                                .to_string(),
+                            version: raw_path.file_stem().and_then(|s| s.to_str()).unwrap_or("Difficulty").to_string(),
                             status: PreviewDiffStatus::Unreadable { message: e.to_string() },
                             buckets: Vec::new(),
                         };
@@ -211,13 +176,7 @@ impl PreviewDiffCache {
                 };
                 let mtime = meta.modified().ok();
                 let len = meta.len();
-                let cached = cache.lock().ok().and_then(|guard| {
-                    guard
-                        .entries
-                        .get(&canon)
-                        .filter(|hit| hit.mtime == mtime && hit.len == len)
-                        .cloned()
-                });
+                let cached = cache.lock().ok().and_then(|guard| guard.entries.get(&canon).filter(|hit| hit.mtime == mtime && hit.len == len).cloned());
                 let loaded = match cached {
                     Some(hit) => Ok(hit),
                     None => match Self::parse_sibling(&canon) {
@@ -234,21 +193,14 @@ impl PreviewDiffCache {
                     Ok(diff) if diff.mode == 0 => {
                         let mut buckets = vec![RibbonBucket::default(); bins];
                         for t in diff.object_times_ms {
-                            let idx = ((t / span) * (bins as f64))
-                                .floor()
-                                .clamp(0.0, (bins - 1) as f64) as usize;
+                            let idx = ((t / span) * (bins as f64)).floor().clamp(0.0, (bins - 1) as f64) as usize;
                             if has_hit_near(&sorted_hits, t, tol) {
                                 buckets[idx].matched = buckets[idx].matched.saturating_add(1);
                             } else {
                                 buckets[idx].unmatched = buckets[idx].unmatched.saturating_add(1);
                             }
                         }
-                        DiffRibbonRow {
-                            path: raw_path.clone(),
-                            version: diff.version,
-                            status: PreviewDiffStatus::Ready,
-                            buckets,
-                        }
+                        DiffRibbonRow { path: raw_path.clone(), version: diff.version, status: PreviewDiffStatus::Ready, buckets }
                     }
                     Ok(diff) => DiffRibbonRow {
                         path: raw_path.clone(),
@@ -258,11 +210,7 @@ impl PreviewDiffCache {
                     },
                     Err(message) => DiffRibbonRow {
                         path: raw_path.clone(),
-                        version: raw_path
-                            .file_stem()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("Difficulty")
-                            .to_string(),
+                        version: raw_path.file_stem().and_then(|s| s.to_str()).unwrap_or("Difficulty").to_string(),
                         status: PreviewDiffStatus::Unreadable { message },
                         buckets: Vec::new(),
                     },
@@ -301,26 +249,12 @@ impl PreviewDiffCache {
                             buckets[idx].unmatched = buckets[idx].unmatched.saturating_add(1);
                         }
                     }
-                    DiffRibbonRow {
-                        path: path.clone(),
-                        version,
-                        status: PreviewDiffStatus::Ready,
-                        buckets,
-                    }
+                    DiffRibbonRow { path: path.clone(), version, status: PreviewDiffStatus::Ready, buckets }
                 }
-                Ok((version, status, _)) => DiffRibbonRow {
-                    path: path.clone(),
-                    version,
-                    status,
-                    buckets: Vec::new(),
-                },
+                Ok((version, status, _)) => DiffRibbonRow { path: path.clone(), version, status, buckets: Vec::new() },
                 Err(message) => DiffRibbonRow {
                     path: path.clone(),
-                    version: path
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("Difficulty")
-                        .to_string(),
+                    version: path.file_stem().and_then(|s| s.to_str()).unwrap_or("Difficulty").to_string(),
                     status: PreviewDiffStatus::Unreadable { message },
                     buckets: Vec::new(),
                 },
@@ -349,11 +283,7 @@ mod tests {
             "osu file format v14\n[General]\nMode: 0\n[Metadata]\nVersion:Hard\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n",
         )
         .unwrap();
-        std::fs::write(
-            &mania_path,
-            "osu file format v14\n[General]\nMode: 3\n[Metadata]\nVersion:4K\n[HitObjects]\n64,192,1000,1,0,0:0:0:0:\n",
-        )
-        .unwrap();
+        std::fs::write(&mania_path, "osu file format v14\n[General]\nMode: 3\n[Metadata]\nVersion:4K\n[HitObjects]\n64,192,1000,1,0,0:0:0:0:\n").unwrap();
 
         let mut cache = PreviewDiffCache::default();
         let rows = cache.project_ribbon(&[std_path.clone(), mania_path.clone()], &[1002.0], 4000.0, 5.0, 32);

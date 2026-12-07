@@ -10,15 +10,28 @@ use eframe::egui::{self, Painter, Rect, Stroke, StrokeKind};
 
 /// The click kind from the modifiers held now: Shift spans, Ctrl/Cmd toggles, else plain.
 pub fn click_of(ui: &egui::Ui) -> LaneClick {
-    ui.input(|i| if i.modifiers.shift { LaneClick::Range } else if i.modifiers.command || i.modifiers.ctrl { LaneClick::Toggle } else { LaneClick::Plain })
+    ui.input(|i| {
+        if i.modifiers.shift {
+            LaneClick::Range
+        } else if i.modifiers.command || i.modifiers.ctrl {
+            LaneClick::Toggle
+        } else {
+            LaneClick::Plain
+        }
+    })
 }
 
 /// Every shown lane (scene rows) in header order, which Shift-click spans.
 pub fn shown_rows(lanes: &Lanes) -> Vec<usize> {
-    lanes.header.iter().filter_map(|h| match h {
-        HeaderRow::Lane(i) => lanes.rows.get(*i).map(|row| row.members.clone()),
-        _ => None,
-    }).flatten().collect()
+    lanes
+        .header
+        .iter()
+        .filter_map(|h| match h {
+            HeaderRow::Lane(i) => lanes.rows.get(*i).map(|row| row.members.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
 }
 
 /// The selected lanes as scene rows (one pass per frame over the composer's lanes).
@@ -56,11 +69,17 @@ fn counted(count: usize, one: &str, many: &str) -> String {
 fn header_names(app: &Application) -> Vec<(dawsu_foundation::SampleIdentity, String)> {
     let (Some(doc), Some(scene)) = (app.document(), dawsu_application::view::snapshot_view(app, true).scene) else { return Vec::new() };
     let rows = crate::timeline::lanes_with(&scene, &crate::popovers::LaneOptions::default()).rows;
-    doc.composer.lanes.iter().enumerate().map(|(scene_row, lane)| {
-        let header = rows.iter().find(|r| r.members == [scene_row]).map(|r| r.name.clone());
-        let name = header.or_else(|| scene.lanes.get(scene_row).map(|l| l.name.clone())).unwrap_or_else(|| dawsu_application::presentation::scene_lane_key(lane));
-        (lane.clone(), name)
-    }).collect()
+    doc.composer
+        .lanes
+        .iter()
+        .enumerate()
+        .map(|(scene_row, lane)| {
+            let header = rows.iter().find(|r| r.members == [scene_row]).map(|r| r.name.clone());
+            let name =
+                header.or_else(|| scene.lanes.get(scene_row).map(|l| l.name.clone())).unwrap_or_else(|| dawsu_application::presentation::scene_lane_key(lane));
+            (lane.clone(), name)
+        })
+        .collect()
 }
 
 /// A modal is sized on its first frame and centred on the next, so it would show one frame 21 px
@@ -70,7 +89,13 @@ fn settle_on_open(ctx: &egui::Context) {
     let key = egui::Id::unique("lanes-bulk-delete-settle");
     let frame = ctx.cumulative_frame_nr();
     let (last, shown) = ctx.data(|d| d.get_temp::<(u64, u32)>(key)).unwrap_or((u64::MAX, 0));
-    let shown = if last == frame { shown } else if last.wrapping_add(1) == frame { shown + 1 } else { 0 };
+    let shown = if last == frame {
+        shown
+    } else if last.wrapping_add(1) == frame {
+        shown + 1
+    } else {
+        0
+    };
     ctx.data_mut(|d| d.insert_temp(key, (frame, shown)));
     if shown < 2 {
         ctx.request_discard("the Remove lanes dialog settles before it shows");
@@ -83,7 +108,9 @@ impl BulkDelete {
         let doc = app.document()?;
         let lanes = app.selected_lanes();
         let known = header_names(app);
-        let name_of = |lane: &dawsu_foundation::SampleIdentity| known.iter().find(|(l, _)| l == lane).map_or_else(|| dawsu_application::presentation::scene_lane_key(lane), |(_, n)| n.clone());
+        let name_of = |lane: &dawsu_foundation::SampleIdentity| {
+            known.iter().find(|(l, _)| l == lane).map_or_else(|| dawsu_application::presentation::scene_lane_key(lane), |(_, n)| n.clone())
+        };
         let (mut lane_count, mut hit_count, mut skipped, mut names) = (0, 0, Vec::new(), Vec::new());
         for lane in &lanes {
             match doc.composer.deletable(lane) {

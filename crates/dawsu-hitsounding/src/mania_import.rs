@@ -6,12 +6,12 @@
 //! emits a sorted, deduplicated list of [`ImportedManiaHit`] values ready to apply onto an
 //! open difficulty's timeline.
 
-use crate::lazer::control_points::{offset_for, ControlPoints, CONTROL_POINT_LENIENCY};
-use crate::lazer::samples::{convert_sound_type, LegacySample, SampleBankInfo};
+use crate::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints, offset_for};
+use crate::lazer::samples::{LegacySample, SampleBankInfo, convert_sound_type};
 use crate::rules::played_volume;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
-use dawsu_osu_format::number::parse_int;
 use dawsu_osu_format::OsuFile;
+use dawsu_osu_format::number::parse_int;
 
 /// One resolved hitsound hit imported from an osu!mania (Mode 3) difficulty.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,10 +32,7 @@ pub fn parse_mania_hitsounds_bytes(bytes: &[u8]) -> Result<Vec<ImportedManiaHit>
 ///
 /// Refuses non-mania difficulties with a clear plain-English error.
 pub fn parse_mania_hitsounds(file: &OsuFile) -> Result<Vec<ImportedManiaHit>, String> {
-    let mode = file
-        .general("Mode")
-        .and_then(|m| parse_int(&m).ok())
-        .unwrap_or(0);
+    let mode = file.general("Mode").and_then(|m| parse_int(&m).ok()).unwrap_or(0);
     if mode != 3 {
         let mode_name = match mode {
             0 => "osu!standard",
@@ -43,9 +40,7 @@ pub fn parse_mania_hitsounds(file: &OsuFile) -> Result<Vec<ImportedManiaHit>, St
             2 => "osu!catch",
             _ => "another game mode",
         };
-        return Err(format!(
-            "That file is an {mode_name} difficulty (Mode: {mode}), not an osu!mania (Mode: 3) hitsound difficulty."
-        ));
+        return Err(format!("That file is an {mode_name} difficulty (Mode: {mode}), not an osu!mania (Mode: 3) hitsound difficulty."));
     }
 
     let offset = offset_for(file.format_version());
@@ -64,31 +59,18 @@ pub fn parse_mania_hitsounds(file: &OsuFile) -> Result<Vec<ImportedManiaHit>, St
             let applied = sample.apply(point);
             let lane = legacy_to_identity(&applied);
             let volume = played_volume(applied.volume);
-            raw.push(ImportedManiaHit {
-                time_ms,
-                lane,
-                volume,
-            });
+            raw.push(ImportedManiaHit { time_ms, lane, volume });
         }
     }
 
     // Sort by time, then lane identity for deterministic deduplication.
-    raw.sort_by(|a, b| {
-        a.time_ms
-            .total_cmp(&b.time_ms)
-            .then_with(|| a.lane.cmp(&b.lane))
-    });
+    raw.sort_by(|a, b| a.time_ms.total_cmp(&b.time_ms).then_with(|| a.lane.cmp(&b.lane)));
 
     // Deduplicate hits on the same lane at effectively the same timestamp (< 0.5 ms),
     // keeping the louder volume when multiple mania columns trigger the same sample.
     let mut deduped: Vec<ImportedManiaHit> = Vec::with_capacity(raw.len());
     for hit in raw {
-        if let Some(prev) = deduped
-            .iter_mut()
-            .rev()
-            .take_while(|p| (hit.time_ms - p.time_ms).abs() < 0.5)
-            .find(|p| p.lane == hit.lane)
-        {
+        if let Some(prev) = deduped.iter_mut().rev().take_while(|p| (hit.time_ms - p.time_ms).abs() < 0.5).find(|p| p.lane == hit.lane) {
             if hit.volume > prev.volume {
                 prev.volume = hit.volume;
             }
@@ -118,11 +100,7 @@ fn legacy_to_identity(sample: &LegacySample) -> SampleIdentity {
         "drum" => SampleSet::Drum,
         _ => SampleSet::Normal,
     };
-    SampleIdentity::Standard {
-        set,
-        sound,
-        index: CustomIndex::new(sample.custom_sample_bank().max(0) as u32),
-    }
+    SampleIdentity::Standard { set, sound, index: CustomIndex::new(sample.custom_sample_bank().max(0) as u32) }
 }
 
 #[cfg(test)]
@@ -130,24 +108,15 @@ mod tests {
     use super::*;
 
     fn std_lane(set: SampleSet, hit: Hitsound, index: u32) -> SampleIdentity {
-        SampleIdentity::Standard {
-            set,
-            sound: Sound::Hit(hit),
-            index: CustomIndex::new(index),
-        }
+        SampleIdentity::Standard { set, sound: Sound::Hit(hit), index: CustomIndex::new(index) }
     }
 
     #[test]
     fn refuses_non_mania_beatmaps() {
         for (mode, expected) in [(0, "osu!standard"), (1, "osu!taiko"), (2, "osu!catch")] {
-            let osu = format!(
-                "osu file format v14\n\n[General]\nMode: {mode}\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n"
-            );
+            let osu = format!("osu file format v14\n\n[General]\nMode: {mode}\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n");
             let err = parse_mania_hitsounds_bytes(osu.as_bytes()).unwrap_err();
-            assert!(
-                err.contains(expected) && err.contains("Mode: 3"),
-                "unexpected error for mode {mode}: {err}"
-            );
+            assert!(err.contains(expected) && err.contains("Mode: 3"), "unexpected error for mode {mode}: {err}");
         }
     }
 
@@ -177,35 +146,15 @@ Mode: 3
         // - col 1: soft-hitnormal index 3 vol 65 (inherited from timing point at 0 ms)
         // - col 2: normal-hitclap index 4 vol 80 (plus layered soft-hitnormal index 4 vol 80)
         // - col 3: File("kick.wav") vol 55
-        assert!(hits.contains(&ImportedManiaHit {
-            time_ms: 1000.0,
-            lane: std_lane(SampleSet::Soft, Hitsound::Normal, 3),
-            volume: 65,
-        }));
-        assert!(hits.contains(&ImportedManiaHit {
-            time_ms: 1000.0,
-            lane: std_lane(SampleSet::Normal, Hitsound::Clap, 4),
-            volume: 80,
-        }));
-        assert!(hits.contains(&ImportedManiaHit {
-            time_ms: 1000.0,
-            lane: SampleIdentity::File("kick.wav".into()),
-            volume: 55,
-        }));
+        assert!(hits.contains(&ImportedManiaHit { time_ms: 1000.0, lane: std_lane(SampleSet::Soft, Hitsound::Normal, 3), volume: 65 }));
+        assert!(hits.contains(&ImportedManiaHit { time_ms: 1000.0, lane: std_lane(SampleSet::Normal, Hitsound::Clap, 4), volume: 80 }));
+        assert!(hits.contains(&ImportedManiaHit { time_ms: 1000.0, lane: SampleIdentity::File("kick.wav".into()), volume: 55 }));
 
         // At 2000 ms (timing point volume is 2% -> clamped to 5% floor):
         // - hold note with whistle flag -> drum-hitwhistle index 0 vol 5 (and layered drum-hitnormal vol 5)
         // - custom filename snare.ogg -> File("snare.ogg") vol 5
-        assert!(hits.contains(&ImportedManiaHit {
-            time_ms: 2000.0,
-            lane: std_lane(SampleSet::Drum, Hitsound::Whistle, 0),
-            volume: 5,
-        }));
-        assert!(hits.contains(&ImportedManiaHit {
-            time_ms: 2000.0,
-            lane: SampleIdentity::File("snare.ogg".into()),
-            volume: 5,
-        }));
+        assert!(hits.contains(&ImportedManiaHit { time_ms: 2000.0, lane: std_lane(SampleSet::Drum, Hitsound::Whistle, 0), volume: 5 }));
+        assert!(hits.contains(&ImportedManiaHit { time_ms: 2000.0, lane: SampleIdentity::File("snare.ogg".into()), volume: 5 }));
 
         // Sorted by time.
         assert!(hits.windows(2).all(|w| w[0].time_ms <= w[1].time_ms));

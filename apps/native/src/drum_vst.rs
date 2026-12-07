@@ -2,8 +2,8 @@
 //! the drum VST3 instrument's picker, live or sample playback, its window, its state to a file or
 //! to the map's session, Unload, and the render plan with Render drums to WAVs.
 
-use dawsu_application::bounce_plan::BounceAudioFormat;
 use crate::drums::LANE_SAMPLES;
+use dawsu_application::bounce_plan::BounceAudioFormat;
 use dawsu_application::drum_view::DrumView;
 use dawsu_application::{Application, VelocityExportMode};
 use eframe::egui::{self, RichText};
@@ -195,15 +195,24 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
                     set_status(state, Err(error));
                 }
                 if crate::chrome::secondary_button(ui, "Save state…", loaded).clicked()
-                    && let Some(path) = rfd::FileDialog::new().set_title("Save Drum VST3 state").set_file_name("drums-state.bin").add_filter("VST3 state", &["bin", "vststate"]).save_file()
+                    && let Some(path) = rfd::FileDialog::new()
+                        .set_title("Save Drum VST3 state")
+                        .set_file_name("drums-state.bin")
+                        .add_filter("VST3 state", &["bin", "vststate"])
+                        .save_file()
                 {
-                    let saved = app.save_drum_vst_session_state().map_err(|e| e.to_string()).and_then(|b64| dawsu_foundation::safe_write::write_new(&path, b64.as_bytes()).map_err(|e| e.to_string()));
+                    let saved = app
+                        .save_drum_vst_session_state()
+                        .map_err(|e| e.to_string())
+                        .and_then(|b64| dawsu_foundation::safe_write::write_new(&path, b64.as_bytes()).map_err(|e| e.to_string()));
                     set_status(state, saved.map(|()| format!("Saved state to {}", dawsu_foundation::display_path(&path))));
                 }
                 if crate::chrome::secondary_button(ui, "Load state…", loaded).clicked()
                     && let Some(path) = rfd::FileDialog::new().set_title("Load Drum VST3 state").add_filter("VST3 state", &["bin", "vststate"]).pick_file()
                 {
-                    let loaded = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|raw| app.restore_drum_vst_state_b64(raw.trim()).map_err(|e| e.to_string()));
+                    let loaded = std::fs::read_to_string(&path)
+                        .map_err(|e| e.to_string())
+                        .and_then(|raw| app.restore_drum_vst_state_b64(raw.trim()).map_err(|e| e.to_string()));
                     set_status(state, loaded.map(|()| format!("Loaded state from {}", dawsu_foundation::display_path(&path))));
                 }
                 if crate::chrome::secondary_button(ui, "Save to session", loaded).clicked() {
@@ -224,7 +233,15 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
             } else if loaded {
                 drums.sync_app(app);
                 match app.plan_drum_vst_render(mode(state.exact)) {
-                    Ok(plan) => (format!("{} → {} ({}).", plural(plan.assignments.len(), "mapped hit", "mapped hits"), plural(plan.jobs.len(), "WAV file", "WAV files"), if state.exact { "exact per-volume" } else { "tiered velocity" }), false),
+                    Ok(plan) => (
+                        format!(
+                            "{} → {} ({}).",
+                            plural(plan.assignments.len(), "mapped hit", "mapped hits"),
+                            plural(plan.jobs.len(), "WAV file", "WAV files"),
+                            if state.exact { "exact per-volume" } else { "tiered velocity" }
+                        ),
+                        false,
+                    ),
                     Err(error) => (error, true),
                 }
             } else {
@@ -265,7 +282,14 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
         (state.render, state.render_error) = match app.render_drum_vst_with_options(mode(state.exact), BounceAudioFormat::Wav16, false, true) {
             Ok((plan, outputs)) => {
                 drums.sync_app(app);
-                (format!("Staged {} and switched {} onto lanes (written to the mapset when you Save).", plural(outputs.len(), "WAV file", "WAV files"), plural(plan.assignments.len(), "mapped hit", "mapped hits")), false)
+                (
+                    format!(
+                        "Staged {} and switched {} onto lanes (written to the mapset when you Save).",
+                        plural(outputs.len(), "WAV file", "WAV files"),
+                        plural(plan.assignments.len(), "mapped hit", "mapped hits")
+                    ),
+                    false,
+                )
             }
             Err(error) => (error, true),
         };

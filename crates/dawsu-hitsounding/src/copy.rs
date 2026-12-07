@@ -8,21 +8,21 @@
 //! A pile-up of source moments that needs a new sample is a save problem with its mix as data.
 //! Application chooses sample indexes and identifies silent mapset files.
 
-use crate::compile::{compile, mix_problem, Compiled, Placement, SaveProblem};
-use crate::decompile::{decompile, Decompiled};
+use crate::compile::{Compiled, Placement, SaveProblem, compile, mix_problem};
+use crate::decompile::{Decompiled, decompile};
 use crate::index_packing::AdditionOnlyNormal;
-use crate::lazer::control_points::{offset_for, ControlPoints, CONTROL_POINT_LENIENCY};
+use crate::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints, offset_for};
 use crate::model::{Hitsounds, LaneSource, Moment, MomentId, ObjectId, Place};
-use crate::rules::{played_volume, MINIMUM_PLAYED_VOLUME};
+use crate::rules::{MINIMUM_PLAYED_VOLUME, played_volume};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound};
-use dawsu_osu_format::{find_case_insensitive, OsuFile};
+use dawsu_osu_format::{OsuFile, find_case_insensitive};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+mod keep_volumes;
+mod matching;
 #[path = "copy_slider.rs"]
 mod slider;
-mod matching;
-mod keep_volumes;
-use matching::{match_moments, Matches};
+use matching::{Matches, match_moments};
 pub use matching::{MomentOutcome, MomentReport};
 
 /// What happens to target moments the source has nothing for.
@@ -67,13 +67,7 @@ pub struct SliderEndMuteOptions {
 
 impl Default for SliderEndMuteOptions {
     fn default() -> Self {
-        Self {
-            enabled: false,
-            min_beats: 0.5,
-            mute_spinner_ends: false,
-            only_unhit: true,
-            divisors: Vec::new(),
-        }
+        Self { enabled: false, min_beats: 0.5, mute_spinner_ends: false, only_unhit: true, divisors: Vec::new() }
     }
 }
 
@@ -90,11 +84,7 @@ pub struct FallbackSound {
 
 impl FallbackSound {
     pub fn new(set: SampleSet, sound: Hitsound, volume: i32) -> Self {
-        Self {
-            set,
-            sound,
-            volume: volume.clamp(MINIMUM_PLAYED_VOLUME, 100),
-        }
+        Self { set, sound, volume: volume.clamp(MINIMUM_PLAYED_VOLUME, 100) }
     }
 
     pub fn clamped_volume(self) -> i32 {
@@ -249,7 +239,8 @@ impl Default for CopyOptions {
             slider_end_mute: SliderEndMuteOptions::default(),
             fallback_sound: None,
             addition_only_normal: AdditionOnlyNormal::Difficulty,
-            silent_normal_index: None, keep_volumes: Vec::new(),
+            silent_normal_index: None,
+            keep_volumes: Vec::new(),
         }
     }
 }
@@ -308,7 +299,9 @@ pub struct TargetPlan {
 pub enum TargetOutcome {
     Planned(Box<TargetPlan>),
     /// A taiko, catch or mania target.
-    UnsupportedMode { mode: i32 },
+    UnsupportedMode {
+        mode: i32,
+    },
     /// The target cannot be planned with these options; nothing changes in it.
     Refused(String),
 }
@@ -436,34 +429,16 @@ fn hitnormal(set: SampleSet, index: u32) -> SampleIdentity {
 
 /// Applies `AdditionOnlyNormal` when a matched moment carries only additions (whistle/finish/clap)
 /// and no hitnormal or custom sample file.
-fn apply_addition_only_normal(
-    lanes: &mut Vec<SampleIdentity>,
-    target_set: SampleSet,
-    policy: AdditionOnlyNormal,
-    silent_index: Option<u32>,
-) {
+fn apply_addition_only_normal(lanes: &mut Vec<SampleIdentity>, target_set: SampleSet, policy: AdditionOnlyNormal, silent_index: Option<u32>) {
     if policy == AdditionOnlyNormal::Difficulty || lanes.is_empty() {
         return;
     }
-    let has_normal_or_file = lanes.iter().any(|l| {
-        matches!(
-            l,
-            SampleIdentity::File(_)
-                | SampleIdentity::Standard {
-                    sound: Sound::Hit(Hitsound::Normal),
-                    ..
-                }
-        )
-    });
+    let has_normal_or_file = lanes.iter().any(|l| matches!(l, SampleIdentity::File(_) | SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }));
     if has_normal_or_file {
         return;
     }
     let first_addition = lanes.iter().find_map(|l| match l {
-        SampleIdentity::Standard {
-            set,
-            sound: Sound::Hit(Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap),
-            index,
-        } => Some((*set, index.get())),
+        SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap), index } => Some((*set, index.get())),
         _ => None,
     });
     let Some((addition_set, add_index)) = first_addition else {
@@ -515,7 +490,13 @@ struct CopyContext<'a> {
 }
 
 /// Plans one target; `None` when cancelled.
-fn plan_target(ctx: &CopyContext<'_>, target: &OsuFile, is_silent: &mut dyn FnMut(&str) -> bool, cancel: &dyn Fn() -> bool, progress: &mut dyn FnMut(usize, usize)) -> Option<TargetOutcome> {
+fn plan_target(
+    ctx: &CopyContext<'_>,
+    target: &OsuFile,
+    is_silent: &mut dyn FnMut(&str) -> bool,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Option<TargetOutcome> {
     let CopyContext { source, source_file, folder_files, options } = *ctx;
     let mut to = match decompile(target, folder_files, cancel, progress) {
         Decompiled::Done(h) => h,
@@ -533,29 +514,27 @@ fn plan_target(ctx: &CopyContext<'_>, target: &OsuFile, is_silent: &mut dyn FnMu
     let target_times: Vec<f64> = before.iter().map(|m| file_time(m, target_offset)).collect();
 
     // Without copying hitsounds nothing is matched, and no source moment counts as dropped.
-    let matches = if options.copy_hitsounds {
-        match_moments(&source_times, &target_times, options.leniency, options.collision_policy)
-    } else {
-        Matches::default()
-    };
+    let matches =
+        if options.copy_hitsounds { match_moments(&source_times, &target_times, options.leniency, options.collision_policy) } else { Matches::default() };
     let mut moments = matching::reports(&matches, &from, &before);
     let Matches { retained: matched, displaced, dropped, .. } = matches;
     let matched_count = matched.values().chain(displaced.values()).map(Vec::len).sum();
-    let collisions = displaced.into_iter().map(|(target, sources)| CopyCollision {
-        target_time: before[target].time(),
-        target_place: before[target].place(),
-        winning_source_time: from[matched[&target][0]].time(),
-        displaced_source_times: sources.into_iter().map(|index| from[index].time()).collect(),
-    }).collect();
+    let collisions = displaced
+        .into_iter()
+        .map(|(target, sources)| CopyCollision {
+            target_time: before[target].time(),
+            target_place: before[target].place(),
+            winning_source_time: from[matched[&target][0]].time(),
+            displaced_source_times: sources.into_iter().map(|index| from[index].time()).collect(),
+        })
+        .collect();
     let mut problems = Vec::new();
     let mut changed = 0;
     let mut changed_moments: HashSet<usize> = HashSet::new();
     let mut kept_from_silent = 0;
     let mut merged = 0;
     let mut silent_normal = |lane: &SampleIdentity| {
-        if !options.never_silent_hitnormals
-            || matches!(lane, SampleIdentity::Standard { sound, .. } if *sound != Sound::Hit(Hitsound::Normal))
-        {
+        if !options.never_silent_hitnormals || matches!(lane, SampleIdentity::Standard { sound, .. } if *sound != Sound::Hit(Hitsound::Normal)) {
             return false;
         }
         match crate::rules::resolve_one(&crate::model::legacy_sample(lane), folder_files).plays {
@@ -574,8 +553,7 @@ fn plan_target(ctx: &CopyContext<'_>, target: &OsuFile, is_silent: &mut dyn FnMu
         let target_state = state_at(&target_cp, time + target_offset + CONTROL_POINT_LENIENCY);
         let source_state = state_at(&source_cp, time + source_offset + CONTROL_POINT_LENIENCY);
         let current: Vec<SampleIdentity> = m.hits().cloned().collect();
-        let preserve_volume = options.copy_volumes
-            && options.always_preserve_5_volume && m.volume() == MINIMUM_PLAYED_VOLUME;
+        let preserve_volume = options.copy_volumes && options.always_preserve_5_volume && m.volume() == MINIMUM_PLAYED_VOLUME;
         let mut overrides = None;
         let (lanes, volume) = match matched.get(&i) {
             Some(sources) if sources.len() > 1 => {
@@ -586,11 +564,7 @@ fn plan_target(ctx: &CopyContext<'_>, target: &OsuFile, is_silent: &mut dyn FnMu
                     .flat_map(|&s| {
                         let moment = from[s];
                         let own: Vec<SampleIdentity> = moment.hits().cloned().collect();
-                        let mapped = if options.copy_sample_sets {
-                            own
-                        } else {
-                            retarget(&own, target_state.set, target_state.index)
-                        };
+                        let mapped = if options.copy_sample_sets { own } else { retarget(&own, target_state.set, target_state.index) };
                         moment.hits().cloned().zip(mapped).map(move |(orig, lane)| {
                             let gain = if options.copy_volumes && !preserve_volume { moment.hit_volume(&orig) } else { m.volume() };
                             (lane, played_volume(gain))
@@ -613,36 +587,24 @@ fn plan_target(ctx: &CopyContext<'_>, target: &OsuFile, is_silent: &mut dyn FnMu
                 let lanes: BTreeSet<SampleIdentity> = layers.iter().map(|l| l.0.clone()).collect();
                 if volumes.len() > 1 || lanes.len() < layers.len() {
                     if !options.copy_sample_sets {
-                        return Some(TargetOutcome::Refused("turn on copying sample sets and indexes to combine multiple source sounds on one target moment".into()));
+                        return Some(TargetOutcome::Refused(
+                            "turn on copying sample sets and indexes to combine multiple source sounds on one target moment".into(),
+                        ));
                     }
                     // Repeated lanes and incompatible gains need a sample mix.
                     problems.push(SaveProblem { time: m.time(), place: m.place(), kind: mix_problem(&layers) });
                     continue;
                 }
-                let volume = if options.copy_volumes && !preserve_volume {
-                    layers.first().map_or(m.volume(), |(_, volume)| *volume)
-                } else {
-                    m.volume()
-                };
+                let volume = if options.copy_volumes && !preserve_volume { layers.first().map_or(m.volume(), |(_, volume)| *volume) } else { m.volume() };
                 let mut lanes_vec = lanes.into_iter().collect::<Vec<_>>();
-                apply_addition_only_normal(
-                    &mut lanes_vec,
-                    target_state.set,
-                    options.addition_only_normal,
-                    options.silent_normal_index,
-                );
+                apply_addition_only_normal(&mut lanes_vec, target_state.set, options.addition_only_normal, options.silent_normal_index);
                 (lanes_vec, volume)
             }
             Some(sources) => {
                 let s = from[sources[0]];
                 let own: Vec<SampleIdentity> = s.hits().cloned().collect();
                 let mut lanes = if options.copy_sample_sets { own } else { retarget(&own, target_state.set, target_state.index) };
-                apply_addition_only_normal(
-                    &mut lanes,
-                    target_state.set,
-                    options.addition_only_normal,
-                    options.silent_normal_index,
-                );
+                apply_addition_only_normal(&mut lanes, target_state.set, options.addition_only_normal, options.silent_normal_index);
                 let volume = if !options.copy_volumes || preserve_volume {
                     m.volume()
                 } else if s.has_hit_volume_overrides() {
@@ -673,9 +635,7 @@ fn plan_target(ctx: &CopyContext<'_>, target: &OsuFile, is_silent: &mut dyn FnMu
             }
             None => continue,
         };
-        if !matched.get(&i).is_some_and(|sources| sources.len() > 1)
-            && lanes.iter().any(&mut silent_normal)
-        {
+        if !matched.get(&i).is_some_and(|sources| sources.len() > 1) && lanes.iter().any(&mut silent_normal) {
             kept_from_silent += 1;
             continue;
         }
@@ -712,20 +672,10 @@ fn plan_target(ctx: &CopyContext<'_>, target: &OsuFile, is_silent: &mut dyn FnMu
         let fb_lanes = if fb.sound == Hitsound::Normal {
             vec![hitnormal(fb.set, 0)]
         } else {
-            vec![
-                hitnormal(fb.set, 0),
-                SampleIdentity::Standard {
-                    set: fb.set,
-                    sound: Sound::Hit(fb.sound),
-                    index: CustomIndex::new(0),
-                },
-            ]
+            vec![hitnormal(fb.set, 0), SampleIdentity::Standard { set: fb.set, sound: Sound::Hit(fb.sound), index: CustomIndex::new(0) }]
         };
         for (i, m) in before.iter().enumerate() {
-            if matched.contains_key(&i)
-                || muted_indices.contains(&i)
-                || matches!(m.place(), Place::NoObject)
-            {
+            if matched.contains_key(&i) || muted_indices.contains(&i) || matches!(m.place(), Place::NoObject) {
                 continue;
             }
             fallback_applied += 1;
@@ -841,9 +791,7 @@ fn mute_ends(
                 continue;
             }
             if structured {
-                if !o.slider_end_mute.divisors.is_empty()
-                    && !matches_beat_divisor(time, red.time, red.beat_length, &o.slider_end_mute.divisors)
-                {
+                if !o.slider_end_mute.divisors.is_empty() && !matches_beat_divisor(time, red.time, red.beat_length, &o.slider_end_mute.divisors) {
                     continue;
                 }
             } else {
@@ -865,9 +813,7 @@ fn mute_ends(
                 continue;
             }
             let red = cp.timing_point_at(time - 1.0);
-            if red.beat_length <= 0.0
-                || !matches_beat_divisor(time, red.time, red.beat_length, &o.slider_end_mute.divisors)
-            {
+            if red.beat_length <= 0.0 || !matches_beat_divisor(time, red.time, red.beat_length, &o.slider_end_mute.divisors) {
                 continue;
             }
         }
@@ -932,28 +878,26 @@ fn copy_bodies(source: &Hitsounds, to: &mut Hitsounds, before: &[Moment], matche
     for b in 0..to.bodies().len() {
         let object = to.bodies()[b].object();
         let Some(&head) = head_of.get(&object) else { continue };
-        let matched_source = matched.get(&head).and_then(|s| {
-            s.iter()
-                .rev()
-                .find(|&&idx| matches!(from[idx].place(), Place::SliderNode { node: 0, .. }))
-                .or_else(|| s.last())
-        });
+        let matched_source =
+            matched.get(&head).and_then(|s| s.iter().rev().find(|&&idx| matches!(from[idx].place(), Place::SliderNode { node: 0, .. })).or_else(|| s.last()));
         match matched_source {
             Some(&s) => {
                 if o.copy_body_hitsounds
                     && let Place::SliderNode { object: source_object, node: 0 } = from[s].place()
-                        && let Some(src) = source.bodies().iter().find(|x| x.object() == source_object) {
-                            to.set_body_whistle(b, src.whistle());
-                            if o.copy_sample_sets {
-                                if let Some(set) = src.set()
-                                    && to.bodies()[b].set() != Some(set) {
-                                        to.set_body_set(b, set);
-                                    }
-                                if to.bodies()[b].whistle_set() != src.whistle_set() {
-                                    to.set_body_whistle_set(b, src.whistle_set());
-                                }
-                            }
+                    && let Some(src) = source.bodies().iter().find(|x| x.object() == source_object)
+                {
+                    to.set_body_whistle(b, src.whistle());
+                    if o.copy_sample_sets {
+                        if let Some(set) = src.set()
+                            && to.bodies()[b].set() != Some(set)
+                        {
+                            to.set_body_set(b, set);
                         }
+                        if to.bodies()[b].whistle_set() != src.whistle_set() {
+                            to.set_body_whistle_set(b, src.whistle_set());
+                        }
+                    }
+                }
             }
             None if o.mode == CopyMode::OverwriteEverything => {
                 if o.copy_body_hitsounds {
@@ -966,9 +910,7 @@ fn copy_bodies(source: &Hitsounds, to: &mut Hitsounds, before: &[Moment], matche
             None => continue,
         }
         let head_volume = to.moments()[head].volume();
-        if o.copy_volumes && !to.moments()[head].has_hit_volume_overrides()
-            && head_volume != before[head].volume() && head_volume != to.bodies()[b].volume()
-        {
+        if o.copy_volumes && !to.moments()[head].has_hit_volume_overrides() && head_volume != before[head].volume() && head_volume != to.bodies()[b].volume() {
             to.set_body_volume(b, head_volume);
         }
     }
@@ -1067,10 +1009,7 @@ mod tests {
             Decompiled::Done(h) => h,
             _ => panic!("decompile failed"),
         };
-        dec.moments()
-            .iter()
-            .map(|m| (m.time().ms(), m.place(), m.volume(), m.hits().cloned().collect()))
-            .collect()
+        dec.moments().iter().map(|m| (m.time().ms(), m.place(), m.volume(), m.hits().cloned().collect())).collect()
     }
 
     #[test]
@@ -1089,12 +1028,9 @@ mod tests {
     #[test]
     fn slider_end_mute_mutes_unhit_slider_ends_above_min_beats_and_preserves_matched_ends() {
         // Source has a hit at 1000 (slider 1 head), a hit at 2500 (slider 2 tail with clap), and nothing at 1375 (slider 1 tail) or 3125 (short slider 3 tail).
-        let source = test_map(concat!(
-            "256,192,1000,1,0,0:0:0:0:\r\n",
-            "256,192,2500,1,8,0:0:0:80:",
-        ));
+        let source = test_map(concat!("256,192,1000,1,0,0:0:0:0:\r\n", "256,192,2500,1,8,0:0:0:80:",));
         let len_075 = 1.4 * 100.0 * 0.75; // 0.75 beats (>= 0.5) -> 1000..1375 (un-hit)
-        let len_100 = 1.4 * 100.0 * 1.0;  // 1.00 beats (>= 0.5) -> 2000..2500 (HIT by source at 2500!)
+        let len_100 = 1.4 * 100.0 * 1.0; // 1.00 beats (>= 0.5) -> 2000..2500 (HIT by source at 2500!)
         let len_025 = 1.4 * 100.0 * 0.25; // 0.25 beats (< 0.5)  -> 3000..3125 (too short)
         let target = test_map(&format!(
             "100,100,1000,2,0,L|300:100,1,{len_075},0|0,0:0|0:0,0:0:0:0:\r\n\
@@ -1102,13 +1038,7 @@ mod tests {
              100,100,3000,2,0,L|300:100,1,{len_025},0|0,0:0|0:0,0:0:0:0:"
         ));
         let options = CopyOptions {
-            slider_end_mute: SliderEndMuteOptions {
-                enabled: true,
-                min_beats: 0.5,
-                mute_spinner_ends: false,
-                only_unhit: true,
-                divisors: Vec::new(),
-            },
+            slider_end_mute: SliderEndMuteOptions { enabled: true, min_beats: 0.5, mute_spinner_ends: false, only_unhit: true, divisors: Vec::new() },
             ..CopyOptions::default()
         };
         let plan = run_plan(&source, &target, &options);
@@ -1131,19 +1061,13 @@ mod tests {
     fn slider_end_mute_divisors_filters_by_beat_snap() {
         let source = test_map("256,192,1000,1,0,0:0:0:0:");
         let len_quarter = 1.4 * 100.0 * 0.75; // 1000..1375 (1/4 beat)
-        let len_whole = 1.4 * 100.0 * 1.0;    // 2000..2500 (1/1 beat)
+        let len_whole = 1.4 * 100.0 * 1.0; // 2000..2500 (1/1 beat)
         let target = test_map(&format!(
             "100,100,1000,2,0,L|300:100,1,{len_quarter},0|0,0:0|0:0,0:0:0:0:\r\n\
              100,100,2000,2,0,L|300:100,1,{len_whole},0|0,0:0|0:0,0:0:0:0:"
         ));
         let options = CopyOptions {
-            slider_end_mute: SliderEndMuteOptions {
-                enabled: true,
-                min_beats: 0.5,
-                mute_spinner_ends: false,
-                only_unhit: true,
-                divisors: vec![4],
-            },
+            slider_end_mute: SliderEndMuteOptions { enabled: true, min_beats: 0.5, mute_spinner_ends: false, only_unhit: true, divisors: vec![4] },
             ..CopyOptions::default()
         };
         let plan = run_plan(&source, &target, &options);
@@ -1157,20 +1081,11 @@ mod tests {
     fn slider_end_mute_spinner_ends_respects_toggle_and_preserves_hit_spinner_ends() {
         // Source hits spinner 2's end at 4000 ms (with finish at 90%), does NOT hit spinner 1's end at 2000 ms.
         let source = test_map("256,192,4000,1,4,0:0:0:90:");
-        let target = test_map(concat!(
-            "256,192,1000,8,0,2000,0:0:0:0:\r\n",
-            "256,192,3000,8,0,4000,0:0:0:0:",
-        ));
+        let target = test_map(concat!("256,192,1000,8,0,2000,0:0:0:0:\r\n", "256,192,3000,8,0,4000,0:0:0:0:",));
 
         // With mute_spinner_ends: false (default), neither spinner end is muted.
         let off = CopyOptions {
-            slider_end_mute: SliderEndMuteOptions {
-                enabled: true,
-                min_beats: 0.5,
-                mute_spinner_ends: false,
-                only_unhit: true,
-                divisors: Vec::new(),
-            },
+            slider_end_mute: SliderEndMuteOptions { enabled: true, min_beats: 0.5, mute_spinner_ends: false, only_unhit: true, divisors: Vec::new() },
             ..CopyOptions::default()
         };
         let plan_off = run_plan(&source, &target, &off);
@@ -1181,13 +1096,7 @@ mod tests {
         // With mute_spinner_ends: true, un-hit spinner 1 end (2000 ms) is muted to 5%,
         // while hit spinner 2 end (4000 ms) keeps its matched finish at 90%.
         let on = CopyOptions {
-            slider_end_mute: SliderEndMuteOptions {
-                enabled: true,
-                min_beats: 0.5,
-                mute_spinner_ends: true,
-                only_unhit: true,
-                divisors: Vec::new(),
-            },
+            slider_end_mute: SliderEndMuteOptions { enabled: true, min_beats: 0.5, mute_spinner_ends: true, only_unhit: true, divisors: Vec::new() },
             ..CopyOptions::default()
         };
         let plan_on = run_plan(&source, &target, &on);
@@ -1202,13 +1111,8 @@ mod tests {
 
     #[test]
     fn fallback_sound_applies_only_to_unmatched_objects_and_clamps_volume() {
-        let source_bytes = concat!(
-            "osu file format v14\n",
-            "[General]\nMode:0\n",
-            "[TimingPoints]\n0,500,4,1,0,100,1,0\n",
-            "[HitObjects]\n",
-            "256,192,1000,1,8,3:3:0:85:\n",
-        );
+        let source_bytes =
+            concat!("osu file format v14\n", "[General]\nMode:0\n", "[TimingPoints]\n0,500,4,1,0,100,1,0\n", "[HitObjects]\n", "256,192,1000,1,8,3:3:0:85:\n",);
         let target_bytes = concat!(
             "osu file format v14\n",
             "[General]\nMode:0\n",
@@ -1230,9 +1134,9 @@ mod tests {
             fallback_sound: Some(FallbackSound::new(SampleSet::Soft, Hitsound::Normal, 60)),
             ..CopyOptions::default()
         };
-        let CopyOutcome::Targets(mut outcomes) = copy_hitsounds(
-            &source_hits, &source_file, std::slice::from_ref(&target_file), &[], &opts_with_fallback, &|| false, &mut |_, _| {},
-        ) else {
+        let CopyOutcome::Targets(mut outcomes) =
+            copy_hitsounds(&source_hits, &source_file, std::slice::from_ref(&target_file), &[], &opts_with_fallback, &|| false, &mut |_, _| {})
+        else {
             panic!("copy outcome");
         };
         let TargetOutcome::Planned(plan) = outcomes.remove(0) else {
@@ -1252,14 +1156,10 @@ mod tests {
         assert_eq!(m1_hits, vec![hitnormal(SampleSet::Soft, 0)]);
 
         // With fallback_sound: None, unmatched object at 2000ms stays untouched (Normal @ 90%).
-        let opts_no_fallback = CopyOptions {
-            mode: CopyMode::OverwriteOnlyDefined,
-            fallback_sound: None,
-            ..CopyOptions::default()
-        };
-        let CopyOutcome::Targets(mut outcomes) = copy_hitsounds(
-            &source_hits, &source_file, std::slice::from_ref(&target_file), &[], &opts_no_fallback, &|| false, &mut |_, _| {},
-        ) else {
+        let opts_no_fallback = CopyOptions { mode: CopyMode::OverwriteOnlyDefined, fallback_sound: None, ..CopyOptions::default() };
+        let CopyOutcome::Targets(mut outcomes) =
+            copy_hitsounds(&source_hits, &source_file, std::slice::from_ref(&target_file), &[], &opts_no_fallback, &|| false, &mut |_, _| {})
+        else {
             panic!("copy outcome");
         };
         let TargetOutcome::Planned(plan_none) = outcomes.remove(0) else {

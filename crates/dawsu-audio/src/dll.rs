@@ -42,26 +42,15 @@ impl ClockSnapshot {
         }
         let dt_s = (event_ns - self.anchor_instant_ns) as f64 * 1e-9;
         let rate_f = f64::from(self.rate.max(1));
-        let eff_rate = if self.filtered_period_s > 0.0
-            && self.filtered_period_s.is_finite()
-            && self.period_frames > 0
-        {
+        let eff_rate = if self.filtered_period_s > 0.0 && self.filtered_period_s.is_finite() && self.period_frames > 0 {
             f64::from(self.period_frames) / self.filtered_period_s
         } else {
             rate_f
         };
-        let speed = if self.speed.is_finite() && self.speed > 0.0 {
-            self.speed
-        } else {
-            1.0
-        };
+        let speed = if self.speed.is_finite() && self.speed > 0.0 { self.speed } else { 1.0 };
         let delta_ms = dt_s * eff_rate * 1000.0 * speed / rate_f;
         let song_ms = self.anchor_song_ms + delta_ms;
-        if song_ms.is_finite() {
-            song_ms.max(0.0)
-        } else {
-            self.anchor_song_ms.max(0.0)
-        }
+        if song_ms.is_finite() { song_ms.max(0.0) } else { self.anchor_song_ms.max(0.0) }
     }
 
     /// Converts an `std::time::Instant` into song time (ms) using this DLL snapshot.
@@ -92,11 +81,7 @@ impl Default for AudioClockDll {
 impl AudioClockDll {
     pub fn new(bw_hz: f64) -> Self {
         Self {
-            bw_hz: if bw_hz.is_finite() && bw_hz > 0.0 {
-                bw_hz
-            } else {
-                0.1
-            },
+            bw_hz: if bw_hz.is_finite() && bw_hz > 0.0 { bw_hz } else { 0.1 },
             initialized: false,
             t0: 0.0,
             t1: 0.0,
@@ -120,24 +105,13 @@ impl AudioClockDll {
     }
 
     /// Steps the DLL once per audio callback and returns the smoothed [`ClockSnapshot`].
-    pub fn update(
-        &mut self,
-        now_ns: i64,
-        period_frames: u32,
-        sample_rate: u32,
-        song_ms: f64,
-        speed: f64,
-        playing: bool,
-    ) -> ClockSnapshot {
+    pub fn update(&mut self, now_ns: i64, period_frames: u32, sample_rate: u32, song_ms: f64, speed: f64, playing: bool) -> ClockSnapshot {
         let frames = period_frames.max(1);
         let rate = sample_rate.max(1);
         let t_nom = f64::from(frames) / f64::from(rate);
         let t_now = now_ns as f64 * 1e-9;
 
-        let reinit = !self.initialized
-            || self.last_period_frames != frames
-            || self.last_rate != rate
-            || (t_now - self.t1).abs() > (t_nom * 4.0).max(0.25);
+        let reinit = !self.initialized || self.last_period_frames != frames || self.last_rate != rate || (t_now - self.t1).abs() > (t_nom * 4.0).max(0.25);
 
         if reinit {
             self.initialized = true;
@@ -160,18 +134,10 @@ impl AudioClockDll {
 
         ClockSnapshot {
             anchor_instant_ns: (self.t0 * 1e9).round() as i64,
-            anchor_song_ms: if song_ms.is_finite() {
-                song_ms.max(0.0)
-            } else {
-                0.0
-            },
+            anchor_song_ms: if song_ms.is_finite() { song_ms.max(0.0) } else { 0.0 },
             anchor_sample: self.sample_counter,
             rate,
-            speed: if speed.is_finite() && speed > 0.0 {
-                speed
-            } else {
-                1.0
-            },
+            speed: if speed.is_finite() && speed > 0.0 { speed } else { 1.0 },
             filtered_period_s: self.e2,
             period_frames: frames,
             playing,
@@ -222,19 +188,13 @@ impl ClockSnapshotSlot {
         let s = self.seq.load(Ordering::Relaxed);
         self.seq.store(s.wrapping_add(1), Ordering::Release);
         fence(Ordering::Release);
-        self.anchor_instant_ns
-            .store(snap.anchor_instant_ns, Ordering::Relaxed);
-        self.anchor_song_ms_bits
-            .store(snap.anchor_song_ms.to_bits(), Ordering::Relaxed);
-        self.anchor_sample
-            .store(snap.anchor_sample, Ordering::Relaxed);
+        self.anchor_instant_ns.store(snap.anchor_instant_ns, Ordering::Relaxed);
+        self.anchor_song_ms_bits.store(snap.anchor_song_ms.to_bits(), Ordering::Relaxed);
+        self.anchor_sample.store(snap.anchor_sample, Ordering::Relaxed);
         self.rate.store(snap.rate, Ordering::Relaxed);
-        self.speed_bits
-            .store(snap.speed.to_bits(), Ordering::Relaxed);
-        self.filtered_period_s_bits
-            .store(snap.filtered_period_s.to_bits(), Ordering::Relaxed);
-        self.period_frames
-            .store(snap.period_frames, Ordering::Relaxed);
+        self.speed_bits.store(snap.speed.to_bits(), Ordering::Relaxed);
+        self.filtered_period_s_bits.store(snap.filtered_period_s.to_bits(), Ordering::Relaxed);
+        self.period_frames.store(snap.period_frames, Ordering::Relaxed);
         self.playing.store(snap.playing, Ordering::Relaxed);
         self.generation.store(snap.generation, Ordering::Relaxed);
         self.has_value.store(true, Ordering::Relaxed);
@@ -255,9 +215,7 @@ impl ClockSnapshotSlot {
                 anchor_sample: self.anchor_sample.load(Ordering::Relaxed),
                 rate: self.rate.load(Ordering::Relaxed),
                 speed: f64::from_bits(self.speed_bits.load(Ordering::Relaxed)),
-                filtered_period_s: f64::from_bits(
-                    self.filtered_period_s_bits.load(Ordering::Relaxed),
-                ),
+                filtered_period_s: f64::from_bits(self.filtered_period_s_bits.load(Ordering::Relaxed)),
                 period_frames: self.period_frames.load(Ordering::Relaxed),
                 playing: self.playing.load(Ordering::Relaxed),
                 generation: self.generation.load(Ordering::Relaxed),
@@ -286,17 +244,10 @@ mod tests {
         let mut max_song_err_ms = 0.0_f64;
 
         // Deterministic +-4 ms alternating jitter across 700 callbacks (~7.5 s).
-        let jitter_pattern_ns: [f64; 8] = [
-            0.0, 3_900_000.0, -3_800_000.0, 2_500_000.0, -4_000_000.0, 1_700_000.0,
-            -2_200_000.0, 3_200_000.0,
-        ];
+        let jitter_pattern_ns: [f64; 8] = [0.0, 3_900_000.0, -3_800_000.0, 2_500_000.0, -4_000_000.0, 1_700_000.0, -2_200_000.0, 3_200_000.0];
         for k in 0..700usize {
             let true_t_ns = k as f64 * t_nom_ns;
-            let jitter_ns = if k == 0 {
-                0.0
-            } else {
-                jitter_pattern_ns[k % jitter_pattern_ns.len()]
-            };
+            let jitter_ns = if k == 0 { 0.0 } else { jitter_pattern_ns[k % jitter_pattern_ns.len()] };
             let now_ns = (true_t_ns + jitter_ns).round() as i64;
             let true_song_ms = k as f64 * f64::from(frames) * 1000.0 / f64::from(rate);
             let snap = dll.update(now_ns, frames, rate, true_song_ms, 1.0, true);
@@ -311,15 +262,8 @@ mod tests {
                 max_song_err_ms = max_song_err_ms.max((got_ms - expected_ms).abs());
             }
         }
-        assert!(
-            max_settled_err_ns < 500_000,
-            "expected < 0.5 ms DLL phase error under +-4 ms jitter, got {} ms",
-            max_settled_err_ns as f64 * 1e-6
-        );
-        assert!(
-            max_song_err_ms < 0.5,
-            "expected < 0.5 ms interpolated song error, got {max_song_err_ms}"
-        );
+        assert!(max_settled_err_ns < 500_000, "expected < 0.5 ms DLL phase error under +-4 ms jitter, got {} ms", max_settled_err_ns as f64 * 1e-6);
+        assert!(max_song_err_ms < 0.5, "expected < 0.5 ms interpolated song error, got {max_song_err_ms}");
 
         // Reset bumps generation and restarts cleanly after a Seek/Cycle jump without drift leak.
         dll.reset(3);

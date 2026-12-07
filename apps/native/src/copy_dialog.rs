@@ -13,7 +13,8 @@ static COPY_DIALOG_SEQ: AtomicU64 = AtomicU64::new(1);
 
 const DEFAULT_DIVISORS: &str = "1, 4, 3, 8, 6, 16, 12";
 const DEFAULT_MUTED_DIVISORS: &str = "4, 3, 8, 6, 16, 12";
-const SETS: [(&str, Option<SampleSet>); 4] = [("Keep", None), ("Normal", Some(SampleSet::Normal)), ("Soft", Some(SampleSet::Soft)), ("Drum", Some(SampleSet::Drum))];
+const SETS: [(&str, Option<SampleSet>); 4] =
+    [("Keep", None), ("Normal", Some(SampleSet::Normal)), ("Soft", Some(SampleSet::Soft)), ("Drum", Some(SampleSet::Drum))];
 
 /// The dialog's fields, as Tauri's inputs start them.
 pub struct CopyDialog {
@@ -94,7 +95,8 @@ fn display_label(path: &std::path::Path, all: &[&std::path::Path]) -> String {
 
 /// Tauri `positiveDivisors`: whole numbers from 1, split on commas or spaces; `None` on anything else.
 fn divisors(text: &str) -> Option<Vec<u32>> {
-    let values: Option<Vec<u32>> = text.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()).map(|t| parse_u32_digits(t).filter(|&v| v >= 1)).collect();
+    let values: Option<Vec<u32>> =
+        text.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()).map(|t| parse_u32_digits(t).filter(|&v| v >= 1)).collect();
     values.filter(|v| !v.is_empty())
 }
 
@@ -123,7 +125,10 @@ impl CopyDialog {
         if !(self.leniency.is_finite() && (0.0..=1000.0).contains(&self.leniency)) {
             return Err("Enter a Match within value from 0 to 1000 ms.");
         }
-        let (Some(beat_divisors), Some(muted_divisors)) = (divisors(if self.mute { &self.divisors } else { DEFAULT_DIVISORS }), divisors(if self.mute { &self.muted_divisors } else { DEFAULT_MUTED_DIVISORS })) else {
+        let (Some(beat_divisors), Some(muted_divisors)) = (
+            divisors(if self.mute { &self.divisors } else { DEFAULT_DIVISORS }),
+            divisors(if self.mute { &self.muted_divisors } else { DEFAULT_MUTED_DIVISORS }),
+        ) else {
             return Err("Use positive whole numbers for beat divisors.");
         };
         let min_length = if self.mute { self.min_length } else { 0.5 };
@@ -197,9 +202,7 @@ impl CopyDialog {
                         ui.add_enabled_ui(enabled, |ui| {
                             ui.horizontal(|ui| {
                                 let label_id = ui
-                                    .allocate_ui_with_layout(egui::vec2(210.0, 18.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                                        ui.label(label).id
-                                    })
+                                    .allocate_ui_with_layout(egui::vec2(210.0, 18.0), egui::Layout::top_down(egui::Align::LEFT), |ui| ui.label(label).id)
                                     .inner;
                                 add(ui, label_id);
                             });
@@ -237,8 +240,14 @@ impl CopyDialog {
                         let slider_audio = self.slider_audio();
                         crate::chrome::switch_row(ui, &mut self.ticks, crate::hs_labels::COPY_TICK_SAMPLES, slider_audio);
                         crate::chrome::switch_row(ui, &mut self.slides, crate::hs_labels::COPY_SLIDE_SAMPLES, slider_audio);
-                        ui.label(RichText::new("Timed storyboard samples play independently of slider tracking and preserve the existing slider sounds.").small().weak());
-                        ui.label(RichText::new("Enable Keep unmatched hits, Copy hitsounds, and Copy sample sets and indexes to add timed samples.").small().weak());
+                        ui.label(
+                            RichText::new("Timed storyboard samples play independently of slider tracking and preserve the existing slider sounds.")
+                                .small()
+                                .weak(),
+                        );
+                        ui.label(
+                            RichText::new("Enable Keep unmatched hits, Copy hitsounds, and Copy sample sets and indexes to add timed samples.").small().weak(),
+                        );
                         crate::chrome::switch_row(ui, &mut self.satisfied, "Skip samples a target hit already plays", self.storyboard);
                         crate::chrome::switch_row(ui, &mut self.whenever, "Skip samples at any hit", self.storyboard);
                         crate::chrome::switch_row(ui, &mut self.mute, crate::hs_labels::COPY_MUTE_BY_DIVISOR, true);
@@ -319,7 +328,17 @@ mod tests {
 
     #[test]
     fn the_fields_map_onto_copy_options() {
-        let d = CopyDialog { keep_unmatched: true, later_wins: true, ticks: true, mute: true, divisors: "1 2".into(), muted_divisors: "2".into(), muted_index: "7".into(), muted_set: 2, ..dialog() };
+        let d = CopyDialog {
+            keep_unmatched: true,
+            later_wins: true,
+            ticks: true,
+            mute: true,
+            divisors: "1 2".into(),
+            muted_divisors: "2".into(),
+            muted_index: "7".into(),
+            muted_set: 2,
+            ..dialog()
+        };
         let (_, o) = d.check().unwrap();
         assert_eq!(o.mode, CopyMode::OverwriteOnlyDefined);
         assert_eq!(o.collision_policy, CopyCollisionPolicy::LaterWins);
@@ -351,8 +370,16 @@ mod tests {
         assert!(CopyDialog { leniency: 1000.0, ..dialog() }.check().is_ok());
 
         for bad in ["", ", ", "0", "+4", "-1", "4294967296"] {
-            assert_eq!(CopyDialog { mute: true, divisors: bad.into(), ..dialog() }.check().unwrap_err(), "Use positive whole numbers for beat divisors.", "divisors={bad:?}");
-            assert_eq!(CopyDialog { mute: true, muted_divisors: bad.into(), ..dialog() }.check().unwrap_err(), "Use positive whole numbers for beat divisors.", "muted_divisors={bad:?}");
+            assert_eq!(
+                CopyDialog { mute: true, divisors: bad.into(), ..dialog() }.check().unwrap_err(),
+                "Use positive whole numbers for beat divisors.",
+                "divisors={bad:?}"
+            );
+            assert_eq!(
+                CopyDialog { mute: true, muted_divisors: bad.into(), ..dialog() }.check().unwrap_err(),
+                "Use positive whole numbers for beat divisors.",
+                "muted_divisors={bad:?}"
+            );
         }
         let max_div = CopyDialog { mute: true, divisors: "4294967295".into(), muted_divisors: "4, 1, 3".into(), ..dialog() }.check().unwrap().1;
         assert_eq!((max_div.beat_divisors, max_div.muted_divisors), (vec![u32::MAX], vec![4, 1, 3]));
@@ -369,7 +396,11 @@ mod tests {
         assert_eq!(CopyDialog { mute: true, muted_index: "0".into(), ..dialog() }.check().unwrap().1.muted_index, Some(0));
         assert_eq!(CopyDialog { mute: true, muted_index: "4294967295".into(), ..dialog() }.check().unwrap().1.muted_index, Some(u32::MAX));
         for bad in ["4294967296", "+7", "-1", "1.5"] {
-            assert_eq!(CopyDialog { mute: true, muted_index: bad.into(), ..dialog() }.check().unwrap_err(), "Enter a valid custom sample index, or leave it blank to keep the existing index.", "muted_index={bad:?}");
+            assert_eq!(
+                CopyDialog { mute: true, muted_index: bad.into(), ..dialog() }.check().unwrap_err(),
+                "Enter a valid custom sample index, or leave it blank to keep the existing index.",
+                "muted_index={bad:?}"
+            );
         }
         assert_eq!(CopyDialog { mute: false, muted_index: "+7".into(), ..dialog() }.check().unwrap().1.muted_index, None);
 
@@ -429,10 +460,7 @@ mod tests {
             fail: "Select at least one target difficulty.".into(),
             ..CopyDialog::default()
         };
-        let raw = |w: f32, h: f32| egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
-            ..Default::default()
-        };
+        let raw = |w: f32, h: f32| egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))), ..Default::default() };
 
         let mut rect_720 = egui::Rect::NOTHING;
         for _ in 0..2 {

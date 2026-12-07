@@ -73,7 +73,6 @@ fn time_zoom_slider_zooms_and_fit_fits() {
     let span = span_ms(harness.state());
     assert!(span >= duration * 0.98, "Fit shows the whole song ({duration:.0} ms), span {span:.0} ms");
     assert!(span <= duration + 1000.0 + 1e-6, "Fit stays within the cap");
-
 }
 
 #[test]

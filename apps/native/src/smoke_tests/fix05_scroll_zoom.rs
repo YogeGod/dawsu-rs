@@ -53,10 +53,7 @@ fn shift_wheel_notch_pans_a_viewport_proportional_step() {
     // One notch turning down (towards later times).
     wheel(&mut harness, pt, MouseWheelUnit::Line, vec2(0.0, -1.0), Modifiers::SHIFT);
     let moved = harness.state().view.start_ms - before;
-    assert!(
-        (0.15 * span..=0.20 * span).contains(&moved),
-        "one Shift+wheel notch must pan 15-20% of the visible span ({span:.0} ms), panned {moved:.1} ms"
-    );
+    assert!((0.15 * span..=0.20 * span).contains(&moved), "one Shift+wheel notch must pan 15-20% of the visible span ({span:.0} ms), panned {moved:.1} ms");
     // The opposite notch pans back.
     wheel(&mut harness, pt, MouseWheelUnit::Line, vec2(0.0, 1.0), Modifiers::SHIFT);
     assert!((harness.state().view.start_ms - before).abs() < 1e-6);
@@ -104,11 +101,7 @@ fn zoom_out_stops_once_the_whole_song_fits() {
         wheel(&mut harness, pt, MouseWheelUnit::Line, vec2(0.0, -1.0), Modifiers::CTRL.plus(Modifiers::COMMAND));
     }
     let span = span_ms(harness.state());
-    assert!(
-        span <= duration + 1000.0 + 1e-6,
-        "zoom-out must cap once -1000 ms..song end fits ({:.0} ms), visible span is {span:.0} ms",
-        duration + 1000.0
-    );
+    assert!(span <= duration + 1000.0 + 1e-6, "zoom-out must cap once -1000 ms..song end fits ({:.0} ms), visible span is {span:.0} ms", duration + 1000.0);
 }
 
 #[test]
@@ -157,7 +150,11 @@ fn middle_drag_into_the_overview_keeps_panning_without_a_jump() {
         harness.input_mut().events.push(Event::PointerMoved(start + (target - start) * (i as f32 / 5.0)));
         harness.step();
     }
-    assert!((harness.state().view.start_ms - before).abs() < 1e-6, "a vertical middle-drag over the overview must not re-centre the view, moved {}", harness.state().view.start_ms - before);
+    assert!(
+        (harness.state().view.start_ms - before).abs() < 1e-6,
+        "a vertical middle-drag over the overview must not re-centre the view, moved {}",
+        harness.state().view.start_ms - before
+    );
     harness.input_mut().events.push(Event::PointerButton { pos: target, button: PointerButton::Middle, pressed: false, modifiers: Modifiers::NONE });
     harness.run_steps(2);
     assert!((harness.state().view.start_ms - before).abs() < 1e-6, "releasing the middle button over the overview must not re-centre the view either");

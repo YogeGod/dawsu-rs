@@ -37,15 +37,8 @@ fn resolve_active_lane(app: &Application, scene: Option<&SceneSnapshot>, lanes: 
     let scene_lane = scene.and_then(|s| s.lanes.get(active));
     if let Some(row) = lanes.rows.iter().find(|r| r.members.contains(&active)) {
         let set_short = row.set.split(" · ").next().unwrap_or(&row.set);
-        let title = if set_short.is_empty() {
-            row.name.clone()
-        } else {
-            format!("{} ({set_short})", row.name)
-        };
-        let gain = scene
-            .and_then(|s| s.lanes.get(row.scene_row))
-            .or(scene_lane)
-            .map_or(1.0, |l| l.gain as f32);
+        let title = if set_short.is_empty() { row.name.clone() } else { format!("{} ({set_short})", row.name) };
+        let gain = scene.and_then(|s| s.lanes.get(row.scene_row)).or(scene_lane).map_or(1.0, |l| l.gain as f32);
         return Some(ActiveLaneInfo {
             scene_row: row.scene_row,
             title,
@@ -59,11 +52,7 @@ fn resolve_active_lane(app: &Application, scene: Option<&SceneSnapshot>, lanes: 
         });
     }
     let lane = scene_lane?;
-    let colour = app
-        .document()
-        .and_then(|d| d.lane_layout())
-        .and_then(|l| l.lane_colours.get(&lane.colour_key))
-        .cloned();
+    let colour = app.document().and_then(|d| d.lane_layout()).and_then(|l| l.lane_colours.get(&lane.colour_key)).cloned();
     Some(ActiveLaneInfo {
         scene_row: active,
         title: lane.name.clone(),
@@ -89,12 +78,9 @@ pub fn show(
     let p = theme::palette();
     let mut ask = None;
 
-    egui::Frame::new()
-        .fill(p.chrome)
-        .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(CornerRadius::same(5))
-        .inner_margin(egui::Margin::symmetric(8, 6))
-        .show(ui, |ui| {
+    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(5)).inner_margin(egui::Margin::symmetric(8, 6)).show(
+        ui,
+        |ui| {
             ui.set_width((ui.available_width()).max(120.0));
             ui.spacing_mut().item_spacing.y = 5.0;
             match mode {
@@ -106,18 +92,13 @@ pub fn show(
                     ask = show_hitsounds_header(ui, app, scene, lanes, true);
                 }
             }
-        });
+        },
+    );
     ui.add_space(6.0);
     ask
 }
 
-fn show_hitsounds_header(
-    ui: &mut egui::Ui,
-    app: &mut Application,
-    scene: Option<&SceneSnapshot>,
-    lanes: &Lanes,
-    drums_mode: bool,
-) -> Option<TrackHeaderAsk> {
+fn show_hitsounds_header(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, lanes: &Lanes, drums_mode: bool) -> Option<TrackHeaderAsk> {
     let p = theme::palette();
     let busy = app.is_busy() || app.is_stroke_open();
     let info = resolve_active_lane(app, scene, lanes);
@@ -126,21 +107,13 @@ fn show_hitsounds_header(
     let mut ask = None;
 
     // Row 1: colour dot + active lane name + Track presets menu button.
-    let dot_col = info
-        .as_ref()
-        .and_then(|i| i.colour.as_deref())
-        .map_or(p.accent, |hex| crate::colour::colour32(hex, 255));
+    let dot_col = info.as_ref().and_then(|i| i.colour.as_deref()).map_or(p.accent, |hex| crate::colour::colour32(hex, 255));
     let title = info.as_ref().map_or("No active lane", |i| i.title.as_str());
     let presets_btn = header_title_row(ui, dot_col, title, "Track presets");
     egui::Popup::menu(&presets_btn).show(|ui| {
         ui.set_min_width(188.0);
         ui.label(RichText::new("Gain presets").small().strong());
-        for (label, gain) in [
-            ("Unity (100%)", 1.0f32),
-            ("Boost (+3 dB)", 1.41f32),
-            ("Soft (70%)", 0.70f32),
-            ("Subtle (40%)", 0.40f32),
-        ] {
+        for (label, gain) in [("Unity (100%)", 1.0f32), ("Boost (+3 dB)", 1.41f32), ("Soft (70%)", 0.70f32), ("Subtle (40%)", 0.40f32)] {
             if ui.add_enabled(!busy && has_lane, egui::Button::new(label)).clicked()
                 && let Some(ref i) = info
             {
@@ -162,10 +135,7 @@ fn show_hitsounds_header(
             ui.close();
         }
         let can_replace = info.as_ref().is_some_and(|i| i.can_replace) && app.document().is_some();
-        if ui
-            .add_enabled(!busy && can_replace, egui::Button::new("Replace sample…"))
-            .on_disabled_hover_text("This lane's sample cannot be replaced")
-            .clicked()
+        if ui.add_enabled(!busy && can_replace, egui::Button::new("Replace sample…")).on_disabled_hover_text("This lane's sample cannot be replaced").clicked()
         {
             if let (Some(i), Some(map)) = (&info, app.document().map(|d| d.path.clone()))
                 && let Some(lane) = app.document().and_then(|d| d.composer.lanes.get(i.scene_row).cloned())
@@ -217,11 +187,7 @@ fn show_hitsounds_header(
 
         let readout_w = 36.0;
         let slider_w = (ui.available_width() - readout_w - 4.0).max(48.0);
-        let ev = ui
-            .allocate_ui(vec2(slider_w, 20.0), |ui| {
-                cyan_slider_f32(ui, "track-gain-slider", !busy && has_lane, gain, 0.0..=2.0, "Track gain")
-            })
-            .inner;
+        let ev = ui.allocate_ui(vec2(slider_w, 20.0), |ui| cyan_slider_f32(ui, "track-gain-slider", !busy && has_lane, gain, 0.0..=2.0, "Track gain")).inner;
         if let Some(ref i) = info
             && (ev.dragging || ev.committed)
             && (ev.value - gain).abs() > 0.002
@@ -231,8 +197,7 @@ fn show_hitsounds_header(
         let pct = (ev.value * 100.0).round() as i32;
         ui.add_sized(
             vec2(readout_w, 20.0),
-            egui::Label::new(RichText::new(format!("{pct}%")).font(FontId::monospace(11.0)).color(p.secondary))
-                .wrap_mode(egui::TextWrapMode::Extend),
+            egui::Label::new(RichText::new(format!("{pct}%")).font(FontId::monospace(11.0)).color(p.secondary)).wrap_mode(egui::TextWrapMode::Extend),
         );
     });
 
@@ -266,13 +231,9 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
             ui.separator();
         }
         if ui.add_enabled(has_track, egui::Button::new("Load SFZ / SF2…")).clicked() {
-            if let (Some(t), Some(path)) = (
-                &track,
-                rfd::FileDialog::new()
-                    .set_title("Choose SoundFont or SFZ instrument")
-                    .add_filter("SoundFont / SFZ", &["sf2", "sfz"])
-                    .pick_file(),
-            ) {
+            if let (Some(t), Some(path)) =
+                (&track, rfd::FileDialog::new().set_title("Choose SoundFont or SFZ instrument").add_filter("SoundFont / SFZ", &["sf2", "sfz"]).pick_file())
+            {
                 asks.push(roll::Ask::Send(json!({
                     "kind": "load_soundfont",
                     "trackId": t.id,
@@ -282,10 +243,7 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
             }
             ui.close();
         }
-        if ui
-            .add_enabled(!roll.scanning, egui::Button::new(if roll.scanning { "Scanning…" } else { "Scan VST3" }))
-            .clicked()
-        {
+        if ui.add_enabled(!roll.scanning, egui::Button::new(if roll.scanning { "Scanning…" } else { "Scan VST3" })).clicked() {
             app.spawn_vst3_scan(false);
             roll.scanning = true;
             ui.close();
@@ -316,11 +274,8 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
 
         let readout_w = 48.0;
         let slider_w = (ui.available_width() - readout_w - 4.0).max(48.0);
-        let ev = ui
-            .allocate_ui(vec2(slider_w, 20.0), |ui| {
-                cyan_slider_u8(ui, "track-vel-slider", has_track, roll.typing.velocity, 1..=127, "Track velocity")
-            })
-            .inner;
+        let ev =
+            ui.allocate_ui(vec2(slider_w, 20.0), |ui| cyan_slider_u8(ui, "track-vel-slider", has_track, roll.typing.velocity, 1..=127, "Track velocity")).inner;
         if ev.dragging || ev.committed {
             roll.typing.velocity = ev.value;
         }

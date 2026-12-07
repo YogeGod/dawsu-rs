@@ -30,13 +30,7 @@ pub struct SpectrumFrame {
 
 impl Default for SpectrumFrame {
     fn default() -> Self {
-        Self {
-            bins_db: [SPECTRUM_FLOOR_DB; SPECTRUM_BINS],
-            peak_hz: 0.0,
-            peak_db: SPECTRUM_FLOOR_DB,
-            midi_note: None,
-            cents: 0,
-        }
+        Self { bins_db: [SPECTRUM_FLOOR_DB; SPECTRUM_BINS], peak_hz: 0.0, peak_db: SPECTRUM_FLOOR_DB, midi_note: None, cents: 0 }
     }
 }
 
@@ -95,10 +89,7 @@ impl SpectrumAnalyzer {
         let denom = (SPECTRUM_FFT_SIZE - 1) as f64;
         for n in 0..SPECTRUM_FFT_SIZE {
             let phase = 2.0 * std::f64::consts::PI * n as f64 / denom;
-            let w = 0.35875
-                - 0.48829 * phase.cos()
-                + 0.14128 * (2.0 * phase).cos()
-                - 0.01168 * (3.0 * phase).cos();
+            let w = 0.35875 - 0.48829 * phase.cos() + 0.14128 * (2.0 * phase).cos() - 0.01168 * (3.0 * phase).cos();
             win_sum += w;
             window.push(w);
         }
@@ -167,11 +158,7 @@ impl SpectrumAnalyzer {
 
         let num_bins = self.avg_power.len();
         for k in 0..num_bins {
-            let norm = if k == 0 || k == SPECTRUM_FFT_SIZE / 2 {
-                self.inv_coherent_sq * 0.25
-            } else {
-                self.inv_coherent_sq
-            };
+            let norm = if k == 0 || k == SPECTRUM_FFT_SIZE / 2 { self.inv_coherent_sq * 0.25 } else { self.inv_coherent_sq };
             let mag_sq = (self.re[k] * self.re[k] + self.im[k] * self.im[k]) * norm;
             if !self.has_power {
                 self.avg_power[k] = mag_sq;
@@ -204,11 +191,7 @@ impl SpectrumAnalyzer {
                 let frac = exact - b0 as f64;
                 self.avg_power[b0] * (1.0 - frac) + self.avg_power[b0 + 1] * frac
             };
-            let db = if power > 1e-12 {
-                10.0 * power.log10() as f32
-            } else {
-                SPECTRUM_FLOOR_DB
-            };
+            let db = if power > 1e-12 { 10.0 * power.log10() as f32 } else { SPECTRUM_FLOOR_DB };
             *slot = db.max(SPECTRUM_FLOOR_DB);
         }
 
@@ -216,33 +199,19 @@ impl SpectrumAnalyzer {
         let max_search_bin = ((20_000.0 / df).floor() as usize).clamp(min_search_bin, max_bin - 1);
         let mut best_k = min_search_bin;
         let mut best_p = 0.0_f64;
-        for (k, &p) in self
-            .avg_power
-            .iter()
-            .enumerate()
-            .take(max_search_bin + 1)
-            .skip(min_search_bin)
-        {
+        for (k, &p) in self.avg_power.iter().enumerate().take(max_search_bin + 1).skip(min_search_bin) {
             if p > best_p {
                 best_p = p;
                 best_k = k;
             }
         }
-        let peak_db = if best_p > 1e-12 {
-            (10.0 * best_p.log10() as f32).max(SPECTRUM_FLOOR_DB)
-        } else {
-            SPECTRUM_FLOOR_DB
-        };
+        let peak_db = if best_p > 1e-12 { (10.0 * best_p.log10() as f32).max(SPECTRUM_FLOOR_DB) } else { SPECTRUM_FLOOR_DB };
         let (peak_hz, midi_note, cents) = if peak_db >= PITCH_THRESHOLD_DB && best_k > 0 && best_k < max_bin {
             let alpha = (self.avg_power[best_k - 1] + 1e-18).ln();
             let beta = (self.avg_power[best_k] + 1e-18).ln();
             let gamma = (self.avg_power[best_k + 1] + 1e-18).ln();
             let denom = alpha - 2.0 * beta + gamma;
-            let delta = if denom.abs() > 1e-12 {
-                (0.5 * (alpha - gamma) / denom).clamp(-0.5, 0.5)
-            } else {
-                0.0
-            };
+            let delta = if denom.abs() > 1e-12 { (0.5 * (alpha - gamma) / denom).clamp(-0.5, 0.5) } else { 0.0 };
             let hz = ((best_k as f64 + delta) * df) as f32;
             let (midi, cents) = hz_to_note(hz).map_or((None, 0), |(m, c)| (Some(m), c));
             (hz, midi, cents)
@@ -250,13 +219,7 @@ impl SpectrumAnalyzer {
             (0.0, None, 0)
         };
 
-        self.last_frame = SpectrumFrame {
-            bins_db,
-            peak_hz,
-            peak_db,
-            midi_note,
-            cents,
-        };
+        self.last_frame = SpectrumFrame { bins_db, peak_hz, peak_db, midi_note, cents };
     }
 }
 
@@ -268,15 +231,9 @@ mod tests {
     fn sine_440hz_detects_a4_within_one_hz() {
         let rate = 48_000u32;
         let mut analyzer = SpectrumAnalyzer::new();
-        let samples: Vec<f32> = (0..8192)
-            .map(|n| (2.0 * std::f32::consts::PI * 440.0 * n as f32 / rate as f32).sin())
-            .collect();
+        let samples: Vec<f32> = (0..8192).map(|n| (2.0 * std::f32::consts::PI * 440.0 * n as f32 / rate as f32).sin()).collect();
         let frame = analyzer.push_samples(&samples, rate).expect("expected FFT frame");
-        assert!(
-            (frame.peak_hz - 440.0).abs() < 1.0,
-            "expected 440 Hz +-1 Hz, got {} Hz",
-            frame.peak_hz
-        );
+        assert!((frame.peak_hz - 440.0).abs() < 1.0, "expected 440 Hz +-1 Hz, got {} Hz", frame.peak_hz);
         assert_eq!(frame.midi_note, Some(69));
         assert!(frame.cents.abs() <= 4, "cents={}", frame.cents);
         assert!(frame.peak_db > -3.0 && frame.peak_db <= 0.5, "peak_db={}", frame.peak_db);
@@ -340,10 +297,7 @@ mod tests {
             }
         }
         let mean = tilted_3db.iter().sum::<f32>() / tilted_3db.len() as f32;
-        let max_dev = tilted_3db
-            .iter()
-            .map(|&v| (v - mean).abs())
-            .fold(0.0_f32, f32::max);
+        let max_dev = tilted_3db.iter().map(|&v| (v - mean).abs()).fold(0.0_f32, f32::max);
         assert!(max_dev <= 1.0, "pink noise +3 dB/oct deviation = {max_dev} dB");
 
         // Verify +4.5 dB/oct tilt adds exactly +4.5 dB per octave relative to 0 dB tilt.

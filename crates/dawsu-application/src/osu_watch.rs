@@ -166,8 +166,7 @@ fn snapshot_sibling_stamps(active_path: &Path) -> BTreeMap<PathBuf, (u64, System
         if p == active_path {
             continue;
         }
-        if p.extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("osu"))
+        if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu"))
             && let Some(stamp) = file_stamp(&p)
         {
             out.insert(p, stamp);

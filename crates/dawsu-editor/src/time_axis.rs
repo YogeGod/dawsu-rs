@@ -17,13 +17,7 @@ pub struct TimeAxis {
 
 impl Default for TimeAxis {
     fn default() -> Self {
-        TimeAxis {
-            left_ms: 0.0,
-            zoom: 0.15,
-            end_ms: 0.0,
-            width_px: 1000.0,
-            version: 0,
-        }
+        TimeAxis { left_ms: 0.0, zoom: 0.15, end_ms: 0.0, width_px: 1000.0, version: 0 }
     }
 }
 

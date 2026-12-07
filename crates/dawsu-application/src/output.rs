@@ -66,18 +66,12 @@ fn split_osu_lines(bytes: &[u8]) -> Vec<String> {
         return Vec::new();
     }
     let text = String::from_utf8_lossy(bytes);
-    text.split('\n')
-        .map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
-        .collect()
+    text.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned()).collect()
 }
 
 fn section_header_name(line: &str) -> Option<&str> {
     let trimmed = line.trim();
-    if trimmed.len() > 2 && trimmed.starts_with('[') && trimmed.ends_with(']') {
-        Some(trimmed)
-    } else {
-        None
-    }
+    if trimmed.len() > 2 && trimmed.starts_with('[') && trimmed.ends_with(']') { Some(trimmed) } else { None }
 }
 
 struct SectionBlock<'a> {
@@ -95,20 +89,12 @@ fn split_section_blocks(lines: &[String]) -> Vec<SectionBlock<'_>> {
     let mut current_header = section_header_name(&lines[0]);
     for (idx, line) in lines.iter().enumerate().skip(1) {
         if let Some(header) = section_header_name(line) {
-            blocks.push(SectionBlock {
-                header: current_header,
-                start_idx: start,
-                lines: &lines[start..idx],
-            });
+            blocks.push(SectionBlock { header: current_header, start_idx: start, lines: &lines[start..idx] });
             start = idx;
             current_header = Some(header);
         }
     }
-    blocks.push(SectionBlock {
-        header: current_header,
-        start_idx: start,
-        lines: &lines[start..],
-    });
+    blocks.push(SectionBlock { header: current_header, start_idx: start, lines: &lines[start..] });
     blocks
 }
 
@@ -130,11 +116,7 @@ fn align_section_blocks(old_blocks: &[SectionBlock<'_>], new_blocks: &[SectionBl
     let mut dp = vec![vec![0usize; m + 1]; n + 1];
     for i in (0..n).rev() {
         for j in (0..m).rev() {
-            dp[i][j] = if old_blocks[i].header == new_blocks[j].header {
-                dp[i + 1][j + 1] + 1
-            } else {
-                dp[i + 1][j].max(dp[i][j + 1])
-            };
+            dp[i][j] = if old_blocks[i].header == new_blocks[j].header { dp[i + 1][j + 1] + 1 } else { dp[i + 1][j].max(dp[i][j + 1]) };
         }
     }
     let mut ops = Vec::with_capacity(n + m);
@@ -211,13 +193,7 @@ fn myers_diff(a: &[String], b: &[String], max_d: usize) -> Option<Vec<RawEdit>> 
         let prev_v = &trace[d - 1];
         let k = x as isize - y as isize;
         let d_i = d as isize;
-        let prev_k = if k == -d_i
-            || (k != d_i && prev_v[(k - 1 + offset) as usize] < prev_v[(k + 1 + offset) as usize])
-        {
-            k + 1
-        } else {
-            k - 1
-        };
+        let prev_k = if k == -d_i || (k != d_i && prev_v[(k - 1 + offset) as usize] < prev_v[(k + 1 + offset) as usize]) { k + 1 } else { k - 1 };
         let prev_x = prev_v[(prev_k + offset) as usize] as usize;
         let prev_y = (prev_x as isize - prev_k) as usize;
 
@@ -323,13 +299,7 @@ where
     lis
 }
 
-fn push_myers_or_fallback(
-    a: &[String],
-    b: &[String],
-    offset_a: usize,
-    offset_b: usize,
-    out: &mut Vec<RawEdit>,
-) {
+fn push_myers_or_fallback(a: &[String], b: &[String], offset_a: usize, offset_b: usize, out: &mut Vec<RawEdit>) {
     let mut p = 0usize;
     let min_len = a.len().min(b.len());
     while p < min_len && a[p] == b[p] {
@@ -361,15 +331,8 @@ fn push_myers_or_fallback(
     }
 }
 
-fn diff_with_patience<'a, F>(
-    a: &'a [String],
-    b: &'a [String],
-    offset_a: usize,
-    offset_b: usize,
-    depth: u8,
-    key: F,
-    out: &mut Vec<RawEdit>,
-) where
+fn diff_with_patience<'a, F>(a: &'a [String], b: &'a [String], offset_a: usize, offset_b: usize, depth: u8, key: F, out: &mut Vec<RawEdit>)
+where
     F: Copy + Fn(&'a str) -> &'a str,
 {
     let mut p = 0usize;
@@ -434,16 +397,9 @@ struct SectionBucket {
 }
 
 /// Computes a bounded, section-scoped changed-lines diff between existing and proposed `.osu` bytes.
-pub fn compute_osu_line_diff(
-    old_bytes: &[u8],
-    new_bytes: &[u8],
-    max_entries: usize,
-) -> OsuDiffSummary {
+pub fn compute_osu_line_diff(old_bytes: &[u8], new_bytes: &[u8], max_entries: usize) -> OsuDiffSummary {
     if old_bytes == new_bytes {
-        return OsuDiffSummary {
-            byte_identical: true,
-            ..Default::default()
-        };
+        return OsuDiffSummary { byte_identical: true, ..Default::default() };
     }
     let old_lines = split_osu_lines(old_bytes);
     let new_lines = split_osu_lines(new_bytes);
@@ -460,16 +416,12 @@ pub fn compute_osu_line_diff(
         let (section, edits) = match op {
             BlockOp::OldOnly(bi) => {
                 let block = &old_blocks[bi];
-                let edits = (0..block.lines.len())
-                    .map(|rel| RawEdit::Removed(block.start_idx + rel))
-                    .collect();
+                let edits = (0..block.lines.len()).map(|rel| RawEdit::Removed(block.start_idx + rel)).collect();
                 (block.header.map(str::to_owned), edits)
             }
             BlockOp::NewOnly(bj) => {
                 let block = &new_blocks[bj];
-                let edits = (0..block.lines.len())
-                    .map(|rel| RawEdit::Added(block.start_idx + rel))
-                    .collect();
+                let edits = (0..block.lines.len()).map(|rel| RawEdit::Added(block.start_idx + rel)).collect();
                 (block.header.map(str::to_owned), edits)
             }
             BlockOp::Both(bi, bj) => {
@@ -481,9 +433,7 @@ pub fn compute_osu_line_diff(
                 let mut edits = Vec::new();
                 if ob.header == Some("[HitObjects]") {
                     if ob.lines.len() == nb.lines.len()
-                        && ob.lines.iter().zip(nb.lines).all(|(a, b)| {
-                            a == b || hitobject_identity_prefix(a) == hitobject_identity_prefix(b)
-                        })
+                        && ob.lines.iter().zip(nb.lines).all(|(a, b)| a == b || hitobject_identity_prefix(a) == hitobject_identity_prefix(b))
                     {
                         for (rel, (a_line, b_line)) in ob.lines.iter().zip(nb.lines).enumerate() {
                             if a_line != b_line {
@@ -492,26 +442,10 @@ pub fn compute_osu_line_diff(
                             }
                         }
                     } else {
-                        diff_with_patience(
-                            ob.lines,
-                            nb.lines,
-                            ob.start_idx,
-                            nb.start_idx,
-                            0,
-                            hitobject_identity_prefix,
-                            &mut edits,
-                        );
+                        diff_with_patience(ob.lines, nb.lines, ob.start_idx, nb.start_idx, 0, hitobject_identity_prefix, &mut edits);
                     }
                 } else {
-                    diff_with_patience(
-                        ob.lines,
-                        nb.lines,
-                        ob.start_idx,
-                        nb.start_idx,
-                        0,
-                        |line| line,
-                        &mut edits,
-                    );
+                    diff_with_patience(ob.lines, nb.lines, ob.start_idx, nb.start_idx, 0, |line| line, &mut edits);
                 }
                 (nb.header.map(str::to_owned), edits)
             }
@@ -523,11 +457,7 @@ pub fn compute_osu_line_diff(
         if let Some(existing) = buckets.iter_mut().find(|bucket| bucket.section == section) {
             existing.edits.extend(edits);
         } else {
-            buckets.push(SectionBucket {
-                label,
-                section,
-                edits,
-            });
+            buckets.push(SectionBucket { label, section, edits });
         }
     }
 
@@ -544,12 +474,7 @@ pub fn compute_osu_line_diff(
         }
         summary.added += added;
         summary.removed += removed;
-        sections.push(OsuDiffSectionCount {
-            section: bucket.label.clone(),
-            added,
-            removed,
-            truncated: 0,
-        });
+        sections.push(OsuDiffSectionCount { section: bucket.label.clone(), added, removed, truncated: 0 });
     }
     summary.sections = sections;
 
@@ -578,11 +503,7 @@ pub fn compute_osu_line_diff(
         let mut quotas = vec![0usize; buckets.len()];
         let mut remaining = max_entries;
         loop {
-            let needy = quotas
-                .iter()
-                .enumerate()
-                .filter(|&(idx, &q)| q < buckets[idx].edits.len())
-                .count();
+            let needy = quotas.iter().enumerate().filter(|&(idx, &q)| q < buckets[idx].edits.len()).count();
             if needy == 0 || remaining == 0 {
                 break;
             }
@@ -620,12 +541,9 @@ pub fn compute_osu_line_diff(
                     kind: OsuDiffKind::Removed,
                     text: old_lines[idx].clone(),
                 }),
-                RawEdit::Added(idx) => summary.entries.push(OsuDiffLine {
-                    section: bucket.section.clone(),
-                    line: idx + 1,
-                    kind: OsuDiffKind::Added,
-                    text: new_lines[idx].clone(),
-                }),
+                RawEdit::Added(idx) => {
+                    summary.entries.push(OsuDiffLine { section: bucket.section.clone(), line: idx + 1, kind: OsuDiffKind::Added, text: new_lines[idx].clone() })
+                }
             }
         }
     }
@@ -764,10 +682,7 @@ fn object_signatures(file: &OsuFile) -> Vec<ObjectSignature> {
                 dawsu_osu_format::ObjectKind::Spinner { .. } => 2,
                 dawsu_osu_format::ObjectKind::Hold { .. } => 3,
             };
-            ObjectSignature {
-                time_bits: normalize_zero_bits(obj.time()),
-                kind_tag,
-            }
+            ObjectSignature { time_bits: normalize_zero_bits(obj.time()), kind_tag }
         })
         .collect()
 }
@@ -775,19 +690,13 @@ fn object_signatures(file: &OsuFile) -> Vec<ObjectSignature> {
 fn warning_counts_from_slice(warnings: &[dawsu_osu_format::ReadWarning]) -> BTreeMap<(String, String), usize> {
     let mut counts = BTreeMap::new();
     for warning in warnings {
-        *counts
-            .entry((warning.section.clone(), warning.reason.clone()))
-            .or_insert(0) += 1;
+        *counts.entry((warning.section.clone(), warning.reason.clone())).or_insert(0) += 1;
     }
     counts
 }
 
 fn warning_counts_from_file(file: &OsuFile) -> BTreeMap<(String, String), usize> {
-    let bytes = if file.original_bytes().is_empty() {
-        file.to_bytes()
-    } else {
-        file.original_bytes().to_vec()
-    };
+    let bytes = if file.original_bytes().is_empty() { file.to_bytes() } else { file.original_bytes().to_vec() };
     warning_counts_from_slice(&OsuFile::read(bytes).warnings)
 }
 
@@ -814,11 +723,8 @@ impl PlannedFile {
         baseline_warning_counts: Option<BTreeMap<(String, String), usize>>,
     ) -> Self {
         let source_red_lines = red_line_signatures(baseline_file.unwrap_or(&file));
-        let source_objects = (expected.is_some() && !is_generated_base)
-            .then(|| object_signatures(baseline_file.unwrap_or(&file)));
-        let source_warning_counts = baseline_warning_counts
-            .or_else(|| baseline_file.map(warning_counts_from_file))
-            .unwrap_or_default();
+        let source_objects = (expected.is_some() && !is_generated_base).then(|| object_signatures(baseline_file.unwrap_or(&file)));
+        let source_warning_counts = baseline_warning_counts.or_else(|| baseline_file.map(warning_counts_from_file)).unwrap_or_default();
         Self {
             path,
             file,
@@ -917,10 +823,7 @@ fn verify_single_planned_file(
                         id: "parse".into(),
                         label: "Valid .osu file".into(),
                         passed: false,
-                        detail: format!(
-                            "Re-reading planned .osu raised a new {} warning (line {}): {}",
-                            w.section, w.line_number, w.reason
-                        ),
+                        detail: format!("Re-reading planned .osu raised a new {} warning (line {}): {}", w.section, w.line_number, w.reason),
                     }
                 } else {
                     VerificationCheckItem {
@@ -970,12 +873,7 @@ fn verify_single_planned_file(
                 passed: false,
                 detail: format!("Hit object count mismatch ({expected_objects} planned, {actual_objects} re-read)."),
             }
-        } else if planned.is_generated_base
-            && !reparsed
-                .file
-                .value("Metadata", "Version")
-                .is_some_and(|v| !v.trim().is_empty())
-        {
+        } else if planned.is_generated_base && !reparsed.file.value("Metadata", "Version").is_some_and(|v| !v.trim().is_empty()) {
             VerificationCheckItem {
                 id: "structure".into(),
                 label: "Hit objects & red lines".into(),
@@ -987,10 +885,7 @@ fn verify_single_planned_file(
                 id: "structure".into(),
                 label: "Hit objects & red lines".into(),
                 passed: true,
-                detail: format!(
-                    "{actual_objects} hit object(s), {} red line(s) verified.",
-                    reparsed_reds.len()
-                ),
+                detail: format!("{actual_objects} hit object(s), {} red line(s) verified.", reparsed_reds.len()),
             }
         }
     };
@@ -1002,12 +897,7 @@ fn verify_single_planned_file(
     };
     let hitsounds_check = if let Some((err_time, err)) = pre_envelope_error {
         failure_time_ms = *err_time;
-        VerificationCheckItem {
-            id: "hitsounds".into(),
-            label: "Hitsounds & volumes".into(),
-            passed: false,
-            detail: err.clone(),
-        }
+        VerificationCheckItem { id: "hitsounds".into(), label: "Hitsounds & volumes".into(), passed: false, detail: err.clone() }
     } else if reparsed.file.format_version().is_none() {
         let _ = parse_ok;
         VerificationCheckItem {
@@ -1018,70 +908,54 @@ fn verify_single_planned_file(
         }
     } else {
         match &planned.verify_expectation {
-            VerifyExpectation::Hitsounds(expected_hits) => {
-                match dawsu_hitsounding::verify_compiled_osu(&bytes, expected_hits, &ctx.after_disk_files) {
-                    Ok(()) => VerificationCheckItem {
-                        id: "hitsounds".into(),
-                        label: "Hitsounds & volumes".into(),
-                        passed: true,
-                        detail: format!(
-                            "Matched {moments_checked} hit moment(s) and {bodies_checked} slider body(s)."
-                        ),
-                    },
-                    Err(mismatch) => {
-                        failure_time_ms = mismatch.time_ms;
-                        let detail = match mismatch.time_ms {
-                            Some(t) => format!("Mismatch at {t:.0} ms: {}", mismatch.detail),
-                            None => mismatch.detail,
-                        };
+            VerifyExpectation::Hitsounds(expected_hits) => match dawsu_hitsounding::verify_compiled_osu(&bytes, expected_hits, &ctx.after_disk_files) {
+                Ok(()) => VerificationCheckItem {
+                    id: "hitsounds".into(),
+                    label: "Hitsounds & volumes".into(),
+                    passed: true,
+                    detail: format!("Matched {moments_checked} hit moment(s) and {bodies_checked} slider body(s)."),
+                },
+                Err(mismatch) => {
+                    failure_time_ms = mismatch.time_ms;
+                    let detail = match mismatch.time_ms {
+                        Some(t) => format!("Mismatch at {t:.0} ms: {}", mismatch.detail),
+                        None => mismatch.detail,
+                    };
+                    VerificationCheckItem { id: "hitsounds".into(), label: "Hitsounds & volumes".into(), passed: false, detail }
+                }
+            },
+            VerifyExpectation::NewEmptyDiff => match dawsu_hitsounding::decompile(&reparsed.file, &ctx.after_disk_files, &|| false, &mut |_, _| {}) {
+                dawsu_hitsounding::Decompiled::Done(done) => {
+                    if done.moments().is_empty() && done.bodies().is_empty() {
+                        VerificationCheckItem {
+                            id: "hitsounds".into(),
+                            label: "Hitsounds & volumes".into(),
+                            passed: true,
+                            detail: "Empty difficulty verified with 0 hitsounds.".into(),
+                        }
+                    } else {
                         VerificationCheckItem {
                             id: "hitsounds".into(),
                             label: "Hitsounds & volumes".into(),
                             passed: false,
-                            detail,
+                            detail: format!(
+                                "Expected an empty difficulty, but re-reading found {} hit moment(s) and {} slider body(s).",
+                                done.moments().len(),
+                                done.bodies().len(),
+                            ),
                         }
                     }
                 }
-            }
-            VerifyExpectation::NewEmptyDiff => {
-                match dawsu_hitsounding::decompile(
-                    &reparsed.file,
-                    &ctx.after_disk_files,
-                    &|| false,
-                    &mut |_, _| {},
-                ) {
-                    dawsu_hitsounding::Decompiled::Done(done) => {
-                        if done.moments().is_empty() && done.bodies().is_empty() {
-                            VerificationCheckItem {
-                                id: "hitsounds".into(),
-                                label: "Hitsounds & volumes".into(),
-                                passed: true,
-                                detail: "Empty difficulty verified with 0 hitsounds.".into(),
-                            }
-                        } else {
-                            VerificationCheckItem {
-                                id: "hitsounds".into(),
-                                label: "Hitsounds & volumes".into(),
-                                passed: false,
-                                detail: format!(
-                                    "Expected an empty difficulty, but re-reading found {} hit moment(s) and {} slider body(s).",
-                                    done.moments().len(),
-                                    done.bodies().len(),
-                                ),
-                            }
-                        }
-                    }
-                    dawsu_hitsounding::Decompiled::UnsupportedMode { mode } => VerificationCheckItem {
-                        id: "hitsounds".into(),
-                        label: "Hitsounds & volumes".into(),
-                        passed: false,
-                        detail: format!("Compiled output parsed as unsupported game mode {mode}."),
-                    },
-                    dawsu_hitsounding::Decompiled::Cancelled => {
-                        unreachable!("read-back verification does not cancel")
-                    }
+                dawsu_hitsounding::Decompiled::UnsupportedMode { mode } => VerificationCheckItem {
+                    id: "hitsounds".into(),
+                    label: "Hitsounds & volumes".into(),
+                    passed: false,
+                    detail: format!("Compiled output parsed as unsupported game mode {mode}."),
+                },
+                dawsu_hitsounding::Decompiled::Cancelled => {
+                    unreachable!("read-back verification does not cancel")
                 }
-            }
+            },
         }
     };
     checks.push(hitsounds_check);
@@ -1096,40 +970,19 @@ fn verify_single_planned_file(
     } else {
         match ctx.root {
             Some(root) if root.exists() => {
-                let staged_res = if let Some(ref err) = ctx.staged_validity_error {
-                    Err(err.clone())
-                } else {
-                    Ok(())
-                };
+                let staged_res = if let Some(ref err) = ctx.staged_validity_error { Err(err.clone()) } else { Ok(()) };
                 let written_res = if let Some(pending) = ctx.pending_snapshot {
-                    crate::pending::check_written(
-                        &reparsed.file,
-                        root,
-                        &ctx.planned_write_names,
-                        &ctx.editor_files,
-                        pending,
-                    )
+                    crate::pending::check_written(&reparsed.file, root, &ctx.planned_write_names, &ctx.editor_files, pending)
                 } else {
                     Ok(())
                 };
-                let index_res = if ctx.is_hitsound_only {
-                    Ok(())
-                } else {
-                    crate::pending::check_indexes_free_except(
-                        root,
-                        &ctx.skip_paths,
-                        &ctx.newly_created_mix_names,
-                    )
-                };
+                let index_res =
+                    if ctx.is_hitsound_only { Ok(()) } else { crate::pending::check_indexes_free_except(root, &ctx.skip_paths, &ctx.newly_created_mix_names) };
                 match staged_res.and(written_res).and(index_res) {
                     Ok(()) => {
-                        let played =
-                            crate::pending::played_names(&reparsed.file, &ctx.after_disk_files);
+                        let played = crate::pending::played_names(&reparsed.file, &ctx.after_disk_files);
                         let detail = if ctx.is_hitsound_only {
-                            let existing_custom_count = played
-                                .iter()
-                                .filter(|n| !ctx.planned_write_lower.contains(&n.to_ascii_lowercase()))
-                                .count();
+                            let existing_custom_count = played.iter().filter(|n| !ctx.planned_write_lower.contains(&n.to_ascii_lowercase())).count();
                             if existing_custom_count > 0 {
                                 format!(
                                     "Checked {} staged sample(s) for isolated hitsound-only export ({existing_custom_count} existing mapset sample(s) stay in original folder).",
@@ -1143,24 +996,11 @@ fn verify_single_planned_file(
                                 )
                             }
                         } else {
-                            format!(
-                                "Verified {} played sample reference(s) and custom sample indexes.",
-                                played.len()
-                            )
+                            format!("Verified {} played sample reference(s) and custom sample indexes.", played.len())
                         };
-                        VerificationCheckItem {
-                            id: "samples".into(),
-                            label: "Sample files".into(),
-                            passed: true,
-                            detail,
-                        }
+                        VerificationCheckItem { id: "samples".into(), label: "Sample files".into(), passed: true, detail }
                     }
-                    Err(err) => VerificationCheckItem {
-                        id: "samples".into(),
-                        label: "Sample files".into(),
-                        passed: false,
-                        detail: err,
-                    },
+                    Err(err) => VerificationCheckItem { id: "samples".into(), label: "Sample files".into(), passed: false, detail: err },
                 }
             }
             _ => VerificationCheckItem {
@@ -1179,14 +1019,7 @@ fn verify_single_planned_file(
     if !first_failed.is_some_and(|c| c.id == "hitsounds") {
         failure_time_ms = None;
     }
-    FileVerificationReport {
-        passed,
-        moments_checked,
-        bodies_checked,
-        failure_time_ms,
-        failure_message,
-        checks,
-    }
+    FileVerificationReport { passed, moments_checked, bodies_checked, failure_time_ms, failure_message, checks }
 }
 /// What Copy did to one target, counted for the Export window.
 #[derive(Clone, Debug, PartialEq)]
@@ -1259,17 +1092,11 @@ impl WritePlan {
     }
 
     pub fn created_mix_paths(&self) -> impl Iterator<Item = &Path> {
-        self.mixes
-            .iter()
-            .filter(|mix| !mix.is_reused())
-            .map(|mix| mix.path.as_path())
+        self.mixes.iter().filter(|mix| !mix.is_reused()).map(|mix| mix.path.as_path())
     }
 
     pub fn reused_mix_paths(&self) -> impl Iterator<Item = &Path> {
-        self.mixes
-            .iter()
-            .filter(|mix| mix.is_reused())
-            .map(|mix| mix.path.as_path())
+        self.mixes.iter().filter(|mix| mix.is_reused()).map(|mix| mix.path.as_path())
     }
 
     /// Plain-English summary of per-object `.osu` volume updates, timing-line changes, and
@@ -1280,59 +1107,39 @@ impl WritePlan {
         for target in &self.files {
             let summary = target.file.change_summary();
             object_changes += summary.hit_objects_changed;
-            timing_changes += summary.green_lines_added
-                + summary.green_lines_edited
-                + summary.green_lines_removed;
+            timing_changes += summary.green_lines_added + summary.green_lines_edited + summary.green_lines_removed;
         }
         let created_wav = self.created_mix_paths().count();
         let reused_wav = self.reused_mix_paths().count();
         let mut lines = Vec::new();
         if object_changes > 0 && timing_changes == 0 {
-            lines.push(format!(
-                "Per-object .osu volumes only: {object_changes} object(s) updated, 0 new timing lines needed."
-            ));
+            lines.push(format!("Per-object .osu volumes only: {object_changes} object(s) updated, 0 new timing lines needed."));
         } else if timing_changes > 0 {
             lines.push(format!(
                 "Per-object .osu changes: {object_changes} | Timing-line volume changes: {timing_changes} (used where shared moments or slider bodies need distinct volumes)."
             ));
         }
         if created_wav > 0 || reused_wav > 0 {
-            let ext = if self.mixes.iter().all(|mix| {
-                mix.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ogg"))
-            }) {
+            let ext = if self.mixes.iter().all(|mix| mix.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ogg"))) {
                 ".ogg"
-            } else if self.mixes.iter().all(|mix| {
-                mix.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav"))
-            }) {
+            } else if self.mixes.iter().all(|mix| mix.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav"))) {
                 ".wav"
             } else {
                 "sample file(s)"
             };
-            lines.push(format!(
-                "Sample mixes: {created_wav} new {ext} created, {reused_wav} existing {ext} reused."
-            ));
+            lines.push(format!("Sample mixes: {created_wav} new {ext} created, {reused_wav} existing {ext} reused."));
         }
         lines
     }
 
     /// Plain-English osu! Ranking Criteria warnings and auto-fix notes for newly staged sample mixes.
     pub fn sample_warning_lines(&self) -> Vec<String> {
-        let mut lines: Vec<String> = self
-            .sample_warnings
-            .iter()
-            .flat_map(crate::sample_checks::SampleHealthReport::warnings)
-            .collect();
+        let mut lines: Vec<String> = self.sample_warnings.iter().flat_map(crate::sample_checks::SampleHealthReport::warnings).collect();
         for mix in self.mixes.iter().filter(|mix| !mix.is_reused()) {
             let trimmed_ms = mix.trimmed_leading_silence_ms();
             if trimmed_ms >= 0.05 {
-                let name = mix
-                    .path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| mix.path.display().to_string());
-                lines.push(format!(
-                    "{name}: auto-fix trimmed {trimmed_ms:.1} ms of leading silence (layered sounds inside this mix moved earlier)."
-                ));
+                let name = mix.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| mix.path.display().to_string());
+                lines.push(format!("{name}: auto-fix trimmed {trimmed_ms:.1} ms of leading silence (layered sounds inside this mix moved earlier)."));
             }
         }
         lines
@@ -1342,11 +1149,7 @@ impl WritePlan {
     pub(super) fn check_staged_mixes(&mut self) {
         self.sample_warnings.clear();
         for mix in self.mixes.iter().filter(|mix| !mix.is_reused()) {
-            let name = mix
-                .path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| mix.path.display().to_string());
+            let name = mix.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| mix.path.display().to_string());
             if let Some(report) = crate::sample_checks::inspect_wav_bytes(name, mix.wav_bytes())
                 && !report.is_healthy()
             {
@@ -1382,12 +1185,7 @@ impl WritePlan {
 
     pub(crate) fn folder_listing_after_writes(&self) -> Vec<String> {
         let pending = crate::pending::Pending::default();
-        let mut files = self
-            .source
-            .parent()
-            .filter(|root| root.exists())
-            .and_then(|root| crate::pending::listing(root, &pending).ok())
-            .unwrap_or_default();
+        let mut files = self.source.parent().filter(|root| root.exists()).and_then(|root| crate::pending::listing(root, &pending).ok()).unwrap_or_default();
         for mix in self.mixes.iter().chain(&self.pending) {
             if let Some(name) = mix.path.file_name().and_then(|n| n.to_str()) {
                 files.push(name.to_owned());
@@ -1406,50 +1204,31 @@ impl WritePlan {
     ) -> VerificationContext<'a> {
         let root = self.source.parent();
         let pending_snapshot = pending_override.or(self.pending_snapshot.as_ref());
-        let mix_names: Vec<String> = self
-            .mixes
-            .iter()
-            .filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned))
-            .collect();
+        let mix_names: Vec<String> = self.mixes.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
         let pending_names = self.pending_names();
         let mut newly_created_mix_names: Vec<String> = if include_mix_indexes {
-            self.mixes
-                .iter()
-                .filter(|mix| !mix.is_reused())
-                .filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned))
-                .collect()
+            self.mixes.iter().filter(|mix| !mix.is_reused()).filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect()
         } else {
             Vec::new()
         };
         newly_created_mix_names.extend(pending_names.iter().cloned());
-        let staged_validity_error = self
-            .mixes
-            .iter()
-            .chain(&self.pending)
-            .find_map(|mix| {
-                let name = mix
-                    .path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .ok_or_else(|| "Staged sample is missing a valid filename.".to_owned());
-                match name {
-                    Err(e) => Some(e),
-                    Ok(n) => {
-                        if dawsu_osu_format::check_map_path(n).is_err() {
-                            return Some(format!("Staged sample `{n}` has an unsafe filename."));
-                        }
-                        if mix.wav_bytes().is_empty() {
-                            return Some(format!("Staged sample `{n}` has 0 bytes."));
-                        }
-                        None
+        let staged_validity_error = self.mixes.iter().chain(&self.pending).find_map(|mix| {
+            let name = mix.path.file_name().and_then(|n| n.to_str()).ok_or_else(|| "Staged sample is missing a valid filename.".to_owned());
+            match name {
+                Err(e) => Some(e),
+                Ok(n) => {
+                    if dawsu_osu_format::check_map_path(n).is_err() {
+                        return Some(format!("Staged sample `{n}` has an unsafe filename."));
                     }
+                    if mix.wav_bytes().is_empty() {
+                        return Some(format!("Staged sample `{n}` has 0 bytes."));
+                    }
+                    None
                 }
-            });
+            }
+        });
         let planned_write_names = [mix_names.clone(), pending_names].concat();
-        let planned_write_lower: HashSet<String> = planned_write_names
-            .iter()
-            .map(|n| n.to_ascii_lowercase())
-            .collect();
+        let planned_write_lower: HashSet<String> = planned_write_names.iter().map(|n| n.to_ascii_lowercase()).collect();
         let mut after_disk_files = root
             .filter(|r| r.exists())
             .and_then(|r| {
@@ -1492,35 +1271,17 @@ impl WritePlan {
         is_hitsound_only: bool,
     ) -> ExportVerificationSummary {
         self.pending_snapshot = Some(source.pending.clone());
-        let byte_identicals: Vec<bool> = self
-            .files
-            .iter()
-            .map(|target| target.diff_summary().byte_identical)
-            .collect();
+        let byte_identicals: Vec<bool> = self.files.iter().map(|target| target.diff_summary().byte_identical).collect();
         let reports: Vec<FileVerificationReport> = {
             let ctx = self.verification_context(is_hitsound_only, true, Some(&source.pending));
-            self.files
-                .iter()
-                .map(|target| {
-                    verify_single_planned_file(
-                        target,
-                        pre_envelope_errors.get(&target.path),
-                        &ctx,
-                    )
-                })
-                .collect()
+            self.files.iter().map(|target| verify_single_planned_file(target, pre_envelope_errors.get(&target.path), &ctx)).collect()
         };
         let mut files = Vec::with_capacity(self.files.len());
         let mut failed_files = 0usize;
         let mut moments_checked = 0usize;
         let mut bodies_checked = 0usize;
         let mut first_error = None;
-        for ((target, report), byte_identical) in self
-            .files
-            .iter_mut()
-            .zip(reports)
-            .zip(byte_identicals)
-        {
+        for ((target, report), byte_identical) in self.files.iter_mut().zip(reports).zip(byte_identicals) {
             if !report.passed {
                 failed_files += 1;
                 if first_error.is_none() {
@@ -1571,10 +1332,7 @@ impl WritePlan {
             for target in &self.files {
                 let current = std::fs::read(&target.path).ok();
                 if current != target.expected {
-                    return Err(format!(
-                        "{} changed since this review. Nothing was written.",
-                        dawsu_foundation::display_path(&target.path)
-                    ));
+                    return Err(format!("{} changed since this review. Nothing was written.", dawsu_foundation::display_path(&target.path)));
                 }
             }
         }
@@ -1587,10 +1345,7 @@ impl WritePlan {
                     .map(|c| format!("{}: {}", c.label, c.detail))
                     .or_else(|| report.failure_message.clone())
                     .unwrap_or_else(|| "unknown verification failure".into());
-                return Err(format!(
-                    "Save verification stopped before writing {}: {reason}",
-                    dawsu_foundation::display_path(&target.path)
-                ));
+                return Err(format!("Save verification stopped before writing {}: {reason}", dawsu_foundation::display_path(&target.path)));
             }
         }
         let ctx = self.verification_context(is_hitsound_only, false, None);
@@ -1603,10 +1358,7 @@ impl WritePlan {
                     .find(|c| !c.passed)
                     .map(|c| format!("{}: {}", c.label, c.detail))
                     .unwrap_or_else(|| "unknown verification failure".into());
-                return Err(format!(
-                    "Save verification stopped before writing {}: {reason}",
-                    dawsu_foundation::display_path(&target.path)
-                ));
+                return Err(format!("Save verification stopped before writing {}: {reason}", dawsu_foundation::display_path(&target.path)));
             }
         }
         Ok(())
@@ -1621,8 +1373,7 @@ impl WritePlan {
     /// the mapset after the write what the editor plays (the Save check).
     pub(super) fn add_pending(&mut self, source: &Source) -> Result<(), String> {
         let root = source.path.parent().ok_or("Missing mapset folder")?;
-        let mix_names: Vec<String> = self.mixes.iter()
-            .filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
+        let mix_names: Vec<String> = self.mixes.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
         let mut used = std::collections::BTreeMap::new();
         for target in &self.files {
             for (name, bytes) in crate::pending::used(&target.file, root, &source.pending, &mix_names)? {
@@ -1655,24 +1406,16 @@ impl WritePlan {
                 Err("Write cancelled".into())
             } else {
                 let result = if let Some(expected) = &target.expected {
-                    target
-                        .file
-                        .save_over_expected(&target.path, expected, &policy)
+                    target.file.save_over_expected(&target.path, expected, &policy)
                 } else {
                     safe_write::create(&target.path, &target.file.to_bytes())
                         .map(|()| SaveOutcome::Saved { warnings: Vec::new() })
                         .map_err(dawsu_osu_format::Error::Write)
                 };
-                result
-                    .map_err(|e| e.to_string())
-                    .and_then(|outcome| match outcome {
-                        SaveOutcome::Saved { .. } | SaveOutcome::NothingToSave => Ok(()),
-                        other => Err(format!(
-                            "{}: {}",
-                            dawsu_foundation::display_path(&target.path),
-                            crate::refusals::write(&other)
-                        )),
-                    })
+                result.map_err(|e| e.to_string()).and_then(|outcome| match outcome {
+                    SaveOutcome::Saved { .. } | SaveOutcome::NothingToSave => Ok(()),
+                    other => Err(format!("{}: {}", dawsu_foundation::display_path(&target.path), crate::refusals::write(&other))),
+                })
             };
             if let Err(error) = outcome {
                 let mut kept = Vec::new();
@@ -1683,15 +1426,8 @@ impl WritePlan {
                         continue;
                     }
                     if let Some(original) = &previous.expected {
-                        let restore = OsuFile::read(original.clone()).file.save_over_expected(
-                            &previous.path,
-                            &previous.file.to_bytes(),
-                            &policy,
-                        );
-                        if !matches!(
-                            restore,
-                            Ok(SaveOutcome::Saved { .. } | SaveOutcome::NothingToSave)
-                        ) {
+                        let restore = OsuFile::read(original.clone()).file.save_over_expected(&previous.path, &previous.file.to_bytes(), &policy);
+                        if !matches!(restore, Ok(SaveOutcome::Saved { .. } | SaveOutcome::NothingToSave)) {
                             kept.push(dawsu_foundation::display_path(&previous.path));
                         }
                     } else if std::fs::remove_file(&previous.path).is_err() {
@@ -1703,10 +1439,7 @@ impl WritePlan {
                     return Err(publication.failed(format!("{error}. Previous targets were restored.")));
                 }
                 publication.keep();
-                return Err(format!(
-                    "{error}. These files had newer changes or could not be restored and were kept: {}",
-                    kept.join(", ")
-                ));
+                return Err(format!("{error}. These files had newer changes or could not be restored and were kept: {}", kept.join(", ")));
             }
             written.push(target);
         }
@@ -1715,24 +1448,16 @@ impl WritePlan {
     }
 }
 fn display_file_name(path: &Path) -> String {
-    path.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| dawsu_foundation::display_path(path))
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dawsu_foundation::display_path(path))
 }
 fn folder(source: &Source) -> Result<Vec<(String, Option<String>)>, String> {
     let root = source.path.parent().ok_or("Missing mapset folder")?;
     let mut result = Vec::new();
     for entry in std::fs::read_dir(root).map_err(|e| e.to_string())? {
         let path = entry.map_err(|e| e.to_string())?.path();
-        if path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("osu"))
-        {
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")) {
             let file = OsuFile::read(std::fs::read(&path).map_err(|e| e.to_string())?).file;
-            result.push((
-                display_file_name(&path),
-                file.value("Metadata", "Version"),
-            ));
+            result.push((display_file_name(&path), file.value("Metadata", "Version")));
         }
     }
     Ok(result)
@@ -1833,15 +1558,9 @@ pub(super) fn generate_report_for_version(
     diagnostics: &mut Vec<OutputProblem>,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<WritePlan, String> {
-    let name = source
-        .path
-        .file_name()
-        .ok_or("Missing source filename")?
-        .to_string_lossy();
+    let name = source.path.file_name().ok_or("Missing source filename")?.to_string_lossy();
     let root = source.path.parent().ok_or("Missing mapset folder")?;
-    let file_name = dawsu_hitsounding::generate::file_name_for(
-        &source.file, &name, version,
-    );
+    let file_name = dawsu_hitsounding::generate::file_name_for(&source.file, &name, version);
     let generation = projects.map(|projects| generate_receipt::path(projects, &source.path));
     let previous = if version.eq_ignore_ascii_case(dawsu_hitsounding::generate::HITSOUNDS_VERSION) {
         generate_receipt::previous(generation.as_deref(), &root.join(&file_name))?
@@ -1852,27 +1571,12 @@ pub(super) fn generate_report_for_version(
     if previous.is_some() {
         siblings.retain(|(sibling, _)| sibling != &file_name);
     }
-    match dawsu_hitsounding::generate::generate_with_version(
-        &source.hits,
-        &source.file,
-        &name,
-        version,
-        &siblings,
-        cancel,
-        progress,
-    ) {
-        GenerateOutcome::Planned {
-            file,
-            file_name,
-            problems,
-            expected_hitsounds,
-        } => {
+    match dawsu_hitsounding::generate::generate_with_version(&source.hits, &source.file, &name, version, &siblings, cancel, progress) {
+        GenerateOutcome::Planned { file, file_name, problems, expected_hitsounds } => {
             let target = root.join(file_name);
             let old_bytes = previous.as_ref().map_or(&[][..], |output| output.bytes.as_slice());
             let old_mixes = previous.as_ref().map_or(&[][..], |output| output.mixes.as_slice());
-            let can_mix = problems.iter().all(|problem| {
-                mixes::can_render(problem, dawsu_hitsounding::Placement::OnObjects)
-            });
+            let can_mix = problems.iter().all(|problem| mixes::can_render(problem, dawsu_hitsounding::Placement::OnObjects));
             let staged = if problems.is_empty() {
                 Ok((file, mixes::MixFiles::default()))
             } else if can_mix {
@@ -1897,10 +1601,7 @@ pub(super) fn generate_report_for_version(
                     cancel,
                 )
             } else {
-                Err(format!(
-                    "Generate needs fixes at {} places. No files were written.",
-                    problems.len()
-                ))
+                Err(format!("Generate needs fixes at {} places. No files were written.", problems.len()))
             };
             let (mut file, mut mixes) = staged.inspect_err(|error| {
                 diagnostics.extend(problems.iter().map(|problem| {
@@ -1911,14 +1612,7 @@ pub(super) fn generate_report_for_version(
             let mut slider_expected = None;
             if include_slider_audio {
                 let (slider_mixes, slider_hits) = crate::slider_export::stage(
-                    &crate::slider_export::StageInput {
-                        source,
-                        root,
-                        defaults,
-                        previous: old_bytes,
-                        already_staged: &mixes.staged,
-                        format,
-                    },
+                    &crate::slider_export::StageInput { source, root, defaults, previous: old_bytes, already_staged: &mixes.staged, format },
                     &mut file,
                     cancel,
                 )?;
@@ -1926,9 +1620,7 @@ pub(super) fn generate_report_for_version(
                 slider_expected = slider_hits;
             }
             let verify_expectation = match if include_slider_audio {
-                slider_expected
-                    .or(mixes.verified_hits)
-                    .or_else(|| expected_hitsounds.map(|h| *h))
+                slider_expected.or(mixes.verified_hits).or_else(|| expected_hitsounds.map(|h| *h))
             } else {
                 mixes.verified_hits.or_else(|| expected_hitsounds.map(|h| *h))
             } {
@@ -1943,22 +1635,16 @@ pub(super) fn generate_report_for_version(
             let mut plan = WritePlan {
                 label: "Generate hitsound difficulty".into(),
                 generated: Some((target.clone(), mixes.staged.len())),
-                files: vec![PlannedFile::new(
-                    target.clone(),
-                    file,
-                    previous.map(|output| output.bytes),
-                    verify_expectation,
-                    true,
-                    Some(&source.file),
-                    None,
-                )],
-                pending: Vec::new(), ledger: None,
+                files: vec![PlannedFile::new(target.clone(), file, previous.map(|output| output.bytes), verify_expectation, true, Some(&source.file), None)],
+                pending: Vec::new(),
+                ledger: None,
                 mixes: mixes.staged,
                 combinations: mixes.combinations,
                 generation,
                 include_slider_audio,
                 details: vec![details.into()],
-                targets: Vec::new(), moments: Vec::new(),
+                targets: Vec::new(),
+                moments: Vec::new(),
                 hs_mode_targets: vec![target.clone()],
                 sample_warnings: Vec::new(),
                 export_index_schema: mixes.index_schema,
@@ -1977,20 +1663,37 @@ pub(super) fn generate_report_for_version(
 }
 pub fn new_diff(source: &Source, name: &str) -> Result<WritePlan, String> {
     match dawsu_hitsounding::generate::new_hitsound_diff(&source.file, &display_file_name(&source.path), name, &folder(source)?) {
-        NewDiff::Planned{mut file,file_name}=>{
+        NewDiff::Planned { mut file, file_name } => {
             // It opens in HS mode, which writes on objects only: its lines must name the skin samples.
             dawsu_hitsounding::generate::skin_index_timing(&mut file);
             let target_path = source.path.parent().ok_or_else(|| "Missing mapset folder".to_string())?.join(file_name);
-            Ok(WritePlan{label:"New hitsound difficulty".into(),mixes:Vec::new(),pending:Vec::new(),ledger:None,combinations:Vec::new(),targets:Vec::new(),moments:Vec::new(),generation:None,generated:None,include_slider_audio:false,files:vec![PlannedFile::new(target_path.clone(),file,None,VerifyExpectation::NewEmptyDiff,false,Some(&source.file),None)],details:vec!["All gameplay objects are removed in the new difficulty; the source stays unchanged.".into()],hs_mode_targets:vec![target_path],sample_warnings:Vec::new(),export_index_schema:Default::default(),tick_writes:Default::default(),verification:Default::default(),pending_snapshot:None,source:source.path.clone(),version:source.version})
-        },other=>Err(crate::refusals::new_difficulty(&other))
+            Ok(WritePlan {
+                label: "New hitsound difficulty".into(),
+                mixes: Vec::new(),
+                pending: Vec::new(),
+                ledger: None,
+                combinations: Vec::new(),
+                targets: Vec::new(),
+                moments: Vec::new(),
+                generation: None,
+                generated: None,
+                include_slider_audio: false,
+                files: vec![PlannedFile::new(target_path.clone(), file, None, VerifyExpectation::NewEmptyDiff, false, Some(&source.file), None)],
+                details: vec!["All gameplay objects are removed in the new difficulty; the source stays unchanged.".into()],
+                hs_mode_targets: vec![target_path],
+                sample_warnings: Vec::new(),
+                export_index_schema: Default::default(),
+                tick_writes: Default::default(),
+                verification: Default::default(),
+                pending_snapshot: None,
+                source: source.path.clone(),
+                version: source.version,
+            })
+        }
+        other => Err(crate::refusals::new_difficulty(&other)),
     }
 }
-pub fn copy(
-    source: &Source,
-    targets: &[PathBuf],
-    options: &CopyOptions,
-    cancel: &dyn Fn() -> bool,
-) -> Result<WritePlan, String> {
+pub fn copy(source: &Source, targets: &[PathBuf], options: &CopyOptions, cancel: &dyn Fn() -> bool) -> Result<WritePlan, String> {
     copy_report(source, Path::new(""), targets, options, cancel, &mut Vec::new(), &mut |_, _| {})
 }
 pub(super) fn copy_report(
@@ -2036,12 +1739,7 @@ fn copy_after(
     if targets.is_empty() {
         return Err("Choose at least one target difficulty".into());
     }
-    let root = source
-        .path
-        .parent()
-        .ok_or("Missing mapset folder")?
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
+    let root = source.path.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| e.to_string())?;
     let mut copy_opts = options.clone();
     copy_opts.addition_only_normal = addition_only_normal;
     let reserved_silent_index = if addition_only_normal == dawsu_hitsounding::index_packing::AdditionOnlyNormal::Silent {
@@ -2083,7 +1781,11 @@ fn copy_after(
     let mut silence = std::collections::HashMap::new();
     let mut is_silent = |file: &str| {
         *silence.entry(file.to_owned()).or_insert_with(|| {
-            source.pending.get(file).map(|kept| Ok(kept.path.clone())).unwrap_or_else(|| crate::safe_child(&root, file))
+            source
+                .pending
+                .get(file)
+                .map(|kept| Ok(kept.path.clone()))
+                .unwrap_or_else(|| crate::safe_child(&root, file))
                 .and_then(|path| dawsu_audio::decode_with_cancel(&path, cancel))
                 .is_ok_and(|clip| clip.samples.iter().all(|sample| sample.abs() < 1.0e-4))
         })
@@ -2113,14 +1815,16 @@ fn copy_after(
     let mut plan = WritePlan {
         label: "Copy hitsounds".into(),
         mixes: already_staged,
-        pending: Vec::new(), ledger: None,
+        pending: Vec::new(),
+        ledger: None,
         combinations: Vec::new(),
         generation: None,
         generated: None,
         include_slider_audio: false,
         files: Vec::new(),
         details: Vec::new(),
-        targets: Vec::new(), moments: Vec::new(),
+        targets: Vec::new(),
+        moments: Vec::new(),
         hs_mode_targets: Vec::new(),
         sample_warnings: Vec::new(),
         export_index_schema: source.export_index_schema.clone(),
@@ -2131,18 +1835,11 @@ fn copy_after(
         version: source.version,
     };
     let mut refused = None;
-    for (((outcome, path), original), target_warnings) in outcomes
-        .into_iter()
-        .zip(paths)
-        .zip(files)
-        .zip(baseline_warnings)
-    {
+    for (((outcome, path), original), target_warnings) in outcomes.into_iter().zip(paths).zip(files).zip(baseline_warnings) {
         match outcome {
             TargetOutcome::Planned(target) => {
                 let expected = original.original_bytes().to_vec();
-                let can_mix = target.problems.iter().all(|problem| {
-                    mixes::can_render(problem, dawsu_hitsounding::Placement::GreenLines)
-                });
+                let can_mix = target.problems.iter().all(|problem| mixes::can_render(problem, dawsu_hitsounding::Placement::GreenLines));
                 let staged = if target.problems.is_empty() {
                     Ok((target.file, mixes::MixFiles::default()))
                 } else if can_mix {
@@ -2192,16 +1889,9 @@ fn copy_after(
                     fallback_applied: target.fallback_applied,
                 });
                 plan.moments.push((path.clone(), target.moments));
-                plan.details.push(format!(
-                    "{}: {} matched, {} unmatched source moments",
-                    display_file_name(&path),
-                    target.matched,
-                    target.dropped.len()
-                ));
+                plan.details.push(format!("{}: {} matched, {} unmatched source moments", display_file_name(&path), target.matched, target.dropped.len()));
                 for collision in &target.collisions {
-                    let displaced = collision.displaced_source_times.iter()
-                        .map(|time| format!("{} ms", time.ms()))
-                        .collect::<Vec<_>>().join(", ");
+                    let displaced = collision.displaced_source_times.iter().map(|time| format!("{} ms", time.ms())).collect::<Vec<_>>().join(", ");
                     plan.details.push(format!(
                         "{} · {} ms: source at {} ms won; replaced {displaced}.",
                         display_file_name(&path),
@@ -2211,20 +1901,31 @@ fn copy_after(
                 }
                 if target.merged > 0 {
                     let noun = if target.merged == 1 { "hit point" } else { "hit points" };
-                    plan.details.push(format!(
-                        "{}: {} {noun} merged nearby source hits.",
-                        display_file_name(&path), target.merged,
-                    ));
+                    plan.details.push(format!("{}: {} {noun} merged nearby source hits.", display_file_name(&path), target.merged,));
                 }
                 if target.kept_from_silent > 0 {
                     plan.details.push(format!(
                         "{}: {} hit points kept their own sound to avoid a silent hitnormal.",
-                        display_file_name(&path), target.kept_from_silent,
+                        display_file_name(&path),
+                        target.kept_from_silent,
                     ));
                 }
                 plan.mixes.extend(mixes.staged);
-                mixes::stage_timed_copy_with_options(&source.hits, &mut file, &path, defaults, &target.slider_placements,
-                    &mut plan.mixes, &mut plan.details, &source.pending, format, auto_fix_staged_mixes, single_format, cancel, earlier)?;
+                mixes::stage_timed_copy_with_options(
+                    &source.hits,
+                    &mut file,
+                    &path,
+                    defaults,
+                    &target.slider_placements,
+                    &mut plan.mixes,
+                    &mut plan.details,
+                    &source.pending,
+                    format,
+                    auto_fix_staged_mixes,
+                    single_format,
+                    cancel,
+                    earlier,
+                )?;
                 let verify_hits = mixes.verified_hits.unwrap_or(target.expected_hitsounds);
                 plan.files.push(PlannedFile::new(
                     path,
@@ -2253,9 +1954,7 @@ fn copy_after(
                                 edges.iter().flatten().any(|edge| edge.index as u32 == silent_idx)
                             })
                     )
-            }) || planned.file.timing_points().iter().any(|tp| {
-                tp.sample_index().is_some_and(|i| i as u32 == silent_idx)
-            })
+            }) || planned.file.timing_points().iter().any(|tp| tp.sample_index().is_some_and(|i| i as u32 == silent_idx))
         });
         if used {
             plan.mixes.push(mixes::StagedMix::indexed_bytes(
@@ -2269,7 +1968,6 @@ fn copy_after(
     plan.add_pending(source)?;
     plan.check_staged_mixes();
     Ok(plan)
-
 }
 /// The Export window's one write: the base hitsound difficulty (Generate) when chosen, then Copy
 /// into the included difficulties. Copy is planned after Generate's mixes, and everything is
@@ -2326,9 +2024,7 @@ pub(super) fn export_report(
     }
     let generated = base.generated.clone().ok_or("Generate must write one difficulty.")?;
     let base_name = generated.0.file_name().map(|name| name.to_string_lossy().to_lowercase());
-    if options.targets.iter().any(|target| {
-        target.file_name().map(|name| name.to_string_lossy().to_lowercase()) == base_name
-    }) {
+    if options.targets.iter().any(|target| target.file_name().map(|name| name.to_string_lossy().to_lowercase()) == base_name) {
         return Err("The base hitsound difficulty cannot also be a Copy target.".into());
     }
     let mut plan = copy_after(
@@ -2356,13 +2052,15 @@ pub(super) fn export_report(
         files,
         mixes: plan.mixes,
         // Recomputed below over every difficulty the export writes.
-        pending: Vec::new(), ledger: None,
+        pending: Vec::new(),
+        ledger: None,
         combinations: base.combinations,
         generation: base.generation,
         generated: Some(generated),
         include_slider_audio: base.include_slider_audio,
         details,
-        targets: plan.targets, moments: plan.moments,
+        targets: plan.targets,
+        moments: plan.moments,
         hs_mode_targets: base.hs_mode_targets,
         sample_warnings: Vec::new(),
         export_index_schema: merged_schema,
@@ -2403,9 +2101,7 @@ mod tests {
         let plan = WritePlan {
             label: "Test".into(),
             files: Vec::new(),
-            mixes: vec![
-                mixes::StagedMix::pending(&dir, "new_mix.wav", vec![1, 2, 3]),
-            ],
+            mixes: vec![mixes::StagedMix::pending(&dir, "new_mix.wav", vec![1, 2, 3])],
             pending: Vec::new(),
             ledger: None,
             combinations: Vec::new(),
@@ -2413,7 +2109,8 @@ mod tests {
             generated: None,
             include_slider_audio: false,
             details: Vec::new(),
-            targets: Vec::new(), moments: Vec::new(),
+            targets: Vec::new(),
+            moments: Vec::new(),
             hs_mode_targets: Vec::new(),
             sample_warnings: Vec::new(),
             export_index_schema: Default::default(),
@@ -2444,14 +2141,8 @@ mod tests {
 
     #[test]
     fn osu_line_diff_reports_inserted_greenline_and_edited_hitobject_with_line_numbers() {
-        let old = concat!(
-            "[TimingPoints]\n",
-            "1000,500,4,1,0,100,1,0\n",
-            "\n",
-            "[HitObjects]\n",
-            "256,192,1000,1,0,0:0:0:0:\n",
-            "256,192,2000,1,0,0:0:0:0:\n",
-        );
+        let old =
+            concat!("[TimingPoints]\n", "1000,500,4,1,0,100,1,0\n", "\n", "[HitObjects]\n", "256,192,1000,1,0,0:0:0:0:\n", "256,192,2000,1,0,0:0:0:0:\n",);
         let new = concat!(
             "[TimingPoints]\n",
             "1000,500,4,1,0,100,1,0\n",
@@ -2468,24 +2159,9 @@ mod tests {
         assert_eq!(
             diff.entries,
             vec![
-                OsuDiffLine {
-                    section: Some("[TimingPoints]".into()),
-                    line: 3,
-                    kind: OsuDiffKind::Added,
-                    text: "1500,-100,4,2,1,80,0,0".into(),
-                },
-                OsuDiffLine {
-                    section: Some("[HitObjects]".into()),
-                    line: 5,
-                    kind: OsuDiffKind::Removed,
-                    text: "256,192,1000,1,0,0:0:0:0:".into(),
-                },
-                OsuDiffLine {
-                    section: Some("[HitObjects]".into()),
-                    line: 6,
-                    kind: OsuDiffKind::Added,
-                    text: "256,192,1000,1,4,0:0:0:80:".into(),
-                },
+                OsuDiffLine { section: Some("[TimingPoints]".into()), line: 3, kind: OsuDiffKind::Added, text: "1500,-100,4,2,1,80,0,0".into() },
+                OsuDiffLine { section: Some("[HitObjects]".into()), line: 5, kind: OsuDiffKind::Removed, text: "256,192,1000,1,0,0:0:0:0:".into() },
+                OsuDiffLine { section: Some("[HitObjects]".into()), line: 6, kind: OsuDiffKind::Added, text: "256,192,1000,1,4,0:0:0:80:".into() },
             ]
         );
     }
@@ -2544,16 +2220,8 @@ mod tests {
         assert_eq!(diff.entries.len(), DEFAULT_DIFF_MAX_LINES);
         assert_eq!(diff.truncated, (20 + 500) - DEFAULT_DIFF_MAX_LINES);
         // Every TimingPoints line stays scoped to [TimingPoints] and every HitObjects line to [HitObjects].
-        let tp_entries: Vec<_> = diff
-            .entries
-            .iter()
-            .filter(|e| e.section.as_deref() == Some("[TimingPoints]"))
-            .collect();
-        let ho_entries: Vec<_> = diff
-            .entries
-            .iter()
-            .filter(|e| e.section.as_deref() == Some("[HitObjects]"))
-            .collect();
+        let tp_entries: Vec<_> = diff.entries.iter().filter(|e| e.section.as_deref() == Some("[TimingPoints]")).collect();
+        let ho_entries: Vec<_> = diff.entries.iter().filter(|e| e.section.as_deref() == Some("[HitObjects]")).collect();
         assert_eq!(tp_entries.len(), 20);
         assert_eq!(ho_entries.len(), DEFAULT_DIFF_MAX_LINES - 20);
         assert!(tp_entries.iter().all(|e| e.text.contains("-100")));
@@ -2578,30 +2246,12 @@ mod tests {
         assert_eq!(
             diff.sections,
             vec![
-                OsuDiffSectionCount {
-                    section: "[TimingPoints]".into(),
-                    added: 250,
-                    removed: 0,
-                    truncated: 150,
-                },
-                OsuDiffSectionCount {
-                    section: "[HitObjects]".into(),
-                    added: 50,
-                    removed: 50,
-                    truncated: 0,
-                },
+                OsuDiffSectionCount { section: "[TimingPoints]".into(), added: 250, removed: 0, truncated: 150 },
+                OsuDiffSectionCount { section: "[HitObjects]".into(), added: 50, removed: 50, truncated: 0 },
             ]
         );
-        let tp_shown = diff
-            .entries
-            .iter()
-            .filter(|e| e.section.as_deref() == Some("[TimingPoints]"))
-            .count();
-        let ho_shown = diff
-            .entries
-            .iter()
-            .filter(|e| e.section.as_deref() == Some("[HitObjects]"))
-            .count();
+        let tp_shown = diff.entries.iter().filter(|e| e.section.as_deref() == Some("[TimingPoints]")).count();
+        let ho_shown = diff.entries.iter().filter(|e| e.section.as_deref() == Some("[HitObjects]")).count();
         assert_eq!(ho_shown, 100);
         assert_eq!(tp_shown, 100);
         assert_eq!(diff.entries.len(), 200);
@@ -2622,15 +2272,7 @@ mod tests {
         assert_eq!(diff.removed, 300);
         assert_eq!(diff.entries.len(), DEFAULT_DIFF_MAX_LINES);
         assert_eq!(diff.truncated, 400);
-        assert_eq!(
-            diff.sections,
-            vec![OsuDiffSectionCount {
-                section: "[HitObjects]".into(),
-                added: 300,
-                removed: 300,
-                truncated: 400,
-            }]
-        );
+        assert_eq!(diff.sections, vec![OsuDiffSectionCount { section: "[HitObjects]".into(), added: 300, removed: 300, truncated: 400 }]);
     }
 
     #[test]
@@ -2650,20 +2292,9 @@ mod tests {
     fn planned_file_replace_file_resets_diff_cache() {
         let raw_old = b"osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Test\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
         let file1 = OsuFile::read(raw_old.to_vec()).file;
-        let mut planned = PlannedFile::new(
-            PathBuf::from("test.osu"),
-            file1,
-            Some(raw_old.to_vec()),
-            VerifyExpectation::NewEmptyDiff,
-            false,
-            None,
-            None,
-        );
+        let mut planned = PlannedFile::new(PathBuf::from("test.osu"), file1, Some(raw_old.to_vec()), VerifyExpectation::NewEmptyDiff, false, None, None);
         assert!(planned.diff_summary().is_empty());
-        planned.verification = Some(FileVerificationReport {
-            passed: true,
-            ..Default::default()
-        });
+        planned.verification = Some(FileVerificationReport { passed: true, ..Default::default() });
         assert!(planned.verification().is_some());
 
         let raw_new = b"osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Test\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,8,0:0:0:80:\n";
@@ -2687,16 +2318,9 @@ mod tests {
         let mut doc = crate::Document::read(&map_path).unwrap();
         let source = Source::from_document(&doc);
         let mut diagnostics = Vec::new();
-        let mut plan = copy_report(
-            &source,
-            Path::new(""),
-            std::slice::from_ref(&target_path),
-            &CopyOptions::default(),
-            &|| false,
-            &mut diagnostics,
-            &mut |_, _| {},
-        )
-        .unwrap();
+        let mut plan =
+            copy_report(&source, Path::new(""), std::slice::from_ref(&target_path), &CopyOptions::default(), &|| false, &mut diagnostics, &mut |_, _| {})
+                .unwrap();
         // Tamper with the planned file so verification catches the hitsound mismatch.
         let tampered_bytes = b"osu file format v14\n\n[General]\nMode:0\nAudioFilename:a.mp3\n\n[Metadata]\nVersion:Dst\n\n[Events]\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
         plan.files[0].replace_file(OsuFile::read(tampered_bytes.to_vec()).file);

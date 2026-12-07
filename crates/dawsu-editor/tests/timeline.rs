@@ -10,20 +10,12 @@ fn t(ms: f64) -> SongTime {
 }
 
 fn section(start: f64, beat: f64, per_bar: u32) -> TimingSection {
-    TimingSection {
-        start: t(start),
-        beat_length_ms: beat,
-        beats_per_bar: per_bar,
-    }
+    TimingSection { start: t(start), beat_length_ms: beat, beats_per_bar: per_bar }
 }
 
 /// Three red lines: 120 BPM from 0, 100 BPM (600 ms) from 2000, 3/4 at 150 BPM (400 ms) from 5000.
 fn tempo() -> TempoMap {
-    TempoMap::new(vec![
-        section(2000.0, 600.0, 4),
-        section(0.0, 500.0, 4),
-        section(5000.0, 400.0, 3),
-    ])
+    TempoMap::new(vec![section(2000.0, 600.0, 4), section(0.0, 500.0, 4), section(5000.0, 400.0, 3)])
 }
 
 fn close(a: SongTime, b: f64) -> bool {
@@ -33,68 +25,29 @@ fn close(a: SongTime, b: f64) -> bool {
 #[test]
 fn r4_snap_spacing_is_whole_beats_or_one_nth_of_a_beat() {
     assert_eq!(SnapSpacing::new(0, 1), Err(SnapSpacingError::Zero));
-    assert_eq!(
-        SnapSpacing::new(2, 3),
-        Err(SnapSpacingError::LongAndFraction)
-    );
+    assert_eq!(SnapSpacing::new(2, 3), Err(SnapSpacingError::LongAndFraction));
     assert_eq!(SnapSpacing::fraction(7).unwrap().step_ms(700.0), 100.0);
     assert_eq!(SnapSpacing::new(4, 1).unwrap().step_ms(500.0), 2000.0);
-    let offered: Vec<String> = SnapSpacing::OPTIONS
-        .iter()
-        .map(|s| format!("{}/{}", s.beats(), s.divisions()))
-        .collect();
-    assert_eq!(
-        offered,
-        [
-            "4/1", "3/1", "2/1", "1/1", "1/2", "1/3", "1/4", "1/5", "1/6", "1/7", "1/8", "1/9"
-        ]
-    );
-    assert_eq!(
-        SnapSpacing::fraction(4).unwrap().neighbour(1),
-        SnapSpacing::fraction(5).unwrap()
-    );
-    assert_eq!(
-        SnapSpacing::fraction(9).unwrap().neighbour(1),
-        SnapSpacing::fraction(9).unwrap(),
-        "clamped at the finest"
-    );
-    assert_eq!(
-        SnapSpacing::new(4, 1).unwrap().neighbour(-1),
-        SnapSpacing::new(4, 1).unwrap()
-    );
+    let offered: Vec<String> = SnapSpacing::OPTIONS.iter().map(|s| format!("{}/{}", s.beats(), s.divisions())).collect();
+    assert_eq!(offered, ["4/1", "3/1", "2/1", "1/1", "1/2", "1/3", "1/4", "1/5", "1/6", "1/7", "1/8", "1/9"]);
+    assert_eq!(SnapSpacing::fraction(4).unwrap().neighbour(1), SnapSpacing::fraction(5).unwrap());
+    assert_eq!(SnapSpacing::fraction(9).unwrap().neighbour(1), SnapSpacing::fraction(9).unwrap(), "clamped at the finest");
+    assert_eq!(SnapSpacing::new(4, 1).unwrap().neighbour(-1), SnapSpacing::new(4, 1).unwrap());
 }
 
 #[test]
 fn r4_snaps_to_one_fifth_seventh_and_ninth_within_each_red_line() {
     let map = tempo();
     // 1/5 at 120 BPM: 100 ms steps from 0.
-    assert!(close(
-        map.snap(t(1234.0), SnapSpacing::fraction(5).unwrap()),
-        1200.0
-    ));
+    assert!(close(map.snap(t(1234.0), SnapSpacing::fraction(5).unwrap()), 1200.0));
     // 1/7 at 100 BPM from 2000: steps of 600/7 ms counted from the red line.
     let step7 = 600.0 / 7.0;
-    assert!(close(
-        map.snap(
-            t(2000.0 + 3.0 * step7 + 10.0),
-            SnapSpacing::fraction(7).unwrap()
-        ),
-        2000.0 + 3.0 * step7
-    ));
+    assert!(close(map.snap(t(2000.0 + 3.0 * step7 + 10.0), SnapSpacing::fraction(7).unwrap()), 2000.0 + 3.0 * step7));
     // 1/9 at 150 BPM from 5000.
     let step9 = 400.0 / 9.0;
-    assert!(close(
-        map.snap(
-            t(5000.0 + 5.0 * step9 - 4.0),
-            SnapSpacing::fraction(9).unwrap()
-        ),
-        5000.0 + 5.0 * step9
-    ));
+    assert!(close(map.snap(t(5000.0 + 5.0 * step9 - 4.0), SnapSpacing::fraction(9).unwrap()), 5000.0 + 5.0 * step9));
     // Long snaps: 2/1 at 120 BPM.
-    assert!(close(
-        map.snap(t(2600.0 - 700.0), SnapSpacing::new(2, 1).unwrap()),
-        2000.0
-    ));
+    assert!(close(map.snap(t(2600.0 - 700.0), SnapSpacing::new(2, 1).unwrap()), 2000.0));
 }
 
 #[test]
@@ -111,15 +64,9 @@ fn r4_the_next_red_line_wins_when_it_is_closer_than_the_grid_line_as_in_lazer() 
 #[test]
 fn r4_times_before_zero_snap_to_a_positive_grid_line_and_an_empty_map_uses_60_bpm() {
     let map = TempoMap::new(vec![section(250.0, 500.0, 4)]);
-    assert!(close(
-        map.snap(t(-400.0), SnapSpacing::fraction(1).unwrap()),
-        250.0
-    ));
+    assert!(close(map.snap(t(-400.0), SnapSpacing::fraction(1).unwrap()), 250.0));
     let empty = TempoMap::default();
-    assert!(close(
-        empty.snap(t(1600.0), SnapSpacing::fraction(1).unwrap()),
-        2000.0
-    ));
+    assert!(close(empty.snap(t(1600.0), SnapSpacing::fraction(1).unwrap()), 2000.0));
 }
 
 #[test]
@@ -129,14 +76,8 @@ fn r4_grid_steps_move_to_the_previous_and_next_grid_line() {
     assert!(close(map.grid_step(t(1000.0), 1, quarter), 1125.0));
     assert!(close(map.grid_step(t(1000.0), -1, quarter), 875.0));
     assert!(close(map.grid_step(t(1010.0), 1, quarter), 1125.0));
-    assert!(
-        close(map.grid_step(t(1010.0), -1, quarter), 1000.0),
-        "off the grid: the line just before"
-    );
-    assert!(
-        close(map.grid_step(t(0.0), -1, quarter), 0.0),
-        "never before 0"
-    );
+    assert!(close(map.grid_step(t(1010.0), -1, quarter), 1000.0), "off the grid: the line just before");
+    assert!(close(map.grid_step(t(0.0), -1, quarter), 0.0), "never before 0");
 }
 
 #[test]
@@ -153,11 +94,7 @@ fn r4_bar_and_beat_count_bars_across_red_lines() {
     assert_eq!(at(2000.0 + 4.0 * 600.0), (3, 1));
     // 2000..5000 is 3000 ms = 1.25 bars of 2400 ms, so the third red line starts bar 2 + 2 = 4.
     assert_eq!(at(5000.0), (4, 1));
-    assert_eq!(
-        at(5000.0 + 3.0 * 400.0 + 1.0),
-        (5, 1),
-        "3/4 after the third red line"
-    );
+    assert_eq!(at(5000.0 + 3.0 * 400.0 + 1.0), (5, 1), "3/4 after the third red line");
 }
 
 #[test]
@@ -170,10 +107,7 @@ fn r4_time_axis_converts_both_ways_and_zooms_around_a_point() {
     assert!(close(axis.time(100.0), 1200.0));
     let anchor = axis.time(300.0);
     axis.zoom_at(2.0, 300.0);
-    assert!(
-        close(axis.time(300.0), anchor.ms()),
-        "the time under the pointer stays put"
-    );
+    assert!(close(axis.time(300.0), anchor.ms()), "the time under the pointer stays put");
     assert_eq!(axis.zoom(), 1.0);
     axis.set_zoom(50.0);
     assert_eq!(axis.zoom(), TimeAxis::MAX_ZOOM);
@@ -189,16 +123,8 @@ fn r4_time_axis_converts_both_ways_and_zooms_around_a_point() {
 fn r4a_snap_switches_on_and_off_with_grid_grid_relative_and_objects_modes() {
     let map = tempo();
     let objects = [t(300.0), t(1100.0), t(1900.0)];
-    let mut snap = Snap {
-        on: false,
-        mode: SnapMode::Grid,
-        spacing: SnapSpacing::fraction(4).unwrap(),
-    };
-    assert_eq!(
-        snap.time(&map, &objects, t(1010.0)),
-        t(1010.0),
-        "off: no snapping"
-    );
+    let mut snap = Snap { on: false, mode: SnapMode::Grid, spacing: SnapSpacing::fraction(4).unwrap() };
+    assert_eq!(snap.time(&map, &objects, t(1010.0)), t(1010.0), "off: no snapping");
     snap.on = true;
     assert!(close(snap.time(&map, &objects, t(1010.0)), 1000.0));
     // Grid: dragging an item at 1010 by +130 lands on the grid line 1125.
@@ -210,11 +136,7 @@ fn r4a_snap_switches_on_and_off_with_grid_grid_relative_and_objects_modes() {
     snap.mode = SnapMode::Objects;
     assert_eq!(snap.time(&map, &objects, t(1400.0)), t(1100.0));
     assert_eq!(snap.time(&map, &objects, t(1600.0)), t(1900.0));
-    assert_eq!(
-        snap.time(&map, &[], t(1600.0)),
-        t(1600.0),
-        "no objects: unchanged"
-    );
+    assert_eq!(snap.time(&map, &[], t(1600.0)), t(1600.0), "no objects: unchanged");
 }
 
 #[test]
@@ -256,9 +178,6 @@ fn r4_grid_steps_back_across_a_red_line_land_on_the_earlier_sections_grid() {
     let whole = SnapSpacing::fraction(1).unwrap();
     assert!(close(map.grid_step(t(4000.0), -1, whole), 3000.0));
     assert!(close(map.grid_step(t(3000.0), 1, whole), 4000.0));
-    assert!(
-        close(map.grid_step(t(3500.0), 1, whole), 4000.0),
-        "the red line comes first"
-    );
+    assert!(close(map.grid_step(t(3500.0), 1, whole), 4000.0), "the red line comes first");
     assert!(close(map.grid_step(t(4000.0), 1, whole), 4200.0));
 }

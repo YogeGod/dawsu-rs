@@ -2,9 +2,9 @@
 //! operations for merged rows in Drums view.
 
 use crate::drum_view::DrumRowGroups;
+use dawsu_editor::Selection;
 use dawsu_editor::tempo::SnapMode;
 use dawsu_editor::tools::{PointerInput, PointerSurface, TimeRange, ToolPreview, ToolTarget};
-use dawsu_editor::Selection;
 use dawsu_editor_composer::{Composer, HitKey};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
 use dawsu_hitsounding::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints};
@@ -16,13 +16,7 @@ use std::convert::Infallible;
 pub(crate) type DrumMoveStroke = (Hitsounds, Vec<(HitKey, f64, i32, Option<String>)>, f64, i32);
 
 pub(crate) fn is_hitnormal(lane: &SampleIdentity) -> bool {
-    matches!(
-        lane,
-        SampleIdentity::Standard {
-            sound: Sound::Hit(Hitsound::Normal),
-            ..
-        }
-    )
+    matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. })
 }
 
 pub(crate) fn nearest_moment(h: &Hitsounds, time: f64, tolerance: f64) -> Option<MomentId> {
@@ -30,21 +24,12 @@ pub(crate) fn nearest_moment(h: &Hitsounds, time: f64, tolerance: f64) -> Option
         .iter()
         .enumerate()
         .filter(|(_, m)| (m.time().ms() - time).abs() <= tolerance)
-        .min_by(|(_, a), (_, b)| {
-            (a.time().ms() - time)
-                .abs()
-                .total_cmp(&(b.time().ms() - time).abs())
-        })
+        .min_by(|(_, a), (_, b)| (a.time().ms() - time).abs().total_cmp(&(b.time().ms() - time).abs()))
         .map(|(i, _)| MomentId(i))
 }
 
 fn can_remove_hit(composer: &Composer, key: &HitKey) -> bool {
-    (!composer.protect_normals || !is_hitnormal(&key.lane))
-        && composer
-            .hitsounds()
-            .moments()
-            .get(key.moment)
-            .is_some_and(|moment| moment.has_hit(&key.lane))
+    (!composer.protect_normals || !is_hitnormal(&key.lane)) && composer.hitsounds().moments().get(key.moment).is_some_and(|moment| moment.has_hit(&key.lane))
 }
 
 fn parse_tp_set(bank: &str) -> Option<SampleSet> {
@@ -58,11 +43,7 @@ fn parse_tp_set(bank: &str) -> Option<SampleSet> {
 
 fn std_parts(lane: &SampleIdentity) -> Option<(SampleSet, Hitsound, CustomIndex)> {
     match lane {
-        SampleIdentity::Standard {
-            set,
-            sound: Sound::Hit(sound),
-            index,
-        } => Some((*set, *sound, *index)),
+        SampleIdentity::Standard { set, sound: Sound::Hit(sound), index } => Some((*set, *sound, *index)),
         _ => None,
     }
 }
@@ -91,8 +72,7 @@ pub(crate) fn choose_member_lane(
         return members[0].clone();
     }
 
-    let is_normal_member = std_parts(&members[0])
-        .is_some_and(|(_, sound, _)| sound == Hitsound::Normal);
+    let is_normal_member = std_parts(&members[0]).is_some_and(|(_, sound, _)| sound == Hitsound::Normal);
 
     // 1. Moment match within 5 ms.
     if let Some(moment_id) = nearest_moment(hits, at_ms, 5.0) {
@@ -110,23 +90,13 @@ pub(crate) fn choose_member_lane(
             }
         }
         if !all.is_empty() {
-            let find_pair = |pairs: &[(SampleSet, CustomIndex)]| {
-                members.iter().find(|m| {
-                    std_parts(m).is_some_and(|(ms, _, mi)| pairs.contains(&(ms, mi)))
-                })
-            };
-            let find_index = |pairs: &[(SampleSet, CustomIndex)]| {
-                members.iter().find(|m| {
-                    std_parts(m).is_some_and(|(_, _, mi)| pairs.iter().any(|&(_, pi)| pi == mi))
-                })
-            };
+            let find_pair = |pairs: &[(SampleSet, CustomIndex)]| members.iter().find(|m| std_parts(m).is_some_and(|(ms, _, mi)| pairs.contains(&(ms, mi))));
+            let find_index =
+                |pairs: &[(SampleSet, CustomIndex)]| members.iter().find(|m| std_parts(m).is_some_and(|(_, _, mi)| pairs.iter().any(|&(_, pi)| pi == mi)));
             let matched = if is_normal_member {
                 find_pair(&all).or_else(|| find_index(&all))
             } else {
-                find_pair(&additions)
-                    .or_else(|| find_pair(&normals))
-                    .or_else(|| find_index(&additions))
-                    .or_else(|| find_index(&normals))
+                find_pair(&additions).or_else(|| find_pair(&normals)).or_else(|| find_index(&additions)).or_else(|| find_index(&normals))
             };
             if let Some(lane) = matched {
                 return lane.clone();
@@ -140,16 +110,12 @@ pub(crate) fn choose_member_lane(
         let tp_set = parse_tp_set(&tp.bank);
         let tp_index = tp.custom_sample_bank.max(0) as u32;
         if let Some(set) = tp_set
-            && let Some(exact) = members.iter().find(|m| {
-                std_parts(m).is_some_and(|(ms, _, mi)| ms == set && mi.get() == tp_index)
-            })
+            && let Some(exact) = members.iter().find(|m| std_parts(m).is_some_and(|(ms, _, mi)| ms == set && mi.get() == tp_index))
         {
             return exact.clone();
         }
         if tp_index > 0
-            && let Some(by_idx) = members.iter().find(|m| {
-                std_parts(m).is_some_and(|(_, _, mi)| mi.get() == tp_index)
-            })
+            && let Some(by_idx) = members.iter().find(|m| std_parts(m).is_some_and(|(_, _, mi)| mi.get() == tp_index))
         {
             return by_idx.clone();
         }
@@ -157,11 +123,7 @@ pub(crate) fn choose_member_lane(
             && let Some(by_set) = members
                 .iter()
                 .enumerate()
-                .filter_map(|(pos, m)| {
-                    std_parts(m)
-                        .filter(|(ms, _, _)| *ms == set)
-                        .map(|(_, _, mi)| ((mi.get(), pos), m))
-                })
+                .filter_map(|(pos, m)| std_parts(m).filter(|(ms, _, _)| *ms == set).map(|(_, _, mi)| ((mi.get(), pos), m)))
                 .min_by_key(|&(order, _)| order)
                 .map(|(_, m)| m)
         {
@@ -187,11 +149,7 @@ pub(crate) struct DrumGroupContext {
 }
 
 impl DrumGroupContext {
-    pub(crate) fn new(
-        groups: &DrumRowGroups,
-        composer_lanes: &[SampleIdentity],
-        visible_rows: Option<&[usize]>,
-    ) -> Self {
+    pub(crate) fn new(groups: &DrumRowGroups, composer_lanes: &[SampleIdentity], visible_rows: Option<&[usize]>) -> Self {
         let mut group_of_identity = HashMap::new();
         let all_group_lanes: Vec<Vec<SampleIdentity>> = groups
             .groups
@@ -235,21 +193,12 @@ impl DrumGroupContext {
             }
         }
 
-        Self {
-            coord_lanes,
-            all_group_lanes,
-            group_of_identity,
-            coord_of_group,
-            row_to_coord,
-        }
+        Self { coord_lanes, all_group_lanes, group_of_identity, coord_of_group, row_to_coord }
     }
 
     pub(crate) fn translate_pointer(&self, mut input: PointerInput) -> PointerInput {
         if input.surface == PointerSurface::Grid {
-            input.row = usize::try_from(input.row)
-                .ok()
-                .and_then(|r| self.row_to_coord.get(&r).copied())
-                .map_or(-1, |c| c as i32);
+            input.row = usize::try_from(input.row).ok().and_then(|r| self.row_to_coord.get(&r).copied()).map_or(-1, |c| c as i32);
         }
         input
     }
@@ -277,19 +226,8 @@ impl ToolTarget for DrumRowTarget<'_> {
             for (pos, lane) in lanes.iter().enumerate() {
                 if m.has_hit(lane) {
                     let score = (dist, pos);
-                    if best
-                        .as_ref()
-                        .is_none_or(|(b_score, _)| {
-                            score.0.total_cmp(&b_score.0).then_with(|| score.1.cmp(&b_score.1)).is_lt()
-                        })
-                    {
-                        best = Some((
-                            score,
-                            HitKey {
-                                moment: moment_idx,
-                                lane: lane.clone(),
-                            },
-                        ));
+                    if best.as_ref().is_none_or(|(b_score, _)| score.0.total_cmp(&b_score.0).then_with(|| score.1.cmp(&b_score.1)).is_lt()) {
+                        best = Some((score, HitKey { moment: moment_idx, lane: lane.clone() }));
                     }
                 }
             }
@@ -307,10 +245,7 @@ impl ToolTarget for DrumRowTarget<'_> {
                     continue;
                 }
                 for lane in m.hits() {
-                    keys.push(HitKey {
-                        moment: i,
-                        lane: lane.clone(),
-                    });
+                    keys.push(HitKey { moment: i, lane: lane.clone() });
                 }
             }
             return keys;
@@ -324,10 +259,7 @@ impl ToolTarget for DrumRowTarget<'_> {
         if lo_c > hi_c {
             return keys;
         }
-        let allowed: HashSet<&SampleIdentity> = self.ctx.coord_lanes[lo_c as usize..=hi_c as usize]
-            .iter()
-            .flatten()
-            .collect();
+        let allowed: HashSet<&SampleIdentity> = self.ctx.coord_lanes[lo_c as usize..=hi_c as usize].iter().flatten().collect();
         if allowed.is_empty() {
             return keys;
         }
@@ -337,10 +269,7 @@ impl ToolTarget for DrumRowTarget<'_> {
             }
             for lane in m.hits() {
                 if allowed.contains(lane) {
-                    keys.push(HitKey {
-                        moment: i,
-                        lane: lane.clone(),
-                    });
+                    keys.push(HitKey { moment: i, lane: lane.clone() });
                 }
             }
         }
@@ -393,20 +322,12 @@ impl ToolTarget for DrumRowTarget<'_> {
         if lanes.is_empty() {
             return None;
         }
-        let volume = self
-            .composer
-            .insert_volume
-            .clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
+        let volume = self.composer.insert_volume.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
         let existing = nearest_moment(self.composer.hitsounds(), at.ms(), 5.0);
         if let Some(id) = existing
-            && let Some(occupied) = lanes
-                .iter()
-                .find(|l| self.composer.hitsounds().moments()[id.0].has_hit(l))
+            && let Some(occupied) = lanes.iter().find(|l| self.composer.hitsounds().moments()[id.0].has_hit(l))
         {
-            return Some(HitKey {
-                moment: id.0,
-                lane: occupied.clone(),
-            });
+            return Some(HitKey { moment: id.0, lane: occupied.clone() });
         }
         let chosen = choose_member_lane(self.composer.hitsounds(), self.file, at.ms(), lanes, None);
         let mut moment = 0;
@@ -417,10 +338,7 @@ impl ToolTarget for DrumRowTarget<'_> {
             Ok::<_, Infallible>(())
         });
         self.composer.audition_requests.push(chosen.clone());
-        Some(HitKey {
-            moment,
-            lane: chosen,
-        })
+        Some(HitKey { moment, lane: chosen })
     }
 
     fn delete(&mut self, items: &[HitKey]) {
@@ -434,16 +352,8 @@ impl ToolTarget for DrumRowTarget<'_> {
                 None => std::slice::from_ref(&key.lane),
             };
             for lane in candidates {
-                let candidate_key = HitKey {
-                    moment: key.moment,
-                    lane: lane.clone(),
-                };
-                if moment.has_hit(lane)
-                    && can_remove_hit(self.composer, &candidate_key)
-                    && !removable
-                        .iter()
-                        .any(|(m, l)| m.0 == key.moment && l == lane)
-                {
+                let candidate_key = HitKey { moment: key.moment, lane: lane.clone() };
+                if moment.has_hit(lane) && can_remove_hit(self.composer, &candidate_key) && !removable.iter().any(|(m, l)| m.0 == key.moment && l == lane) {
                     removable.push((MomentId(key.moment), lane.clone()));
                 }
             }
@@ -458,10 +368,7 @@ impl ToolTarget for DrumRowTarget<'_> {
             Ok::<_, Infallible>(())
         });
         for (moment, lane) in removable {
-            self.composer.selected.remove(&HitKey {
-                moment: moment.0,
-                lane,
-            });
+            self.composer.selected.remove(&HitKey { moment: moment.0, lane });
         }
     }
 
@@ -476,22 +383,14 @@ impl ToolTarget for DrumRowTarget<'_> {
                 .iter()
                 .filter_map(|k| {
                     let moment = base_hits.moments().get(k.moment)?;
-                    moment.has_hit(&k.lane).then(|| {
-                        (
-                            k.clone(),
-                            moment.time().ms(),
-                            moment.hit_volume(&k.lane),
-                            moment.hit_color(&k.lane).map(str::to_owned),
-                        )
-                    })
+                    moment.has_hit(&k.lane).then(|| (k.clone(), moment.time().ms(), moment.hit_volume(&k.lane), moment.hit_color(&k.lane).map(str::to_owned)))
                 })
                 .collect();
             if values.is_empty() {
                 return;
             }
             values.sort_unstable_by(|(a, _, _, _), (b, _, _, _)| {
-                (Some(a) != primary.as_ref(), a.moment, &a.lane)
-                    .cmp(&(Some(b) != primary.as_ref(), b.moment, &b.lane))
+                (Some(a) != primary.as_ref(), a.moment, &a.lane).cmp(&(Some(b) != primary.as_ref(), b.moment, &b.lane))
             });
             *self.move_stroke = Some((base_hits, values, 0.0, 0));
         }
@@ -530,25 +429,16 @@ impl ToolTarget for DrumRowTarget<'_> {
                 };
                 let dest_ms = (t + applied_delta).max(0.0);
                 if let Some(existing) = nearest_moment(h, dest_ms, 5.0)
-                    && let Some(existing_lane) = dest_members
-                        .iter()
-                        .find(|l| h.moments()[existing.0].has_hit(l))
+                    && let Some(existing_lane) = dest_members.iter().find(|l| h.moments()[existing.0].has_hit(l))
                 {
-                    new.push(HitKey {
-                        moment: existing.0,
-                        lane: existing_lane.clone(),
-                    });
+                    new.push(HitKey { moment: existing.0, lane: existing_lane.clone() });
                     continue;
                 }
                 let preferred = (applied_rows == 0).then_some(&k.lane);
                 let lane = choose_member_lane(h, self.file, dest_ms, dest_members, preferred);
-                let moment = nearest_moment(h, dest_ms, 5.0)
-                    .unwrap_or_else(|| h.add_moment(SongTime::from_ms(dest_ms), v));
+                let moment = nearest_moment(h, dest_ms, 5.0).unwrap_or_else(|| h.add_moment(SongTime::from_ms(dest_ms), v));
                 h.add_hit_with_volume_and_color(moment, lane.clone(), v, color.as_deref());
-                new.push(HitKey {
-                    moment: moment.0,
-                    lane,
-                });
+                new.push(HitKey { moment: moment.0, lane });
             }
             Ok::<_, Infallible>(())
         });
@@ -599,16 +489,7 @@ impl ToolTarget for DrumRowTarget<'_> {
             .hitsounds()
             .moments()
             .get(item.moment)
-            .map(|moment| {
-                candidates
-                    .into_iter()
-                    .filter(|lane| moment.has_hit(lane))
-                    .map(|lane| HitKey {
-                        moment: item.moment,
-                        lane,
-                    })
-                    .collect()
-            })
+            .map(|moment| candidates.into_iter().filter(|lane| moment.has_hit(lane)).map(|lane| HitKey { moment: item.moment, lane }).collect())
             .unwrap_or_else(|| vec![item.clone()]);
         for key in co_timed {
             if mute {
@@ -643,17 +524,8 @@ impl ToolTarget for DrumRowTarget<'_> {
     }
 }
 
-pub(crate) fn paint_hits_on_group(
-    composer: &mut Composer,
-    file: &OsuFile,
-    member_rows: &[usize],
-    start_ms: f64,
-    end_ms: f64,
-) -> usize {
-    let members: Vec<SampleIdentity> = member_rows
-        .iter()
-        .filter_map(|&r| composer.lanes.get(r).cloned())
-        .collect();
+pub(crate) fn paint_hits_on_group(composer: &mut Composer, file: &OsuFile, member_rows: &[usize], start_ms: f64, end_ms: f64) -> usize {
+    let members: Vec<SampleIdentity> = member_rows.iter().filter_map(|&r| composer.lanes.get(r).cloned()).collect();
     if members.is_empty() {
         return 0;
     }
@@ -663,16 +535,11 @@ pub(crate) fn paint_hits_on_group(
     }
     let mut to_place: Vec<SongTime> = Vec::with_capacity(steps.len());
     for at in steps {
-        if to_place
-            .iter()
-            .any(|prev| (prev.ms() - at.ms()).abs() < 5.0)
-        {
+        if to_place.iter().any(|prev| (prev.ms() - at.ms()).abs() < 5.0) {
             continue;
         }
         if let Some(id) = nearest_moment(composer.hitsounds(), at.ms(), 5.0)
-            && members
-                .iter()
-                .any(|m| composer.hitsounds().moments()[id.0].has_hit(m))
+            && members.iter().any(|m| composer.hitsounds().moments()[id.0].has_hit(m))
         {
             continue;
         }
@@ -681,9 +548,7 @@ pub(crate) fn paint_hits_on_group(
     if to_place.is_empty() {
         return 0;
     }
-    let volume = composer
-        .insert_volume
-        .clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
+    let volume = composer.insert_volume.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
     let mut placed = 0usize;
     composer.history.begin("Paint draw stroke");
     let _ = composer.history.edit(true, |h| {
@@ -708,28 +573,16 @@ pub(crate) fn paint_hits_on_group(
     placed
 }
 
-pub(crate) fn toggle_step_hit_group(
-    composer: &mut Composer,
-    file: &OsuFile,
-    member_rows: &[usize],
-    ms: f64,
-) -> bool {
+pub(crate) fn toggle_step_hit_group(composer: &mut Composer, file: &OsuFile, member_rows: &[usize], ms: f64) -> bool {
     if !ms.is_finite() || ms < 0.0 {
         return false;
     }
-    let members: Vec<SampleIdentity> = member_rows
-        .iter()
-        .filter_map(|&r| composer.lanes.get(r).cloned())
-        .collect();
+    let members: Vec<SampleIdentity> = member_rows.iter().filter_map(|&r| composer.lanes.get(r).cloned()).collect();
     if members.is_empty() {
         return false;
     }
     if let Some(id) = nearest_moment(composer.hitsounds(), ms, 4.0) {
-        let present: Vec<SampleIdentity> = members
-            .iter()
-            .filter(|m| composer.hitsounds().moments()[id.0].has_hit(m))
-            .cloned()
-            .collect();
+        let present: Vec<SampleIdentity> = members.iter().filter(|m| composer.hitsounds().moments()[id.0].has_hit(m)).cloned().collect();
         if !present.is_empty() {
             composer.history.begin("Remove step hit");
             let _ = composer.history.edit(true, |h| {
@@ -745,20 +598,12 @@ pub(crate) fn toggle_step_hit_group(
             return true;
         }
     }
-    let target = if composer.snap_mode == SnapMode::Objects {
-        SongTime::from_ms(ms)
-    } else {
-        composer.snap(SongTime::from_ms(ms))
-    };
-    let volume = composer
-        .insert_volume
-        .clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
+    let target = if composer.snap_mode == SnapMode::Objects { SongTime::from_ms(ms) } else { composer.snap(SongTime::from_ms(ms)) };
+    let volume = composer.insert_volume.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
     let mut audition_lane = None;
     composer.history.begin("Add step hit");
     let _ = composer.history.edit(true, |h| {
-        let id = nearest_moment(h, target.ms(), 4.0)
-            .or_else(|| nearest_moment(h, ms, 4.0))
-            .unwrap_or_else(|| h.add_moment(target, volume));
+        let id = nearest_moment(h, target.ms(), 4.0).or_else(|| nearest_moment(h, ms, 4.0)).unwrap_or_else(|| h.add_moment(target, volume));
         let lane = choose_member_lane(h, file, h.moments()[id.0].time().ms(), &members, None);
         h.add_hit_with_volume(id, lane.clone(), volume);
         audition_lane = Some(lane);
@@ -771,18 +616,10 @@ pub(crate) fn toggle_step_hit_group(
     true
 }
 
-pub(crate) fn select_across_drum_groups(
-    composer: &mut Composer,
-    rows: &[usize],
-    groups: &DrumRowGroups,
-    direction: isize,
-    max_distance: f64,
-) {
+pub(crate) fn select_across_drum_groups(composer: &mut Composer, rows: &[usize], groups: &DrumRowGroups, direction: isize, max_distance: f64) {
     let mut keys: Vec<HitKey> = composer.selected.items().iter().cloned().collect();
     let primary = composer.selected.primary();
-    keys.sort_unstable_by(|a, b| {
-        (Some(a) != primary, a.moment, &a.lane).cmp(&(Some(b) != primary, b.moment, &b.lane))
-    });
+    keys.sort_unstable_by(|a, b| (Some(a) != primary, a.moment, &a.lane).cmp(&(Some(b) != primary, b.moment, &b.lane)));
     let moments = composer.hitsounds().moments();
     let Some((anchor, time)) = keys
         .iter()
@@ -801,10 +638,7 @@ pub(crate) fn select_across_drum_groups(
         composer.select_across_lanes(rows, direction, max_distance);
         return;
     };
-    let row_groups: Vec<Option<usize>> = rows
-        .iter()
-        .map(|&r| groups.group_of_lane.get(&r).copied())
-        .collect();
+    let row_groups: Vec<Option<usize>> = rows.iter().map(|&r| groups.group_of_lane.get(&r).copied()).collect();
     let Some(start) = row_groups.iter().position(|&g| g == Some(anchor_g)) else {
         return;
     };
@@ -843,10 +677,7 @@ pub(crate) fn select_across_drum_groups(
                 continue;
             };
             let score = (lane_rank, distance, index);
-            if closest
-                .as_ref()
-                .is_none_or(|(best, _)| score < *best)
-            {
+            if closest.as_ref().is_none_or(|(best, _)| score < *best) {
                 closest = Some((score, lane.clone()));
             }
         }
@@ -867,11 +698,7 @@ mod tests {
     use dawsu_osu_format::OsuFile;
 
     fn std_id(set: SampleSet, sound: Hitsound, index: u32) -> SampleIdentity {
-        SampleIdentity::Standard {
-            set,
-            sound: Sound::Hit(sound),
-            index: CustomIndex::new(index),
-        }
+        SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) }
     }
 
     fn decompile_fixture(osu_text: &str, files: &[&str]) -> (Hitsounds, OsuFile) {
@@ -887,15 +714,7 @@ mod tests {
     #[test]
     fn choose_member_lane_follows_moment_then_timing_point_then_preferred_or_primary() {
         let osu = "osu file format v14\n\n[General]\nMode:0\nSampleSet:Drum\n\n[TimingPoints]\n0,500,4,3,1,100,1,0\n1000,-100,4,2,2,100,0,0\n2000,-100,4,3,0,100,0,0\n\n[HitObjects]\n256,192,500,1,8,1:2:2:0:\n";
-        let (mut hits, file) = decompile_fixture(
-            osu,
-            &[
-                "drum-hitnormal.wav",
-                "drum-hitnormal2.wav",
-                "drum-hitnormal3.wav",
-                "normal-hitclap2.wav",
-            ],
-        );
+        let (mut hits, file) = decompile_fixture(osu, &["drum-hitnormal.wav", "drum-hitnormal2.wav", "drum-hitnormal3.wav", "normal-hitclap2.wav"]);
 
         let d1 = std_id(SampleSet::Drum, Hitsound::Normal, 1);
         let d2 = std_id(SampleSet::Drum, Hitsound::Normal, 2);
@@ -908,55 +727,25 @@ mod tests {
 
         // If an exact (Soft, 2) member is present at 500 ms (Soft Clap 2) or 750 ms (Soft Normal 2), exact pair wins over index-only match.
         let members_with_s2 = vec![d1.clone(), d2.clone(), d3.clone(), s2.clone()];
-        assert_eq!(
-            choose_member_lane(&hits, &file, 500.0, &members_with_s2, None),
-            s2
-        );
+        assert_eq!(choose_member_lane(&hits, &file, 500.0, &members_with_s2, None), s2);
         let clap_s2 = std_id(SampleSet::Soft, Hitsound::Clap, 2);
-        let clap_members = vec![
-            std_id(SampleSet::Normal, Hitsound::Clap, 2),
-            clap_s2.clone(),
-        ];
+        let clap_members = vec![std_id(SampleSet::Normal, Hitsound::Clap, 2), clap_s2.clone()];
         let m_clap = hits.add_moment(SongTime::from_ms(750.0), 100);
         hits.add_hit(m_clap, s2.clone());
-        assert_eq!(
-            choose_member_lane(&hits, &file, 750.0, &clap_members, None),
-            clap_s2
-        );
+        assert_eq!(choose_member_lane(&hits, &file, 750.0, &clap_members, None), clap_s2);
 
         // 2. Active timing point match at 1200 ms: (Soft, 2) active -> picks s2.
-        assert_eq!(
-            choose_member_lane(&hits, &file, 1200.0, &members_with_s2, None),
-            s2
-        );
+        assert_eq!(choose_member_lane(&hits, &file, 1200.0, &members_with_s2, None), s2);
 
         // At 2000 ms (Drum, index 0): Skin (Drum, 0) exact match wins if present.
         let d0 = std_id(SampleSet::Drum, Hitsound::Normal, 0);
         let with_skin = vec![d2.clone(), d1.clone(), d0.clone()];
-        assert_eq!(
-            choose_member_lane(&hits, &file, 2000.0, &with_skin, None),
-            d0
-        );
+        assert_eq!(choose_member_lane(&hits, &file, 2000.0, &with_skin, None), d0);
 
         // 3. Fallback when neither moment nor timing point narrows within members -> preferred else primary.
-        let generic_members = vec![
-            SampleIdentity::File("kick-a.wav".into()),
-            SampleIdentity::File("kick-b.wav".into()),
-        ];
-        assert_eq!(
-            choose_member_lane(
-                &hits,
-                &file,
-                1500.0,
-                &generic_members,
-                Some(&generic_members[1])
-            ),
-            generic_members[1]
-        );
-        assert_eq!(
-            choose_member_lane(&hits, &file, 1500.0, &generic_members, None),
-            generic_members[0]
-        );
+        let generic_members = vec![SampleIdentity::File("kick-a.wav".into()), SampleIdentity::File("kick-b.wav".into())];
+        assert_eq!(choose_member_lane(&hits, &file, 1500.0, &generic_members, Some(&generic_members[1])), generic_members[1]);
+        assert_eq!(choose_member_lane(&hits, &file, 1500.0, &generic_members, None), generic_members[0]);
     }
 
     // Grouped editing fixture: rows 0+1 merge into one kick group, row 2 is a snare, row 3 the
@@ -984,10 +773,7 @@ mod tests {
             beat_length_ms: 500.0,
             beats_per_bar: 4,
         }]);
-        let groups = DrumRowGroups {
-            groups: vec![vec![0, 1], vec![2], vec![3]],
-            group_of_lane: HashMap::from([(0, 0), (1, 0), (2, 1), (3, 2)]),
-        };
+        let groups = DrumRowGroups { groups: vec![vec![0, 1], vec![2], vec![3]], group_of_lane: HashMap::from([(0, 0), (1, 0), (2, 1), (3, 2)]) };
         (composer, file, groups)
     }
 
@@ -1112,10 +898,7 @@ mod tests {
         assert_eq!(target.in_range(t0, t1, i32::MIN, i32::MAX).len(), 3);
         assert_eq!(lanes(target.in_range(t1, t0, 0, 0)), HashSet::from([kick_b()]));
         assert_eq!(lanes(target.in_range(t0, t1, -3, 1)), HashSet::from([kick_b(), snare()]));
-        assert_eq!(
-            lanes(target.in_range(SongTime::from_ms(1500.0), t1, 0, 9)),
-            HashSet::from([normal()])
-        );
+        assert_eq!(lanes(target.in_range(SongTime::from_ms(1500.0), t1, 0, 9)), HashSet::from([normal()]));
         assert!(target.in_range(t0, t1, 5, 9).is_empty());
         assert!(target.in_range(t0, t1, 0, -1).is_empty());
     }
@@ -1303,4 +1086,3 @@ mod tests {
         assert_eq!(composer.selected.len(), before);
     }
 }
-

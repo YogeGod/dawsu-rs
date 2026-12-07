@@ -116,9 +116,7 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
     let running = app.sample_preset_job_running();
     if !state.refreshed && !running {
         let map = app.document().map(|d| d.path.clone());
-        state.refreshed = map.is_some_and(|map| {
-            drums.apply_action_and_sync(app, &map, DrumMapAction::Preset(PresetAction::Refresh)).is_ok()
-        });
+        state.refreshed = map.is_some_and(|map| drums.apply_action_and_sync(app, &map, DrumMapAction::Preset(PresetAction::Refresh)).is_ok());
     }
     if let Some(result) = app.take_sample_preset_result() {
         state.status = Some(result);
@@ -127,23 +125,19 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
 
     ui.label(RichText::new("Sample presets").size(12.5).color(p.secondary).strong());
     ui.add_space(4.0);
-    egui::ScrollArea::vertical()
-        .id_salt("drum-setup-sample-presets")
-        .max_height(92.0)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            if fitting.is_empty() {
-                ui.label(RichText::new("No sample presets for this drum map.").size(11.0).color(p.muted));
+    egui::ScrollArea::vertical().id_salt("drum-setup-sample-presets").max_height(92.0).auto_shrink([false, true]).show(ui, |ui| {
+        if fitting.is_empty() {
+            ui.label(RichText::new("No sample presets for this drum map.").size(11.0).color(p.muted));
+        }
+        for item in &fitting {
+            let on = state.selected.as_deref() == Some(item.id.as_str());
+            let label = format!("{} ({})", item.name, size_label(item.size_bytes));
+            if ui.selectable_label(on, RichText::new(label).size(11.5)).clicked() {
+                state.selected = Some(item.id.clone());
+                state.confirm_delete = None;
             }
-            for item in &fitting {
-                let on = state.selected.as_deref() == Some(item.id.as_str());
-                let label = format!("{} ({})", item.name, size_label(item.size_bytes));
-                if ui.selectable_label(on, RichText::new(label).size(11.5)).clicked() {
-                    state.selected = Some(item.id.clone());
-                    state.confirm_delete = None;
-                }
-            }
-        });
+        }
+    });
 
     let chosen = state.selected.clone().filter(|_| !running);
     ui.horizontal(|ui| {
@@ -162,9 +156,7 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
             state.confirm_delete = chosen.clone();
         }
     });
-    ui.label(
-        RichText::new("Only share samples you made or may share.").size(10.5).color(p.muted),
-    );
+    ui.label(RichText::new("Only share samples you made or may share.").size(10.5).color(p.muted));
     if let Some(id) = state.confirm_delete.clone() {
         let name = fitting.iter().find(|item| item.id == id).map_or("this preset", |item| item.name.as_str());
         ui.label(RichText::new(format!("Delete \"{name}\"?")).size(11.5));
@@ -194,8 +186,7 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
             let id = ui.make_persistent_id("drum-setup-preset-name");
             // Escape in the field cancels, as Cancel does. Consumed before the field takes the key,
             // so the Drum Map Setup window stays open.
-            let escape = (state.name_had_focus || ui.memory(|m| m.has_focus(id)))
-                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            let escape = (state.name_had_focus || ui.memory(|m| m.has_focus(id))) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
             let field = ui.add(egui::TextEdit::singleline(name).id(id).hint_text("Preset name").desired_width(178.0));
             if std::mem::take(&mut state.focus_name) {
                 field.request_focus();
@@ -206,9 +197,7 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
             let mut save = false;
             ui.horizontal(|ui| {
                 let why = if running { WAIT_FOR_JOB } else { "Type a preset name first" };
-                save = crate::drum_setup::sidebar_btn(ui, "Save", 68.0, !running && !name.is_empty(), false)
-                    .on_disabled_hover_text(why)
-                    .clicked();
+                save = crate::drum_setup::sidebar_btn(ui, "Save", 68.0, !running && !name.is_empty(), false).on_disabled_hover_text(why).clicked();
                 if crate::drum_setup::sidebar_btn(ui, "Cancel", 68.0, true, false).clicked() || escape {
                     state.save_name = None;
                 }

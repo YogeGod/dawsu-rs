@@ -28,18 +28,12 @@ pub struct PdcPlan {
 impl PdcPlan {
     /// Returns the compensation delay along edge `from -> to`, or `0` if absent.
     pub fn delay_for_edge(&self, from: u32, to: u32) -> u32 {
-        self.edge_delays
-            .iter()
-            .find(|edge| edge.from == from && edge.to == to)
-            .map_or(0, |edge| edge.delay_samples)
+        self.edge_delays.iter().find(|edge| edge.from == from && edge.to == to).map_or(0, |edge| edge.delay_samples)
     }
 
     /// Returns the cumulative arrival latency before node `id` begins processing.
     pub fn arrival_of(&self, id: u32) -> u32 {
-        self.arrival_latency
-            .iter()
-            .find(|(node_id, _)| *node_id == id)
-            .map_or(0, |(_, lat)| *lat)
+        self.arrival_latency.iter().find(|(node_id, _)| *node_id == id).map_or(0, |(_, lat)| *lat)
     }
 }
 
@@ -128,8 +122,7 @@ pub fn compute_pdc(nodes: &[PdcNode]) -> Result<PdcPlan, String> {
     let mut edges = Vec::new();
     for (from_idx, node) in nodes.iter().enumerate() {
         for &target_id in &node.outputs {
-            let to_idx = index_of(target_id)
-                .ok_or_else(|| format!("PDC edge {} -> {} references missing node", node.id, target_id))?;
+            let to_idx = index_of(target_id).ok_or_else(|| format!("PDC edge {} -> {} references missing node", node.id, target_id))?;
             edges.push((from_idx, to_idx));
         }
     }
@@ -138,38 +131,18 @@ pub fn compute_pdc(nodes: &[PdcNode]) -> Result<PdcPlan, String> {
     let mut in_degree = vec![0usize; nodes.len()];
     let mut topo = vec![0usize; nodes.len()];
     let mut arrival = vec![0u32; nodes.len()];
-    let total_latency = solve_dag_delays_in_place(
-        &own_latency,
-        &edges,
-        &mut edge_delay_vals,
-        &mut in_degree,
-        &mut topo,
-        &mut arrival,
-    )
-    .map_err(str::to_string)?;
+    let total_latency =
+        solve_dag_delays_in_place(&own_latency, &edges, &mut edge_delay_vals, &mut in_degree, &mut topo, &mut arrival).map_err(str::to_string)?;
 
     let topo_order = topo.iter().map(|&idx| nodes[idx].id).collect();
-    let arrival_latency = nodes
-        .iter()
-        .enumerate()
-        .map(|(idx, node)| (node.id, arrival[idx]))
-        .collect();
+    let arrival_latency = nodes.iter().enumerate().map(|(idx, node)| (node.id, arrival[idx])).collect();
     let edge_delays = edges
         .iter()
         .enumerate()
-        .map(|(edge_idx, &(from, to))| PdcEdgeDelay {
-            from: nodes[from].id,
-            to: nodes[to].id,
-            delay_samples: edge_delay_vals[edge_idx],
-        })
+        .map(|(edge_idx, &(from, to))| PdcEdgeDelay { from: nodes[from].id, to: nodes[to].id, delay_samples: edge_delay_vals[edge_idx] })
         .collect();
 
-    Ok(PdcPlan {
-        topo_order,
-        arrival_latency,
-        edge_delays,
-        total_latency,
-    })
+    Ok(PdcPlan { topo_order, arrival_latency, edge_delays, total_latency })
 }
 
 /// Pre-allocated, lock-free stereo delay line with 10 ms click-free crossfade on delay changes.
@@ -273,10 +246,7 @@ impl DelayLine {
             } else if self.current_delay == 0 {
                 (left[i], right[i])
             } else {
-                (
-                    self.read_delayed(&self.left, self.current_delay),
-                    self.read_delayed(&self.right, self.current_delay),
-                )
+                (self.read_delayed(&self.left, self.current_delay), self.read_delayed(&self.right, self.current_delay))
             };
 
             left[i] = out_l;
@@ -294,21 +264,9 @@ mod tests {
     fn simple_two_strip_merge_compensates_dry_path_to_512_samples() {
         let master = 3;
         let plan = compute_pdc(&[
-            PdcNode {
-                id: 0,
-                own_latency: 0,
-                outputs: vec![master],
-            },
-            PdcNode {
-                id: 16,
-                own_latency: 512,
-                outputs: vec![master],
-            },
-            PdcNode {
-                id: master,
-                own_latency: 0,
-                outputs: vec![],
-            },
+            PdcNode { id: 0, own_latency: 0, outputs: vec![master] },
+            PdcNode { id: 16, own_latency: 512, outputs: vec![master] },
+            PdcNode { id: master, own_latency: 0, outputs: vec![] },
         ])
         .unwrap();
 
@@ -323,36 +281,12 @@ mod tests {
     #[test]
     fn diamond_send_bus_dag_aligns_every_path_to_total_latency() {
         let nodes = vec![
-            PdcNode {
-                id: 16,
-                own_latency: 100,
-                outputs: vec![2, 20],
-            },
-            PdcNode {
-                id: 17,
-                own_latency: 400,
-                outputs: vec![2],
-            },
-            PdcNode {
-                id: 20,
-                own_latency: 250,
-                outputs: vec![2],
-            },
-            PdcNode {
-                id: 2,
-                own_latency: 64,
-                outputs: vec![3],
-            },
-            PdcNode {
-                id: 1,
-                own_latency: 128,
-                outputs: vec![3],
-            },
-            PdcNode {
-                id: 3,
-                own_latency: 32,
-                outputs: vec![],
-            },
+            PdcNode { id: 16, own_latency: 100, outputs: vec![2, 20] },
+            PdcNode { id: 17, own_latency: 400, outputs: vec![2] },
+            PdcNode { id: 20, own_latency: 250, outputs: vec![2] },
+            PdcNode { id: 2, own_latency: 64, outputs: vec![3] },
+            PdcNode { id: 1, own_latency: 128, outputs: vec![3] },
+            PdcNode { id: 3, own_latency: 32, outputs: vec![] },
         ];
         let plan = compute_pdc(&nodes).unwrap();
         // Longest path into node 2: 17 (400) -> 2 (400 + 64 = 464).
@@ -372,18 +306,7 @@ mod tests {
 
     #[test]
     fn cycle_returns_err() {
-        let res = compute_pdc(&[
-            PdcNode {
-                id: 1,
-                own_latency: 10,
-                outputs: vec![2],
-            },
-            PdcNode {
-                id: 2,
-                own_latency: 10,
-                outputs: vec![1],
-            },
-        ]);
+        let res = compute_pdc(&[PdcNode { id: 1, own_latency: 10, outputs: vec![2] }, PdcNode { id: 2, own_latency: 10, outputs: vec![1] }]);
         assert!(res.is_err());
     }
 
@@ -397,10 +320,7 @@ mod tests {
         right[0] = -0.5;
         dl.process_block(&mut left, &mut right);
 
-        let peak_pos = left
-            .iter()
-            .position(|&s| (s - 1.0).abs() < 1e-6)
-            .expect("impulse at sample 512");
+        let peak_pos = left.iter().position(|&s| (s - 1.0).abs() < 1e-6).expect("impulse at sample 512");
         assert_eq!(peak_pos, 512);
         assert!((right[512] + 0.5).abs() < 1e-6);
 

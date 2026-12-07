@@ -53,7 +53,12 @@ pub(super) fn click_at(harness: &mut Harness<'_, Native>, pos: egui::Pos2, click
     harness.step();
     for _ in 0..clicks {
         for pressed in [true, false] {
-            harness.input_mut().events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+            harness.input_mut().events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
         }
         harness.step();
     }
@@ -384,9 +389,18 @@ fn overview_keys_never_edit() {
     assert!(selected > 0, "a live selection");
     let before = osu_bytes(&hard);
     let version = history_version(&harness);
-    let mut keys = vec![(egui::Modifiers::NONE, egui::Key::ArrowUp), (egui::Modifiers::NONE, egui::Key::ArrowDown), (egui::Modifiers::NONE, egui::Key::Delete), (CTRL, egui::Key::V), (CTRL, egui::Key::Z)];
+    let mut keys = vec![
+        (egui::Modifiers::NONE, egui::Key::ArrowUp),
+        (egui::Modifiers::NONE, egui::Key::ArrowDown),
+        (egui::Modifiers::NONE, egui::Key::Delete),
+        (CTRL, egui::Key::V),
+        (CTRL, egui::Key::Z),
+    ];
     keys.extend([egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4].map(|k| (egui::Modifiers::NONE, k)));
-    keys.extend([egui::Key::A, egui::Key::S, egui::Key::D, egui::Key::F, egui::Key::G, egui::Key::H, egui::Key::J, egui::Key::K, egui::Key::L].map(|k| (egui::Modifiers::NONE, k)));
+    keys.extend(
+        [egui::Key::A, egui::Key::S, egui::Key::D, egui::Key::F, egui::Key::G, egui::Key::H, egui::Key::J, egui::Key::K, egui::Key::L]
+            .map(|k| (egui::Modifiers::NONE, k)),
+    );
     for (m, key) in keys {
         harness.key_press_modifiers(m, key);
         harness.run_steps(2);
@@ -522,11 +536,13 @@ fn builds(harness: &Harness<'_, Native>) -> usize {
 pub(super) fn row_labels(harness: &Harness<'_, Native>) -> Vec<String> {
     let mut rows: Vec<(f32, String)> = harness
         .query_all_by_label_contains("Overview: ")
-        .map(|n| (n.rect().top(), {
-            // A Label node carries its text as the value.
-            let node = n.accesskit_node();
-            node.label().filter(|l| !l.is_empty()).or_else(|| node.value()).unwrap_or_default().trim_start_matches("Overview: ").to_string()
-        }))
+        .map(|n| {
+            (n.rect().top(), {
+                // A Label node carries its text as the value.
+                let node = n.accesskit_node();
+                node.label().filter(|l| !l.is_empty()).or_else(|| node.value()).unwrap_or_default().trim_start_matches("Overview: ").to_string()
+            })
+        })
         .collect();
     rows.sort_by(|a, b| a.0.total_cmp(&b.0));
     rows.into_iter().map(|(_, l)| l).collect()
@@ -534,10 +550,7 @@ pub(super) fn row_labels(harness: &Harness<'_, Native>) -> Vec<String> {
 
 pub(super) fn set_stars(harness: &mut Harness<'_, Native>, stars: &[(&str, f64)]) {
     let ov = harness.state().app.mapset_overview().clone();
-    let by_path: HashMap<PathBuf, f64> = stars
-        .iter()
-        .map(|(v, s)| (ov.rows.iter().find(|r| r.version == *v).unwrap().path.clone(), *s))
-        .collect();
+    let by_path: HashMap<PathBuf, f64> = stars.iter().map(|(v, s)| (ov.rows.iter().find(|r| r.version == *v).unwrap().path.clone(), *s)).collect();
     harness.state_mut().app.set_mapset_overview_stars(by_path);
     harness.run_steps(2);
 }
@@ -634,9 +647,13 @@ fn is_shown_by_default_and_the_view_menu_returns_to_it() {
     let scratch = Scratch::new("overview-view-menu");
     let mut harness = open_four_diffs(&scratch);
     assert!(harness.query_by_label("Overview: Hitsounds").is_some(), "shown by default");
-    let in_menus = crate::menus_data::MENUS.iter().find(|(title, _)| *title == "View").unwrap().1.iter().any(|row| {
-        matches!(row, crate::menus_data::Row::Item { id: "mapsetOverview", label: "Overview", command: None })
-    });
+    let in_menus = crate::menus_data::MENUS
+        .iter()
+        .find(|(title, _)| *title == "View")
+        .unwrap()
+        .1
+        .iter()
+        .any(|row| matches!(row, crate::menus_data::Row::Item { id: "mapsetOverview", label: "Overview", command: None }));
     assert!(in_menus, "the View row comes from the MENUS table");
     harness.key_press(crate::overview_screen::SHORTCUT);
     harness.run_steps(2);

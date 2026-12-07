@@ -48,7 +48,13 @@ pub fn paint_ruler(painter: &Painter, ruler_band: Rect, spec: &crate::grid::Spec
         };
         ruler_painter.vline(x, from..=bottom, Stroke::new(1.0, colour));
         if let Some(number) = mark.label {
-            ruler_painter.text(Pos2::new(time_left + mark.x + 5.0, ruler_band.top() + 13.0), Align2::LEFT_TOP, number.to_string(), crate::theme::semibold(13.0), p.ruler_bar);
+            ruler_painter.text(
+                Pos2::new(time_left + mark.x + 5.0, ruler_band.top() + 13.0),
+                Align2::LEFT_TOP,
+                number.to_string(),
+                crate::theme::semibold(13.0),
+                p.ruler_bar,
+            );
         }
     }
 }
@@ -87,7 +93,13 @@ pub fn paint_cycle_band(ui: &egui::Ui, painter: &Painter, ruler_band: Rect, lane
     let (xa, xb) = (x(left.min(right)), x(left.max(right)));
     let span = Rect::from_x_y_ranges(xa..=xb + 1.0, strip.y_range());
     let strip_painter = painter.with_clip_rect(strip);
-    let colour = if !on { p.locator } else if left <= right { p.cycle } else { p.reverse };
+    let colour = if !on {
+        p.locator
+    } else if left <= right {
+        p.cycle
+    } else {
+        p.reverse
+    };
     if on {
         strip_painter.rect_filled(span, 0.0, colour.gamma_multiply(0.75));
         let tint = if left <= right { p.cycle_tint } else { p.reverse.gamma_multiply(f32::from(p.cycle_tint.a()) / 255.0) };
@@ -118,7 +130,17 @@ fn pointer_on_background(ctx: &egui::Context, pos: Pos2) -> bool {
 /// Presses, drags and releases on the cycle strip. Holds `view.ruler_scrubbing` while a press is
 /// held so the overview, lanes and roll leave the pointer alone, and sends one action on release.
 #[expect(clippy::too_many_arguments, reason = "pure hit-test over timeline band bounds")]
-pub fn update_cycle_band(ui: &egui::Ui, app: &Application, view: &mut View, hovered: bool, blocked: bool, time_left: f32, main_right: f32, top: f32, actions: &mut Vec<Action>) {
+pub fn update_cycle_band(
+    ui: &egui::Ui,
+    app: &Application,
+    view: &mut View,
+    hovered: bool,
+    blocked: bool,
+    time_left: f32,
+    main_right: f32,
+    top: f32,
+    actions: &mut Vec<Action>,
+) {
     if blocked && view.cycle_drag.is_none() {
         return;
     }

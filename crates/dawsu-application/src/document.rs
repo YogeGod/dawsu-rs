@@ -1,9 +1,8 @@
 use crate::app_save_io::{left_out_problem, problem_description};
 use crate::editor_meter::{EditorBarSection, EditorTimeSignature};
 use crate::{
-    ExportChoices, ExportSettings, LaneLayout, OutputProblem, bookmarks, editor_meter,
-    gain_recovery, mixes, pending, project, recovery, refusals, roll_back, sample_path, sound_sets,
-    unwritten,
+    ExportChoices, ExportSettings, LaneLayout, OutputProblem, bookmarks, editor_meter, gain_recovery, mixes, pending, project, recovery, refusals, roll_back,
+    sample_path, sound_sets, unwritten,
 };
 use dawsu_editor::tempo::{TempoMap, TimingSection};
 use dawsu_editor::transport::BookmarkList;
@@ -77,10 +76,7 @@ impl Document {
     }
     /// `files` is what is on disk; pending files join the hits' listing later.
     #[allow(clippy::disallowed_methods)]
-    pub(crate) fn read_matching(
-        path: &Path,
-        recovery: Option<&recovery::RecoveryCopy>,
-    ) -> Result<Self, String> {
+    pub(crate) fn read_matching(path: &Path, recovery: Option<&recovery::RecoveryCopy>) -> Result<Self, String> {
         let canonical = path.canonicalize().map_err(|e| {
             if recovery.is_some() && e.kind() == std::io::ErrorKind::NotFound {
                 format!(
@@ -118,11 +114,7 @@ impl Document {
             .timing_points()
             .iter()
             .filter(|p| p.uninherited() && p.beat_length() > 0.0)
-            .map(|p| TimingSection {
-                start: SongTime::from_ms(p.time()),
-                beat_length_ms: p.beat_length(),
-                beats_per_bar: p.meter().unwrap_or(4).max(1) as u32,
-            })
+            .map(|p| TimingSection { start: SongTime::from_ms(p.time()), beat_length_ms: p.beat_length(), beats_per_bar: p.meter().unwrap_or(4).max(1) as u32 })
             .collect();
         let title = format!(
             "{} — {} [{}]",
@@ -186,11 +178,7 @@ impl Document {
     /// When an export Fallback sound is configured, gameplay objects with no explicit
     /// hitsounds count as `fallback_covered` (and are included in `matched`, not `empty`).
     pub fn coverage_summary(&self) -> CoverageSummary {
-        let fallback_active = self
-            .export_choices
-            .as_ref()
-            .and_then(|c| c.fallback_sound)
-            .is_some();
+        let fallback_active = self.export_choices.as_ref().and_then(|c| c.fallback_sound).is_some();
         let mut matched = 0usize;
         let mut empty = 0usize;
         let mut fallback_covered = 0usize;
@@ -211,14 +199,7 @@ impl Document {
                 orphaned += 1;
             }
         }
-        CoverageSummary {
-            matched,
-            empty,
-            fallback_covered,
-            orphaned,
-            total_objects: matched + empty,
-            fallback_active,
-        }
+        CoverageSummary { matched, empty, fallback_covered, orphaned, total_objects: matched + empty, fallback_active }
     }
     pub fn editor_bars(&self) -> &[EditorBarSection] {
         &self.editor_bars
@@ -236,17 +217,10 @@ impl Document {
         self.time_signatures = signatures;
     }
     pub fn duration_ms(&self) -> f64 {
-        self.composer
-            .hitsounds()
-            .moments()
-            .iter()
-            .map(|m| m.time().ms())
-            .fold(0.0, f64::max)
-            + 2000.0
+        self.composer.hitsounds().moments().iter().map(|m| m.time().ms()).fold(0.0, f64::max) + 2000.0
     }
 }
-pub(crate) const DIFFICULTY_CHANGED: &str =
-    "The difficulty changed on disk. Your edits are kept. Reopen or save a separate copy.";
+pub(crate) const DIFFICULTY_CHANGED: &str = "The difficulty changed on disk. Your edits are kept. Reopen or save a separate copy.";
 
 pub struct SaveReport {
     pub file: OsuFile,
@@ -272,11 +246,7 @@ pub struct SaveReport {
 pub fn save_document(document: &Document, backups: PathBuf) -> Result<SaveReport, String> {
     save_document_with_cleanup(document, backups, false)
 }
-pub fn save_document_with_cleanup(
-    document: &Document,
-    backups: PathBuf,
-    clean_redundant_greenlines: bool,
-) -> Result<SaveReport, String> {
+pub fn save_document_with_cleanup(document: &Document, backups: PathBuf, clean_redundant_greenlines: bool) -> Result<SaveReport, String> {
     prepare_save(
         PrepareSaveInput {
             file: document.compile_base.clone(),
@@ -296,7 +266,8 @@ pub fn save_document_with_cleanup(
         &|| false,
         &mut Vec::new(),
         &mut |_, _| {},
-    )?.apply(None, &|| false)
+    )?
+    .apply(None, &|| false)
 }
 pub(crate) fn compile_for_save(
     file: &OsuFile,
@@ -307,8 +278,7 @@ pub(crate) fn compile_for_save(
     cancel: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<(OsuFile, Vec<SaveProblem>, BTreeSet<LineId>), String> {
-    compile_pass(file, hits, hs, owned, loose_hits_saved_in_project, cancel, progress)
-        .map(|pass| (pass.out, pass.problems, pass.owned))
+    compile_pass(file, hits, hs, owned, loose_hits_saved_in_project, cancel, progress).map(|pass| (pass.out, pass.problems, pass.owned))
 }
 /// One compile of Save: the patched difficulty, its problems, the HS circles it owns, and the HS
 /// group (by its file time) of each circle it made.
@@ -388,11 +358,8 @@ pub(crate) fn compile_snapshot(
     loose_hits_saved_in_project: bool,
     cancel: &dyn Fn() -> bool,
 ) -> Result<(OsuFile, Vec<SaveProblem>), String> {
-    compile_for_save(
-        &document.compile_base, hits, hs, &document.owned_hs_circles,
-        loose_hits_saved_in_project, cancel, &mut |_, _| {},
-    )
-    .map(|(file, problems, _)| (file, problems))
+    compile_for_save(&document.compile_base, hits, hs, &document.owned_hs_circles, loose_hits_saved_in_project, cancel, &mut |_, _| {})
+        .map(|(file, problems, _)| (file, problems))
 }
 pub(crate) struct PrepareSaveInput<'a> {
     pub(crate) file: OsuFile,
@@ -424,28 +391,13 @@ pub(crate) fn prepare_save(
     diagnostics: &mut Vec<OutputProblem>,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<PreparedSave, String> {
-    let PrepareSaveInput {
-        file,
-        hits,
-        written,
-        expected,
-        path,
-        backups,
-        hs,
-        owned,
-        defaults,
-        pending,
-        project,
-        review,
-        clean_redundant_greenlines,
-    } = input;
+    let PrepareSaveInput { file, hits, written, expected, path, backups, hs, owned, defaults, pending, project, review, clean_redundant_greenlines } = input;
     let root = path.parent().ok_or("Missing mapset folder")?;
     let inputs = if review {
         let defaults_list = crate::pending::sample_folder(defaults);
         let samples: BTreeSet<_> = hits.moments().iter().flat_map(|moment| moment.hits()).collect();
-        let paths: BTreeSet<_> = samples.into_iter().filter_map(|sample| {
-            sample_path(hits.lane(sample)?, root, pending, defaults, &defaults_list).ok()
-        }).collect();
+        let paths: BTreeSet<_> =
+            samples.into_iter().filter_map(|sample| sample_path(hits.lane(sample)?, root, pending, defaults, &defaults_list).ok()).collect();
         let mut inputs = Vec::new();
         for path in paths {
             if cancel() {
@@ -474,9 +426,8 @@ pub(crate) fn prepare_save(
     let mut checked = false;
     // A part that can't be written as drawn is rolled back first; the mixes the rest needs are
     // then rendered afresh each round. Without a project nothing could keep a left-out part.
-    let inputs_for_compile = roll_back::Inputs {
-        base: &file, drawn: hits, written, hs, owned, loose_in_project: project.is_some(), roll_back: project.is_some(),
-    };
+    let inputs_for_compile =
+        roll_back::Inputs { base: &file, drawn: hits, written, hs, owned, loose_in_project: project.is_some(), roll_back: project.is_some() };
     let rolled = roll_back::compile_with_roll_back(
         &inputs_for_compile,
         &|problem| mixes::can_render(problem, placement),
@@ -500,12 +451,8 @@ pub(crate) fn prepare_save(
                 Decompiled::Cancelled => return Err("Save cancelled".into()),
                 Decompiled::UnsupportedMode { .. } => return Err("Cannot mix this difficulty".into()),
             };
-            if let Err(error) = mix_files.prepare_by_role(
-                effective, &mut target, &mixable, root, defaults, &expected, pending, cancel,
-            ) {
-                diagnostics.extend(mixable.iter().map(|problem| {
-                    OutputProblem::new(problem, path, path).with_message(&error)
-                }));
+            if let Err(error) = mix_files.prepare_by_role(effective, &mut target, &mixable, root, defaults, &expected, pending, cancel) {
+                diagnostics.extend(mixable.iter().map(|problem| OutputProblem::new(problem, path, path).with_message(&error)));
                 return Err(error);
             }
             match compile(&pass.out, &target, placement, cancel, &mut |_, _| {}) {
@@ -530,9 +477,8 @@ pub(crate) fn prepare_save(
             problem_description(&refused[0].kind, refused[0].time.ms())
         ));
     }
-    let (mut out, owned, effective, left_out, circles, removed_circles) = (
-        rolled.out, rolled.owned, rolled.effective, rolled.left_out, rolled.circles, rolled.removed_circles,
-    );
+    let (mut out, owned, effective, left_out, circles, removed_circles) =
+        (rolled.out, rolled.owned, rolled.effective, rolled.left_out, rolled.circles, rolled.removed_circles);
     // The green lines this Save adds to the difficulty on disk, before any redundant ones go.
     let green_lines = |f: &OsuFile| f.timing_points().iter().filter(|tp| !tp.uninherited()).count();
     let added_greenlines = green_lines(&out).saturating_sub(green_lines(&OsuFile::read(expected.clone()).file));
@@ -546,12 +492,10 @@ pub(crate) fn prepare_save(
     let written = effective.clone();
     // The pending files the written difficulty plays go into the mapset with its mixes; the
     // project keeps the others the drawn hits still play.
-    let mix_names: Vec<String> = mix_files.staged.iter()
-        .filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
-    let pending_writes: Vec<mixes::StagedMix> = pending::used(&out, root, pending, &mix_names)?
-        .into_iter().map(|(name, bytes)| mixes::StagedMix::pending(root, &name, bytes)).collect();
-    let pending_names: Vec<String> = pending_writes.iter()
-        .filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
+    let mix_names: Vec<String> = mix_files.staged.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
+    let pending_writes: Vec<mixes::StagedMix> =
+        pending::used(&out, root, pending, &mix_names)?.into_iter().map(|(name, bytes)| mixes::StagedMix::pending(root, &name, bytes)).collect();
+    let pending_names: Vec<String> = pending_writes.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
     let mut editor = pending::listing(root, pending)?;
     editor.extend(mix_names.iter().cloned());
     editor.sort();
@@ -559,7 +503,9 @@ pub(crate) fn prepare_save(
 
     pending::check_indexes_free(root, path, &pending_names)?;
     let pending_kept = pending::needed(hits, pending, &pending_names);
-    if project.is_none() && let Some(file) = pending_kept.first() {
+    if project.is_none()
+        && let Some(file) = pending_kept.first()
+    {
         return Err(pending::left_out_without_project(&file.name));
     }
     // A sound set placement's moment needs gain recovery only when this Save mixes it.
@@ -576,25 +522,17 @@ pub(crate) fn prepare_save(
     if project.is_none() && recovery.needs_recovery() {
         return Err(gain_recovery_without_project(&effective, pending));
     }
-    let recovery_revision = if recovery.needs_recovery() || project
-        .and_then(|project| project.settings.gain_recovery.as_ref())
-        .is_some_and(|record| record.has_authored_for(&expected))
-    {
-        Some(recovery.revision(
-            &gain_recovery::RevisionInput {
-                hits: &effective,
-                file: &out,
-                root,
-                pending,
-                defaults,
-                staged: &mix_files.staged,
-                hs_circles,
-            },
-            cancel,
-        )?)
-    } else {
-        None
-    };
+    let recovery_revision =
+        if recovery.needs_recovery()
+            || project.and_then(|project| project.settings.gain_recovery.as_ref()).is_some_and(|record| record.has_authored_for(&expected))
+        {
+            Some(recovery.revision(
+                &gain_recovery::RevisionInput { hits: &effective, file: &out, root, pending, defaults, staged: &mix_files.staged, hs_circles },
+                cancel,
+            )?)
+        } else {
+            None
+        };
     // The left-out parts go to the project: a record for the written file, and loose hits for an
     // HS group that never became a circle. An old record with parts is replaced, even by an empty one.
     let (unwritten, loose) = match project {
@@ -613,29 +551,38 @@ pub(crate) fn prepare_save(
         (!record.is_empty() || replaces).then_some(record)
     });
     let bytes = out.to_bytes();
-    let verify_expected = build_verify_expected(
-        &file,
-        &effective,
-        hs,
-        &circles,
-        &removed_circles,
-        final_mix_target.as_ref(),
-        &editor,
-    )?;
-    dawsu_hitsounding::verify_compiled_osu(&bytes, &verify_expected, &editor)
-        .map_err(|mismatch| mismatch.to_string())?;
+    let verify_expected = build_verify_expected(&file, &effective, hs, &circles, &removed_circles, final_mix_target.as_ref(), &editor)?;
+    dawsu_hitsounding::verify_compiled_osu(&bytes, &verify_expected, &editor).map_err(|mismatch| mismatch.to_string())?;
     let ownership = project::HsCircleOwnership::capture(&out, &bytes, &owned);
     let map_changed = bytes != expected;
     // With the map unchanged, a revision the project already holds is not written again.
-    let recovery_revision = recovery_revision.filter(|revision| map_changed || !project
-        .and_then(|project| project.settings.gain_recovery.as_ref())
-        .is_some_and(|record| record.is_current(&expected, revision)));
+    let recovery_revision = recovery_revision.filter(|revision| {
+        map_changed || !project.and_then(|project| project.settings.gain_recovery.as_ref()).is_some_and(|record| record.is_current(&expected, revision))
+    });
     let plan = PreparedSave {
-        path: path.to_path_buf(), backups, expected, out, cleaned_greenlines, added_greenlines, mix_files, recovery_revision,
-        ownership, inputs, map_changed, left_out, written, unwritten, sound_sets, loose, drawn: hits.clone(),
+        path: path.to_path_buf(),
+        backups,
+        expected,
+        out,
+        cleaned_greenlines,
+        added_greenlines,
+        mix_files,
+        recovery_revision,
+        ownership,
+        inputs,
+        map_changed,
+        left_out,
+        written,
+        unwritten,
+        sound_sets,
+        loose,
+        drawn: hits.clone(),
         mixed: final_mix_target,
-        pending_writes, pending_kept, ledger: pending.ledger(),
-        verify_expected, verify_folder_files: editor,
+        pending_writes,
+        pending_kept,
+        ledger: pending.ledger(),
+        verify_expected,
+        verify_folder_files: editor,
     };
     plan.check_current(project, cancel)?;
     // Left-out parts are listed for the Save hitsounds summary, which every Save shows first.
@@ -657,12 +604,7 @@ pub(crate) fn build_verify_expected(
     let mut created_lines: Vec<(i64, LineId)> = Vec::new();
     if hs {
         for &line in removed_circles {
-            base_file.remove_hit_object(line).map_err(|error| {
-                format!(
-                    "Save verification could not model removed circle: {}.",
-                    refusals::line(&error)
-                )
-            })?;
+            base_file.remove_hit_object(line).map_err(|error| format!("Save verification could not model removed circle: {}.", refusals::line(&error)))?;
         }
         for &time in created_circles.keys() {
             let line = base_file.insert_hit_object(&format!("256,192,{time},1,0,0:0:0:0:"));
@@ -672,10 +614,7 @@ pub(crate) fn build_verify_expected(
     let mut expected = match decompile(&base_file, folder_files, &|| false, &mut |_, _| {}) {
         Decompiled::Done(h) => h,
         other => {
-            return Err(format!(
-                "Save verification could not decompile base difficulty: {}",
-                refusals::open(&other)
-            ));
+            return Err(format!("Save verification could not decompile base difficulty: {}", refusals::open(&other)));
         }
     };
     for b in effective.bodies().iter().filter(|b| b.is_changed()) {
@@ -683,22 +622,11 @@ pub(crate) fn build_verify_expected(
             expected.set_body_state(i, b.state());
         }
     }
-    let by_place: HashMap<dawsu_hitsounding::Place, dawsu_hitsounding::MomentId> = expected
-        .moments()
-        .iter()
-        .enumerate()
-        .map(|(i, m)| (m.place(), dawsu_hitsounding::MomentId(i)))
-        .collect();
-    for m in effective
-        .moments()
-        .iter()
-        .filter(|m| m.is_changed() && m.place() != dawsu_hitsounding::Place::NoObject)
-    {
+    let by_place: HashMap<dawsu_hitsounding::Place, dawsu_hitsounding::MomentId> =
+        expected.moments().iter().enumerate().map(|(i, m)| (m.place(), dawsu_hitsounding::MomentId(i))).collect();
+    for m in effective.moments().iter().filter(|m| m.is_changed() && m.place() != dawsu_hitsounding::Place::NoObject) {
         if let Some(&id) = by_place.get(&m.place()) {
-            let hits: Vec<_> = m
-                .hits()
-                .map(|lane| (lane.clone(), m.hit_volume(lane)))
-                .collect();
+            let hits: Vec<_> = m.hits().map(|lane| (lane.clone(), m.hit_volume(lane))).collect();
             expected.set_moment_state(id, m.volume(), hits);
         }
     }
@@ -706,21 +634,16 @@ pub(crate) fn build_verify_expected(
         let groups = dawsu_hitsounding::hs::hs_groups(compile_base, effective);
         for &(time, line) in &created_lines {
             let Some(members) = groups.get(&time) else { continue };
-            let Some(id) = expected.moments().iter().enumerate().find_map(|(i, m)| {
-                matches!(m.place(), dawsu_hitsounding::Place::Circle(obj) if obj.line() == line)
-                    .then_some(dawsu_hitsounding::MomentId(i))
-            }) else {
+            let Some(id) =
+                expected.moments().iter().enumerate().find_map(|(i, m)| {
+                    matches!(m.place(), dawsu_hitsounding::Place::Circle(obj) if obj.line() == line).then_some(dawsu_hitsounding::MomentId(i))
+                })
+            else {
                 continue;
             };
-            let layers: Vec<(SampleIdentity, i32)> = members
-                .iter()
-                .map(|mid| effective.moment(*mid))
-                .flat_map(|m| m.hits().map(|h| (h.clone(), m.hit_volume(h))))
-                .collect();
-            let volumes: BTreeSet<i32> = layers
-                .iter()
-                .map(|(_, v)| dawsu_hitsounding::rules::saved_volume(*v))
-                .collect();
+            let layers: Vec<(SampleIdentity, i32)> =
+                members.iter().map(|mid| effective.moment(*mid)).flat_map(|m| m.hits().map(|h| (h.clone(), m.hit_volume(h)))).collect();
+            let volumes: BTreeSet<i32> = layers.iter().map(|(_, v)| dawsu_hitsounding::rules::saved_volume(*v)).collect();
             let lanes: BTreeSet<&SampleIdentity> = layers.iter().map(|(l, _)| l).collect();
             if !layers.is_empty() && volumes.len() == 1 && lanes.len() == layers.len() {
                 expected.set_moment_state(id, layers[0].1, layers);
@@ -737,10 +660,7 @@ pub(crate) fn build_verify_expected(
         }
         for (i, m) in mix_target.moments().iter().enumerate() {
             if m.is_changed() || effective.moments().get(i).is_some_and(|em| em.is_changed()) {
-                let hits: Vec<_> = m
-                    .hits()
-                    .map(|lane| (lane.clone(), m.hit_volume(lane)))
-                    .collect();
+                let hits: Vec<_> = m.hits().map(|lane| (lane.clone(), m.hit_volume(lane))).collect();
                 expected.set_moment_state(dawsu_hitsounding::MomentId(i), m.volume(), hits);
             }
         }
@@ -754,7 +674,9 @@ pub(crate) fn unfinished_record(recovery: bool, left_out: bool, links: bool) -> 
         return "Gain recovery could not be finalized.".into();
     }
     let parts: Vec<&str> = [(recovery, "gain recovery"), (left_out, "left-out moments"), (links, "sound set links")]
-        .into_iter().filter_map(|(on, name)| on.then_some(name)).collect();
+        .into_iter()
+        .filter_map(|(on, name)| on.then_some(name))
+        .collect();
     let named = match parts.as_slice() {
         [one] => one.to_string(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
@@ -771,9 +693,13 @@ pub(crate) fn unfinished_record(recovery: bool, left_out: bool, links: bool) -> 
 pub(crate) fn last_written(compiled: &Hitsounds, hs: bool) -> Hitsounds {
     let mut written = compiled.clone();
     if !hs {
-        let loose: Vec<_> = written.moments().iter().enumerate()
+        let loose: Vec<_> = written
+            .moments()
+            .iter()
+            .enumerate()
             .filter(|(_, m)| m.place() == dawsu_hitsounding::Place::NoObject)
-            .map(|(index, _)| dawsu_hitsounding::MomentId(index)).collect();
+            .map(|(index, _)| dawsu_hitsounding::MomentId(index))
+            .collect();
         for id in loose {
             written.reset_moment(id);
         }
@@ -893,27 +819,19 @@ impl PreparedSave {
         }
 
         // One all-or-nothing write: the mixes, then the pending files the difficulty plays.
-        let published_mixes: Vec<String> = self.mix_files.staged.iter()
-            .filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
-        let published_pending: Vec<String> = self.pending_writes.iter()
-            .filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
+        let published_mixes: Vec<String> = self.mix_files.staged.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
+        let published_pending: Vec<String> = self.pending_writes.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
         let mut writes = std::mem::take(&mut self.mix_files.staged);
         writes.append(&mut self.pending_writes);
         let publication = mixes::publish(&writes, self.ledger.as_ref(), cancel)?;
-        if staged
-            && let Err(error) = project.as_ref().expect("a staged record has a project").check_current()
-        {
+        if staged && let Err(error) = project.as_ref().expect("a staged record has a project").check_current() {
             return Err(publication.failed(error));
         }
         if cancel() {
             return Err(publication.failed("Save cancelled before writing".into()));
         }
         let out_bytes = self.out.to_bytes();
-        if let Err(mismatch) = dawsu_hitsounding::verify_compiled_osu(
-            &out_bytes,
-            &self.verify_expected,
-            &self.verify_folder_files,
-        ) {
+        if let Err(mismatch) = dawsu_hitsounding::verify_compiled_osu(&out_bytes, &self.verify_expected, &self.verify_folder_files) {
             return Err(publication.failed(mismatch.to_string()));
         }
         match self.out.save_over_expected(&self.path, &self.expected, &BackupPolicy::new(self.backups, 20)) {

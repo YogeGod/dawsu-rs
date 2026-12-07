@@ -43,96 +43,25 @@ fn new_copy_edit_remove_and_reopen_persist_custom_drum_maps() {
     drums.ensure_initialized(&mut app, &map).unwrap();
 
     // Create a brand-new user drum map and verify it is active in the left-pane maps list.
-    drums
-        .apply_action_and_sync(&mut app, &map, DrumMapAction::NewMap)
-        .unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::NewMap).unwrap();
     let snap = drums.build_view(&app, true).unwrap().drum_view;
     assert_eq!(snap.name, "Custom Drum Map");
     assert_eq!(snap.rows.len(), 4);
     let custom_id = snap.active_id.clone();
-    assert!(
-        snap.maps
-            .iter()
-            .any(|m| m.id == custom_id && !m.builtin && m.active),
-        "new map must appear active in sidebar list"
-    );
+    assert!(snap.maps.iter().any(|m| m.id == custom_id && !m.builtin && m.active), "new map must appear active in sidebar list");
 
     // Edit row order, name, I-Note, O-Note, Ch, Snap, and Mute.
-    drums
-        .apply_action_and_sync(
-            &mut app,
-            &map,
-            DrumMapAction::MoveRow {
-                from_index: 0,
-                to_index: 2,
-            },
-        )
-        .unwrap();
-    drums
-        .apply_action_and_sync(
-            &mut app,
-            &map,
-            DrumMapAction::RenameRow {
-                row_index: 2,
-                name: "Sub Kick".into(),
-            },
-        )
-        .unwrap();
-    drums
-        .apply_action_and_sync(
-            &mut app,
-            &map,
-            DrumMapAction::SetInputNote {
-                row_index: 2,
-                note: Some(35),
-            },
-        )
-        .unwrap();
-    drums
-        .apply_action_and_sync(
-            &mut app,
-            &map,
-            DrumMapAction::SetMidiNote {
-                row_index: 2,
-                midi_note: Some(36),
-            },
-        )
-        .unwrap();
-    drums
-        .apply_action_and_sync(
-            &mut app,
-            &map,
-            DrumMapAction::SetMidiChannel {
-                row_index: 2,
-                channel: Some(11),
-            },
-        )
-        .unwrap();
-    drums
-        .apply_action_and_sync(
-            &mut app,
-            &map,
-            DrumMapAction::SetSnapDivisor {
-                row_index: 2,
-                divisor: Some(8),
-            },
-        )
-        .unwrap();
-    drums
-        .apply_action_and_sync(
-            &mut app,
-            &map,
-            DrumMapAction::ToggleRowMute { row_index: 2 },
-        )
-        .unwrap();
-    drums
-        .apply_action_and_sync(&mut app, &map, DrumMapAction::AddRow)
-        .unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::MoveRow { from_index: 0, to_index: 2 }).unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::RenameRow { row_index: 2, name: "Sub Kick".into() }).unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::SetInputNote { row_index: 2, note: Some(35) }).unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::SetMidiNote { row_index: 2, midi_note: Some(36) }).unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::SetMidiChannel { row_index: 2, channel: Some(11) }).unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::SetSnapDivisor { row_index: 2, divisor: Some(8) }).unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::ToggleRowMute { row_index: 2 }).unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::AddRow).unwrap();
 
     // Copy active map to a second library entry.
-    drums
-        .apply_action_and_sync(&mut app, &map, DrumMapAction::CopyActiveMap)
-        .unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::CopyActiveMap).unwrap();
     let copy_snap = drums.build_view(&app, true).unwrap().drum_view;
     assert_eq!(copy_snap.name, "Custom Drum Map (Copy)");
     assert_eq!(copy_snap.rows.len(), 5);
@@ -153,30 +82,13 @@ fn new_copy_edit_remove_and_reopen_persist_custom_drum_maps() {
     assert_eq!(r2.midi_channel, Some(11));
     assert_eq!(r2.snap_divisor, Some(8));
     assert!(r2.muted, "persisted row mute must sync into reopened app");
-    assert!(
-        reopened.is_muted(&skin(SampleSet::Drum, Hitsound::Normal)),
-        "mapped lane must be muted in Application after reopen"
-    );
+    assert!(reopened.is_muted(&skin(SampleSet::Drum, Hitsound::Normal)), "mapped lane must be muted in Application after reopen");
 
     // Built-in presets cannot be removed; removing active custom map falls back cleanly.
-    let err = fresh_drums
-        .apply_action_and_sync(
-            &mut reopened,
-            &map,
-            DrumMapAction::RemoveMap {
-                id: format!("builtin:{DEFAULT_OSU_KIT_NAME}"),
-            },
-        )
-        .unwrap_err();
+    let err = fresh_drums.apply_action_and_sync(&mut reopened, &map, DrumMapAction::RemoveMap { id: format!("builtin:{DEFAULT_OSU_KIT_NAME}") }).unwrap_err();
     assert!(err.contains("cannot be removed"));
 
-    fresh_drums
-        .apply_action_and_sync(
-            &mut reopened,
-            &map,
-            DrumMapAction::RemoveMap { id: copy_id },
-        )
-        .unwrap();
+    fresh_drums.apply_action_and_sync(&mut reopened, &map, DrumMapAction::RemoveMap { id: copy_id }).unwrap();
     let after_remove = fresh_drums.build_view(&reopened, true).unwrap().drum_view;
     assert_eq!(after_remove.active_id, custom_id);
 }
@@ -186,38 +98,13 @@ fn editing_a_builtin_preset_persists_across_reopen_without_mutating_builtin() {
     let (scratch, map, mut app) = open_drum_fixture("drum-setup-builtin-edit");
     let mut drums = DrumView::for_editor();
     drums.sync_on_document_open(&mut app);
-    drums
-        .apply_action_and_sync(
-            &mut app,
-            &map,
-            DrumMapAction::LoadBuiltin {
-                name: DEFAULT_OSU_KIT_NAME.into(),
-            },
-        )
-        .unwrap();
-    assert_eq!(
-        app.saved_drum_map(),
-        (None, None),
-        "unedited LoadBuiltin preserves drum_vst_routing invariant"
-    );
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::LoadBuiltin { name: DEFAULT_OSU_KIT_NAME.into() }).unwrap();
+    assert_eq!(app.saved_drum_map(), (None, None), "unedited LoadBuiltin preserves drum_vst_routing invariant");
 
     // Reorder row 0 -> 1 on the built-in kit: must promote to per-diff and persist.
-    let first_before = drums.build_view(&app, true).unwrap().drum_view.rows[0]
-        .name
-        .clone();
-    let second_before = drums.build_view(&app, true).unwrap().drum_view.rows[1]
-        .name
-        .clone();
-    drums
-        .apply_action_and_sync(
-            &mut app,
-            &map,
-            DrumMapAction::MoveRow {
-                from_index: 0,
-                to_index: 1,
-            },
-        )
-        .unwrap();
+    let first_before = drums.build_view(&app, true).unwrap().drum_view.rows[0].name.clone();
+    let second_before = drums.build_view(&app, true).unwrap().drum_view.rows[1].name.clone();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::MoveRow { from_index: 0, to_index: 1 }).unwrap();
     assert!(app.saved_drum_map().0.is_some());
 
     let mut reopened = Application::headless_with_projects(scratch.path("data"));
@@ -235,19 +122,13 @@ fn library_skips_corrupt_files_and_exports_atomically() {
     let lib_dir = scratch.path("data").join("drum-maps");
     std::fs::create_dir_all(&lib_dir).unwrap();
     // Corrupt GUID-named file + non-GUID filename must both be skipped cleanly.
-    std::fs::write(
-        lib_dir.join("11111111-2222-4333-8444-555555555555.dawsudrum"),
-        "{not valid json",
-    )
-    .unwrap();
+    std::fs::write(lib_dir.join("11111111-2222-4333-8444-555555555555.dawsudrum"), "{not valid json").unwrap();
     std::fs::write(lib_dir.join("../escape.dawsudrum"), "ignored").ok();
     std::fs::write(lib_dir.join("not-a-guid.dawsudrum"), "{}").unwrap();
 
     let mut drums = DrumView::for_editor();
     drums.sync_on_document_open(&mut app);
-    drums
-        .apply_action_and_sync(&mut app, &map, DrumMapAction::NewMap)
-        .unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::NewMap).unwrap();
     let export_path = scratch.path("exported.dawsudrum");
     drums.export_active_to_path(&app, &export_path).unwrap();
     assert!(export_path.exists());
@@ -255,15 +136,9 @@ fn library_skips_corrupt_files_and_exports_atomically() {
     drums.export_active_to_path(&app, &export_path).unwrap();
 
     // Importing the exported file adds it into the library cleanly.
-    drums
-        .import_and_wait(&mut app, &map, &export_path, true)
-        .unwrap();
+    drums.import_and_wait(&mut app, &map, &export_path, true).unwrap();
     let snap = drums.build_view(&app, true).unwrap().drum_view;
-    assert_eq!(
-        snap.maps.iter().filter(|m| !m.builtin).count(),
-        2,
-        "original + imported custom map should both be listed"
-    );
+    assert_eq!(snap.maps.iter().filter(|m| !m.builtin).count(), 2, "original + imported custom map should both be listed");
 }
 
 #[test]
@@ -282,30 +157,13 @@ fn editing_builtin_row_does_not_bleed_into_sibling_difficulty() {
 
     let mut drums = DrumView::for_editor();
     drums.sync_on_document_open(&mut app);
-    drums
-        .apply_action_and_sync(
-            &mut app,
-            &hard_path,
-            DrumMapAction::LoadBuiltin {
-                name: DEFAULT_OSU_KIT_NAME.into(),
-            },
-        )
-        .unwrap();
+    drums.apply_action_and_sync(&mut app, &hard_path, DrumMapAction::LoadBuiltin { name: DEFAULT_OSU_KIT_NAME.into() }).unwrap();
     let before = drums.build_view(&app, true).unwrap().drum_view.rows;
     let first_name = before[0].name.clone();
     let second_name = before[1].name.clone();
 
     // Edit Hard's built-in kit; this must promote Hard to per_diff without mutating mapsets.
-    drums
-        .apply_action_and_sync(
-            &mut app,
-            &hard_path,
-            DrumMapAction::MoveRow {
-                from_index: 0,
-                to_index: 1,
-            },
-        )
-        .unwrap();
+    drums.apply_action_and_sync(&mut app, &hard_path, DrumMapAction::MoveRow { from_index: 0, to_index: 1 }).unwrap();
 
     // Switch to sibling Insane difficulty: mapsets preset must remain untouched.
     open(&mut app, insane);
@@ -320,56 +178,24 @@ fn importing_exported_builtin_does_not_collide_with_builtin_preset_id() {
     let (scratch, map, mut app) = open_drum_fixture("drum-setup-builtin-import-id");
     let mut drums = DrumView::for_editor();
     drums.sync_on_document_open(&mut app);
-    drums
-        .apply_action_and_sync(
-            &mut app,
-            &map,
-            DrumMapAction::LoadBuiltin {
-                name: DEFAULT_OSU_KIT_NAME.into(),
-            },
-        )
-        .unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::LoadBuiltin { name: DEFAULT_OSU_KIT_NAME.into() }).unwrap();
     let export_path = scratch.path("builtin-export.dawsudrum");
     drums.export_active_to_path(&app, &export_path).unwrap();
 
-    drums
-        .import_and_wait(&mut app, &map, &export_path, true)
-        .unwrap();
+    drums.import_and_wait(&mut app, &map, &export_path, true).unwrap();
     let imported = drums.build_view(&app, true).unwrap().drum_view;
     let imported_id = imported.active_id.clone();
     let imported_first = imported.rows[0].name.clone();
 
     // Switch back to the built-in preset: it must stay identified as builtin, not the imported copy.
-    drums
-        .apply_action_and_sync(
-            &mut app,
-            &map,
-            DrumMapAction::SelectMap {
-                id: format!("builtin:{DEFAULT_OSU_KIT_NAME}"),
-            },
-        )
-        .unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::SelectMap { id: format!("builtin:{DEFAULT_OSU_KIT_NAME}") }).unwrap();
     let on_builtin = drums.build_view(&app, true).unwrap().drum_view;
     assert_eq!(on_builtin.active_id, format!("builtin:{DEFAULT_OSU_KIT_NAME}"));
-    assert!(
-        on_builtin.maps.iter().any(|m| m.active && m.builtin),
-        "built-in preset must remain marked builtin after exporting & re-importing it"
-    );
+    assert!(on_builtin.maps.iter().any(|m| m.active && m.builtin), "built-in preset must remain marked builtin after exporting & re-importing it");
 
     // Editing the built-in must not overwrite the imported custom library entry.
-    drums
-        .apply_action_and_sync(
-            &mut app,
-            &map,
-            DrumMapAction::RenameRow {
-                row_index: 0,
-                name: "Edited Builtin Kick".into(),
-            },
-        )
-        .unwrap();
-    drums
-        .apply_action_and_sync(&mut app, &map, DrumMapAction::SelectMap { id: imported_id })
-        .unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::RenameRow { row_index: 0, name: "Edited Builtin Kick".into() }).unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::SelectMap { id: imported_id }).unwrap();
     let back_to_imported = drums.build_view(&app, true).unwrap().drum_view;
     assert_eq!(back_to_imported.rows[0].name, imported_first);
 }
@@ -408,34 +234,13 @@ Version:Hard
 
     let mut drums = DrumView::for_editor();
     drums.sync_on_document_open(&mut app);
-    drums
-        .apply_action_and_sync(&mut app, &canonical, DrumMapAction::NewMap)
-        .unwrap();
+    drums.apply_action_and_sync(&mut app, &canonical, DrumMapAction::NewMap).unwrap();
     // Assign only kick_a.wav to row 0 -> identical-audio kick_b.wav merges as its sibling.
-    drums
-        .apply_action_and_sync(
-            &mut app,
-            &canonical,
-            DrumMapAction::AssignRow {
-                row_index: 0,
-                lane_key: Some("BeatmapFile|kick_a.wav".into()),
-            },
-        )
-        .unwrap();
+    drums.apply_action_and_sync(&mut app, &canonical, DrumMapAction::AssignRow { row_index: 0, lane_key: Some("BeatmapFile|kick_a.wav".into()) }).unwrap();
     let snap = drums.build_view(&app, true).unwrap().drum_view;
-    assert_eq!(
-        snap.rows[0].merged_lane_keys.len(),
-        2,
-        "identical kick_a.wav and kick_b.wav should merge under row 0"
-    );
+    assert_eq!(snap.rows[0].merged_lane_keys.len(), 2, "identical kick_a.wav and kick_b.wav should merge under row 0");
 
-    drums
-        .apply_action_and_sync(
-            &mut app,
-            &canonical,
-            DrumMapAction::ToggleRowMute { row_index: 0 },
-        )
-        .unwrap();
+    drums.apply_action_and_sync(&mut app, &canonical, DrumMapAction::ToggleRowMute { row_index: 0 }).unwrap();
     let kick_a = SampleIdentity::File("kick_a.wav".into());
     let kick_b = SampleIdentity::File("kick_b.wav".into());
     assert!(app.is_muted(&kick_a) && app.is_muted(&kick_b));
@@ -450,30 +255,12 @@ Version:Hard
     assert!(reopened.is_muted(&kick_a) && reopened.is_muted(&kick_b));
 
     // Explicitly assign kick_b.wav to row 1: unmute row 0, then mute row 0 -> row 1 must stay unmuted.
-    fresh
-        .apply_action_and_sync(
-            &mut reopened,
-            &canonical,
-            DrumMapAction::AssignRow {
-                row_index: 1,
-                lane_key: Some("BeatmapFile|kick_b.wav".into()),
-            },
-        )
-        .unwrap();
+    fresh.apply_action_and_sync(&mut reopened, &canonical, DrumMapAction::AssignRow { row_index: 1, lane_key: Some("BeatmapFile|kick_b.wav".into()) }).unwrap();
     reopened.set_lane_muted(&kick_a, false);
     reopened.set_lane_muted(&kick_b, false);
-    fresh
-        .apply_action_and_sync(
-            &mut reopened,
-            &canonical,
-            DrumMapAction::ToggleRowMute { row_index: 0 },
-        )
-        .unwrap();
+    fresh.apply_action_and_sync(&mut reopened, &canonical, DrumMapAction::ToggleRowMute { row_index: 0 }).unwrap();
     assert!(reopened.is_muted(&kick_a));
-    assert!(
-        !reopened.is_muted(&kick_b),
-        "muting row 0 must not mute a lane explicitly assigned to row 1"
-    );
+    assert!(!reopened.is_muted(&kick_b), "muting row 0 must not mute a lane explicitly assigned to row 1");
 }
 
 #[test]
@@ -490,21 +277,15 @@ fn copying_long_name_map_truncates_utf16_safely_within_128_units() {
     );
     let import_path = scratch.path("long-name.dawsudrum");
     std::fs::write(&import_path, json).unwrap();
-    drums
-        .import_and_wait(&mut app, &map, &import_path, true)
-        .unwrap();
+    drums.import_and_wait(&mut app, &map, &import_path, true).unwrap();
 
     // Copying twice must truncate cleanly to <= 128 UTF-16 units without failing validation.
-    drums
-        .apply_action_and_sync(&mut app, &map, DrumMapAction::CopyActiveMap)
-        .unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::CopyActiveMap).unwrap();
     let copy1 = drums.build_view(&app, true).unwrap().drum_view;
     assert!(copy1.name.encode_utf16().count() <= 128);
     assert!(copy1.name.ends_with("(Copy)"));
 
-    drums
-        .apply_action_and_sync(&mut app, &map, DrumMapAction::CopyActiveMap)
-        .unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::CopyActiveMap).unwrap();
     let copy2 = drums.build_view(&app, true).unwrap().drum_view;
     assert!(copy2.name.encode_utf16().count() <= 128);
     assert_ne!(copy2.name, copy1.name);

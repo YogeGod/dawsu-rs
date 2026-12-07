@@ -23,10 +23,7 @@ pub fn find_open_osu_map(songs_folder: Option<&Path>) -> Result<PathBuf, String>
         return Ok(found);
     }
 
-    Err(
-        "No open osu! map found. Open a map in un!stable or osu!stable's editor, or use File → Edit externally in osu!lazer."
-            .into(),
-    )
+    Err("No open osu! map found. Open a map in un!stable or osu!stable's editor, or use File → Edit externally in osu!lazer.".into())
 }
 
 fn candidate_songs_folders(songs_folder: Option<&Path>) -> Vec<PathBuf> {
@@ -64,50 +61,31 @@ fn candidate_songs_folders(songs_folder: Option<&Path>) -> Vec<PathBuf> {
 /// share, `.`/`..` or `:` (a drive-relative name or a data stream on Windows).
 #[cfg(windows)]
 fn is_songs_relative(rel: &str) -> bool {
-    !rel.is_empty()
-        && !rel.contains(':')
-        && Path::new(rel)
-            .components()
-            .all(|part| matches!(part, std::path::Component::Normal(_)))
+    !rel.is_empty() && !rel.contains(':') && Path::new(rel).components().all(|part| matches!(part, std::path::Component::Normal(_)))
 }
 
 #[cfg(windows)]
-fn resolve_in_songs(
-    folder: &str,
-    osu_file: &str,
-    songs_folder: Option<&Path>,
-    client: &str,
-) -> Result<PathBuf, String> {
+fn resolve_in_songs(folder: &str, osu_file: &str, songs_folder: Option<&Path>, client: &str) -> Result<PathBuf, String> {
     let candidates = candidate_songs_folders(songs_folder);
     if candidates.is_empty() {
-        return Err(format!(
-            "Set the osu! Songs folder in Preferences so dawsu! can locate {client}'s map."
-        ));
+        return Err(format!("Set the osu! Songs folder in Preferences so dawsu! can locate {client}'s map."));
     }
     // The pipe's names are another process's text: refuse any that leave Songs before touching the
     // disk, so no outside, drive or network path is ever probed. The canonical check below stays for links.
     if !is_songs_relative(folder) || !is_songs_relative(osu_file) || osu_file.contains(['/', '\\']) {
-        return Err(format!(
-            "{client} reported '{folder}/{osu_file}', which is not inside a Songs folder."
-        ));
+        return Err(format!("{client} reported '{folder}/{osu_file}', which is not inside a Songs folder."));
     }
     for songs in &candidates {
         let candidate = songs.join(folder).join(osu_file);
         if candidate.is_file()
-            && candidate
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("osu"))
-            && let (Ok(canon_songs), Ok(canon_file)) =
-                (fs::canonicalize(songs), fs::canonicalize(&candidate))
+            && candidate.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("osu"))
+            && let (Ok(canon_songs), Ok(canon_file)) = (fs::canonicalize(songs), fs::canonicalize(&candidate))
             && canon_file.starts_with(&canon_songs)
         {
             return Ok(candidate);
         }
     }
-    Err(format!(
-        "{client} reported '{folder}/{osu_file}', but it wasn't found in your Songs folder. Check Preferences → Folders."
-    ))
+    Err(format!("{client} reported '{folder}/{osu_file}', but it wasn't found in your Songs folder. Check Preferences → Folders."))
 }
 
 /// Port of v3.1.4 `OsuLazerExternalEdit.cs`: checks temp dir for 64-hex-char folders containing `.osu`.
@@ -123,10 +101,7 @@ pub fn find_lazer_external_edit(temp_dir: &Path) -> Option<PathBuf> {
             continue;
         };
         if name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
-            let mtime = entry
-                .metadata()
-                .and_then(|m| m.modified().or_else(|_| m.created()))
-                .unwrap_or(std::time::UNIX_EPOCH);
+            let mtime = entry.metadata().and_then(|m| m.modified().or_else(|_| m.created())).unwrap_or(std::time::UNIX_EPOCH);
             mounts.push((mtime, path));
         }
     }
@@ -138,16 +113,9 @@ pub fn find_lazer_external_edit(temp_dir: &Path) -> Option<PathBuf> {
         let mut osu_files: Vec<(std::time::SystemTime, PathBuf)> = files
             .flatten()
             .map(|e| e.path())
-            .filter(|p| {
-                p.is_file()
-                    && p.extension()
-                        .and_then(|e| e.to_str())
-                        .is_some_and(|e| e.eq_ignore_ascii_case("osu"))
-            })
+            .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("osu")))
             .map(|p| {
-                let t = fs::metadata(&p)
-                    .and_then(|m| m.modified())
-                    .unwrap_or(std::time::UNIX_EPOCH);
+                let t = fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
                 (t, p)
             })
             .collect();
@@ -225,10 +193,7 @@ fn find_osu_window_title() -> Option<String> {
 
     #[link(name = "user32")]
     unsafe extern "system" {
-        fn EnumWindows(
-            cb: unsafe extern "system" fn(isize, isize) -> i32,
-            lparam: isize,
-        ) -> i32;
+        fn EnumWindows(cb: unsafe extern "system" fn(isize, isize) -> i32, lparam: isize) -> i32;
         fn GetWindowTextW(hwnd: isize, buf: *mut u16, max: i32) -> i32;
         fn IsWindowVisible(hwnd: isize) -> i32;
     }
@@ -243,9 +208,7 @@ fn find_osu_window_title() -> Option<String> {
             if len <= 0 {
                 return 1;
             }
-            let title = OsString::from_wide(&buf[..len as usize])
-                .to_string_lossy()
-                .into_owned();
+            let title = OsString::from_wide(&buf[..len as usize]).to_string_lossy().into_owned();
             if title.starts_with("osu!  - ") || title.starts_with("osu! - ") {
                 let slot = &mut *(lparam as *mut Option<String>);
                 *slot = Some(title);
@@ -265,18 +228,13 @@ fn find_osu_window_title() -> Option<String> {
 /// A window title is another process's text: never let it name a path outside one set folder.
 #[cfg(windows)]
 fn is_plain_osu_file_name(name: &str) -> bool {
-    name.len() > 4
-        && !name.contains(['/', '\\', ':'])
-        && name.is_char_boundary(name.len() - 4)
-        && name[name.len() - 4..].eq_ignore_ascii_case(".osu")
+    name.len() > 4 && !name.contains(['/', '\\', ':']) && name.is_char_boundary(name.len() - 4) && name[name.len() - 4..].eq_ignore_ascii_case(".osu")
 }
 
 #[cfg(windows)]
 fn match_window_title_in_songs(title: &str, songs_folder: Option<&Path>) -> Option<PathBuf> {
     // osu! window titles look like: "osu!  - Artist - Title [Difficulty]"
-    let rest = title
-        .strip_prefix("osu!  - ")
-        .or_else(|| title.strip_prefix("osu! - "))?;
+    let rest = title.strip_prefix("osu!  - ").or_else(|| title.strip_prefix("osu! - "))?;
     // The editor's title is the .osu file name itself ("Artist - Title (Creator) [Diff].osu"):
     // look for that exact file first, since the folder name need not hold the creator.
     let file_name = rest.trim();
@@ -300,12 +258,7 @@ fn match_window_title_in_songs(title: &str, songs_folder: Option<&Path>) -> Opti
     }
     let diff = rest[bracket_start + 1..bracket_end].trim().to_lowercase();
     let song_part = rest[..bracket_start].trim().to_lowercase();
-    let title_token = song_part
-        .split(" - ")
-        .last()
-        .unwrap_or(&song_part)
-        .trim()
-        .to_string();
+    let title_token = song_part.split(" - ").last().unwrap_or(&song_part).trim().to_string();
 
     for songs in candidate_songs_folders(songs_folder) {
         let Ok(dirs) = fs::read_dir(&songs) else {
@@ -321,12 +274,7 @@ fn match_window_title_in_songs(title: &str, songs_folder: Option<&Path>) -> Opti
             };
             for file in files.flatten() {
                 let path = file.path();
-                if !path.is_file()
-                    || !path
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .is_some_and(|e| e.eq_ignore_ascii_case("osu"))
-                {
+                if !path.is_file() || !path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("osu")) {
                     continue;
                 }
                 let fname = file.file_name().to_string_lossy().to_lowercase();
@@ -350,10 +298,7 @@ pub struct OsuReloadResult {
 }
 
 fn reload_result(status: &'static str, message: impl Into<String>) -> OsuReloadResult {
-    OsuReloadResult {
-        status,
-        message: message.into(),
-    }
+    OsuReloadResult { status, message: message.into() }
 }
 
 /// The saved difficulty's `[Metadata]` fields an osu!stable window title is matched against.
@@ -410,20 +355,12 @@ pub fn is_lazer_external_edit_in_temp(path: &Path, temp_dir: &Path) -> bool {
 /// Lower case, without the characters Windows forbids in file names, runs of spaces collapsed:
 /// an osu!stable window title and the `.osu` file name it came from then compare equal.
 fn normalize_title_part(text: &str) -> String {
-    let kept: String = text
-        .chars()
-        .filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
-        .collect();
-    kept.to_lowercase()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    let kept: String = text.chars().filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')).collect();
+    kept.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn strip_osu_window_prefix(title: &str) -> Option<&str> {
-    title
-        .strip_prefix("osu!  - ")
-        .or_else(|| title.strip_prefix("osu! - "))
+    title.strip_prefix("osu!  - ").or_else(|| title.strip_prefix("osu! - "))
 }
 
 /// True when an osu!stable window title (`osu!  - Artist - Title [Diff]`, or
@@ -442,9 +379,7 @@ pub fn window_title_matches_identity(window_title: &str, id: &SavedMapIdentity) 
     };
     let rest = rest.trim_end();
     let rest = match rest.len().checked_sub(4) {
-        Some(cut) if rest.is_char_boundary(cut) && rest[cut..].eq_ignore_ascii_case(".osu") => {
-            &rest[..cut]
-        }
+        Some(cut) if rest.is_char_boundary(cut) && rest[cut..].eq_ignore_ascii_case(".osu") => &rest[..cut],
         _ => rest,
     };
     let (Some(open), Some(close)) = (rest.rfind('['), rest.rfind(']')) else {
@@ -460,28 +395,14 @@ pub fn window_title_matches_identity(window_title: &str, id: &SavedMapIdentity) 
     // Each missing Unicode field falls back to its romanised one on its own.
     let or_romanised = |unicode: &str, romanised: &str| {
         let unicode = normalize_title_part(unicode);
-        if unicode.is_empty() {
-            romanised.to_string()
-        } else {
-            unicode
-        }
+        if unicode.is_empty() { romanised.to_string() } else { unicode }
     };
-    let pairs = [
-        (artist.clone(), title.clone()),
-        (
-            or_romanised(&id.artist_unicode, &artist),
-            or_romanised(&id.title_unicode, &title),
-        ),
-    ];
+    let pairs = [(artist.clone(), title.clone()), (or_romanised(&id.artist_unicode, &artist), or_romanised(&id.title_unicode, &title))];
     pairs.iter().any(|(artist, title)| {
         let expected = normalize_title_part(&format!("{artist} - {title}"));
         song.strip_prefix(expected.as_str()).is_some_and(|tail| {
             let tail = tail.trim();
-            tail.is_empty()
-                || tail
-                    .strip_prefix('(')
-                    .and_then(|t| t.strip_suffix(')'))
-                    .is_some_and(|creator| !creator.contains(['(', ')']))
+            tail.is_empty() || tail.strip_prefix('(').and_then(|t| t.strip_suffix(')')).is_some_and(|creator| !creator.contains(['(', ')']))
         })
     })
 }
@@ -495,10 +416,7 @@ pub fn window_title_matches_identity(window_title: &str, id: &SavedMapIdentity) 
 /// - On macOS/Linux, returns a clear cross-platform message without failing.
 pub fn reload_osu_editor(saved_path: &Path, identity: &SavedMapIdentity) -> OsuReloadResult {
     if is_lazer_external_edit_path(saved_path) {
-        return reload_result(
-            "lazer_external_edit",
-            "Saved into osu!lazer's external edit folder. Click Finish in osu!lazer to apply.",
-        );
+        return reload_result("lazer_external_edit", "Saved into osu!lazer's external edit folder. Click Finish in osu!lazer to apply.");
     }
 
     #[cfg(windows)]
@@ -559,59 +477,35 @@ impl<S: OsuWindowSystem> Drop for CtrlGuard<'_, S> {
 
 /// `Some` when the foreground window is no longer `hwnd` or its title no longer names the map.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn recheck_osu_window<S: OsuWindowSystem>(
-    sys: &mut S,
-    hwnd: isize,
-    id: &SavedMapIdentity,
-    unsent: &str,
-) -> Option<OsuReloadResult> {
+fn recheck_osu_window<S: OsuWindowSystem>(sys: &mut S, hwnd: isize, id: &SavedMapIdentity, unsent: &str) -> Option<OsuReloadResult> {
     if sys.foreground() != hwnd {
-        return Some(reload_result(
-            "focus_blocked",
-            format!("Could not bring osu! forward. Switch to osu! and press Ctrl+L to reload. {unsent}"),
-        ));
+        return Some(reload_result("focus_blocked", format!("Could not bring osu! forward. Switch to osu! and press Ctrl+L to reload. {unsent}")));
     }
     let title = sys.title(hwnd).unwrap_or_default();
     if window_title_matches_identity(&title, id) {
         return None;
     }
     let shown = strip_osu_window_prefix(&title).unwrap_or(&title).trim();
-    Some(reload_result(
-        "title_mismatch",
-        format!("osu! has another map open: {shown}. {unsent}"),
-    ))
+    Some(reload_result("title_mismatch", format!("osu! has another map open: {shown}. {unsent}")))
 }
 
 /// Faithful port of v3.1.4 `OsuKeys.cs`: brings osu!stable forward, presses Ctrl+L repeatedly
 /// (osu! reads hardware scan codes and may drop the first keystroke), then confirms with Enter.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn reload_stable_with<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIdentity) -> OsuReloadResult {
-    let matching: Vec<isize> = sys
-        .windows()
-        .into_iter()
-        .filter(|(hwnd, title)| *hwnd != 0 && window_title_matches_identity(title, id))
-        .map(|(hwnd, _)| hwnd)
-        .collect();
+    let matching: Vec<isize> =
+        sys.windows().into_iter().filter(|(hwnd, title)| *hwnd != 0 && window_title_matches_identity(title, id)).map(|(hwnd, _)| hwnd).collect();
     let hwnd = match matching.as_slice() {
         [] => {
-            return reload_result(
-                "no_matching_window",
-                "No osu! editor window has this map open. Nothing was sent.",
-            );
+            return reload_result("no_matching_window", "No osu! editor window has this map open. Nothing was sent.");
         }
         [one] => *one,
         _ => {
-            return reload_result(
-                "ambiguous",
-                "More than one osu! window shows this difficulty. Switch to the right one and press Ctrl+L. Nothing was sent.",
-            );
+            return reload_result("ambiguous", "More than one osu! window shows this difficulty. Switch to the right one and press Ctrl+L. Nothing was sent.");
         }
     };
     if sys.foreground() != hwnd && !sys.bring_forward(hwnd) {
-        return reload_result(
-            "focus_blocked",
-            "Could not bring osu! forward. Switch to osu! and press Ctrl+L to reload. Nothing was sent.",
-        );
+        return reload_result("focus_blocked", "Could not bring osu! forward. Switch to osu! and press Ctrl+L to reload. Nothing was sent.");
     }
     sys.sleep_ms(300);
     if let Some(refused) = recheck_osu_window(sys, hwnd, id, "Nothing was sent.") {
@@ -627,10 +521,7 @@ fn reload_stable_with<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIdentity) ->
                 break;
             }
             if foreground != hwnd {
-                return reload_result(
-                    "focus_blocked",
-                    "osu! lost focus during the reload. Switch to osu! and press Ctrl+L to reload.",
-                );
+                return reload_result("focus_blocked", "osu! lost focus during the reload. Switch to osu! and press Ctrl+L to reload.");
             }
             ctrl.0.key(VK_L, false);
             ctrl.0.key(VK_L, true);
@@ -639,17 +530,12 @@ fn reload_stable_with<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIdentity) ->
     sys.sleep_ms(100);
     let foreground = sys.foreground();
     let revert_prompt = foreground != hwnd && sys.is_dialog_of(foreground, hwnd);
-    if !revert_prompt
-        && let Some(refused) = recheck_osu_window(sys, hwnd, id, "Ctrl+L was sent, Enter was not.")
-    {
+    if !revert_prompt && let Some(refused) = recheck_osu_window(sys, hwnd, id, "Ctrl+L was sent, Enter was not.") {
         return refused;
     }
     sys.key(VK_RETURN, false);
     sys.key(VK_RETURN, true);
-    reload_result(
-        "reloaded_stable",
-        "Sent Ctrl+L to osu! to reload the saved difficulty.",
-    )
+    reload_result("reloaded_stable", "Sent Ctrl+L to osu! to reload the saved difficulty.")
 }
 
 #[cfg(windows)]
@@ -764,9 +650,7 @@ impl OsuWindowSystem for Win32Windows {
         let mut class = [0u16; 16];
         let len = unsafe { win32::GetClassNameW(dialog, class.as_mut_ptr(), class.len() as i32) };
         // "#32770" is the standard dialog box class osu!stable's MessageBox prompts use.
-        len > 0
-            && String::from_utf16_lossy(&class[..len as usize]) == "#32770"
-            && unsafe { win32::GetWindow(dialog, GW_OWNER) } == owner
+        len > 0 && String::from_utf16_lossy(&class[..len as usize]) == "#32770" && unsafe { win32::GetWindow(dialog, GW_OWNER) } == owner
     }
 
     fn key(&mut self, vk: u16, up: bool) {
@@ -778,13 +662,7 @@ impl OsuWindowSystem for Win32Windows {
             let input = WinInput {
                 r#type: INPUT_KEYBOARD,
                 u: WinInputUnion {
-                    ki: ManuallyDrop::new(WinKeybdInput {
-                        w_vk: vk,
-                        w_scan: scan,
-                        dw_flags: if up { KEYEVENTF_KEYUP } else { 0 },
-                        time: 0,
-                        dw_extra_info: 0,
-                    }),
+                    ki: ManuallyDrop::new(WinKeybdInput { w_vk: vk, w_scan: scan, dw_flags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dw_extra_info: 0 }),
                 },
             };
             win32::SendInput(1, &input, size_of::<WinInput>() as i32);
@@ -835,10 +713,7 @@ mod tests {
         fs::write(&wanted, "osu file format v14\n").unwrap();
         fs::write(decoy.join("Ludicin - Echoes of Memoria (Shinjuko) [The Beginning Before The End].osu"), "x").unwrap();
 
-        let found = match_window_title_in_songs(
-            "osu!  - Ludicin - Echoes of Memoria (Shinjuko) [Eternal Reflections of Memory].osu",
-            Some(&songs),
-        );
+        let found = match_window_title_in_songs("osu!  - Ludicin - Echoes of Memoria (Shinjuko) [Eternal Reflections of Memory].osu", Some(&songs));
         let _ = fs::remove_dir_all(&songs);
         assert_eq!(found, Some(wanted));
     }
@@ -848,10 +723,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn open_from_osu_takes_only_a_plain_file_name_from_the_window_title() {
-        assert_eq!(
-            Path::new("D:/Songs/set").join("C:x.osu"),
-            Path::new("C:x.osu")
-        );
+        assert_eq!(Path::new("D:/Songs/set").join("C:x.osu"), Path::new("C:x.osu"));
         assert!(is_plain_osu_file_name("Artist - Song (Mapper) [Insane].osu"));
         let refused = ["C:x.osu", "ab:x.osu", "../x.osu", "set\\x.osu", "/x.osu", ".osu", "x.txt"];
         for name in refused {
@@ -874,12 +746,7 @@ mod tests {
     }
 
     fn identity(artist: &str, title: &str, version: &str) -> SavedMapIdentity {
-        SavedMapIdentity {
-            artist: artist.into(),
-            title: title.into(),
-            version: version.into(),
-            ..SavedMapIdentity::default()
-        }
+        SavedMapIdentity { artist: artist.into(), title: title.into(), version: version.into(), ..SavedMapIdentity::default() }
     }
 
     #[test]
@@ -904,41 +771,22 @@ mod tests {
     #[test]
     fn osu_link_matches_song_titles_holding_brackets_on_the_final_difficulty_group() {
         let id = identity("Artist", "Song [TV Size]", "Insane");
-        assert!(window_title_matches_identity(
-            "osu!  - Artist - Song [TV Size] [Insane]",
-            &id
-        ));
-        assert!(window_title_matches_identity(
-            "osu!  - Artist - Song [TV Size] (Mapper) [Insane].osu",
-            &id
-        ));
-        assert!(!window_title_matches_identity(
-            "osu!  - Artist - Song [TV Size]",
-            &id
-        ));
+        assert!(window_title_matches_identity("osu!  - Artist - Song [TV Size] [Insane]", &id));
+        assert!(window_title_matches_identity("osu!  - Artist - Song [TV Size] (Mapper) [Insane].osu", &id));
+        assert!(!window_title_matches_identity("osu!  - Artist - Song [TV Size]", &id));
     }
 
     #[test]
     fn osu_link_matches_unicode_and_mixed_romanised_unicode_pairs() {
-        let full = SavedMapIdentity {
-            artist_unicode: "アーティスト".into(),
-            title_unicode: "歌".into(),
-            ..identity("Artist", "Song", "Insane")
-        };
+        let full = SavedMapIdentity { artist_unicode: "アーティスト".into(), title_unicode: "歌".into(), ..identity("Artist", "Song", "Insane") };
         assert!(window_title_matches_identity("osu!  - アーティスト - 歌 [Insane]", &full));
         assert!(window_title_matches_identity("osu!  - Artist - Song [Insane]", &full));
         // Both Unicode fields are set, so a half-Unicode title names neither pair.
         assert!(!window_title_matches_identity("osu!  - アーティスト - Song [Insane]", &full));
 
-        let title_only = SavedMapIdentity {
-            title_unicode: "歌".into(),
-            ..identity("Artist", "Song", "Insane")
-        };
+        let title_only = SavedMapIdentity { title_unicode: "歌".into(), ..identity("Artist", "Song", "Insane") };
         assert!(window_title_matches_identity("osu!  - Artist - 歌 [Insane]", &title_only));
-        let artist_only = SavedMapIdentity {
-            artist_unicode: "アーティスト".into(),
-            ..identity("Artist", "Song", "Insane")
-        };
+        let artist_only = SavedMapIdentity { artist_unicode: "アーティスト".into(), ..identity("Artist", "Song", "Insane") };
         assert!(window_title_matches_identity("osu!  - アーティスト - Song [Insane]", &artist_only));
         assert!(!window_title_matches_identity("osu!  - アーティスト - 歌 [Insane]", &artist_only));
     }
@@ -946,14 +794,8 @@ mod tests {
     #[test]
     fn osu_link_ignores_characters_windows_forbids_in_file_names() {
         let id = identity("Artist", "Re:Zero? *Start*", "Insane");
-        assert!(window_title_matches_identity(
-            "osu!  - Artist - Re:Zero? *Start* [Insane]",
-            &id
-        ));
-        assert!(window_title_matches_identity(
-            "osu!  - Artist - ReZero Start (Mapper) [Insane].osu",
-            &id
-        ));
+        assert!(window_title_matches_identity("osu!  - Artist - Re:Zero? *Start* [Insane]", &id));
+        assert!(window_title_matches_identity("osu!  - Artist - ReZero Start (Mapper) [Insane].osu", &id));
     }
 
     #[test]
@@ -961,10 +803,7 @@ mod tests {
         let any = "osu!  - Artist - Song [Insane]";
         assert!(!window_title_matches_identity(any, &identity("Artist", "Song", "")));
         assert!(!window_title_matches_identity(any, &identity("Artist", "Song", "???")));
-        assert!(!window_title_matches_identity(
-            "osu!  -  -  [Insane]",
-            &identity("", "", "Insane")
-        ));
+        assert!(!window_title_matches_identity("osu!  -  -  [Insane]", &identity("", "", "Insane")));
         assert!(!window_title_matches_identity(any, &identity("", "", "Insane")));
     }
 
@@ -990,11 +829,7 @@ mod tests {
 
     impl FakeWindows {
         fn with_osu(title: &str) -> Self {
-            Self {
-                windows: vec![(OTHER, "Notepad".into()), (OSU, title.into())],
-                foreground: OTHER,
-                ..Self::default()
-            }
+            Self { windows: vec![(OTHER, "Notepad".into()), (OSU, title.into())], foreground: OTHER, ..Self::default() }
         }
         fn count(&self, vk: u16, up: bool) -> usize {
             self.keys.iter().filter(|k| **k == (vk, up)).count()
@@ -1084,10 +919,7 @@ mod tests {
         sys.at_first_sleep = Some((OSU, Some("osu!  - Someone - Else [Insane]".into())));
         let res = reload_stable_with(&mut sys, &identity("Artist", "Song", "Insane"));
         assert_eq!(res.status, "title_mismatch");
-        assert_eq!(
-            res.message,
-            "osu! has another map open: Someone - Else [Insane]. Nothing was sent."
-        );
+        assert_eq!(res.message, "osu! has another map open: Someone - Else [Insane]. Nothing was sent.");
         assert!(sys.keys.is_empty(), "keys: {:?}", sys.keys);
     }
 
@@ -1131,9 +963,7 @@ mod tests {
         let mut sys = FakeWindows::with_osu("osu!  - Artist - Song [Insane]");
         sys.panic_on_l = true;
         let id = identity("Artist", "Song", "Insane");
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            reload_stable_with(&mut sys, &id)
-        }));
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| reload_stable_with(&mut sys, &id)));
         assert!(outcome.is_err());
         assert_eq!(sys.keys, vec![(VK_CONTROL, false), (VK_CONTROL, true)]);
     }
@@ -1141,9 +971,7 @@ mod tests {
     #[test]
     fn reload_reports_lazer_external_edit_without_touching_windows() {
         let hex64 = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
-        let path = std::env::temp_dir()
-            .join(hex64)
-            .join("Artist - Song (Mapper) [Hard].osu");
+        let path = std::env::temp_dir().join(hex64).join("Artist - Song (Mapper) [Hard].osu");
         let res = reload_osu_editor(&path, &identity("Artist", "Song", "Hard"));
         assert_eq!(res.status, "lazer_external_edit");
         assert!(res.message.contains("Finish"));
@@ -1152,11 +980,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn win_input_struct_matches_win32_abi_size() {
-        let expected = if cfg!(target_pointer_width = "64") {
-            40
-        } else {
-            28
-        };
+        let expected = if cfg!(target_pointer_width = "64") { 40 } else { 28 };
         assert_eq!(std::mem::size_of::<WinInput>(), expected);
     }
 }

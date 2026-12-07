@@ -4,15 +4,15 @@
 //! The rules never read the disk: they are given the folder's sample file names as a list.
 //! Follows osu!lazer (ppy/osu) at 131fe72a15581049401a588a13684938d4d0e0c7; copyright (c) ppy Pty Ltd <contact@ppy.sh>, MIT Licence (ADR 0027, THIRD-PARTY-NOTICES.md).
 
-use crate::lazer::control_points::{offset_for, ControlPoints, SamplePointData, CONTROL_POINT_LENIENCY};
+use crate::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints, SamplePointData, offset_for};
 use crate::lazer::path_approximator::almost_equals_f64;
-use crate::lazer::samples::{convert_sound_type, LegacySample, SampleBankInfo, HIT_NORMAL, HIT_WHISTLE, WHISTLE};
+use crate::lazer::samples::{HIT_NORMAL, HIT_WHISTLE, LegacySample, SampleBankInfo, WHISTLE, convert_sound_type};
 use crate::lazer::slider_events::{self, SliderEventType};
 use crate::lazer::slider_path::{self, FIRST_LAZER_VERSION};
 use crate::lazer::vector::Vector2;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
-use dawsu_osu_format::number::{parse_double, parse_int, try_parse_int, MAX_PARSE_VALUE};
-use dawsu_osu_format::{check_map_path, find_case_insensitive, FolderIndex, LineId, ObjectKind, OsuFile};
+use dawsu_osu_format::number::{MAX_PARSE_VALUE, parse_double, parse_int, try_parse_int};
+use dawsu_osu_format::{FolderIndex, LineId, ObjectKind, OsuFile, check_map_path, find_case_insensitive};
 
 /// `LegacyDecoder.LATEST_VERSION`: a file with no version header counts as this.
 const LATEST_VERSION: u32 = 14;
@@ -148,11 +148,8 @@ pub fn answer(file: &OsuFile, folder_files: &[String]) -> Answer {
     // Every sample of every object is looked up in the folder: index the listing once.
     let folder = FolderIndex::new(folder_files);
 
-    let mut objects: Vec<ObjectAnswer> = file
-        .hit_objects()
-        .iter()
-        .filter_map(|o| object_answer(o, version, offset, &cp, slider_multiplier, tick_rate, &folder))
-        .collect();
+    let mut objects: Vec<ObjectAnswer> =
+        file.hit_objects().iter().filter_map(|o| object_answer(o, version, offset, &cp, slider_multiplier, tick_rate, &folder)).collect();
     // LegacyBeatmapDecoder sorts with a stable OrderBy on start time.
     objects.sort_by(|a, b| a.start_time.total_cmp(&b.start_time));
     Answer::Objects(objects)
@@ -178,9 +175,7 @@ fn resolve_in(sample: &LegacySample, folder: &FolderIndex) -> Sample {
 }
 
 fn resolve_with<'a>(sample: &LegacySample, find: impl Fn(&str) -> Option<&'a str>) -> Sample {
-    let plays = beatmap_file(sample, find)
-        .map(Plays::BeatmapFile)
-        .unwrap_or_else(|| Plays::Skin { lookup_names: sample.legacy_lookup_names(false) });
+    let plays = beatmap_file(sample, find).map(Plays::BeatmapFile).unwrap_or_else(|| Plays::Skin { lookup_names: sample.legacy_lookup_names(false) });
     Sample { lazer: sample.clone(), lookup_names: sample.lookup_names(), plays, played_volume: played_volume(sample.volume) }
 }
 
@@ -208,7 +203,15 @@ fn applied(samples: &[LegacySample], point: Option<&SamplePointData>) -> Vec<Leg
     samples.iter().map(|s| s.apply(point)).collect()
 }
 
-fn object_answer(o: &dawsu_osu_format::HitObject, version: u32, offset: f64, cp: &ControlPoints, slider_multiplier: f64, tick_rate: f64, folder: &FolderIndex) -> Option<ObjectAnswer> {
+fn object_answer(
+    o: &dawsu_osu_format::HitObject,
+    version: u32,
+    offset: f64,
+    cp: &ControlPoints,
+    slider_multiplier: f64,
+    tick_rate: f64,
+    folder: &FolderIndex,
+) -> Option<ObjectAnswer> {
     let start_time = o.time() + offset;
     match o.kind() {
         ObjectKind::Circle => {
@@ -216,7 +219,16 @@ fn object_answer(o: &dawsu_osu_format::HitObject, version: u32, offset: f64, cp:
             let lookup_time = start_time + CONTROL_POINT_LENIENCY;
             let point = cp.sample_point_at(lookup_time);
             let samples = applied(&convert_sound_type(o.hitsound(), &bank), point);
-            Some(ObjectAnswer { line: o.line(), kind: Kind::Circle, start_time, end_time: None, lookup_time, sample_point: point.cloned(), samples: resolve(&samples, folder), slider: None })
+            Some(ObjectAnswer {
+                line: o.line(),
+                kind: Kind::Circle,
+                start_time,
+                end_time: None,
+                lookup_time,
+                sample_point: point.cloned(),
+                samples: resolve(&samples, folder),
+                slider: None,
+            })
         }
         ObjectKind::Spinner { end } | ObjectKind::Hold { end } => {
             // A hold in an osu! map converts to a spinner, as anything with a duration does.

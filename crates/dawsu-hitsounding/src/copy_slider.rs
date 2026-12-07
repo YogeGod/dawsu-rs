@@ -48,11 +48,7 @@ pub(super) fn plan(
         if cancel() {
             return None;
         }
-        let hits: Vec<_> = group
-            .iter()
-            .map(|&i| source[i])
-            .filter(|moment| moment.hits().next().is_some())
-            .collect();
+        let hits: Vec<_> = group.iter().map(|&i| source[i]).filter(|moment| moment.hits().next().is_some()).collect();
         let time = source[group[0]].time().ms() + move_to_target_time;
         if hits.is_empty() {
             still_dropped.extend_from_slice(group);
@@ -60,10 +56,7 @@ pub(super) fn plan(
         }
 
         let first = ticks.partition_point(|(at, _)| *at < time - options.leniency);
-        let tick = ticks[first..]
-            .iter()
-            .take_while(|(at, _)| *at <= time + options.leniency)
-            .find(|(at, _)| !used_ticks.contains(&at.to_bits()));
+        let tick = ticks[first..].iter().take_while(|(at, _)| *at <= time + options.leniency).find(|(at, _)| !used_ticks.contains(&at.to_bits()));
         if let Some((at, body)) = tick {
             used_ticks.insert(at.to_bits());
             rescued.extend(group.iter().map(|&i| (i, SongTime::from_ms(*at))));
@@ -91,10 +84,7 @@ pub(super) fn plan(
         while active.front().is_some_and(|body| body.end().ms() <= time) {
             active.pop_front();
         }
-        if let Some(body) = active
-            .front()
-            .filter(|_| !used_ticks.contains(&time.to_bits()))
-        {
+        if let Some(body) = active.front().filter(|_| !used_ticks.contains(&time.to_bits())) {
             placements.push(placement(&hits, time, body, SliderSound::Slide, options));
             rescued.extend(group.iter().map(|&i| (i, SongTime::from_ms(time))));
         } else {
@@ -106,19 +96,10 @@ pub(super) fn plan(
     Some((still_dropped, placements, rescued))
 }
 
-fn placement(
-    hits: &[&Moment],
-    time: f64,
-    body: &SliderBody,
-    role: SliderSound,
-    options: &CopyOptions,
-) -> SliderCopyPlacement {
+fn placement(hits: &[&Moment], time: f64, body: &SliderBody, role: SliderSound, options: &CopyOptions) -> SliderCopyPlacement {
     let first = hits[0].hits().next().map_or(100, |lane| played_volume(hits[0].hit_volume(lane)));
-    let combined = options.copy_volumes && (hits.len() > 1
-        || hits[0].hits().any(|lane| played_volume(hits[0].hit_volume(lane)) != first));
-    let volume = if !options.copy_volumes
-        || options.always_preserve_5_volume && body.volume() == MINIMUM_PLAYED_VOLUME
-    {
+    let combined = options.copy_volumes && (hits.len() > 1 || hits[0].hits().any(|lane| played_volume(hits[0].hit_volume(lane)) != first));
+    let volume = if !options.copy_volumes || options.always_preserve_5_volume && body.volume() == MINIMUM_PLAYED_VOLUME {
         played_volume(body.volume())
     } else if combined {
         100
@@ -134,10 +115,5 @@ fn placement(
             })
         })
         .collect();
-    SliderCopyPlacement {
-        time: SongTime::from_ms(time),
-        role,
-        volume,
-        layers,
-    }
+    SliderCopyPlacement { time: SongTime::from_ms(time), role, volume, layers }
 }

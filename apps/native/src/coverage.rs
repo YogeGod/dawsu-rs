@@ -92,11 +92,15 @@ pub fn normalize(counts: &dawsu_application::CoverageSummary, moments: &[(f64, b
 
 /// `filterCoverageIssues`.
 pub fn filter(issues: &[Issue], filter: Filter) -> Vec<Issue> {
-    issues.iter().copied().filter(|i| match filter {
-        Filter::All => true,
-        Filter::Empty => i.empty,
-        Filter::Orphaned => !i.empty,
-    }).collect()
+    issues
+        .iter()
+        .copied()
+        .filter(|i| match filter {
+            Filter::All => true,
+            Filter::Empty => i.empty,
+            Filter::Orphaned => !i.empty,
+        })
+        .collect()
 }
 
 /// `stepCoverageIssue`: the next issue after the playhead (or the one before it), wrapping round.
@@ -149,62 +153,67 @@ pub fn show(ui: &mut egui::Ui, app: &mut dawsu_application::Application, scene: 
     };
     let tip = format!("{} covered, {} empty, {} orphaned", summary.matched, summary.empty, summary.orphaned);
     let state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), ui.make_persistent_id("coverage-review"), false);
-    state.show_header(ui, |ui| {
-        ui.label("Coverage");
-        // The badge sits on the header line, as Tauri's does.
-        ui.label(badge).on_hover_text(tip);
-    }).body(|ui| {
-        let fallback = if scene.coverage.fallback_covered > 0 { format!(" (+{} fallback)", scene.coverage.fallback_covered) } else { String::new() };
-        ui.horizontal_wrapped(|ui| {
-            ui.label(format!("Covered{fallback} {}", summary.matched));
-            ui.label(RichText::new(format!("Empty {}", summary.empty)).color(p.warning));
-            ui.label(format!("Orphaned {}", summary.orphaned));
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(chosen, Filter::All, format!("All issues ({count})"));
-            ui.selectable_value(chosen, Filter::Empty, format!("Empty ({})", summary.empty));
-            ui.selectable_value(chosen, Filter::Orphaned, format!("Orphaned ({})", summary.orphaned));
-        });
-        let filtered = filter(&summary.issues, *chosen);
-        let playhead = app.position_ms();
-        ui.horizontal(|ui| {
-            let any = !filtered.is_empty();
-            if ui.add_enabled(any, egui::Button::new("Prev")).on_hover_text("Previous coverage issue (Shift+N)").clicked()
-                && let Some(issue) = step(&filtered, playhead, false)
-            {
-                app.seek(issue.time);
+    state
+        .show_header(ui, |ui| {
+            ui.label("Coverage");
+            // The badge sits on the header line, as Tauri's does.
+            ui.label(badge).on_hover_text(tip);
+        })
+        .body(|ui| {
+            let fallback = if scene.coverage.fallback_covered > 0 { format!(" (+{} fallback)", scene.coverage.fallback_covered) } else { String::new() };
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("Covered{fallback} {}", summary.matched));
+                ui.label(RichText::new(format!("Empty {}", summary.empty)).color(p.warning));
+                ui.label(format!("Orphaned {}", summary.orphaned));
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(chosen, Filter::All, format!("All issues ({count})"));
+                ui.selectable_value(chosen, Filter::Empty, format!("Empty ({})", summary.empty));
+                ui.selectable_value(chosen, Filter::Orphaned, format!("Orphaned ({})", summary.orphaned));
+            });
+            let filtered = filter(&summary.issues, *chosen);
+            let playhead = app.position_ms();
+            ui.horizontal(|ui| {
+                let any = !filtered.is_empty();
+                if ui.add_enabled(any, egui::Button::new("Prev")).on_hover_text("Previous coverage issue (Shift+N)").clicked()
+                    && let Some(issue) = step(&filtered, playhead, false)
+                {
+                    app.seek(issue.time);
+                }
+                if ui.add_enabled(any, egui::Button::new("Next")).on_hover_text("Next coverage issue (N)").clicked()
+                    && let Some(issue) = step(&filtered, playhead, true)
+                {
+                    app.seek(issue.time);
+                }
+            });
+            let rows = &filtered[..filtered.len().min(MAX_VISIBLE_ROWS)];
+            let current = active(rows, playhead);
+            if rows.is_empty() {
+                ui.label(
+                    RichText::new(match *chosen {
+                        Filter::Empty => "No empty objects.",
+                        Filter::Orphaned => "No orphaned hits.",
+                        Filter::All => "All objects covered and no orphaned hits.",
+                    })
+                    .weak(),
+                );
             }
-            if ui.add_enabled(any, egui::Button::new("Next")).on_hover_text("Next coverage issue (N)").clicked()
-                && let Some(issue) = step(&filtered, playhead, true)
-            {
-                app.seek(issue.time);
+            egui::ScrollArea::vertical().id_salt("coverage-rows").max_height(220.0).show(ui, |ui| {
+                for issue in rows {
+                    let dot = if issue.empty { p.warning } else { p.accent };
+                    let text = RichText::new(format!("{}    {}", issue.label(), issue.clock()));
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("●").color(dot));
+                        if ui.selectable_label(current == Some(*issue), text).clicked() {
+                            app.seek(issue.time);
+                        }
+                    });
+                }
+            });
+            if filtered.len() > rows.len() {
+                ui.label(RichText::new(format!("Showing first {} of {}. Use N / Shift+N to step all.", rows.len(), filtered.len())).weak());
             }
         });
-        let rows = &filtered[..filtered.len().min(MAX_VISIBLE_ROWS)];
-        let current = active(rows, playhead);
-        if rows.is_empty() {
-            ui.label(RichText::new(match *chosen {
-                Filter::Empty => "No empty objects.",
-                Filter::Orphaned => "No orphaned hits.",
-                Filter::All => "All objects covered and no orphaned hits.",
-            }).weak());
-        }
-        egui::ScrollArea::vertical().id_salt("coverage-rows").max_height(220.0).show(ui, |ui| {
-            for issue in rows {
-                let dot = if issue.empty { p.warning } else { p.accent };
-                let text = RichText::new(format!("{}    {}", issue.label(), issue.clock()));
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("●").color(dot));
-                    if ui.selectable_label(current == Some(*issue), text).clicked() {
-                        app.seek(issue.time);
-                    }
-                });
-            }
-        });
-        if filtered.len() > rows.len() {
-            ui.label(RichText::new(format!("Showing first {} of {}. Use N / Shift+N to step all.", rows.len(), filtered.len())).weak());
-        }
-    });
 }
 
 #[cfg(test)]
@@ -221,9 +230,18 @@ mod tests {
         let cases: Value = serde_json::from_str(include_str!("cases/coverage.json")).unwrap();
         let ids = |v: &Value| -> Vec<String> { v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect() };
         for c in cases.as_array().unwrap() {
-            let moments: Vec<(f64, bool, usize)> = c["moments"].as_array().unwrap().iter().map(|m| (m[0].as_f64().unwrap(), m[1].as_bool().unwrap(), m[2].as_u64().unwrap() as usize)).collect();
+            let moments: Vec<(f64, bool, usize)> =
+                c["moments"].as_array().unwrap().iter().map(|m| (m[0].as_f64().unwrap(), m[1].as_bool().unwrap(), m[2].as_u64().unwrap() as usize)).collect();
             let s = analyze(&moments);
-            assert_eq!((s.matched, s.empty, s.orphaned, s.total_objects), (c["matched"].as_u64().unwrap() as usize, c["empty"].as_u64().unwrap() as usize, c["orphaned"].as_u64().unwrap() as usize, c["total"].as_u64().unwrap() as usize));
+            assert_eq!(
+                (s.matched, s.empty, s.orphaned, s.total_objects),
+                (
+                    c["matched"].as_u64().unwrap() as usize,
+                    c["empty"].as_u64().unwrap() as usize,
+                    c["orphaned"].as_u64().unwrap() as usize,
+                    c["total"].as_u64().unwrap() as usize
+                )
+            );
             for (issue, want) in s.issues.iter().zip(c["issues"].as_array().unwrap()) {
                 assert_eq!(issue.time, want[1].as_f64().unwrap());
                 assert_eq!(issue.clock(), want[2].as_str().unwrap());
@@ -233,7 +251,14 @@ mod tests {
             }
             assert_eq!(s.issues.len(), c["issues"].as_array().unwrap().len());
             for (fallback_active, want) in [false, true].into_iter().zip(c["normalized"].as_array().unwrap()) {
-                let counts = dawsu_application::CoverageSummary { matched: 5, empty: s.empty, fallback_covered: 2, orphaned: s.orphaned, total_objects: 9, fallback_active };
+                let counts = dawsu_application::CoverageSummary {
+                    matched: 5,
+                    empty: s.empty,
+                    fallback_covered: 2,
+                    orphaned: s.orphaned,
+                    total_objects: 9,
+                    fallback_active,
+                };
                 assert_eq!(normalize(&counts, &moments).issues.iter().map(id).collect::<Vec<_>>(), ids(want));
             }
             for (f, want) in [Filter::All, Filter::Empty, Filter::Orphaned].into_iter().zip(c["filters"].as_array().unwrap()) {

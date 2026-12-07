@@ -133,7 +133,10 @@ mod tests {
 
     #[test]
     fn a_panicking_reading_never_wedges_the_watch() {
-        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
         let flag = Arc::new(AtomicBool::new(true));
         let guard = super::InFlight(Arc::clone(&flag));
         let _ = std::panic::catch_unwind(move || {

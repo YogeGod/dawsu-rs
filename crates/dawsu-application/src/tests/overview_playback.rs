@@ -166,9 +166,7 @@ impl Fixture {
         app.update_preferences(|p| p.default_samples = defaults.clone());
         super::open(&mut app, folder.join("Song (m) [Open].osu"));
         app.request_mapset_overview(true, None);
-        poll_until(&mut app, "the overview rows", |a| {
-            !a.mapset_overview_in_flight() && a.mapset_overview().rows.len() == 4
-        });
+        poll_until(&mut app, "the overview rows", |a| !a.mapset_overview_in_flight() && a.mapset_overview().rows.len() == 4);
         Self { _scratch: scratch, folder, app }
     }
 }
@@ -287,14 +285,8 @@ fn soloing_closed_diff_routes_vst_midi_from_closed_only() {
     }
     let s = Fixture::new("overview-playback-vst");
     let mut app = s.app;
-    let (mut handle, _source) = drum_vst::DrumVstLiveHandle::new(
-        "vst-test".into(),
-        "Test Drum Kit".into(),
-        "test-kit.vst3".into(),
-        None,
-        true,
-        Box::new(Silent),
-    );
+    let (mut handle, _source) =
+        drum_vst::DrumVstLiveHandle::new("vst-test".into(), "Test Drum Kit".into(), "test-kit.vst3".into(), None, true, Box::new(Silent));
     handle.set_routed_notes(HashMap::from([(normal(), 36), (clap(), 38)]));
     app.drum_vst = Some(handle);
     let at = |midi: &[drum_vst::DrumMidiCue]| midi.iter().map(|c| (c.at_ms, c.note)).collect::<Vec<_>>();
@@ -403,16 +395,14 @@ fn soloing_open_diff_uses_memory_not_disk() {
 fn listen_job_never_writes_samples_or_sets_busy() {
     let s = Fixture::new("overview-playback-no-samples");
     let mut app = s.app;
-    let before: Vec<(SampleIdentity, usize)> =
-        app.samples.iter().map(|(k, v)| (k.clone(), Arc::as_ptr(v) as usize)).collect();
+    let before: Vec<(SampleIdentity, usize)> = app.samples.iter().map(|(k, v)| (k.clone(), Arc::as_ptr(v) as usize)).collect();
     app.set_overview_solo(Some(row_path(&app, "Hard"))).unwrap();
     assert!(!app.busy && !app.is_busy());
     poll_until(&mut app, "the listen job", |a| {
         assert!(!a.busy && !a.is_busy(), "a listen job never sets busy");
         !a.async_jobs.mapset_overview.playback.job_running()
     });
-    let mut after: Vec<(SampleIdentity, usize)> =
-        app.samples.iter().map(|(k, v)| (k.clone(), Arc::as_ptr(v) as usize)).collect();
+    let mut after: Vec<(SampleIdentity, usize)> = app.samples.iter().map(|(k, v)| (k.clone(), Arc::as_ptr(v) as usize)).collect();
     let mut before = before;
     before.sort_by_key(|(k, _)| format!("{k:?}"));
     after.sort_by_key(|(k, _)| format!("{k:?}"));
@@ -548,11 +538,7 @@ fn pending_override_is_not_reused_for_closed_diff() {
     // A pending file overrides that name in the open document: Hard plays the saved file.
     let kept = s.folder.parent().unwrap().join("pending-normal-hitnormal2.wav");
     wav(&kept, 9000);
-    app.document.as_mut().unwrap().pending.adopt(crate::pending::PendingFile {
-        name: "normal-hitnormal2.wav".into(),
-        sha256: "test".into(),
-        path: kept,
-    });
+    app.document.as_mut().unwrap().pending.adopt(crate::pending::PendingFile { name: "normal-hitnormal2.wav".into(), sha256: "test".into(), path: kept });
     app.set_overview_solo(None).unwrap();
     app.async_jobs.mapset_overview.playback.closed = None;
     app.set_overview_solo(Some(hard)).unwrap();
@@ -621,8 +607,7 @@ fn build_cues_filters_routed_vst_lane_by_listen_mute_lane_mute_and_gain() {
     }
     let s = Fixture::new("overview-playback-vst-filters");
     let mut app = s.app;
-    let (mut handle, _source) =
-        drum_vst::DrumVstLiveHandle::new("vst".into(), "Kit".into(), "kit.vst3".into(), None, true, Box::new(Silent));
+    let (mut handle, _source) = drum_vst::DrumVstLiveHandle::new("vst".into(), "Kit".into(), "kit.vst3".into(), None, true, Box::new(Silent));
     handle.set_routed_notes(HashMap::from([(normal(), 36), (clap(), 38)]));
     app.drum_vst = Some(handle);
     let hard = Document::read(&s.folder.join("Song (m) [Hard].osu")).unwrap();
@@ -681,9 +666,7 @@ fn rewrite(path: &Path, text: String) {
 
 /// Waits until no overview job and no listen job runs.
 fn settle(app: &mut Application) {
-    poll_until(app, "the overview to settle", |a| {
-        !a.async_jobs.mapset_overview.is_active() && !a.async_jobs.mapset_overview.playback.job_running()
-    });
+    poll_until(app, "the overview to settle", |a| !a.async_jobs.mapset_overview.is_active() && !a.async_jobs.mapset_overview.playback.job_running());
 }
 
 fn jobs_started(app: &Application) -> usize {
@@ -832,11 +815,7 @@ fn soloed_file_deleted_clears_solo_and_says_why() {
     assert_eq!(app.playback_target(), PlaybackTarget::Open);
     assert!(!has_closed(&app));
     assert_eq!(times(&app), OPEN_TIMES);
-    assert!(
-        app.warnings().iter().any(|w| w == "Insane can't be played: the file is no longer in the mapset folder"),
-        "{:?}",
-        app.warnings()
-    );
+    assert!(app.warnings().iter().any(|w| w == "Insane can't be played: the file is no longer in the mapset folder"), "{:?}", app.warnings());
 }
 
 #[test]
@@ -849,11 +828,7 @@ fn soloed_row_not_ready_clears_solo() {
     poll_until(&mut app, "the clear", |a| a.overview_solo().is_none());
     assert_eq!(app.playback_target(), PlaybackTarget::Open);
     assert_eq!(times(&app), OPEN_TIMES);
-    assert!(
-        app.warnings().iter().any(|w| w == "Hard can't be played: osu!taiko difficulties are not supported"),
-        "{:?}",
-        app.warnings()
-    );
+    assert!(app.warnings().iter().any(|w| w == "Hard can't be played: osu!taiko difficulties are not supported"), "{:?}", app.warnings());
 }
 
 #[test]

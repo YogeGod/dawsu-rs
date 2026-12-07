@@ -13,24 +13,14 @@ pub(crate) struct SoundGroup {
 }
 
 pub(crate) fn is_slider_identity(identity: &SampleIdentity) -> bool {
-    matches!(
-        identity,
-        SampleIdentity::Standard {
-            sound: Sound::Slider(_),
-            ..
-        }
-    )
+    matches!(identity, SampleIdentity::Standard { sound: Sound::Slider(_), .. })
 }
 
 pub(crate) fn is_clip_silent(clip: &AudioClip) -> bool {
     clip.samples.is_empty() || clip.samples.iter().all(|&s| s.abs() < 1.0e-4)
 }
 
-pub(crate) fn primary_sort_key(
-    lane: &Lane,
-    hit_count: usize,
-    slice_order: usize,
-) -> (u8, u32, std::cmp::Reverse<usize>, usize) {
+pub(crate) fn primary_sort_key(lane: &Lane, hit_count: usize, slice_order: usize) -> (u8, u32, std::cmp::Reverse<usize>, usize) {
     let source_rank = match &lane.source {
         LaneSource::File(_) => 0u8,
         LaneSource::Skin => 1u8,
@@ -39,12 +29,7 @@ pub(crate) fn primary_sort_key(
         SampleIdentity::Standard { index, .. } => index.get(),
         SampleIdentity::File(_) => u32::MAX,
     };
-    (
-        source_rank,
-        index_rank,
-        std::cmp::Reverse(hit_count),
-        slice_order,
-    )
+    (source_rank, index_rank, std::cmp::Reverse(hit_count), slice_order)
 }
 
 fn clip_signature(clip: &AudioClip) -> (u32, usize, usize, u64) {
@@ -60,10 +45,7 @@ fn clip_signature(clip: &AudioClip) -> (u32, usize, usize, u64) {
 }
 
 fn clips_exact_eq(a: &Arc<AudioClip>, b: &Arc<AudioClip>) -> bool {
-    Arc::ptr_eq(a, b)
-        || (a.sample_rate == b.sample_rate
-            && a.channels == b.channels
-            && a.samples == b.samples)
+    Arc::ptr_eq(a, b) || (a.sample_rate == b.sample_rate && a.channels == b.channels && a.samples == b.samples)
 }
 
 type ClipSignature = (u32, usize, usize, u64);
@@ -106,10 +88,7 @@ pub(crate) fn group_lanes_by_sound(
             Some(clip) => {
                 let sig = clip_signature(&clip);
                 let bucket = clip_buckets.entry(sig).or_default();
-                if let Some(&(_, group_idx)) = bucket
-                    .iter()
-                    .find(|(existing, _)| clips_exact_eq(existing, &clip))
-                {
+                if let Some(&(_, group_idx)) = bucket.iter().find(|(existing, _)| clips_exact_eq(existing, &clip)) {
                     groups[group_idx].push(idx);
                     group_of[idx] = Some(group_idx);
                 } else {
@@ -154,10 +133,7 @@ pub(crate) fn group_lanes_by_sound(
                 primary_sort_key(lane, hits, idx)
             });
             let primary_index = members[0];
-            SoundGroup {
-                primary_index,
-                member_indices: members,
-            }
+            SoundGroup { primary_index, member_indices: members }
         })
         .collect();
 

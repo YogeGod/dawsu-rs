@@ -87,7 +87,12 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                     {
                         match app.place_sound_set_file(map_path, &file) {
                             Ok(()) => {
-                                crate::toasts::show(crate::toasts::Input { tone: "success", title: "Sound set placed".into(), body: "Press Ctrl+Z to undo.".into(), ..Default::default() });
+                                crate::toasts::show(crate::toasts::Input {
+                                    tone: "success",
+                                    title: "Sound set placed".into(),
+                                    body: "Press Ctrl+Z to undo.".into(),
+                                    ..Default::default()
+                                });
                                 state.place_open = false;
                             }
                             Err(error) => state.error = Some(error),
@@ -105,7 +110,9 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                 }
                 if let Some(lib) = state.library.clone() {
                     if !lib.configured {
-                        ui.label(RichText::new("No hitsound library folder configured. Set one in Preferences › Folders, or use From file…").color(p.secondary));
+                        ui.label(
+                            RichText::new("No hitsound library folder configured. Set one in Preferences › Folders, or use From file…").color(p.secondary),
+                        );
                     } else {
                         if lib.reading {
                             ui.label(RichText::new("Reading library sets…").color(p.secondary).small());
@@ -137,7 +144,12 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                                         {
                                             match app.place_library_sound_set(map_path, &set.id) {
                                                 Ok(()) => {
-                                                    crate::toasts::show(crate::toasts::Input { tone: "success", title: format!("Placed {}", set.name), body: "Press Ctrl+Z to undo.".into(), ..Default::default() });
+                                                    crate::toasts::show(crate::toasts::Input {
+                                                        tone: "success",
+                                                        title: format!("Placed {}", set.name),
+                                                        body: "Press Ctrl+Z to undo.".into(),
+                                                        ..Default::default()
+                                                    });
                                                     state.place_open = false;
                                                 }
                                                 Err(error) => state.error = Some(error),
@@ -180,7 +192,10 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
             m.body(|ui| {
                 let p = crate::theme::palette();
                 ui.label("Name");
-                enter = ui.add(egui::TextEdit::singleline(&mut state.save_name).hint_text("e.g. Heavy Chorus Kick+Snare").desired_width(f32::INFINITY)).lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                enter = ui
+                    .add(egui::TextEdit::singleline(&mut state.save_name).hint_text("e.g. Heavy Chorus Kick+Snare").desired_width(f32::INFINITY))
+                    .lost_focus()
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if let Some(err) = &state.error {
                     ui.label(RichText::new(err).color(p.error));
                 }

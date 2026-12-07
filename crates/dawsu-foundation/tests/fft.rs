@@ -34,9 +34,7 @@ fn a_cosine_lands_in_its_bin() {
 #[test]
 fn matches_a_naive_dft() {
     let n = 128;
-    let input: Vec<(f64, f64)> = (0..n)
-        .map(|i| (((i * 7919) % 101) as f64 / 50.0 - 1.0, ((i * 104_729) % 37) as f64 / 18.0 - 1.0))
-        .collect();
+    let input: Vec<(f64, f64)> = (0..n).map(|i| (((i * 7919) % 101) as f64 / 50.0 - 1.0, ((i * 104_729) % 37) as f64 / 18.0 - 1.0)).collect();
     let mut re: Vec<f64> = input.iter().map(|v| v.0).collect();
     let mut im: Vec<f64> = input.iter().map(|v| v.1).collect();
     fft(&mut re, &mut im);

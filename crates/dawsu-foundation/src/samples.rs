@@ -50,7 +50,11 @@ impl CustomIndex {
 /// Names one sample sound: a set, a sound and an index, or a sample file named by the map.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SampleIdentity {
-    Standard { set: SampleSet, sound: Sound, index: CustomIndex },
+    Standard {
+        set: SampleSet,
+        sound: Sound,
+        index: CustomIndex,
+    },
     /// A file name a map gives directly, such as a hit object's own sample file.
     File(String),
 }
