@@ -899,6 +899,10 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                 Ok(()) => {
                     export.listening_target = Some(target);
                     export.listen_saw_playing = false;
+                    // A Listen that starts clears an earlier Listen error (never another action's).
+                    if export.action_error.as_ref().is_some_and(|(short, _)| *short == LISTEN_FAILED) {
+                        export.action_error = None;
+                    }
                 }
                 Err(error) => export.action_error = Some((LISTEN_FAILED, error)),
             }

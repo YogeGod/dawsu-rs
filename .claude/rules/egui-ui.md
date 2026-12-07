@@ -2,7 +2,7 @@
 paths:
   - "apps/native/**"
 ---
-- Offscreen `egui::TextureHandle` caching with dirty-flag invalidation for Mapset Overview strips (<=0.2 ms CPU for 8 diffs).
+- Mapset Overview rows paint directly each frame (no offscreen row textures, removed at owner request in R-OVX-REGIONS); cull and merge hit marks per pixel column so the paint stays cheap.
 - `partition_point` binary-search viewport culling on all hit/bookmark/timing lanes.
 - Plain osu! mapper labels: US spelling (`Color`/`Colors`); zero UI-system jargon (`pill`, `chip`, `popover`, `modal`, `Right Zone`); zero marketing filler (`seamless`, `supercharge`, `game-changer`); spell out colliding acronyms (`SB` = Slider Break or Storyboard, `SV` = Slider or Scroll Velocity).
 - Strip Windows `\\?\` UNC prefixes before rendering paths.

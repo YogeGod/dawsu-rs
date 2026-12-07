@@ -152,7 +152,7 @@ fn footer(
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let commit = crate::chrome::primary_button(ui, commit_label, can_commit);
         let commit = match commit_hover {
-            Some(hover) => commit.on_hover_text(hover),
+            Some(hover) => commit.on_hover_text(hover).on_disabled_hover_text(hover),
             None => commit,
         };
         if commit.clicked() {
@@ -239,7 +239,7 @@ impl KitBounce {
 }
 
 fn kit_error_title(job: Job) -> &'static str {
-    if job == Job::Render { "Bounce preview" } else { "Commit to [Hitsounds]" }
+    if job == Job::Render { "Render preview" } else { "Commit to [Hitsounds]" }
 }
 
 pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, state: &mut KitBounce) {
@@ -460,7 +460,7 @@ pub fn generated_text(generated: &Value) -> Option<String> {
 }
 
 fn keys_error_title(job: Job) -> &'static str {
-    if job == Job::Render { "Bounce preview" } else { "Commit to [Keysounds]" }
+    if job == Job::Render { "Render preview" } else { "Commit to [Keysounds]" }
 }
 
 pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate::roll::Roll, state: &mut KeyBounce) {
@@ -586,7 +586,11 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
             let label = format!("Commit {n} {} to [Keysounds] →", if n == 1 { "Keysound" } else { "Keysounds" });
             let is_open = matches!(target, Some((_, Target::IsOpen)));
             let can_commit = n > 0 && state.previewed == Some(state.settings()) && !is_open;
-            let hover = target.as_ref().map(|(name, target)| if *target == Target::New { format!("Writes {name}") } else { format!("Replaces {name}") });
+            let hover = target.as_ref().map(|(name, target)| match target {
+                Target::New => format!("Writes {name}"),
+                Target::Replaces => format!("Replaces {name}"),
+                Target::IsOpen => format!("Commit is blocked: {name} is the open difficulty. Open another difficulty to commit."),
+            });
             match footer(ui, app, busy, &mut state.cancelling, &label, can_commit, hover.as_deref()) {
                 Some(Ask::Render) => state.job = Some((Job::Render, false)),
                 Some(Ask::Commit) => state.job = Some((Job::Commit, false)),

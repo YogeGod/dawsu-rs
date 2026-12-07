@@ -352,6 +352,10 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
     if let Some(id) = state.capturing.clone() {
         capture(ctx, app, state, &id);
     }
+    // Esc on an open reset question cancels only the question, not all of Preferences.
+    if state.confirm_reset.is_some() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        state.confirm_reset = None;
+    }
     let mut open = true;
     let has_doc = app.document().is_some();
     let mut spec = crate::chrome::ModalSpec::new("preferences", "Preferences", 880.0);
@@ -480,6 +484,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
     if !open {
         state.open = false;
         state.capturing = None;
+        state.confirm_reset = None;
     }
 }
 

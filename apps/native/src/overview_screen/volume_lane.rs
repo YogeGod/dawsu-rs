@@ -120,7 +120,7 @@ pub(crate) fn header_buttons(ui: &mut egui::Ui, curves: &VolumeCurvesState, lane
         ("Undo volume", "Undo volume change", curves.can_undo(), hover("Undo", lanes.undo_names.last()), Act::Undo),
     ] {
         let (rect, _) = ui.allocate_exact_size(HEADER_BUTTON, Sense::hover());
-        let response = small_button(ui, rect, egui::Id::unique(("overview-vol-history", label)), text, label, false, enabled);
+        let response = small_button(ui, rect, egui::Id::unique(("overview-vol-history", label)), text, label, None, enabled);
         if response.on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
             act = Some(ask);
         }
@@ -201,10 +201,15 @@ fn point_near(points: &[VolumePoint], at: Pos2, m: &Mapping, axis: &Axis) -> Opt
 }
 
 /// A small painted button that never takes keyboard focus (focus would block the screen's keys).
-fn small_button(ui: &egui::Ui, rect: Rect, id: egui::Id, text: &str, label: &str, on: bool, enabled: bool) -> egui::Response {
+/// `toggle`: `Some(on)` for an on/off button, which tells screen readers its state.
+fn small_button(ui: &egui::Ui, rect: Rect, id: egui::Id, text: &str, label: &str, toggle: Option<bool>, enabled: bool) -> egui::Response {
     let p = crate::theme::palette();
     let response = ui.interact(rect, id, if enabled { Sense::CLICK } else { Sense::hover() });
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    response.widget_info(|| match toggle {
+        Some(on) => egui::WidgetInfo::selected(egui::Role::Button, enabled, on, label),
+        None => egui::WidgetInfo::labeled(egui::Role::Button, enabled, label),
+    });
+    let on = toggle == Some(true);
     let fill = if on {
         p.accent
     } else if response.hovered() && enabled {
@@ -231,7 +236,7 @@ pub(crate) fn toggle(ui: &egui::Ui, row: Rect, diff: &DiffSummary, lanes: &mut L
     let rect = Rect::from_min_size(pos2(row.left() + HEADER_W - 8.0 - BUTTON.x, row.bottom() - 6.0 - BUTTON.y), BUTTON);
     let open = lanes.open.contains(&diff.path);
     let id = egui::Id::unique(("overview-vol", &diff.path));
-    let response = small_button(ui, rect, id, "Vol", &format!("Vol: {}", diff.version), open, true);
+    let response = small_button(ui, rect, id, "Vol", &format!("Vol: {}", diff.version), Some(open), true);
     if response.on_hover_text(if open { "Hide the volume curve" } else { "Show this difficulty's volume curve" }).clicked() {
         if open {
             lanes.open.remove(&diff.path);

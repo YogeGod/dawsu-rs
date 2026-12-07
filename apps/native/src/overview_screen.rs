@@ -108,6 +108,8 @@ pub(crate) struct State {
     vol_controls_w: f32,
     /// The song sections, read again only when the view state changes (P3-04 S5).
     sections: sections_ui::Cache,
+    /// Up/Down moved the selection: the next frame scrolls the selected row into view.
+    reveal: bool,
 }
 
 impl State {
@@ -230,6 +232,7 @@ impl Native {
                 None => 0,
             };
             self.overview.selected = Some(paths[next].clone());
+            self.overview.reveal = true;
         }
         // S, A and L listen and cycle (P3-04 S5); taken before the keymap below sees them.
         let mut ask = listen::keys(ctx, &self.app, self.overview.selected.as_deref(), &mut self.overview.sections);
@@ -377,7 +380,11 @@ pub(crate) fn show(
             if ui
                 .add_enabled(can, egui::Button::new("Open in editor"))
                 .on_hover_text("Open the selected difficulty in the editor (Enter)")
-                .on_disabled_hover_text("Select a difficulty first")
+                .on_disabled_hover_text(if selected.is_some() {
+                    "This difficulty could not be read, so it can't be opened"
+                } else {
+                    "Select a difficulty first"
+                })
                 .clicked()
                 && let Some(row) = selected
             {
@@ -606,6 +613,9 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
     }
     if st.selected.as_ref() == Some(&diff.path) {
         painter.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(2.0, p.accent), egui::StrokeKind::Inside);
+        if std::mem::take(&mut st.reveal) {
+            response.scroll_to_me(None);
+        }
     }
     // Hover inspect: the nearest hit within 6 px names its time and volume.
     let near = response

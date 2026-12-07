@@ -104,6 +104,10 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
     // Taken in even while the window is closed, so a load started here always reaches the rows.
     let polled = state.load.poll(app, drums);
     if !state.open {
+        // The window closed while the load ran: its error still reaches the user.
+        if let Some(Err(error)) = polled {
+            crate::toasts::show(crate::toasts::Input { tone: "error", title: "Drum instrument (VST3)".into(), body: error, ..Default::default() });
+        }
         return;
     }
     if state.installed.is_none() && state.scan_rx.is_none() {
