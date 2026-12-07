@@ -306,6 +306,19 @@ fn caption(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).small().color(crate::theme::palette().secondary));
 }
 
+/// The privacy note on GitHub (`PRIVACY.md` at the repository root).
+const PRIVACY_URL: &str = "https://github.com/YogeGod/dawsu-rs/blob/main/PRIVACY.md";
+
+/// One line under the update switch: the only network use, and a link to the privacy note.
+/// Returns true when the link was clicked.
+fn privacy_note(ui: &mut egui::Ui) -> bool {
+    ui.horizontal_wrapped(|ui| {
+        caption(ui, "No telemetry. dawsu! only goes online for update checks and the + Stem model download.");
+        ui.link(RichText::new("Privacy note").small()).on_hover_text(PRIVACY_URL).clicked()
+    })
+    .inner
+}
+
 /// Draws Preferences while it is open. A shortcut being captured takes the next key press.
 pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, update_state: &std::sync::Arc<crate::updater::StagedUpdate>) {
     if !state.open {
@@ -457,6 +470,9 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
     crate::chrome::switch_row(ui, &mut auto, "Check for updates automatically", true);
     if auto != was {
         app.set_auto_check_updates(auto);
+    }
+    if let Some(Err(error)) = privacy_note(ui).then(|| dawsu_application::folders::open_external_url(PRIVACY_URL)) {
+        app.set_error(Some(error));
     }
     ui.add_space(8.0);
     let checking = state.update_check_rx.is_some();
@@ -1082,6 +1098,19 @@ mod tests {
             harness.run_steps(2);
             harness.key_press(egui::Key::F7);
             harness.run_steps(3);
+        }
+
+        #[test]
+        fn the_updates_tab_links_the_privacy_note() {
+            let _palette = palette_lock();
+            let scratch = Scratch::new("prefs-privacy-link");
+            let mut harness = build_harness(&scratch);
+            harness.state_mut().prefs.show_tab("updates");
+            harness.run_steps(3);
+            assert!(harness.query_by_label("Check for updates automatically").is_some(), "the update switch");
+            assert!(harness.query_by_label("Privacy note").is_some(), "the privacy link sits under the update switch");
+            assert!(harness.query_by_label_contains("No telemetry").is_some(), "the one-line privacy summary");
+            assert!(super::super::PRIVACY_URL.ends_with("/PRIVACY.md"));
         }
 
         #[test]

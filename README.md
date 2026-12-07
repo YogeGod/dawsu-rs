@@ -52,6 +52,7 @@ See [docs/FEATURE-COVERAGE.md](docs/FEATURE-COVERAGE.md) for the detailed capabi
 ## Your Files, Licensing & Credits
 
 - **Mapset safety:** Opening a mapset never edits its files. Backups, Shared Base data, cached stems, projects, and crash logs are stored in `%LOCALAPPDATA%\dawsu-rs`, outside your osu! Songs folder.
+- **Privacy:** dawsu! has no telemetry, accounts or cloud services. It only goes online for the GitHub update check and the optional + Stem model download. See [PRIVACY.md](PRIVACY.md) for what is sent, to whom, and how to delete your local data.
 - **Source code license:** dawsu!'s source code is licensed under [GPL-3.0-or-later](LICENSE).
 - **Optional default sounds bundle:** Standard builds enable the `bundle-osu-defaults` Cargo feature to bundle osu!'s 21 default hit and slider sounds unchanged from `ppy/osu-resources` under the **CC BY-NC 4.0** licence (non-commercial — isolated in [assets/osu-defaults-cc-by-nc/](assets/osu-defaults-cc-by-nc/) with its own [LICENSE.txt](assets/osu-defaults-cc-by-nc/LICENSE.txt); any build bundling them must not be sold). Building with `--no-default-features` omits those assets and uses lightweight synthesized fallbacks. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
