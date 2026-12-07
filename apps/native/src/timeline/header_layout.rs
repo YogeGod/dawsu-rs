@@ -8,7 +8,7 @@
 //! fold arrow (there − gives way). The step pads and + show only when they fit before the fixed
 //! start (+ gives way first). On a narrow header they are left out rather than drawn over M and
 //! S, where a click on M or S used to toggle a hit (UX review M1). On a row without the step pads,
-//! + and then − also give way to a lane name that would be cut to a bare "…" (see `header_slots`).
+//! the + button and then the − button give way to a lane name that would be cut to a bare "…".
 
 use super::{Action, Row, step_pads};
 use dawsu_application::Application;
@@ -508,8 +508,8 @@ mod tests {
         out.textures_delta.clear();
     }
 
-    /// + and − keep their place where the name has room, and − stays where giving way would not
-    /// make the name readable anyway (a drum VST lane at a 180 px header).
+    /// The + and − buttons keep their place where the name has room, and − stays where giving way
+    /// would not make the name readable anyway (a drum VST lane at a 180 px header).
     #[test]
     fn plus_and_minus_stay_where_the_name_has_room() {
         let wide = header_slots(0.0, 250.0, &row(true, true, false, false), false);
