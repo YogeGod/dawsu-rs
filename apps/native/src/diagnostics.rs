@@ -57,6 +57,13 @@ fn siblings(scene: &SceneSnapshot) -> Vec<PathBuf> {
 }
 
 /// Draws "Diffs (N)" in the overview row's header cell (`cell`) and, while open, the rows above it.
+/// The issue the bar's Fix mends: the one under the playhead when it can be fixed, else the first
+/// that can. `true` when it is away from the playhead, so Fix moves the playhead there first.
+pub fn fix_target(points: &[crate::problems::Point], now: f64) -> Option<(&crate::problems::Point, bool)> {
+    let under = points.iter().find(|p| p.fixable && (p.time - now).abs() < 1.0);
+    under.map(|p| (p, false)).or_else(|| points.iter().find(|p| p.fixable).map(|p| (p, true)))
+}
+
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, ribbon: &mut Ribbon, cell: egui::Rect, sound_first: bool) {
     let Some(scene) = scene else {
         *ribbon = Ribbon { cache: std::mem::take(&mut ribbon.cache), ..Ribbon::default() };
@@ -111,19 +118,22 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             {
                 app.seek(p.time);
             }
-            // The issue under the playhead when it can be fixed, else the first that can.
-            let target = diag.points.iter().find(|p| p.fixable && (p.time - now).abs() < 1.0).or_else(|| diag.points.iter().find(|p| p.fixable));
-            if let Some(target) = target {
+            if let Some((target, seek)) = fix_target(&diag.points, now) {
                 let (label, tip) = if target.kind == "empty" {
                     ("Fix", "Add a default hitnormal to this empty object")
                 } else {
                     ("Fix", "Snap the orphaned hit to the nearest object within 50 ms, or remove it if none (Undoable)")
                 };
+                let place = if seek { " (moves the playhead there first)" } else { "" };
                 if ui
                     .add_enabled(!app.is_busy(), egui::Button::new(RichText::new(label).small()))
-                    .on_hover_text(format!("{tip} · {}", crate::problems::signed_clock(target.time)))
+                    .on_hover_text(format!("{tip} · {}{place}", crate::problems::signed_clock(target.time)))
                     .clicked()
                 {
+                    // An issue away from the playhead may be off screen: go there so the fix is seen.
+                    if seek {
+                        app.seek(target.time);
+                    }
                     app.auto_fix_problem(target.time);
                 }
             }
@@ -184,6 +194,18 @@ mod tests {
     use super::*;
     use dawsu_application::preview_diff::RibbonBucket;
     use serde_json::Value;
+
+    /// R-UX-SHAREDBASE-SETS L4: Fix on an issue away from the playhead moves the playhead there first.
+    #[test]
+    fn fix_targets_the_issue_under_the_playhead_else_seeks_to_the_first_fixable() {
+        let point = |time: f64, fixable: bool| crate::problems::Point { time, kind: "empty", label: String::new(), fixable };
+        let points = [point(500.0, false), point(1000.0, true), point(9000.0, true)];
+        let at = |now: f64| fix_target(&points, now).map(|(p, seek)| (p.time, seek));
+        assert_eq!(at(9000.0), Some((9000.0, false)), "under the playhead: fix in place");
+        assert_eq!(at(500.0), Some((1000.0, true)), "the issue under the playhead cannot be fixed: go to the first that can");
+        assert_eq!(at(20_000.0), Some((1000.0, true)), "off screen: seek first");
+        assert_eq!(fix_target(&points[..1], 500.0).map(|(p, _)| p.time), None);
+    }
 
     #[test]
     fn the_ribbon_helpers_equal_the_recorded_js() {

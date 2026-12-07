@@ -21,6 +21,17 @@ pub fn clamp_leniency(value: &str) -> f64 {
     }
 }
 
+/// What the Match within field uses when it is not what was typed: `None` for a number from 0 to
+/// 50 ms, else a short note with the value Apply uses.
+pub fn leniency_note(value: &str) -> Option<String> {
+    let used = clamp_leniency(value);
+    match value.trim().parse::<f64>() {
+        Ok(v) if v.is_finite() && v == used => None,
+        Ok(v) if v.is_finite() => Some(format!("Using {used} ms (0 to {MAX_LENIENCY_MS} ms)")),
+        _ => Some(format!("Not a number: using {used} ms")),
+    }
+}
+
 /// `formatStatusLine`.
 pub fn status_line(status: &SharedBaseStatus) -> String {
     if !status.has_base {
@@ -64,7 +75,7 @@ pub enum Ask {
 
 const BACKUP_HINT: &str = "dawsu! keeps backups: File › Revert mapset to original…";
 
-fn ask_text(ask: Ask, status: &SharedBaseStatus, others: usize) -> (&'static str, String, &'static str) {
+fn ask_text(ask: Ask, status: &SharedBaseStatus, others: usize, leniency: f64) -> (&'static str, String, &'static str) {
     match ask {
         Ask::Capture => (
             "Replace the Shared Base?",
@@ -78,7 +89,7 @@ fn ask_text(ask: Ask, status: &SharedBaseStatus, others: usize) -> (&'static str
         Ask::ApplyAll => (
             "Apply Shared Base to all difficulties?",
             format!(
-                "Writes the Shared Base into {others} other difficulty {} on disk within {DEFAULT_LENIENCY_MS} ms. Ctrl+Z does not undo this. {BACKUP_HINT}",
+                "Applies the Shared Base to this difficulty (Ctrl+Z undoes that) and writes it into {others} other difficulty {} on disk, matching hits within {leniency} ms. Ctrl+Z does not undo the files on disk. {BACKUP_HINT}",
                 if others == 1 { "file" } else { "files" }
             ),
             "Apply to all",
@@ -123,6 +134,8 @@ pub struct SharedBase {
     rule_volume: String,
     point_volume: String,
     asking: Option<Ask>,
+    /// The question last shown, so a new one scrolls into view once.
+    shown_ask: Option<Ask>,
     notice: String,
     error: String,
 }
@@ -248,6 +261,9 @@ impl SharedBase {
                             ui.horizontal(|ui| {
                                 ui.label(crate::hs_labels::MATCH_WITHIN);
                                 ui.add_enabled(status.has_base, egui::TextEdit::singleline(&mut self.leniency).desired_width(48.0));
+                                if let Some(note) = leniency_note(&self.leniency) {
+                                    ui.label(RichText::new(note).small().color(crate::theme::palette().warning));
+                                }
                                 crate::chrome::switch_row(ui, &mut self.overwrite, "Overwrite this difficulty's overrides", status.has_base);
                             });
                             ui.horizontal(|ui| {
@@ -315,11 +331,17 @@ impl SharedBase {
                                     }
                                 });
                             }
-                            if crate::chrome::primary_button(ui, "Add rule", !busy && !self.rule_lane.trim().is_empty()).clicked()
-                                && let Some(rule) = self.rule()
-                            {
-                                let r = app.shared_base_add_rule(diff.as_deref(), rule);
-                                self.result(r, |_| "Saved per-difficulty lane rule.".into());
+                            if crate::chrome::primary_button(ui, "Add rule", !busy && !self.rule_lane.trim().is_empty()).clicked() {
+                                match self.rule() {
+                                    Ok(rule) => {
+                                        let r = app.shared_base_add_rule(diff.as_deref(), rule);
+                                        self.result(r, |_| "Saved per-difficulty lane rule.".into());
+                                    }
+                                    Err(error) => {
+                                        self.notice.clear();
+                                        self.error = error;
+                                    }
+                                }
                             }
                         }
                         Tab::Volume => {
@@ -440,7 +462,7 @@ impl SharedBase {
                         ui.label(RichText::new(&self.error).small().color(crate::theme::palette().error));
                     }
                     if let Some(ask) = self.asking {
-                        let (title, body, confirm) = ask_text(ask, &status, others);
+                        let (title, body, confirm) = ask_text(ask, &status, others, leniency);
                         let p = crate::theme::palette();
                         ui.add_space(6.0);
                         egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(8).inner_margin(12).show(ui, |ui| {
@@ -487,7 +509,12 @@ impl SharedBase {
                                 }
                             });
                         });
+                        // A new question can sit below the visible part of the body: scroll it into view once.
+                        if self.shown_ask != Some(ask) {
+                            ui.scroll_to_cursor(Some(egui::Align::Max));
+                        }
                     }
+                    self.shown_ask = self.asking;
                 });
             });
             let mut close_now = false;
@@ -508,26 +535,31 @@ impl SharedBase {
         }
     }
 
-    /// The rule the form describes (Tauri `addRule`).
-    fn rule(&self) -> Option<BaseRule> {
-        let ms = |s: &str| s.trim().parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(0.0).round() as i64;
-        let range = self.rule_range.then(|| TimeRangeMs { start_ms: ms(&self.rule_start), end_ms: ms(&self.rule_end) });
+    /// The rule the form describes (Tauri `addRule`), or what to fix in the form first.
+    fn rule(&self) -> Result<BaseRule, String> {
+        let ms = |s: &str, field: &str| -> Result<i64, String> {
+            s.trim().parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.round() as i64).ok_or_else(|| format!("Type {field} in ms, such as 1500."))
+        };
+        let range = if self.rule_range && self.rule_op <= 1 {
+            Some(TimeRangeMs { start_ms: ms(&self.rule_start, "the start time")?, end_ms: ms(&self.rule_end, "the end time")? })
+        } else {
+            None
+        };
         let lane = self.rule_lane.trim().to_string();
-        Some(match self.rule_op {
+        Ok(match self.rule_op {
             0 => BaseRule::MuteLane { lane, range },
             1 => {
                 let to = self.rule_to.trim().to_string();
                 if to.is_empty() {
-                    return None;
+                    return Err("Choose the lane to replace it with.".into());
                 }
                 BaseRule::ReplaceLane { from: lane, to, range }
             }
-            2 => BaseRule::AddHit {
-                lane,
-                time_ms: ms(&self.rule_time),
-                volume: self.rule_volume.trim().parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(80.0).round().clamp(5.0, 100.0) as u8,
-            },
-            _ => BaseRule::RemoveHit { lane, time_ms: ms(&self.rule_time) },
+            2 => {
+                let volume = self.rule_volume.trim().parse::<f64>().ok().filter(|v| v.is_finite()).ok_or("Type a volume from 5 to 100.")?;
+                BaseRule::AddHit { lane, time_ms: ms(&self.rule_time, "the time")?, volume: volume.round().clamp(5.0, 100.0) as u8 }
+            }
+            _ => BaseRule::RemoveHit { lane, time_ms: ms(&self.rule_time, "the time")? },
         })
     }
 }
@@ -588,5 +620,92 @@ mod tests {
         assert_eq!(apply_summary(1, 0, 0), "Applied to 1 moment. Press Ctrl+Z to undo in one step.");
         assert_eq!(apply_all_summary(3, 40, 1, 1), "Updated 3 diffs (40 moments) · 1 override kept · 1 diff skipped with issues.");
         assert_eq!(unique_lane_names(["a", "b", "a", "", "c"].map(String::from)), vec!["a", "b", "c"]);
+    }
+
+    /// R-UX-SHAREDBASE-SETS M2: Apply to all names the leniency it uses and says this difficulty changes too.
+    #[test]
+    fn apply_to_all_says_the_typed_leniency_and_that_this_difficulty_changes() {
+        let (_, body, _) = ask_text(Ask::ApplyAll, &SharedBaseStatus::default(), 2, 12.0);
+        assert_eq!(
+            body,
+            "Applies the Shared Base to this difficulty (Ctrl+Z undoes that) and writes it into 2 other difficulty files on disk, matching hits within 12 ms. Ctrl+Z does not undo the files on disk. dawsu! keeps backups: File › Revert mapset to original…"
+        );
+        assert!(
+            ask_text(Ask::ApplyAll, &SharedBaseStatus::default(), 1, clamp_leniency("120"))
+                .1
+                .contains("1 other difficulty file on disk, matching hits within 50 ms")
+        );
+    }
+
+    /// R-UX-SHAREDBASE-SETS L6: Match within says when it does not use what was typed.
+    #[test]
+    fn match_within_says_when_it_uses_another_value() {
+        assert_eq!(leniency_note("5"), None);
+        assert_eq!(leniency_note(" 0 "), None);
+        assert_eq!(leniency_note("50"), None);
+        assert_eq!(leniency_note("120").as_deref(), Some("Using 50 ms (0 to 50 ms)"));
+        assert_eq!(leniency_note("-4").as_deref(), Some("Using 0 ms (0 to 50 ms)"));
+        assert_eq!(leniency_note("abc").as_deref(), Some("Not a number: using 5 ms"));
+        assert_eq!(leniency_note("").as_deref(), Some("Not a number: using 5 ms"));
+    }
+
+    /// R-UX-SHAREDBASE-SETS L6: a time that is not a number and an empty With say what to fix
+    /// instead of saving 0 ms or doing nothing.
+    #[test]
+    fn the_rule_form_says_what_to_fix() {
+        let form = |op: usize| SharedBase { rule_op: op, rule_lane: "soft-hitclap".into(), rule_volume: "80".into(), ..SharedBase::default() };
+        let mut add = form(2);
+        add.rule_time = "1:20".into();
+        assert_eq!(add.rule().unwrap_err(), "Type the time in ms, such as 1500.");
+        add.rule_time = "1500".into();
+        assert_eq!(add.rule().unwrap(), BaseRule::AddHit { lane: "soft-hitclap".into(), time_ms: 1500, volume: 80 });
+        add.rule_volume = "loud".into();
+        assert_eq!(add.rule().unwrap_err(), "Type a volume from 5 to 100.");
+        let mut replace = form(1);
+        assert_eq!(replace.rule().unwrap_err(), "Choose the lane to replace it with.");
+        replace.rule_to = "soft-hitwhistle".into();
+        replace.rule_range = true;
+        replace.rule_start = "1000".into();
+        assert_eq!(replace.rule().unwrap_err(), "Type the end time in ms, such as 1500.");
+        replace.rule_end = "2000".into();
+        assert!(matches!(replace.rule().unwrap(), BaseRule::ReplaceLane { range: Some(TimeRangeMs { start_ms: 1000, end_ms: 2000 }), .. }));
+        let mut remove = form(3);
+        remove.rule_range = true;
+        remove.rule_time = "400".into();
+        assert_eq!(remove.rule().unwrap(), BaseRule::RemoveHit { lane: "soft-hitclap".into(), time_ms: 400 }, "a hidden range is not read");
+    }
+
+    /// R-UX-SHAREDBASE-SETS L6 and L7 in the window: an empty With says so, and in a short window
+    /// the question at the bottom of the body scrolls into view instead of hiding under the footer.
+    #[test]
+    fn kittest_the_window_shows_rule_errors_and_keeps_the_question_in_view() {
+        use crate::smoke_tests::{build_harness_with_size, copy_synthetic_multi_diff, open_copied_map};
+        use egui_kittest::kittest::Queryable;
+        let scratch = dawsu_test_support::Scratch::new("kittest-shared-base-feedback");
+        let (source, _) = copy_synthetic_multi_diff(&scratch);
+        let mut harness = build_harness_with_size(&scratch, egui::vec2(1600.0, 440.0));
+        open_copied_map(&mut harness, source);
+        harness.state_mut().shared_base.show_window();
+        harness.run_steps(3);
+        let click = |harness: &mut egui_kittest::Harness<'_, crate::Native>, label: &str| {
+            harness.query_all_by_label(label).last().unwrap_or_else(|| panic!("missing {label:?}")).click();
+            harness.run_steps(3);
+        };
+        click(&mut harness, "Capture this difficulty as the Base");
+        click(&mut harness, "Apply to all difficulties");
+        let confirm = harness.query_by_label("Apply to all").expect("the confirm button").rect();
+        let footer = harness.query_all_by_label("Close").last().expect("the footer").rect();
+        assert!(confirm.bottom() <= footer.top(), "the confirm button {confirm:?} is scrolled into view above the footer {footer:?}");
+        click(&mut harness, "Cancel");
+
+        click(&mut harness, "Rules");
+        {
+            let sb = &mut harness.state_mut().shared_base;
+            sb.rule_op = 1;
+            sb.rule_lane = "soft-hitclap".into();
+        }
+        harness.run_steps(2);
+        click(&mut harness, "Add rule");
+        assert!(harness.query_by_label("Choose the lane to replace it with.").is_some(), "an empty With says what to fix");
     }
 }
