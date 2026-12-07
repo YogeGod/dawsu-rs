@@ -1723,10 +1723,7 @@ pub fn show(
                 ) {
                     actions.push(Action::Solo(keys));
                 }
-                painter.text(Pos2::new(rect.left() + 92.0, mid), Align2::LEFT_CENTER, crate::lanes::folder_name(group), crate::theme::semibold(13.0), p.text);
-                let chip = Rect::from_min_size(Pos2::new(time_left - 28.0, mid - 9.0), egui::vec2(19.0, 18.0));
-                painter.rect_filled(chip, 9.0, egui::Color32::from_black_alpha(77));
-                painter.text(chip.center(), Align2::CENTER_CENTER, count.to_string(), crate::theme::semibold(11.0), p.secondary);
+                header_layout::paint_folder_label(&painter, rect.left(), time_left, mid, crate::lanes::folder_name(group), *count);
                 continue;
             }
             HeaderRow::Drum { name, index } => {
