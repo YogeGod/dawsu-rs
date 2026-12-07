@@ -30,6 +30,8 @@ The drum stem is a listening and waveform aid only. dawsu! never detects or plac
 
 ## 3. Keysounding Piano Roll, SoundFont / SFZ & MIDI
 
+![dawsu! Keysounding Piano Roll](../screenshots/keysounds.png)
+
 Click **Keysounds** on the ribbon (or **Map → Keysounds & VST3…**) to swap the main timeline area into the inline **Keysounding Piano Roll** (click **Hitsounds** on the ribbon to return):
 
 - **Instruments without extra plugins:** Click **Load SFZ / SF2…** to load any `.sfz` or `.sf2` SoundFont directly using dawsu!'s built-in sampler (including SoundFont preset selection), or click **Scan VST3 → Load VST3** to drive a VST3 instrument. You can also test `.sf2`/`.sfz` files in **Preferences → MIDI Input & VST3**.
