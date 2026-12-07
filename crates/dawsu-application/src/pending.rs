@@ -464,8 +464,7 @@ impl Presence {
                 continue;
             }
             if path.to_string_lossy().ends_with(MAKING) {
-                let old = entry
-                    .metadata()
+                let old = std::fs::metadata(&path)
                     .and_then(|m| m.modified())
                     .ok()
                     .and_then(|modified| modified.elapsed().ok())

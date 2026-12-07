@@ -101,7 +101,7 @@ pub fn find_lazer_external_edit(temp_dir: &Path) -> Option<PathBuf> {
             continue;
         };
         if name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
-            let mtime = entry.metadata().and_then(|m| m.modified().or_else(|_| m.created())).unwrap_or(std::time::UNIX_EPOCH);
+            let mtime = fs::metadata(&path).and_then(|m| m.modified().or_else(|_| m.created())).unwrap_or(std::time::UNIX_EPOCH);
             mounts.push((mtime, path));
         }
     }

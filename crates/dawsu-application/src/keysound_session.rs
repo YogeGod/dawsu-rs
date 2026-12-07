@@ -1238,8 +1238,8 @@ fn mapset_disk_bytes(folder: &Path) -> u64 {
         .into_iter()
         .flatten()
         .filter_map(|e| e.ok())
-        .filter_map(|e| e.metadata().ok())
-        .filter(|m| m.is_file())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| std::fs::metadata(e.path()).ok())
         .map(|m| m.len())
         .fold(0u64, u64::saturating_add)
 }
@@ -1288,7 +1288,7 @@ impl CreatedKeysoundsGuard {
         for (path, wav, prior) in self.created.drain(..).rev() {
             let result = match std::fs::read(&path) {
                 Ok(bytes) if bytes == wav => match prior {
-                    Some(old) => std::fs::write(&path, old),
+                    Some(old) => dawsu_foundation::safe_write::write_new(&path, &old).map_err(|dawsu_foundation::Error::Io { source, .. }| source),
                     None => std::fs::remove_file(&path),
                 },
                 Err(error) => Err(error),

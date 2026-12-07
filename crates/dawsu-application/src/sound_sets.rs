@@ -149,7 +149,10 @@ fn set_files(library: &Path) -> Vec<(PathBuf, std::fs::Metadata)> {
                 .flatten()
                 .filter_map(|entry| {
                     let path = entry.path();
-                    let metadata = entry.metadata().ok()?;
+                    if !entry.file_type().is_ok_and(|t| t.is_file()) {
+                        return None;
+                    }
+                    let metadata = std::fs::metadata(&path).ok()?;
                     (metadata.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dawsuset"))).then_some((path, metadata))
                 })
                 .collect()
@@ -285,7 +288,10 @@ fn library_target(library: &Path, source: &Path, bytes: &[u8], set: &SoundSet) -
         }
         for entry in std::fs::read_dir(&canonical).map_err(|e| e.to_string())?.flatten() {
             let path = entry.path();
-            let Ok(metadata) = entry.metadata() else { continue };
+            if !entry.file_type().is_ok_and(|t| t.is_file()) {
+                continue;
+            }
+            let Ok(metadata) = std::fs::metadata(&path) else { continue };
             if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dawsuset")) || !metadata.is_file() {
                 continue;
             }

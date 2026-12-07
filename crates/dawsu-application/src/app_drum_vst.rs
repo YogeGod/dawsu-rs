@@ -635,8 +635,8 @@ impl Application {
             .into_iter()
             .flatten()
             .filter_map(|e| e.ok())
-            .filter_map(|e| e.metadata().ok())
-            .filter(|m| m.is_file())
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .filter_map(|e| std::fs::metadata(e.path()).ok())
             .map(|m| m.len())
             .fold(0u64, u64::saturating_add);
         if plan.jobs.is_empty() {

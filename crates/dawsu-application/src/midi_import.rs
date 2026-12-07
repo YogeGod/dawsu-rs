@@ -389,7 +389,7 @@ pub fn export_midi_file(path: &Path, composer: &Composer, bpm: f64, keysounds: O
     let bytes = export_hitsounds_to_midi_bytes(composer, bpm, keysounds);
     let parsed = TimedMidi::parse(&bytes).map_err(|e| format!("MIDI encode error: {e}"))?;
     let note_count: usize = parsed.tracks.iter().map(|t| t.notes.len()).sum();
-    std::fs::write(path, bytes).map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+    dawsu_foundation::safe_write::write_new(path, &bytes).map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
     Ok(note_count)
 }
 
