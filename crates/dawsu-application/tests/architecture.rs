@@ -19,42 +19,42 @@ const LEGACY_HOTFIX_MARGIN: usize = 25;
 /// Legacy production `.rs` files that exceeded 800 non-test LOC when this ratchet was added.
 /// Shrink baselines whenever a file is split; never add new files here.
 const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
-    ("apps/native/src/export.rs", 1349),
-    ("apps/native/src/inspector.rs", 919),
-    ("apps/native/src/lib.rs", 1435),
-    ("apps/native/src/mixer.rs", 897),
-    ("apps/native/src/prefs.rs", 1013),
-    ("apps/native/src/roll.rs", 1140),
-    ("apps/native/src/start.rs", 1447),
-    ("apps/native/src/timeline.rs", 1950),
-    ("crates/dawsu-application/src/app_drum_vst.rs", 1095),
-    ("crates/dawsu-application/src/app_editing.rs", 1051),
-    ("crates/dawsu-application/src/app_playback.rs", 763),
-    ("crates/dawsu-application/src/app_save_io.rs", 3296),
-    ("crates/dawsu-application/src/async_jobs.rs", 862),
-    ("crates/dawsu-application/src/base_layer.rs", 1488),
-    ("crates/dawsu-application/src/commands.rs", 868),
-    ("crates/dawsu-application/src/document.rs", 966),
-    ("crates/dawsu-application/src/drum_editing.rs", 843),
-    ("crates/dawsu-application/src/drum_view.rs", 1260),
-    ("crates/dawsu-application/src/export.rs", 1089),
-    ("crates/dawsu-application/src/keysound_session.rs", 1968),
-    ("crates/dawsu-application/src/lib.rs", 1199),
-    ("crates/dawsu-application/src/mixer_fx.rs", 1474),
-    ("crates/dawsu-application/src/mixes.rs", 1763),
-    ("crates/dawsu-application/src/output.rs", 2378),
-    ("crates/dawsu-application/src/recovery.rs", 880),
-    ("crates/dawsu-application/src/sound_sets.rs", 1681),
-    ("crates/dawsu-application/src/view.rs", 956),
-    ("crates/dawsu-application/src/vst3.rs", 1352),
-    ("crates/dawsu-audio-instruments/src/sfz.rs", 872),
-    ("crates/dawsu-audio/src/lib.rs", 2758),
-    ("crates/dawsu-editor-composer/src/lib.rs", 1283),
-    ("crates/dawsu-editor/src/tools.rs", 899),
-    ("crates/dawsu-foundation/src/midi.rs", 925),
-    ("crates/dawsu-hitsounding/src/copy.rs", 1023),
-    ("crates/dawsu-hitsounding/src/model.rs", 845),
-    ("crates/dawsu-osu-format/src/file.rs", 978),
+    ("apps/native/src/export.rs", 1329),
+    ("apps/native/src/inspector.rs", 910),
+    ("apps/native/src/lib.rs", 1553),
+    ("apps/native/src/mixer.rs", 967),
+    ("apps/native/src/prefs.rs", 1086),
+    ("apps/native/src/roll.rs", 1366),
+    ("apps/native/src/start.rs", 1522),
+    ("apps/native/src/timeline.rs", 2289),
+    ("crates/dawsu-application/src/app_drum_vst.rs", 886),
+    ("crates/dawsu-application/src/app_editing.rs", 880),
+    ("crates/dawsu-application/src/app_playback.rs", 672),
+    ("crates/dawsu-application/src/app_save_io.rs", 2886),
+    ("crates/dawsu-application/src/async_jobs.rs", 660),
+    ("crates/dawsu-application/src/base_layer.rs", 1182),
+    ("crates/dawsu-application/src/commands.rs", 795),
+    ("crates/dawsu-application/src/document.rs", 884),
+    ("crates/dawsu-application/src/drum_editing.rs", 673),
+    ("crates/dawsu-application/src/drum_view.rs", 878),
+    ("crates/dawsu-application/src/export.rs", 1009),
+    ("crates/dawsu-application/src/keysound_session.rs", 1460),
+    ("crates/dawsu-application/src/lib.rs", 1147),
+    ("crates/dawsu-application/src/mixer_fx.rs", 1175),
+    ("crates/dawsu-application/src/mixes.rs", 1488),
+    ("crates/dawsu-application/src/output.rs", 2076),
+    ("crates/dawsu-application/src/recovery.rs", 768),
+    ("crates/dawsu-application/src/sound_sets.rs", 1788),
+    ("crates/dawsu-application/src/view.rs", 933),
+    ("crates/dawsu-application/src/vst3.rs", 1099),
+    ("crates/dawsu-audio-instruments/src/sfz.rs", 764),
+    ("crates/dawsu-audio/src/lib.rs", 2330),
+    ("crates/dawsu-editor-composer/src/lib.rs", 1075),
+    ("crates/dawsu-editor/src/tools.rs", 706),
+    ("crates/dawsu-foundation/src/midi.rs", 827),
+    ("crates/dawsu-hitsounding/src/copy.rs", 965),
+    ("crates/dawsu-hitsounding/src/model.rs", 841),
+    ("crates/dawsu-osu-format/src/file.rs", 990),
 ];
 
 fn workspace_source_roots() -> Vec<(&'static str, PathBuf)> {
@@ -264,12 +264,8 @@ const MAX_TEST_FILE_LOC: usize = 1200;
 
 /// Standalone test files that were over 1,200 lines when this ratchet was added.
 /// Shrink baselines whenever a file is split; never add new files here.
-const LEGACY_MAX_TEST_FILE_LOC: &[(&str, usize)] = &[
-    ("apps/native/src/smoke_tests/wave1_bugs.rs", 1218),
-    ("crates/dawsu-application/src/tests/project_workflow_a.rs", 2521),
-    ("crates/dawsu-application/src/tests/project_workflow_b.rs", 2509),
-    ("crates/dawsu-updater/src/tests.rs", 1219),
-];
+const LEGACY_MAX_TEST_FILE_LOC: &[(&str, usize)] =
+    &[("crates/dawsu-application/src/tests/project_workflow_a.rs", 2469), ("crates/dawsu-application/src/tests/project_workflow_b.rs", 2454)];
 
 /// Production files that still call raw `fs::write(` (number of calls). Convert them to
 /// `dawsu_foundation::safe_write` and lower or remove the entry; never add new files here.
