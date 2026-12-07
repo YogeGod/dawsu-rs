@@ -349,6 +349,7 @@ mod tests {
             "kind": "add_note", "trackId": tid, "startMs": 1200.0, "endMs": 1300.0, "pitch": 60, "velocity": 100
         }))
         .unwrap();
+        crate::keysound_ops::settle_cue_clips(&app);
         assert!(!crate::keysound_ops::scheduled_keysound_cues(&app).is_empty(), "the open document has keysounds");
         app.muted.push(normal());
         app.solo.push(clap());

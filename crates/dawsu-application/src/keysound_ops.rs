@@ -6,7 +6,7 @@ use dawsu_audio::{AudioClip, STRIP_HITSOUNDS, ScheduledSound};
 use dawsu_keysounding::{KeysoundDocument, KeysoundNote};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
 /// Returns whether any keysound track is currently soloed while Keysounds playback is active.
 pub(crate) fn has_keysound_solo(app: &Application) -> bool {
@@ -87,22 +87,52 @@ fn cue_bucket_ms(dur_ms: f64) -> u32 {
 /// Clips not used by the latest cue build are dropped, oldest first, past this many bytes.
 const CUE_CLIP_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
+/// A cue clip key: `(pitch, cue length ms)`.
+type ClipKey = (u8, u32);
+
+/// One background synthesis run: the keys it was given and where its clips arrive.
+#[derive(Debug)]
+struct SynthBatch {
+    keys: Vec<ClipKey>,
+    rx: mpsc::Receiver<(ClipKey, Arc<AudioClip>)>,
+}
+
 /// Synth clips for live Keysounds cues keyed by `(pitch, cue length ms)`, kept between
 /// `sync_audio` calls so an edit only synthesizes the clips it newly needs. The synth has no
 /// settings (full velocity; gain is applied per cue), so a key always means the same clip.
 /// Clips the latest build uses are always kept; unused ones are dropped past `cap_bytes`.
+/// A build never synthesizes: missing clips go to a background worker, and the cues that need
+/// them are left out until `Application::poll_keysound_cue_clips` drains them and resyncs.
 #[derive(Debug)]
 pub(crate) struct CueClipCache {
-    clips: HashMap<(u8, u32), (Arc<AudioClip>, u64)>,
+    clips: HashMap<ClipKey, (Arc<AudioClip>, u64)>,
     bytes: usize,
     build: u64,
     cap_bytes: usize,
+    /// Clips received from the worker (counted on arrival, so a test can wait and then count).
     synthesized: u64,
+    /// Keys a worker is synthesizing, with the build that asked for them.
+    pending: HashMap<ClipKey, u64>,
+    /// Keys the current build misses that no worker has yet.
+    misses: Vec<ClipKey>,
+    batches: Vec<SynthBatch>,
+    /// Clips arrived that no cue build has used yet: playback needs a resync.
+    unsynced: bool,
 }
 
 impl Default for CueClipCache {
     fn default() -> Self {
-        Self { clips: HashMap::new(), bytes: 0, build: 0, cap_bytes: CUE_CLIP_CACHE_BYTES, synthesized: 0 }
+        Self {
+            clips: HashMap::new(),
+            bytes: 0,
+            build: 0,
+            cap_bytes: CUE_CLIP_CACHE_BYTES,
+            synthesized: 0,
+            pending: HashMap::new(),
+            misses: Vec::new(),
+            batches: Vec::new(),
+            unsynced: false,
+        }
     }
 }
 
@@ -111,36 +141,49 @@ impl CueClipCache {
         clip.samples.len() * std::mem::size_of::<f32>()
     }
 
-    /// Drops every clip, for when no cue build will use them (Keysounds playback off).
+    /// Drops every clip, for when no cue build will use them (Keysounds playback off). Running
+    /// workers are cut off, so a late clip cannot fill the cache again.
     fn clear(&mut self) {
         self.clips.clear();
         self.bytes = 0;
+        self.pending.clear();
+        self.misses.clear();
+        self.batches.clear();
+        self.unsynced = false;
     }
 
-    /// Starts a cue build: clips not fetched before `finish_build` count as unused.
+    /// Starts a cue build: takes in finished clips first (this build uses every clip that has
+    /// arrived, so no resync is owed for them); clips not fetched before `finish_build` count as
+    /// unused.
     fn start_build(&mut self) {
+        self.drain();
+        self.unsynced = false;
         self.build += 1;
     }
 
-    fn get(&mut self, pitch: u8, len_ms: u32) -> Arc<AudioClip> {
+    /// The clip for a key, or `None` when it is not synthesized yet (then a worker gets it at
+    /// `finish_build`). Never synthesizes on the calling thread.
+    fn get(&mut self, pitch: u8, len_ms: u32) -> Option<Arc<AudioClip>> {
         let build = self.build;
         if let Some((clip, used)) = self.clips.get_mut(&(pitch, len_ms)) {
             *used = build;
-            return clip.clone();
+            return Some(clip.clone());
         }
-        let clip = crate::keysound_session::synth_note_clip(pitch, 127, f64::from(len_ms));
-        self.synthesized += 1;
-        self.bytes += Self::clip_bytes(&clip);
-        self.clips.insert((pitch, len_ms), (clip.clone(), build));
-        clip
+        if let std::collections::hash_map::Entry::Vacant(slot) = self.pending.entry((pitch, len_ms)) {
+            slot.insert(build);
+            self.misses.push((pitch, len_ms));
+        }
+        None
     }
 
-    /// Drops unused clips, least recently used first, until the cache fits `cap_bytes`.
+    /// Sends this build's misses to a background worker, then drops unused clips, least
+    /// recently used first, until the cache fits `cap_bytes`.
     fn finish_build(&mut self) {
+        self.spawn_worker();
         if self.bytes <= self.cap_bytes {
             return;
         }
-        let mut unused: Vec<((u8, u32), u64)> = self.clips.iter().filter(|(_, (_, used))| *used < self.build).map(|(key, (_, used))| (*key, *used)).collect();
+        let mut unused: Vec<(ClipKey, u64)> = self.clips.iter().filter(|(_, (_, used))| *used < self.build).map(|(key, (_, used))| (*key, *used)).collect();
         unused.sort_by_key(|&(_, used)| used);
         for (key, _) in unused {
             if self.bytes <= self.cap_bytes {
@@ -151,13 +194,76 @@ impl CueClipCache {
             }
         }
     }
+
+    fn spawn_worker(&mut self) {
+        if self.misses.is_empty() {
+            return;
+        }
+        let keys = std::mem::take(&mut self.misses);
+        let (tx, rx) = mpsc::channel();
+        let work = keys.clone();
+        let spawned = std::thread::Builder::new().name("keysound-cue-synth".into()).spawn(move || {
+            for (pitch, len_ms) in work {
+                let clip = crate::keysound_session::synth_note_clip(pitch, 127, f64::from(len_ms));
+                if tx.send(((pitch, len_ms), clip)).is_err() {
+                    return; // the cache was cleared: nobody wants the rest
+                }
+            }
+        });
+        if spawned.is_ok() {
+            self.batches.push(SynthBatch { keys, rx });
+        } else {
+            // No worker: forget the keys so a later build asks again.
+            for key in &keys {
+                self.pending.remove(key);
+            }
+        }
+    }
+
+    /// Takes in every clip the workers have finished. A worker that is done (or panicked) is
+    /// dropped and its keys that never arrived stop counting as pending, so a later build asks
+    /// for them again.
+    fn drain(&mut self) {
+        let mut i = 0;
+        while i < self.batches.len() {
+            let finished = loop {
+                match self.batches[i].rx.try_recv() {
+                    Ok((key, clip)) => {
+                        let Some(asked_by) = self.pending.remove(&key) else { continue };
+                        self.synthesized += 1;
+                        self.bytes += Self::clip_bytes(&clip);
+                        if let Some((old, _)) = self.clips.insert(key, (clip, asked_by)) {
+                            self.bytes -= Self::clip_bytes(&old);
+                        }
+                        self.unsynced = true;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break false,
+                    Err(mpsc::TryRecvError::Disconnected) => break true,
+                }
+            };
+            if finished {
+                let batch = self.batches.swap_remove(i);
+                for key in &batch.keys {
+                    self.pending.remove(key);
+                }
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    /// Whether a worker is still running.
+    fn busy(&self) -> bool {
+        !self.batches.is_empty()
+    }
 }
 
 /// Builds scheduled transport playback cues for all audible, non-muted keysound notes when
-/// Keysounds playback is active. Uses purely non-blocking cached synthesis (never disk/VST3 I/O).
-/// Synthesizes full-velocity normalized clips keyed by `(pitch, dur_bucket)`, kept in
-/// `CueClipCache` between calls, and applies note velocity once via `ScheduledSound::gain` as
-/// one-shots (`end_ms: None`, never looped).
+/// Keysounds playback is active. Never synthesizes or does disk/VST3 I/O on the calling thread:
+/// full-velocity normalized clips keyed by `(pitch, dur_bucket)` come from `CueClipCache`, and a
+/// note whose clip is not ready yet is left out while a background worker synthesizes it
+/// (`Application::poll_keysound_cue_clips` resyncs when it is done). Note velocity is applied
+/// once via `ScheduledSound::gain`, as one-shots (`end_ms: None`, never looped).
 pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> {
     if !app.keysounds_playback {
         return Vec::new();
@@ -179,7 +285,7 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
             let end_ms = sounding_ends.get(note_index).copied().unwrap_or(note.end_ms);
             let dur_ms = (end_ms - start_ms).clamp(40.0, CUE_MAX_MS);
             let dur_bucket = cue_bucket_ms(dur_ms);
-            let clip = cache.get(note.pitch, dur_bucket);
+            let Some(clip) = cache.get(note.pitch, dur_bucket) else { continue };
             let gain = (f32::from(note.velocity) / 127.0).clamp(0.05, 1.0) * 0.8;
             cues.push(ScheduledSound { at_ms: start_ms, end_ms: None, clip, gain, strip_id: STRIP_HITSOUNDS });
         }
@@ -187,6 +293,26 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
     cache.finish_build();
     cues
 }
+
+/// Test helper: runs a cue build, waits until its background clips are in, then returns, so
+/// the next build has every clip.
+#[cfg(test)]
+pub(crate) fn settle_cue_clips(app: &Application) {
+    let _ = scheduled_keysound_cues(app);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        {
+            let mut cache = app.keysound_cue_clips.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            cache.drain();
+            if !cache.busy() {
+                return;
+            }
+        }
+        assert!(std::time::Instant::now() < deadline, "keysound cue clips never arrived");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 
 impl Application {
     /// Enables or disables live Keysounds transport playback (synced with the native Keysounds
@@ -208,6 +334,29 @@ impl Application {
         }
         self.sync_audio();
         self.bump_view_revision();
+    }
+
+    /// Called from `poll`: takes in live Keysounds cue clips the background worker finished and,
+    /// once every requested clip is in, resyncs playback so the cues left out meanwhile sound.
+    /// Returns whether it resynced.
+    pub(crate) fn poll_keysound_cue_clips(&mut self) -> bool {
+        let done = {
+            let mut cache = self.keysound_cue_clips.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !cache.busy() && !cache.unsynced {
+                return false;
+            }
+            cache.drain();
+            let done = !cache.busy() && cache.unsynced;
+            if done {
+                cache.unsynced = false;
+            }
+            done
+        };
+        if done && self.keysounds_playback {
+            self.sync_audio();
+            return true;
+        }
+        false
     }
 
     /// The keysound track's 'Use sustain pedal' switch, or `None` when the track is gone.
@@ -279,6 +428,7 @@ mod tests {
         .unwrap();
 
         // Both tracks audible -> 2 scheduled playback cues.
+        settle_cue_clips(&app);
         assert_eq!(scheduled_keysound_cues(&app).len(), 2);
 
         // Mute Track 1 -> cancels pending preview & drops Track 1 from scheduled cues.
@@ -324,6 +474,7 @@ mod tests {
         }))
         .unwrap();
 
+        settle_cue_clips(&app);
         let cues = scheduled_keysound_cues(&app);
         assert_eq!(cues.len(), 2);
         assert!(cues.iter().all(|c| c.end_ms.is_none()), "keysound cues must be one-shots, not looped slides");
@@ -363,6 +514,7 @@ mod tests {
             dawsu_keysounding::SustainSpan { start_ms: 9400.0, end_ms: 30000.0 },
         ];
 
+        settle_cue_clips(&app);
         let mut cues = scheduled_keysound_cues(&app);
         cues.sort_by(|a, b| a.at_ms.total_cmp(&b.at_ms));
         assert_eq!(cues.len(), 3);
@@ -403,6 +555,7 @@ mod tests {
         }
         let synthesized = |app: &Application| app.keysound_cue_clips.lock().unwrap().synthesized;
         let before = synthesized(&app);
+        settle_cue_clips(&app);
         let first = scheduled_keysound_cues(&app);
         assert_eq!(synthesized(&app) - before, 2, "one clip per (pitch, length)");
         let second = scheduled_keysound_cues(&app);
@@ -424,6 +577,60 @@ mod tests {
         app.set_keysounds_playback(false);
         let cache = app.keysound_cue_clips.lock().unwrap();
         assert!(cache.clips.is_empty() && cache.bytes == 0);
+    }
+
+    #[test]
+    fn a_cue_build_with_missing_clips_returns_at_once_and_resyncs_when_the_worker_is_done() {
+        let scratch = Scratch::new("keysound-ops-cue-synth-worker");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.set_keysounds_playback(true);
+        let r = app.keysounds_action(&json!({ "kind": "add_track", "name": "Piano" })).unwrap();
+        let tid = r["activeTrackId"].as_u64().unwrap();
+        for (start, pitch) in [(0.0, 60), (500.0, 64)] {
+            app.keysounds_action(&json!({
+                "kind": "add_note", "trackId": tid, "startMs": start, "endMs": start + 300.0, "pitch": pitch, "velocity": 100
+            }))
+            .unwrap();
+        }
+        let wait_for_resync = |app: &mut Application| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !app.poll_keysound_cue_clips() {
+                assert!(std::time::Instant::now() < deadline, "the worker never finished");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        };
+
+        // Every clip missing: the build leaves the notes out and synthesizes nothing itself.
+        let before = app.keysound_cue_clips.lock().unwrap().synthesized;
+        assert!(scheduled_keysound_cues(&app).is_empty(), "no cue waits for a clip");
+        {
+            let cache = app.keysound_cue_clips.lock().unwrap();
+            assert!(cache.clips.is_empty(), "nothing was synthesized on the calling thread");
+            assert_eq!(cache.pending.len(), 2, "both clips went to the worker");
+            assert!(cache.busy());
+        }
+        // A second build while the worker runs asks for no clip twice.
+        let _ = scheduled_keysound_cues(&app);
+        assert_eq!(app.keysound_cue_clips.lock().unwrap().batches.len(), 1);
+
+        // Poll takes the clips in and resyncs once; the next build has every cue.
+        wait_for_resync(&mut app);
+        assert_eq!(app.keysound_cue_clips.lock().unwrap().synthesized - before, 2);
+        assert!(!app.poll_keysound_cue_clips(), "one resync per finished batch");
+        assert_eq!(scheduled_keysound_cues(&app).len(), 2);
+        assert_eq!(app.keysound_cue_clips.lock().unwrap().synthesized - before, 2, "kept clips are not made again");
+
+        // Playback off while a worker runs: its late clips never fill the freed cache.
+        app.keysounds_action(&json!({
+            "kind": "add_note", "trackId": tid, "startMs": 1000.0, "endMs": 1300.0, "pitch": 67, "velocity": 100
+        }))
+        .unwrap();
+        let _ = scheduled_keysound_cues(&app);
+        app.set_keysounds_playback(false);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!app.poll_keysound_cue_clips());
+        let cache = app.keysound_cue_clips.lock().unwrap();
+        assert!(cache.clips.is_empty() && cache.bytes == 0 && cache.pending.is_empty() && !cache.busy());
     }
 
     /// The roll reads the active track's pedal holds from the answer by these key names
@@ -456,7 +663,10 @@ mod tests {
         .unwrap();
         let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
         track.sustain_spans = vec![dawsu_keysounding::SustainSpan { start_ms: 150.0, end_ms: 800.0 }];
-        let cue_len = |app: &Application| scheduled_keysound_cues(app)[0].clip.samples.len();
+        let cue_len = |app: &Application| {
+            settle_cue_clips(app);
+            scheduled_keysound_cues(app)[0].clip.samples.len()
+        };
         let held = crate::keysound_session::synth_note_clip(60, 127, 700.0).samples.len();
         let own = crate::keysound_session::synth_note_clip(60, 127, 100.0).samples.len();
         assert_eq!(app.keysound_sustain_pedal(tid), Some(true));
@@ -581,6 +791,7 @@ mod tests {
         }))
         .unwrap();
 
+        settle_cue_clips(&app);
         assert_eq!(app.scheduled_sounds(app.document().unwrap()).len(), 4);
         assert_eq!(count_at(&app, 500.0), 1);
         assert_eq!(count_at(&app, 1200.0), 1);
@@ -671,6 +882,7 @@ mod tests {
         arm_sync_sentinel(&mut app);
         app.set_keysounds_playback(true);
         assert_synced(&app, "set_keysounds_playback(true) with solo retained");
+        settle_cue_clips(&app); // the clips were freed while playback was off
         assert_eq!(app.playback_song_gain(), 0.0);
         assert_eq!(app.scheduled_sounds(app.document().unwrap()).len(), 1);
         assert_eq!(count_at(&app, 500.0), 1);
@@ -682,6 +894,7 @@ mod tests {
         }))
         .unwrap();
         assert_synced(&app, "load_dawsuks");
+        settle_cue_clips(&app); // Track 2's clip was not built while Track 1 was soloed
         assert!(app.playback_song_gain() > 0.0);
         assert_eq!(app.scheduled_sounds(app.document().unwrap()).len(), 4);
     }

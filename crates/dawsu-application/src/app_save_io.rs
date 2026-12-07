@@ -1129,6 +1129,7 @@ impl Application {
         self.poll_media_preview();
         self.poll_stem_separation();
         self.poll_async_jobs();
+        self.poll_keysound_cue_clips();
         let clock_snap = self.clock_snapshot();
         let midi_events =
             self.midi_recorder.poll_with_snapshot(clock_snap, self.position_ms(), self.is_playing(), self.playback_speed, std::time::Instant::now());

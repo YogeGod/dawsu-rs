@@ -582,6 +582,7 @@ fn build_cues_appends_open_keysounds_for_any_hits() {
     let other = s.folder.parent().unwrap().join("Empty.osu");
     std::fs::write(&other, diff("Empty", 0, "")).unwrap();
     let other = Document::read(&other).unwrap();
+    crate::keysound_ops::settle_cue_clips(&app);
     let (sounds, _) = build_cues(&app, other.composer.hitsounds(), &[], |_| None);
     assert_eq!(sounds.iter().map(|s| s.at_ms).collect::<Vec<_>>(), [300.0]);
 
@@ -592,6 +593,7 @@ fn build_cues_appends_open_keysounds_for_any_hits() {
     wait_listen(&mut app);
     assert_eq!(times(&app), HARD_TIMES);
     app.set_keysounds_playback(true);
+    crate::keysound_ops::settle_cue_clips(&app);
     assert_eq!(times(&app), [300.0, 1000.0, 2000.0], "open hits and keysounds only");
 }
 
