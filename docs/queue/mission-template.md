@@ -123,6 +123,8 @@ names the file, so the owner can add it to the task.
   hard-to-reverse choice on a guess.
 - Everything else you decide yourself. Record each non-trivial assumption in the "Assumptions" section of
   `track-result.md`: one line with what you assumed, why, and how to change it if it is wrong.
+- When your build differs from what a mission point or acceptance criterion says, list it under "Deviations"
+  with the point number and why, and ask the owner if users see the difference.
 
 **Git:** `prepare-track` runs `git checkout -B <BRANCH> <base>`; HEAD must be <HEAD> or newer.
 - Commit only on your own branch with `git commit -- <files>` (new files: `git add` first), in strict `&&` chains
@@ -171,6 +173,10 @@ names the file, so the owner can add it to the task.
 
 **Client code:** follow the project's architecture rules (see <CLIENT_INSTRUCTIONS_FILE>`architectureRules` in `queue.config.json`).
 Pure logic goes where it can be unit tested. No secrets or personal data in logs or error messages.
+Before writing a helper, rule or draw routine, search the codebase (`grep -rn` on its key names) and reuse or
+extend an existing one rather than writing a second copy; when two call sites need it, move it into one shared function.
+When you set or reuse UI-visible state (status text, a pref, a mode flag), grep its other writers and screens: no later
+write may hide your value, and each screen that uses it shows its toggle and indicator.
 <!-- /class -->
 
 **Gates** (`ravenseat gates`; NEVER write your own check script; one line per gate, and `--log` writes the full
