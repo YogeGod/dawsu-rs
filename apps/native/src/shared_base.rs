@@ -138,6 +138,8 @@ pub struct SharedBase {
     shown_ask: Option<Ask>,
     notice: String,
     error: String,
+    /// The error last shown, so a new one scrolls into view once.
+    shown_error: String,
 }
 
 impl SharedBase {
@@ -161,7 +163,11 @@ impl SharedBase {
                 self.notice = notice(&value);
                 self.error.clear();
             }
-            Err(error) => self.error = error,
+            Err(error) => {
+                self.error = error;
+                // The same error again after a fix attempt scrolls into view again.
+                self.shown_error.clear();
+            }
         }
     }
 
@@ -340,6 +346,7 @@ impl SharedBase {
                                     Err(error) => {
                                         self.notice.clear();
                                         self.error = error;
+                                        self.shown_error.clear();
                                     }
                                 }
                             }
@@ -459,8 +466,13 @@ impl SharedBase {
                         ui.label(RichText::new(&self.notice).small().color(crate::theme::palette().play));
                     }
                     if !self.error.is_empty() {
-                        ui.label(RichText::new(&self.error).small().color(crate::theme::palette().error));
+                        let label = ui.label(RichText::new(&self.error).small().color(crate::theme::palette().error));
+                        // Below a long rule list the error can sit under the visible part of the body.
+                        if self.shown_error != self.error {
+                            label.scroll_to_me(Some(egui::Align::Max));
+                        }
                     }
+                    self.shown_error.clone_from(&self.error);
                     if let Some(ask) = self.asking {
                         let (title, body, confirm) = ask_text(ask, &status, others, leniency);
                         let p = crate::theme::palette();

@@ -244,7 +244,14 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut StemWindow
             ui.separator();
             ui.horizontal(|ui| {
                 // A stem belongs to the open difficulty's song: with none, loading it does nothing.
-                if crate::chrome::secondary_button(ui, "Load your own stem file…", has_doc && !is_running).clicked()
+                let load = crate::chrome::secondary_button(ui, "Load your own stem file…", has_doc && !is_running);
+                // Greyed out, it says why (a disabled secondary button still senses hover).
+                let load = match (has_doc, is_running) {
+                    (false, _) => load.on_hover_text("Open a difficulty first: a stem goes with its song."),
+                    (true, true) => load.on_hover_text("Wait until the separation finishes or cancel it."),
+                    (true, false) => load,
+                };
+                if load.clicked()
                     && let Some(file) = rfd::FileDialog::new().set_title("Pick a drum stem").add_filter("Audio", &["wav", "ogg", "mp3", "flac"]).pick_file()
                 {
                     app.load_drum_stem(file);

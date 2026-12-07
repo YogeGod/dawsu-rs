@@ -140,13 +140,14 @@ pub fn step_playhead(app: &mut dawsu_application::Application, scene: &SceneSnap
     }
 }
 
-/// The Coverage section's badge. It names coverage, because the Objects bar's "N issues" also
-/// counts conflicts and is a different number.
+/// The Coverage section's badge beside its "Coverage" title: "N things to check", as the chord
+/// check says it, so it neither repeats the title nor reads like the Objects bar's "N issues",
+/// which also counts conflicts and is a different number.
 pub fn badge_text(count: usize) -> String {
     match count {
         0 => "All clear".into(),
-        1 => "1 coverage issue".into(),
-        n => format!("{n} coverage issues"),
+        1 => "1 thing to check".into(),
+        n => format!("{n} things to check"),
     }
 }
 
@@ -227,10 +228,11 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    /// R-UX-SHAREDBASE-SETS L5: the Coverage badge never reads like the Objects bar's issue count.
+    /// R-UX-SHAREDBASE-SETS L5: the Coverage badge never reads like the Objects bar's issue count,
+    /// and it does not repeat the "Coverage" title beside it (review R-S4 L3).
     #[test]
-    fn the_coverage_badge_names_coverage() {
-        assert_eq!([badge_text(0), badge_text(1), badge_text(3)], ["All clear", "1 coverage issue", "3 coverage issues"]);
+    fn the_coverage_badge_neither_repeats_its_title_nor_reads_like_the_issue_count() {
+        assert_eq!([badge_text(0), badge_text(1), badge_text(3)], ["All clear", "1 thing to check", "3 things to check"]);
     }
 
     fn id(issue: &Issue) -> String {
