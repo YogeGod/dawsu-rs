@@ -286,7 +286,7 @@ pub fn handle_lane_reorder(
     }
 
     // Begin pending reorder when primary-pressing on a movable lane header's drag zone
-    // (number/tile strip left of M/S, or the lane name zone clear of M/S, fold arrow, VST, pads, +/-).
+    // (number/tile strip left of M/S, or the lane name zone clear of M/S, fold arrow, VST, +/-).
     // Alt+click is reserved for opening the Track Color popover and never starts a reorder drag.
     if drag_state.is_none()
         && pressed

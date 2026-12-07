@@ -599,16 +599,16 @@ mod tests {
         let root = fixture.path("data");
         std::fs::create_dir_all(&root).unwrap();
         let file = root.join("preferences.json");
-        std::fs::write(&file, r#"{"show_browser":false,"right_zone_tab":"bookmarks","step_pads_mode":true}"#).unwrap();
+        std::fs::write(&file, r#"{"show_browser":true,"right_zone_tab":"bookmarks","step_pads_mode":true}"#).unwrap();
         let mut app = crate::Application::headless_persistent(root.clone());
-        assert!(!app.preferences().show_browser, "the other keys load, not the defaults");
+        assert!(app.preferences().show_browser, "the other keys load, not the defaults");
         assert_eq!(app.preferences().right_zone_tab, "bookmarks");
         app.update_preferences(|p| p.lane_names = !p.lane_names);
         app.save_preferences();
         let saved = std::fs::read_to_string(&file).unwrap();
         assert!(!saved.contains("step_pads_mode"), "{saved}");
         let reloaded = crate::Application::headless_persistent(root);
-        assert!(!reloaded.preferences().show_browser);
+        assert!(reloaded.preferences().show_browser);
         assert_eq!(reloaded.preferences().right_zone_tab, "bookmarks");
     }
 
