@@ -3,10 +3,11 @@
 //! two never drift apart, and the controls at the header's end that it places.
 //!
 //! The header's start is fixed: the number strip, the kind tile, M and S, and a family's fold
-//! arrow. Its end is filled right to left: −, +, the beat step pads and the VST tag. − and the VST
-//! tag always show; the step pads and + only when they fit before the fixed start (+ gives way
-//! first). On a narrow header they are left out rather than drawn over M and S, where a click on
-//! M or S used to toggle a hit (UX review M1).
+//! arrow. Its end is filled right to left: −, +, the beat step pads and the VST tag. The VST tag
+//! always shows, and − on every lane but a family's main lane too narrow for −, the tag and the
+//! fold arrow (there − gives way). The step pads and + show only when they fit before the fixed
+//! start (+ gives way first). On a narrow header they are left out rather than drawn over M and
+//! S, where a click on M or S used to toggle a hit (UX review M1).
 
 use super::{Action, Row, step_pads};
 use dawsu_application::Application;
@@ -41,24 +42,29 @@ pub struct HeaderSlots {
 /// Lays out the header of `row` between `left` (the header's left edge) and `time_left` (where
 /// the timeline starts). `step_pads` is View › Step pads.
 ///
-/// − and the VST tag are always shown: the tag is the lane's only drum VST3 bypass control and
-/// its only routed or bypassed sign. The step pads come next when they fit, and + gives way first
-/// (the lane menu adds a layer too). On a family's main lane too narrow for −, the tag and the fold
-/// arrow, the arrow gives way (View › Collapse sample layers still folds the layers).
+/// The VST tag is always shown: it is the lane's only drum VST3 bypass control and its only routed
+/// or bypassed sign. − shows too, except on a family's main lane too narrow for −, the tag and the
+/// fold arrow: there − gives way, as the lane menu removes the lane too (owner decision
+/// R-UX-TIMELINE, 2026-12-06). Only a header too narrow for the tag and the arrow alone loses the
+/// arrow (View › Collapse sample layers still folds the layers). The step pads come next when they
+/// fit, and + gives way first (the lane menu adds a layer too).
 pub fn header_slots(left: f32, time_left: f32, row: &Row, step_pads: bool) -> HeaderSlots {
     let indent = if row.layer { -8.0 } else { 0.0 };
+    let vst_w = if row.vst.is_some() { VST_W } else { 0.0 };
     let mut right = time_left - 4.0;
-    let minus = row.remove.map(|_| {
+    let arrow_fits = |minus_w: f32| right - minus_w - vst_w >= left + 134.0 + GAP;
+    let minus_gives_way = row.family_head && row.family.is_some() && !arrow_fits(MINUS_W) && arrow_fits(0.0);
+    let minus = row.remove.filter(|_| !minus_gives_way).map(|_| {
         right -= MINUS_W;
         right
     });
-    let room = right - if row.vst.is_some() { VST_W } else { 0.0 };
+    let room = right - vst_w;
     let head = row.family_head && room >= left + 134.0 + GAP;
     let arrow = (head && row.family.is_some()).then_some(left + 120.0);
     // The fixed start ends after S (24 px from its left edge at 90), or after the fold arrow.
     let fixed_end = if head { left + 134.0 } else { left + 114.0 + indent } + GAP;
     let pads_fit = step_pads && room - PADS_W >= fixed_end;
-    let plus_fit = row.can_add_layer && room - if pads_fit { PADS_W } else { 0.0 } - PLUS_W >= fixed_end;
+    let plus_fit = row.can_add_layer && !minus_gives_way && room - if pads_fit { PADS_W } else { 0.0 } - PLUS_W >= fixed_end;
     // Right to left: −, +, the step pads, the VST tag.
     let mut place = |fits: bool, w: f32| {
         fits.then(|| {
@@ -71,6 +77,43 @@ pub fn header_slots(left: f32, time_left: f32, row: &Row, step_pads: bool) -> He
     let vst = place(row.vst.is_some(), VST_W);
     let name_left = left + indent + if head { 134.0 } else { 116.0 };
     HeaderSlots { mute: left + 62.0 + indent, solo: left + 90.0 + indent, minus, plus, pads, vst, arrow, name_left, name_right: (right - 2.0).max(name_left) }
+}
+
+/// Where a sample-set folder row puts its name and its lane count: the count has its own slot at
+/// the header's end and the name ends before it, cut short with "…" when it does not fit (at a
+/// 1000 px window "Normal set" ran into its count).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FolderSlots {
+    pub name_left: f32,
+    pub name_right: f32,
+    /// The count's rounded box.
+    pub count: Rect,
+}
+
+/// Lays out a folder row between `left` and `time_left` around the vertical centre `mid`.
+pub fn folder_slots(left: f32, time_left: f32, mid: f32, count: usize) -> FolderSlots {
+    let count_w = if count >= 10 { 25.0 } else { 19.0 };
+    let count = Rect::from_min_size(Pos2::new(time_left - 9.0 - count_w, mid - 9.0), egui::vec2(count_w, 18.0));
+    let name_left = left + 92.0;
+    FolderSlots { name_left, name_right: (count.left() - 6.0).max(name_left), count }
+}
+
+/// The folder name laid out to end at `slots.name_right`.
+fn folder_name_galley(painter: &egui::Painter, slots: &FolderSlots, name: &str, color: egui::Color32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(name.to_owned(), crate::theme::semibold(13.0), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(slots.name_right - slots.name_left);
+    painter.layout_job(job)
+}
+
+/// Draws a folder row's name and its lane count where `folder_slots` puts them.
+#[allow(dead_code, reason = "wired into timeline.rs by the orchestrator (WIRE line of R-S5)")]
+pub fn paint_folder_label(painter: &egui::Painter, left: f32, time_left: f32, mid: f32, name: &str, count: usize) {
+    let p = crate::theme::palette();
+    let slots = folder_slots(left, time_left, mid, count);
+    let galley = folder_name_galley(painter, &slots, name, p.text);
+    painter.galley(Pos2::new(slots.name_left, mid - galley.size().y / 2.0), galley, p.text);
+    painter.rect_filled(slots.count, 9.0, egui::Color32::from_black_alpha(77));
+    painter.text(slots.count.center(), Align2::CENTER_CENTER, count.to_string(), crate::theme::semibold(11.0), p.secondary);
 }
 
 /// Marks this frame as one where View › Step pads is on but a shown lane header had no room for
@@ -295,24 +338,44 @@ mod tests {
         }
     }
 
-    /// The VST tag is a lane's only drum VST3 bypass control: no header width may hide it, and −
-    /// stays beside it (reviewer M1, fix round 1).
+    /// The VST tag is a lane's only drum VST3 bypass control: no header width may hide it (reviewer
+    /// M1, fix round 1). − stays beside it on every lane but a family's main lane, where it gives
+    /// way to the fold arrow on a narrow header (owner decision R-UX-TIMELINE, 2026-12-06).
     #[test]
-    fn the_vst_tag_and_minus_show_on_every_header_width() {
+    fn the_vst_tag_shows_on_every_header_width_and_minus_beside_it() {
         for width in [170.0, 190.0, 210.0, 230.0, 250.0] {
             for head in [false, true] {
                 for pads in [false, true] {
                     let s = header_slots(0.0, width, &row(true, true, true, head), pads);
-                    assert!(s.vst.is_some() && s.minus.is_some(), "{width} px, family head {head}, pads {pads}: {s:?}");
-                    let (vst, minus) = (s.vst.unwrap_or_default(), s.minus.unwrap_or_default());
-                    assert!(vst + 26.0 <= minus, "the tag (26 px) stays clear of −: {s:?}");
+                    assert!(s.vst.is_some(), "{width} px, family head {head}, pads {pads}: {s:?}");
+                    if head {
+                        assert!(s.arrow.is_some(), "a family's main lane keeps its fold arrow: {width} px, pads {pads}: {s:?}");
+                    } else {
+                        assert!(s.minus.is_some(), "{width} px, pads {pads}: {s:?}");
+                    }
+                    if let (Some(vst), Some(minus)) = (s.vst, s.minus) {
+                        assert!(vst + 26.0 <= minus, "the tag (26 px) stays clear of −: {s:?}");
+                    }
                 }
             }
         }
-        // A family's main lane at 170 px keeps − and the tag; the fold arrow gives way.
+    }
+
+    /// A family's main lane routed through the drum VST3 on a narrow header: − gives way (the lane
+    /// menu removes the lane too), the fold arrow and the VST tag stay (owner decision
+    /// R-UX-TIMELINE, 2026-12-06).
+    #[test]
+    fn minus_gives_way_to_the_fold_arrow_on_a_narrow_vst_family_head() {
         let s = header_slots(0.0, 170.0, &row(true, true, true, true), false);
-        assert_eq!(s.arrow, None, "{s:?}");
-        assert!(header_slots(0.0, 250.0, &row(true, true, true, true), false).arrow.is_some(), "a wide header keeps the arrow");
+        assert!(s.arrow.is_some() && s.vst.is_some() && s.minus.is_none(), "{s:?}");
+        let mid = header_slots(0.0, 190.0, &row(true, true, true, true), false);
+        assert!(mid.minus.is_some() || mid.plus.is_none(), "+ gives way before −: {mid:?}");
+        clear_of_start(&s, 0.0, true);
+        let wide = header_slots(0.0, 250.0, &row(true, true, true, true), false);
+        assert!(wide.arrow.is_some() && wide.vst.is_some() && wide.minus.is_some(), "a wide header keeps all three: {wide:?}");
+        // Lanes that are not a family's main lane keep −.
+        let plain = header_slots(0.0, 170.0, &row(true, true, true, false), false);
+        assert!(plain.minus.is_some() && plain.arrow.is_none(), "{plain:?}");
     }
 
     #[test]
@@ -339,6 +402,33 @@ mod tests {
         let s = header_slots(10.0, 260.0, &row(true, true, false, false), true);
         assert_eq!((s.minus, s.plus, s.pads), (Some(234.0), Some(216.0), Some(148.0)));
         assert_eq!((s.mute, s.solo, s.name_left, s.name_right), (72.0, 100.0, 126.0, 146.0));
+    }
+
+    /// At a 1000 px window "Normal set" ran into its lane count: the count has its own slot and
+    /// the name ends before it on every header width.
+    #[test]
+    fn a_folder_name_never_runs_into_its_lane_count() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let painter = ui.painter().clone();
+            let narrow = crate::timeline::header_width(1000.0);
+            for window in [900.0, 1000.0, 1200.0, 1600.0] {
+                let width = crate::timeline::header_width(window);
+                for (name, count) in [("Normal set", 2), ("Soft set", 12), ("Drum set", 4)] {
+                    let s = folder_slots(0.0, width, 20.0, count);
+                    let galley = folder_name_galley(&painter, &s, name, egui::Color32::WHITE);
+                    assert!(s.name_left + galley.size().x <= s.count.left(), "{window} px window: {name:?} ({}) runs into {count} at {:?}", galley.size().x, s.count);
+                    assert!(s.count.right() <= width, "the count stays in the header: {s:?}");
+                }
+            }
+            // The case the review saw: at 1000 px the whole name is wider than its slot.
+            let s = folder_slots(0.0, narrow, 20.0, 2);
+            let whole = painter.layout_no_wrap("Normal set".into(), crate::theme::semibold(13.0), egui::Color32::WHITE);
+            assert!(s.name_left + whole.size().x > s.count.left(), "the test covers a name that needs cutting short: {s:?}");
+        });
+        out.textures_delta.clear();
     }
 
     #[test]
