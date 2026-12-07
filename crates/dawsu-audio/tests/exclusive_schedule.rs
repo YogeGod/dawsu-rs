@@ -15,7 +15,10 @@
 //! is 8 kHz, so one frame is exactly 0.125 ms and the reloaded harness reaches the reload
 //! position with no floating-point drift against the oracle's seek.
 
-use dawsu_audio::{AudioClip, AudioEffectProcessor, FxInsertSpec, FxStripSpec, MixerFxGraph, RtBenchHarness, STRIP_DRY, STRIP_HITSOUNDS, STRIP_MASTER, STRIP_SONG, ScheduledSound};
+use dawsu_audio::{
+    AudioClip, AudioEffectProcessor, FxInsertSpec, FxStripSpec, MixerFxGraph, RtBenchHarness, STRIP_DRY, STRIP_HITSOUNDS, STRIP_MASTER, STRIP_SONG,
+    ScheduledSound,
+};
 use std::sync::Arc;
 
 /// Which mixer render path a harness uses.
