@@ -50,29 +50,33 @@ pub struct HeaderSlots {
 /// arrow (View › Collapse sample layers still folds the layers). The step pads come next when they
 /// fit, and + gives way first (the lane menu adds a layer too).
 ///
-/// The lane name comes before + and −: on a row without the step pads whose name span would be
-/// narrower than `MIN_NAME_W` (at a 180 px header every name was cut to a bare "…"), + gives way,
-/// then − when that lets the name reach `MIN_NAME_W` (on a family's main lane always). The lane
-/// menu still adds and removes.
+/// The lane name comes before + and −: on a row without the step pads whose name span is under
+/// `NAME_W` (at a 180 px header every name was cut to a bare "…"), + gives way, then −. − gives
+/// way only when the name then reaches `NAME_FLOOR_W` (on a family's main lane always), so a lane
+/// too narrow for any name keeps it. A family's main lane whose name already reaches
+/// `NAME_FLOOR_W` keeps + for its layers. The lane menu still adds and removes.
 pub fn header_slots(left: f32, time_left: f32, row: &Row, step_pads: bool) -> HeaderSlots {
-    let short = |s: &HeaderSlots| s.name_right - s.name_left < MIN_NAME_W;
+    let span = |s: &HeaderSlots| s.name_right - s.name_left;
     let full = layout_slots(left, time_left, row, step_pads, true, true);
-    if full.pads.is_some() || !short(&full) {
+    // A family's main lane whose name already shows a few characters keeps + for its layers.
+    if full.pads.is_some() || span(&full) >= NAME_W || (row.family_head && span(&full) >= NAME_FLOOR_W) {
         return full;
     }
     // The pads stay out from here on, so a freed slot goes to the name.
     let no_plus = layout_slots(left, time_left, row, false, false, true);
-    if !short(&no_plus) || no_plus.minus.is_none() {
+    if span(&no_plus) >= NAME_W || no_plus.minus.is_none() {
         return no_plus;
     }
     let bare = layout_slots(left, time_left, row, false, false, false);
     // A family's main lane already lets − give way to its fold arrow; it does for its name too.
-    if short(&bare) && !row.family_head { no_plus } else { bare }
+    if span(&bare) < NAME_FLOOR_W && !row.family_head { no_plus } else { bare }
 }
 
-/// The narrowest lane name span (`name_right - name_left`) + and − give way for: about four
-/// characters of a 13 px name ("Sof…", "Dru…") in the 6 px the painter keeps.
-const MIN_NAME_W: f32 = 40.0;
+/// The lane name span (`name_right - name_left`) + and − give way for: about four characters of
+/// a 13 px name ("Norm…", "Soft…") in the 6 px the painter keeps.
+const NAME_W: f32 = 54.0;
+/// The span below which − giving way is not worth it: still only two or three characters ("No…").
+const NAME_FLOOR_W: f32 = 40.0;
 
 /// `header_slots` with + (`plus_ok`) and − (`minus_ok`) allowed or left out.
 fn layout_slots(left: f32, time_left: f32, row: &Row, step_pads: bool, plus_ok: bool, minus_ok: bool) -> HeaderSlots {
@@ -368,7 +372,7 @@ mod tests {
     /// The VST tag is a lane's only drum VST3 bypass control: no header width may hide it (reviewer
     /// M1, fix round 1). − stays beside it on every lane but a family's main lane, where it gives
     /// way to the fold arrow on a narrow header (owner decision R-UX-TIMELINE, 2026-12-06), and on
-    /// any lane where − giving way lets the lane name reach `MIN_NAME_W` (R-UX-LANE-NAME-NARROW).
+    /// any lane where − giving way lets the lane name reach `NAME_FLOOR_W` (R-UX-LANE-NAME-NARROW).
     #[test]
     fn the_vst_tag_shows_on_every_header_width_and_minus_beside_it() {
         for width in [170.0, 190.0, 210.0, 230.0, 250.0] {
@@ -380,7 +384,7 @@ mod tests {
                         assert!(s.arrow.is_some(), "a family's main lane keeps its fold arrow: {width} px, pads {pads}: {s:?}");
                     } else {
                         assert!(
-                            s.minus.is_some() || s.name_right - s.name_left >= MIN_NAME_W,
+                            s.minus.is_some() || s.name_right - s.name_left >= NAME_FLOOR_W,
                             "− gives way only for a readable name: {width} px, pads {pads}: {s:?}"
                         );
                     }
@@ -482,21 +486,25 @@ mod tests {
                 job.wrap = egui::text::TextWrapping::truncate_at_width((s.name_right - s.name_left - 6.0).max(8.0));
                 painter.layout_job(job).rows[0].glyphs.iter().map(|g| g.chr).filter(|c| *c != '…').collect()
             };
-            for window in [900.0, 1000.0] {
-                let width = crate::timeline::header_width(window);
-                for pads in [false, true] {
-                    // A plain lane keeps about four characters, a family's main lane (beside its
-                    // fold arrow) more than a bare "…".
-                    for (head, least) in [(false, if window >= 1000.0 { 4 } else { 3 }), (true, 1)] {
+            // Every header width (170 to 250 px). With View › Step pads on, the pads do not fit
+            // below 200 px, so those rows lay out as with the pads off.
+            for width in (170..=250).map(|w| w as f32) {
+                for pads in if width < 200.0 { vec![false, true] } else { vec![false] } {
+                    // A plain lane keeps about four characters from a 180 px header on (three at
+                    // the 170 px floor); a family's main lane, beside its fold arrow, keeps two
+                    // from 180 px on and more than a bare "…" at 170 px.
+                    for (head, least) in [(false, if width >= 180.0 { 4 } else { 3 }), (true, if width >= 180.0 { 2 } else { 1 })] {
                         let mut lane = row(true, true, false, head);
                         lane.name = "Normal hitclap".into();
                         let s = header_slots(0.0, width, &lane, pads);
                         let text = shown(&s, &lane.name);
-                        assert!(text.chars().count() >= least, "{window} px window, head {head}, pads {pads}: {text:?} at {s:?}");
-                        assert!(s.plus.is_none(), "+ gives way first: {s:?}");
+                        assert!(text.chars().count() >= least, "{width} px header, head {head}, pads {pads}: {text:?} at {s:?}");
                         clear_of_start(&s, 0.0, head);
                         if head {
                             assert!(s.arrow.is_some(), "the fold arrow stays: {s:?}");
+                        }
+                        if width <= 180.0 {
+                            assert!(s.plus.is_none(), "+ gives way first: {s:?}");
                         }
                     }
                 }
@@ -513,7 +521,7 @@ mod tests {
     #[test]
     fn plus_and_minus_stay_where_the_name_has_room() {
         let wide = header_slots(0.0, 250.0, &row(true, true, false, false), false);
-        assert!(wide.plus.is_some() && wide.minus.is_some() && wide.name_right - wide.name_left >= MIN_NAME_W, "{wide:?}");
+        assert!(wide.plus.is_some() && wide.minus.is_some() && wide.name_right - wide.name_left >= NAME_W, "{wide:?}");
         let vst = header_slots(0.0, 180.0, &row(true, true, true, false), false);
         assert!(vst.minus.is_some() && vst.plus.is_none() && vst.vst.is_some(), "{vst:?}");
         let mid = header_slots(0.0, 200.0, &row(true, true, false, false), false);
