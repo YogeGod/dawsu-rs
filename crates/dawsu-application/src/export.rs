@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
 mod hitsound_only;
+pub(crate) mod published;
 pub(crate) mod volume_curves;
 
 fn default_true() -> bool {

@@ -59,6 +59,13 @@ pub(crate) fn on_document_changed(app: &mut Application, stop_voices: bool) {
     }
 }
 
+/// True when two paths name the same file, ignoring upper/lower case as the Windows and macOS
+/// file systems do, so a `[Keysounds]` name that differs from the open difficulty only in case
+/// still counts as the open difficulty.
+pub(crate) fn same_file_name(a: &std::path::Path, b: &std::path::Path) -> bool {
+    a == b || a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+}
+
 /// Longest live cue, as the bounce's clamp (`keysound_session/render.rs`), so a long pedal
 /// hold rings as long in playback as in the bounce.
 const CUE_MAX_MS: f64 = 10_000.0;

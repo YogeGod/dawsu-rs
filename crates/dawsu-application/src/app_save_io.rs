@@ -1505,15 +1505,7 @@ impl Application {
                 JobResult::Output(result) => match result {
                     Err(e) => {
                         self.export.pending_manifest = None;
-                        // A failed write may keep some of its sample files (a rollback that could
-                        // not remove them): mark those as published so the folder watch skips them.
-                        let publishing = std::mem::take(&mut self.export.publishing);
-                        let root = self.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf));
-                        let left: Vec<String> =
-                            publishing.into_iter().filter(|name| root.as_deref().is_some_and(|root| safe_child(root, name).is_ok_and(|path| path.is_file()))).collect();
-                        if !left.is_empty() {
-                            self.pending_published(&left, &[]);
-                        }
+                        self.publish_kept_after_failed_write();
                         if self.export.take_write(&Err(e.clone())) {
                             self.status = "Output did not complete".into();
                         } else {
@@ -1522,30 +1514,11 @@ impl Application {
                         }
                     }
                     Ok((count, tracking_warning, published, index_schema)) => {
-                        self.export.publishing.clear();
                         self.export.commit_pending_manifest(&self.data_root);
                         self.export.take_write(&Ok(count));
                         self.pending_published(&published, &[]);
                         // The folder watch skips the new mixes: their clips load here for a listen, with no lane and no edit.
-                        let root = self.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf));
-                        let mut unread = Vec::new();
-                        let fresh: Vec<&String> = published.iter().filter(|name| !self.samples.contains_key(&SampleIdentity::File(name.to_string()))).collect();
-                        for name in fresh {
-                            let clip = root
-                                .as_deref()
-                                .ok_or_else(|| "no mapset folder".to_string())
-                                .and_then(|root| safe_child(root, name))
-                                .and_then(|path| dawsu_audio::decode(&path).map_err(|e| e.to_string()));
-                            match clip {
-                                Ok(clip) => {
-                                    self.samples.insert(SampleIdentity::File(name.clone()), clip);
-                                }
-                                Err(_) => unread.push(name.clone()),
-                            }
-                        }
-                        if !unread.is_empty() {
-                            self.warnings.push(format!("Listen skips these new sample files because they could not be read: {}", unread.join(", ")));
-                        }
+                        self.load_published_clips(&published);
                         self.status = format!("Wrote {count} reviewed files with backups");
                         if let Some(warning) = tracking_warning {
                             self.warnings.push(warning);
@@ -2312,8 +2285,7 @@ impl Application {
         self.status = "Writing reviewed output…".into();
         self.bump_view_revision();
         let project_root = self.project_root.clone();
-        let mut published = plan.pending_names(); // New mixes too: the folder watch never takes them in as an edit.
-        published.extend(plan.mix_paths().filter_map(|path| path.file_name()?.to_str().map(str::to_owned)));
+        let published = crate::export::published::names(&plan); // The folder watch never takes these in as an edit.
         self.export.publishing = published.clone();
         std::thread::spawn(move || {
             let result = plan.apply(&backups, &|| cancel.load(Ordering::Relaxed)).map(|count| {
