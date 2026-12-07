@@ -251,24 +251,7 @@ pub fn show(
                     match selection {
                         Some(stamp) => {
                             chrome_divider(ui);
-                            let shown = short_stamp(stamp);
-                            let value = ui
-                                .vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 0.0;
-                                    ui.add_space(2.0);
-                                    let value = ui.add(egui::Label::new(RichText::new(&shown).size(13.0).color(p.text)).extend().sense(egui::Sense::click()));
-                                    ui.add(egui::Label::new(RichText::new("SELECTION").size(11.0).color(p.muted)).extend());
-                                    value
-                                })
-                                .inner;
-                            let tip = if shown == stamp {
-                                format!("Click to copy {stamp} for a mod post")
-                            } else {
-                                format!("{stamp}\nClick to copy it for a mod post")
-                            };
-                            if value.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {
-                                ui.ctx().copy_text(stamp.to_string());
-                            }
+                            selection_cell(ui, stamp);
                         }
                         None => cell(ui, "No selection", "SELECTION", 13.0, p.disabled),
                     }
@@ -277,6 +260,33 @@ pub fn show(
             });
         });
     });
+}
+
+/// The readout's SELECTION cell: a frameless button that copies the full modding timestamp and
+/// says so in a toast (IDEA-8).
+fn selection_cell(ui: &mut egui::Ui, stamp: &str) {
+    let p = crate::theme::palette();
+    let shown = short_stamp(stamp);
+    let value = ui
+        .vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.spacing_mut().button_padding = egui::Vec2::ZERO;
+            ui.add_space(2.0);
+            let value = ui.add(egui::Button::new(RichText::new(&shown).size(13.0).color(p.text)).frame(false));
+            ui.add(egui::Label::new(RichText::new("SELECTION").size(11.0).color(p.muted)).extend());
+            value
+        })
+        .inner;
+    let tip = if shown == stamp { format!("Click to copy {stamp} for a mod post") } else { format!("{stamp}\nClick to copy it for a mod post") };
+    if value.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {
+        ui.ctx().copy_text(stamp.to_string());
+        crate::toasts::show(copy_toast(stamp));
+    }
+}
+
+/// The toast after the SELECTION cell copied a modding timestamp.
+fn copy_toast(stamp: &str) -> crate::toasts::Input {
+    crate::toasts::Input { tone: "success", title: format!("Copied {stamp}"), body: "Paste it into your mod post.".into(), ..Default::default() }
 }
 
 /// The readout's 1 × 22 px dividers (`#2b2b30`).
@@ -372,6 +382,26 @@ mod tests {
         let shown = short_stamp(long);
         assert_eq!(shown, "00:42:123 (1,2,3,4,5,6,…) -");
         assert!(shown.chars().count() <= 28);
+    }
+
+    /// IDEA-8 fix round 1: the SELECTION cell is a button that copies the full stamp and says so.
+    #[test]
+    fn clicking_the_selection_cell_copies_the_stamp_and_shows_a_toast() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let stamp = "00:42:123 (1,2) -";
+        let mut stack = crate::toasts::Stack::default();
+        let mut harness = egui_kittest::Harness::new_ui(|ui| {
+            selection_cell(ui, stamp);
+            stack.ui(ui.ctx());
+        });
+        let cell = harness.get_by_label(stamp);
+        assert_eq!(cell.accesskit_node().role(), eframe::egui::accesskit::Role::Button);
+        cell.click();
+        harness.step();
+        let copied = harness.output().platform_output.commands.iter().any(|c| matches!(c, eframe::egui::OutputCommand::CopyText(text) if text == stamp));
+        assert!(copied, "the click copies the full stamp");
+        harness.run_steps(2);
+        assert!(harness.query_by_label(&format!("Copied {stamp}")).is_some(), "the click shows a toast");
     }
 
     /// Recorded from the original: `parseTime` in ui/src/lib/transport.js, run with Node (2026-11-29).
