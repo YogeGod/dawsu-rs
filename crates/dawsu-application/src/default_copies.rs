@@ -465,7 +465,8 @@ mod tests {
         let (scratch, mut app, target) = mapset("default-copy-no-version", standard(SampleSet::Soft, Hitsound::Clap, 1));
         std::fs::write(scratch.path("target.osu"), format!("{}100,100,1000,1,0,0:0:0:0:\n", MAP.replace("DIFF", ""))).unwrap();
         preview(&mut app, &target);
-        let copies = app.export_status().preview.unwrap().default_copies;
+        let status = app.export_status();
+        let copies = &status.preview.unwrap().default_copies;
         assert_eq!(copies.len(), 1, "{copies:?}");
         assert_eq!(copies[0].moments, [("target".to_string(), 1000.0)], "the file stem when Version is empty");
     }
