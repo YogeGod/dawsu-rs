@@ -15,7 +15,10 @@
 //! is 8 kHz, so one frame is exactly 0.125 ms and the reloaded harness reaches the reload
 //! position with no floating-point drift against the oracle's seek.
 
-use dawsu_audio::{AudioClip, FxStripSpec, MixerFxGraph, RtBenchHarness, STRIP_DRY, STRIP_HITSOUNDS, STRIP_MASTER, STRIP_SONG, ScheduledSound};
+use dawsu_audio::{
+    AudioClip, AudioEffectProcessor, FxInsertSpec, FxStripSpec, MixerFxGraph, RtBenchHarness, STRIP_DRY, STRIP_HITSOUNDS, STRIP_MASTER, STRIP_SONG,
+    ScheduledSound,
+};
 use std::sync::Arc;
 
 /// Which mixer render path a harness uses.
@@ -205,4 +208,105 @@ fn check_empty_reload_is_silent(path: RenderPath) {
     assert!(before.iter().any(|s| s.abs() > 0.1));
     assert_matches_oracle(path, &after, &oracle);
     assert!(after.iter().all(|s| *s == 0.0), "empty reload must give zeros");
+}
+
+/// R4 (plan P3-04 § 8.5): a feedback delay with a tail of a few hundred ms. Each echo comes
+/// `DELAY_MS` after the last one at `FEEDBACK` times its level, so the tail decays in steps.
+struct TailDelay {
+    buf_l: Vec<f32>,
+    buf_r: Vec<f32>,
+    pos: usize,
+}
+
+const DELAY_MS: usize = 20;
+const FEEDBACK: f32 = 0.6;
+
+impl TailDelay {
+    fn new() -> Self {
+        let len = DELAY_MS * FRAMES_PER_MS;
+        Self { buf_l: vec![0.0; len], buf_r: vec![0.0; len], pos: 0 }
+    }
+}
+
+impl AudioEffectProcessor for TailDelay {
+    fn process_block(&mut self, left: &mut [f32], right: &mut [f32], _sample_rate: u32, _is_playing: bool, _position_ms: f64, _speed: f64, _bypassed: bool) {
+        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+            *l += FEEDBACK * self.buf_l[self.pos];
+            *r += FEEDBACK * self.buf_r[self.pos];
+            self.buf_l[self.pos] = *l;
+            self.buf_r[self.pos] = *r;
+            self.pos = (self.pos + 1) % self.buf_l.len();
+        }
+    }
+
+    fn reset(&mut self) {
+        self.buf_l.fill(0.0);
+        self.buf_r.fill(0.0);
+    }
+}
+
+/// The FX-graph harness of [`new_harness`] with the tail delay inserted on the hitsounds strip.
+fn tail_harness() -> RtBenchHarness {
+    let mut harness = RtBenchHarness::new(RATE, CHANNELS);
+    let graph = MixerFxGraph::new(
+        RATE,
+        vec![
+            FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
+            FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![FxInsertSpec::new(Box::new(TailDelay::new()))], outputs: vec![(STRIP_MASTER, 1.0)] },
+            FxStripSpec { id: STRIP_SONG, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+            FxStripSpec { id: STRIP_MASTER, inserts: vec![], outputs: vec![] },
+        ],
+    )
+    .expect("tail graph builds");
+    harness.set_fx_graph(Some(Box::new(graph)));
+    harness
+}
+
+/// Peak absolute sample in `[from_ms, to_ms)` of `out`.
+fn peak(out: &[f32], from_ms: usize, to_ms: usize) -> f32 {
+    frame_range(out, from_ms, to_ms).iter().fold(0.0_f32, |m, s| m.max(s.abs()))
+}
+
+/// Plays `cues` from 0 ms on a fresh tail harness and returns the first `first_ms` of output.
+fn start_tail(cues: Vec<ScheduledSound>, first_ms: usize) -> (RtBenchHarness, Vec<f32>) {
+    let mut harness = tail_harness();
+    let load = harness.prepare_load(None, cues, 1.0);
+    harness.push_prepared_load(load);
+    harness.play(true);
+    let out = fill_ms(&mut harness, first_ms);
+    (harness, out)
+}
+
+/// R4: an FX tail that rings when the mapper switches difficulty keeps decaying after
+/// `Command::Load`: it is not cut to silence and not doubled. Both schedules hold the same
+/// short hit at 0 ms (a hit both difficulties share), so after the reload at 30 ms no new hit
+/// starts. The oracle is the same harness that never reloads: from 30 ms on it plays the
+/// tail alone.
+#[test]
+fn fx_tail_keeps_decaying_across_a_difficulty_switch() {
+    let hit = steady_clip(1, 0.5);
+    let reload_ms = 30;
+    let after_ms = 300;
+
+    let (mut reloaded, before) = start_tail(vec![cue(0.0, hit.clone())], reload_ms);
+    let load_b = reloaded.prepare_load(None, vec![cue(0.0, hit.clone())], 1.0);
+    reloaded.push_prepared_load(load_b);
+    let after = fill_ms(&mut reloaded, after_ms);
+
+    let (mut never_reloaded, oracle_before) = start_tail(vec![cue(0.0, hit)], reload_ms);
+    let oracle = fill_ms(&mut never_reloaded, after_ms);
+
+    assert_matches_oracle(RenderPath::FxGraph, &before, &oracle_before);
+    // The first echo (20 ms) rang before the reload.
+    assert!(peak(&before, DELAY_MS, DELAY_MS + 1) > 0.25, "first echo missing before the reload");
+    // Not cut: the echo at 40 ms (10 ms after the reload) still sounds.
+    let second_echo = peak(&after, 2 * DELAY_MS - reload_ms, 2 * DELAY_MS - reload_ms + 1);
+    let third_echo = peak(&after, 3 * DELAY_MS - reload_ms, 3 * DELAY_MS - reload_ms + 1);
+    assert!(second_echo > 0.1, "tail cut at the reload: second echo peak {second_echo}");
+    // Decaying, not doubled: each echo is FEEDBACK times the one before.
+    assert!((third_echo - FEEDBACK * second_echo).abs() <= 1e-4, "third echo {third_echo} != {FEEDBACK} x {second_echo}");
+    // Sample for sample the same tail as the harness that never reloaded.
+    assert_matches_oracle(RenderPath::FxGraph, &after, &oracle);
+    // And it fades out: the last 50 ms are far below the second echo.
+    assert!(peak(&after, after_ms - 50, after_ms) < second_echo * 0.01, "tail does not decay");
 }

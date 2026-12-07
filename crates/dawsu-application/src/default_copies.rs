@@ -461,6 +461,17 @@ mod tests {
     }
 
     #[test]
+    fn a_target_with_no_version_names_its_moments_after_the_file() {
+        let (scratch, mut app, target) = mapset("default-copy-no-version", standard(SampleSet::Soft, Hitsound::Clap, 1));
+        std::fs::write(scratch.path("target.osu"), format!("{}100,100,1000,1,0,0:0:0:0:\n", MAP.replace("DIFF", ""))).unwrap();
+        preview(&mut app, &target);
+        let status = app.export_status();
+        let copies = &status.preview.unwrap().default_copies;
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert_eq!(copies[0].moments, [("target".to_string(), 1000.0)], "the file stem when Version is empty");
+    }
+
+    #[test]
     fn a_custom_hitnormal_with_a_default_clap_at_another_index_makes_one_default_copy() {
         let (_scratch, mut app, target) = mapset("default-copy-classify", standard(SampleSet::Soft, Hitsound::Clap, 1));
         preview(&mut app, &target);
