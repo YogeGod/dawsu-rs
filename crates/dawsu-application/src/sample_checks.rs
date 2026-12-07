@@ -72,7 +72,9 @@ impl SampleHealthIssue {
                 "{name} uses a {} kHz sample rate (above 48 kHz) — osu! plays it, but it may fail osu! Ranking Criteria. Resample it to 44.1 or 48 kHz.",
                 f64::from(hz) / 1000.0
             ),
-            Self::Unreadable => format!("{name} could not be read — its length, timing and loudness were not checked."),
+            Self::Unreadable => {
+                format!("{name} could not be read — its length, timing and loudness were not checked. Re-export it from your audio editor or replace it.")
+            }
         }
     }
 }
@@ -183,18 +185,13 @@ pub fn inspect_file(path: &Path) -> Result<SampleHealthReport, String> {
     let container_issue = format_rules::container_issue(path);
     let clip = match dawsu_audio::decode(path) {
         Ok(clip) => clip,
-        // An MP3 is flagged even when it cannot be decoded, so the audit never drops it.
-        Err(_) if let Some(issue) = container_issue => {
-            return Ok(SampleHealthReport {
-                name,
-                bytes: file_bytes,
-                duration_ms: None,
-                peak: None,
-                impact_ms: None,
-                issues: vec![issue, SampleHealthIssue::Unreadable],
-            });
+        // A file that cannot be decoded is reported, never dropped from the audit, whatever its
+        // type (an MP3 keeps its MP3 warning). An empty file is silence that is not a 44-byte blank WAV.
+        Err(_) => {
+            let unread = if file_bytes == 0 { SampleHealthIssue::NonStandardSilence { bytes: 0 } } else { SampleHealthIssue::Unreadable };
+            let issues = container_issue.into_iter().chain([unread]).collect();
+            return Ok(SampleHealthReport { name, bytes: file_bytes, duration_ms: None, peak: None, impact_ms: None, issues });
         }
-        Err(error) => return Err(format!("Could not decode {name}: {error}")),
     };
     let mut report = inspect_pcm(name, &clip.samples, clip.sample_rate, clip.channels, file_bytes, is_wav);
     report.issues.extend(container_issue);
