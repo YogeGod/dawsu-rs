@@ -163,7 +163,11 @@ impl SharedBase {
                 self.notice = notice(&value);
                 self.error.clear();
             }
-            Err(error) => self.error = error,
+            Err(error) => {
+                self.error = error;
+                // The same error again after a fix attempt scrolls into view again.
+                self.shown_error.clear();
+            }
         }
     }
 
@@ -342,6 +346,7 @@ impl SharedBase {
                                     Err(error) => {
                                         self.notice.clear();
                                         self.error = error;
+                                        self.shown_error.clear();
                                     }
                                 }
                             }

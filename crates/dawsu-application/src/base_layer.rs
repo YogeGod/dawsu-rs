@@ -1182,14 +1182,12 @@ impl Application {
 }
 
 /// Refuses a rule the Shared Base file must not hold, whoever builds it: a hit volume outside
-/// 5-100, a range that ends before it starts, or a missing lane.
+/// 5-100 or a missing lane. A range typed end first stays allowed: `TimeRangeMs::contains`
+/// reads it either way round.
 fn check_rule(rule: &BaseRule) -> Result<(), String> {
     use BaseRule::{AddHit, MuteLane, RemoveHit, ReplaceLane};
     match rule {
         AddHit { volume, .. } if !(5..=100).contains(volume) => Err("Type a volume from 5 to 100.".into()),
-        MuteLane { range: Some(r), .. } | ReplaceLane { range: Some(r), .. } if r.start_ms > r.end_ms => {
-            Err("The end time comes before the start time.".into())
-        }
         MuteLane { lane, .. } | ReplaceLane { from: lane, .. } | AddHit { lane, .. } | RemoveHit { lane, .. } if lane.trim().is_empty() => {
             Err("Choose a lane first.".into())
         }
@@ -1790,16 +1788,13 @@ mod tests {
     }
 
     /// The rule check lived only in the Shared Base window; any caller of `shared_base_add_rule`
-    /// could save a volume of 0 or 255 or a range that ends before it starts (reviewer-security L1).
+    /// could save a volume of 0 or 255 or a rule without a lane (reviewer-security L1).
     #[test]
     fn add_rule_refuses_a_rule_the_window_would_refuse() {
         let lane = || "normal-hitclap".to_string();
-        let backwards = Some(TimeRangeMs { start_ms: 2000, end_ms: 1000 });
         for (rule, error) in [
             (BaseRule::AddHit { lane: lane(), time_ms: 0, volume: 0 }, "volume"),
             (BaseRule::AddHit { lane: lane(), time_ms: 0, volume: 101 }, "volume"),
-            (BaseRule::MuteLane { lane: lane(), range: backwards }, "before the start"),
-            (BaseRule::ReplaceLane { from: lane(), to: "soft-hitclap".into(), range: backwards }, "before the start"),
             (BaseRule::RemoveHit { lane: " ".into(), time_ms: 0 }, "lane"),
             (BaseRule::ReplaceLane { from: lane(), to: String::new(), range: None }, "replace"),
         ] {
@@ -1810,6 +1805,8 @@ mod tests {
             BaseRule::AddHit { lane: lane(), time_ms: 0, volume: 5 },
             BaseRule::AddHit { lane: lane(), time_ms: 0, volume: 100 },
             BaseRule::MuteLane { lane: lane(), range: Some(TimeRangeMs { start_ms: 1000, end_ms: 1000 }) },
+            // Typed end first: `TimeRangeMs::contains` reads it either way round.
+            BaseRule::MuteLane { lane: lane(), range: Some(TimeRangeMs { start_ms: 2000, end_ms: 1000 }) },
             BaseRule::SliderBody { slider_time_ms: 0, sample_set: "soft".into(), whistle: true },
         ] {
             assert_eq!(check_rule(&rule), Ok(()), "{rule:?}");
