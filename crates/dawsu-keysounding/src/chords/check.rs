@@ -3,7 +3,6 @@
 //!
 //! Never moves, mutes or edits notes or hit objects: it only reads the document and the map.
 
-use super::pitch_name;
 use crate::model::KeysoundDocument;
 use dawsu_osu_format::OsuFile;
 use serde::{Deserialize, Serialize};
@@ -34,22 +33,6 @@ pub struct ChordCheck {
     pub pitch: u8,
     /// The notes in the finding (indices into the track's notes).
     pub note_indices: Vec<usize>,
-}
-
-impl ChordCheck {
-    /// One plain line for the chord resolver, without the time (the list shows it).
-    pub fn describe(&self) -> String {
-        let name = pitch_name(self.pitch);
-        match self.kind {
-            ChordCheckKind::OffSnap => {
-                let side = if self.offset_ms > 0 { "after" } else { "before" };
-                format!("{name} is {} ms {side} its object", self.offset_ms.unsigned_abs())
-            }
-            ChordCheckKind::DoubledSound => {
-                format!("{name} plays {} times on one object", self.note_indices.len())
-            }
-        }
-    }
 }
 
 /// The largest whole-ms offset from the object that counts as "off the snap". Notes further away
@@ -168,9 +151,8 @@ mod tests {
         assert_eq!(off.len(), 2, "{checks:?}");
         assert_eq!((off[0].time_ms, off[0].object_time_ms, off[0].offset_ms, off[0].pitch), (1001.0, 1000.0, 1, 64));
         assert_eq!(off[0].note_indices, vec![1]);
-        assert_eq!(off[0].describe(), "e4 is 1 ms after its object");
         assert_eq!((off[1].time_ms, off[1].offset_ms), (1998.0, -2));
-        assert_eq!(off[1].describe(), "c5 is 2 ms before its object");
+        assert_eq!(off[1].pitch, 72);
     }
 
     #[test]
@@ -203,7 +185,6 @@ mod tests {
         assert_eq!(doubled.kind, ChordCheckKind::DoubledSound);
         assert_eq!((doubled.time_ms, doubled.pitch, doubled.track_id), (1000.0, 60, 1));
         assert_eq!(doubled.note_indices, vec![0, 2]);
-        assert_eq!(doubled.describe(), "c4 plays 2 times on one object");
     }
 
     #[test]

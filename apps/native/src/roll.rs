@@ -1054,7 +1054,7 @@ pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll)
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             ui.horizontal(|ui| {
-                let title = chord.as_ref().map_or_else(|| "Chord check".to_owned(), |c| format!("Chord: {}", ks::format_chord_pitches(&c.pitches)));
+                let title = chord.as_ref().map_or_else(|| format!("Chord check ({})", rows.len()), |c| format!("Chord: {}", ks::format_chord_pitches(&c.pitches)));
                 ui.label(RichText::new(title).size(13.5).family(crate::theme::semi_family()).color(p.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if crate::chrome::close_button(ui).clicked() {

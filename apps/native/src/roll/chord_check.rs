@@ -27,10 +27,21 @@ impl Checks {
 pub fn banner(chords: &str, checks: usize) -> String {
     let found = match checks {
         0 => return chords.to_owned(),
-        1 => "1 chord check".to_owned(),
-        n => format!("{n} chord checks"),
+        1 => "1 note to check".to_owned(),
+        n => format!("{n} notes to check"),
     };
     if chords.is_empty() { found } else { format!("{chords} · {found}") }
+}
+
+/// What a row says is wrong, without the time, naming the pitch as the chord title does (`C#4`).
+pub fn row_text(row: &ChordCheckRow) -> String {
+    let name = crate::keysounds::pitch_name(row.pitch);
+    if row.doubled {
+        format!("{name} plays {} times on one object", row.count)
+    } else {
+        let side = if row.offset_ms > 0 { "after" } else { "before" };
+        format!("{name} is {} ms {side} its object", row.offset_ms.unsigned_abs())
+    }
 }
 
 /// The time a row shows, as osu!'s editor writes it (`00:01:001`).
@@ -45,7 +56,6 @@ pub fn list(ui: &mut egui::Ui, app: &mut Application, rows: &[ChordCheckRow]) {
     }
     let p = crate::theme::palette();
     ui.separator();
-    ui.label(RichText::new(format!("Chord check ({})", rows.len())).size(12.0).family(crate::theme::semi_family()).color(p.text));
     egui::ScrollArea::vertical().id_salt("ks-chord-check").max_height(160.0).show(ui, |ui| {
         for row in rows {
             ui.horizontal_wrapped(|ui| {
@@ -53,7 +63,7 @@ pub fn list(ui: &mut egui::Ui, app: &mut Application, rows: &[ChordCheckRow]) {
                     app.seek(row.time_ms);
                 }
                 let tone = if row.doubled { p.warning } else { p.secondary };
-                ui.label(RichText::new(format!("{}: {}", row.track, row.text)).size(11.5).color(tone));
+                ui.label(RichText::new(format!("{}: {}", row.track, row_text(row))).size(11.5).color(tone));
             });
         }
     });
@@ -67,8 +77,17 @@ mod tests {
     fn the_banner_counts_chords_and_checks() {
         assert_eq!(banner("", 0), "");
         assert_eq!(banner("2 chords to resolve", 0), "2 chords to resolve");
-        assert_eq!(banner("", 1), "1 chord check");
-        assert_eq!(banner("1 chord to resolve", 3), "1 chord to resolve · 3 chord checks");
+        assert_eq!(banner("", 1), "1 note to check");
+        assert_eq!(banner("1 chord to resolve", 3), "1 chord to resolve · 3 notes to check");
+    }
+
+    #[test]
+    fn rows_name_the_pitch_like_the_chord_title() {
+        let row = |pitch, offset_ms, count, doubled| ChordCheckRow { time_ms: 1000.0, track: "Piano".into(), pitch, offset_ms, count, doubled };
+        assert_eq!(row_text(&row(61, 1, 1, false)), "C#4 is 1 ms after its object");
+        assert_eq!(row_text(&row(72, -2, 1, false)), "C5 is 2 ms before its object");
+        assert_eq!(row_text(&row(60, 0, 2, true)), "C4 plays 2 times on one object");
+        assert_eq!(crate::keysounds::format_chord_pitches(&[61]), "C#4", "title and rows share one notation");
     }
 
     #[test]

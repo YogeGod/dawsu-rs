@@ -16,8 +16,12 @@ pub struct ChordCheckRow {
     pub time_ms: f64,
     /// The track's name.
     pub track: String,
-    /// What is wrong, without the time (e.g. "e4 is 1 ms after its object").
-    pub text: String,
+    /// The note's MIDI pitch (the UI names it as the chord title does).
+    pub pitch: u8,
+    /// Note time minus object time in whole ms (`0` for a doubled sound).
+    pub offset_ms: i64,
+    /// How many notes play the sound on one object (`1` for a note off the snap).
+    pub count: usize,
     /// The same sound twice (else a note off the snap).
     pub doubled: bool,
 }
@@ -29,7 +33,9 @@ pub fn chord_check_rows(doc: &KeysoundDocument, osu: &OsuFile) -> Vec<ChordCheck
         .map(|check| ChordCheckRow {
             time_ms: check.time_ms,
             track: doc.tracks.iter().find(|t| t.id == check.track_id).map(|t| t.name.clone()).unwrap_or_default(),
-            text: check.describe(),
+            pitch: check.pitch,
+            offset_ms: check.offset_ms,
+            count: check.note_indices.len(),
             doubled: check.kind == ChordCheckKind::DoubledSound,
         })
         .collect()
@@ -63,8 +69,8 @@ mod tests {
         doc.tracks.push(track);
         let rows = chord_check_rows(&doc, &osu);
         assert_eq!(rows.len(), 2, "{rows:?}");
-        assert_eq!(rows[0], ChordCheckRow { time_ms: 1000.0, track: "Piano".into(), text: "e4 plays 2 times on one object".into(), doubled: true });
-        assert_eq!(rows[1], ChordCheckRow { time_ms: 1001.0, track: "Piano".into(), text: "e4 is 1 ms after its object".into(), doubled: false });
+        assert_eq!(rows[0], ChordCheckRow { time_ms: 1000.0, track: "Piano".into(), pitch: 64, offset_ms: 0, count: 2, doubled: true });
+        assert_eq!(rows[1], ChordCheckRow { time_ms: 1001.0, track: "Piano".into(), pitch: 64, offset_ms: 1, count: 1, doubled: false });
     }
 
     #[test]
