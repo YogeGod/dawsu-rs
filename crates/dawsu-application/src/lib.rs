@@ -57,6 +57,7 @@ pub mod vst3;
 mod keysound_color;
 mod keysound_ops;
 mod keysound_session;
+pub mod chord_check;
 pub mod bounce_plan;
 pub mod preview_diff;
 pub mod mapset_overview;
