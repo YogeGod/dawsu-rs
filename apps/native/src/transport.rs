@@ -277,6 +277,12 @@ fn selection_cell(ui: &mut egui::Ui, stamp: &str) {
             value
         })
         .inner;
+    // A screen reader hears the full stamp and what a click does, not the cut readout.
+    value.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Copy {stamp}")));
+    // The button has no frame, so a keyboard user on it sees the focus outline instead (WCAG 2.4.7).
+    if value.has_focus() {
+        ui.painter().rect_stroke(value.rect.expand(2.0), 3.0, egui::Stroke::new(1.5, p.focus_text()), egui::StrokeKind::Outside);
+    }
     let tip = if shown == stamp { format!("Click to copy {stamp} for a mod post") } else { format!("{stamp}\nClick to copy it for a mod post") };
     if value.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {
         ui.ctx().copy_text(stamp.to_string());
@@ -394,7 +400,9 @@ mod tests {
             selection_cell(ui, stamp);
             stack.ui(ui.ctx());
         });
-        let cell = harness.get_by_label(stamp);
+        // Its name is the full stamp and what a click does (review R-S4 L2).
+        let name = format!("Copy {stamp}");
+        let cell = harness.get_by_label(&name);
         assert_eq!(cell.accesskit_node().role(), eframe::egui::accesskit::Role::Button);
         cell.click();
         harness.step();
@@ -402,6 +410,10 @@ mod tests {
         assert!(copied, "the click copies the full stamp");
         harness.run_steps(2);
         assert!(harness.query_by_label(&format!("Copied {stamp}")).is_some(), "the click shows a toast");
+        // A long stamp is cut in the readout, never in the button's name.
+        let long = "00:42:123 (1,2,3,4,5,6,7,8,9,10,11,12) -";
+        let harness = egui_kittest::Harness::new_ui(|ui| selection_cell(ui, long));
+        assert!(harness.query_by_label(&format!("Copy {long}")).is_some(), "the name holds the full stamp");
     }
 
     /// Recorded from the original: `parseTime` in ui/src/lib/transport.js, run with Node (2026-11-29).

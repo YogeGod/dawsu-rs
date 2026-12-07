@@ -55,7 +55,11 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
                 open_os = true;
             }
             // A lane needs an open difficulty: without one the picker would open and do nothing.
-            if ui.add_enabled(has_doc, egui::Button::new("Browse file for active lane…")).clicked() {
+            if ui
+                .add_enabled(has_doc, egui::Button::new("Browse file for active lane…"))
+                .on_disabled_hover_text("Open a difficulty first: the file goes to one of its lanes.")
+                .clicked()
+            {
                 browse_file = true;
             }
         });

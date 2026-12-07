@@ -11,8 +11,8 @@ const LOSS_LINE: &str = "This undoes all changes since then, saved and unsaved, 
      Edit › Undo can't bring them back. File › Undo revert brings back the saved files, not unsaved changes.";
 
 /// What the pre-revert backup keeps: the saved files (`revert_mapset_to_original` drops in-memory
-/// edits).
-const BACKUP_LINE: &str = "dawsu! saves a backup of the current files first; unsaved changes are lost.";
+/// edits; `LOSS_LINE` already says so, the dialog says it once).
+const BACKUP_LINE: &str = "dawsu! saves a backup of the current saved files first.";
 
 #[derive(Default)]
 pub struct Revert {
@@ -93,6 +93,8 @@ mod tests {
         assert!(LOSS_LINE.contains("Edit › Undo can't"), "{LOSS_LINE}");
         // The backup holds the saved files only: the dialog must not say nothing is lost.
         assert!(!BACKUP_LINE.contains("nothing is lost"), "{BACKUP_LINE}");
-        assert!(BACKUP_LINE.contains("unsaved changes are lost"), "{BACKUP_LINE}");
+        assert!(BACKUP_LINE.contains("saved files"), "{BACKUP_LINE}");
+        // Unsaved changes are named once, in the loss line, not again in the muted line (R-S5 L1).
+        assert!(!BACKUP_LINE.contains("unsaved"), "{BACKUP_LINE}");
     }
 }
