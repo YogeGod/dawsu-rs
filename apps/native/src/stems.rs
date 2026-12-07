@@ -243,7 +243,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut StemWindow
             });
             ui.separator();
             ui.horizontal(|ui| {
-                if crate::chrome::secondary_button(ui, "Load your own stem file…", !is_running).clicked()
+                // A stem belongs to the open difficulty's song: with none, loading it does nothing.
+                if crate::chrome::secondary_button(ui, "Load your own stem file…", has_doc && !is_running).clicked()
                     && let Some(file) = rfd::FileDialog::new().set_title("Pick a drum stem").add_filter("Audio", &["wav", "ogg", "mp3", "flac"]).pick_file()
                 {
                     app.load_drum_stem(file);
@@ -344,6 +345,23 @@ pub fn modal(state: &StemWindow) -> bool {
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    /// With no difficulty open there is no song to put a stem under: "Load your own stem file…"
+    /// is greyed out instead of opening a picker whose file is then dropped.
+    #[test]
+    fn load_your_own_stem_waits_for_a_map() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let scratch = dawsu_test_support::Scratch::new("native-stem-no-map");
+        let app = Application::headless_with_projects(scratch.path("data"));
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 700.0))
+            .with_step_dt(1.0 / 60.0)
+            .allow_missing_glyphs()
+            .build_ui_state(|ui, (app, stems): &mut (Application, StemWindow)| window(ui.ctx(), app, stems), (app, StemWindow::default()));
+        harness.state_mut().1.show();
+        harness.run_steps(3);
+        assert!(harness.get_by_label("Load your own stem file…").accesskit_node().is_disabled(), "no map: no song for the stem");
+    }
 
     /// A recorded status: the case's fields over the default status (`null` is the default).
     fn status_of(case: &Value) -> Status {

@@ -9,6 +9,16 @@ use serde_json::json;
 const KEYS_W: f32 = 44.0;
 const TRACK_H: f32 = 46.0;
 
+/// The track list's line with no tracks yet. Worded like `ks::empty_roll_hint`: a plain click
+/// in the roll places nothing in Select, so it names Draw (and its key) or the double-click.
+fn no_tracks_hint(draw_key: Option<&str>) -> String {
+    let draw = match draw_key.filter(|k| matches!(*k, "1" | "2" | "3" | "4")) {
+        Some(key) => format!("Draw ({key})"),
+        None => "Draw".to_string(),
+    };
+    format!("No keysound tracks yet. Add a track below, then double-click in the roll, or pick {draw}, to place notes.")
+}
+
 /// The lane column: the track list (matching `KeysoundTrackList.svelte`), then the 44 px keys.
 pub(crate) fn show_side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis: &RollAxis, asks: &mut Vec<Ask>) {
     let p = &crate::theme::palette();
@@ -40,9 +50,9 @@ pub(crate) fn show_side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis:
     let painter = ui.painter_at(list);
     let mut y = list.top();
     if summary.tracks.is_empty() {
-        let hint = "No keysound tracks yet. Add a track below, then click in the roll to place notes.";
+        let hint = no_tracks_hint(frame.draw_key);
         let inner_w = (list.width() - 40.0).max(40.0);
-        let galley = painter.layout(hint.into(), FontId::proportional(12.0), p.secondary, inner_w);
+        let galley = painter.layout(hint, FontId::proportional(12.0), p.secondary, inner_w);
         let box_h = galley.size().y + 24.0;
         let box_rect = Rect::from_min_size(Pos2::new(list.left() + 8.0, y + 10.0), egui::vec2((list.width() - 16.0).max(40.0), box_h));
         painter.rect_filled(box_rect, 8.0, Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 13));
@@ -180,5 +190,18 @@ pub(crate) fn show_side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis:
             asks.push(ask);
         }
         y += 34.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A plain click in the roll does nothing in Select: the hint names the double-click and Draw.
+    #[test]
+    fn the_no_tracks_hint_names_draw_and_the_double_click() {
+        assert_eq!(no_tracks_hint(Some("2")), "No keysound tracks yet. Add a track below, then double-click in the roll, or pick Draw (2), to place notes.");
+        assert!(no_tracks_hint(None).contains("or pick Draw, to place notes"));
+        assert!(!no_tracks_hint(Some("q")).contains("(q)"));
     }
 }

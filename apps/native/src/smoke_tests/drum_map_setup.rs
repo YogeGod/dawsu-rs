@@ -518,7 +518,10 @@ fn reopened_drum_map_setup_does_not_show_a_closed_windows_preset_status() {
     harness.run_steps(2);
     // "Delete" also names a row button in the sound table: take the last one (the presets section
     // sits below the drum map list).
-    let delete = harness.query_all_by_label("Delete").rfind(|n| n.accesskit_node().role() == egui::accesskit::Role::Button && !n.accesskit_node().is_disabled()).expect("Delete button");
+    let delete = harness
+        .query_all_by_label("Delete")
+        .rfind(|n| n.accesskit_node().role() == egui::accesskit::Role::Button && !n.accesskit_node().is_disabled())
+        .expect("Delete button");
     delete.click_accesskit();
     harness.run_steps(2);
     assert!(harness.query_by_label("Yes, delete").is_some(), "Delete asks to confirm");

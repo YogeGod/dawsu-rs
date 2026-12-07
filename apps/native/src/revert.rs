@@ -5,6 +5,11 @@
 use dawsu_application::Application;
 use eframe::egui::{self, RichText};
 
+/// What the revert takes away and what brings it back: Edit > Undo cannot, File > Undo revert
+/// restores the saved files from the pre-revert backup (`undo_mapset_revert`), unsaved edits not.
+const LOSS_LINE: &str = "This undoes all changes since then, saved and unsaved, in every difficulty of this mapset. \
+     Edit › Undo can't bring them back. File › Undo revert brings back the saved files, not unsaved changes.";
+
 #[derive(Default)]
 pub struct Revert {
     /// The snapshot being asked about: its date, its deleted difficulties and which to bring back.
@@ -34,7 +39,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Revert) {
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
             ui.label(format!("Snapshot saved on {date}. Every existing .osu file in this mapset folder goes back to how it was when dawsu! first opened it."));
-            ui.label("This undoes all changes since then, saved and unsaved, in every difficulty of this mapset. Undo can't bring them back.");
+            ui.label(LOSS_LINE);
             ui.label(RichText::new("dawsu! saves a backup of the current files first, so nothing is lost for good.").color(p.secondary));
             if !deleted.is_empty() {
                 ui.label("Deleted difficulties stay deleted unless you choose to bring them back:");
@@ -68,5 +73,19 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Revert) {
         }
         Some(false) => state.asking = None,
         None => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The dialog does not say the revert is final while File › Undo revert sits in the menu,
+    /// and does not promise unsaved edits back (the pre-revert backup holds the saved files).
+    #[test]
+    fn the_revert_dialog_points_to_undo_revert_and_names_what_it_restores() {
+        assert!(LOSS_LINE.contains("File › Undo revert"), "{LOSS_LINE}");
+        assert!(LOSS_LINE.contains("not unsaved changes"), "{LOSS_LINE}");
+        assert!(LOSS_LINE.contains("Edit › Undo can't"), "{LOSS_LINE}");
     }
 }

@@ -419,7 +419,12 @@ mod tests {
                 for (name, count) in [("Normal set", 2), ("Soft set", 12), ("Drum set", 4)] {
                     let s = folder_slots(0.0, width, 20.0, count);
                     let galley = folder_name_galley(&painter, &s, name, egui::Color32::WHITE);
-                    assert!(s.name_left + galley.size().x <= s.count.left(), "{window} px window: {name:?} ({}) runs into {count} at {:?}", galley.size().x, s.count);
+                    assert!(
+                        s.name_left + galley.size().x <= s.count.left(),
+                        "{window} px window: {name:?} ({}) runs into {count} at {:?}",
+                        galley.size().x,
+                        s.count
+                    );
                     assert!(s.count.right() <= width, "the count stays in the header: {s:?}");
                 }
             }

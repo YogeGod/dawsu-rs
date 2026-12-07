@@ -28,6 +28,7 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
         let mut browse_file = false;
         let custom_folders = app.preferences().custom_media_folders.clone();
         let is_custom = matches!(state.location, MediaLocation::Custom { .. });
+        let has_doc = app.document().is_some();
 
         egui::ComboBox::from_id_salt("media-location").width(loc_w).selected_text(RichText::new(loc_label).size(11.5).color(p.text)).show_ui(ui, |ui| {
             if ui.selectable_label(state.location == MediaLocation::Mapset, "Mapset Folder").clicked() {
@@ -53,7 +54,8 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
             if ui.button("Open Folder in OS").clicked() {
                 open_os = true;
             }
-            if ui.button("Browse file for active lane…").clicked() {
+            // A lane needs an open difficulty: without one the picker would open and do nothing.
+            if ui.add_enabled(has_doc, egui::Button::new("Browse file for active lane…")).clicked() {
                 browse_file = true;
             }
         });
@@ -126,7 +128,7 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
                 .corner_radius(CornerRadius::same(4))
                 .min_size(egui::vec2(filter_w, 24.0)),
         );
-        if filters_btn.on_hover_text("Toggle Cubase filter criteria").clicked() {
+        if filters_btn.on_hover_text("Show or hide the file filters").clicked() {
             state.filters_open = !state.filters_open;
         }
     });
@@ -330,4 +332,41 @@ fn tag_chip(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
             .corner_radius(CornerRadius::same(4))
             .min_size(egui::vec2(0.0, 20.0)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dawsu_test_support::Scratch;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    /// With no difficulty open, the location menu's "Browse file for active lane…" is greyed out
+    /// (there is no lane to give the file to), and the Filters tooltip uses no DAW jargon.
+    #[test]
+    fn browse_file_waits_for_a_map_and_the_filters_tip_is_plain() {
+        let scratch = Scratch::new("native-browse-no-map");
+        let data = scratch.path("data");
+        let app = Application::headless_with_projects(data.clone());
+        let pool = MediaPoolCache::new(data.join("media-pool"));
+        let fingerprints = SampleFingerprintCache::new(data.join("sample-fingerprints"));
+        // The location ComboBox has no accessible name of its own (filed as a finding, not this
+        // test's subject): skip kittest's accessibility check in this small harness.
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(320.0, 400.0))
+            .with_step_dt(1.0 / 60.0)
+            .allow_missing_glyphs()
+            .with_accessibility_check(false)
+            .build_ui_state(|ui, (app, browser): &mut (Application, Browser)| show_top_bar(ui, app, browser, &pool, &fingerprints), (app, Browser::default()));
+        harness.run();
+        harness.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().as_deref() == Some("Mapset Folder")).click();
+        harness.run();
+        assert!(harness.get_by_label("Browse file for active lane…").accesskit_node().is_disabled(), "no map: no lane to browse a file for");
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        harness.get_by_label("Filters").hover();
+        harness.run_steps(60);
+        assert!(harness.query_by_label("Show or hide the file filters").is_some(), "Filters tooltip");
+        assert!(harness.query_by_label_contains("Cubase").is_none(), "no DAW jargon in the Filters tooltip");
+    }
 }
