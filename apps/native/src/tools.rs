@@ -33,6 +33,15 @@ pub fn pills() -> [(ToolKind, &'static str); 7] {
     })
 }
 
+/// The ▾ pill's tooltip: the active overflow tool's name, if any, then "More tools". No key:
+/// tapping 4 picks Erase (`quasimode.rs`), so "(4)" would send the user to the wrong tool.
+fn more_tools_tip(active_other: Option<&str>) -> String {
+    match active_other {
+        Some(tool) => format!("{tool}, More tools"),
+        None => "More tools".to_string(),
+    }
+}
+
 /// The tool pills and Snap, with a `compact` icon-only mode for Tools, Audition/Object lines, and
 /// Playhead while keeping `Vol` (`insert_volume_well`, immediately after Tools per `M2`) and `Snap`
 /// full. In Keysounds mode only Select, Draw and Erase appear. Returns whether lane options changed.
@@ -84,7 +93,7 @@ pub fn show_compact(
             }
             if !keys {
                 let other = !main.contains(&tool);
-                let tip = if other { format!("{}, More tools (4)", name(tool)) } else { "More tools (4)".to_string() };
+                let tip = more_tools_tip(other.then(|| name(tool)));
                 let more_pill =
                     crate::chrome::Pill { font: if compact { 11.0 } else { 13.0 }, ..crate::chrome::Pill::new(other.then(|| icon_of(tool)), "▾", other) };
                 // Keep the overflow arrow visible (`pill_compact` never hides text when `icon.is_none()`,
@@ -271,6 +280,13 @@ pub fn pointer(
 mod tests {
     use super::*;
     use dawsu_test_support::Scratch;
+
+    /// The ▾ tooltip names no key: tapping 4 picks Erase, not the overflow menu.
+    #[test]
+    fn the_more_tools_tooltip_names_no_key() {
+        assert_eq!(more_tools_tip(None), "More tools");
+        assert_eq!(more_tools_tip(Some("Ramp")), "Ramp, More tools");
+    }
 
     fn hits_on(app: &Application, row: usize) -> Vec<f64> {
         crate::timeline::lanes(app).rows.into_iter().find(|r| r.scene_row == row).map(|r| r.hits_ms).unwrap_or_default()

@@ -313,10 +313,22 @@ pub fn arrows_shown(model: &Model, o: &Object, time: f64) -> Vec<(f64, f64, f64,
         .collect()
 }
 
-/// What the preview holds: the model for the open difficulty (asked for once per difficulty).
+/// What the preview shows for one answer: the model, `None` for a map that is not osu! standard,
+/// or why it could not be read.
+type Shown = Result<Option<Model>, String>;
+
+fn shown(answer: Result<MapPreviewResult, String>) -> Shown {
+    answer.map(|answer| match answer {
+        MapPreviewResult::Supported(data) => Some(Model::from(&data)),
+        MapPreviewResult::Unsupported { .. } => None,
+    })
+}
+
+/// What the preview holds: the model for the open difficulty, asked for again when the
+/// difficulty or its generation (load, Save, revert) changes.
 #[derive(Default)]
 pub struct Preview {
-    model: Option<(std::path::PathBuf, Option<Model>)>,
+    model: Option<((std::path::PathBuf, u64), Shown)>,
     pub skin: crate::skin::Skin,
 }
 
@@ -394,16 +406,21 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
         ui.label(egui::RichText::new("Open a difficulty to see its objects").weak());
         return;
     };
-    if preview.model.as_ref().is_none_or(|(p, _)| *p != path) {
-        let model = match dawsu_application::presentation::map_preview_data(app, &path) {
-            Ok(MapPreviewResult::Supported(data)) => Some(Model::from(&data)),
-            _ => None,
-        };
-        preview.model = Some((path, model));
+    let key = (path, app.document_generation());
+    if preview.model.as_ref().is_none_or(|(k, _)| *k != key) {
+        let shown = shown(dawsu_application::presentation::map_preview_data(app, &key.0));
+        preview.model = Some((key, shown));
     }
-    let Some((_, Some(model))) = &preview.model else {
-        ui.label(egui::RichText::new("The preview shows osu! standard maps only").weak());
-        return;
+    let model = match &preview.model {
+        Some((_, Ok(Some(model)))) => model,
+        Some((_, Ok(None))) | None => {
+            ui.label(egui::RichText::new("The preview shows osu! standard maps only").weak());
+            return;
+        }
+        Some((_, Err(error))) => {
+            ui.label(egui::RichText::new(format!("No preview: {error}")).weak());
+            return;
+        }
     };
     let full = ui.available_width();
     let width = full.min(max_width);
@@ -500,6 +517,60 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    /// An error is said as one; only a map that is not osu! standard gets "standard maps only".
+    #[test]
+    fn an_unreadable_map_says_why_not_standard_only() {
+        assert!(matches!(shown(Err("The open difficulty changed.".into())), Err(e) if e == "The open difficulty changed."));
+        let unsupported = MapPreviewResult::Unsupported { path: "a.osu".into(), key: 1, unsupported: true };
+        assert!(matches!(shown(Ok(unsupported)), Ok(None)));
+    }
+
+    /// Draws the preview once and returns how many objects its model holds.
+    fn objects_shown(app: &dawsu_application::Application, preview: &mut Preview) -> Option<usize> {
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| show(ui, app, preview, 176.0));
+        out.textures_delta.clear();
+        match &preview.model {
+            Some((_, Ok(Some(model)))) => Some(model.objects.len()),
+            _ => None,
+        }
+    }
+
+    fn settle(app: &mut dawsu_application::Application) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.is_busy() && std::time::Instant::now() < deadline {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    /// The same difficulty read again from disk (File › Revert, here with a second circle in the
+    /// file) is asked for again, not shown from the model of the first read.
+    #[test]
+    fn a_difficulty_read_again_is_previewed_again() {
+        let scratch = dawsu_test_support::Scratch::new("native-preview-generation");
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        let body = |objects: &str| {
+            format!(
+                "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 0\n\n[Metadata]\nTitle: Song\nArtist: Artist\nCreator: Me\nVersion: Hard\n\n\
+                 [Difficulty]\nHPDrainRate:5\nCircleSize:4\nOverallDifficulty:5\nApproachRate:9\nSliderMultiplier:1.4\nSliderTickRate:1\n\n\
+                 [TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n{objects}"
+            )
+        };
+        std::fs::write(&map, body("256,192,1000,1,0,0:0:0:0:\n")).unwrap();
+        let mut app = dawsu_application::Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map.clone());
+        settle(&mut app);
+        let generation = app.document_generation();
+        let mut preview = Preview::default();
+        assert_eq!(objects_shown(&app, &mut preview), Some(1), "first read");
+        std::fs::write(&map, body("256,192,1000,1,0,0:0:0:0:\n100,100,2000,1,0,0:0:0:0:\n")).unwrap();
+        app.revert_document();
+        settle(&mut app);
+        assert_ne!(app.document_generation(), generation, "read again: {:?}", app.error());
+        assert_eq!(objects_shown(&app, &mut preview), Some(2), "the second read is shown, not the cached first model");
+    }
 
     fn close(a: f64, b: &Value) -> bool {
         (a - b.as_f64().unwrap()).abs() < 1e-6

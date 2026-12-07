@@ -1053,8 +1053,8 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
             tool(
                 ui,
                 notes > 0,
-                "Humanise",
-                "Subtly humanise timing (±10 ms) and velocity (±12)",
+                "Humanize",
+                "Subtly humanize timing (±10 ms) and velocity (±12)",
                 json!({ "kind": "humanise_notes", "trackId": id, "timingMs": 10, "velocityRange": 12 }),
             );
             tool(
@@ -1362,6 +1362,15 @@ fn sustain_band(spans: &[(f64, f64)], start_ms: f64, ms_per_px: f64, left: f32, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// UI text in the roll uses US spelling; the `humanise_notes` command id stays as it is.
+    #[test]
+    fn the_roll_tools_use_us_spelling() {
+        let source = include_str!("roll.rs");
+        for uk in [concat!("\"Human", "ise\""), concat!("human", "ise timing")] {
+            assert!(!source.contains(uk), "{uk} in roll.rs");
+        }
+    }
 
     /// Tauri `syncToObjects`' toast body.
     #[test]

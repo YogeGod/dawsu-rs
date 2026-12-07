@@ -394,10 +394,10 @@ fn drum_map_setup_from_hitsounds_mode_applies_a_seeded_sample_preset() {
     applies_a_seeded_sample_preset("kittest-drum-map-sample-presets-hs", false);
 }
 
-fn applies_a_seeded_sample_preset(scratch_name: &str, via_drums_mode: bool) {
+/// Writes the "Smoke kit" sample preset into the scratch data folder; returns its id and the
+/// label the Sample presets list shows for it.
+fn seed_smoke_preset(scratch: &Scratch) -> (String, String) {
     use dawsu_hitsounding::drums::{DrumAudio, DrumMap, DrumRow, write_dawsudrum};
-    let scratch = Scratch::new(scratch_name);
-    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Sample Presets (Tests) [Test].osu");
     // One sample for each hit sound of each set, so the preset fits whatever rows the kit has.
     let mut rows = Vec::new();
     let mut audio = Vec::new();
@@ -427,6 +427,13 @@ fn applies_a_seeded_sample_preset(scratch_name: &str, via_drums_mode: bool) {
     let file = dir.join(format!("{id}.dawsudrum"));
     std::fs::write(&file, write_dawsudrum(&preset).unwrap()).unwrap();
     let label = format!("Smoke kit ({})", crate::drum_setup::drum_setup_presets::size_label(std::fs::metadata(&file).unwrap().len()));
+    (id.to_string(), label)
+}
+
+fn applies_a_seeded_sample_preset(scratch_name: &str, via_drums_mode: bool) {
+    let scratch = Scratch::new(scratch_name);
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Sample Presets (Tests) [Test].osu");
+    let (_, label) = seed_smoke_preset(&scratch);
 
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, map_path);
@@ -478,4 +485,66 @@ fn applies_a_seeded_sample_preset(scratch_name: &str, via_drums_mode: bool) {
     harness.run_steps(3);
     assert!(harness.query_by_label("Save samples as preset…").is_some(), "Escape cancels the name field");
     assert!(harness.state().drum_ui.setup, "Escape in the field leaves Drum Map Setup open");
+}
+
+/// GATE-7 follow-up (UI side of `crates/dawsu-application/tests/stale_job_status.rs`): a Delete
+/// that finishes after Drum Map Setup closes leaves its status in the app unread. Reopening the
+/// window lists the presets again (Refresh) before it reads a job result, and the closed window's
+/// state is reset, so the old "Deleted sample preset" line never shows. Fails if
+/// `PresetsUi::reset` stops clearing `refreshed`, or if `presets_section` reads the job result
+/// before it sends Refresh.
+#[test]
+fn reopened_drum_map_setup_does_not_show_a_closed_windows_preset_status() {
+    use dawsu_application::drum_view_presets::PresetAction;
+    let scratch = Scratch::new("kittest-drum-map-stale-preset-status");
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Stale Preset Status (Tests) [Test].osu");
+    let (id, label) = seed_smoke_preset(&scratch);
+    let preset_file = scratch.path("data").join("drum-maps").join("sample-presets").join(format!("{id}.dawsudrum"));
+
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map_path);
+    super::click_menu_item(&mut harness, "View", "Open drum map…");
+    harness.run_steps(3);
+    assert!(harness.state().drum_ui.setup, "Drum Map Setup opens");
+    settle_jobs(&mut harness, "after opening Drum Map Setup");
+    harness.run_steps(2);
+    assert!(harness.query_by_label(&label).is_some(), "the seeded preset is listed");
+
+    // The user picks the preset, asks to delete it and confirms. A worker job can finish inside
+    // the frame that started it, so the test cannot win the race between "Yes, delete" and Done
+    // through clicks; it closes the window first and then sends the same Delete the confirm
+    // button sends, so the job finishes while the window is closed and its status stays unread.
+    harness.get_by_label(&label).click_accesskit();
+    harness.run_steps(2);
+    // "Delete" also names a row button in the sound table: take the last one (the presets section
+    // sits below the drum map list).
+    let delete = harness
+        .query_all_by_label("Delete")
+        .rfind(|n| n.accesskit_node().role() == egui::accesskit::Role::Button && !n.accesskit_node().is_disabled())
+        .expect("Delete button");
+    delete.click_accesskit();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Yes, delete").is_some(), "Delete asks to confirm");
+    harness.get_by_label("Done").click_accesskit();
+    harness.run_steps(2);
+    assert!(!harness.state().drum_ui.setup, "Done closes Drum Map Setup");
+    {
+        let native = harness.state_mut();
+        crate::drum_setup::drum_setup_presets::send(&mut native.app, &mut native.drums, &mut native.drum_ui.setup_ui.presets, PresetAction::Delete { id });
+    }
+    assert!(harness.state().app.sample_preset_job_running(), "the Delete job runs");
+    settle_jobs(&mut harness, "after Delete with the window closed");
+    harness.run_steps(2);
+    assert!(!preset_file.exists(), "the Delete job ran while the window was closed");
+    assert!(harness.state().drum_ui.setup_ui.presets.status.is_none(), "a closed window reads no job status");
+
+    // Reopen: the window lists again and shows no status from the closed window's job.
+    super::click_menu_item(&mut harness, "View", "Open drum map…");
+    harness.run_steps(3);
+    assert!(harness.state().drum_ui.setup, "Drum Map Setup opens again");
+    settle_jobs(&mut harness, "after reopening Drum Map Setup");
+    harness.run_steps(2);
+    let status = harness.state().drum_ui.setup_ui.presets.status.clone();
+    assert!(status.is_none(), "the reopened window must not show the closed window's Delete status: {status:?}");
+    assert!(harness.query_by_label_contains("Deleted sample preset").is_none(), "no stale Delete status line");
 }
