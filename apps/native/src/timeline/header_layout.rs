@@ -51,10 +51,10 @@ pub struct HeaderSlots {
 /// fit, and + gives way first (the lane menu adds a layer too).
 ///
 /// The lane name comes before + and −: on a row without the step pads whose name span is under
-/// `NAME_W` (at a 180 px header every name was cut to a bare "…"), + gives way, then −. − gives
-/// way only when the name then reaches `NAME_FLOOR_W` (on a family's main lane always), so a lane
-/// too narrow for any name keeps it. A family's main lane whose name already reaches
-/// `NAME_FLOOR_W` keeps + for its layers. The lane menu still adds and removes.
+/// `NAME_W` (at a 180 px header every name was cut to a bare "…"), + gives way, then −. A
+/// family's main lane whose name already reaches `NAME_FLOOR_W` keeps + for its layers. The lane
+/// menu still adds and removes. A drum VST lane keeps its tag, so below about 205 px its name
+/// shows fewer than four characters even with + and − gone; under 180 px not even one, so − stays.
 pub fn header_slots(left: f32, time_left: f32, row: &Row, step_pads: bool) -> HeaderSlots {
     let span = |s: &HeaderSlots| s.name_right - s.name_left;
     let full = layout_slots(left, time_left, row, step_pads, true, true);
@@ -68,15 +68,18 @@ pub fn header_slots(left: f32, time_left: f32, row: &Row, step_pads: bool) -> He
         return no_plus;
     }
     let bare = layout_slots(left, time_left, row, false, false, false);
-    // A family's main lane already lets − give way to its fold arrow; it does for its name too.
-    if span(&bare) < NAME_FLOOR_W && !row.family_head { no_plus } else { bare }
+    // Only where even the bare name would stay a lone "…" (a drum VST lane at 170 px) − keeps its
+    // place; a family's main lane lets it give way to the fold arrow anyway.
+    if span(&bare) < NAME_ONE_CHAR_W && !row.family_head { no_plus } else { bare }
 }
 
 /// The lane name span (`name_right - name_left`) + and − give way for: about four characters of
 /// a 13 px name ("Norm…", "Soft…") in the 6 px the painter keeps.
 const NAME_W: f32 = 54.0;
-/// The span below which − giving way is not worth it: still only two or three characters ("No…").
+/// The span at which a family's main lane keeps +: two or three characters ("No…") beside it.
 const NAME_FLOOR_W: f32 = 40.0;
+/// The span one character and "…" need ("N…"): below it the name shows nothing, so − stays.
+const NAME_ONE_CHAR_W: f32 = 28.0;
 
 /// `header_slots` with + (`plus_ok`) and − (`minus_ok`) allowed or left out.
 fn layout_slots(left: f32, time_left: f32, row: &Row, step_pads: bool, plus_ok: bool, minus_ok: bool) -> HeaderSlots {
@@ -372,7 +375,7 @@ mod tests {
     /// The VST tag is a lane's only drum VST3 bypass control: no header width may hide it (reviewer
     /// M1, fix round 1). − stays beside it on every lane but a family's main lane, where it gives
     /// way to the fold arrow on a narrow header (owner decision R-UX-TIMELINE, 2026-12-06), and on
-    /// any lane where − giving way lets the lane name reach `NAME_FLOOR_W` (R-UX-LANE-NAME-NARROW).
+    /// any lane whose name is short once + gave way (R-UX-LANE-NAME-NARROW, review fix round 1).
     #[test]
     fn the_vst_tag_shows_on_every_header_width_and_minus_beside_it() {
         for width in [170.0, 190.0, 210.0, 230.0, 250.0] {
@@ -383,10 +386,7 @@ mod tests {
                     if head {
                         assert!(s.arrow.is_some(), "a family's main lane keeps its fold arrow: {width} px, pads {pads}: {s:?}");
                     } else {
-                        assert!(
-                            s.minus.is_some() || s.name_right - s.name_left >= NAME_FLOOR_W,
-                            "− gives way only for a readable name: {width} px, pads {pads}: {s:?}"
-                        );
+                        assert!(s.minus.is_some() || s.plus.is_none(), "− gives way only after +: {width} px, pads {pads}: {s:?}");
                     }
                     if let (Some(vst), Some(minus)) = (s.vst, s.minus) {
                         assert!(vst + 26.0 <= minus, "the tag (26 px) stays clear of −: {s:?}");
@@ -408,9 +408,15 @@ mod tests {
         clear_of_start(&s, 0.0, true);
         let wide = header_slots(0.0, 250.0, &row(true, true, true, true), false);
         assert!(wide.arrow.is_some() && wide.vst.is_some() && wide.minus.is_some(), "a wide header keeps all three: {wide:?}");
-        // Lanes that are not a family's main lane keep −.
-        let plain = header_slots(0.0, 170.0, &row(true, true, true, false), false);
+        // A lane that is not a family's main lane keeps − where its name has room; on a narrow
+        // header − gives way to the name there too (R-UX-LANE-NAME-NARROW, review fix round 1).
+        let plain = header_slots(0.0, 250.0, &row(true, true, true, false), false);
         assert!(plain.minus.is_some() && plain.arrow.is_none(), "{plain:?}");
+        let narrow = header_slots(0.0, 180.0, &row(true, true, true, false), false);
+        assert!(narrow.minus.is_none() && narrow.vst.is_some() && narrow.arrow.is_none(), "{narrow:?}");
+        // At 170 px not even one character would show, so − stays beside the tag (ux_smoke).
+        let floor = header_slots(0.0, 170.0, &row(true, true, true, false), false);
+        assert!(floor.minus.is_some() && floor.vst.is_some(), "{floor:?}");
     }
 
     #[test]
@@ -492,13 +498,26 @@ mod tests {
                 for pads in if width < 200.0 { vec![false, true] } else { vec![false] } {
                     // A plain lane keeps about four characters from a 180 px header on (three at
                     // the 170 px floor); a family's main lane, beside its fold arrow, keeps two
-                    // from 180 px on and more than a bare "…" at 170 px.
-                    for (head, least) in [(false, if width >= 180.0 { 4 } else { 3 }), (true, if width >= 180.0 { 2 } else { 1 })] {
-                        let mut lane = row(true, true, false, head);
+                    // from 180 px on and more than a bare "…" at 170 px. A drum VST lane keeps its
+                    // 30 px tag (its only bypass control), so with + and − gone its name shows one
+                    // character from 180 px, two from 190 px and four from 206 px; below 180 px
+                    // not even one fits and − stays.
+                    let (w4, w2) = (width >= 180.0, width >= 190.0);
+                    let vst_least = if width >= 206.0 {
+                        4
+                    } else if w2 {
+                        2
+                    } else if w4 {
+                        1
+                    } else {
+                        0
+                    };
+                    for (head, vst, least) in [(false, false, if w4 { 4 } else { 3 }), (true, false, if w4 { 2 } else { 1 }), (false, true, vst_least)] {
+                        let mut lane = row(true, true, vst, head);
                         lane.name = "Normal hitclap".into();
                         let s = header_slots(0.0, width, &lane, pads);
                         let text = shown(&s, &lane.name);
-                        assert!(text.chars().count() >= least, "{width} px header, head {head}, pads {pads}: {text:?} at {s:?}");
+                        assert!(text.chars().count() >= least, "{width} px header, head {head}, VST {vst}, pads {pads}: {text:?} at {s:?}");
                         clear_of_start(&s, 0.0, head);
                         if head {
                             assert!(s.arrow.is_some(), "the fold arrow stays: {s:?}");
@@ -516,14 +535,16 @@ mod tests {
         out.textures_delta.clear();
     }
 
-    /// The + and − buttons keep their place where the name has room, and − stays where giving way
-    /// would not make the name readable anyway (a drum VST lane at a 180 px header).
+    /// The + and − buttons keep their place where the name has room; a drum VST lane at a 180 px
+    /// header gives both up for its name and keeps its tag.
     #[test]
     fn plus_and_minus_stay_where_the_name_has_room() {
         let wide = header_slots(0.0, 250.0, &row(true, true, false, false), false);
         assert!(wide.plus.is_some() && wide.minus.is_some() && wide.name_right - wide.name_left >= NAME_W, "{wide:?}");
         let vst = header_slots(0.0, 180.0, &row(true, true, true, false), false);
-        assert!(vst.minus.is_some() && vst.plus.is_none() && vst.vst.is_some(), "{vst:?}");
+        assert!(vst.minus.is_none() && vst.plus.is_none() && vst.vst.is_some(), "{vst:?}");
+        let vst_wide = header_slots(0.0, 250.0, &row(true, true, true, false), false);
+        assert!(vst_wide.minus.is_some() && vst_wide.vst.is_some(), "{vst_wide:?}");
         let mid = header_slots(0.0, 200.0, &row(true, true, false, false), false);
         assert!(mid.minus.is_some() && mid.plus.is_none(), "at 200 px only + gives way: {mid:?}");
     }
