@@ -35,6 +35,7 @@ mod volume_handles;
 mod wave1_bugs;
 mod wave2_layout;
 mod zoom_sliders;
+mod zz_screenshot_capture;
 
 use crate::{Native, theme, updater};
 use dawsu_application::Application;
