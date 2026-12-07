@@ -20,8 +20,11 @@ impl Application {
         let root = self.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf));
         let left: Vec<String> =
             publishing.into_iter().filter(|name| root.as_deref().is_some_and(|root| safe_child(root, name).is_ok_and(|path| path.is_file()))).collect();
-        if !left.is_empty() {
-            self.pending_published(&left, &[]);
+        // Only the folder listing: a failed write records no sound set as written.
+        if let Some(d) = self.document.as_mut().filter(|_| !left.is_empty()) {
+            d.files.extend(left);
+            d.files.sort();
+            d.files.dedup();
         }
     }
 
