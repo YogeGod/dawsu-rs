@@ -53,7 +53,8 @@ impl ChordCheck {
 }
 
 /// The largest whole-ms offset from the object that counts as "off the snap". Notes further away
-/// are taken as on purpose (strum, humanise); a note under 0.5 ms off rounds to the object.
+/// are taken as on purpose (strum, humanise). A note less than a full 1 ms off is on the object:
+/// osu! stores whole ms, so an on-beat note at 666.667 against an object at 666 is not flagged.
 pub const OFF_SNAP_MAX_MS: i64 = 2;
 
 /// Checks every unmuted note of every audible track against the hit object it syncs to (the
@@ -84,8 +85,9 @@ pub fn check_chords(doc: &KeysoundDocument, osu: &OsuFile, tolerance_ms: f64) ->
                 continue;
             }
             let Some(object_ms) = nearest_within(&slot_times, note.start_ms, tol) else { continue };
-            let offset = (note.start_ms - object_ms).round() as i64;
-            if offset != 0 && offset.abs() <= OFF_SNAP_MAX_MS {
+            let drift = note.start_ms - object_ms;
+            let offset = drift.round() as i64;
+            if drift.abs() >= 1.0 && offset.abs() <= OFF_SNAP_MAX_MS {
                 checks.push(ChordCheck {
                     kind: ChordCheckKind::OffSnap,
                     track_id: track.id,
@@ -177,6 +179,18 @@ mod tests {
         // Exact, sub-ms float noise, a 5 ms strum voice and a note near no object.
         let doc = doc_with(&[(1000.0, 60), (1000.3, 64), (2005.0, 67), (3000.0, 60)]);
         assert!(check_chords(&doc, &osu, 10.0).is_empty());
+    }
+
+    #[test]
+    fn on_beat_notes_with_fractional_times_are_not_off_snap() {
+        // 180 BPM beats at 666.667 and 1333.333 ms; osu! stores the objects truncated or rounded.
+        let osu = map(&[666, 1333, 2000]);
+        let doc = doc_with(&[(666.667, 60), (1333.333, 64), (1332.6, 67), (2000.999, 72)]);
+        assert!(check_chords(&doc, &osu, 10.0).is_empty(), "{:?}", check_chords(&doc, &osu, 10.0));
+        // A full 1.667 ms off is drift, reported as 2 ms.
+        let drifted = doc_with(&[(667.667, 60)]);
+        let checks = check_chords(&drifted, &osu, 10.0);
+        assert_eq!((checks.len(), checks[0].offset_ms), (1, 2));
     }
 
     #[test]

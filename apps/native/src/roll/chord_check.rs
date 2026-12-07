@@ -48,7 +48,7 @@ pub fn list(ui: &mut egui::Ui, app: &mut Application, rows: &[ChordCheckRow]) {
     ui.label(RichText::new(format!("Chord check ({})", rows.len())).size(12.0).family(crate::theme::semi_family()).color(p.text));
     egui::ScrollArea::vertical().id_salt("ks-chord-check").max_height(160.0).show(ui, |ui| {
         for row in rows {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.link(RichText::new(row_time(row.time_ms)).size(11.5).monospace()).on_hover_text("Jump to this time").clicked() {
                     app.seek(row.time_ms);
                 }
