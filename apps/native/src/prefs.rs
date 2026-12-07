@@ -314,6 +314,7 @@ const PRIVACY_URL: &str = "https://github.com/YogeGod/dawsu-rs/blob/main/PRIVACY
 fn privacy_note(ui: &mut egui::Ui) -> bool {
     ui.horizontal_wrapped(|ui| {
         caption(ui, "No telemetry. dawsu! only goes online for update checks and the + Stem model download.");
+        ui.add_space(4.0);
         ui.link(RichText::new("Privacy note").small()).on_hover_text(PRIVACY_URL).clicked()
     })
     .inner
