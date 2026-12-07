@@ -2013,7 +2013,7 @@ pub fn show(
         let mixer_tab = Rect::from_min_size(Pos2::new(lane_tab.right() + 2.0, seg.top() + 2.0), egui::vec2(half, 26.0));
         let lane_label = if keys.is_some() { "Velocity" } else { "Volume" };
         let lane_resp = ui.interact(lane_tab, ui.scope_id().with("volume-tab"), Sense::click());
-        lane_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, lane_label));
+        lane_resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, !view.mixer, lane_label));
         if !view.mixer {
             painter.rect_filled(lane_tab, 4.0, p.selected);
             painter.text(lane_tab.center(), Align2::CENTER_CENTER, lane_label, crate::theme::semibold(12.5), p.accent_text_on(p.selected));
@@ -2030,6 +2030,7 @@ pub fn show(
             }
         }
         let mixer_resp = ui.interact(mixer_tab, ui.scope_id().with("mixer-tab"), Sense::click());
+        mixer_resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, view.mixer, "Mixer"));
         if view.mixer {
             painter.rect_filled(mixer_tab, 4.0, p.selected);
             painter.text(mixer_tab.center(), Align2::CENTER_CENTER, "Mixer", crate::theme::semibold(12.5), p.accent_text_on(p.selected));

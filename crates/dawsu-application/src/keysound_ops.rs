@@ -104,6 +104,12 @@ impl CueClipCache {
         clip.samples.len() * std::mem::size_of::<f32>()
     }
 
+    /// Drops every clip, for when no cue build will use them (Keysounds playback off).
+    fn clear(&mut self) {
+        self.clips.clear();
+        self.bytes = 0;
+    }
+
     /// Starts a cue build: clips not fetched before `finish_build` count as unused.
     fn start_build(&mut self) {
         self.build += 1;
@@ -190,6 +196,8 @@ impl Application {
             if let Some(audio) = self.audio.as_ref() {
                 audio.stop_auditions();
             }
+            // No cue build runs while playback is off, so its clips would only hold memory.
+            self.keysound_cue_clips.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
         }
         self.sync_audio();
         self.bump_view_revision();
@@ -399,9 +407,33 @@ mod tests {
         let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
         track.notes.retain(|n| n.pitch == 62);
         let only = scheduled_keysound_cues(&app);
+        {
+            let cache = app.keysound_cue_clips.lock().unwrap();
+            assert_eq!(cache.clips.len(), 1, "the unused pitch-60 clip is dropped");
+            assert_eq!(cache.bytes, only[0].clip.samples.len() * std::mem::size_of::<f32>());
+        }
+
+        // Playback off frees every clip: no build will use them until it is on again.
+        app.set_keysounds_playback(false);
         let cache = app.keysound_cue_clips.lock().unwrap();
-        assert_eq!(cache.clips.len(), 1, "the unused pitch-60 clip is dropped");
-        assert_eq!(cache.bytes, only[0].clip.samples.len() * std::mem::size_of::<f32>());
+        assert!(cache.clips.is_empty() && cache.bytes == 0);
+    }
+
+    /// The roll reads the active track's pedal holds from the answer by these key names
+    /// (`roll.rs` `sustain_spans_of`): a rename on this side must fail here, not go blank there.
+    #[test]
+    fn the_answer_names_the_active_tracks_sustain_spans_as_the_roll_reads_them() {
+        let scratch = Scratch::new("keysound-ops-sustain-spans-answer");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        let r = app.keysounds_action(&json!({ "kind": "add_track", "name": "Piano" })).unwrap();
+        let tid = r["activeTrackId"].as_u64().unwrap();
+        let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
+        track.sustain_spans = vec![dawsu_keysounding::SustainSpan { start_ms: 150.0, end_ms: 800.0 }];
+        let view = app.keysounds_action(&json!({ "kind": "view" })).unwrap();
+        assert_eq!(view["activeTrackId"].as_u64(), Some(tid));
+        let track = view["tracks"].as_array().unwrap().iter().find(|t| t["id"].as_u64() == Some(tid)).unwrap();
+        let span = &track["sustainSpans"][0];
+        assert_eq!((span["start_ms"].as_f64(), span["end_ms"].as_f64()), (Some(150.0), Some(800.0)));
     }
 
     #[test]

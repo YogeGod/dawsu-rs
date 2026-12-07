@@ -373,6 +373,9 @@ pub struct KeyBounce {
     previewed: Option<KeySettings>,
     /// Cancel was pressed on the running render.
     cancelling: bool,
+    /// The `[Keysounds]` file the last finished preview named, shown while a new render runs or
+    /// after one fails (the backend names it only in a finished preview).
+    last_target: Option<(String, Target)>,
 }
 
 /// What Commit finds at the `[Keysounds]` file.
@@ -401,6 +404,7 @@ impl Default for KeyBounce {
             job: None,
             previewed: None,
             cancelling: false,
+            last_target: None,
         }
     }
 }
@@ -490,6 +494,9 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
                         if job == Job::Render {
                             state.preview = answer.get("bouncePreview").cloned();
                             state.previewed = Some(state.settings());
+                            if let Some(target) = state.preview.as_ref().and_then(keysounds_target) {
+                                state.last_target = Some(target);
+                            }
                         } else {
                             tell_generated(app, &answer["generated"]);
                             state.open = false;
@@ -520,7 +527,7 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
     let preview = state.preview.clone().unwrap_or_default();
     let samples = preview["samples"].as_array().unwrap_or(&empty);
     let source = preview["sourceNotes"].as_f64().unwrap_or(0.0);
-    let target = keysounds_target(&preview);
+    let target = keysounds_target(&preview).or_else(|| state.last_target.clone());
     let mut audition = Vec::new();
     let mut open = true;
     let mut spec = crate::chrome::ModalSpec::new("bounce-keys", "Bounce & Deduplicate Keysounds", 620.0);
