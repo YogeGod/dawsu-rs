@@ -240,6 +240,8 @@ pub struct Native {
     update_state: std::sync::Arc<updater::StagedUpdate>,
     /// Per-difficulty matched counts for the Shared Base difficulty strip.
     strip_matched: std::collections::HashMap<PathBuf, usize>,
+    /// The selection as a modding timestamp (`00:42:123 (1,2) -`), built once per view state.
+    selection_stamp: Option<String>,
     /// Last persisted UI zoom factor.
     last_zoom: f32,
     /// Where the Left Inspector and Right Zone were drawn last frame (status bar hover hints + tests).
@@ -334,6 +336,7 @@ impl Native {
             sound_sets: sound_sets::SoundSets::default(),
             update_state,
             strip_matched: std::collections::HashMap::new(),
+            selection_stamp: None,
             last_zoom: initial_zoom,
             osu_link_rx: None,
             debug_drawer: debug_drawer::DebugDrawer::default(),
@@ -535,6 +538,7 @@ impl Native {
         if self.token != Some(token) || self.drum_rev != self.drums.revision() {
             self.drum_rev = self.drums.revision();
             self.scene = dawsu_application::view::snapshot_view(&self.app, true).scene;
+            self.selection_stamp = dawsu_application::presentation::selection_timestamp(&self.app);
             // The drum rows decorate the scene as the Tauri `DrumView::decorate` does.
             let keys: Vec<(String, String)> =
                 self.scene.as_ref().map(|s| s.lanes.iter().map(|l| (l.key.clone(), l.source_key.clone())).collect()).unwrap_or_default();
@@ -904,7 +908,7 @@ impl Native {
             playback_start: self.playback_start,
             rules,
         };
-        let selection_time = self.scene.as_ref().and_then(|s| s.selection.as_ref()).filter(|s| s.count > 0).map(|s| transport::osu_timestamp(s.start));
+        let selection_time = self.selection_stamp.clone();
         let mut header_right = header::Right::default();
         let asked = egui::Panel::top("menu")
             .exact_size(52.0)
