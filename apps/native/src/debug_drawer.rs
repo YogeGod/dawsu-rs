@@ -15,10 +15,7 @@ pub struct DebugDrawer {
 /// Captures the Win32 main-window `HWND` from `eframe::CreationContext` so floating VST3
 /// plugin editors are owner-parented via `GWLP_HWNDPARENT` (`FIX-10`).
 #[cfg(target_os = "windows")]
-pub(crate) fn bind_main_window_hwnd(
-    cc: &eframe::CreationContext<'_>,
-    app: &mut dawsu_application::Application,
-) {
+pub(crate) fn bind_main_window_hwnd(cc: &eframe::CreationContext<'_>, app: &mut dawsu_application::Application) {
     use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
     if let Ok(handle) = cc.window_handle()
         && let RawWindowHandle::Win32(win32) = handle.as_raw()
@@ -28,11 +25,7 @@ pub(crate) fn bind_main_window_hwnd(
 }
 
 #[cfg(not(target_os = "windows"))]
-pub(crate) fn bind_main_window_hwnd(
-    _cc: &eframe::CreationContext<'_>,
-    _app: &mut dawsu_application::Application,
-) {
-}
+pub(crate) fn bind_main_window_hwnd(_cc: &eframe::CreationContext<'_>, _app: &mut dawsu_application::Application) {}
 
 impl crate::Native {
     /// Creates a `Native` shell for `apps/ui-workbench` with zero network/audio overhead.
@@ -116,12 +109,9 @@ impl DebugDrawer {
         }
 
         let mut open = self.open;
-        egui::Window::new("Debug & Theme Tokens (F12)")
-            .id(egui::Id::unique("dawsu-debug-drawer"))
-            .open(&mut open)
-            .default_width(340.0)
-            .resizable(true)
-            .show(ctx, |ui| {
+        egui::Window::new("Debug & Theme Tokens (F12)").id(egui::Id::unique("dawsu-debug-drawer")).open(&mut open).default_width(340.0).resizable(true).show(
+            ctx,
+            |ui| {
                 crate::gpu_memory::allocator_ui(ui);
                 // egui only has `Style::debug` in debug builds (`#[cfg(debug_assertions)]`).
                 #[cfg(debug_assertions)]
@@ -134,9 +124,7 @@ impl DebugDrawer {
                     changed |= ui.checkbox(&mut debug.show_expand_width, "Show expand width").changed();
                     changed |= ui.checkbox(&mut debug.show_expand_height, "Show expand height").changed();
                     changed |= ui.checkbox(&mut debug.show_resize, "Show resize").changed();
-                    changed |= ui
-                        .checkbox(&mut debug.show_interactive_widgets, "Show interactive widgets")
-                        .changed();
+                    changed |= ui.checkbox(&mut debug.show_interactive_widgets, "Show interactive widgets").changed();
                     changed |= ui.checkbox(&mut debug.show_widget_hits, "Show widget hits").changed();
                     if changed {
                         ctx.all_styles_mut(|s| s.debug = debug);
@@ -176,10 +164,8 @@ impl DebugDrawer {
                             .map(std::fs::create_dir_all)
                             .transpose()
                             .map_err(|err| err.to_string())
-                            .and_then(|_| {
-                                dawsu_foundation::safe_write::write_new(&path, text.as_bytes())
-                                    .map_err(|err| err.to_string())
-                            }) {
+                            .and_then(|_| dawsu_foundation::safe_write::write_new(&path, text.as_bytes()).map_err(|err| err.to_string()))
+                        {
                             Ok(()) => format!("Saved {}", dawsu_foundation::display_path(&path)),
                             Err(err) => format!("Save failed: {err}"),
                         };
@@ -203,7 +189,8 @@ impl DebugDrawer {
                 if !self.status.is_empty() {
                     ui.label(egui::RichText::new(&self.status).small().color(theme::palette().muted));
                 }
-            });
+            },
+        );
         self.open = open;
     }
 }

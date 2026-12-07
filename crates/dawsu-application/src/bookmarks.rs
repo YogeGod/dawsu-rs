@@ -46,8 +46,7 @@ impl Application {
 
     pub fn rename_bookmark(&mut self, time: f64, label: String) -> Result<(), String> {
         let doc = self.editable_bookmarks()?;
-        let mark = doc.bookmarks.items().iter().find(|mark| mark.time.ms() == time)
-            .ok_or("The bookmark is no longer present")?;
+        let mark = doc.bookmarks.items().iter().find(|mark| mark.time.ms() == time).ok_or("The bookmark is no longer present")?;
         let label = label_text(label);
         if mark.label != label {
             let at = mark.time;

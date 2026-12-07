@@ -2,8 +2,8 @@
 //! and 14; the last-four-parts plan, part C). Old cases are from the old app's
 //! `NewDiffAndOszTests.cs` at c81774e.
 
-use dawsu_osu_format::{export_osz, import_osz, OszExport, OszImport, OszLimits};
-use dawsu_test_support::{save_pack_dir, Scratch};
+use dawsu_osu_format::{OszExport, OszImport, OszLimits, export_osz, import_osz};
+use dawsu_test_support::{Scratch, save_pack_dir};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -67,7 +67,11 @@ fn a_folder_is_named_after_the_archive_and_a_clash_gives_2() {
     zip(&archive, &[("map.osu", b"osu file format v14\r\n"), ("sb/", b""), ("sb\\bg.png", b"png")]);
     let first = imported(import(&archive, &songs));
     assert_eq!(first, songs.join("Map Set"));
-    assert_eq!(files(&first), [("map.osu".to_string(), b"osu file format v14\r\n".to_vec()), ("sb/bg.png".to_string(), b"png".to_vec())], "folder entries skipped, backslashes are folders");
+    assert_eq!(
+        files(&first),
+        [("map.osu".to_string(), b"osu file format v14\r\n".to_vec()), ("sb/bg.png".to_string(), b"png".to_vec())],
+        "folder entries skipped, backslashes are folders"
+    );
     assert_eq!(imported(import(&archive, &songs)), songs.join("Map Set (2)"), "never merged into an existing folder");
     assert_eq!(songs_entries(&songs), ["Map Set", "Map Set (2)"], "no staging folder left");
 }
@@ -89,7 +93,22 @@ fn unsafe_entry_names_are_refused_and_nothing_is_written() {
     let s = Scratch::new("osz-unsafe");
     let songs = s.path("Songs");
     std::fs::create_dir(&songs).unwrap();
-    for (i, bad) in ["../evil.txt", "sub/../../evil.txt", "/evil.txt", "C:/evil.txt", "map.osu:hidden", "sounds/NUL.wav", "COM1", "trail./x.wav", "space /x.wav", "a<b.wav", "sub//x.wav"].iter().enumerate() {
+    for (i, bad) in [
+        "../evil.txt",
+        "sub/../../evil.txt",
+        "/evil.txt",
+        "C:/evil.txt",
+        "map.osu:hidden",
+        "sounds/NUL.wav",
+        "COM1",
+        "trail./x.wav",
+        "space /x.wav",
+        "a<b.wav",
+        "sub//x.wav",
+    ]
+    .iter()
+    .enumerate()
+    {
         let path = s.path(&format!("bad{i}.osz"));
         zip(&path, &[("map.osu", b"x"), (bad, b"evil")]);
         assert!(matches!(import(&path, &songs), OszImport::UnsafeName(_)), "{bad}");

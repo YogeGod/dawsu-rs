@@ -4,8 +4,8 @@
 //! Copy's output across refactors. Regenerate only for an intended output change:
 //! `DAWSU_BLESS_COPY_SNAPSHOTS=1 cargo test -p dawsu-hitsounding --test copy_snapshot`.
 
-use dawsu_hitsounding::copy::{copy_hitsounds, CopyCollisionPolicy, CopyMode, CopyOptions, CopyOutcome, TargetOutcome, TargetPlan};
-use dawsu_hitsounding::{decompile, Decompiled};
+use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyMode, CopyOptions, CopyOutcome, TargetOutcome, TargetPlan, copy_hitsounds};
+use dawsu_hitsounding::{Decompiled, decompile};
 use dawsu_osu_format::OsuFile;
 use dawsu_test_support::{save_pack_bytes, workspace_root};
 use std::fmt::Write as _;

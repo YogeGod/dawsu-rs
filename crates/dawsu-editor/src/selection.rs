@@ -14,12 +14,7 @@ pub struct Selection<T: Clone + Eq + Hash> {
 
 impl<T: Clone + Eq + Hash> Default for Selection<T> {
     fn default() -> Self {
-        Selection {
-            items: HashSet::new(),
-            order: Vec::new(),
-            primary: None,
-            version: 0,
-        }
+        Selection { items: HashSet::new(), order: Vec::new(), primary: None, version: 0 }
     }
 }
 
@@ -88,11 +83,7 @@ impl<T: Clone + Eq + Hash> Selection<T> {
     }
 
     pub fn toggle(&mut self, item: T) {
-        if self.items.contains(&item) {
-            self.remove(&item)
-        } else {
-            self.add(item)
-        }
+        if self.items.contains(&item) { self.remove(&item) } else { self.add(item) }
     }
 
     pub fn clear(&mut self) {
@@ -130,11 +121,7 @@ impl<T: Clone + Eq + Hash> Selection<T> {
 
     /// A primary that left the selection passes to the last item still selected.
     fn fix_primary(&mut self) {
-        if self
-            .primary
-            .as_ref()
-            .is_some_and(|p| !self.items.contains(p))
-        {
+        if self.primary.as_ref().is_some_and(|p| !self.items.contains(p)) {
             self.primary = self.order.last().cloned();
         }
     }

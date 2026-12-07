@@ -14,9 +14,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 pub fn workspace_root() -> PathBuf {
     // Prefer runtime CARGO_MANIFEST_DIR (set by Cargo for the active checkout) so a shared
     // CARGO_TARGET_DIR across throwaway worktrees never reads fixtures from a deleted checkout.
-    let start = std::env::var_os("CARGO_MANIFEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+    let start = std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
     for dir in start.ancestors() {
         if dir.join("Cargo.toml").is_file() && dir.join("crates").join("dawsu-test-support").is_dir() {
             return dir.canonicalize().expect("workspace root");
@@ -126,10 +124,7 @@ mod tests {
     fn sha256_matches_the_standard_test_vectors() {
         assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
         assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-        assert_eq!(
-            sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
-            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
-        );
+        assert_eq!(sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
     }
 
     #[test]

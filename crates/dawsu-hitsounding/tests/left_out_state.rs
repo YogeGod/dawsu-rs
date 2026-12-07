@@ -3,8 +3,8 @@
 //! changed, and a lane's hidden state and a head's volume stay as they are.
 
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
-use dawsu_hitsounding::hs::{compile_hs, hs_group_time, hs_groups, CompiledHs};
-use dawsu_hitsounding::{decompile, Decompiled, Hitsounds, MomentId, Place, Placement};
+use dawsu_hitsounding::hs::{CompiledHs, compile_hs, hs_group_time, hs_groups};
+use dawsu_hitsounding::{Decompiled, Hitsounds, MomentId, Place, Placement, decompile};
 use dawsu_osu_format::OsuFile;
 
 fn read(bytes: &[u8]) -> OsuFile {
@@ -100,9 +100,7 @@ fn hs_groups_name_the_moments_of_each_created_circle_in_creation_order() {
     assert_eq!(groups.into_iter().collect::<Vec<_>>(), [(3000, vec![a, b]), (4000, vec![late])]);
     assert_eq!(hs_group_time(&file, h.moment(a).time()), 3000);
     assert_eq!(hs_group_time(&file, h.moment(empty).time()), 6000);
-    let CompiledHs::Done { file: out, created, .. } = compile_hs(&file, &h, Placement::OnObjects, &|| false, &mut |_, _| {}) else {
-        panic!("cancelled")
-    };
+    let CompiledHs::Done { file: out, created, .. } = compile_hs(&file, &h, Placement::OnObjects, &|| false, &mut |_, _| {}) else { panic!("cancelled") };
     let times: Vec<_> = created.iter().map(|id| out.hit_objects().into_iter().find(|o| o.line() == id.line()).unwrap().time()).collect();
     assert_eq!(times, [3000.0, 4000.0]);
 }

@@ -6,8 +6,7 @@ use crate::sample_fingerprint::SampleFingerprintIndex;
 use dawsu_media_pool::query::{compare_media_entries, compare_names, matching_media_entries};
 
 pub use dawsu_media_pool::query::{
-    BitDepthFilter, ChannelFilter, DateFilter, MediaQuery, SampleRateFilter, SizeFilter, SortColumn,
-    SortDirection, top_folder, wildcard_match,
+    BitDepthFilter, ChannelFilter, DateFilter, MediaQuery, SampleRateFilter, SizeFilter, SortColumn, SortDirection, top_folder, wildcard_match,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -24,18 +23,9 @@ pub struct MediaQueryResult {
     pub rows: Vec<MediaQueryRow>,
 }
 
-pub fn query_media_pool(
-    entries: &[MediaSampleEntry],
-    query: &MediaQuery,
-    fingerprints: Option<&SampleFingerprintIndex>,
-    now_ms: i128,
-) -> MediaQueryResult {
+pub fn query_media_pool(entries: &[MediaSampleEntry], query: &MediaQuery, fingerprints: Option<&SampleFingerprintIndex>, now_ms: i128) -> MediaQueryResult {
     let tag_wanted = query.tag.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let anchor = query
-        .similar_to
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let anchor = query.similar_to.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
     let mut rows: Vec<MediaQueryRow> = matching_media_entries(entries, query, now_ms)
         .filter_map(|(idx, entry)| {
@@ -50,20 +40,12 @@ pub fn query_media_pool(
                 return None;
             }
 
-            let similarity = if let Some(anchor_rel) = anchor {
-                fingerprints?.similarity_between(anchor_rel, &entry.rel_path)
-            } else {
-                None
-            };
+            let similarity = if let Some(anchor_rel) = anchor { fingerprints?.similarity_between(anchor_rel, &entry.rel_path) } else { None };
             if anchor.is_some() && similarity.is_none() {
                 return None;
             }
 
-            Some(MediaQueryRow {
-                entry_index: idx,
-                tag,
-                similarity,
-            })
+            Some(MediaQueryRow { entry_index: idx, tag, similarity })
         })
         .collect();
 
@@ -75,17 +57,11 @@ pub fn query_media_pool(
                 .then_with(|| compare_names(&entries[a.entry_index].file_name, &entries[b.entry_index].file_name))
         });
     } else {
-        rows.sort_by(|a, b| {
-            compare_media_entries(query, &entries[a.entry_index], &entries[b.entry_index])
-        });
+        rows.sort_by(|a, b| compare_media_entries(query, &entries[a.entry_index], &entries[b.entry_index]));
     }
 
     let total_matched = rows.len();
-    MediaQueryResult {
-        total_indexed: entries.len(),
-        total_matched,
-        rows,
-    }
+    MediaQueryResult { total_indexed: entries.len(), total_matched, rows }
 }
 
 #[cfg(test)]
@@ -97,16 +73,7 @@ mod tests {
     const MS_PER_DAY: i128 = 24 * 3_600_000;
 
     #[allow(clippy::too_many_arguments)]
-    fn sample(
-        rel: &str,
-        rate: u32,
-        bits: Option<u16>,
-        ch: u16,
-        dur: f64,
-        size: u64,
-        mtime: i128,
-        codec: AudioCodec,
-    ) -> MediaSampleEntry {
+    fn sample(rel: &str, rate: u32, bits: Option<u16>, ch: u16, dur: f64, size: u64, mtime: i128, codec: AudioCodec) -> MediaSampleEntry {
         let file_name = rel.rsplit('/').next().unwrap_or(rel).to_string();
         MediaSampleEntry {
             rel_path: rel.into(),
@@ -132,10 +99,7 @@ mod tests {
         ];
 
         // Lossy matches OGG/MP3 only, NOT a WAV with bit_depth == None.
-        let mut q = MediaQuery {
-            bit_depth: BitDepthFilter::Lossy,
-            ..Default::default()
-        };
+        let mut q = MediaQuery { bit_depth: BitDepthFilter::Lossy, ..Default::default() };
         let res = query_media_pool(&entries, &q, None, now);
         assert_eq!(res.total_matched, 1);
         assert_eq!(entries[res.rows[0].entry_index].file_name, "snare_acoustic.ogg");
@@ -157,28 +121,16 @@ mod tests {
         assert_eq!(entries[res.rows[0].entry_index].file_name, "snare_tight_04.wav");
 
         // Sort by Length desc.
-        let sort_q = MediaQuery {
-            sort_column: SortColumn::Length,
-            sort_direction: SortDirection::Desc,
-            ..Default::default()
-        };
+        let sort_q = MediaQuery { sort_column: SortColumn::Length, sort_direction: SortDirection::Desc, ..Default::default() };
         let sorted = query_media_pool(&entries, &sort_q, None, now);
-        let names: Vec<&str> = sorted
-            .rows
-            .iter()
-            .map(|r| entries[r.entry_index].file_name.as_str())
-            .collect();
-        assert_eq!(
-            names,
-            ["snare_acoustic.ogg", "snare_tight_04.wav", "wav_no_bits.wav", "kick_punch.flac"]
-        );
+        let names: Vec<&str> = sorted.rows.iter().map(|r| entries[r.entry_index].file_name.as_str()).collect();
+        assert_eq!(names, ["snare_acoustic.ogg", "snare_tight_04.wav", "wav_no_bits.wav", "kick_punch.flac"]);
     }
 
     #[test]
     fn find_similar_still_filters_by_tag_and_ranks_by_fingerprint() {
-        let entries = ["a_far.wav", "anchor.wav", "snare_missing.wav", "z_near.wav"].map(|name| {
-            sample(name, 48_000, Some(24), 2, 420.0, 200_000, 0, AudioCodec::Wav)
-        });
+        let entries =
+            ["a_far.wav", "anchor.wav", "snare_missing.wav", "z_near.wav"].map(|name| sample(name, 48_000, Some(24), 2, 420.0, 200_000, 0, AudioCodec::Wav));
         let fingerprints = SampleFingerprintIndex::from_entries(
             [("a_far.wav", 2.0), ("anchor.wav", 0.0), ("z_near.wav", 0.1)]
                 .map(|(name, feature)| SampleFingerprint {
@@ -191,21 +143,12 @@ mod tests {
                 })
                 .to_vec(),
         );
-        let query = MediaQuery {
-            tag: Some(" snare ".into()),
-            similar_to: Some(" anchor.wav ".into()),
-            ..Default::default()
-        };
+        let query = MediaQuery { tag: Some(" snare ".into()), similar_to: Some(" anchor.wav ".into()), ..Default::default() };
         let result = query_media_pool(&entries, &query, Some(&fingerprints), 0);
         assert_eq!(result.total_indexed, 4);
         assert_eq!(result.total_matched, 3);
-        assert_eq!(
-            result.rows.iter().map(|row| row.entry_index).collect::<Vec<_>>(),
-            [1, 3, 0],
-        );
-        assert!(
-            result.rows.windows(2).all(|pair| pair[0].similarity > pair[1].similarity)
-        );
+        assert_eq!(result.rows.iter().map(|row| row.entry_index).collect::<Vec<_>>(), [1, 3, 0],);
+        assert!(result.rows.windows(2).all(|pair| pair[0].similarity > pair[1].similarity));
         assert_eq!(query_media_pool(&entries, &query, None, 0).total_matched, 0);
     }
 

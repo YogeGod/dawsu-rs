@@ -102,7 +102,14 @@ pub(crate) fn name(kind: SectionKind, i: usize) -> String {
 /// sections (`fill`, a divider at each start, the name when it fits, the hovered one brighter,
 /// the cycled one outlined) and returns a click's ask and the hovered section's x range, for the
 /// faint band over the rows.
-pub(crate) fn lane(ui: &egui::Ui, response: &egui::Response, rect: Rect, app: &Application, cache: &mut Cache, m: &Mapping) -> (Option<Ask>, Option<(f32, f32)>) {
+pub(crate) fn lane(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    rect: Rect,
+    app: &Application,
+    cache: &mut Cache,
+    m: &Mapping,
+) -> (Option<Ask>, Option<(f32, f32)>) {
     cache.refresh(app);
     let sections = &cache.sections;
     if sections.is_empty() || !m.valid() {

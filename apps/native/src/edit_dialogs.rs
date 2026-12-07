@@ -25,7 +25,8 @@ pub struct EditDialog {
 }
 
 const OPERATIONS: [(&str, RangeOperation); 3] = [("Copy", RangeOperation::Copy), ("Move", RangeOperation::Move), ("Delete", RangeOperation::Delete)];
-const SCOPES: [(&str, VolumeScope); 3] = [("Selected hits", VolumeScope::Selected), ("Lanes of selected hits", VolumeScope::SelectedLanes), ("All hits", VolumeScope::All)];
+const SCOPES: [(&str, VolumeScope); 3] =
+    [("Selected hits", VolumeScope::Selected), ("Lanes of selected hits", VolumeScope::SelectedLanes), ("All hits", VolumeScope::All)];
 
 impl EditDialog {
     fn start(kind: &'static str, app: &Application, scene: &SceneSnapshot) -> Option<Self> {
@@ -38,7 +39,9 @@ impl EditDialog {
                 let [start, end] = scene.range?;
                 EditDialog { offset: ((end - start) * 1000.0).round() / 1000.0, ..base }
             }
-            "scale" => EditDialog { scope: if scene.selection.as_ref().is_some_and(|s| s.count > 0) { 0 } else { 2 }, low: 1, high: 100, percent: 100.0, ..base },
+            "scale" => {
+                EditDialog { scope: if scene.selection.as_ref().is_some_and(|s| s.count > 0) { 0 } else { 2 }, low: 1, high: 100, percent: 100.0, ..base }
+            }
             _ => return None,
         })
     }
@@ -48,7 +51,9 @@ impl EditDialog {
         Ok(match self.kind {
             Some("quantize") if (1.0..=100.0).contains(&self.strength) => TimelineEdit::Quantize(self.strength),
             Some("quantize") => return Err("Enter a strength from 1% to 100%."),
-            Some("repeat") if (1..=64).contains(&self.copies) && (1..=1024).contains(&self.gap) => TimelineEdit::Repeat { copies: self.copies, gap_steps: self.gap },
+            Some("repeat") if (1..=64).contains(&self.copies) && (1..=1024).contains(&self.gap) => {
+                TimelineEdit::Repeat { copies: self.copies, gap_steps: self.gap }
+            }
             Some("repeat") => return Err("Enter 1–64 copies and a gap of 1–1024 steps."),
             Some("range") => {
                 let (_, operation) = OPERATIONS[self.operation];
@@ -187,7 +192,14 @@ mod tests {
         assert_eq!(d("repeat", &|x| x.copies = 65), Some("Enter 1–64 copies and a gap of 1–1024 steps."));
         assert_eq!(d("repeat", &|x| x.gap = 0), Some("Enter 1–64 copies and a gap of 1–1024 steps."));
         assert_eq!(d("range", &|x| x.offset = f64::NAN), Some("Enter a time offset in milliseconds."));
-        assert_eq!(d("range", &|x| { x.offset = f64::NAN; x.operation = 2 }), None, "Delete needs no offset");
+        assert_eq!(
+            d("range", &|x| {
+                x.offset = f64::NAN;
+                x.operation = 2
+            }),
+            None,
+            "Delete needs no offset"
+        );
         assert_eq!(d("scale", &|x| x.high = 101), Some("Enter volumes from 0% to 100% and a scale of at least 0%."));
         assert_eq!(d("scale", &|x| x.percent = -1.0), Some("Enter volumes from 0% to 100% and a scale of at least 0%."));
     }

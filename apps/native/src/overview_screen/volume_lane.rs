@@ -205,8 +205,20 @@ fn small_button(ui: &egui::Ui, rect: Rect, id: egui::Id, text: &str, label: &str
     let p = crate::theme::palette();
     let response = ui.interact(rect, id, if enabled { Sense::CLICK } else { Sense::hover() });
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
-    let fill = if on { p.accent } else if response.hovered() && enabled { p.hover } else { p.canvas };
-    let ink = if on { p.accent_ink } else if enabled { p.text } else { p.disabled };
+    let fill = if on {
+        p.accent
+    } else if response.hovered() && enabled {
+        p.hover
+    } else {
+        p.canvas
+    };
+    let ink = if on {
+        p.accent_ink
+    } else if enabled {
+        p.text
+    } else {
+        p.disabled
+    };
     let painter = ui.painter_at(rect);
     painter.rect(rect, 3.0, fill, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     painter.text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(10.0), ink);
@@ -240,7 +252,15 @@ pub(crate) fn under_row(ui: &mut egui::Ui, app: &Application, view: &View, lanes
 
 /// Draws one lane and turns its gestures into one ask. `snap(ms, exact)` snaps a time to the
 /// editor grid when snapping is on (`exact`: Ctrl held, no snap).
-pub(crate) fn show(ui: &mut egui::Ui, curves: &VolumeCurvesState, view: &View, lanes: &mut LaneState, diff: &DiffSummary, duration: f64, snap: &dyn Fn(f64, bool) -> f64) -> Option<Act> {
+pub(crate) fn show(
+    ui: &mut egui::Ui,
+    curves: &VolumeCurvesState,
+    view: &View,
+    lanes: &mut LaneState,
+    diff: &DiffSummary,
+    duration: f64,
+    snap: &dyn Fn(f64, bool) -> f64,
+) -> Option<Act> {
     let p = crate::theme::palette();
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), LANE_H), Sense::CLICK | Sense::DRAG);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, format!("Vol lane: {}", diff.version)));
@@ -316,7 +336,8 @@ pub(crate) fn show(ui: &mut egui::Ui, curves: &VolumeCurvesState, view: &View, l
         if escape {
             d.cancelled = true;
         }
-        if !d.cancelled && response.dragged()
+        if !d.cancelled
+            && response.dragged()
             && let Some(at) = response.interact_pointer_pos()
         {
             d.to_ms = if shift { d.from.time_ms } else { snap(m.ms_at(at.x), exact).round() as i64 };

@@ -18,8 +18,8 @@ pub(super) fn for_target(options: &CopyOptions, index: usize) -> Cow<'_, CopyOpt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::copy::{copy_hitsounds, CopyOutcome, TargetOutcome};
-    use crate::decompile::{decompile, Decompiled};
+    use crate::copy::{CopyOutcome, TargetOutcome, copy_hitsounds};
+    use crate::decompile::{Decompiled, decompile};
     use dawsu_osu_format::OsuFile;
 
     /// Two circles and a slider, a red line at 100 % and a green line at `line` %; the circles

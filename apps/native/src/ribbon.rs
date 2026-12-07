@@ -95,17 +95,7 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk 
             ui.set_clip_rect(left_cap);
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                let entered = chrome::well(ui, 32.0, |ui| {
-                    drums::mode_bar_compact(
-                        ui,
-                        ctx.app,
-                        ctx.drums,
-                        ctx.drum_view,
-                        ctx.drum_ui,
-                        ctx.keys_mode,
-                        compact,
-                    )
-                });
+                let entered = chrome::well(ui, 32.0, |ui| drums::mode_bar_compact(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, ctx.keys_mode, compact));
                 (entered, (ui.min_rect().right() - row_rect.left()).max(0.0))
             })
             .inner
@@ -133,27 +123,9 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk 
                         if drums::drum_instrument_well(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, *ctx.keys_mode) {
                             ui.add_space(gap);
                         }
-                        color_popover::toolbar_event_color_well(
-                            ui,
-                            ctx.app,
-                            ctx.scene,
-                            ctx.roll,
-                            *ctx.keys_mode,
-                            ctx.color_popover,
-                            compact,
-                        );
+                        color_popover::toolbar_event_color_well(ui, ctx.app, ctx.scene, ctx.roll, *ctx.keys_mode, ctx.color_popover, compact);
                         ui.add_space(gap);
-                        if tools::show_compact(
-                            ui,
-                            ctx.app,
-                            ctx.scene,
-                            *ctx.keys_mode,
-                            ctx.snap_group,
-                            ctx.lanes,
-                            ctx.lane_options,
-                            ctx.follow,
-                            compact,
-                        ) {
+                        if tools::show_compact(ui, ctx.app, ctx.scene, *ctx.keys_mode, ctx.snap_group, ctx.lanes, ctx.lane_options, ctx.follow, compact) {
                             ask.lanes_changed = true;
                         }
                         if *ctx.keys_mode {
@@ -209,11 +181,7 @@ fn compact_toggle_button(ui: &mut egui::Ui, compact: bool) -> egui::Response {
         ui.painter().image(tex.id(), icon_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), ink);
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, compact, "Compact toolbar"));
-    let tip = if compact {
-        "Compact toolbar (on) — click to show full text labels"
-    } else {
-        "Compact toolbar — switch to icon-only pills"
-    };
+    let tip = if compact { "Compact toolbar (on) — click to show full text labels" } else { "Compact toolbar — switch to icon-only pills" };
     resp.on_hover_text(tip)
 }
 
@@ -257,35 +225,21 @@ fn keysounds_toggles_well(ui: &mut egui::Ui, roll: &mut roll::Roll, compact: boo
     chrome::well(ui, 32.0, |ui| {
         let ghosts = chrome::pill_compact(
             ui,
-            chrome::Pill {
-                font: 12.0,
-                icon_size: 13.0,
-                accent_border: true,
-                ..chrome::Pill::new(Some("Layers"), "Ghosts", roll.ghosts)
-            },
+            chrome::Pill { font: 12.0, icon_size: 13.0, accent_border: true, ..chrome::Pill::new(Some("Layers"), "Ghosts", roll.ghosts) },
             compact,
         );
         if ghosts.on_hover_text("The other tracks' notes, greyed").clicked() {
             roll.ghosts = !roll.ghosts;
         }
         let typing_readout = roll.typing.enabled.then(|| keysounds::typing_readout(&roll.typing));
-        let typing_label = if !compact && let Some(ref r) = typing_readout {
-            format!("Typing {r}")
-        } else {
-            "Typing".to_string()
-        };
+        let typing_label = if !compact && let Some(ref r) = typing_readout { format!("Typing {r}") } else { "Typing".to_string() };
         let typing_tip = match typing_readout {
             Some(r) if compact => format!("Musical Typing ({r}, Alt+K): A to ' play white keys, W E T Y U O P black keys; Z X octave, C V velocity"),
             _ => "Musical Typing (Alt+K): A to ' play white keys, W E T Y U O P black keys; Z X octave, C V velocity".to_string(),
         };
         let typing = chrome::pill_compact(
             ui,
-            chrome::Pill {
-                font: 12.0,
-                icon_size: 13.0,
-                accent_border: true,
-                ..chrome::Pill::new(Some("Keyboard"), &typing_label, roll.typing.enabled)
-            },
+            chrome::Pill { font: 12.0, icon_size: 13.0, accent_border: true, ..chrome::Pill::new(Some("Keyboard"), &typing_label, roll.typing.enabled) },
             compact,
         );
         if typing.on_hover_text(typing_tip).clicked() {
@@ -388,10 +342,7 @@ mod tests {
         ctx.enable_accesskit();
 
         let mut render_at = |app: &mut Application, width: f32, keys_mode: &mut bool| {
-            let raw = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 640.0))),
-                ..Default::default()
-            };
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 640.0))), ..Default::default() };
             let mut out = ctx.run_ui(raw, |ui| {
                 let _ = show(
                     ui,
@@ -456,10 +407,7 @@ mod tests {
             "Return on stop",
         ] {
             let r = find_btn(&compact_btns, label);
-            assert!(
-                r.right() <= compact_btn.left(),
-                "Compact 1024 px: {label:?} ({r:?}) must sit strictly left of Pinned Right ({compact_btn:?})"
-            );
+            assert!(r.right() <= compact_btn.left(), "Compact 1024 px: {label:?} ({r:?}) must sit strictly left of Pinned Right ({compact_btn:?})");
         }
         // Audition and Object lines remain adjacent inside one well (< 24 px apart).
         let aud = find_btn(&compact_btns, "Audition");
@@ -469,11 +417,7 @@ mod tests {
             "Audition ({aud:?}) and Object lines ({obj:?}) must stay adjacent in compact mode"
         );
         // Snap mode button ("Grid" or "Objects") must also fit completely left of Pinned Right!
-        let snap_mode_rect = compact_btns
-            .iter()
-            .find(|(l, _)| l == "Grid" || l == "Objects")
-            .map(|(_, r)| *r)
-            .expect("Snap Grid/Objects button must render");
+        let snap_mode_rect = compact_btns.iter().find(|(l, _)| l == "Grid" || l == "Objects").map(|(_, r)| *r).expect("Snap Grid/Objects button must render");
         assert!(
             snap_mode_rect.right() <= compact_btn.left(),
             "Compact 1024 px: Snap mode ({snap_mode_rect:?}) must fit left of Pinned Right ({compact_btn:?})"
@@ -497,10 +441,7 @@ mod tests {
         let ks_compact = find_btn(&ks_btns, "Compact toolbar");
         for label in ["Ghosts", "Typing"] {
             let r = find_btn(&ks_btns, label);
-            assert!(
-                r.right() <= ks_compact.left(),
-                "Compact Keysounds 1024 px: {label:?} ({r:?}) must fit left of Pinned Right ({ks_compact:?})"
-            );
+            assert!(r.right() <= ks_compact.left(), "Compact Keysounds 1024 px: {label:?} ({r:?}) must fit left of Pinned Right ({ks_compact:?})");
         }
     }
 
@@ -522,11 +463,7 @@ mod tests {
         ctx.enable_accesskit();
 
         let mut step = |app: &mut Application, events: Vec<egui::Event>| -> (RibbonAsk, Vec<(String, Rect)>) {
-            let raw = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 640.0))),
-                events,
-                ..Default::default()
-            };
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 640.0))), events, ..Default::default() };
             let mut ask = RibbonAsk::default();
             let mut out = ctx.run_ui(raw, |ui| {
                 ask = show(
@@ -553,28 +490,13 @@ mod tests {
         };
 
         let (_, btns) = step(&mut app, vec![]);
-        let center_of = |label: &str| {
-            btns.iter()
-                .find(|(l, _)| l == label)
-                .map(|(_, r)| r.center())
-                .unwrap_or_else(|| panic!("missing button {label:?}"))
-        };
+        let center_of = |label: &str| btns.iter().find(|(l, _)| l == label).map(|(_, r)| r.center()).unwrap_or_else(|| panic!("missing button {label:?}"));
 
         let click = |pos: egui::Pos2| {
             vec![
                 egui::Event::PointerMoved(pos),
-                egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-                egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: egui::Modifiers::NONE,
-                },
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
             ]
         };
 

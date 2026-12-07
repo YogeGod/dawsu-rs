@@ -11,17 +11,18 @@ mod drum_map_setup;
 mod export_copy;
 mod export_review_list;
 mod f8_problems;
-mod hs_labels;
 mod fix04_follow_and_snap;
 mod fix05_scroll_zoom;
 mod fix06_drumstick_cursor;
 mod fix09_transport_center;
+mod hs_labels;
 mod inspector_entry;
 mod lane_select;
 mod mapset_volume_lane;
-mod overview_screen;
-mod overview_ruler_zoom;
 mod media_browser;
+mod overview_listen_sections;
+mod overview_ruler_zoom;
+mod overview_screen;
 mod palette_menus_prefs_modes;
 mod perf_timeline;
 mod ruler_zoom;
@@ -33,7 +34,6 @@ mod volume_handles;
 mod wave1_bugs;
 mod wave2_layout;
 mod zoom_sliders;
-mod overview_listen_sections;
 
 use crate::{Native, theme, updater};
 use dawsu_application::Application;
@@ -92,10 +92,7 @@ pub(crate) fn settle_jobs(harness: &mut Harness<'_, Native>, what: &str) {
             }
         }
     }
-    panic!(
-        "{what}: the app stayed busy for {MAX_STEPS} frames (sample preset job running: {})",
-        harness.state().app.sample_preset_job_running()
-    );
+    panic!("{what}: the app stayed busy for {MAX_STEPS} frames (sample preset job running: {})", harness.state().app.sample_preset_job_running());
 }
 
 #[test]
@@ -122,49 +119,31 @@ fn fix03_hitsound_mode_draws_on_initial_open_and_survives_zero_size_and_mode_swi
     harness.state_mut().start.home = false;
     // Wait until async open completes; song & lanes must populate immediately on that frame.
     step_until(&mut harness, Duration::from_secs(5), |n| n.app.document().is_some());
-    assert!(
-        !harness.state().lanes.rows.is_empty(),
-        "hitsound lanes must populate on initial map open"
-    );
-    assert!(
-        !harness.state().song.objects.is_empty(),
-        "song objects must populate on initial map open"
-    );
+    assert!(!harness.state().lanes.rows.is_empty(), "hitsound lanes must populate on initial map open");
+    assert!(!harness.state().song.objects.is_empty(), "song objects must populate on initial map open");
     // Mode switch Keysounds -> Hitsounds invalidates token and rebuilds lanes cleanly.
     harness.state_mut().open_keysounds_mode();
     harness.step();
     harness.state_mut().keys_mode = false;
     harness.step();
     harness.step();
-    assert!(
-        !harness.state().lanes.rows.is_empty(),
-        "hitsound lanes must rebuild after switching back from Keysounds mode"
-    );
+    assert!(!harness.state().lanes.rows.is_empty(), "hitsound lanes must rebuild after switching back from Keysounds mode");
     // Mode switch Hitsounds -> Drums -> Hitsounds rebuilds cleanly without losing lanes.
     {
         let native = harness.state_mut();
         let map = native.app.document().expect("open doc").path.clone();
-        native
-            .drums
-            .open_or_toggle_and_sync(&mut native.app, &map, None, true)
-            .expect("enable drums view");
+        native.drums.open_or_toggle_and_sync(&mut native.app, &map, None, true).expect("enable drums view");
     }
     harness.step();
     assert!(harness.state().drum_view.as_ref().is_some_and(|v| v.enabled));
     {
         let native = harness.state_mut();
         let map = native.app.document().expect("open doc").path.clone();
-        native
-            .drums
-            .open_or_toggle_and_sync(&mut native.app, &map, None, false)
-            .expect("disable drums view");
+        native.drums.open_or_toggle_and_sync(&mut native.app, &map, None, false).expect("disable drums view");
     }
     harness.step();
     assert!(!harness.state().drum_view.as_ref().is_some_and(|v| v.enabled));
-    assert!(
-        !harness.state().lanes.rows.is_empty(),
-        "hitsound lanes must rebuild after switching back from Drums mode"
-    );
+    assert!(!harness.state().lanes.rows.is_empty(), "hitsound lanes must rebuild after switching back from Drums mode");
     // Zero-size initial viewport guard exercises timeline::show without panicking or spin-looping.
     let mut zero = build_harness_with_size(&scratch, egui::vec2(0.0, 0.0));
     zero.state_mut().app.request_open(source);
@@ -173,10 +152,7 @@ fn fix03_hitsound_mode_draws_on_initial_open_and_survives_zero_size_and_mode_swi
     // The editor screen draws the timeline (a new mapset lands on the Overview, P3-02b).
     zero.state_mut().overview.screen = crate::overview_screen::Screen::Editor;
     zero.step();
-    assert!(
-        zero.state().view.zero_rect_retried,
-        "zero-size timeline viewport must latch retry guard to prevent CPU spin"
-    );
+    assert!(zero.state().view.zero_rect_retried, "zero-size timeline viewport must latch retry guard to prevent CPU spin");
 }
 
 /// Builds a headless `egui_kittest` harness at an explicit viewport size in an isolated scratch
@@ -299,11 +275,7 @@ SliderTickRate:1
 
 /// Steps `harness` frames until `ready(native)` becomes true or `timeout` elapses.
 /// Spins with `yield_now()` before backing off to `1 ms` sleeps (zero fixed sleeps).
-pub(crate) fn step_until(
-    harness: &mut Harness<'_, Native>,
-    timeout: Duration,
-    mut ready: impl FnMut(&Native) -> bool,
-) {
+pub(crate) fn step_until(harness: &mut Harness<'_, Native>, timeout: Duration, mut ready: impl FnMut(&Native) -> bool) {
     let deadline = Instant::now() + timeout;
     let mut spins = 0u32;
     loop {
@@ -331,9 +303,7 @@ pub(crate) fn step_until(
 /// Ends on the editor screen, as before the Overview screen (P3-02b § 8.2 M6).
 pub(crate) fn open_copied_map(harness: &mut Harness<'_, Native>, path: PathBuf) {
     harness.state_mut().app.request_open(path);
-    step_until(harness, Duration::from_secs(10), |n| {
-        n.app.document().is_some() && !n.app.is_busy() && n.scene.is_some()
-    });
+    step_until(harness, Duration::from_secs(10), |n| n.app.document().is_some() && !n.app.is_busy() && n.scene.is_some());
     harness.state_mut().overview.screen = crate::overview_screen::Screen::Editor;
     harness.run_steps(2);
 }
@@ -341,27 +311,18 @@ pub(crate) fn open_copied_map(harness: &mut Harness<'_, Native>, path: PathBuf) 
 /// Opens a copied fixture map and stays on the screen it lands on (the Overview by default).
 pub(crate) fn open_copied_map_to_overview(harness: &mut Harness<'_, Native>, path: PathBuf) {
     harness.state_mut().app.request_open(path);
-    step_until(harness, Duration::from_secs(10), |n| {
-        n.app.document().is_some() && !n.app.is_busy() && n.scene.is_some()
-    });
+    step_until(harness, Duration::from_secs(10), |n| n.app.document().is_some() && !n.app.is_busy() && n.scene.is_some());
     harness.run_steps(2);
 }
 
 /// Total hits across all lanes in the active scene snapshot.
 pub(crate) fn total_hits(native: &Native) -> usize {
-    native
-        .scene
-        .as_ref()
-        .map_or(0, |s| s.lanes.iter().map(|l| l.hit_count).sum())
+    native.scene.as_ref().map_or(0, |s| s.lanes.iter().map(|l| l.hit_count).sum())
 }
 
 /// Selected hit count in the active scene snapshot.
 pub(crate) fn selection_count(native: &Native) -> usize {
-    native
-        .scene
-        .as_ref()
-        .and_then(|s| s.selection.as_ref())
-        .map_or(0, |s| s.count)
+    native.scene.as_ref().and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count)
 }
 
 /// Opens a top-level menu (`File`, `Edit`, `Map`, `View`, etc.). When the menus are folded into
@@ -393,21 +354,12 @@ pub(crate) fn click_menu_item(harness: &mut Harness<'_, Native>, menu: &str, ite
         .query_all_by_label_contains(item)
         .filter(|n| {
             n.accesskit_node().label().is_some_and(|lbl| {
-                lbl == item
-                    || lbl.strip_prefix(item).is_some_and(|rest| {
-                        rest.starts_with(' ') || rest.starts_with('\n') || rest.starts_with('\t')
-                    })
+                lbl == item || lbl.strip_prefix(item).is_some_and(|rest| rest.starts_with(' ') || rest.starts_with('\n') || rest.starts_with('\t'))
             })
         })
         .collect();
-    assert!(
-        !matches.is_empty(),
-        "menu {menu:?} (rect={menu_rect:?}) -> {item:?}: no matching AccessKit item found"
-    );
-    let rects: Vec<(String, egui::Rect)> = matches
-        .iter()
-        .map(|n| (n.accesskit_node().label().unwrap_or_default().to_string(), n.rect()))
-        .collect();
+    assert!(!matches.is_empty(), "menu {menu:?} (rect={menu_rect:?}) -> {item:?}: no matching AccessKit item found");
+    let rects: Vec<(String, egui::Rect)> = matches.iter().map(|n| (n.accesskit_node().label().unwrap_or_default().to_string(), n.rect())).collect();
     let dropdown: Vec<_> = matches
         .into_iter()
         .filter(|n| {
@@ -415,8 +367,7 @@ pub(crate) fn click_menu_item(harness: &mut Harness<'_, Native>, menu: &str, ite
                 // The submenu opens just right of its row (egui may shift it up to fit the window).
                 (n.rect().left() - menu_rect.right()).abs() < 40.0
             } else {
-                n.rect().top() >= menu_rect.bottom() - 2.0
-                    && (n.rect().left() - menu_rect.left()).abs() < 120.0
+                n.rect().top() >= menu_rect.bottom() - 2.0 && (n.rect().left() - menu_rect.left()).abs() < 120.0
             }
         })
         .collect();
@@ -425,10 +376,7 @@ pub(crate) fn click_menu_item(harness: &mut Harness<'_, Native>, menu: &str, ite
         "menu {menu:?} (rect={menu_rect:?}) -> {item:?}: dropdown did not contain matching item (all matches={rects:?}, popup_open={})",
         egui::Popup::is_any_open(&harness.ctx),
     );
-    let target = dropdown
-        .into_iter()
-        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
-        .unwrap();
+    let target = dropdown.into_iter().min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap();
     target.click();
     // 2 steps complete pointer down+up; 3rd step lets newly opened centered Areas settle.
     harness.run_steps(3);
@@ -462,10 +410,7 @@ pub(crate) fn replace_focused_text(harness: &mut Harness<'_, Native>, text: &str
 
 /// Asserts `rect` has positive area and lies inside `viewport` (1 px rounding tolerance).
 pub(crate) fn assert_rect_in_viewport(rect: egui::Rect, viewport: egui::Rect, name: &str) {
-    assert!(
-        rect.width() > 0.0 && rect.height() > 0.0,
-        "{name} has zero-sized rect: {rect:?}"
-    );
+    assert!(rect.width() > 0.0 && rect.height() > 0.0, "{name} has zero-sized rect: {rect:?}");
     assert!(
         rect.left() >= viewport.left() - 1.0
             && rect.top() >= viewport.top() - 1.0
@@ -478,9 +423,7 @@ pub(crate) fn assert_rect_in_viewport(rect: egui::Rect, viewport: egui::Rect, na
 /// Asserts an AccessKit node matched by exact `label` exists and lies inside viewport bounds.
 pub(crate) fn assert_label_in_viewport(harness: &Harness<'_, Native>, label: &str, context: &str) {
     let viewport = harness.ctx.content_rect();
-    let node = harness
-        .query_by_label(label)
-        .unwrap_or_else(|| panic!("{context}: missing AccessKit node with label {label:?}"));
+    let node = harness.query_by_label(label).unwrap_or_else(|| panic!("{context}: missing AccessKit node with label {label:?}"));
     assert_rect_in_viewport(node.rect(), viewport, &format!("{context} -> {label:?}"));
 }
 
@@ -492,20 +435,13 @@ fn start_screen_renders_cleanly_without_document() {
 
     assert!(harness.state().app.document().is_none());
     assert!(harness.state().app.error().is_none());
-    assert!(
-        harness.query_by_label("Open a map to start hitsounding").is_some(),
-        "Start screen should render its primary heading"
-    );
+    assert!(harness.query_by_label("Open a map to start hitsounding").is_some(), "Start screen should render its primary heading");
 }
 
 #[test]
 fn open_copied_fixture_edit_undo_redo_and_save_on_disk() {
     let scratch = Scratch::new("kittest-edit-save");
-    let map_path = copy_fixture_map(
-        &scratch,
-        "synthetic/custom-samples-and-edges.osu",
-        "dawsu! - Save Pack (dawsu! tests) [Test].osu",
-    );
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Save Pack (dawsu! tests) [Test].osu");
     let original_bytes = fs::read(&map_path).expect("read original fixture copy");
 
     let mut harness = build_harness(&scratch);
@@ -520,10 +456,7 @@ fn open_copied_fixture_edit_undo_redo_and_save_on_disk() {
     harness.state_mut().app.reset_fresh_open_for_tests();
     harness.run_steps(1);
     let lane_count = harness.state().scene.as_ref().unwrap().lanes.len();
-    assert!(
-        (0..lane_count).any(|row| harness.state_mut().app.toggle_step_hit(row, 0.0)),
-        "at least one lane should accept a new hit at 0 ms"
-    );
+    assert!((0..lane_count).any(|row| harness.state_mut().app.toggle_step_hit(row, 0.0)), "at least one lane should accept a new hit at 0 ms");
     harness.run_steps(2);
     assert!(harness.state().app.is_dirty());
     assert_eq!(total_hits(harness.state()), before_hits + 1);
@@ -540,9 +473,7 @@ fn open_copied_fixture_edit_undo_redo_and_save_on_disk() {
 
     // Save via real Ctrl+S key event and confirm the copied .osu updates cleanly on disk.
     harness.key_press_modifiers(CTRL, egui::Key::S);
-    step_until(&mut harness, Duration::from_secs(10), |n| {
-        !n.app.is_busy() && !n.app.is_dirty()
-    });
+    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && !n.app.is_dirty());
     assert!(harness.state().app.error().is_none());
 
     let saved_bytes = fs::read(&map_path).expect("read saved .osu");
@@ -555,11 +486,7 @@ fn open_copied_fixture_edit_undo_redo_and_save_on_disk() {
 #[test]
 fn wave2_shortcuts_and_palette_requests_work_on_start_and_editor() {
     let scratch = Scratch::new("kittest-wave2-shortcuts");
-    let map_path = copy_fixture_map(
-        &scratch,
-        "synthetic/custom-samples-and-edges.osu",
-        "dawsu! - Save Pack (dawsu! tests) [Test].osu",
-    );
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Save Pack (dawsu! tests) [Test].osu");
 
     let mut harness = build_harness(&scratch);
     harness.run_steps(2);
@@ -575,11 +502,7 @@ fn wave2_shortcuts_and_palette_requests_work_on_start_and_editor() {
 
     harness.key_press_modifiers(CTRL, egui::Key::O);
     harness.run_steps(2);
-    assert_eq!(
-        harness.state().open_map_dialog_requests,
-        1,
-        "Ctrl+O on Start should drain shortcut open request"
-    );
+    assert_eq!(harness.state().open_map_dialog_requests, 1, "Ctrl+O on Start should drain shortcut open request");
     assert!(!harness.state_mut().app.take_shortcut_open_request());
 
     // In Editor: reviewOutput, importOsz, and openFolder must dispatch before edit_dialog cancels them.
@@ -593,11 +516,7 @@ fn wave2_shortcuts_and_palette_requests_work_on_start_and_editor() {
 
     harness.state_mut().app.command("importOsz");
     harness.run_steps(2);
-    assert_eq!(
-        harness.state().import_osz_dialog_requests,
-        1,
-        "importOsz command should open .osz picker"
-    );
+    assert_eq!(harness.state().import_osz_dialog_requests, 1, "importOsz command should open .osz picker");
 
     harness.state_mut().app.command("openFolder");
     harness.run_steps(2);
@@ -611,11 +530,7 @@ fn wave2_shortcuts_and_palette_requests_work_on_start_and_editor() {
     harness.key_press_modifiers(CTRL, egui::Key::A);
     harness.key_press(egui::Key::Delete);
     harness.run_steps(2);
-    assert_eq!(
-        total_hits(harness.state()),
-        hits_before,
-        "Start screen must block beatmap editing shortcuts when start.home is true"
-    );
+    assert_eq!(total_hits(harness.state()), hits_before, "Start screen must block beatmap editing shortcuts when start.home is true");
     assert!(!harness.state().app.is_dirty(), "hidden open map must stay clean after Start screen keys");
     harness.key_press(egui::Key::F1);
     harness.run_steps(2);
@@ -625,11 +540,7 @@ fn wave2_shortcuts_and_palette_requests_work_on_start_and_editor() {
 #[test]
 fn wave2_closing_cancel_disarms_update_and_save_finishes_closing() {
     let scratch = Scratch::new("kittest-wave2-closing");
-    let map_path = copy_fixture_map(
-        &scratch,
-        "synthetic/custom-samples-and-edges.osu",
-        "dawsu! - Save Pack (dawsu! tests) [Test].osu",
-    );
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Save Pack (dawsu! tests) [Test].osu");
 
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, map_path.clone());
@@ -653,22 +564,12 @@ fn wave2_closing_cancel_disarms_update_and_save_finishes_closing() {
         expected_sha256: sha,
         kind: updater::UpdatePackageKind::Installer,
     });
-    harness
-        .state()
-        .update_state
-        .arm_verified_download(&data_dir)
-        .expect("arm verified download");
+    harness.state().update_state.arm_verified_download(&data_dir).expect("arm verified download");
     harness.state_mut().prefs.update_armed = true;
 
     // Request window close while dirty -> modal appears; clicking Cancel disarms the staged update.
     harness.input_mut().events.push(egui::Event::WindowFocused(true));
-    harness
-        .input_mut()
-        .viewports
-        .entry(egui::ViewportId::ROOT)
-        .or_default()
-        .events
-        .push(egui::ViewportEvent::Close);
+    harness.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
     harness.run_steps(2);
     assert!(harness.state().closing.asking, "closing dirty map must show quit modal");
 
@@ -679,13 +580,7 @@ fn wave2_closing_cancel_disarms_update_and_save_finishes_closing() {
     assert!(harness.state().update_state.take_armed().is_none(), "Cancel must disarm StagedUpdate");
 
     // Re-request close and click Save -> must save cleanly and finish closing (`closing.allowed`).
-    harness
-        .input_mut()
-        .viewports
-        .entry(egui::ViewportId::ROOT)
-        .or_default()
-        .events
-        .push(egui::ViewportEvent::Close);
+    harness.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
     harness.run_steps(2);
     assert!(harness.state().closing.asking);
     harness.get_by_label("Save").click();
@@ -720,11 +615,7 @@ fn wave2_dropped_folder_resolves_hitsounds_first_and_tool_picker_switches_tool()
     harness.key_press(egui::Key::Escape);
     harness.run_steps(2);
     assert!(harness.state().tool_picker.is_none(), "Escape should close tool picker");
-    assert_eq!(
-        selection_count(harness.state()),
-        selected_before,
-        "Escape on tool picker must not clear beatmap selection"
-    );
+    assert_eq!(selection_count(harness.state()), selected_before, "Escape on tool picker must not clear beatmap selection");
 
     harness.state_mut().tool_picker = Some(egui::pos2(300.0, 300.0));
     harness.run_steps(2);

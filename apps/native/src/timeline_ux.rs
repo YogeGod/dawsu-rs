@@ -15,11 +15,7 @@ pub const SONG_H_MAX: f32 = 220.0;
 
 /// Sanitizes and clamps a persisted or dragged Song bar height into `44..=220 px`.
 pub fn clamp_song_height(height: f32) -> f32 {
-    if height.is_finite() {
-        height.clamp(SONG_H_MIN, SONG_H_MAX)
-    } else {
-        SONG_H_DEFAULT
-    }
+    if height.is_finite() { height.clamp(SONG_H_MIN, SONG_H_MAX) } else { SONG_H_DEFAULT }
 }
 
 /// Computes the effective Song bar height given the user preference and available timeline height.
@@ -40,15 +36,7 @@ pub fn song_object_diameter(song_height: f32) -> f32 {
 
 /// Handles pointer hit-testing and vertical dragging on the bottom edge of the Song audio bar.
 /// Returns `true` when the splitter owns the pointer (hover, active drag, or double-click reset).
-pub fn update_song_bar_splitter(
-    ui: &mut egui::Ui,
-    song_top: f32,
-    song_bottom: f32,
-    left: f32,
-    right: f32,
-    view: &mut View,
-    actions: &mut Vec<Action>,
-) -> bool {
+pub fn update_song_bar_splitter(ui: &mut egui::Ui, song_top: f32, song_bottom: f32, left: f32, right: f32, view: &mut View, actions: &mut Vec<Action>) -> bool {
     let hit = Rect::from_min_max(Pos2::new(left, song_bottom - 3.5), Pos2::new(right, song_bottom + 3.5));
     let (pos, pressed, released, any_down, double_clicked) = ui.input(|i| {
         (
@@ -59,8 +47,7 @@ pub fn update_song_bar_splitter(
             i.pointer.button_double_clicked(egui::PointerButton::Primary),
         )
     });
-    let over = pos.is_some_and(|pt| hit.contains(pt))
-        && pos.is_none_or(|pt| ui.ctx().layer_id_at(pt).is_none_or(|l| l.order == egui::Order::Background));
+    let over = pos.is_some_and(|pt| hit.contains(pt)) && pos.is_none_or(|pt| ui.ctx().layer_id_at(pt).is_none_or(|l| l.order == egui::Order::Background));
 
     if over && double_clicked {
         view.song_height = SONG_H_DEFAULT;
@@ -89,99 +76,52 @@ pub fn update_song_bar_splitter(
 }
 
 /// Paints the Song bar bottom resize divider (accented when hovered or dragged).
-pub fn paint_song_bar_splitter(
-    painter: &egui::Painter,
-    song_bottom: f32,
-    left: f32,
-    right: f32,
-    active: bool,
-    p: &Palette,
-) {
+pub fn paint_song_bar_splitter(painter: &egui::Painter, song_bottom: f32, left: f32, right: f32, active: bool, p: &Palette) {
     let stroke = if active { Stroke::new(2.0, p.accent) } else { Stroke::new(1.0, p.border) };
     painter.hline(left..=right, song_bottom - 0.5, stroke);
 }
 
 /// Paints the Song row header (teal bar, title, M/S/Waveform/Music/Stem controls), adapting cleanly
 /// across heights from `44 px` (compact) to `220 px`.
-pub fn paint_song_header(
-    ui: &mut egui::Ui,
-    painter: &egui::Painter,
-    app: &Application,
-    view: &mut View,
-    song_head: Rect,
-    actions: &mut Vec<Action>,
-) {
+pub fn paint_song_header(ui: &mut egui::Ui, painter: &egui::Painter, app: &Application, view: &mut View, song_head: Rect, actions: &mut Vec<Action>) {
     let p = &crate::theme::palette();
     let head_painter = painter.with_clip_rect(song_head);
     let song_bg = blend(p.canvas, p.teal, 0.08);
     head_painter.rect_filled(song_head, 0.0, song_bg);
     let strip = Rect::from_min_size(song_head.min, egui::vec2(24.0, song_head.height()));
     head_painter.rect_filled(strip, 0.0, p.teal);
-    for (x, top, bottom) in [
-        (2.0, 10.0, 13.0),
-        (6.0, 6.0, 17.0),
-        (10.0, 3.0, 21.0),
-        (14.0, 8.0, 15.0),
-        (18.0, 5.0, 18.0),
-        (22.0, 10.0, 13.0),
-    ] {
+    for (x, top, bottom) in [(2.0, 10.0, 13.0), (6.0, 6.0, 17.0), (10.0, 3.0, 21.0), (14.0, 8.0, 15.0), (18.0, 5.0, 18.0), (22.0, 10.0, 13.0)] {
         let at = |v: f32| v * 14.0 / 24.0;
         let left = strip.center().x - 7.0;
         let top_y = strip.center().y - 7.0;
-        head_painter.line_segment(
-            [Pos2::new(left + at(x), top_y + at(top)), Pos2::new(left + at(x), top_y + at(bottom))],
-            Stroke::new(1.5, song_bg),
-        );
+        head_painter.line_segment([Pos2::new(left + at(x), top_y + at(top)), Pos2::new(left + at(x), top_y + at(bottom))], Stroke::new(1.5, song_bg));
     }
     let compact = song_head.height() < 68.0;
-    let title_y = if compact {
-        song_head.top() + 11.0
-    } else {
-        (song_head.center().y - 16.0).max(song_head.top() + 18.0)
-    };
+    let title_y = if compact { song_head.top() + 11.0 } else { (song_head.center().y - 16.0).max(song_head.top() + 18.0) };
     let btn_h = if compact { 20.0 } else { 25.0 };
-    let btn_y = if compact {
-        (song_head.bottom() - btn_h - 3.0).max(song_head.top() + 20.0)
-    } else {
-        title_y + 14.0
-    };
+    let btn_y = if compact { (song_head.bottom() - btn_h - 3.0).max(song_head.top() + 20.0) } else { title_y + 14.0 };
     let title_size = if compact { 11.5 } else { 13.0 };
-    head_painter.text(
-        Pos2::new(song_head.left() + 34.0, title_y),
-        Align2::LEFT_CENTER,
-        "Song · objects",
-        crate::theme::semibold(title_size),
-        p.text,
-    );
+    head_painter.text(Pos2::new(song_head.left() + 34.0, title_y), Align2::LEFT_CENTER, "Song · objects", crate::theme::semibold(title_size), p.text);
     let song_muted = app.preferences().song_muted;
     let small = |ui: &mut egui::Ui, x: f32, w: f32, text: &str, on: bool, enabled: bool, tip: &str| {
         let r = Rect::from_min_size(Pos2::new(song_head.left() + x, btn_y), egui::vec2(w, btn_h));
-        let response = ui.interact(
-            r,
-            ui.scope_id().with(("song-tool", text)),
-            if enabled { Sense::click() } else { Sense::hover() },
-        );
+        let response = ui.interact(r, ui.scope_id().with(("song-tool", text)), if enabled { Sense::click() } else { Sense::hover() });
         let fill = if on { p.teal } else { Color32::from_black_alpha(89) };
         head_painter.rect_filled(r, 4.0, fill);
-        let ink = if on { Color32::BLACK } else if enabled { p.secondary } else { p.disabled };
+        let ink = if on {
+            Color32::BLACK
+        } else if enabled {
+            p.secondary
+        } else {
+            p.disabled
+        };
         match crate::chrome::icon(ui.ctx(), text) {
             Some(t) => {
                 let isz = if compact { 12.0 } else { 14.0 };
-                head_painter.image(
-                    t.id(),
-                    Rect::from_center_size(r.center(), egui::vec2(isz, isz)),
-                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                    ink,
-                );
+                head_painter.image(t.id(), Rect::from_center_size(r.center(), egui::vec2(isz, isz)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), ink);
             }
             None => {
-                head_painter.text(
-                    r.center(),
-                    Align2::CENTER_CENTER,
-                    text,
-                    crate::theme::semibold(if compact { 11.0 } else { 12.0 }),
-                    ink,
-                );
+                head_painter.text(r.center(), Align2::CENTER_CENTER, text, crate::theme::semibold(if compact { 11.0 } else { 12.0 }), ink);
             }
         }
         response.on_hover_text(tip).clicked()
@@ -201,7 +141,13 @@ pub fn paint_song_header(
     }
     let has_stem = app.has_drum_stem();
     let monitoring_stem = has_stem && app.is_monitoring_stem();
-    let stem_label = if !has_stem { "+ Stem" } else if monitoring_stem { "Drums" } else { "Song" };
+    let stem_label = if !has_stem {
+        "+ Stem"
+    } else if monitoring_stem {
+        "Drums"
+    } else {
+        "Song"
+    };
     let stem = Rect::from_min_size(Pos2::new(song_head.left() + 146.0, btn_y), egui::vec2(46.0, btn_h));
     let stem_resp = ui.interact(stem, ui.scope_id().with("song-stem"), Sense::click());
     let stem_fill = if monitoring_stem {
@@ -211,13 +157,7 @@ pub fn paint_song_header(
     } else {
         Color32::from_black_alpha(89)
     };
-    head_painter.rect(
-        stem,
-        4.0,
-        stem_fill,
-        Stroke::new(1.0, if has_stem { p.teal } else { p.border }),
-        egui::StrokeKind::Inside,
-    );
+    head_painter.rect(stem, 4.0, stem_fill, Stroke::new(1.0, if has_stem { p.teal } else { p.border }), egui::StrokeKind::Inside);
     head_painter.text(
         stem.center(),
         Align2::CENTER_CENTER,
@@ -231,14 +171,7 @@ pub fn paint_song_header(
             p.secondary
         },
     );
-    if stem_resp
-        .on_hover_text(if has_stem {
-            "Switch between full song and separated drum stem"
-        } else {
-            "Separate or attach a drum stem"
-        })
-        .clicked()
-    {
+    if stem_resp.on_hover_text(if has_stem { "Switch between full song and separated drum stem" } else { "Separate or attach a drum stem" }).clicked() {
         actions.push(Action::StemButton);
     }
 }
@@ -247,12 +180,7 @@ pub fn paint_song_header(
 /// - `None` when `return_on_stop` is disabled.
 /// - `Some(1.0)` steady when stopped or when `reduced_motion` is enabled.
 /// - Blinks at ~1.5 Hz while playing (`1.0` on-phase / `0.18` off-phase).
-pub fn return_anchor_alpha(
-    return_on_stop: bool,
-    playing: bool,
-    reduced_motion: bool,
-    time_sec: f64,
-) -> Option<f32> {
+pub fn return_anchor_alpha(return_on_stop: bool, playing: bool, reduced_motion: bool, time_sec: f64) -> Option<f32> {
     if !return_on_stop {
         return None;
     }
@@ -284,27 +212,16 @@ pub fn paint_playheads(
         if (time_left..=main.right()).contains(&ax) {
             let line_col = p.accent.gamma_multiply(alpha * 0.85);
             let cap_col = p.accent.gamma_multiply(alpha);
-            painter.line_segment(
-                [Pos2::new(ax, main.top()), Pos2::new(ax, main.bottom())],
-                Stroke::new(1.5, line_col),
-            );
+            painter.line_segment([Pos2::new(ax, main.top()), Pos2::new(ax, main.bottom())], Stroke::new(1.5, line_col));
             // Pro Tools-style top diamond / caret marker at the ruler top edge.
             let top = main.top() + 1.0;
-            let diamond = vec![
-                Pos2::new(ax, top),
-                Pos2::new(ax + 5.0, top + 5.0),
-                Pos2::new(ax, top + 10.0),
-                Pos2::new(ax - 5.0, top + 5.0),
-            ];
+            let diamond = vec![Pos2::new(ax, top), Pos2::new(ax + 5.0, top + 5.0), Pos2::new(ax, top + 10.0), Pos2::new(ax - 5.0, top + 5.0)];
             painter.add(Shape::convex_polygon(diamond, cap_col, Stroke::new(1.0, p.canvas)));
         }
     }
     let px = time_left + view.x_of(playhead_ms);
     if (time_left..=main.right()).contains(&px) {
-        painter.line_segment(
-            [Pos2::new(px, main.top()), Pos2::new(px, main.bottom())],
-            Stroke::new(1.5, p.playhead),
-        );
+        painter.line_segment([Pos2::new(px, main.top()), Pos2::new(px, main.bottom())], Stroke::new(1.5, p.playhead));
     }
 }
 
@@ -344,13 +261,7 @@ pub fn tool_icon_name(tool: ToolKind) -> &'static str {
 
 /// Paints a crisp non-interactive floating tool icon badge beside the mouse pointer on the Tooltip
 /// layer for the effective active tool (including live `Alt` Draw/Drumstick override).
-pub fn paint_tool_cursor_badge(
-    ctx: &egui::Context,
-    pointer: Pos2,
-    tool: ToolKind,
-    alt_override: bool,
-    p: &Palette,
-) {
+pub fn paint_tool_cursor_badge(ctx: &egui::Context, pointer: Pos2, tool: ToolKind, alt_override: bool, p: &Palette) {
     if tool == ToolKind::Draw {
         paint_drumstick_cursor(ctx, pointer, if alt_override { p.accent } else { p.text });
         return;
@@ -363,26 +274,14 @@ pub fn paint_tool_cursor_badge(
         desired.y.clamp(screen.top(), (screen.bottom() - badge_size.y).max(screen.top())),
     );
     let rect = Rect::from_min_size(min, badge_size);
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Tooltip,
-        egui::Id::unique("dawsu-tool-cursor-badge"),
-    ));
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("dawsu-tool-cursor-badge")));
     let highlight = alt_override || tool != ToolKind::Select;
-    let stroke = if highlight {
-        Stroke::new(1.5, p.accent)
-    } else {
-        Stroke::new(1.0, p.border)
-    };
+    let stroke = if highlight { Stroke::new(1.5, p.accent) } else { Stroke::new(1.0, p.border) };
     let fill = Color32::from_rgba_unmultiplied(p.chrome.r(), p.chrome.g(), p.chrome.b(), 238);
     painter.rect(rect, 5.0, fill, stroke, egui::StrokeKind::Inside);
     let ink = if alt_override { p.accent } else { p.text };
     if let Some(tex) = crate::chrome::icon(ctx, tool_icon_name(tool)) {
-        painter.image(
-            tex.id(),
-            Rect::from_center_size(rect.center(), egui::vec2(13.0, 13.0)),
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            ink,
-        );
+        painter.image(tex.id(), Rect::from_center_size(rect.center(), egui::vec2(13.0, 13.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), ink);
     } else {
         let glyph = match tool {
             ToolKind::Select => "S",
@@ -422,10 +321,7 @@ pub fn overview_viewport_rect(strip: Rect, start_ms: f64, end_ms: f64, duration_
     let min_w = 4.0f32.min(strip.width());
     if right - left < min_w {
         let mid = ((left + right) * 0.5).clamp(strip.left() + min_w * 0.5, strip.right() - min_w * 0.5);
-        Some(Rect::from_min_max(
-            Pos2::new(mid - min_w * 0.5, strip.top()),
-            Pos2::new(mid + min_w * 0.5, strip.bottom()),
-        ))
+        Some(Rect::from_min_max(Pos2::new(mid - min_w * 0.5, strip.top()), Pos2::new(mid + min_w * 0.5, strip.bottom())))
     } else {
         Some(Rect::from_min_max(
             Pos2::new(left.clamp(strip.left(), strip.right()), strip.top()),
@@ -453,10 +349,7 @@ pub fn paint_overview_strip(
 ) {
     painter.rect_filled(overview, 0.0, p.overview);
     painter.hline(overview.x_range(), overview.top(), Stroke::new(1.0, p.border));
-    let label_clip = Rect::from_min_max(
-        overview.min,
-        Pos2::new((overview.left() + 138.0).min(time_left), overview.bottom()),
-    );
+    let label_clip = Rect::from_min_max(overview.min, Pos2::new((overview.left() + 138.0).min(time_left), overview.bottom()));
     painter.with_clip_rect(label_clip).text(
         Pos2::new(overview.left() + 3.0, overview.center().y),
         Align2::LEFT_CENTER,
@@ -464,10 +357,7 @@ pub fn paint_overview_strip(
         egui::FontId::proportional(11.0),
         p.secondary,
     );
-    let strip = Rect::from_min_max(
-        Pos2::new(time_left, overview.top() + 4.0),
-        Pos2::new(overview.right() - 8.0, overview.bottom() - 4.0),
-    );
+    let strip = Rect::from_min_max(Pos2::new(time_left, overview.top() + 4.0), Pos2::new(overview.right() - 8.0, overview.bottom() - 4.0));
     if duration_ms <= 0.0 || strip.width() <= 0.0 {
         return;
     }
@@ -484,20 +374,12 @@ pub fn paint_overview_strip(
     let object_y = if dots.is_empty() { band.center().y } else { band.top() + 7.0 };
     for &(col, strength) in bins {
         let x = band.left() + (col as f32 + 0.5) * band.width() / overview_columns.max(1) as f32;
-        diamond(
-            Pos2::new(x, object_y),
-            if dots.is_empty() { 3.5 } else { 2.5 },
-            Color32::from_rgba_unmultiplied(196, 196, 196, (strength * 255.0) as u8),
-        );
+        diamond(Pos2::new(x, object_y), if dots.is_empty() { 3.5 } else { 2.5 }, Color32::from_rgba_unmultiplied(196, 196, 196, (strength * 255.0) as u8));
     }
     let (top, height) = (band.top() + 14.0, (band.height() - 18.0).max(10.0));
     for &(col, row, count, volume) in dots {
         let x = band.left() + (col as f32 + 0.5) * band.width() / columns.max(1) as f32;
-        let y = if count > 1 {
-            top + row as f32 * height / (count - 1) as f32
-        } else {
-            top + height / 2.0
-        };
+        let y = if count > 1 { top + row as f32 * height / (count - 1) as f32 } else { top + height / 2.0 };
         diamond(Pos2::new(x, y), 2.0, crate::timeline::overview_colour(volume));
     }
     if !mesh.vertices.is_empty() {

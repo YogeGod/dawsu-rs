@@ -1,22 +1,15 @@
-use crate::drum_library::{
-    self, DrumMapLibrary, apply_persisted_mutes, bind_preset_lanes, parse_builtin_id,
-    read_and_bind_builtin,
-};
 pub use crate::drum_library::DrumMapListItem;
-pub use crate::drum_view_snapshot::{
-    AssignableLane, DecoratedDrumView, DrumRowGroups, DrumRowSnapshot, DrumSetupRow,
-    DrumViewSnapshot,
-};
+use crate::drum_library::{self, DrumMapLibrary, apply_persisted_mutes, bind_preset_lanes, parse_builtin_id, read_and_bind_builtin};
 use crate::drum_view_snapshot::ViewBuildContext;
+pub use crate::drum_view_snapshot::{AssignableLane, DecoratedDrumView, DrumRowGroups, DrumRowSnapshot, DrumSetupRow, DrumViewSnapshot};
 use crate::presentation::{lane_header_rows, scene_lane_key};
 use crate::{Application, Document, HsStarterMode};
 use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::{
     Lane,
     drums::{
-        BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumMap, default_note, drum_map_from_kit,
-        instrument_kit_by_name, kit_from_note_names, lane_for_key, lane_key, match_instrument_kit,
-        read_dawsudrum, write_dawsudrum,
+        BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumMap, default_note, drum_map_from_kit, instrument_kit_by_name, kit_from_note_names, lane_for_key, lane_key,
+        match_instrument_kit, read_dawsudrum, write_dawsudrum,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -36,59 +29,24 @@ pub struct BuiltKitSummary {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DrumMapAction {
-    LoadBuiltin {
-        name: String,
-    },
-    AssignRow {
-        row_index: usize,
-        lane_key: Option<String>,
-    },
-    SetMidiNote {
-        row_index: usize,
-        midi_note: Option<u8>,
-    },
+    LoadBuiltin { name: String },
+    AssignRow { row_index: usize, lane_key: Option<String> },
+    SetMidiNote { row_index: usize, midi_note: Option<u8> },
     AutoDetect,
-    SetAutoDetect {
-        on: bool,
-    },
-    SetHideUnassigned {
-        on: bool,
-    },
-    MoveRow {
-        from_index: usize,
-        to_index: usize,
-    },
-    SelectMap {
-        id: String,
-    },
+    SetAutoDetect { on: bool },
+    SetHideUnassigned { on: bool },
+    MoveRow { from_index: usize, to_index: usize },
+    SelectMap { id: String },
     NewMap,
     CopyActiveMap,
-    RemoveMap {
-        id: String,
-    },
+    RemoveMap { id: String },
     AddRow,
-    RemoveRow {
-        row_index: usize,
-    },
-    RenameRow {
-        row_index: usize,
-        name: String,
-    },
-    SetInputNote {
-        row_index: usize,
-        note: Option<u8>,
-    },
-    SetMidiChannel {
-        row_index: usize,
-        channel: Option<u8>,
-    },
-    SetSnapDivisor {
-        row_index: usize,
-        divisor: Option<u32>,
-    },
-    ToggleRowMute {
-        row_index: usize,
-    },
+    RemoveRow { row_index: usize },
+    RenameRow { row_index: usize, name: String },
+    SetInputNote { row_index: usize, note: Option<u8> },
+    SetMidiChannel { row_index: usize, channel: Option<u8> },
+    SetSnapDivisor { row_index: usize, divisor: Option<u32> },
+    ToggleRowMute { row_index: usize },
     Preset(crate::drum_view_presets::PresetAction),
 }
 
@@ -155,17 +113,11 @@ impl DrumView {
     }
 
     fn kit_for(&self, document: &Document) -> Option<&Kit> {
-        self.per_diff
-            .get(&document.path)
-            .or_else(|| document.path.parent().and_then(|folder| self.mapsets.get(folder)))
+        self.per_diff.get(&document.path).or_else(|| document.path.parent().and_then(|folder| self.mapsets.get(folder)))
     }
 
     fn kit_for_mut(&mut self, expected_map: &Path, folder: &Path) -> Option<&mut Kit> {
-        if self.per_diff.contains_key(expected_map) {
-            self.per_diff.get_mut(expected_map)
-        } else {
-            self.mapsets.get_mut(folder)
-        }
+        if self.per_diff.contains_key(expected_map) { self.per_diff.get_mut(expected_map) } else { self.mapsets.get_mut(folder) }
     }
 
     /// Syncs Drum VST3 routing and choke groups from the active kit onto `app`.
@@ -178,9 +130,7 @@ impl DrumView {
     pub fn sync_app(&mut self, app: &mut Application) {
         self.sync_vst(app);
         let groups = if self.active_map(app).is_some() {
-            self.build_view(app, true)
-                .and_then(|view| view.drum_rows)
-                .map(|rows| DrumRowGroups::from_rows(&rows))
+            self.build_view(app, true).and_then(|view| view.drum_rows).map(|rows| DrumRowGroups::from_rows(&rows))
         } else {
             None
         };
@@ -210,14 +160,7 @@ impl DrumView {
         if !self.per_diff.contains_key(expected_map)
             && let Some(kit) = self.mapsets.get(folder)
         {
-            self.per_diff.insert(
-                expected_map.to_path_buf(),
-                Kit {
-                    preset: kit.preset.clone(),
-                    enabled: kit.enabled,
-                    auto_detected: kit.auto_detected,
-                },
-            );
+            self.per_diff.insert(expected_map.to_path_buf(), Kit { preset: kit.preset.clone(), enabled: kit.enabled, auto_detected: kit.auto_detected });
         }
     }
 
@@ -235,11 +178,7 @@ impl DrumView {
 
     /// Ensures the active document has an initialized drum kit (e.g. when Drum Map Setup is opened
     /// from the menu while in Hitsounds mode) without forcing the timeline into Drums mode.
-    pub fn ensure_initialized(
-        &mut self,
-        app: &mut Application,
-        expected_map: &Path,
-    ) -> Result<(), String> {
+    pub fn ensure_initialized(&mut self, app: &mut Application, expected_map: &Path) -> Result<(), String> {
         self.library.ensure_loaded(app.data_root());
         let folder = current_mapset(app, expected_map)?.to_path_buf();
         if self.kit_for_mut(expected_map, &folder).is_some() {
@@ -247,14 +186,7 @@ impl DrumView {
         }
         let lanes = visible_lanes(app);
         let preset = read_and_bind_builtin(DEFAULT_OSU_KIT_NAME, &lanes)?;
-        self.mapsets.insert(
-            folder,
-            Kit {
-                preset,
-                enabled: false,
-                auto_detected: false,
-            },
-        );
+        self.mapsets.insert(folder, Kit { preset, enabled: false, auto_detected: false });
         self.bump_revision();
         Ok(())
     }
@@ -266,11 +198,7 @@ impl DrumView {
         let Some(kit) = self.kit_for(doc) else { return };
         let Some(row) = kit.preset.rows.get(row_index) else { return };
         if let Some(vst) = app.drum_vst().filter(|v| v.is_enabled()) {
-            let note = row
-                .midi_note
-                .or_else(|| default_note(&row.name))
-                .unwrap_or(36)
-                .min(127);
+            let note = row.midi_note.or_else(|| default_note(&row.name)).unwrap_or(36).min(127);
             vst.preview(note, 100);
             return;
         }
@@ -294,9 +222,7 @@ impl DrumView {
     pub fn sync_on_document_open(&mut self, app: &mut Application) -> bool {
         self.library.ensure_loaded(app.data_root());
         let generation = app.document_generation();
-        let history_version = app
-            .document()
-            .map_or(0, |doc| doc.composer.history.version());
+        let history_version = app.document().map_or(0, |doc| doc.composer.history.version());
         let attached_vst = app.drum_vst_attached_id().map(str::to_owned);
         if generation == 0 || app.document().is_none() {
             if app.drum_row_groups().is_some() {
@@ -327,15 +253,9 @@ impl DrumView {
         self.last_generation = generation;
         self.last_history_version = history_version;
         self.last_drum_vst_id = attached_vst;
-        if let Some((path, starter_mode, has_mapset_preset)) = app.document().map(|doc| {
-            (
-                doc.path.clone(),
-                doc.starter_mode,
-                doc.path
-                    .parent()
-                    .is_some_and(|folder| self.mapsets.contains_key(folder)),
-            )
-        }) {
+        if let Some((path, starter_mode, has_mapset_preset)) =
+            app.document().map(|doc| (doc.path.clone(), doc.starter_mode, doc.path.parent().is_some_and(|folder| self.mapsets.contains_key(folder))))
+        {
             if !self.per_diff.contains_key(&path)
                 && let (Some(saved_json), saved_enabled) = app.saved_drum_map()
                 && let Ok(mut preset) = read_dawsudrum(saved_json)
@@ -344,31 +264,15 @@ impl DrumView {
                 app.ensure_virtual_lanes_for_existing_rows(&preset);
                 let lanes = visible_lanes(app);
                 apply_persisted_mutes(app, &preset, &lanes);
-                self.per_diff.insert(
-                    path.clone(),
-                    Kit {
-                        preset,
-                        enabled: saved_enabled.unwrap_or(true),
-                        auto_detected: false,
-                    },
-                );
+                self.per_diff.insert(path.clone(), Kit { preset, enabled: saved_enabled.unwrap_or(true), auto_detected: false });
             } else if starter_mode == Some(HsStarterMode::Default12)
                 && !self.per_diff.contains_key(&path)
                 && !has_mapset_preset
-                && let Some((_, text)) = BUILTIN_DRUM_MAPS
-                    .iter()
-                    .find(|(name, _)| *name == DEFAULT_OSU_KIT_NAME)
+                && let Some((_, text)) = BUILTIN_DRUM_MAPS.iter().find(|(name, _)| *name == DEFAULT_OSU_KIT_NAME)
                 && let Ok(mut preset) = read_dawsudrum(text)
             {
                 preset.audio = Vec::new();
-                self.per_diff.insert(
-                    path,
-                    Kit {
-                        preset,
-                        enabled: true,
-                        auto_detected: false,
-                    },
-                );
+                self.per_diff.insert(path, Kit { preset, enabled: true, auto_detected: false });
             }
             self.sync_app(app);
             self.bump_revision();
@@ -386,52 +290,26 @@ impl DrumView {
     pub(crate) fn load_imported(&mut self, app: &Application, expected_map: &Path, preset: DrumMap) -> Result<(), String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
         self.per_diff.remove(expected_map);
-        self.mapsets.insert(
-            folder,
-            Kit {
-                preset,
-                enabled: true,
-                auto_detected: false,
-            },
-        );
+        self.mapsets.insert(folder, Kit { preset, enabled: true, auto_detected: false });
         self.bump_revision();
         Ok(())
     }
 
     /// Takes an external `.dawsudrum`/`.drm`/`.nka` file read on the worker into the persistent
     /// user library, binds lanes, activates it on the current diff, and persists via `safe_write`.
-    pub(crate) fn load_imported_into_library(
-        &mut self,
-        app: &mut Application,
-        expected_map: &Path,
-        path: &Path,
-        mut preset: DrumMap,
-    ) -> Result<(), String> {
+    pub(crate) fn load_imported_into_library(&mut self, app: &mut Application, expected_map: &Path, path: &Path, mut preset: DrumMap) -> Result<(), String> {
         current_mapset(app, expected_map)?;
         let lanes = visible_lanes(app);
         bind_preset_lanes(&mut preset, &lanes);
         let saved = self.library.import_and_save(app.data_root(), preset)?;
         let mut active = saved;
-        if matches!(
-            path.extension()
-                .and_then(|e| e.to_str())
-                .map(str::to_ascii_lowercase)
-                .as_deref(),
-            Some("nka" | "drm")
-        ) && app.document().is_some_and(|d| {
-            d.starter_mode == Some(HsStarterMode::Vst3Kit) || lanes.is_empty()
-        }) {
+        if matches!(path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("nka" | "drm"))
+            && app.document().is_some_and(|d| d.starter_mode == Some(HsStarterMode::Vst3Kit) || lanes.is_empty())
+        {
             app.ensure_vst_kit_lanes(&mut active, true);
         }
         apply_persisted_mutes(app, &active, &lanes);
-        self.per_diff.insert(
-            expected_map.to_path_buf(),
-            Kit {
-                preset: active,
-                enabled: true,
-                auto_detected: false,
-            },
-        );
+        self.per_diff.insert(expected_map.to_path_buf(), Kit { preset: active, enabled: true, auto_detected: false });
         self.persist_per_diff(app);
         self.sync_app(app);
         self.bump_revision();
@@ -440,22 +318,9 @@ impl DrumView {
 
     /// Takes a drum file `path` read on the worker in as the mapset's drum map (Drums panel
     /// Import), making virtual VST3 kit lanes for a `.nka`/`.drm` file when the map needs them.
-    pub(crate) fn load_imported_and_sync(
-        &mut self,
-        app: &mut Application,
-        expected_map: &Path,
-        path: &Path,
-        preset: DrumMap,
-    ) -> Result<(), String> {
-        let should_create_virtual = matches!(
-            path.extension()
-                .and_then(|e| e.to_str())
-                .map(str::to_ascii_lowercase)
-                .as_deref(),
-            Some("nka" | "drm")
-        ) && app.document().is_some_and(|d| {
-            d.starter_mode == Some(HsStarterMode::Vst3Kit) || visible_lanes(app).is_empty()
-        });
+    pub(crate) fn load_imported_and_sync(&mut self, app: &mut Application, expected_map: &Path, path: &Path, preset: DrumMap) -> Result<(), String> {
+        let should_create_virtual = matches!(path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("nka" | "drm"))
+            && app.document().is_some_and(|d| d.starter_mode == Some(HsStarterMode::Vst3Kit) || visible_lanes(app).is_empty());
         self.load_imported(app, expected_map, preset)?;
         if should_create_virtual {
             let folder = current_mapset(app, expected_map)?.to_path_buf();
@@ -482,15 +347,10 @@ impl DrumView {
         refresh_notes: bool,
     ) -> Result<BuiltKitSummary, String> {
         current_mapset(app, expected_map)?;
-        let plugin_name = plugin_name_override
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .or_else(|| app.drum_vst_plugin_name())
-            .unwrap_or("Drum VST3")
-            .to_string();
+        let plugin_name =
+            plugin_name_override.map(str::trim).filter(|s| !s.is_empty()).or_else(|| app.drum_vst_plugin_name()).unwrap_or("Drum VST3").to_string();
         let note_names: Vec<(u8, String)> = if refresh_notes {
-            app.drum_vst_note_names()
-                .unwrap_or_else(|_| app.cached_drum_vst_note_names().to_vec())
+            app.drum_vst_note_names().unwrap_or_else(|_| app.cached_drum_vst_note_names().to_vec())
         } else {
             app.cached_drum_vst_note_names().to_vec()
         };
@@ -500,74 +360,39 @@ impl DrumView {
             format!("d0000004-0000-4000-8000-{seq:012x}")
         };
         let (source, mut preset) = if !note_names.is_empty() {
-            let map: BTreeMap<i32, String> = note_names
-                .into_iter()
-                .map(|(n, name)| (i32::from(n), name))
-                .collect();
+            let map: BTreeMap<i32, String> = note_names.into_iter().map(|(n, name)| (i32::from(n), name)).collect();
             let art = kit_from_note_names(&map);
             let kit = drum_map_from_kit(&plugin_name, &art, include_chokes, &mut next_id);
             if kit.rows.is_empty() {
                 let (matched_name, fallback_art) = match_instrument_kit(&plugin_name);
-                (
-                    "preset",
-                    drum_map_from_kit(matched_name, &fallback_art, include_chokes, &mut next_id),
-                )
+                ("preset", drum_map_from_kit(matched_name, &fallback_art, include_chokes, &mut next_id))
             } else {
                 ("plugin_notes", kit)
             }
         } else {
             let (matched_name, art) = match_instrument_kit(&plugin_name);
-            (
-                "preset",
-                drum_map_from_kit(matched_name, &art, include_chokes, &mut next_id),
-            )
+            ("preset", drum_map_from_kit(matched_name, &art, include_chokes, &mut next_id))
         };
-        let should_create_lanes = create_virtual_lanes.unwrap_or_else(|| {
-            app.document().is_some_and(|d| {
-                d.starter_mode == Some(HsStarterMode::Vst3Kit) || visible_lanes(app).is_empty()
-            })
-        });
+        let should_create_lanes = create_virtual_lanes
+            .unwrap_or_else(|| app.document().is_some_and(|d| d.starter_mode == Some(HsStarterMode::Vst3Kit) || visible_lanes(app).is_empty()));
         if should_create_lanes {
             app.ensure_vst_kit_lanes(&mut preset, true);
         }
         let kit_name = preset.name.clone();
         let row_count = preset.rows.len();
-        self.per_diff.insert(
-            expected_map.to_path_buf(),
-            Kit {
-                preset,
-                enabled: true,
-                auto_detected: false,
-            },
-        );
+        self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: true, auto_detected: false });
         self.persist_per_diff(app);
         self.sync_app(app);
         self.bump_revision();
-        Ok(BuiltKitSummary {
-            source,
-            kit_name,
-            row_count,
-        })
+        Ok(BuiltKitSummary { source, kit_name, row_count })
     }
 
-    pub fn load_builtin(
-        &mut self,
-        app: &Application,
-        expected_map: &Path,
-        name: &str,
-    ) -> Result<(), String> {
+    pub fn load_builtin(&mut self, app: &Application, expected_map: &Path, name: &str) -> Result<(), String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
         let lanes = visible_lanes(app);
         let preset = read_and_bind_builtin(name, &lanes)?;
         self.per_diff.remove(expected_map);
-        self.mapsets.insert(
-            folder,
-            Kit {
-                preset,
-                enabled: true,
-                auto_detected: false,
-            },
-        );
+        self.mapsets.insert(folder, Kit { preset, enabled: true, auto_detected: false });
         self.bump_revision();
         Ok(())
     }
@@ -575,34 +400,15 @@ impl DrumView {
     pub fn auto_detect_now(&mut self, app: &Application, expected_map: &Path) -> Result<(), String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
         let lanes = visible_lanes(app);
-        let hit_counts = app
-            .document()
-            .map(hit_counts_for)
-            .unwrap_or_default();
-        let preset = crate::drum_classify::auto_detect_drum_map_with_counts(
-            &lanes,
-            |id| app.lane_clip(id),
-            &hit_counts,
-        );
+        let hit_counts = app.document().map(hit_counts_for).unwrap_or_default();
+        let preset = crate::drum_classify::auto_detect_drum_map_with_counts(&lanes, |id| app.lane_clip(id), &hit_counts);
         self.per_diff.remove(expected_map);
-        self.mapsets.insert(
-            folder,
-            Kit {
-                preset,
-                enabled: true,
-                auto_detected: true,
-            },
-        );
+        self.mapsets.insert(folder, Kit { preset, enabled: true, auto_detected: true });
         self.bump_revision();
         Ok(())
     }
 
-    pub fn set_auto_detect(
-        &mut self,
-        app: &Application,
-        expected_map: &Path,
-        on: bool,
-    ) -> Result<(), String> {
+    pub fn set_auto_detect(&mut self, app: &Application, expected_map: &Path, on: bool) -> Result<(), String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
         self.auto_detect = on;
         if on {
@@ -615,29 +421,16 @@ impl DrumView {
         Ok(())
     }
 
-    pub fn set_hide_unassigned(
-        &mut self,
-        app: &Application,
-        expected_map: &Path,
-        on: bool,
-    ) -> Result<(), String> {
+    pub fn set_hide_unassigned(&mut self, app: &Application, expected_map: &Path, on: bool) -> Result<(), String> {
         current_mapset(app, expected_map)?;
         self.hide_unassigned = on;
         self.bump_revision();
         Ok(())
     }
 
-    pub fn move_row(
-        &mut self,
-        app: &Application,
-        expected_map: &Path,
-        from_index: usize,
-        to_index: usize,
-    ) -> Result<(), String> {
+    pub fn move_row(&mut self, app: &Application, expected_map: &Path, from_index: usize, to_index: usize) -> Result<(), String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
-        let kit = self
-            .kit_for_mut(expected_map, &folder)
-            .ok_or("Open a drum map first.")?;
+        let kit = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?;
         let len = kit.preset.rows.len();
         if from_index >= len || to_index >= len {
             return Err("That drum row does not exist.".into());
@@ -650,38 +443,22 @@ impl DrumView {
         Ok(())
     }
 
-    pub fn assign_row(
-        &mut self,
-        app: &Application,
-        expected_map: &Path,
-        row_index: usize,
-        target_lane_key: Option<&str>,
-    ) -> Result<(), String> {
+    pub fn assign_row(&mut self, app: &Application, expected_map: &Path, row_index: usize, target_lane_key: Option<&str>) -> Result<(), String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
         let document = app.document().ok_or("Open a difficulty first.")?;
         let model = document.composer.hitsounds();
         let resolved = match target_lane_key.map(str::trim).filter(|s| !s.is_empty()) {
             None => None,
             Some(key) => {
-                if let Some(lane) = model
-                    .lanes()
-                    .iter()
-                    .find(|lane| lane_key(lane) == key || scene_lane_key(&lane.identity) == key)
-                {
+                if let Some(lane) = model.lanes().iter().find(|lane| lane_key(lane) == key || scene_lane_key(&lane.identity) == key) {
                     Some(lane_key(lane))
                 } else {
                     Some(key.to_owned())
                 }
             }
         };
-        let kit = self
-            .kit_for_mut(expected_map, &folder)
-            .ok_or("Open a drum map first.")?;
-        let row = kit
-            .preset
-            .rows
-            .get_mut(row_index)
-            .ok_or("That drum row does not exist.")?;
+        let kit = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?;
+        let row = kit.preset.rows.get_mut(row_index).ok_or("That drum row does not exist.")?;
         let previous = row.lane.clone();
         row.lane = resolved;
         if let Err(error) = kit.preset.validate() {
@@ -692,43 +469,19 @@ impl DrumView {
         Ok(())
     }
 
-    pub fn set_midi_note(
-        &mut self,
-        app: &Application,
-        expected_map: &Path,
-        row_index: usize,
-        midi_note: Option<u8>,
-    ) -> Result<(), String> {
+    pub fn set_midi_note(&mut self, app: &Application, expected_map: &Path, row_index: usize, midi_note: Option<u8>) -> Result<(), String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
-        let kit = self
-            .kit_for_mut(expected_map, &folder)
-            .ok_or("Open a drum map first.")?;
-        let row = kit
-            .preset
-            .rows
-            .get_mut(row_index)
-            .ok_or("That drum row does not exist.")?;
+        let kit = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?;
+        let row = kit.preset.rows.get_mut(row_index).ok_or("That drum row does not exist.")?;
         row.midi_note = midi_note.map(|n| n.min(127));
         self.bump_revision();
         Ok(())
     }
 
-    pub fn set_row_choke_group(
-        &mut self,
-        app: &Application,
-        expected_map: &Path,
-        row_index: usize,
-        choke_group: Option<u8>,
-    ) -> Result<(), String> {
+    pub fn set_row_choke_group(&mut self, app: &Application, expected_map: &Path, row_index: usize, choke_group: Option<u8>) -> Result<(), String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
-        let kit = self
-            .kit_for_mut(expected_map, &folder)
-            .ok_or("Open a drum map first.")?;
-        let row = kit
-            .preset
-            .rows
-            .get_mut(row_index)
-            .ok_or("That drum row does not exist.")?;
+        let kit = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?;
+        let row = kit.preset.rows.get_mut(row_index).ok_or("That drum row does not exist.")?;
         row.choke_group = choke_group.filter(|&g| g > 0);
         self.bump_revision();
         Ok(())
@@ -795,28 +548,15 @@ impl DrumView {
         let model = document.composer.hitsounds();
         let hit_counts = hit_counts_for(document);
         let lane_refs: Vec<&Lane> = lanes.iter().collect();
-        let (groups, group_of) = crate::sound_groups::group_lanes_by_sound(
-            &lane_refs,
-            &|id| app.lane_clip(id),
-            &hit_counts,
-            true,
-        );
+        let (groups, group_of) = crate::sound_groups::group_lanes_by_sound(&lane_refs, &|id| app.lane_clip(id), &hit_counts, true);
         let resolve_lane_idx = |key: &str| {
             lane_for_key(key, &lanes).or_else(|| {
-                lanes.iter().position(|lane| {
-                    model
-                        .lane_slot(&lane.identity)
-                        .and_then(|slot| model.lane(slot))
-                        .is_some_and(|slot_lane| lane_key(slot_lane) == key)
-                })
+                lanes
+                    .iter()
+                    .position(|lane| model.lane_slot(&lane.identity).and_then(|slot| model.lane(slot)).is_some_and(|slot_lane| lane_key(slot_lane) == key))
             })
         };
-        let explicit_idxs: HashSet<usize> = kit
-            .preset
-            .rows
-            .iter()
-            .filter_map(|row| row.lane.as_deref().and_then(resolve_lane_idx))
-            .collect();
+        let explicit_idxs: HashSet<usize> = kit.preset.rows.iter().filter_map(|row| row.lane.as_deref().and_then(resolve_lane_idx)).collect();
         let mut seen = HashSet::new();
         for row in &kit.preset.rows {
             let Some(key) = row.lane.as_deref() else {
@@ -861,14 +601,7 @@ impl DrumView {
             } else {
                 let lanes = visible_lanes(app);
                 let preset = read_and_bind_builtin(BUILTIN_DRUM_MAPS[0].0, &lanes)?;
-                self.mapsets.insert(
-                    folder,
-                    Kit {
-                        preset,
-                        enabled: true,
-                        auto_detected: false,
-                    },
-                );
+                self.mapsets.insert(folder, Kit { preset, enabled: true, auto_detected: false });
                 self.bump_revision();
             }
         }
@@ -877,13 +610,7 @@ impl DrumView {
 
     /// Turns the Drums view on or off. With `Some(path)` it only asks the worker to read the drum
     /// file: `Ok` means the import was requested, not done; `finish_import` reports the outcome.
-    pub fn open_or_toggle_and_sync(
-        &mut self,
-        app: &mut Application,
-        expected_map: &Path,
-        preset: Option<&Path>,
-        on: bool,
-    ) -> Result<(), String> {
+    pub fn open_or_toggle_and_sync(&mut self, app: &mut Application, expected_map: &Path, preset: Option<&Path>, on: bool) -> Result<(), String> {
         match preset {
             // The file is read on the worker; `finish_import` takes it in.
             Some(path) => return self.request_import(app, expected_map, path, false),
@@ -896,40 +623,20 @@ impl DrumView {
         Ok(())
     }
 
-    fn toggle_row_mute(
-        &mut self,
-        app: &mut Application,
-        expected_map: &Path,
-        row_index: usize,
-    ) -> Result<(), String> {
+    fn toggle_row_mute(&mut self, app: &mut Application, expected_map: &Path, row_index: usize) -> Result<(), String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
         let lanes = visible_lanes(app);
         let member_ids: Vec<SampleIdentity> = {
-            let kit = self
-                .kit_for_mut(expected_map, &folder)
-                .ok_or("Open a drum map first.")?;
+            let kit = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?;
             if row_index >= kit.preset.rows.len() {
                 return Err("That drum row does not exist.".into());
             }
             let members_by_row = drum_library::row_member_lane_indices(app, &kit.preset, &lanes);
-            members_by_row[row_index]
-                .iter()
-                .map(|&idx| lanes[idx].identity.clone())
-                .collect()
+            members_by_row[row_index].iter().map(|&idx| lanes[idx].identity.clone()).collect()
         };
-        let kit = self
-            .kit_for_mut(expected_map, &folder)
-            .ok_or("Open a drum map first.")?;
-        let row = kit
-            .preset
-            .rows
-            .get_mut(row_index)
-            .ok_or("That drum row does not exist.")?;
-        let currently_muted = if member_ids.is_empty() {
-            row.muted
-        } else {
-            member_ids.iter().all(|id| app.is_muted(id))
-        };
+        let kit = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?;
+        let row = kit.preset.rows.get_mut(row_index).ok_or("That drum row does not exist.")?;
+        let currently_muted = if member_ids.is_empty() { row.muted } else { member_ids.iter().all(|id| app.is_muted(id)) };
         let next = !currently_muted;
         row.muted = next;
         for id in &member_ids {
@@ -939,12 +646,7 @@ impl DrumView {
         Ok(())
     }
 
-    pub fn apply_action_and_sync(
-        &mut self,
-        app: &mut Application,
-        expected_map: &Path,
-        action: DrumMapAction,
-    ) -> Result<(), String> {
+    pub fn apply_action_and_sync(&mut self, app: &mut Application, expected_map: &Path, action: DrumMapAction) -> Result<(), String> {
         self.library.ensure_loaded(app.data_root());
         let is_row_edit = matches!(
             action,
@@ -980,14 +682,7 @@ impl DrumView {
                     };
                     let mut preset = drum_map_from_kit(&name, &art, false, &mut next_id);
                     app.ensure_vst_kit_lanes(&mut preset, true);
-                    self.per_diff.insert(
-                        expected_map.to_path_buf(),
-                        Kit {
-                            preset,
-                            enabled: true,
-                            auto_detected: false,
-                        },
-                    );
+                    self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: true, auto_detected: false });
                     self.bump_revision();
                 } else {
                     self.load_builtin(app, expected_map, &name)?;
@@ -996,35 +691,16 @@ impl DrumView {
             }
             DrumMapAction::SelectMap { id } => {
                 if let Some(builtin_name) = parse_builtin_id(&id) {
-                    self.apply_action_and_sync(
-                        app,
-                        expected_map,
-                        DrumMapAction::LoadBuiltin {
-                            name: builtin_name.to_string(),
-                        },
-                    )?;
+                    self.apply_action_and_sync(app, expected_map, DrumMapAction::LoadBuiltin { name: builtin_name.to_string() })?;
                     return Ok(false);
                 }
                 current_mapset(app, expected_map)?;
-                let mut preset = self
-                    .library
-                    .get(&id)
-                    .cloned()
-                    .ok_or("That drum map is no longer in the library.")?;
+                let mut preset = self.library.get(&id).cloned().ok_or("That drum map is no longer in the library.")?;
                 let lanes = visible_lanes(app);
                 bind_preset_lanes(&mut preset, &lanes);
                 apply_persisted_mutes(app, &preset, &lanes);
-                let enabled = self
-                    .kit_for(app.document().ok_or("Open a difficulty first.")?)
-                    .is_none_or(|k| k.enabled);
-                self.per_diff.insert(
-                    expected_map.to_path_buf(),
-                    Kit {
-                        preset,
-                        enabled,
-                        auto_detected: false,
-                    },
-                );
+                let enabled = self.kit_for(app.document().ok_or("Open a difficulty first.")?).is_none_or(|k| k.enabled);
+                self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled, auto_detected: false });
                 self.bump_revision();
                 Ok(false)
             }
@@ -1033,51 +709,27 @@ impl DrumView {
                 let mut preset = self.library.create_new(app.data_root())?;
                 let lanes = visible_lanes(app);
                 bind_preset_lanes(&mut preset, &lanes);
-                self.per_diff.insert(
-                    expected_map.to_path_buf(),
-                    Kit {
-                        preset,
-                        enabled: true,
-                        auto_detected: false,
-                    },
-                );
+                self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: true, auto_detected: false });
                 self.bump_revision();
                 Ok(false)
             }
             DrumMapAction::CopyActiveMap => {
                 let folder = current_mapset(app, expected_map)?.to_path_buf();
-                let source = self
-                    .kit_for_mut(expected_map, &folder)
-                    .ok_or("Open a drum map first.")?
-                    .preset
-                    .clone();
+                let source = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?.preset.clone();
                 let mut preset = self.library.duplicate(app.data_root(), &source)?;
                 let lanes = visible_lanes(app);
                 bind_preset_lanes(&mut preset, &lanes);
-                self.per_diff.insert(
-                    expected_map.to_path_buf(),
-                    Kit {
-                        preset,
-                        enabled: true,
-                        auto_detected: false,
-                    },
-                );
+                self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: true, auto_detected: false });
                 self.bump_revision();
                 Ok(false)
             }
             DrumMapAction::RemoveMap { id } => {
                 let folder = current_mapset(app, expected_map)?.to_path_buf();
-                let was_active = self
-                    .kit_for_mut(expected_map, &folder)
-                    .is_some_and(|k| k.preset.id == id);
+                let was_active = self.kit_for_mut(expected_map, &folder).is_some_and(|k| k.preset.id == id);
                 self.library.remove(app.data_root(), &id)?;
                 if was_active {
                     if let Some(next_id) = self.library.first_id().map(str::to_owned) {
-                        self.apply_action_and_sync(
-                            app,
-                            expected_map,
-                            DrumMapAction::SelectMap { id: next_id },
-                        )?;
+                        self.apply_action_and_sync(app, expected_map, DrumMapAction::SelectMap { id: next_id })?;
                         return Ok(false);
                     }
                     self.load_builtin(app, expected_map, DEFAULT_OSU_KIT_NAME)?;
@@ -1090,10 +742,7 @@ impl DrumView {
                 self.assign_row(app, expected_map, row_index, lane_key.as_deref())?;
                 Ok(true)
             }
-            DrumMapAction::SetMidiNote {
-                row_index,
-                midi_note,
-            } => {
+            DrumMapAction::SetMidiNote { row_index, midi_note } => {
                 self.set_midi_note(app, expected_map, row_index, midi_note)?;
                 Ok(true)
             }
@@ -1109,10 +758,7 @@ impl DrumView {
                 self.set_hide_unassigned(app, expected_map, on)?;
                 Ok(false)
             }
-            DrumMapAction::MoveRow {
-                from_index,
-                to_index,
-            } => {
+            DrumMapAction::MoveRow { from_index, to_index } => {
                 self.move_row(app, expected_map, from_index, to_index)?;
                 Ok(true)
             }
@@ -1167,20 +813,11 @@ impl DrumView {
 
     /// Computes both the DrumView metadata snapshot and (when active and `want_scene`) shown drum
     /// rows directly from `Application`, or using precomputed `scene_lanes` (`(lane_order, [(key, source_key)])`).
-    pub fn build_decorated_view(
-        &self,
-        app: &Application,
-        scene_lanes: Option<SceneLaneKeys<'_>>,
-    ) -> Option<DecoratedDrumView> {
+    pub fn build_decorated_view(&self, app: &Application, scene_lanes: Option<SceneLaneKeys<'_>>) -> Option<DecoratedDrumView> {
         self.decorated_view(app, scene_lanes, false)
     }
 
-    fn decorated_view(
-        &self,
-        app: &Application,
-        scene_lanes: Option<SceneLaneKeys<'_>>,
-        even_when_off: bool,
-    ) -> Option<DecoratedDrumView> {
+    fn decorated_view(&self, app: &Application, scene_lanes: Option<SceneLaneKeys<'_>>, even_when_off: bool) -> Option<DecoratedDrumView> {
         let document = app.document()?;
         let kit = self.kit_for(document)?;
         crate::drum_view_snapshot::build_decorated_view(
@@ -1233,13 +870,7 @@ impl DrumView {
 
 pub(crate) fn hit_counts_for(document: &Document) -> HashMap<SampleIdentity, usize> {
     let mut counts = HashMap::new();
-    for id in document
-        .composer
-        .hitsounds()
-        .moments()
-        .iter()
-        .flat_map(|m| m.hits())
-    {
+    for id in document.composer.hitsounds().moments().iter().flat_map(|m| m.hits()) {
         *counts.entry(id.clone()).or_insert(0) += 1;
     }
     counts
@@ -1251,18 +882,8 @@ pub(crate) fn visible_lanes(app: &Application) -> Vec<Lane> {
     };
     let composer = &document.composer;
     let model = composer.hitsounds();
-    let definitions: HashMap<_, _> = model
-        .lanes()
-        .iter()
-        .map(|lane| (&lane.identity, lane))
-        .collect();
-    composer
-        .lanes
-        .iter()
-        .filter(|id| !model.is_lane_hidden(id))
-        .filter_map(|id| definitions.get(id).copied())
-        .cloned()
-        .collect()
+    let definitions: HashMap<_, _> = model.lanes().iter().map(|lane| (&lane.identity, lane)).collect();
+    composer.lanes.iter().filter(|id| !model.is_lane_hidden(id)).filter_map(|id| definitions.get(id).copied()).cloned().collect()
 }
 
 fn current_mapset<'a>(app: &'a Application, expected_map: &Path) -> Result<&'a Path, String> {
@@ -1273,8 +894,5 @@ fn current_mapset<'a>(app: &'a Application, expected_map: &Path) -> Result<&'a P
     if document.path != expected_map {
         return Err("The difficulty changed while choosing a drum map.".into());
     }
-    document
-        .path
-        .parent()
-        .ok_or_else(|| "The map folder is unavailable.".into())
+    document.path.parent().ok_or_else(|| "The map folder is unavailable.".into())
 }

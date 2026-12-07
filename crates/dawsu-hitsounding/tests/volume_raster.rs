@@ -3,7 +3,7 @@
 //! bytes. Taiko, catch and mania maps are refused by design (`RasterError::UnsupportedMode`).
 
 use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
-use dawsu_hitsounding::volume_raster::{rasterize, Raster, RasterError};
+use dawsu_hitsounding::volume_raster::{Raster, RasterError, rasterize};
 use dawsu_osu_format::OsuFile;
 use dawsu_test_support::save_pack_files;
 

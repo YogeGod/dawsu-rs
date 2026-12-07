@@ -14,9 +14,11 @@ use std::path::Path;
 /// The `S` button's size (plan § 3.4).
 pub(crate) const S_SIZE: f32 = 16.0;
 /// The `S` button's hover text.
-pub(crate) const S_TOOLTIP: &str = "Listen to this difficulty only. Plays the saved file. A lane solo in the editor also silences its other lanes. Key: S on the selected row.";
+pub(crate) const S_TOOLTIP: &str =
+    "Listen to this difficulty only. Plays the saved file. A lane solo in the editor also silences its other lanes. Key: S on the selected row.";
 /// The `S` hover text on the open row, where it is off.
-pub(crate) const OPEN_TOOLTIP: &str = "This difficulty is open: it plays with your unsaved edits when nothing is soloed. To go back to it, press A or click the Listening to label.";
+pub(crate) const OPEN_TOOLTIP: &str =
+    "This difficulty is open: it plays with your unsaved edits when nothing is soloed. To go back to it, press A or click the Listening to label.";
 /// Solos the selected row, or goes back to the open difficulty when that row is soloed.
 pub(crate) const SOLO_KEY: egui::Key = egui::Key::S;
 /// Goes back to the open difficulty ("All").
@@ -111,7 +113,11 @@ pub(crate) fn unplayable(diff: &DiffSummary) -> String {
 /// the keymap sees the press, so no editing command runs.
 pub(crate) fn keys(ctx: &egui::Context, app: &Application, selected: Option<&Path>, sections: &mut sections_ui::Cache) -> Option<Ask> {
     let (solo_key, all_key, cycle_key) = ctx.input_mut(|i| {
-        (i.consume_key(egui::Modifiers::NONE, SOLO_KEY), i.consume_key(egui::Modifiers::NONE, ALL_KEY), i.consume_key(egui::Modifiers::NONE, sections_ui::CYCLE_KEY))
+        (
+            i.consume_key(egui::Modifiers::NONE, SOLO_KEY),
+            i.consume_key(egui::Modifiers::NONE, ALL_KEY),
+            i.consume_key(egui::Modifiers::NONE, sections_ui::CYCLE_KEY),
+        )
     });
     let open = app.document().map(|d| d.path.as_path());
     let mut ask = None;

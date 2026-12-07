@@ -6,6 +6,7 @@
 //! open straight from it), the Songs groups, collections, star range and converts filters, and
 //! dropping files on the window.
 
+use action_card::{ActionIcon, action_card, action_card_height};
 use dawsu_application::Application;
 use dawsu_application::desktop_services::SongsIndexCache;
 use dawsu_application::songs_filter::{GroupMode, SongsFilterOptions, SortMode};
@@ -13,6 +14,10 @@ use dawsu_application::songs_index::SongsSearchResult;
 use eframe::egui::{self, RichText};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+
+mod action_card;
+mod recent;
+mod songs_empty;
 
 /// `recentMapName`: "Artist - Title (Creator) [Difficulty].osu" gives the map and "[Difficulty]";
 /// any other name shows whole.
@@ -75,10 +80,38 @@ pub fn setup_checklist(setup: &Setup<'_>, dismissed: bool) -> (bool, usize, Vec<
     let keys = !setup.key_preset.is_empty() && !setup.first_launch;
     let first = setup.recent > 0 || setup.has_document || setup.practice_tried;
     let steps = vec![
-        Step { id: "audio", label: "Audio", done: audio, state: (if audio { "Ready" } else { "Set output" }).into(), detail: if audio { format!("Output: {}", setup.output_device) } else { "Choose an audio output device".into() }, action: "audio" },
-        Step { id: "songs-folder", label: "Songs folder", done: songs, state: (if songs { "Set" } else { "Choose" }).into(), detail: if songs { format!("Songs: {}", setup.songs_folder) } else { "Point to your osu! Songs folder".into() }, action: "folders" },
-        Step { id: "shortcut-style", label: "Shortcuts", done: keys, state: if keys { setup.key_preset.to_string() } else { "Choose".into() }, detail: if keys { format!("Preset: {}", setup.key_preset) } else { "Pick osu! or DAW-like keys".into() }, action: "shortcuts" },
-        Step { id: "first-map", label: "First map", done: first, state: (if first { "Ready" } else { "Try practice" }).into(), detail: (if first { "Map opened" } else { "Open a map or try the bundled practice mapset" }).into(), action: "tryPractice" },
+        Step {
+            id: "audio",
+            label: "Audio",
+            done: audio,
+            state: (if audio { "Ready" } else { "Set output" }).into(),
+            detail: if audio { format!("Output: {}", setup.output_device) } else { "Choose an audio output device".into() },
+            action: "audio",
+        },
+        Step {
+            id: "songs-folder",
+            label: "Songs folder",
+            done: songs,
+            state: (if songs { "Set" } else { "Choose" }).into(),
+            detail: if songs { format!("Songs: {}", setup.songs_folder) } else { "Point to your osu! Songs folder".into() },
+            action: "folders",
+        },
+        Step {
+            id: "shortcut-style",
+            label: "Shortcuts",
+            done: keys,
+            state: if keys { setup.key_preset.to_string() } else { "Choose".into() },
+            detail: if keys { format!("Preset: {}", setup.key_preset) } else { "Pick osu! or DAW-like keys".into() },
+            action: "shortcuts",
+        },
+        Step {
+            id: "first-map",
+            label: "First map",
+            done: first,
+            state: (if first { "Ready" } else { "Try practice" }).into(),
+            detail: (if first { "Map opened" } else { "Open a map or try the bundled practice mapset" }).into(),
+            action: "tryPractice",
+        },
     ];
     let done = steps.iter().filter(|s| s.done).count();
     (!dismissed && done < steps.len(), done, steps)
@@ -222,7 +255,10 @@ const MODES: [(Option<u8>, &str); 5] = [(None, "All modes"), (Some(0), "osu!"), 
 pub struct Start {
     /// File › Start screen was picked while a difficulty is open (Resume editing goes back).
     pub home: bool,
-    dismissed: bool,
+    /// The Ready checklist was dismissed; `None` until the marker in the data folder is read.
+    dismissed: Option<bool>,
+    /// Open from osu! was clicked: `Native::poll_osu_link` finds the map on its worker.
+    open_from_osu: bool,
     practice_tried: bool,
     query: String,
     hide_offline: bool,
@@ -240,15 +276,19 @@ pub struct Start {
     selected: Option<String>,
     /// The panel's timing reference for a new [Hitsounds] difficulty.
     reference: Option<String>,
-    /// Create Hitsound diff…'s mapset, shown in its panel as a dialog (Tauri's intake card).
+    /// New hitsound difficulty…'s mapset, shown in its panel as a dialog (Tauri's intake card).
     intake: Option<dawsu_application::songs_index::SongMapsetEntry>,
     cache: Option<SongsIndexCache>,
     /// The search running, and the query it was asked for.
-    pending: Option<(mpsc::Receiver<SongsSearchResult>, String)>,
+    pending: Option<(mpsc::Receiver<Result<SongsSearchResult, String>>, String)>,
     asked: Option<String>,
     result: Option<SongsSearchResult>,
+    /// Why the Songs folder could not be read, from the last search.
+    folder_error: Option<String>,
     /// What the screen read from disk, and when: read again every 2 s, not every frame.
     disk: Option<Disk>,
+    /// The recent maps, checked on a worker (R-UX-UITHREAD-2: never a .osu read in the frame).
+    recent: recent::Recent,
     /// LRU-capped (128) mapset background thumbnails decoded on a background worker thread.
     thumbs: std::collections::HashMap<String, (u64, Option<egui::TextureHandle>)>,
     thumb_tick: u64,
@@ -268,15 +308,14 @@ struct DecodedThumb {
 struct Disk {
     at: f64,
     recovery: Result<Vec<dawsu_application::RecoveryOffer>, String>,
-    /// Each recent map, whether it is a hitsound difficulty, and whether it is missing.
-    recent: Vec<(PathBuf, bool, bool)>,
 }
 
 impl Default for Start {
     fn default() -> Self {
         Start {
             home: false,
-            dismissed: false,
+            dismissed: None,
+            open_from_osu: false,
             practice_tried: false,
             query: String::new(),
             hide_offline: false,
@@ -295,7 +334,9 @@ impl Default for Start {
             pending: None,
             asked: None,
             result: None,
+            folder_error: None,
             disk: None,
+            recent: recent::Recent::default(),
             thumbs: std::collections::HashMap::new(),
             thumb_tick: 0,
             thumbs_in_flight: std::collections::HashSet::new(),
@@ -306,6 +347,11 @@ impl Default for Start {
 }
 
 impl Start {
+    /// Open from osu! was clicked since the last call (the worker that finds the map runs once).
+    pub(crate) fn take_open_from_osu(&mut self) -> bool {
+        std::mem::take(&mut self.open_from_osu)
+    }
+
     /// Drops cached GPU thumbnail textures and shuts down the background decoder worker.
     pub fn clear_thumbs(&mut self) {
         self.thumbs.clear();
@@ -412,83 +458,12 @@ fn decode_thumb_rgba(sample_osu: &str) -> Option<(usize, usize, Vec<u8>)> {
     Some((small.width() as usize, small.height() as usize, small.into_raw()))
 }
 
+/// The New hitsound difficulty… card: the Map menu's name for the same action (UX review L7).
+const HS_DIFF_CARD: (&str, &str) = ("New hitsound difficulty…", "Start a blank [Hitsounds] difficulty for a mapset");
+
 /// What the start screen asks of the app beyond the backend calls it makes itself.
 pub enum Ask {
     Preferences(&'static str),
-}
-
-enum ActionIcon {
-    Bundled(&'static str),
-    Link,
-}
-
-fn paint_link_icon(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
-    let s = egui::Stroke::new(1.8, color);
-    let c = rect.center();
-    let r = rect.height() * 0.22;
-    let lx = c.x - rect.width() * 0.19;
-    let rx = c.x + rect.width() * 0.19;
-    // Left half-capsule (open on right) + right half-capsule (open on left) + center bridge.
-    let mut left_pts = Vec::with_capacity(9);
-    let mut right_pts = Vec::with_capacity(9);
-    for i in 0..=8 {
-        let a = std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * (i as f32 / 8.0);
-        left_pts.push(egui::pos2(lx + a.cos() * r, c.y + a.sin() * r));
-        let b = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * (i as f32 / 8.0);
-        right_pts.push(egui::pos2(rx + b.cos() * r, c.y + b.sin() * r));
-    }
-    left_pts.insert(0, egui::pos2(lx + r * 0.65, c.y + r));
-    left_pts.push(egui::pos2(lx + r * 0.65, c.y - r));
-    right_pts.insert(0, egui::pos2(rx - r * 0.65, c.y - r));
-    right_pts.push(egui::pos2(rx - r * 0.65, c.y + r));
-    painter.add(egui::Shape::line(left_pts, s));
-    painter.add(egui::Shape::line(right_pts, s));
-    painter.line_segment([egui::pos2(lx + r * 0.35, c.y), egui::pos2(rx - r * 0.35, c.y)], s);
-}
-
-fn action_card_height(ui: &egui::Ui, width: f32, title: &str, detail: &str) -> f32 {
-    let p = crate::theme::palette();
-    let text_w = (width - 11.0 * 2.0 - 20.0 - 10.0).max(60.0);
-    let title_g = ui.painter().layout(title.to_string(), crate::theme::semibold(13.0), p.text, text_w);
-    let detail_g = ui.painter().layout(detail.to_string(), egui::FontId::proportional(12.0), p.secondary, text_w);
-    (title_g.size().y + 4.0 + detail_g.size().y + 20.0).max(64.0)
-}
-
-fn action_card(ui: &mut egui::Ui, width: f32, min_height: f32, icon: ActionIcon, title: &str, detail: &str, enabled: bool) -> bool {
-    let p = crate::theme::palette();
-    let pad_x = 11.0;
-    let pad_y = 10.0;
-    let icon_sz = 20.0;
-    let icon_gap = 10.0;
-    let text_w = (width - pad_x * 2.0 - icon_sz - icon_gap).max(60.0);
-    let title_color = if enabled { p.text } else { p.disabled };
-    let detail_color = if enabled { p.secondary } else { p.disabled };
-    let title_g = ui.painter().layout(title.to_string(), crate::theme::semibold(13.0), title_color, text_w);
-    let detail_g = ui.painter().layout(detail.to_string(), egui::FontId::proportional(12.0), detail_color, text_w);
-    let content_h = title_g.size().y + 4.0 + detail_g.size().y;
-    let height = (content_h + pad_y * 2.0).max(min_height);
-    let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), sense);
-    let hovered = enabled && response.hovered();
-    let fill = if hovered { p.chrome } else { p.panel };
-    let stroke = egui::Stroke::new(1.0, if hovered { p.accent } else { p.border });
-    let painter = ui.painter();
-    painter.rect(rect, egui::CornerRadius::same(8), fill, stroke, egui::StrokeKind::Inside);
-    let icon_rect = egui::Rect::from_min_size(egui::pos2(rect.left() + pad_x, rect.center().y - icon_sz * 0.5), egui::Vec2::splat(icon_sz));
-    let icon_tint = if enabled { p.accent } else { p.disabled };
-    match icon {
-        ActionIcon::Bundled(name) => {
-            if let Some(tex) = crate::chrome::icon(ui.ctx(), name) {
-                painter.image(tex.id(), icon_rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), icon_tint);
-            }
-        }
-        ActionIcon::Link => paint_link_icon(painter, icon_rect, icon_tint),
-    }
-    let tx = icon_rect.right() + icon_gap;
-    let ty = rect.center().y - content_h * 0.5;
-    painter.galley(egui::pos2(tx, ty), title_g.clone(), title_color);
-    painter.galley(egui::pos2(tx, ty + title_g.size().y + 4.0), detail_g, detail_color);
-    enabled && response.clicked()
 }
 
 fn checklist_pill(ui: &mut egui::Ui, width: f32, step: &Step, enabled: bool) -> bool {
@@ -505,13 +480,13 @@ fn checklist_pill(ui: &mut egui::Ui, width: f32, step: &Step, enabled: bool) -> 
         painter.circle_filled(c, 7.0, p.accent);
         painter.add(egui::Shape::line(
             vec![egui::pos2(c.x - 3.2, c.y + 0.1), egui::pos2(c.x - 0.8, c.y + 2.6), egui::pos2(c.x + 3.4, c.y - 2.3)],
-            egui::Stroke::new(1.6, egui::Color32::from_rgb(0x11, 0x11, 0x11)),
+            egui::Stroke::new(1.6, p.accent_ink),
         ));
     } else {
         painter.circle_stroke(c, 6.25, egui::Stroke::new(1.5, p.border));
     }
     let label_color = if step.done { p.muted } else { p.text };
-    let state_color = if step.done { p.muted } else { p.accent };
+    let state_color = if step.done { p.muted } else { p.accent_text_on(fill) };
     let label_g = painter.layout_no_wrap(step.label.to_string(), crate::theme::semibold(12.0), label_color);
     let state_g = painter.layout_no_wrap(step.state.clone(), crate::theme::medium(11.0), state_color);
     let lx = c.x + 7.0 + 7.0;
@@ -525,7 +500,7 @@ fn checklist_pill(ui: &mut egui::Ui, width: f32, step: &Step, enabled: bool) -> 
 
 fn draw_hs_badge(painter: &egui::Painter, left: f32, center_y: f32) -> f32 {
     let p = crate::theme::palette();
-    let ink = egui::Color32::from_rgb(0x11, 0x11, 0x11);
+    let ink = p.accent_ink;
     let g = painter.layout_no_wrap("HS".into(), crate::theme::semibold(9.0), ink);
     let w = g.size().x + 10.0;
     let r = egui::Rect::from_min_size(egui::pos2(left, center_y - 7.5), egui::vec2(w, 15.0));
@@ -571,14 +546,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
     let busy = app.is_busy();
     let now = ui.input(|i| i.time);
     let recent_now = app.preferences().recent.clone();
-    if start.disk.as_ref().is_none_or(|d| now - d.at > 2.0 || d.recent.len() != recent_now.len() || d.recent.iter().zip(&recent_now).any(|(a, b)| a.0 != *b)) {
-        let recent = recent_now.into_iter().map(|path| {
-            let hs = dawsu_application::view::recent_osu_meta(&path).1;
-            let missing = !path.is_file();
-            (path, hs, missing)
-        }).collect();
+    start.recent.poll();
+    if start.disk.as_ref().is_none_or(|d| now - d.at > 2.0) || !start.recent.matches(&recent_now) {
+        start.recent.check(recent_now, ui.ctx());
         let recovery = if app.document().is_none() { app.recovery_offers() } else { Ok(Vec::new()) };
-        start.disk = Some(Disk { at: now, recovery, recent });
+        start.disk = Some(Disk { at: now, recovery });
     }
     ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
     let mut ask = None;
@@ -604,7 +576,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                     } else {
                         let (rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
                         ui.painter().rect(rect, egui::CornerRadius::same(8), p.chrome, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "d!", crate::theme::semibold(20.0), p.accent);
+                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "d!", crate::theme::semibold(20.0), p.accent_text_on(p.chrome));
                     }
                     ui.add_space(14.0);
                     ui.vertical(|ui| {
@@ -616,11 +588,22 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let font = crate::theme::semibold(13.0);
                             let g = ui.painter().layout_no_wrap("Resume editing".into(), font, p.accent_ink);
-                            let (rect, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 32.0, 32.0), if !busy { egui::Sense::click() } else { egui::Sense::hover() });
+                            let (rect, resp) =
+                                ui.allocate_exact_size(egui::vec2(g.size().x + 32.0, 32.0), if !busy { egui::Sense::click() } else { egui::Sense::hover() });
                             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, "Resume editing"));
-                            let fill = if busy { p.control } else if resp.hovered() { p.focus } else { p.accent };
+                            let fill = if busy {
+                                p.control
+                            } else if resp.hovered() {
+                                p.focus
+                            } else {
+                                p.accent
+                            };
                             ui.painter().rect_filled(rect, egui::CornerRadius::same(6), fill);
-                            ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, if busy { p.disabled } else { p.accent_ink });
+                            ui.painter().galley(
+                                egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5),
+                                g,
+                                if busy { p.disabled } else { p.accent_ink },
+                            );
                             if !busy && resp.clicked() {
                                 start.home = false;
                             }
@@ -630,12 +613,18 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
 
                 // 6 Action cards (.home-actions): 3 equal columns (2 < 900, 1 < 540), 8 px gap.
                 ui.add_space(20.0);
-                let cols = if col_w >= 900.0 { 3 } else if col_w >= 540.0 { 2 } else { 1 };
+                let cols = if col_w >= 900.0 {
+                    3
+                } else if col_w >= 540.0 {
+                    2
+                } else {
+                    1
+                };
                 let card_gap = 8.0;
                 let card_w = ((col_w - card_gap * (cols - 1) as f32) / cols as f32).floor();
                 let actions = [
                     ("open", ActionIcon::Bundled("FolderOpen"), "Open map…", "An .osu difficulty or .osz mapset"),
-                    ("createHsDiff", ActionIcon::Bundled("Plus"), "Create Hitsound diff…", "Start a blank [Hitsounds] diff for a mapset"),
+                    ("createHsDiff", ActionIcon::Bundled("Plus"), HS_DIFF_CARD.0, HS_DIFF_CARD.1),
                     ("openFromOsu", ActionIcon::Link, "Open from osu!", "Open the map active in osu! editor"),
                     ("importOsz", ActionIcon::Bundled("PackageOpen"), "Import .osz…", "Unpack a mapset and open it"),
                     ("folders", ActionIcon::Bundled("Folder"), "Folders…", "Songs folder and hitsound library"),
@@ -652,10 +641,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                         ui.add_space(card_gap);
                     }
                     row_idx += 1;
-                    let row_h = row_items
-                        .iter()
-                        .map(|(_, _, title, detail)| action_card_height(ui, card_w, title, detail))
-                        .fold(64.0f32, f32::max);
+                    let row_h = row_items.iter().map(|(_, _, title, detail)| action_card_height(ui, card_w, title, detail)).fold(64.0f32, f32::max);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = card_gap;
                         for (id, icon, title, detail) in row_items {
@@ -666,7 +652,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                     });
                 }
 
-                // Ready checklist card (.home-setup): until all done or dismissed.
+                // Ready checklist card (.home-setup): until all done or dismissed (kept on this computer).
+                let dismissed_marker = app.data_root().join("start-checklist-dismissed");
+                let dismissed = *start.dismissed.get_or_insert_with(|| dismissed_marker.is_file());
                 let prefs = app.preferences();
                 let songs_folder = dawsu_foundation::display_path(&prefs.songs_folder);
                 let setup = Setup {
@@ -678,7 +666,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                     has_document: app.document().is_some(),
                     practice_tried: start.practice_tried,
                 };
-                let (visible, done, steps) = setup_checklist(&setup, start.dismissed);
+                let (visible, done, steps) = setup_checklist(&setup, dismissed);
                 if visible {
                     ui.add_space(16.0);
                     egui::Frame::new()
@@ -704,13 +692,16 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     let g = ui.painter().layout_no_wrap("Dismiss".into(), egui::FontId::proportional(11.5), p.muted);
                                     let (rect, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, 22.0), egui::Sense::click());
+                                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Dismiss"));
                                     if resp.hovered() {
                                         ui.painter().rect_filled(rect, egui::CornerRadius::same(4), p.hover);
                                     }
                                     let ink = if resp.hovered() { p.text } else { p.muted };
                                     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
                                     if resp.clicked() {
-                                        start.dismissed = true;
+                                        start.dismissed = Some(true);
+                                        let _ =
+                                            std::fs::create_dir_all(app.data_root()).map(|()| dawsu_foundation::safe_write::write_new(&dismissed_marker, b"1"));
                                     }
                                 });
                             });
@@ -773,7 +764,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                                             ui.label(RichText::new(format!("{} [{}]", offer.mapset, offer.difficulty)).size(12.5).color(p.text));
                                             ui.label(RichText::new(created_text(offer.created_ms)).size(11.5).color(p.muted));
                                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                if ui.add_enabled(!busy, egui::Button::new("Discard")).on_hover_text("Moves this copy to the recovery archive folder").clicked() {
+                                                if ui
+                                                    .add_enabled(!busy, egui::Button::new("Discard"))
+                                                    .on_hover_text("Moves this copy to the recovery archive folder")
+                                                    .clicked()
+                                                {
                                                     reread = true;
                                                     if let Err(error) = app.discard_recovery(&offer.id) {
                                                         app.set_error(Some(error));
@@ -804,7 +799,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                 if !songs_folder.trim().is_empty() {
                     songs(ui, app, start, Path::new(&songs_folder), col_w);
                 }
-                let items = start.disk.as_ref().map(|d| d.recent.clone()).unwrap_or_default();
+                let items = start.recent.rows.clone();
                 recent(ui, app, &mut start.home, &items, busy, col_w);
                 ui.add_space(32.0);
             });
@@ -829,9 +824,21 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                     }
                     Some(Ok(MapsetInspectResult::Choose { folder, artist, title, creator, difficulties })) => {
                         use dawsu_application::songs_index::{SongDiffEntry, SongMapsetEntry};
-                        let diffs = difficulties.into_iter().map(|d| SongDiffEntry { version: d.version, path: d.path.to_string_lossy().into_owned(), mode: d.mode, stars: 0.0, matched: true }).collect();
+                        let diffs = difficulties
+                            .into_iter()
+                            .map(|d| SongDiffEntry { version: d.version, path: d.path.to_string_lossy().into_owned(), mode: d.mode, stars: 0.0, matched: true })
+                            .collect();
                         start.reference = None;
-                        start.intake = Some(SongMapsetEntry { set_id: 0, artist, title, creator, tags: String::new(), folder: folder.to_string_lossy().into_owned(), diffs, ranked: false });
+                        start.intake = Some(SongMapsetEntry {
+                            set_id: 0,
+                            artist,
+                            title,
+                            creator,
+                            tags: String::new(),
+                            folder: folder.to_string_lossy().into_owned(),
+                            diffs,
+                            ranked: false,
+                        });
                     }
                     Some(Err(error)) => app.set_error(Some(error)),
                     None => {}
@@ -839,14 +846,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
             }
         }
         Some("openFromOsu") => {
-            let songs = Some(app.preferences().songs_folder.clone()).filter(|s| !s.as_os_str().is_empty());
-            match dawsu_application::osu_link::find_open_osu_map(songs.as_deref()) {
-                Ok(path) => {
-                    app.request_open(path);
-                    start.home = false;
-                }
-                Err(error) => app.set_status(format!("Open from osu!: {error}")),
-            }
+            // Found on a worker, as the menu's (`Native::poll_osu_link`); a failure shows a toast.
+            start.open_from_osu = true;
+            ui.ctx().request_repaint();
         }
         Some("importOsz") => {
             if let Some(path) = rfd::FileDialog::new().set_title("Import an .osz").add_filter("osu! beatmap archive", &["osz"]).pick_file() {
@@ -858,9 +860,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
         Some("audio") => ask = Some(Ask::Preferences("audio")),
         Some("shortcuts") => ask = Some(Ask::Preferences("shortcuts")),
         Some("tryPractice") => {
-            start.practice_tried = true;
             app.request_open_practice_mapset();
-            start.home = false;
+            // Refused (unsaved changes): its error shows and the start screen stays.
+            if app.is_busy() || app.has_pending_open() {
+                start.practice_tried = true;
+                start.home = false;
+            }
         }
         _ => {}
     }
@@ -913,7 +918,7 @@ fn open_pick(app: &mut Application, start: &mut Start, pick: Pick) {
     }
 }
 
-/// A recovery copy's time, as the system's local clock reads it (Tauri `toLocaleString`).
+/// A recovery copy's time in UTC (Tauri showed local time with `toLocaleString`).
 fn created_text(created_ms: u64) -> String {
     let secs = created_ms / 1000;
     let (days, rest) = (secs / 86_400, secs % 86_400);
@@ -933,332 +938,331 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
         && let Ok(result) = rx.try_recv()
     {
         start.asked = Some(asked.clone());
-        start.result = Some(result);
+        (start.result, start.folder_error) = match result {
+            Ok(result) => (Some(result), None),
+            Err(error) => (None, Some(error)),
+        };
         start.pending = None;
     }
     let mut refresh = false;
     let mut ask: Option<Pick> = None;
-    egui::Frame::new()
-        .fill(p.panel)
-        .stroke(egui::Stroke::new(1.0, p.border))
-        .corner_radius(8)
-        .inner_margin(egui::Margin::symmetric(14, 12))
-        .show(ui, |ui| {
-            let inner_w = (col_w - 28.0).max(200.0);
-            ui.set_width(inner_w);
-            ui.spacing_mut().item_spacing.y = 10.0;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                ui.label(RichText::new("Songs folder").size(14.0).family(crate::theme::semi_family()).color(p.text));
-                if let Some(result) = &start.result
-                    && result.total_mapsets > 0
-                {
-                    egui::Frame::new()
-                        .fill(p.chrome)
-                        .stroke(egui::Stroke::new(1.0, p.border))
-                        .corner_radius(12)
-                        .inner_margin(egui::Margin::symmetric(7, 1))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(songs_count_label(result.total_mapsets, result.online_mapsets, start.hide_offline)).size(11.5).color(p.muted));
-                        });
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    refresh = ui.add_enabled(!busy && start.pending.is_none(), egui::Button::new(if start.pending.is_some() { "Indexing…" } else { "Refresh" }).min_size(egui::vec2(0.0, 26.0))).clicked();
-                    ui.add_enabled(!busy, egui::Checkbox::new(&mut start.hide_offline, "Hide offline maps")).on_hover_text("Hide mapsets that were never submitted to osu!: test maps and maps that only exist on this computer");
-                });
+    egui::Frame::new().fill(p.panel).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(8).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
+        let inner_w = (col_w - 28.0).max(200.0);
+        ui.set_width(inner_w);
+        ui.spacing_mut().item_spacing.y = 10.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(RichText::new("Songs folder").size(14.0).family(crate::theme::semi_family()).color(p.text));
+            if let Some(result) = &start.result
+                && result.total_mapsets > 0
+            {
+                egui::Frame::new().fill(p.chrome).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(12).inner_margin(egui::Margin::symmetric(7, 1)).show(
+                    ui,
+                    |ui| {
+                        ui.label(RichText::new(songs_count_label(result.total_mapsets, result.online_mapsets, start.hide_offline)).size(11.5).color(p.muted));
+                    },
+                );
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                refresh = ui
+                    .add_enabled(
+                        !busy && start.pending.is_none(),
+                        egui::Button::new(if start.pending.is_some() { "Indexing…" } else { "Refresh" }).min_size(egui::vec2(0.0, 26.0)),
+                    )
+                    .clicked();
+                ui.add_enabled(!busy, egui::Checkbox::new(&mut start.hide_offline, "Hide offline maps"))
+                    .on_hover_text("Hide mapsets that were never submitted to osu!: test maps and maps that only exist on this computer");
             });
-            let wanted = start.pending.as_ref().map(|p| &p.1).or(start.asked.as_ref()) != Some(&key);
-            if wanted || refresh {
-                if refresh {
-                    start.clear_thumbs();
-                }
-                let cache = start.cache.get_or_insert_with(|| SongsIndexCache::new(app.data_root().to_path_buf())).clone();
-                let filters = filter_request(start);
-                let (tx, rx) = mpsc::channel();
-                let (dir, text) = (folder.to_path_buf(), query.clone());
-                std::thread::spawn(move || {
-                    let _ = tx.send(cache.search(&dir, &text, 50, refresh, &filters));
-                });
-                start.pending = Some((rx, key));
-            }
-            if start.pending.is_some() {
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-            }
-            // 32 px search box on #0e0e10 with 1 px #2b2b30 border.
-            egui::Frame::new()
-                .fill(p.canvas)
-                .stroke(egui::Stroke::new(1.0, p.border))
-                .corner_radius(6)
-                .inner_margin(egui::Margin::symmetric(10, 6))
-                .show(ui, |ui| {
-                    ui.set_width((inner_w - 22.0).max(120.0));
-                    ui.add_enabled(
-                        !busy,
-                        egui::TextEdit::singleline(&mut start.query)
-                            .frame(egui::Frame::NONE)
-                            .font(egui::FontId::proportional(13.0))
-                            .hint_text("Search, or filter like osu!: stars>5 bpm>180 length<3:00 mapper=name")
-                            .desired_width(f32::INFINITY),
-                    );
-                });
-            ui.add_enabled_ui(!busy, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Mode").size(12.0).color(p.muted));
-                    let mode = MODES.iter().find(|m| m.0 == start.mode).map_or("", |m| m.1);
-                    egui::ComboBox::from_id_salt("start-mode").selected_text(mode).show_ui(ui, |ui| {
-                        for (value, label) in MODES {
-                            ui.selectable_value(&mut start.mode, value, label);
-                        }
-                    });
-                    let converts = ui.add_enabled(start.mode.is_some(), egui::Checkbox::new(&mut start.converts, "Show converted maps"));
-                    if start.mode.is_none() {
-                        converts.on_disabled_hover_text("Pick a mode first");
-                    } else {
-                        converts.on_hover_text("Also list osu! maps converted to this mode");
-                    }
-                    ui.label(RichText::new("Stars").size(12.0).color(p.muted));
-                    let (mut min, mut max) = start.stars_held.unwrap_or(start.stars);
-                    let low = ui.add(egui::Slider::new(&mut min, 0.0..=10.0).step_by(0.1).show_value(false));
-                    let high = ui.add(egui::Slider::new(&mut max, 0.0..=STARS_MAX).step_by(0.1).show_value(false));
-                    ui.label(RichText::new(stars_range_label(min, max)).size(12.0).color(p.secondary));
-                    if low.changed() || high.changed() {
-                        start.stars_held = Some((min, max));
-                    }
-                    // The search runs once the slider is let go.
-                    if low.drag_stopped() || high.drag_stopped() || ((low.changed() || high.changed()) && !low.dragged() && !high.dragged()) {
-                        start.stars = (min, max);
-                        start.stars_held = None;
-                    }
-                    ui.label(RichText::new("Sort by").size(12.0).color(p.muted));
-                    let sort = SORTS.iter().find(|s| s.0 == start.sort).map_or("", |s| s.1);
-                    egui::ComboBox::from_id_salt("start-sort").selected_text(sort).show_ui(ui, |ui| {
-                        for (value, label) in SORTS {
-                            ui.selectable_value(&mut start.sort, value, label);
-                        }
-                    });
-                    ui.label(RichText::new("Group by").size(12.0).color(p.muted));
-                    let group = GROUPS.iter().find(|g| g.0 == start.group).map_or("", |g| g.1);
-                    egui::ComboBox::from_id_salt("start-group").selected_text(group).show_ui(ui, |ui| {
-                        for (value, label) in GROUPS {
-                            ui.selectable_value(&mut start.group, value, label);
-                        }
-                    });
-                    ui.label(RichText::new("Collection").size(12.0).color(p.muted));
-                    let collections = start.result.as_ref().map(|r| r.collections.clone()).unwrap_or_default();
-                    let shown = if start.collection.is_empty() {
-                        "All mapsets".to_string()
-                    } else if collections.iter().any(|c| c.name == start.collection) {
-                        start.collection.clone()
-                    } else {
-                        format!("{} (not found)", start.collection)
-                    };
-                    egui::ComboBox::from_id_salt("start-collection").selected_text(shown).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut start.collection, String::new(), "All mapsets");
-                        for c in &collections {
-                            ui.selectable_value(&mut start.collection, c.name.clone(), format!("{} ({})", c.name, c.count));
-                        }
-                    });
-                });
-            });
-            let Some(result) = start.result.clone() else { return };
-            let note = skipped_keywords_note(&result.skipped);
-            if !note.is_empty() {
-                ui.label(RichText::new(note).small().color(p.secondary));
-            }
-            let names = active_songs_filters(start.mode, start.stars.0, start.stars.1, &start.collection, start.group == GroupMode::MyMaps);
-            if result.matches.is_empty() && result.groups.is_empty() {
-                let text = if !query.is_empty() {
-                    "No matching mapsets".to_string()
-                } else if !names.is_empty() {
-                    format!("No mapsets match these filters: {}.", names.join(", "))
-                } else if start.hide_offline {
-                    "No online mapsets found. Turn off Hide offline maps to see every mapset.".into()
-                } else {
-                    "No mapsets found in Songs folder".into()
-                };
-                ui.label(RichText::new(text).color(p.secondary));
-                if !names.is_empty() && ui.add_enabled(!busy, egui::Button::new("Clear filters")).clicked() {
-                    start.mode = None;
-                    start.converts = true;
-                    start.collection.clear();
-                    start.stars = (0.0, STARS_MAX);
-                    start.group = GroupMode::None;
-                    start.sort = SortMode::Artist;
-                }
-                return;
-            }
-            // Scrollable card grid (max-height 440 px, responsive >= 230 px columns, 10 px gap).
-            let grid_w = (inner_w - 10.0).max(230.0);
-            let card_gap = 10.0;
-            let cols = ((grid_w + card_gap) / 240.0).floor().max(1.0) as usize;
-            let card_w = ((grid_w - card_gap * (cols - 1) as f32) / cols as f32).floor();
-            let draw_row = |ui: &mut egui::Ui, row: &[dawsu_application::songs_index::SongMapsetEntry], start: &mut Start, ask: &mut Option<Pick>| {
-                let mut selected_in_row: Option<&dawsu_application::songs_index::SongMapsetEntry> = None;
-                let row_visible = ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(grid_w, 122.0)));
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = card_gap;
-                    for set in row {
-                        let first = set.diffs.iter().find(|d| d.matched).or_else(|| set.diffs.first()).map_or("", |d| d.path.as_str());
-                        let card = format!("{}|{first}", set.folder);
-                        let selected = start.selected.as_deref() == Some(card.as_str());
-                        if selected {
-                            selected_in_row = Some(set);
-                        }
-                        let thumb = if row_visible { start.get_or_request_thumb(&set.folder, first) } else { None };
-                        let bg_idx = ui.painter().add(egui::Shape::Noop);
-                        let resp = ui.allocate_ui_with_layout(egui::vec2(card_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                            ui.set_width(card_w);
-                            ui.set_min_height(112.0);
-                            egui::Frame::NONE
-                                .inner_margin(egui::Margin { left: 12, right: 12, top: 14, bottom: 11 })
-                                .show(ui, |ui| {
-                                    ui.set_width((card_w - 24.0).max(80.0));
-                                    ui.spacing_mut().item_spacing.y = 4.0;
-                                    let heading_text = mapset_heading(&set.artist, &set.title, &set.folder);
-                                    let h_resp = ui.add(
-                                        egui::Label::new(RichText::new(heading_text).size(13.0).family(crate::theme::semi_family()).color(p.text))
-                                            .truncate()
-                                            .sense(egui::Sense::click()),
-                                    ).on_hover_text("Show the mapset's difficulties and how to start");
-                                    if h_resp.clicked() {
-                                        start.selected = if selected { None } else { Some(card.clone()) };
-                                        start.reference = None;
-                                    }
-                                    if !set.creator.is_empty() {
-                                        ui.add(egui::Label::new(RichText::new(format!("mapped by {}", set.creator)).size(11.5).color(p.secondary)).truncate());
-                                    }
-                                    ui.add_space(4.0);
-                                    let (shown, hidden) = card_diffs(&set.diffs, |d| d.matched, 6);
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
-                                        for diff in shown {
-                                            let is_hs = is_hitsound_version(&diff.version);
-                                            let mut text = diff.version.clone();
-                                            if let Some(mode) = mode_label(diff.mode) {
-                                                text.push_str(&format!(" · {mode}"));
-                                            }
-                                            if diff.stars > 0.0 {
-                                                text.push_str(&format!(" · {}★", crate::colour::fixed(diff.stars, 2)));
-                                            }
-                                            let g = ui.painter().layout_no_wrap(text, egui::FontId::proportional(11.5), p.text);
-                                            let hs_w = if is_hs { 28.0 } else { 0.0 };
-                                            let pill_w = (g.size().x + 16.0 + hs_w).min((card_w - 26.0).max(60.0));
-                                            let (pr, pr_resp) = ui.allocate_exact_size(egui::vec2(pill_w, 23.0), if !busy { egui::Sense::click() } else { egui::Sense::hover() });
-                                            let pill_fill = egui::Color32::from_rgba_unmultiplied(16, 16, 20, 199);
-                                            let pill_stroke = if !busy && pr_resp.hovered() {
-                                                egui::Stroke::new(1.0, p.accent)
-                                            } else {
-                                                egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 36))
-                                            };
-                                            ui.painter().rect(pr, egui::CornerRadius::same(12), pill_fill, pill_stroke, egui::StrokeKind::Inside);
-                                            let text_clip = egui::Rect::from_min_max(egui::pos2(pr.left() + 8.0, pr.top()), egui::pos2((pr.right() - 8.0 - hs_w).max(pr.left() + 8.0), pr.bottom()));
-                                            ui.painter().with_clip_rect(text_clip).galley(egui::pos2(pr.left() + 8.0, pr.center().y - g.size().y * 0.5), g, p.text);
-                                            if is_hs {
-                                                draw_hs_badge(ui.painter(), pr.right() - 26.0, pr.center().y);
-                                            }
-                                            if !busy && pr_resp.on_hover_text(&diff.path).clicked() {
-                                                *ask = Some(Pick::Open(PathBuf::from(&diff.path)));
-                                            }
-                                        }
-                                        if hidden > 0 {
-                                            ui.label(RichText::new(format!("+{hidden} more")).size(11.0).color(p.muted));
-                                        }
-                                    });
-                                });
-                        });
-                        let card_rect = egui::Rect::from_min_size(resp.response.rect.min, egui::vec2(card_w, resp.response.rect.height().max(112.0)));
-                        let hovered = ui.rect_contains_pointer(card_rect);
-                        // Draw background image + smooth bottom-weighted dark scrim behind card content.
-                        let border_col = if selected { p.accent } else if hovered { p.muted } else { p.border };
-                        let mut bg_shapes = Vec::new();
-                        bg_shapes.push(egui::Shape::rect_filled(card_rect, egui::CornerRadius::same(10), p.chrome));
-                        if let Some((id, [tw, th])) = thumb
-                            && tw > 0
-                            && th > 0
-                        {
-                            let card_aspect = card_rect.width() / card_rect.height().max(1.0);
-                            let img_aspect = tw as f32 / th as f32;
-                            let uv = if img_aspect > card_aspect {
-                                let keep = card_aspect / img_aspect;
-                                let pad = (1.0 - keep) * 0.5;
-                                egui::Rect::from_min_max(egui::pos2(pad, 0.0), egui::pos2(1.0 - pad, 1.0))
-                            } else {
-                                let keep = img_aspect / card_aspect;
-                                let pad = (1.0 - keep) * 0.5;
-                                egui::Rect::from_min_max(egui::pos2(0.0, pad), egui::pos2(1.0, 1.0 - pad))
-                            };
-                            let mut img_mesh = egui::Mesh::with_texture(id);
-                            img_mesh.add_rect_with_uv(card_rect.shrink(1.0), uv, egui::Color32::WHITE);
-                            bg_shapes.push(egui::Shape::mesh(img_mesh));
-                        }
-                        let inner = card_rect.shrink(1.0);
-                        let mid_y = inner.top() + inner.height() * 0.52;
-                        let c0 = egui::Color32::from_rgba_unmultiplied(10, 10, 13, 56);
-                        let c1 = egui::Color32::from_rgba_unmultiplied(10, 10, 13, 158);
-                        let c2 = egui::Color32::from_rgba_unmultiplied(10, 10, 13, 230);
-                        let mut scrim = egui::Mesh::default();
-                        let v = |x, y, color| egui::epaint::Vertex { pos: egui::pos2(x, y), uv: egui::epaint::WHITE_UV, color };
-                        scrim.vertices = vec![
-                            v(inner.left(), inner.top(), c0),
-                            v(inner.right(), inner.top(), c0),
-                            v(inner.left(), mid_y, c1),
-                            v(inner.right(), mid_y, c1),
-                            v(inner.left(), inner.bottom(), c2),
-                            v(inner.right(), inner.bottom(), c2),
-                        ];
-                        scrim.indices = vec![0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4];
-                        bg_shapes.push(egui::Shape::mesh(scrim));
-                        ui.painter().set(bg_idx, egui::Shape::Vec(bg_shapes));
-                        ui.painter().rect_stroke(card_rect, egui::CornerRadius::same(10), egui::Stroke::new(1.0, border_col), egui::StrokeKind::Inside);
-                    }
-                });
-                if let Some(set) = selected_in_row {
-                    ui.add_space(6.0);
-                    egui::Frame::new()
-                        .fill(p.chrome)
-                        .stroke(egui::Stroke::new(1.0, p.accent))
-                        .corner_radius(8)
-                        .inner_margin(egui::Margin::symmetric(14, 12))
-                        .show(ui, |ui| {
-                            ui.set_width((grid_w - 28.0).max(160.0));
-                            if let Some(pick) = mapset_panel(ui, set, &mut start.reference, busy) {
-                                *ask = Some(pick);
-                            }
-                        });
-                }
-                ui.add_space(card_gap);
-            };
-            let scroll = egui::ScrollArea::vertical().id_salt("start-songs-cards").max_height(440.0).auto_shrink([false, true]);
-            if result.groups.is_empty() && start.selected.is_none() {
-                let total_rows = result.matches.len().div_ceil(cols);
-                scroll.show_rows(ui, 122.0, total_rows, |ui, row_range| {
-                    for row_idx in row_range {
-                        let start_idx = row_idx * cols;
-                        let end_idx = (start_idx + cols).min(result.matches.len());
-                        draw_row(ui, &result.matches[start_idx..end_idx], start, &mut ask);
-                    }
-                });
-            } else {
-                scroll.show(ui, |ui| {
-                    let groups: Vec<Option<&dawsu_application::songs_filter::GroupSummary>> = if result.groups.is_empty() { vec![None] } else { result.groups.iter().map(Some).collect() };
-                    for group in groups {
-                        if let Some(g) = group {
-                            let open = result.open_group.as_deref() == Some(g.title.as_str());
-                            let label = format!("{} {}  {} {}", if open { "▾" } else { "▸" }, g.title, grouped(g.count), if g.count == 1 { "card" } else { "cards" });
-                            if ui.add_enabled(!busy, egui::Button::selectable(open, label)).clicked() {
-                                start.wanted_group = g.title.clone();
-                            }
-                            if !open {
-                                continue;
-                            }
-                        }
-                        for row in result.matches.chunks(cols) {
-                            draw_row(ui, row, start, &mut ask);
-                        }
-                    }
-                });
-            }
         });
+        let wanted = start.pending.as_ref().map(|p| &p.1).or(start.asked.as_ref()) != Some(&key);
+        if wanted || refresh {
+            start.folder_error = None;
+            if refresh {
+                start.clear_thumbs();
+            }
+            let cache = start.cache.get_or_insert_with(|| SongsIndexCache::new(app.data_root().to_path_buf())).clone();
+            let filters = filter_request(start);
+            let (tx, rx) = mpsc::channel();
+            let (dir, text) = (folder.to_path_buf(), query.clone());
+            std::thread::spawn(move || {
+                let found = dawsu_application::songs_index::check_songs_folder(&dir).map(|()| cache.search(&dir, &text, 50, refresh, &filters));
+                let _ = tx.send(found.map_err(|error| error.to_string()));
+            });
+            start.pending = Some((rx, key));
+        }
+        if start.pending.is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        // 32 px search box on #0e0e10 with 1 px #2b2b30 border.
+        egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(6).inner_margin(egui::Margin::symmetric(10, 6)).show(
+            ui,
+            |ui| {
+                ui.set_width((inner_w - 22.0).max(120.0));
+                ui.add_enabled(
+                    !busy,
+                    egui::TextEdit::singleline(&mut start.query)
+                        .frame(egui::Frame::NONE)
+                        .font(egui::FontId::proportional(13.0))
+                        .hint_text("Search, or filter like osu!: stars>5 bpm>180 length<3:00 mapper=name")
+                        .desired_width(f32::INFINITY),
+                );
+            },
+        );
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Mode").size(12.0).color(p.muted));
+                let mode = MODES.iter().find(|m| m.0 == start.mode).map_or("", |m| m.1);
+                egui::ComboBox::from_id_salt("start-mode").selected_text(mode).show_ui(ui, |ui| {
+                    for (value, label) in MODES {
+                        ui.selectable_value(&mut start.mode, value, label);
+                    }
+                });
+                let converts = ui.add_enabled(start.mode.is_some(), egui::Checkbox::new(&mut start.converts, "Show converted maps"));
+                if start.mode.is_none() {
+                    converts.on_disabled_hover_text("Pick a mode first");
+                } else {
+                    converts.on_hover_text("Also list osu! maps converted to this mode");
+                }
+                ui.label(RichText::new("Stars").size(12.0).color(p.muted));
+                let (mut min, mut max) = start.stars_held.unwrap_or(start.stars);
+                let low = ui.add(egui::Slider::new(&mut min, 0.0..=10.0).step_by(0.1).show_value(false));
+                let high = ui.add(egui::Slider::new(&mut max, 0.0..=STARS_MAX).step_by(0.1).show_value(false));
+                ui.label(RichText::new(stars_range_label(min, max)).size(12.0).color(p.secondary));
+                if low.changed() || high.changed() {
+                    start.stars_held = Some((min, max));
+                }
+                // The search runs once the slider is let go.
+                if low.drag_stopped() || high.drag_stopped() || ((low.changed() || high.changed()) && !low.dragged() && !high.dragged()) {
+                    start.stars = (min, max);
+                    start.stars_held = None;
+                }
+                ui.label(RichText::new("Sort by").size(12.0).color(p.muted));
+                let sort = SORTS.iter().find(|s| s.0 == start.sort).map_or("", |s| s.1);
+                egui::ComboBox::from_id_salt("start-sort").selected_text(sort).show_ui(ui, |ui| {
+                    for (value, label) in SORTS {
+                        ui.selectable_value(&mut start.sort, value, label);
+                    }
+                });
+                ui.label(RichText::new("Group by").size(12.0).color(p.muted));
+                let group = GROUPS.iter().find(|g| g.0 == start.group).map_or("", |g| g.1);
+                egui::ComboBox::from_id_salt("start-group").selected_text(group).show_ui(ui, |ui| {
+                    for (value, label) in GROUPS {
+                        ui.selectable_value(&mut start.group, value, label);
+                    }
+                });
+                ui.label(RichText::new("Collection").size(12.0).color(p.muted));
+                let collections = start.result.as_ref().map(|r| r.collections.clone()).unwrap_or_default();
+                let shown = if start.collection.is_empty() {
+                    "All mapsets".to_string()
+                } else if collections.iter().any(|c| c.name == start.collection) {
+                    start.collection.clone()
+                } else {
+                    format!("{} (not found)", start.collection)
+                };
+                egui::ComboBox::from_id_salt("start-collection").selected_text(shown).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut start.collection, String::new(), "All mapsets");
+                    for c in &collections {
+                        ui.selectable_value(&mut start.collection, c.name.clone(), format!("{} ({})", c.name, c.count));
+                    }
+                });
+            });
+        });
+        if let Some(error) = start.folder_error.clone() {
+            songs_empty::folder_error(ui, app, folder, &error, busy);
+            return;
+        }
+        let Some(result) = start.result.clone() else { return };
+        let note = skipped_keywords_note(&result.skipped);
+        if !note.is_empty() {
+            ui.label(RichText::new(note).small().color(p.secondary));
+        }
+        let names = active_songs_filters(start.mode, start.stars.0, start.stars.1, &start.collection, start.group == GroupMode::MyMaps);
+        if result.matches.is_empty() && result.groups.is_empty() {
+            songs_empty::show(ui, start, &query, &names, busy);
+            return;
+        }
+        // Scrollable card grid (max-height 440 px, responsive >= 230 px columns, 10 px gap).
+        let grid_w = (inner_w - 10.0).max(230.0);
+        let card_gap = 10.0;
+        let cols = ((grid_w + card_gap) / 240.0).floor().max(1.0) as usize;
+        let card_w = ((grid_w - card_gap * (cols - 1) as f32) / cols as f32).floor();
+        let draw_row = |ui: &mut egui::Ui, row: &[dawsu_application::songs_index::SongMapsetEntry], start: &mut Start, ask: &mut Option<Pick>| {
+            let mut selected_in_row: Option<&dawsu_application::songs_index::SongMapsetEntry> = None;
+            let row_visible = ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(grid_w, 122.0)));
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = card_gap;
+                for set in row {
+                    let first = set.diffs.iter().find(|d| d.matched).or_else(|| set.diffs.first()).map_or("", |d| d.path.as_str());
+                    let card = format!("{}|{first}", set.folder);
+                    let selected = start.selected.as_deref() == Some(card.as_str());
+                    if selected {
+                        selected_in_row = Some(set);
+                    }
+                    let thumb = if row_visible { start.get_or_request_thumb(&set.folder, first) } else { None };
+                    let bg_idx = ui.painter().add(egui::Shape::Noop);
+                    let resp = ui.allocate_ui_with_layout(egui::vec2(card_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.set_width(card_w);
+                        ui.set_min_height(112.0);
+                        egui::Frame::NONE.inner_margin(egui::Margin { left: 12, right: 12, top: 14, bottom: 11 }).show(ui, |ui| {
+                            ui.set_width((card_w - 24.0).max(80.0));
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            let heading_text = mapset_heading(&set.artist, &set.title, &set.folder);
+                            let h_resp = ui
+                                .add(
+                                    egui::Label::new(RichText::new(heading_text).size(13.0).family(crate::theme::semi_family()).color(p.text))
+                                        .truncate()
+                                        .sense(egui::Sense::click()),
+                                )
+                                .on_hover_text("Show the mapset's difficulties and how to start");
+                            if h_resp.clicked() {
+                                start.selected = if selected { None } else { Some(card.clone()) };
+                                start.reference = None;
+                            }
+                            if !set.creator.is_empty() {
+                                ui.add(egui::Label::new(RichText::new(format!("mapped by {}", set.creator)).size(11.5).color(p.secondary)).truncate());
+                            }
+                            ui.add_space(4.0);
+                            let (shown, hidden) = card_diffs(&set.diffs, |d| d.matched, 6);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
+                                for diff in shown {
+                                    let is_hs = is_hitsound_version(&diff.version);
+                                    let mut text = diff.version.clone();
+                                    if let Some(mode) = mode_label(diff.mode) {
+                                        text.push_str(&format!(" · {mode}"));
+                                    }
+                                    if diff.stars > 0.0 {
+                                        text.push_str(&format!(" · {}★", crate::colour::fixed(diff.stars, 2)));
+                                    }
+                                    let g = ui.painter().layout_no_wrap(text, egui::FontId::proportional(11.5), p.text);
+                                    let hs_w = if is_hs { 28.0 } else { 0.0 };
+                                    let pill_w = (g.size().x + 16.0 + hs_w).min((card_w - 26.0).max(60.0));
+                                    let (pr, pr_resp) =
+                                        ui.allocate_exact_size(egui::vec2(pill_w, 23.0), if !busy { egui::Sense::click() } else { egui::Sense::hover() });
+                                    let pill_fill = egui::Color32::from_rgba_unmultiplied(16, 16, 20, 199);
+                                    let pill_stroke = if !busy && pr_resp.hovered() {
+                                        egui::Stroke::new(1.0, p.accent)
+                                    } else {
+                                        egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 36))
+                                    };
+                                    ui.painter().rect(pr, egui::CornerRadius::same(12), pill_fill, pill_stroke, egui::StrokeKind::Inside);
+                                    let text_clip = egui::Rect::from_min_max(
+                                        egui::pos2(pr.left() + 8.0, pr.top()),
+                                        egui::pos2((pr.right() - 8.0 - hs_w).max(pr.left() + 8.0), pr.bottom()),
+                                    );
+                                    ui.painter().with_clip_rect(text_clip).galley(egui::pos2(pr.left() + 8.0, pr.center().y - g.size().y * 0.5), g, p.text);
+                                    if is_hs {
+                                        draw_hs_badge(ui.painter(), pr.right() - 26.0, pr.center().y);
+                                    }
+                                    if !busy && pr_resp.on_hover_text(&diff.path).clicked() {
+                                        *ask = Some(Pick::Open(PathBuf::from(&diff.path)));
+                                    }
+                                }
+                                if hidden > 0 {
+                                    ui.label(RichText::new(format!("+{hidden} more")).size(11.0).color(p.muted));
+                                }
+                            });
+                        });
+                    });
+                    let card_rect = egui::Rect::from_min_size(resp.response.rect.min, egui::vec2(card_w, resp.response.rect.height().max(112.0)));
+                    let hovered = ui.rect_contains_pointer(card_rect);
+                    // Draw background image + smooth bottom-weighted dark scrim behind card content.
+                    let border_col = if selected {
+                        p.accent
+                    } else if hovered {
+                        p.muted
+                    } else {
+                        p.border
+                    };
+                    let mut bg_shapes = Vec::new();
+                    bg_shapes.push(egui::Shape::rect_filled(card_rect, egui::CornerRadius::same(10), p.chrome));
+                    if let Some((id, [tw, th])) = thumb
+                        && tw > 0
+                        && th > 0
+                    {
+                        let card_aspect = card_rect.width() / card_rect.height().max(1.0);
+                        let img_aspect = tw as f32 / th as f32;
+                        let uv = if img_aspect > card_aspect {
+                            let keep = card_aspect / img_aspect;
+                            let pad = (1.0 - keep) * 0.5;
+                            egui::Rect::from_min_max(egui::pos2(pad, 0.0), egui::pos2(1.0 - pad, 1.0))
+                        } else {
+                            let keep = img_aspect / card_aspect;
+                            let pad = (1.0 - keep) * 0.5;
+                            egui::Rect::from_min_max(egui::pos2(0.0, pad), egui::pos2(1.0, 1.0 - pad))
+                        };
+                        let mut img_mesh = egui::Mesh::with_texture(id);
+                        img_mesh.add_rect_with_uv(card_rect.shrink(1.0), uv, egui::Color32::WHITE);
+                        bg_shapes.push(egui::Shape::mesh(img_mesh));
+                    }
+                    let inner = card_rect.shrink(1.0);
+                    let mid_y = inner.top() + inner.height() * 0.52;
+                    let c0 = egui::Color32::from_rgba_unmultiplied(10, 10, 13, 56);
+                    let c1 = egui::Color32::from_rgba_unmultiplied(10, 10, 13, 158);
+                    let c2 = egui::Color32::from_rgba_unmultiplied(10, 10, 13, 230);
+                    let mut scrim = egui::Mesh::default();
+                    let v = |x, y, color| egui::epaint::Vertex { pos: egui::pos2(x, y), uv: egui::epaint::WHITE_UV, color };
+                    scrim.vertices = vec![
+                        v(inner.left(), inner.top(), c0),
+                        v(inner.right(), inner.top(), c0),
+                        v(inner.left(), mid_y, c1),
+                        v(inner.right(), mid_y, c1),
+                        v(inner.left(), inner.bottom(), c2),
+                        v(inner.right(), inner.bottom(), c2),
+                    ];
+                    scrim.indices = vec![0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4];
+                    bg_shapes.push(egui::Shape::mesh(scrim));
+                    ui.painter().set(bg_idx, egui::Shape::Vec(bg_shapes));
+                    ui.painter().rect_stroke(card_rect, egui::CornerRadius::same(10), egui::Stroke::new(1.0, border_col), egui::StrokeKind::Inside);
+                }
+            });
+            if let Some(set) = selected_in_row {
+                ui.add_space(6.0);
+                egui::Frame::new().fill(p.chrome).stroke(egui::Stroke::new(1.0, p.accent)).corner_radius(8).inner_margin(egui::Margin::symmetric(14, 12)).show(
+                    ui,
+                    |ui| {
+                        ui.set_width((grid_w - 28.0).max(160.0));
+                        if let Some(pick) = mapset_panel(ui, set, &mut start.reference, busy) {
+                            *ask = Some(pick);
+                        }
+                    },
+                );
+            }
+            ui.add_space(card_gap);
+        };
+        let scroll = egui::ScrollArea::vertical().id_salt("start-songs-cards").max_height(440.0).auto_shrink([false, true]);
+        if result.groups.is_empty() && start.selected.is_none() {
+            let total_rows = result.matches.len().div_ceil(cols);
+            scroll.show_rows(ui, 122.0, total_rows, |ui, row_range| {
+                for row_idx in row_range {
+                    let start_idx = row_idx * cols;
+                    let end_idx = (start_idx + cols).min(result.matches.len());
+                    draw_row(ui, &result.matches[start_idx..end_idx], start, &mut ask);
+                }
+            });
+        } else {
+            scroll.show(ui, |ui| {
+                let groups: Vec<Option<&dawsu_application::songs_filter::GroupSummary>> =
+                    if result.groups.is_empty() { vec![None] } else { result.groups.iter().map(Some).collect() };
+                for group in groups {
+                    if let Some(g) = group {
+                        let open = result.open_group.as_deref() == Some(g.title.as_str());
+                        let label =
+                            format!("{} {}  {} {}", if open { "▾" } else { "▸" }, g.title, grouped(g.count), if g.count == 1 { "card" } else { "cards" });
+                        if ui.add_enabled(!busy, egui::Button::selectable(open, label)).clicked() {
+                            start.wanted_group = g.title.clone();
+                        }
+                        if !open {
+                            continue;
+                        }
+                    }
+                    for row in result.matches.chunks(cols) {
+                        draw_row(ui, row, start, &mut ask);
+                    }
+                }
+            });
+        }
+    });
     if let Some(pick) = ask {
         open_pick(app, start, pick);
     }
@@ -1319,13 +1323,22 @@ fn mapset_panel(ui: &mut egui::Ui, set: &dawsu_application::songs_index::SongMap
             });
         }
         let enabled = !busy && reference.is_some();
-        if ui.add_enabled(enabled, egui::Button::new("Custom samples only\nStarts with 0 lanes. Add your own .wav files or drop them onto the timeline.").wrap()).clicked() {
+        if ui
+            .add_enabled(enabled, egui::Button::new("Custom samples only\nStarts with 0 lanes. Add your own .wav files or drop them onto the timeline.").wrap())
+            .clicked()
+        {
             pick = reference.clone().map(|r| Pick::Create(PathBuf::from(r), M::CustomOnly));
         }
         if ui.add_enabled(enabled, egui::Button::new("12 osu! default lanes\nStarts with osu!'s 12 default skin sounds in Drum Map order.").wrap()).clicked() {
             pick = reference.clone().map(|r| Pick::Create(PathBuf::from(r), M::Default12));
         }
-        if ui.add_enabled(enabled, egui::Button::new("Drum VST3 kit\nBlank [Hitsounds] diff ready for a drum plugin like GGD P5. Auto-builds the full kit map.").wrap()).clicked() {
+        if ui
+            .add_enabled(
+                enabled,
+                egui::Button::new("Drum VST3 kit\nBlank [Hitsounds] diff ready for a drum plugin like GGD P5. Auto-builds the full kit map.").wrap(),
+            )
+            .clicked()
+        {
             pick = reference.clone().map(|r| Pick::Create(PathBuf::from(r), M::Vst3Kit));
         }
     };
@@ -1360,7 +1373,7 @@ fn mapset_panel(ui: &mut egui::Ui, set: &dawsu_application::songs_index::SongMap
     pick
 }
 
-fn recent(ui: &mut egui::Ui, app: &mut Application, start_home: &mut bool, items: &[(PathBuf, bool, bool)], busy: bool, col_w: f32) {
+fn recent(ui: &mut egui::Ui, app: &mut Application, start_home: &mut bool, items: &[recent::Row], busy: bool, col_w: f32) {
     let p = crate::theme::palette();
     if items.is_empty() {
         return;
@@ -1384,14 +1397,14 @@ fn recent(ui: &mut egui::Ui, app: &mut Application, start_home: &mut bool, items
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            for (i, (path, hs, missing)) in chunk.iter().enumerate() {
+            for (i, recent::Row { path, hs, missing, checking }) in chunk.iter().enumerate() {
                 let idx = row_idx * cols + i;
                 let (name, difficulty) = recent_map_name(&path.to_string_lossy());
                 let missing = *missing;
                 let locate_w = if missing { 62.0 } else { 0.0 };
                 let locate_gap = if missing { 6.0 } else { 0.0 };
                 let chip_w = (cell_w - locate_w - locate_gap).max(120.0);
-                let enabled = !busy && !missing;
+                let enabled = !busy && !missing && !checking;
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(chip_w, 40.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
                 let hovered = enabled && resp.hovered();
                 let fill = if hovered { p.chrome } else { p.panel };
@@ -1402,14 +1415,14 @@ fn recent(ui: &mut egui::Ui, app: &mut Application, start_home: &mut bool, items
                 let icon_sz = 14.0;
                 if let Some(tex) = crate::chrome::icon(ui.ctx(), "AudioWaveform") {
                     let ir = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - icon_sz * 0.5), egui::Vec2::splat(icon_sz));
-                    let tint = if missing { p.disabled } else { FAMILY_TINTS[idx % FAMILY_TINTS.len()] };
+                    let tint = if missing || *checking { p.disabled } else { FAMILY_TINTS[idx % FAMILY_TINTS.len()] };
                     painter.image(tex.id(), ir, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), tint);
                 }
                 x += icon_sz + 8.0;
                 let hs_space = if *hs { 32.0 } else { 0.0 };
                 let max_x = (rect.right() - 10.0 - hs_space).max(x);
                 let clip = egui::Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(max_x, rect.bottom()));
-                let name_color = if missing { p.muted } else { p.text };
+                let name_color = if missing || *checking { p.muted } else { p.text };
                 let name_g = painter.layout_no_wrap(name, crate::theme::semibold(12.5), name_color);
                 painter.with_clip_rect(clip).galley(egui::pos2(x, rect.center().y - name_g.size().y * 0.5), name_g.clone(), name_color);
                 let dx = x + name_g.size().x + 6.0;
@@ -1481,11 +1494,26 @@ mod tests {
             let want = &x[8];
             assert_eq!((visible, done as u64), (want["visible"].as_bool().unwrap(), want["completedCount"].as_u64().unwrap()), "{x}");
             for (step, w) in steps.iter().zip(want["steps"].as_array().unwrap()) {
-                assert_eq!((step.id, step.label, step.done, step.state.as_str(), step.detail.as_str(), step.action), (w["id"].as_str().unwrap(), w["label"].as_str().unwrap(), w["done"].as_bool().unwrap(), w["stateLabel"].as_str().unwrap(), w["detail"].as_str().unwrap(), w["action"].as_str().unwrap()), "{x}");
+                assert_eq!(
+                    (step.id, step.label, step.done, step.state.as_str(), step.detail.as_str(), step.action),
+                    (
+                        w["id"].as_str().unwrap(),
+                        w["label"].as_str().unwrap(),
+                        w["done"].as_bool().unwrap(),
+                        w["stateLabel"].as_str().unwrap(),
+                        w["detail"].as_str().unwrap(),
+                        w["action"].as_str().unwrap()
+                    ),
+                    "{x}"
+                );
             }
         }
         for x in c["counts"].as_array().unwrap() {
-            assert_eq!(songs_count_label(x[0].as_u64().unwrap() as usize, x[1].as_u64().unwrap() as usize, x[2].as_bool().unwrap()), x[3].as_str().unwrap(), "{x}");
+            assert_eq!(
+                songs_count_label(x[0].as_u64().unwrap() as usize, x[1].as_u64().unwrap() as usize, x[2].as_bool().unwrap()),
+                x[3].as_str().unwrap(),
+                "{x}"
+            );
         }
         for x in c["diffs"].as_array().unwrap() {
             let diffs = x[0].as_array().unwrap();
@@ -1516,5 +1544,125 @@ mod tests {
             let keys: Vec<String> = x[0].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_string()).collect();
             assert_eq!(skipped_keywords_note(&keys), x[1].as_str().unwrap(), "{x}");
         }
+    }
+
+    /// R-UX-UITHREAD-2 (M2): the start screen never reads a recent .osu on the UI thread. The
+    /// frame that asks for the check shows each row as checking (not clickable, no badge, no
+    /// Locate…, even for a deleted map); a worker fills them in later.
+    #[test]
+    fn recent_maps_are_read_on_a_worker_not_in_the_frame() {
+        let scratch = dawsu_test_support::Scratch::new("native-start-recent-worker");
+        let map = scratch.path("Artist - Title (Me) [Hitsounds].osu");
+        let gone = scratch.path("Artist - Title (Me) [Gone].osu");
+        std::fs::write(&map, "osu file format v14\n\n[Metadata]\nVersion:Hitsounds\n\n[HitObjects]\n").unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.update_preferences(|p| p.recent = vec![map.clone(), gone.clone()]);
+        let row = |path: &PathBuf, hs, missing, checking| recent::Row { path: path.clone(), hs, missing, checking };
+        let mut start = Start::default();
+        let ctx = egui::Context::default();
+        let frame = |start: &mut Start, app: &mut Application| {
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                show(ui, app, start);
+            })
+            .textures_delta
+            .clear();
+        };
+        frame(&mut start, &mut app);
+        assert_eq!(start.recent.rows, vec![row(&map, false, false, true), row(&gone, false, false, true)], "the first frame must not read the .osu itself");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while start.recent.rows.iter().any(|r| r.checking) {
+            assert!(std::time::Instant::now() < deadline, "the worker never answered");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            frame(&mut start, &mut app);
+        }
+        assert_eq!(start.recent.rows, vec![row(&map, true, false, false), row(&gone, false, true, false)]);
+    }
+
+    /// R-UX-START M5: a Songs folder that is gone shows why, with a button to choose another,
+    /// not "No mapsets found".
+    #[test]
+    fn a_missing_songs_folder_shows_the_error_and_a_choose_button() {
+        use egui_kittest::kittest::Queryable;
+        let scratch = dawsu_test_support::Scratch::new("native-start-songs-missing");
+        let mut harness = crate::smoke_tests::build_harness(&scratch);
+        harness.state_mut().app.update_preferences(|p| p.songs_folder = scratch.path("No Such Songs"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while harness.query_by_label("Choose Songs folder…").is_none() {
+            assert!(std::time::Instant::now() < deadline, "the Songs card never showed the error");
+            harness.run_steps(2);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(harness.query_by_label_contains("Can't read the Songs folder").is_some());
+        assert!(harness.query_by_label_contains("No mapsets found").is_none());
+        // Another folder: the old error goes with the new search, not when it answers.
+        let real = scratch.path("Real Songs");
+        std::fs::create_dir_all(&real).unwrap();
+        harness.state_mut().app.update_preferences(|p| p.songs_folder = real);
+        harness.step();
+        harness.step();
+        assert!(harness.query_by_label_contains("Can't read the Songs folder").is_none(), "no stale error for the new folder");
+    }
+
+    /// R-UX-START L3: Dismiss on the Ready checklist is kept in the data folder, so a new start
+    /// screen (the next launch) stays without it.
+    #[test]
+    fn the_ready_checklist_dismiss_is_kept() {
+        use egui_kittest::kittest::Queryable;
+        let scratch = dawsu_test_support::Scratch::new("native-start-dismiss-kept");
+        let mut harness = crate::smoke_tests::build_harness(&scratch);
+        harness.run_steps(2);
+        harness.get_by_label("Dismiss").click();
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Dismiss").is_none());
+        harness.state_mut().start = Start::default();
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Dismiss").is_none(), "a new start screen keeps it dismissed");
+    }
+
+    /// R-UX-START L2: Try practice mapset refused (unsaved changes) keeps the start screen and
+    /// does not count as tried.
+    #[test]
+    fn a_refused_practice_open_keeps_the_start_screen() {
+        use egui_kittest::kittest::Queryable;
+        let scratch = dawsu_test_support::Scratch::new("native-start-practice-refused");
+        let mut harness = crate::smoke_tests::build_harness(&scratch);
+        let map = crate::smoke_tests::copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Practice (Tests) [Test].osu");
+        crate::smoke_tests::open_copied_map(&mut harness, map);
+        harness.state_mut().app.command("selectAll");
+        harness.state_mut().app.command("delete");
+        assert!(harness.state().app.is_dirty());
+        harness.state_mut().start.home = true;
+        harness.run_steps(2);
+        harness.get_by_label("Try practice mapset").click();
+        harness.run_steps(2);
+        assert!(harness.state().start.home, "the start screen stays");
+        assert!(!harness.state().start.practice_tried);
+        assert!(harness.query_by_label_contains("Save or discard").is_some(), "the refusal shows");
+    }
+
+    /// R-UX-START L2: an accepted practice open still closes the start screen and counts as tried.
+    #[test]
+    fn an_accepted_practice_open_leaves_the_start_screen() {
+        use egui_kittest::kittest::Queryable;
+        let scratch = dawsu_test_support::Scratch::new("native-start-practice-accepted");
+        let mut harness = crate::smoke_tests::build_harness(&scratch);
+        harness.run_steps(2);
+        harness.get_by_label("Try practice mapset").click();
+        harness.step();
+        assert!(harness.state().start.practice_tried);
+        assert!(!harness.state().start.home);
+        assert!(harness.state().app.is_busy() || harness.state().app.document().is_some(), "the open started");
+    }
+
+    /// R-UX-START L7: the card has the Map menu's name, and its detail says difficulty, not diff.
+    #[test]
+    fn the_hitsound_difficulty_card_uses_the_menu_name() {
+        use egui_kittest::kittest::Queryable;
+        assert_eq!(HS_DIFF_CARD, ("New hitsound difficulty…", "Start a blank [Hitsounds] difficulty for a mapset"));
+        let scratch = dawsu_test_support::Scratch::new("native-start-hs-diff-card");
+        let mut harness = crate::smoke_tests::build_harness(&scratch);
+        harness.run_steps(2);
+        assert!(harness.query_by_label("New hitsound difficulty…").is_some());
+        assert!(harness.query_by_label_contains("Create Hitsound diff").is_none());
     }
 }

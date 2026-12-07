@@ -99,7 +99,14 @@ pub fn hints_for(zone: &str, tool: &str, preset: &str) -> Vec<(String, &'static 
             };
             rows.into_iter().flatten().collect()
         }
-        "ruler" => vec![row("Drag top strip", "Cycle range"), row("Drag right-to-left", "Skip range"), row("Click in range", "Cycle on/off"), row("Click outside", "Move playhead"), row("Drag ruler up/down", "Zoom"), row("Ctrl", "No snap")],
+        "ruler" => vec![
+            row("Drag top strip", "Cycle range"),
+            row("Drag right-to-left", "Skip range"),
+            row("Click in range", "Cycle on/off"),
+            row("Click outside", "Move playhead"),
+            row("Drag ruler up/down", "Zoom"),
+            row("Ctrl", "No snap"),
+        ],
         "volume" => vec![row("Drag", "Adjust"), row("Alt+Drag", "Paint"), row("Ctrl+Drag", "Spread"), row("Shift+Drag", "Ramp")],
         "lanes" => vec![row("Click", "Audition & select"), row("M", "Mute"), row("S", "Solo"), row("Right-click", "Lane menu")],
         "mixer" => vec![row("Drag fader", "Lane volume"), row("M / S", "Mute / Solo"), row("Click", "Select lane")],
@@ -133,13 +140,29 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 ask = Some(Ask::Audio);
             }
             if let Some(scene) = scene.filter(|_| has_map) {
-                let bar_button = |text: &str, on: bool| egui::Button::new(RichText::new(text).size(12.0).color(if on { p.accent } else { p.secondary })).fill(if on { p.selected } else { p.control }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0));
+                let bar_button = |text: &str, on: bool| {
+                    egui::Button::new(RichText::new(text).size(12.0).color(if on { p.accent_text_on(p.selected) } else { p.secondary }))
+                        .fill(if on { p.selected } else { p.control })
+                        .stroke(egui::Stroke::NONE)
+                        .corner_radius(4)
+                        .min_size(egui::vec2(0.0, 22.0))
+                };
                 // Beat step pads on the lane headers (Tauri's Pads toggle, kept in the preferences).
                 let pads = app.preferences().step_pads_mode;
-                if ui.add_enabled(!busy, bar_button("Pads", pads)).on_hover_text("Show compact beat step pads on lane rows").clicked() {
+                let pads_tip = if pads && crate::timeline::header_layout::pads_hidden_for_room(ui.ctx()) {
+                    "Step pads need a wider lane header"
+                } else {
+                    "Show compact beat step pads on lane rows"
+                };
+                if ui.add_enabled(!busy, bar_button("Pads", pads)).on_hover_text(pads_tip).clicked() {
                     app.set_step_pads_mode(!pads);
                 }
-                if *musical_typing && ui.add(bar_button("Typing", true).selected(true)).on_hover_text("Musical Typing (Alt+K): A to ; play the visible rows top-down, without recording. Click or Alt+K to turn off").clicked() {
+                if *musical_typing
+                    && ui
+                        .add(bar_button("Typing", true).selected(true))
+                        .on_hover_text("Musical Typing (Alt+K): A to ; play the visible rows top-down, without recording. Click or Alt+K to turn off")
+                        .clicked()
+                {
                     *musical_typing = false;
                 }
                 let hits = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
@@ -147,74 +170,95 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
-        if has_map {
-            let speed = app.playback_speed();
-            let keep_pitch = app.preferences().keep_pitch;
-            // Tauri's speed and Pitch buttons (`legacy-chrome.css`): 11 px, active `#454545` + `#5ac8fa`.
-            let small = |text: String, on: bool| egui::Button::new(RichText::new(text).size(11.0).color(if on { p.accent } else { p.secondary })).fill(if on { p.selected } else { egui::Color32::TRANSPARENT }).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0));
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for s in PLAYBACK_SPEEDS {
-                if ui.add_enabled(!busy, small(format!("{}%", (s * 100.0).round()), speed == s)).on_hover_text(if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" }).clicked() {
-                    app.set_speed(s);
+                if has_map {
+                    let speed = app.playback_speed();
+                    let keep_pitch = app.preferences().keep_pitch;
+                    // Tauri's speed and Pitch buttons (`legacy-chrome.css`): 11 px, active `#454545` + `#5ac8fa`.
+                    let small = |text: String, on: bool| {
+                        egui::Button::new(RichText::new(text).size(11.0).color(if on { p.accent_text_on(p.selected) } else { p.secondary }))
+                            .fill(if on { p.selected } else { egui::Color32::TRANSPARENT })
+                            .stroke(egui::Stroke::NONE)
+                            .corner_radius(4)
+                            .min_size(egui::vec2(0.0, 22.0))
+                    };
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for s in PLAYBACK_SPEEDS {
+                        if ui
+                            .add_enabled(!busy, small(format!("{}%", (s * 100.0).round()), speed == s))
+                            .on_hover_text(if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" })
+                            .clicked()
+                        {
+                            app.set_speed(s);
+                        }
+                    }
+                    let tip = if keep_pitch { "Keep pitch: On (click to pitch-shift with speed)" } else { "Keep pitch: Off (click to preserve song pitch)" };
+                    ui.add_space(2.0);
+                    if ui.add_enabled(!busy, small("Pitch".into(), keep_pitch)).on_hover_text(tip).clicked() {
+                        app.set_keep_pitch(!keep_pitch);
+                    }
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(if app.is_playing() { "Playing" } else { "Stopped" })
+                            .size(12.5)
+                            .family(crate::theme::semi_family())
+                            .color(if app.is_playing() { p.play } else { p.secondary }),
+                    );
+                    ui.label(RichText::new("•").size(8.0).color(p.muted));
                 }
-            }
-            let tip = if keep_pitch { "Keep pitch: On (click to pitch-shift with speed)" } else { "Keep pitch: Off (click to preserve song pitch)" };
-            ui.add_space(2.0);
-            if ui.add_enabled(!busy, small("Pitch".into(), keep_pitch)).on_hover_text(tip).clicked() {
-                app.set_keep_pitch(!keep_pitch);
-            }
-            ui.spacing_mut().item_spacing.x = 8.0;
-            ui.add_space(4.0);
-            ui.label(RichText::new(if app.is_playing() { "Playing" } else { "Stopped" }).size(12.5).family(crate::theme::semi_family()).color(if app.is_playing() { p.play } else { p.secondary }));
-            ui.label(RichText::new("•").size(8.0).color(p.muted));
-        }
-        let selected = scene.and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
-        if selected > 0 {
-            ui.label(RichText::new(selection_label(selected)).color(p.accent));
-        }
-        if app.external_osu_changed() {
-            ui.label(RichText::new(".osu changed on disk").color(p.warning));
-            if ui.add_enabled(!busy, egui::Button::new("Reload from disk")).clicked() {
-                app.reload_from_disk();
-            }
-            if ui.button("Keep my edits").clicked() {
-                app.dismiss_external_osu_change();
-            }
-        }
-        let problems: Vec<(String, f64)> = app.output_problems().iter().map(|pr| (pr.message.clone(), pr.time)).collect();
-        if !problems.is_empty() {
-            let messages: Vec<&str> = problems.iter().map(|pr| pr.0.as_str()).collect();
-            ui.label(RichText::new(format!("⚠ {}", cannot_save_label(problems.len()))).color(p.warning)).on_hover_text(problem_tooltip(&messages));
-            if ui.add_enabled(!busy, egui::Button::new("Next problem")).on_hover_text("F8 · Shift+F8 goes back").clicked() {
-                // The same command F8 runs: the next one, wrapping, at its time.
-                app.command("nextProblem");
-            }
-        }
-        if busy && ui.button("Cancel job").clicked() {
-            app.cancel_job();
-        }
-        // The status line, or the hover hints when nothing more urgent is said; last, so a narrow
-        // window cuts them before the problem and disk-change buttons.
-        let status = app.error().map(str::to_string).unwrap_or_else(|| if app.status().is_empty() && busy { "Working…".into() } else { app.status().to_string() });
-        let priority = app.error().is_some() || busy;
-        let hints = if has_map && !priority { hints_for(zone, crate::tools::name(app.tool()), &app.preferences().key_preset) } else { Vec::new() };
-        if hints.is_empty() {
-            ui.label(RichText::new(&status).size(13.0).color(if app.error().is_some() { p.error } else { p.secondary })).on_hover_text(&status);
-        } else {
-            for (keys, action) in hints {
-                ui.label(RichText::new(keys).monospace().small().background_color(p.control));
-                ui.label(RichText::new(action).small().color(p.secondary));
-            }
-        }
-        let warnings: Vec<String> = app.warnings().to_vec();
-        if !warnings.is_empty() {
-            let text = RichText::new("Audio warnings").size(12.0).color(p.secondary);
-            egui::containers::menu::MenuButton::from_button(egui::Button::new(text).fill(p.control).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0))).ui(ui, |ui| {
-                for w in &warnings {
-                    ui.label(w);
+                let selected = scene.and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
+                if selected > 0 {
+                    ui.label(RichText::new(selection_label(selected)).color(p.accent_text_on(p.hover)));
                 }
-            });
-        }
+                if app.external_osu_changed() {
+                    ui.label(RichText::new(".osu changed on disk").color(p.warning));
+                    if ui.add_enabled(!busy, egui::Button::new("Reload from disk")).clicked() {
+                        app.reload_from_disk();
+                    }
+                    if ui.button("Keep my edits").clicked() {
+                        app.dismiss_external_osu_change();
+                    }
+                }
+                let problems: Vec<(String, f64)> = app.output_problems().iter().map(|pr| (pr.message.clone(), pr.time)).collect();
+                if !problems.is_empty() {
+                    let messages: Vec<&str> = problems.iter().map(|pr| pr.0.as_str()).collect();
+                    ui.label(RichText::new(format!("⚠ {}", cannot_save_label(problems.len()))).color(p.warning)).on_hover_text(problem_tooltip(&messages));
+                    if ui.add_enabled(!busy, egui::Button::new("Next problem")).on_hover_text("F8 · Shift+F8 goes back").clicked() {
+                        // The same command F8 runs: the next one, wrapping, at its time.
+                        app.command("nextProblem");
+                    }
+                }
+                if busy && ui.button("Cancel job").clicked() {
+                    app.cancel_job();
+                }
+                // The status line, or the hover hints when nothing more urgent is said; last, so a narrow
+                // window cuts them before the problem and disk-change buttons.
+                let status = app
+                    .error()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| if app.status().is_empty() && busy { "Working…".into() } else { app.status().to_string() });
+                let priority = app.error().is_some() || busy;
+                let hints = if has_map && !priority { hints_for(zone, crate::tools::name(app.tool()), &app.preferences().key_preset) } else { Vec::new() };
+                if hints.is_empty() {
+                    ui.label(RichText::new(&status).size(13.0).color(if app.error().is_some() { p.error } else { p.secondary })).on_hover_text(&status);
+                } else {
+                    for (keys, action) in hints {
+                        ui.label(RichText::new(keys).monospace().small().background_color(p.control));
+                        ui.label(RichText::new(action).small().color(p.secondary));
+                    }
+                }
+                let warnings: Vec<String> = app.warnings().to_vec();
+                if !warnings.is_empty() {
+                    let text = RichText::new("Audio warnings").size(12.0).color(p.secondary);
+                    egui::containers::menu::MenuButton::from_button(
+                        egui::Button::new(text).fill(p.control).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0)),
+                    )
+                    .ui(ui, |ui| {
+                        for w in &warnings {
+                            ui.label(w);
+                        }
+                    });
+                }
             });
         });
     });
@@ -247,7 +291,8 @@ mod tests {
         }
         for x in c["hints"].as_array().unwrap() {
             let got = hints_for(x[0].as_str().unwrap_or(""), x[1].as_str().unwrap(), x[2].as_str().unwrap());
-            let want: Vec<(String, &str)> = x[3].as_array().unwrap().iter().map(|h| (h["keys"].as_str().unwrap().to_string(), h["action"].as_str().unwrap())).collect();
+            let want: Vec<(String, &str)> =
+                x[3].as_array().unwrap().iter().map(|h| (h["keys"].as_str().unwrap().to_string(), h["action"].as_str().unwrap())).collect();
             assert_eq!(got, want, "{x}");
         }
         for x in c["presets"].as_array().unwrap() {

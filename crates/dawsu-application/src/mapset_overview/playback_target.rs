@@ -115,13 +115,7 @@ pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
 /// - Keysounds mode or a hidden overview gives `Open`.
 /// - A solo on the open difficulty, or on a `Ready` row, gives `Soloed(path)`.
 /// - A solo on a missing or non-`Ready` row gives `Open`.
-pub fn resolve_target(
-    rows: &[DiffSummary],
-    open: Option<&Path>,
-    requested: Option<&Path>,
-    keys_mode: bool,
-    visible: bool,
-) -> PlaybackTarget {
+pub fn resolve_target(rows: &[DiffSummary], open: Option<&Path>, requested: Option<&Path>, keys_mode: bool, visible: bool) -> PlaybackTarget {
     let Some(requested) = requested.filter(|_| !keys_mode && visible) else {
         return PlaybackTarget::Open;
     };
@@ -344,8 +338,7 @@ impl Application {
         let st = &self.async_jobs.mapset_overview;
         let pb = &st.playback;
         debug_assert!(
-            pb.applied_path().is_none_or(|p| same_path(p, &d.path)
-                || pb.closed.as_ref().is_some_and(|c| same_path(&c.path, p))),
+            pb.applied_path().is_none_or(|p| same_path(p, &d.path) || pb.closed.as_ref().is_some_and(|c| same_path(&c.path, p))),
             "a soloed closed difficulty must have its cues"
         );
         // From `applied` only (MJ3): a soloed row briefly missing from the rows keeps playing.
@@ -355,7 +348,7 @@ impl Application {
             && !same_path(p, &d.path)
             && let Some(c) = pb.closed.as_ref().filter(|c| same_path(&c.path, p))
         {
-            return build_cues(self, &c.hitsounds, &[], |id| c.clips.get(id).cloned());
+            return build_cues(self, &c.hitsounds, &[], |id| self.listen_clip(&c.hitsounds, &c.clips, id).cloned());
         }
         self.scheduled_audio_and_midi(d)
     }
@@ -433,9 +426,7 @@ impl Application {
             let applied = pb.applied_path().is_some_and(|a| same_path(a, &p));
             pb.applied = PlaybackTarget::Soloed(p);
             loading || !applied
-        } else if pb.applied_path().is_some_and(|a| same_path(a, &p))
-            && !pb.closed.as_ref().is_some_and(|c| same_path(&c.path, &p))
-        {
+        } else if pb.applied_path().is_some_and(|a| same_path(a, &p)) && !pb.closed.as_ref().is_some_and(|c| same_path(&c.path, &p)) {
             pb.applied = PlaybackTarget::Open;
             true
         } else {
@@ -462,21 +453,15 @@ impl Application {
         let reason = match st.overview.rows.iter().find(|r| same_path(&r.path, &p)) {
             None if st.job_skipped.as_deref().is_some_and(|s| same_path(s, &p)) => return,
             None => {
-                let version = dropped
-                    .values()
-                    .find(|r| same_path(&r.path, &p))
-                    .map(|r| r.version.clone())
-                    .unwrap_or_else(|| dawsu_foundation::display_path(&p));
+                let version =
+                    dropped.values().find(|r| same_path(&r.path, &p)).map(|r| r.version.clone()).unwrap_or_else(|| dawsu_foundation::display_path(&p));
                 format!("{version} can't be played: the file is no longer in the mapset folder")
             }
             Some(row) if row.status != RowStatus::Ready => solo_refusal(&st.overview.rows, &p, false, true),
             Some(row) => {
                 let pb = &st.playback;
-                let loaded = if pb.job.is_some() {
-                    Some(pb.job_row_revision)
-                } else {
-                    pb.closed.as_ref().filter(|c| same_path(&c.path, &p)).map(|c| c.row_revision)
-                };
+                let loaded =
+                    if pb.job.is_some() { Some(pb.job_row_revision) } else { pb.closed.as_ref().filter(|c| same_path(&c.path, &p)).map(|c| c.row_revision) };
                 if row.stale || loaded.is_some_and(|l| row.revision <= l) {
                     return;
                 }
@@ -517,8 +502,7 @@ fn read_closed(input: &ListenInput, cancel: &AtomicBool) -> Option<Result<Closed
         Err(e) => return (!cancelled()).then_some(Err(e)),
     };
     let Some(folder) = doc.path.parent() else { return Some(Err("Missing folder".into())) };
-    let defaults_list =
-        if input.defaults.is_dir() { crate::pending::sample_folder(&input.defaults) } else { Vec::new() };
+    let defaults_list = if input.defaults.is_dir() { crate::pending::sample_folder(&input.defaults) } else { Vec::new() };
     // The saved file only: the open document's pending files are not looked at.
     let saved_only = Pending::default();
     let hitsounds = doc.composer.hitsounds().clone();
@@ -539,9 +523,7 @@ fn read_closed(input: &ListenInput, cancel: &AtomicBool) -> Option<Result<Closed
             clips.insert(id, clip.clone());
             continue;
         }
-        match crate::sample_path(lane, folder, &saved_only, &input.defaults, &defaults_list)
-            .and_then(|p| dawsu_audio::decode_with_cancel(&p, &cancelled))
-        {
+        match crate::sample_path(lane, folder, &saved_only, &input.defaults, &defaults_list).and_then(|p| dawsu_audio::decode_with_cancel(&p, &cancelled)) {
             Ok(clip) => {
                 clips.insert(id, clip);
             }
@@ -549,12 +531,5 @@ fn read_closed(input: &ListenInput, cancel: &AtomicBool) -> Option<Result<Closed
             Err(e) => warnings.push(e),
         }
     }
-    Some(Ok(ClosedDiffCues {
-        path: input.path.clone(),
-        row_revision: input.row_revision,
-        hitsounds,
-        clips,
-        warnings,
-        elapsed: started.elapsed(),
-    }))
+    Some(Ok(ClosedDiffCues { path: input.path.clone(), row_revision: input.row_revision, hitsounds, clips, warnings, elapsed: started.elapsed() }))
 }

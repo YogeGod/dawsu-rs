@@ -113,7 +113,15 @@ impl ControlPoints {
         cp
     }
 
-    fn handle_timing_point(&mut self, tp: &TimingPoint, offset: f64, default_bank: i32, default_volume: i32, pending: &mut Vec<Pending>, pending_time: &mut f64) {
+    fn handle_timing_point(
+        &mut self,
+        tp: &TimingPoint,
+        offset: f64,
+        default_bank: i32,
+        default_volume: i32,
+        pending: &mut Vec<Pending>,
+        pending_time: &mut f64,
+    ) {
         let time = tp.time() + offset;
         let beat_length = tp.beat_length();
         let speed_multiplier = if beat_length < 0.0 { 100.0 / -beat_length } else { 1.0 };
@@ -126,7 +134,13 @@ impl ControlPoints {
             self.add(time, Pending::Timing(TimingPointData { time, beat_length: beat_length.clamp(6.0, 60000.0) }), true, pending, pending_time);
         }
         let sv = speed_multiplier.clamp(0.1, 10.0);
-        self.add(time, Pending::Difficulty(DifficultyPointData { time, slider_velocity: sv, generate_ticks: !beat_length.is_nan() }), timing_change, pending, pending_time);
+        self.add(
+            time,
+            Pending::Difficulty(DifficultyPointData { time, slider_velocity: sv, generate_ticks: !beat_length.is_nan() }),
+            timing_change,
+            pending,
+            pending_time,
+        );
         // SampleControlPoint.SampleVolumeBindable is limited to 0-100 (R14).
         self.add(
             time,
@@ -182,9 +196,12 @@ impl ControlPoints {
                 s.time = time;
                 // Intentionally not SamplePointAt: the first sample point is always considered.
                 if let Some(existing) = binary_search(&self.sample, time, |p| p.time)
-                    && existing.bank == s.bank && existing.volume == s.volume && existing.custom_sample_bank == s.custom_sample_bank {
-                        return;
-                    }
+                    && existing.bank == s.bank
+                    && existing.volume == s.volume
+                    && existing.custom_sample_bank == s.custom_sample_bank
+                {
+                    return;
+                }
                 insert_sorted(&mut self.sample, s, |p| p.time);
             }
         }

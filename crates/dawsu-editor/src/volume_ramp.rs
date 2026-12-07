@@ -28,36 +28,13 @@ pub fn ramp_at(shape: RampShape, t: f64, from: i32, to: i32) -> i32 {
 
 /// Values for items between two times: each gets the ramp value at its place between the ends.
 /// Items outside the two times are left out. The ends may be given in either order.
-pub fn ramp<K: Clone>(
-    items: &[(f64, K)],
-    start: (f64, i32),
-    end: (f64, i32),
-    shape: RampShape,
-) -> Vec<(K, i32)> {
-    let (start, end) = if end.0 < start.0 {
-        (end, start)
-    } else {
-        (start, end)
-    };
+pub fn ramp<K: Clone>(items: &[(f64, K)], start: (f64, i32), end: (f64, i32), shape: RampShape) -> Vec<(K, i32)> {
+    let (start, end) = if end.0 < start.0 { (end, start) } else { (start, end) };
     let span = end.0 - start.0;
     items
         .iter()
         .filter(|(t, _)| *t >= start.0 && *t <= end.0)
-        .map(|(t, k)| {
-            (
-                k.clone(),
-                ramp_at(
-                    shape,
-                    if span <= 0.0 {
-                        0.0
-                    } else {
-                        (t - start.0) / span
-                    },
-                    start.1,
-                    end.1,
-                ),
-            )
-        })
+        .map(|(t, k)| (k.clone(), ramp_at(shape, if span <= 0.0 { 0.0 } else { (t - start.0) / span }, start.1, end.1)))
         .collect()
 }
 

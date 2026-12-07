@@ -1,7 +1,7 @@
 //! Headless `egui_kittest` journeys for lane selection on the headers (P2-04 S1, seam 3):
 //! Click / Ctrl-click / Shift-click pick lanes, and a header drag still reorders lanes.
 
-use super::{build_harness_with_size, copy_synthetic_multi_diff, open_copied_map, CTRL};
+use super::{CTRL, build_harness_with_size, copy_synthetic_multi_diff, open_copied_map};
 use crate::Native;
 use dawsu_foundation::SampleIdentity;
 use dawsu_test_support::Scratch;
@@ -25,10 +25,14 @@ fn setup(name: &str) -> (Scratch, H) {
 fn headers(h: &H) -> Vec<(egui::Rect, SampleIdentity)> {
     let s = h.state();
     let lanes = &s.app.document().unwrap().composer.lanes;
-    s.view.header_rects.iter().filter_map(|&(idx, rect)| {
-        let row = s.lanes.rows.get(idx)?;
-        (row.members.len() == 1 && !row.layer).then(|| (rect, lanes[row.scene_row].clone()))
-    }).collect()
+    s.view
+        .header_rects
+        .iter()
+        .filter_map(|&(idx, rect)| {
+            let row = s.lanes.rows.get(idx)?;
+            (row.members.len() == 1 && !row.layer).then(|| (rect, lanes[row.scene_row].clone()))
+        })
+        .collect()
 }
 
 /// A click on a header's number strip with `modifiers` held.
@@ -177,10 +181,15 @@ fn a_cross_lane_selection_survives_tool_switches() {
 fn folder_headers(h: &H) -> Vec<(String, f32)> {
     let s = h.state();
     let g = &s.view.drop_geom;
-    s.lanes.header.iter().enumerate().filter_map(|(slot, row)| match row {
-        crate::lanes::HeaderRow::Folder { group, .. } => Some((group.clone(), g.rows_top + (slot as f32 + 0.5) * g.row_h)),
-        _ => None,
-    }).collect()
+    s.lanes
+        .header
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, row)| match row {
+            crate::lanes::HeaderRow::Folder { group, .. } => Some((group.clone(), g.rows_top + (slot as f32 + 0.5) * g.row_h)),
+            _ => None,
+        })
+        .collect()
 }
 
 fn vertical_drag(h: &mut H, x: f32, from_y: f32, to_y: f32) {

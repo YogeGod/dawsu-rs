@@ -14,9 +14,7 @@ impl Document {
         if selected.any(|hit| object_of(hit.moment) != Some(slider)) {
             return None;
         }
-        hits.bodies()
-            .iter()
-            .position(|body| body.object() == slider)
+        hits.bodies().iter().position(|body| body.object() == slider)
     }
 }
 
@@ -43,14 +41,8 @@ impl Application {
         let changed_set = set.filter(|&set| body.set().is_some_and(|before| before != set));
         let changed_volume = body.volume() != volume;
         let changed_whistle = body.whistle() != whistle;
-        let changed_whistle_set = whistle_set.filter(|requested| {
-            *requested != body.whistle_set() || requested.is_none() && changed_set.is_some()
-        });
-        if changed_set.is_none()
-            && changed_whistle_set.is_none()
-            && !changed_volume
-            && !changed_whistle
-        {
+        let changed_whistle_set = whistle_set.filter(|requested| *requested != body.whistle_set() || requested.is_none() && changed_set.is_some());
+        if changed_set.is_none() && changed_whistle_set.is_none() && !changed_volume && !changed_whistle {
             return Ok(());
         }
         doc.composer.apply("Slider body sounds", |hits| {
@@ -67,13 +59,10 @@ impl Application {
                 hits.set_body_volume(index, volume);
                 // The head's hits move with the body and stop at 5% too.
                 let object = hits.bodies()[index].object();
-                let head = hits.moments().iter()
-                    .position(|m| m.place() == Place::SliderNode { object, node: 0 });
+                let head = hits.moments().iter().position(|m| m.place() == Place::SliderNode { object, node: 0 });
                 if let Some(head) = head {
                     let id = dawsu_hitsounding::MomentId(head);
-                    let quiet: Vec<_> = hits.moment(id).hits()
-                        .filter(|lane| hits.moment(id).hit_volume(lane) < floor)
-                        .cloned().collect();
+                    let quiet: Vec<_> = hits.moment(id).hits().filter(|lane| hits.moment(id).hit_volume(lane) < floor).cloned().collect();
                     for lane in quiet {
                         hits.set_hit_volume(id, &lane, floor);
                     }
@@ -83,19 +72,11 @@ impl Application {
 
         let hits = doc.composer.history.document();
         let body = &hits.bodies()[index];
-        let playable_lanes = [
-            Some(body.slide().clone()),
-            body.whistle().then(|| body.whistle_lane()),
-            (!body.ticks().is_empty()).then(|| body.tick().clone()),
-        ];
+        let playable_lanes = [Some(body.slide().clone()), body.whistle().then(|| body.whistle_lane()), (!body.ticks().is_empty()).then(|| body.tick().clone())];
         let folder = doc.path.parent().ok_or("Missing mapset folder")?;
         let defaults = &self.preferences.default_samples;
         let defaults_list = crate::pending::sample_folder(defaults);
-        for lane in playable_lanes
-            .into_iter()
-            .flatten()
-            .filter_map(|id| hits.lane(&id))
-        {
+        for lane in playable_lanes.into_iter().flatten().filter_map(|id| hits.lane(&id)) {
             if !doc.composer.lanes.contains(&lane.identity) {
                 doc.composer.lanes.push(lane.identity.clone());
             }
@@ -103,9 +84,7 @@ impl Application {
             if self.samples.contains_key(&source) {
                 continue;
             }
-            match sample_path(lane, folder, &doc.pending, defaults, &defaults_list)
-                .and_then(|path| dawsu_audio::decode(&path).map_err(|err| err.to_string()))
-            {
+            match sample_path(lane, folder, &doc.pending, defaults, &defaults_list).and_then(|path| dawsu_audio::decode(&path).map_err(|err| err.to_string())) {
                 Ok(clip) => {
                     self.samples.insert(source, clip);
                 }
@@ -157,9 +136,7 @@ mod tests {
         let hits = app.document().unwrap().composer.hitsounds();
         assert_eq!(hits.bodies()[0].volume(), 5, "typing 2 gives 5");
         let object = hits.bodies()[0].object();
-        let head = hits.moments().iter()
-            .find(|m| m.place() == Place::SliderNode { object, node: 0 })
-            .expect("the slider has a head");
+        let head = hits.moments().iter().find(|m| m.place() == Place::SliderNode { object, node: 0 }).expect("the slider has a head");
         assert_eq!(head.volume(), 5, "the head moves with the body and stops at 5");
         assert!(head.hits().all(|lane| head.hit_volume(lane) >= 5));
     }
@@ -199,40 +176,27 @@ mod tests {
         }
         assert!(app.error.is_none(), "{:?}", app.error);
         app.command("selectAll");
-        app.edit_slider_body(0, Some(SampleSet::Drum), None, true, 80)
-            .unwrap();
+        app.edit_slider_body(0, Some(SampleSet::Drum), None, true, 80).unwrap();
 
         let doc = app.document().unwrap();
         let end = doc.composer.hitsounds().bodies()[0].end().ms();
         let cues = app.scheduled_sounds(doc);
         for amplitude in [0.25, 0.5] {
             assert!(
-                cues.iter().any(|cue| cue.at_ms == 1000.0
-                    && cue.end_ms == Some(end)
-                    && cue.gain == 0.8
-                    && cue.clip.samples == [amplitude]),
+                cues.iter().any(|cue| cue.at_ms == 1000.0 && cue.end_ms == Some(end) && cue.gain == 0.8 && cue.clip.samples == [amplitude]),
                 "missing {amplitude} loop"
             );
         }
-        assert!(
-            cues.iter().any(|cue| cue.at_ms > 1000.0
-                && cue.end_ms.is_none()
-                && cue.clip.samples == [0.75]),
-            "missing changed tick"
-        );
+        assert!(cues.iter().any(|cue| cue.at_ms > 1000.0 && cue.end_ms.is_none() && cue.clip.samples == [0.75]), "missing changed tick");
 
         for (choice, amplitude) in [(Some(SampleSet::Normal), 0.125), (None, 0.625)] {
-            app.edit_slider_body(0, None, Some(choice), true, 80)
-                .unwrap();
+            app.edit_slider_body(0, None, Some(choice), true, 80).unwrap();
             let doc = app.document().unwrap();
             assert_eq!(doc.composer.hitsounds().bodies()[0].whistle_set(), choice);
             assert!(
                 app.scheduled_sounds(doc)
                     .iter()
-                    .any(|cue| cue.at_ms == 1000.0
-                        && cue.end_ms == Some(end)
-                        && cue.gain == 0.8
-                        && cue.clip.samples == [amplitude])
+                    .any(|cue| cue.at_ms == 1000.0 && cue.end_ms == Some(end) && cue.gain == 0.8 && cue.clip.samples == [amplitude])
             );
         }
         app.command("undo");

@@ -33,10 +33,7 @@ pub fn orphaned_hit_times(hits: &Hitsounds, hs_mode: bool) -> Vec<f64> {
     if hs_mode {
         return Vec::new();
     }
-    hits.moments().iter()
-        .filter(|moment| moment.place() == Place::NoObject && moment.hits().next().is_some())
-        .map(|moment| moment.time().ms())
-        .collect()
+    hits.moments().iter().filter(|moment| moment.place() == Place::NoObject && moment.hits().next().is_some()).map(|moment| moment.time().ms()).collect()
 }
 
 #[cfg(test)]
@@ -66,37 +63,21 @@ mod tests {
         let d = app.document.as_mut().unwrap();
         let path = d.path.clone();
         for time in [250.0, 350.0] {
-            d.composer
-                .add(time, SampleIdentity::File("loose.wav".into()), 75, 0.0);
+            d.composer.add(time, SampleIdentity::File("loose.wav".into()), 75, 0.0);
         }
 
         app.review_save();
         wait(&mut app);
         assert!(app.save_problem_review());
         assert!(app.error.is_none());
-        assert_eq!(
-            app.output_problems()
-                .iter()
-                .map(|p| p.time)
-                .collect::<Vec<_>>(),
-            [250.0, 350.0]
-        );
-        assert!(
-            app.output_problems()
-                .iter()
-                .all(|p| p.target == path && p.timeline == path)
-        );
+        assert_eq!(app.output_problems().iter().map(|p| p.time).collect::<Vec<_>>(), [250.0, 350.0]);
+        assert!(app.output_problems().iter().all(|p| p.target == path && p.timeline == path));
         assert_eq!(std::fs::read(&map).unwrap(), original);
 
         app.save_with_backups(scratch.path("backups"));
         wait(&mut app);
         assert!(!app.save_problem_review());
-        assert!(
-            app.error
-                .as_deref()
-                .unwrap()
-                .contains("2 hits cannot be written")
-        );
+        assert!(app.error.as_deref().unwrap().contains("2 hits cannot be written"));
         assert_eq!(app.output_problems().len(), 2);
         assert!(app.is_dirty());
         assert_eq!(std::fs::read(&map).unwrap(), original);

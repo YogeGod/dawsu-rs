@@ -96,7 +96,8 @@ fn marks_of(harness: &Harness<'_, Native>, version: &str) -> Vec<(f64, usize)> {
 
 /// The row's hits, sorted by time.
 fn hits_of(harness: &Harness<'_, Native>, version: &str) -> Vec<(f64, u8)> {
-    let mut hits: Vec<(f64, u8)> = harness.state().app.mapset_overview().rows.iter().find(|r| r.version == version).unwrap().hits.iter().map(|h| (h.0, h.1)).collect();
+    let mut hits: Vec<(f64, u8)> =
+        harness.state().app.mapset_overview().rows.iter().find(|r| r.version == version).unwrap().hits.iter().map(|h| (h.0, h.1)).collect();
     hits.sort_by(|a, b| a.0.total_cmp(&b.0));
     hits
 }
@@ -153,7 +154,8 @@ fn zoom_draws_one_mesh_per_row_with_the_visible_hits() {
         let m = view.mapping(lane_rect.left(), lane_rect.width(), duration(&harness));
         let (start, end) = m.window();
         // One mark per visible hit per lane row it sounds on (the fixture's hits are far apart).
-        let expected: usize = versions.iter().map(|v| marks_of(&harness, v).iter().filter(|(ms, _)| start <= *ms && *ms <= end).map(|(_, rows)| rows).sum::<usize>()).sum();
+        let expected: usize =
+            versions.iter().map(|v| marks_of(&harness, v).iter().filter(|(ms, _)| start <= *ms && *ms <= end).map(|(_, rows)| rows).sum::<usize>()).sum();
         let drawn: usize = versions.iter().map(|v| marks_in(&harness, row_rect(&harness, v)).len()).sum();
         assert_eq!(drawn, expected, "visible marks at {zoom}x");
         assert_eq!(harness.state().overview.drawn_hits, expected);
@@ -199,7 +201,8 @@ fn zoom_8x_keeps_hits_within_2px_of_their_time() {
 fn ruler_draws_the_editors_bar_numbers_at_every_zoom() {
     let scratch = Scratch::new("overview-ruler-labels");
     // Several red lines: a fast 7/4 part and a 3/4 part.
-    let (mut harness, _) = open_with(&scratch, DEFAULT_SIZE, |t| t.replace("0,500,4,1,0,100,1,0", "0,500,4,1,0,100,1,0\n1200,150,7,1,0,100,1,0\n2600,300,3,1,0,100,1,0"));
+    let (mut harness, _) =
+        open_with(&scratch, DEFAULT_SIZE, |t| t.replace("0,500,4,1,0,100,1,0", "0,500,4,1,0,100,1,0\n1200,150,7,1,0,100,1,0\n2600,300,3,1,0,100,1,0"));
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
     let lane_left = ruler_rect.left() + HEADER_W;
     let lane_w = ruler_rect.width() - HEADER_W;
@@ -230,13 +233,22 @@ fn ruler_draws_the_editors_bar_numbers_at_every_zoom() {
             let mut boxes: Vec<(egui::Rect, String)> = shapes(&harness)
                 .iter()
                 .filter_map(|s| match s {
-                    egui::Shape::Text(t) if ruler_rect.contains(t.visual_bounding_rect().center()) && t.galley.text().parse::<i64>().is_ok() => Some((t.visual_bounding_rect(), t.galley.text().to_string())),
+                    egui::Shape::Text(t) if ruler_rect.contains(t.visual_bounding_rect().center()) && t.galley.text().parse::<i64>().is_ok() => {
+                        Some((t.visual_bounding_rect(), t.galley.text().to_string()))
+                    }
                     _ => None,
                 })
                 .collect();
             boxes.sort_by(|a, b| a.0.left().total_cmp(&b.0.left()));
             for w in boxes.windows(2) {
-                assert!(!w[0].0.shrink(0.5).intersects(w[1].0.shrink(0.5)), "bar numbers {} and {} overlap at {zoom}x from {start}: {:?} {:?}", w[0].1, w[1].1, w[0].0, w[1].0);
+                assert!(
+                    !w[0].0.shrink(0.5).intersects(w[1].0.shrink(0.5)),
+                    "bar numbers {} and {} overlap at {zoom}x from {start}: {:?} {:?}",
+                    w[0].1,
+                    w[1].1,
+                    w[0].0,
+                    w[1].0
+                );
             }
         }
     }
@@ -265,13 +277,23 @@ fn ruler_click_seeks_without_editing() {
     click_at(&mut harness, at(0.5), 1);
     assert!(near(&harness, 0.5), "click seeks to the middle: {}", harness.state().app.position_ms());
     // A drag seeks along.
-    harness.input_mut().events.push(egui::Event::PointerButton { pos: at(0.25), button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: at(0.25),
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
     harness.step();
     for f in [0.4, 0.6, 0.75] {
         harness.input_mut().events.push(egui::Event::PointerMoved(at(f)));
         harness.step();
     }
-    harness.input_mut().events.push(egui::Event::PointerButton { pos: at(0.75), button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: at(0.75),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
     harness.run_steps(2);
     assert!(near(&harness, 0.75), "drag seeks: {}", harness.state().app.position_ms());
     // Hover names bar:beat.
@@ -302,12 +324,21 @@ fn kiai_band_spans_kiai_section() {
     let bands: Vec<egui::Rect> = shapes(&harness)
         .iter()
         .filter_map(|s| match s {
-            egui::Shape::Rect(r) if r.fill == crate::overview_screen::rows::KIAI && ruler_rect.contains(r.rect.center()) && r.rect.top() < ruler_rect.top() + 1.0 => Some(r.rect),
+            egui::Shape::Rect(r)
+                if r.fill == crate::overview_screen::rows::KIAI && ruler_rect.contains(r.rect.center()) && r.rect.top() < ruler_rect.top() + 1.0 =>
+            {
+                Some(r.rect)
+            }
             _ => None,
         })
         .collect();
     assert_eq!(bands.len(), 1, "{bands:?}");
-    assert!((bands[0].left() - m.x_of(kiai[0].start)).abs() < 1.0 && (bands[0].right() - m.x_of(kiai[0].end)).abs() < 1.0, "band {:?} spans {:?}", bands[0], kiai[0]);
+    assert!(
+        (bands[0].left() - m.x_of(kiai[0].start)).abs() < 1.0 && (bands[0].right() - m.x_of(kiai[0].end)).abs() < 1.0,
+        "band {:?} spans {:?}",
+        bands[0],
+        kiai[0]
+    );
     assert!((bands[0].height() - crate::timeline::RULER_H).abs() < 1.0, "the band fills the editor's ruler: {:?}", bands[0]);
     assert!(pin_xs(&harness, ruler_rect).iter().any(|x| (x - m.x_of(3000.0)).abs() < 1.0), "the bookmark's editor pin");
 }
@@ -334,13 +365,20 @@ fn hover_shows_nearest_hit_time_and_volume() {
     harness.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(m.x_of(ms) + 4.0, lane_rect.center().y)));
     harness.run_steps(2);
     let expected = crate::overview_screen::hover_text((ms, volume));
-    assert!(expected.contains(&crate::transport::clock(ms)) && expected.contains(&format!("Volume {volume}%")) && expected.contains("Double-click to open at this time"));
+    assert!(
+        expected.contains(&crate::transport::clock(ms))
+            && expected.contains(&format!("Volume {volume}%"))
+            && expected.contains("Double-click to open at this time")
+    );
     assert!(harness.query_by_label_contains(&format!("{} · Volume {volume}%", crate::transport::clock(ms))).is_some(), "the tooltip names {expected:?}");
     // Far from every hit: no hit readout.
     harness.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(lane_rect.right() - 5.0, lane_rect.center().y)));
     harness.run_steps(2);
     // (The info strip also says "Volume at playhead"; the hit readout starts with a time.)
-    let readouts = harness.query_all_by_label_contains("· Volume").filter(|n| !n.accesskit_node().label().or_else(|| n.accesskit_node().value()).unwrap_or_default().contains("Average volume")).count();
+    let readouts = harness
+        .query_all_by_label_contains("· Volume")
+        .filter(|n| !n.accesskit_node().label().or_else(|| n.accesskit_node().value()).unwrap_or_default().contains("Average volume"))
+        .count();
     assert_eq!(readouts, 0, "no hit within 6 px");
 }
 
@@ -621,7 +659,12 @@ fn zoom_drag_released_while_moving_keeps_its_anchor() {
         let anchor_ms = harness.state().overview.view.mapping(lane_left, lane_w, d).ms_at(from.x);
         harness.input_mut().events.push(egui::Event::PointerMoved(from));
         harness.step();
-        harness.input_mut().events.push(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos: from,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
         harness.step();
         let mut to = from;
         for _ in 0..moves_before {
@@ -631,7 +674,12 @@ fn zoom_drag_released_while_moving_keeps_its_anchor() {
         }
         to += egui::vec2(0.0, 40.0);
         harness.input_mut().events.push(egui::Event::PointerMoved(to));
-        harness.input_mut().events.push(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos: to,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
         harness.run_steps(2);
         let v = harness.state().overview.view;
         assert!(v.zoom > 1.0, "a down drag zooms in ({moves_before} moves before the release): {}", v.zoom);
@@ -688,7 +736,9 @@ fn dragging_zoom_slider_zooms_and_keeps_screen_keys() {
     assert!(selected.is_some() && selected != before, "Down moves the selection after the slider drag: {selected:?}");
     let path = selected.unwrap();
     harness.key_press(egui::Key::Enter);
-    step_until(&mut harness, Duration::from_secs(10), |n| n.overview.screen == Screen::Editor && n.app.document().is_some_and(|d| d.path == path) && !n.app.is_busy());
+    step_until(&mut harness, Duration::from_secs(10), |n| {
+        n.overview.screen == Screen::Editor && n.app.document().is_some_and(|d| d.path == path) && !n.app.is_busy()
+    });
     assert_eq!(harness.state().overview.screen, Screen::Editor, "Enter opens the selected row");
 }
 
@@ -756,7 +806,9 @@ fn master_header_shows_its_hit_count() {
         .expect("Master tag");
     // The text and the clip it draws under: the hit count must be inside the clip, not under the tag.
     let shown = harness.output().shapes.iter().find_map(|c| match &c.shape {
-        egui::Shape::Text(t) if t.galley.text().contains(&wanted) && rect.contains(t.visual_bounding_rect().center()) => Some((t.pos.x, t.galley.text().to_string(), c.clip_rect)),
+        egui::Shape::Text(t) if t.galley.text().contains(&wanted) && rect.contains(t.visual_bounding_rect().center()) => {
+            Some((t.pos.x, t.galley.text().to_string(), c.clip_rect))
+        }
         _ => None,
     });
     let (left, text, clip) = shown.unwrap_or_else(|| panic!("the Master header names {wanted}"));

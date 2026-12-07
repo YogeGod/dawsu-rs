@@ -3,10 +3,7 @@
 //! override + Reset to Default, Undo/Redo, reopen persistence, Keysounds colorizing,
 //! and cramped-viewport popover clamping.
 
-use super::{
-    CRAMPED_SIZE, CTRL, assert_label_in_viewport, build_harness, build_harness_with_size,
-    copy_fixture_map, open_copied_map, selection_count,
-};
+use super::{CRAMPED_SIZE, CTRL, assert_label_in_viewport, build_harness, build_harness_with_size, copy_fixture_map, open_copied_map, selection_count};
 use dawsu_test_support::Scratch;
 use eframe::egui;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -16,19 +13,9 @@ fn alt_click_rect_center(harness: &mut egui_kittest::Harness<'_, crate::Native>,
     harness.input_mut().events.push(egui::Event::ModifiersChanged(egui::Modifiers::ALT));
     harness.input_mut().events.push(egui::Event::PointerMoved(pos));
     harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::ALT,
-    });
+    harness.input_mut().events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::ALT });
     harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::ALT,
-    });
+    harness.input_mut().events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::ALT });
     harness.run_steps(2);
     harness.input_mut().events.push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
     harness.step();
@@ -37,11 +24,7 @@ fn alt_click_rect_center(harness: &mut egui_kittest::Harness<'_, crate::Native>,
 #[test]
 fn track_alt_click_popover_and_toolbar_event_color_override_undo_and_persist() {
     let scratch = Scratch::new("kittest-track-event-colors");
-    let map_path = copy_fixture_map(
-        &scratch,
-        "synthetic/custom-samples-and-edges.osu",
-        "dawsu! - Colorize (Tests) [Test].osu",
-    );
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Colorize (Tests) [Test].osu");
 
     let lane_key = {
         let mut harness = build_harness(&scratch);
@@ -81,11 +64,7 @@ fn track_alt_click_popover_and_toolbar_event_color_override_undo_and_persist() {
         harness.get_by_label("Amber (#f59e0b)").click();
         harness.run_steps(3);
         assert!(!harness.state().color_popover.is_open());
-        assert_eq!(
-            harness.state().app.selected_event_color(),
-            Some(Some([0xf5, 0x9e, 0x0b])),
-            "selected events must carry explicit Amber override"
-        );
+        assert_eq!(harness.state().app.selected_event_color(), Some(Some([0xf5, 0x9e, 0x0b])), "selected events must carry explicit Amber override");
         assert!(
             harness.state().lanes.rows.iter().any(|r| r.hit_colors.contains(&Some([0xf5, 0x9e, 0x0b]))),
             "timeline Row::hit_colors must carry the event override"
@@ -97,11 +76,7 @@ fn track_alt_click_popover_and_toolbar_event_color_override_undo_and_persist() {
         harness.get_by_label("Cyan (#06b6d4)").click();
         harness.run_steps(3);
         assert_eq!(harness.state().lanes.rows[0].colour.as_deref(), Some("#06b6d4"));
-        assert_eq!(
-            harness.state().app.selected_event_color(),
-            Some(Some([0xf5, 0x9e, 0x0b])),
-            "overridden events must ignore subsequent track color changes"
-        );
+        assert_eq!(harness.state().app.selected_event_color(), Some(Some([0xf5, 0x9e, 0x0b])), "overridden events must ignore subsequent track color changes");
 
         // Ctrl+Z undoes track color back to Emerald; second Ctrl+Z undoes event color; Ctrl+Y restores event color.
         harness.key_press_modifiers(CTRL, egui::Key::Z);
@@ -131,13 +106,7 @@ fn track_alt_click_popover_and_toolbar_event_color_override_undo_and_persist() {
     let mut reopened = build_harness(&scratch);
     open_copied_map(&mut reopened, map_path);
     assert_eq!(
-        reopened
-            .state()
-            .lanes
-            .rows
-            .iter()
-            .find(|r| r.colour_key == lane_key)
-            .and_then(|r| r.colour.as_deref()),
+        reopened.state().lanes.rows.iter().find(|r| r.colour_key == lane_key).and_then(|r| r.colour.as_deref()),
         Some("#10b981"),
         "track color must persist across reopen without Ctrl+S"
     );
@@ -146,11 +115,7 @@ fn track_alt_click_popover_and_toolbar_event_color_override_undo_and_persist() {
 #[test]
 fn keysounds_track_alt_click_and_note_color_toolbar_roundtrip() {
     let scratch = Scratch::new("kittest-keysounds-colors");
-    let map_path = copy_fixture_map(
-        &scratch,
-        "synthetic/custom-samples-and-edges.osu",
-        "dawsu! - KS Color (Tests) [Test].osu",
-    );
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - KS Color (Tests) [Test].osu");
 
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, map_path);
@@ -165,10 +130,7 @@ fn keysounds_track_alt_click_and_note_color_toolbar_roundtrip() {
     harness.run_steps(2);
     {
         let native = harness.state_mut();
-        native.roll.run(
-            &mut native.app,
-            crate::roll::Ask::Add { start: 1000.0, length: 400.0, pitch: 60 },
-        );
+        native.roll.run(&mut native.app, crate::roll::Ask::Add { start: 1000.0, length: 400.0, pitch: 60 });
     }
     harness.run_steps(3);
 
@@ -178,10 +140,7 @@ fn keysounds_track_alt_click_and_note_color_toolbar_roundtrip() {
     assert!(harness.query_by_label("Choose Track Color").is_some());
     harness.get_by_label("Emerald (#10b981)").click();
     harness.run_steps(3);
-    assert_eq!(
-        harness.state().roll.summary.as_ref().unwrap().tracks[0].color.as_deref(),
-        Some("#10b981")
-    );
+    assert_eq!(harness.state().roll.summary.as_ref().unwrap().tracks[0].color.as_deref(), Some("#10b981"));
 
     // Click toolbar Event Color -> pick Amber for the selected note.
     harness.get_by_label("Event Color").click();
@@ -204,11 +163,7 @@ fn keysounds_track_alt_click_and_note_color_toolbar_roundtrip() {
 #[test]
 fn color_popover_fits_cramped_viewport_and_escape_preserves_selection() {
     let scratch = Scratch::new("kittest-color-popover-cramped");
-    let map_path = copy_fixture_map(
-        &scratch,
-        "synthetic/custom-samples-and-edges.osu",
-        "dawsu! - Cramped Color (Tests) [Test].osu",
-    );
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Cramped Color (Tests) [Test].osu");
 
     let mut harness = build_harness_with_size(&scratch, CRAMPED_SIZE);
     open_copied_map(&mut harness, map_path);

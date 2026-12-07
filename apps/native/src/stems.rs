@@ -2,8 +2,8 @@
 //! `lib/stemSeparation.js`): the optional on-demand HT-Demucs drum separation on the CPU, its
 //! model and download state, the job's progress, and the cached stem.
 
-use dawsu_application::stem_separation::{StemSeparationJobState as Job, StemSeparationStartOptions, StemSeparationStatus as Status};
 use dawsu_application::Application;
+use dawsu_application::stem_separation::{StemSeparationJobState as Job, StemSeparationStartOptions, StemSeparationStatus as Status};
 use eframe::egui::{self, RichText};
 
 /// The pinned HT-Demucs model's size (`DEFAULT_MODEL_SIZE` in the backend).
@@ -37,7 +37,9 @@ pub fn progress_percent(job: Option<&Job>) -> Option<u32> {
             Some((*downloaded_bytes as f64 / total * 100.0).round().clamp(0.0, 100.0) as u32)
         }
         // Chunk N is the one running now, so N - 1 are finished.
-        Job::Separating { chunk, total_chunks } if *total_chunks > 0 => Some(((*chunk as f64 - 1.0) / *total_chunks as f64 * 100.0).round().clamp(0.0, 99.0) as u32),
+        Job::Separating { chunk, total_chunks } if *total_chunks > 0 => {
+            Some(((*chunk as f64 - 1.0) / *total_chunks as f64 * 100.0).round().clamp(0.0, 99.0) as u32)
+        }
         Job::Done { .. } => Some(100),
         _ => None,
     }
@@ -50,7 +52,9 @@ pub fn format_job_status(job: Option<&Job>, matches_open_song: bool) -> String {
     match job {
         Job::Idle => String::new(),
         Job::DownloadingRuntime { downloaded_bytes, total_bytes } => match pct {
-            Some(p) => format!("Downloading ONNX Runtime… {p}% ({} / {})", format_bytes(*downloaded_bytes as f64), format_bytes(total_bytes.unwrap_or(0) as f64)),
+            Some(p) => {
+                format!("Downloading ONNX Runtime… {p}% ({} / {})", format_bytes(*downloaded_bytes as f64), format_bytes(total_bytes.unwrap_or(0) as f64))
+            }
             None => "Downloading ONNX Runtime…".into(),
         },
         Job::DownloadingModel { downloaded_bytes, total_bytes } => match pct {
@@ -176,41 +180,51 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut StemWindow
         m.body(|ui| {
             ui.spacing_mut().item_spacing.y = 12.0;
             let first = first_use_copy(&status);
-            ui.label(RichText::new(format!(
-                "Optional: splits the song into a drums-only track locally on your CPU so you can flip between Song and Drums with T.{}",
-                if first.is_empty() { String::new() } else { format!(" {first}.") }
-            )).size(12.5).color(p.secondary));
-            egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(7).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                egui::Grid::new("stem-summary").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
-                    ui.label(RichText::new("Model").color(p.muted));
-                    ui.label(format_model_status(&status));
-                    ui.end_row();
-                    if let Some(song) = &status.song_name {
-                        ui.label(RichText::new("Song").color(p.muted));
-                        ui.label(song);
+            ui.label(
+                RichText::new(format!(
+                    "Optional: splits the song into a drums-only track locally on your CPU so you can flip between Song and Drums with T.{}",
+                    if first.is_empty() { String::new() } else { format!(" {first}.") }
+                ))
+                .size(12.5)
+                .color(p.secondary),
+            );
+            egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(7).inner_margin(egui::Margin::symmetric(12, 10)).show(
+                ui,
+                |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::Grid::new("stem-summary").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
+                        ui.label(RichText::new("Model").color(p.muted));
+                        ui.label(format_model_status(&status));
                         ui.end_row();
-                    }
-                    if status.cached_stem_path.is_some() {
-                        ui.label(RichText::new("Cached drums").color(p.muted));
-                        ui.label("Saved in app cache (mapset folder untouched)");
-                        ui.end_row();
-                    }
-                });
-            });
+                        if let Some(song) = &status.song_name {
+                            ui.label(RichText::new("Song").color(p.muted));
+                            ui.label(song);
+                            ui.end_row();
+                        }
+                        if status.cached_stem_path.is_some() {
+                            ui.label(RichText::new("Cached drums").color(p.muted));
+                            ui.label("Saved in app cache (mapset folder untouched)");
+                            ui.end_row();
+                        }
+                    });
+                },
+            );
             let line = format_job_status(Some(&status.job), status.job_matches_open_song);
             if is_running || !line.is_empty() {
-                egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(7).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(RichText::new(&line).size(12.0));
-                    if is_running {
-                        let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
-                        ui.painter().rect_filled(bar, 3.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 20));
-                        let frac = progress_percent(Some(&status.job)).map_or(0.35, |v| v as f32 / 100.0);
-                        let fill_r = egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * frac.clamp(0.0, 1.0), bar.height()));
-                        ui.painter().rect_filled(fill_r, 3.0, p.accent);
-                    }
-                });
+                egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(7).inner_margin(egui::Margin::symmetric(12, 10)).show(
+                    ui,
+                    |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new(&line).size(12.0));
+                        if is_running {
+                            let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
+                            ui.painter().rect_filled(bar, 3.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 20));
+                            let frac = progress_percent(Some(&status.job)).map_or(0.35, |v| v as f32 / 100.0);
+                            let fill_r = egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * frac.clamp(0.0, 1.0), bar.height()));
+                            ui.painter().rect_filled(fill_r, 3.0, p.accent);
+                        }
+                    },
+                );
             }
             ui.horizontal(|ui| {
                 let can = has_doc && status.song_loaded;
@@ -242,10 +256,14 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut StemWindow
             if !state.error.is_empty() {
                 ui.label(RichText::new(&state.error).color(p.error));
             } else if !state.notice.is_empty() {
-                egui::Frame::new().fill(egui::Color32::from_rgba_unmultiplied(79, 168, 255, 31)).corner_radius(6).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(RichText::new(&state.notice).size(12.0).color(p.text));
-                });
+                egui::Frame::new()
+                    .fill(egui::Color32::from_rgba_unmultiplied(79, 168, 255, 31))
+                    .corner_radius(6)
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new(&state.notice).size(12.0).color(p.text));
+                    });
             }
         });
         let mut close_now = false;
@@ -283,7 +301,10 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut StemWindow
         let spec = crate::chrome::ModalSpec::new("stem-remove", "Remove the downloaded model?", 440.0);
         crate::chrome::modal_frame(ctx, spec, &mut confirm_open, |m| {
             m.body(|ui| {
-                ui.label(format!("The HT-Demucs model ({}) is deleted from this computer. Separating drums again downloads it again.", format_bytes(MODEL_SIZE_BYTES)));
+                ui.label(format!(
+                    "The HT-Demucs model ({}) is deleted from this computer. Separating drums again downloads it again.",
+                    format_bytes(MODEL_SIZE_BYTES)
+                ));
             });
             m.footer(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

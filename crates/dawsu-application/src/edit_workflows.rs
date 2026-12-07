@@ -68,20 +68,9 @@ impl Application {
                 refused = Some(why);
                 false
             }),
-            TimelineEdit::Repeat { copies, gap_steps } => {
-                composer.repeat_selected(copies, gap_steps)
-            }
-            TimelineEdit::Range {
-                operation,
-                offset,
-                rows,
-            } => composer.edit_marked_range(operation, offset, rows.as_deref()),
-            TimelineEdit::Scale {
-                scope,
-                low,
-                high,
-                percent,
-            } => composer.scale_by_volume(scope, low, high, percent),
+            TimelineEdit::Repeat { copies, gap_steps } => composer.repeat_selected(copies, gap_steps),
+            TimelineEdit::Range { operation, offset, rows } => composer.edit_marked_range(operation, offset, rows.as_deref()),
+            TimelineEdit::Scale { scope, low, high, percent } => composer.scale_by_volume(scope, low, high, percent),
         };
         if let Some(why) = refused {
             self.status = why.into();
@@ -97,15 +86,9 @@ impl Application {
         }
         let scope = self.selection_volume_scope.clone();
         let changed = self.document.as_mut().is_some_and(|d| match &scope {
-            crate::SelectionVolumeScope::SelectedHits => {
-                d.composer.scale_volume_for_selected_hits(percent)
-            }
-            crate::SelectionVolumeScope::AllLanes => {
-                d.composer.scale_volume_for_lanes(percent, None)
-            }
-            crate::SelectionVolumeScope::SelectedLanes(lanes) => {
-                d.composer.scale_volume_for_lanes(percent, Some(lanes))
-            }
+            crate::SelectionVolumeScope::SelectedHits => d.composer.scale_volume_for_selected_hits(percent),
+            crate::SelectionVolumeScope::AllLanes => d.composer.scale_volume_for_lanes(percent, None),
+            crate::SelectionVolumeScope::SelectedLanes(lanes) => d.composer.scale_volume_for_lanes(percent, Some(lanes)),
         });
         if changed {
             self.bump_view_revision();

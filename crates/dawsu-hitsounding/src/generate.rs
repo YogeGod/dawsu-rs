@@ -7,9 +7,9 @@
 //! write's changed-on-disk check would pass and the source would be replaced. Planning opens and
 //! writes no file (invariant 1).
 
-use crate::compile::{compile, mix_problem, Compiled, Placement, SaveProblem};
+use crate::compile::{Compiled, Placement, SaveProblem, compile, mix_problem};
 use crate::copy::set_moment;
-use crate::decompile::{decompile, Decompiled};
+use crate::decompile::{Decompiled, decompile};
 use crate::lazer::control_points::offset_for;
 use crate::model::{Hitsounds, MomentId};
 use crate::rules::saved_volume;
@@ -53,15 +53,7 @@ pub fn generate(
     cancel: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(usize, usize),
 ) -> GenerateOutcome {
-    generate_with_version(
-        source,
-        source_file,
-        source_file_name,
-        HITSOUNDS_VERSION,
-        folder,
-        cancel,
-        progress,
-    )
+    generate_with_version(source, source_file, source_file_name, HITSOUNDS_VERSION, folder, cancel, progress)
 }
 
 /// Same as [`generate`], but targets an explicit `version` (e.g. `"Hitsounds 2"`).
@@ -100,14 +92,7 @@ pub fn generate_with_version(
         Decompiled::Done(h) => h,
         Decompiled::Cancelled => return GenerateOutcome::Cancelled,
         // The copy keeps the source's mode, which the source's decompile already accepted.
-        Decompiled::UnsupportedMode { .. } => {
-            return GenerateOutcome::Planned {
-                file,
-                file_name,
-                problems: Vec::new(),
-                expected_hitsounds: None,
-            }
-        }
+        Decompiled::UnsupportedMode { .. } => return GenerateOutcome::Planned { file, file_name, problems: Vec::new(), expected_hitsounds: None },
     };
 
     let mut problems = Vec::new();
@@ -132,12 +117,7 @@ pub fn generate_with_version(
         Compiled::Done { file, problems: more } => {
             problems.extend(more);
             problems.sort_by(|a, b| a.time.ms().total_cmp(&b.time.ms()));
-            GenerateOutcome::Planned {
-                file,
-                file_name,
-                problems,
-                expected_hitsounds: Some(Box::new(circles)),
-            }
+            GenerateOutcome::Planned { file, file_name, problems, expected_hitsounds: Some(Box::new(circles)) }
         }
         Compiled::Cancelled => GenerateOutcome::Cancelled,
     }
@@ -147,7 +127,10 @@ pub fn generate_with_version(
 #[derive(Debug, Clone)]
 pub enum NewDiff {
     /// The planned difficulty and the file name it is written under, in the source's folder.
-    Planned { file: OsuFile, file_name: String },
+    Planned {
+        file: OsuFile,
+        file_name: String,
+    },
     BlankName,
     /// Another difficulty in the folder has this Version (compared ignoring case).
     VersionTaken,

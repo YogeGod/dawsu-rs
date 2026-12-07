@@ -32,9 +32,7 @@ impl Drop for Scratch {
 }
 
 fn files_in(dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(dir)
-        .map(|it| it.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect())
-        .unwrap_or_default();
+    let mut names: Vec<String> = fs::read_dir(dir).map(|it| it.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
     names.sort();
     names
 }
@@ -151,11 +149,7 @@ fn pruning_keeps_the_newest_backups_and_deletes_only_backup_files() {
     let backups = all_backups(&s.path("backups"));
     let names: Vec<String> = backups.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
     assert!(names.contains(&"notes.txt".to_string()), "a file that is not a backup is never deleted");
-    let kept: Vec<Vec<u8>> = backups
-        .iter()
-        .filter(|p| !p.ends_with("notes.txt"))
-        .map(|p| fs::read(p).unwrap())
-        .collect();
+    let kept: Vec<Vec<u8>> = backups.iter().filter(|p| !p.ends_with("notes.txt")).map(|p| fs::read(p).unwrap()).collect();
     assert_eq!(kept.len(), 2);
     assert!(kept.contains(&b"v2".to_vec()) && kept.contains(&b"v3".to_vec()), "the newest two are kept: {kept:?}");
 }

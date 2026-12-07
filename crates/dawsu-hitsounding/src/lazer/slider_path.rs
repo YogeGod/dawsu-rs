@@ -7,9 +7,9 @@
 //
 // Slider times need only the path's distance; the map preview also draws the path and the ball.
 
-use super::path_approximator::{self as pa, almost_equals_f32, almost_equals_f64, CircularArcProperties};
+use super::path_approximator::{self as pa, CircularArcProperties, almost_equals_f32, almost_equals_f64};
 use super::vector::Vector2;
-use dawsu_osu_format::number::{parse_float, MAX_COORDINATE_VALUE};
+use dawsu_osu_format::number::{MAX_COORDINATE_VALUE, parse_float};
 
 /// `LegacyBeatmapEncoder.FIRST_LAZER_VERSION`.
 pub const FIRST_LAZER_VERSION: u32 = 128;

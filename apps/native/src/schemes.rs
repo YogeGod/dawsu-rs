@@ -50,11 +50,7 @@ use crate::colour::js_round;
 /// into unpremultiplied `(r, g, b, a)` bytes losslessly without rounding through premultiplication.
 pub fn parse_css_rgba(value: &str) -> Option<(u8, u8, u8, u8)> {
     let s = value.trim();
-    if let Some(inner) = s
-        .strip_prefix("rgba(")
-        .or_else(|| s.strip_prefix("rgb("))
-        .and_then(|rest| rest.strip_suffix(')'))
-    {
+    if let Some(inner) = s.strip_prefix("rgba(").or_else(|| s.strip_prefix("rgb(")).and_then(|rest| rest.strip_suffix(')')) {
         let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
         if parts.len() != 3 && parts.len() != 4 {
             return None;
@@ -92,12 +88,7 @@ pub fn parse_css_rgba(value: &str) -> Option<(u8, u8, u8, u8)> {
             u8::from_str_radix(&hex[3..4], 16).ok()? * 17,
         )),
         6 => Some((hex_byte(&hex[0..2])?, hex_byte(&hex[2..4])?, hex_byte(&hex[4..6])?, 255)),
-        8 => Some((
-            hex_byte(&hex[0..2])?,
-            hex_byte(&hex[2..4])?,
-            hex_byte(&hex[4..6])?,
-            hex_byte(&hex[6..8])?,
-        )),
+        8 => Some((hex_byte(&hex[0..2])?, hex_byte(&hex[2..4])?, hex_byte(&hex[4..6])?, hex_byte(&hex[6..8])?)),
         _ => None,
     }
 }
@@ -112,11 +103,7 @@ pub fn parse_css_color(value: &str) -> Option<Color32> {
 #[cfg(test)]
 pub fn color_to_css(color: Color32) -> String {
     let [r, g, b, a] = color.to_srgba_unmultiplied();
-    if a == 255 {
-        format!("#{r:02x}{g:02x}{b:02x}")
-    } else {
-        format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
-    }
+    if a == 255 { format!("#{r:02x}{g:02x}{b:02x}") } else { format!("#{r:02x}{g:02x}{b:02x}{a:02x}") }
 }
 
 /// `hexToRgb`: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, or `rgb(...)`/`rgba(...)`; invalid is black.
@@ -199,48 +186,135 @@ pub fn ink_for(bg: &str) -> &'static str {
 }
 
 const CHROME_KEYS: [&str; 16] = [
-    "canvas", "panel", "chrome", "control", "hover", "selected", "border", "grid", "ruler", "major", "overview", "alternateRow", "activeRow", "group", "volume", "barLine",
+    "canvas",
+    "panel",
+    "chrome",
+    "control",
+    "hover",
+    "selected",
+    "border",
+    "grid",
+    "ruler",
+    "major",
+    "overview",
+    "alternateRow",
+    "activeRow",
+    "group",
+    "volume",
+    "barLine",
 ];
 
 type Table = [(&'static str, &'static str); 25];
 
 const OBSIDIAN: Table = [
-    ("canvas", "#0e0e10"), ("panel", "#151517"), ("chrome", "#1c1c1f"), ("control", "#242428"),
-    ("hover", "#303036"), ("selected", "#3a3a41"), ("border", "#2b2b30"), ("grid", "#1a1a1d"),
-    ("ruler", "#08080a"), ("major", "#34343a"), ("overview", "#151517"), ("alternateRow", "#151517"),
-    ("activeRow", "#26262a"), ("group", "#1c1c1f"), ("volume", "#0e0e10"), ("barLine", "#44444c"),
-    ("text", "#f5f5f7"), ("secondary", "#c7c7cc"), ("muted", "#98989f"), ("accent", "#5ac8fa"),
-    ("focus", "#8ee0ff"), ("cycle", "#ffd60a"), ("locator", "#8e8e96"), ("reverse", "#ff453a"),
+    ("canvas", "#0e0e10"),
+    ("panel", "#151517"),
+    ("chrome", "#1c1c1f"),
+    ("control", "#242428"),
+    ("hover", "#303036"),
+    ("selected", "#3a3a41"),
+    ("border", "#2b2b30"),
+    ("grid", "#1a1a1d"),
+    ("ruler", "#08080a"),
+    ("major", "#34343a"),
+    ("overview", "#151517"),
+    ("alternateRow", "#151517"),
+    ("activeRow", "#26262a"),
+    ("group", "#1c1c1f"),
+    ("volume", "#0e0e10"),
+    ("barLine", "#44444c"),
+    ("text", "#f5f5f7"),
+    ("secondary", "#c7c7cc"),
+    ("muted", "#98989f"),
+    ("accent", "#5ac8fa"),
+    ("focus", "#8ee0ff"),
+    ("cycle", "#ffd60a"),
+    ("locator", "#8e8e96"),
+    ("reverse", "#ff453a"),
     ("loop", "#5ac8fa14"),
 ];
 
 const GREY: Table = [
-    ("canvas", "#383838"), ("panel", "#383838"), ("chrome", "#494949"), ("control", "#4d4d4d"),
-    ("hover", "#5a5a5a"), ("selected", "#656565"), ("border", "#171a1c"), ("grid", "#424242"),
-    ("ruler", "#2e2e2e"), ("major", "#5e5e5e"), ("overview", "#2b2b2b"), ("alternateRow", "#424242"),
-    ("activeRow", "#515151"), ("group", "#424242"), ("volume", "#2e2e2e"), ("barLine", "#5e5e5e"),
-    ("text", "#edf0f1"), ("secondary", "#c1c7cc"), ("muted", "#bdbdbd"), ("accent", "#287ac3"),
-    ("focus", "#5ca8ee"), ("cycle", "#2f6fd0"), ("locator", "#8e8e93"), ("reverse", "#ff453a"),
+    ("canvas", "#383838"),
+    ("panel", "#383838"),
+    ("chrome", "#494949"),
+    ("control", "#4d4d4d"),
+    ("hover", "#5a5a5a"),
+    ("selected", "#656565"),
+    ("border", "#171a1c"),
+    ("grid", "#424242"),
+    ("ruler", "#2e2e2e"),
+    ("major", "#5e5e5e"),
+    ("overview", "#2b2b2b"),
+    ("alternateRow", "#424242"),
+    ("activeRow", "#515151"),
+    ("group", "#424242"),
+    ("volume", "#2e2e2e"),
+    ("barLine", "#5e5e5e"),
+    ("text", "#edf0f1"),
+    ("secondary", "#c1c7cc"),
+    ("muted", "#bdbdbd"),
+    ("accent", "#287ac3"),
+    ("focus", "#5ca8ee"),
+    ("cycle", "#2f6fd0"),
+    ("locator", "#8e8e93"),
+    ("reverse", "#ff453a"),
     ("loop", "#2f6fd024"),
 ];
 
 const DARK_SCHEME: Table = [
-    ("canvas", "#111113"), ("panel", "#1b1b1e"), ("chrome", "#27272b"), ("control", "#27272b"),
-    ("hover", "#333338"), ("selected", "#3e3e44"), ("border", "#333338"), ("grid", "#242427"),
-    ("ruler", "#27272b"), ("major", "#414147"), ("overview", "#1b1b1e"), ("alternateRow", "#18181b"),
-    ("activeRow", "#2a2a30"), ("group", "#27272b"), ("volume", "#111113"), ("barLine", "#414147"),
-    ("text", "#f4f4f6"), ("secondary", "#b8b8c0"), ("muted", "#9999a2"), ("accent", "#0787f8"),
-    ("focus", "#5cb2ff"), ("cycle", "#2f6fd0"), ("locator", "#8e8e93"), ("reverse", "#ff453a"),
+    ("canvas", "#111113"),
+    ("panel", "#1b1b1e"),
+    ("chrome", "#27272b"),
+    ("control", "#27272b"),
+    ("hover", "#333338"),
+    ("selected", "#3e3e44"),
+    ("border", "#333338"),
+    ("grid", "#242427"),
+    ("ruler", "#27272b"),
+    ("major", "#414147"),
+    ("overview", "#1b1b1e"),
+    ("alternateRow", "#18181b"),
+    ("activeRow", "#2a2a30"),
+    ("group", "#27272b"),
+    ("volume", "#111113"),
+    ("barLine", "#414147"),
+    ("text", "#f4f4f6"),
+    ("secondary", "#b8b8c0"),
+    ("muted", "#9999a2"),
+    ("accent", "#0787f8"),
+    ("focus", "#5cb2ff"),
+    ("cycle", "#2f6fd0"),
+    ("locator", "#8e8e93"),
+    ("reverse", "#ff453a"),
     ("loop", "#0787f824"),
 ];
 
 const SLATE: Table = [
-    ("canvas", "#13161b"), ("panel", "#272c35"), ("chrome", "#2e343f"), ("control", "#3c4553"),
-    ("hover", "#46505e"), ("selected", "#505b6a"), ("border", "#363d48"), ("grid", "#1f232a"),
-    ("ruler", "#232831"), ("major", "#434c5a"), ("overview", "#1f232a"), ("alternateRow", "#1c2027"),
-    ("activeRow", "#2c313b"), ("group", "#2a3039"), ("volume", "#13161b"), ("barLine", "#6f7b8c"),
-    ("text", "#f4f4f6"), ("secondary", "#a9b4c2"), ("muted", "#93a0b1"), ("accent", "#3d9bff"),
-    ("focus", "#7cbcff"), ("cycle", "#2fbf4a"), ("locator", "#8e8e93"), ("reverse", "#ff453a"),
+    ("canvas", "#13161b"),
+    ("panel", "#272c35"),
+    ("chrome", "#2e343f"),
+    ("control", "#3c4553"),
+    ("hover", "#46505e"),
+    ("selected", "#505b6a"),
+    ("border", "#363d48"),
+    ("grid", "#1f232a"),
+    ("ruler", "#232831"),
+    ("major", "#434c5a"),
+    ("overview", "#1f232a"),
+    ("alternateRow", "#1c2027"),
+    ("activeRow", "#2c313b"),
+    ("group", "#2a3039"),
+    ("volume", "#13161b"),
+    ("barLine", "#6f7b8c"),
+    ("text", "#f4f4f6"),
+    ("secondary", "#a9b4c2"),
+    ("muted", "#93a0b1"),
+    ("accent", "#3d9bff"),
+    ("focus", "#7cbcff"),
+    ("cycle", "#2fbf4a"),
+    ("locator", "#8e8e93"),
+    ("reverse", "#ff453a"),
     ("loop", "#2fbf4a24"),
 ];
 
@@ -406,12 +480,8 @@ pub fn native_palette(config: &ColorConfig) -> Palette {
         None
     };
     let chrome_src = chrome_r.as_ref().unwrap_or(&r);
-    let c = |src: &Resolved, key: &str, fallback: Color32| {
-        src.get(key)
-            .and_then(|value| parse_css_color(value))
-            .unwrap_or(fallback)
-    };
-    Palette {
+    let c = |src: &Resolved, key: &str, fallback: Color32| src.get(key).and_then(|value| parse_css_color(value)).unwrap_or(fallback);
+    let mut palette = Palette {
         canvas: c(chrome_src, "canvas", DARK.canvas),
         panel: c(chrome_src, "panel", DARK.panel),
         chrome: c(chrome_src, "chrome", DARK.chrome),
@@ -447,16 +517,53 @@ pub fn native_palette(config: &ColorConfig) -> Palette {
         reverse: c(&r, "reverse", DARK.reverse),
         cycle_tint: c(&r, "loop", DARK.cycle_tint),
         ..DARK
+    };
+    // A custom Accent stays the fill the user picked; its ink is black or white, whichever reads
+    // better, and the hover fill moves away from that ink so the label stays readable.
+    // The Reverse Cycle row also sets the error text: keep that at 4.5:1 on the panel (the ruler
+    // keeps the picked color). Built-in schemes keep their hand-tuned colors.
+    if config.rows.contains_key("accent") {
+        let accent = palette.accent;
+        palette.accent_ink = if contrast32(Color32::BLACK, accent) >= contrast32(Color32::WHITE, accent) { Color32::BLACK } else { Color32::WHITE };
+        palette.focus = accent.lerp_to_gamma(if palette.accent_ink == Color32::BLACK { Color32::WHITE } else { Color32::BLACK }, 0.15);
     }
+    if config.rows.contains_key("rulerReverse") {
+        palette.error = swatch(&text_floor(&chrome_src["reverse"], &chrome_src["panel"]));
+    }
+    palette
+}
+
+fn hex32(c: Color32) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+}
+
+/// WCAG contrast of two opaque colors.
+pub(crate) fn contrast32(a: Color32, b: Color32) -> f64 {
+    contrast(&hex32(a), &hex32(b))
+}
+
+/// `fg` as text on `bg`: moved toward `bg`'s ink just far enough to read at 4.5:1.
+pub(crate) fn text_on(fg: Color32, bg: Color32) -> Color32 {
+    swatch(&text_floor(&hex32(fg), &hex32(bg)))
+}
+
+/// The first of `inks` that reads at 4.5:1 on `bg`, else the one with the most contrast.
+pub(crate) fn readable_ink(bg: Color32, inks: &[Color32]) -> Color32 {
+    let score = |c: Color32| contrast32(c, bg);
+    inks.iter().copied().find(|c| score(*c) >= 4.5).or_else(|| inks.iter().copied().max_by(|a, b| score(*a).total_cmp(&score(*b)))).unwrap_or(bg)
+}
+
+/// `fg` moved toward the panel's ink just far enough to read at 4.5:1 on `panel`.
+fn text_floor(fg: &str, panel: &str) -> String {
+    let ink = ink_for(panel);
+    (0..=20).map(|step| mix_hex(fg, ink, f64::from(step) / 20.0)).find(|c| contrast(c, panel) >= 4.5).unwrap_or_else(|| ink.into())
 }
 
 fn sanitize_config(mut config: ColorConfig) -> ColorConfig {
     if !SCHEMES.iter().any(|s| s.0 == config.scheme) {
         config.scheme = obsidian();
     }
-    config.rows.retain(|k, v| {
-        COLOR_ROWS.iter().any(|r| r.id == k) && v.h.is_finite() && v.s.is_finite() && v.b.is_finite()
-    });
+    config.rows.retain(|k, v| COLOR_ROWS.iter().any(|r| r.id == k) && v.h.is_finite() && v.s.is_finite() && v.b.is_finite());
     for hsb in config.rows.values_mut() {
         hsb.h = hsb.h.rem_euclid(360.0);
         hsb.s = hsb.s.clamp(0.0, 1.0);
@@ -468,10 +575,7 @@ fn sanitize_config(mut config: ColorConfig) -> ColorConfig {
 /// Reads the persisted colour scheme from `<data_root>/colour-scheme.json`, defaulting to Obsidian.
 pub fn read_in(data_root: &std::path::Path) -> ColorConfig {
     let file = data_root.join("colour-scheme.json");
-    let config = std::fs::read_to_string(file)
-        .ok()
-        .and_then(|s| serde_json::from_str::<ColorConfig>(&s).ok())
-        .unwrap_or_default();
+    let config = std::fs::read_to_string(file).ok().and_then(|s| serde_json::from_str::<ColorConfig>(&s).ok()).unwrap_or_default();
     sanitize_config(config)
 }
 
@@ -480,14 +584,14 @@ pub fn write_in(data_root: &std::path::Path, config: &ColorConfig) -> Result<(),
     let clean = sanitize_config(config.clone());
     std::fs::create_dir_all(data_root).map_err(|e| e.to_string())?;
     let json = serde_json::to_vec_pretty(&clean).map_err(|e| e.to_string())?;
-    dawsu_foundation::safe_write::write_new(&data_root.join("colour-scheme.json"), &json)
-        .map_err(|e| e.to_string())
+    dawsu_foundation::safe_write::write_new(&data_root.join("colour-scheme.json"), &json).map_err(|e| e.to_string())
 }
 
-/// Persists `config` into `data_root` and applies its palette immediately to `ctx`.
-pub fn apply_in(ctx: &egui::Context, data_root: &std::path::Path, config: &ColorConfig) {
-    let _ = write_in(data_root, config);
+/// Applies `config`'s palette immediately to `ctx`, then persists it into `data_root`.
+/// The palette applies even when the save fails; the save error is returned.
+pub fn apply_in(ctx: &egui::Context, data_root: &std::path::Path, config: &ColorConfig) -> Result<(), String> {
     crate::theme::set_palette(ctx, native_palette(config));
+    write_in(data_root, config)
 }
 
 /// `readColorConfig`: the saved choice in the default data folder, Obsidian when missing/unreadable.
@@ -523,7 +627,13 @@ pub fn tab(ui: &mut egui::Ui, config: &ColorConfig, expanded: &mut Option<&'stat
             let active = config.scheme == id;
             let p = crate::theme::palette();
             ui.painter().rect_filled(rect.shrink(3.0), 4.0, swatch(hex));
-            let ring = if active { egui::Stroke::new(2.0, p.accent) } else if response.hovered() { egui::Stroke::new(1.0, p.text) } else { egui::Stroke::new(1.0, p.border) };
+            let ring = if active {
+                egui::Stroke::new(2.0, p.accent)
+            } else if response.hovered() {
+                egui::Stroke::new(1.0, p.text)
+            } else {
+                egui::Stroke::new(1.0, p.border)
+            };
             ui.painter().rect_stroke(rect.shrink(1.0), 5.0, ring, egui::StrokeKind::Inside);
             response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
             if response.on_hover_text(name).clicked() && !active {
@@ -531,7 +641,11 @@ pub fn tab(ui: &mut egui::Ui, config: &ColorConfig, expanded: &mut Option<&'stat
             }
         }
     });
-    ui.label(RichText::new("Changes show immediately across the editor and timeline. Press Defaults to restore Obsidian.").small().color(crate::theme::palette().secondary));
+    ui.label(
+        RichText::new("Changes show immediately across the editor and timeline. Press Defaults to restore Obsidian.")
+            .small()
+            .color(crate::theme::palette().secondary),
+    );
     for group in ["Custom Colors", "Grid Colors", "Ruler Colors"] {
         ui.add_space(8.0);
         ui.label(RichText::new(group).strong());
@@ -631,6 +745,56 @@ mod tests {
         assert_eq!(swatches, SCHEMES.map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string())));
     }
 
+    fn css(c: Color32) -> String {
+        format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+    }
+
+    /// A dark custom Accent keeps the picked fill and still gets readable ink, on hover too;
+    /// drawn as text on the panel it reads at 4.5:1.
+    #[test]
+    fn a_dark_custom_accent_gets_readable_ink_and_text() {
+        for (scheme, _, _) in SCHEMES {
+            for b in [0.05, 0.2, 0.35, 0.6, 0.8, 1.0] {
+                let picked = Hsb { h: 220.0, s: 0.9, b };
+                let mut config = ColorConfig { scheme: scheme.into(), ..ColorConfig::default() };
+                config.rows.insert("accent".into(), picked);
+                let p = native_palette(&config);
+                assert_eq!(css(p.accent), hsb_to_hex(picked, None), "{scheme} b={b}: the fill is the picked color");
+                let (black, white) = (contrast32(Color32::BLACK, p.accent), contrast32(Color32::WHITE, p.accent));
+                assert_eq!(p.accent_ink, if black >= white { Color32::BLACK } else { Color32::WHITE }, "{scheme} b={b}: the better of black and white");
+                assert!(contrast32(p.accent_ink, p.accent) >= 4.5, "{scheme} b={b}: ink {:?} on {:?}", p.accent_ink, p.accent);
+                assert!(contrast32(p.accent_ink, p.focus) >= 4.5, "{scheme} b={b}: hover ink {:?} on {:?}", p.accent_ink, p.focus);
+                assert!(contrast32(p.accent_ink, p.focus) >= contrast32(p.accent_ink, p.accent), "{scheme} b={b}: hover moves away from the ink");
+                let text = text_on(p.accent, p.panel);
+                assert!(contrast32(text, p.panel) >= 4.5, "{scheme} b={b}: accent text {text:?} on panel {:?}", p.panel);
+            }
+        }
+    }
+
+    /// The Reverse Cycle row also sets the error text: a dark pick still reads on the panel.
+    #[test]
+    fn a_dark_custom_reverse_keeps_error_text_readable() {
+        for (scheme, _, _) in SCHEMES {
+            let mut config = ColorConfig { scheme: scheme.into(), ..ColorConfig::default() };
+            config.rows.insert("rulerReverse".into(), Hsb { h: 0.0, s: 1.0, b: 0.2 });
+            let p = native_palette(&config);
+            assert!(contrast(&css(p.error), &css(p.panel)) >= 4.5, "{scheme}: error {:?} on panel {:?}", p.error, p.panel);
+            assert_eq!(css(p.reverse), hsb_to_hex(Hsb { h: 0.0, s: 1.0, b: 0.2 }, None), "the ruler keeps the picked color");
+        }
+    }
+
+    /// Built-in schemes without custom rows keep their hand-tuned accent ink and error color.
+    #[test]
+    fn built_in_schemes_keep_their_accent_ink_and_error() {
+        for (scheme, _, _) in SCHEMES {
+            let config = ColorConfig { scheme: scheme.into(), ..ColorConfig::default() };
+            let p = native_palette(&config);
+            assert_eq!(p.accent_ink, DARK.accent_ink, "{scheme}");
+            assert_eq!(Some(p.error), parse_css_color(&resolve_palette(&config)["reverse"]), "{scheme}");
+            assert_eq!(Some(p.accent), parse_css_color(&resolve_palette(&config)["accent"]), "{scheme}");
+        }
+    }
+
     /// The default choice draws exactly the tokens.css palette the app drew before schemes.
     #[test]
     fn obsidian_is_the_palette_the_app_had() {
@@ -648,11 +812,9 @@ mod tests {
         assert_eq!(parse_css_color("rgb(35, 40, 49)"), Some(Color32::from_rgb(35, 40, 49)));
         assert_eq!(parse_css_color("not-a-color"), None);
         // Lossless round-trip for opaque & translucent colors.
-        for c in [
-            Color32::from_rgb(0x23, 0x28, 0x31),
-            Color32::from_rgba_unmultiplied(0x5a, 0xc8, 0xfa, 0x40),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 66),
-        ] {
+        for c in
+            [Color32::from_rgb(0x23, 0x28, 0x31), Color32::from_rgba_unmultiplied(0x5a, 0xc8, 0xfa, 0x40), Color32::from_rgba_unmultiplied(255, 255, 255, 66)]
+        {
             let css = color_to_css(c);
             assert_eq!(parse_css_color(&css), Some(c), "css={css}");
         }
@@ -684,10 +846,7 @@ mod tests {
 
         // Pure white (#ffffff) and mid-grey/purple (#808295): neither may alter chrome surfaces,
         // Song bar grid lines, UI inks, or egui Preferences widget visuals.
-        for (label, hsb) in [
-            ("pure white", Hsb { h: 0.0, s: 0.0, b: 1.0 }),
-            ("mid-grey/purple", hex_to_hsb("#808295")),
-        ] {
+        for (label, hsb) in [("pure white", Hsb { h: 0.0, s: 0.0, b: 1.0 }), ("mid-grey/purple", hex_to_hsb("#808295"))] {
             let mut cfg = ColorConfig::default();
             cfg.rows.insert("gridBg".into(), hsb);
             let custom = native_palette(&cfg);
@@ -709,11 +868,7 @@ mod tests {
             assert_eq!(custom.text, base.text, "{label}: gridBg must not flip chrome text ink");
             assert_eq!(custom.secondary, base.secondary, "{label}: gridBg must not flip secondary ink");
             assert_eq!(custom.muted, base.muted, "{label}: gridBg must not flip muted ink");
-            assert_eq!(
-                crate::theme::visuals_for(&custom),
-                base_visuals,
-                "{label}: Preferences/chrome egui Visuals must stay identical when gridBg changes"
-            );
+            assert_eq!(crate::theme::visuals_for(&custom), base_visuals, "{label}: Preferences/chrome egui Visuals must stay identical when gridBg changes");
         }
 
         // Combined with custom gridLines + pure white gridBg: chrome `grid` (`faint_bg_color` in

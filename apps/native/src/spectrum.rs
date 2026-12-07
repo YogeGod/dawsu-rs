@@ -56,7 +56,14 @@ pub fn freq_to_note(hz: f64) -> Option<(String, i32, i32)> {
     Some((format!("{}{}", NOTE_NAMES[midi.rem_euclid(12) as usize], midi.div_euclid(12) - 1), midi, cents))
 }
 
-const MAGMA: [(f64, [f64; 3]); 6] = [(0.0, [10.0, 8.0, 18.0]), (0.25, [59.0, 15.0, 112.0]), (0.5, [140.0, 41.0, 129.0]), (0.72, [222.0, 73.0, 104.0]), (0.88, [254.0, 159.0, 109.0]), (1.0, [252.0, 253.0, 191.0])];
+const MAGMA: [(f64, [f64; 3]); 6] = [
+    (0.0, [10.0, 8.0, 18.0]),
+    (0.25, [59.0, 15.0, 112.0]),
+    (0.5, [140.0, 41.0, 129.0]),
+    (0.72, [222.0, 73.0, 104.0]),
+    (0.88, [254.0, 159.0, 109.0]),
+    (1.0, [252.0, 253.0, 191.0]),
+];
 
 /// `magmaRgb`.
 pub fn magma_rgb(norm: f64) -> [u8; 3] {
@@ -86,7 +93,15 @@ pub struct Spectrum {
 
 impl Default for Spectrum {
     fn default() -> Self {
-        Spectrum { open: false, analyzer: SpectrumAnalyzer::new(), buffer: Vec::new(), frame: SpectrumFrame::default(), tilt: 4.5, waterfall: None, pixels: vec![Color32::from_rgb(10, 8, 18); WATERFALL_W * WATERFALL_H] }
+        Spectrum {
+            open: false,
+            analyzer: SpectrumAnalyzer::new(),
+            buffer: Vec::new(),
+            frame: SpectrumFrame::default(),
+            tilt: 4.5,
+            waterfall: None,
+            pixels: vec![Color32::from_rgb(10, 8, 18); WATERFALL_W * WATERFALL_H],
+        }
     }
 }
 
@@ -143,7 +158,11 @@ impl Spectrum {
             ui.label(RichText::new(text).small());
             for value in [0.0, 3.0, 4.5] {
                 let label = if value == 0.0 { "Flat".to_string() } else { format!("+{value}") };
-                if ui.add(egui::Button::selectable(self.tilt == value, RichText::new(label).small())).on_hover_text("Spectral tilt, dB per octave around 1 kHz").clicked() {
+                if ui
+                    .add(egui::Button::selectable(self.tilt == value, RichText::new(label).small()))
+                    .on_hover_text("Spectral tilt, dB per octave around 1 kHz")
+                    .clicked()
+                {
                     self.tilt = value;
                 }
             }
@@ -157,10 +176,12 @@ impl Spectrum {
         for db in [-12.0, -24.0, -48.0, -72.0] {
             painter.hline(plot.x_range(), y_of(db) + 0.5, Stroke::new(1.0, Color32::from_white_alpha(18)));
         }
-        let points: Vec<Pos2> = (0..SPECTRUM_BINS).map(|i| {
-            let hz = bin_to_freq(i, SPECTRUM_BINS);
-            Pos2::new(plot.left() + freq_to_x(hz, f64::from(width)) as f32, y_of(apply_tilt(bins[i], hz, self.tilt)))
-        }).collect();
+        let points: Vec<Pos2> = (0..SPECTRUM_BINS)
+            .map(|i| {
+                let hz = bin_to_freq(i, SPECTRUM_BINS);
+                Pos2::new(plot.left() + freq_to_x(hz, f64::from(width)) as f32, y_of(apply_tilt(bins[i], hz, self.tilt)))
+            })
+            .collect();
         for pair in points.windows(2) {
             let mesh = [pair[0], pair[1], Pos2::new(pair[1].x, plot.bottom()), Pos2::new(pair[0].x, plot.bottom())];
             painter.add(egui::Shape::convex_polygon(mesh.to_vec(), Color32::from_rgba_unmultiplied(90, 200, 250, 40), Stroke::NONE));
@@ -172,7 +193,13 @@ impl Spectrum {
         for (hz, label) in [(32.7, "C1"), (65.4, "C2"), (130.8, "C3"), (261.6, "C4"), (523.3, "C5"), (1046.5, "C6"), (2093.0, "C7"), (4186.0, "C8")] {
             let x = rect.left() + freq_to_x(hz, f64::from(width)) as f32;
             painter.vline(x, plot.top()..=ruler.bottom(), Stroke::new(1.0, Color32::from_white_alpha(14)));
-            painter.text(Pos2::new((x + 2.0).min(rect.right() - 18.0), ruler.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(9.0), Color32::from_gray(0x8e));
+            painter.text(
+                Pos2::new((x + 2.0).min(rect.right() - 18.0), ruler.center().y),
+                egui::Align2::LEFT_CENTER,
+                label,
+                egui::FontId::proportional(9.0),
+                Color32::from_gray(0x8e),
+            );
         }
         // The waterfall: each new frame pushes the rows down and paints the newest on top.
         if fresh {

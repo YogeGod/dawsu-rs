@@ -10,13 +10,7 @@ const KEYS_W: f32 = 44.0;
 const TRACK_H: f32 = 46.0;
 
 /// The lane column: the track list (matching `KeysoundTrackList.svelte`), then the 44 px keys.
-pub(crate) fn show_side(
-    ui: &mut egui::Ui,
-    roll: &mut Roll,
-    frame: &Frame,
-    axis: &RollAxis,
-    asks: &mut Vec<Ask>,
-) {
+pub(crate) fn show_side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis: &RollAxis, asks: &mut Vec<Ask>) {
     let p = &crate::theme::palette();
     let keys = Rect::from_min_max(Pos2::new(frame.side.right() - KEYS_W, frame.side.top()), frame.side.max);
     let list = Rect::from_min_max(frame.side.min, Pos2::new(keys.left(), frame.side.bottom()));
@@ -29,7 +23,13 @@ pub(crate) fn show_side(
         let key = Rect::from_min_size(Pos2::new(keys.left(), y), egui::vec2(KEYS_W, roll.row_height() - 1.0));
         painter.rect_filled(key, 1.0, if ks::is_black_key(pitch) { Color32::from_gray(30) } else { Color32::from_gray(200) });
         if pitch % 12 == 0 {
-            painter.text(Pos2::new(key.right() - 3.0, key.center().y), Align2::RIGHT_CENTER, ks::pitch_name(pitch), FontId::proportional(9.0), Color32::from_gray(40));
+            painter.text(
+                Pos2::new(key.right() - 3.0, key.center().y),
+                Align2::RIGHT_CENTER,
+                ks::pitch_name(pitch),
+                FontId::proportional(9.0),
+                Color32::from_gray(40),
+            );
         }
         if ui.interact(key, ui.scope_id().with(("ks-key", pitch)), egui::Sense::click()).on_hover_text(format!("Play {}", ks::pitch_name(pitch))).clicked() {
             asks.push(Ask::Preview(pitch, 100));
@@ -64,9 +64,29 @@ pub(crate) fn show_side(
         // Left 24 px full-height number/color block (custom track color when set, else accent/selected).
         let num_rect = Rect::from_min_size(row.min, egui::vec2(24.0, TRACK_H - 1.0));
         let custom_num = track.color.as_deref().and_then(crate::event_color::parse_hex_color32);
-        let num_fill = custom_num.unwrap_or(if active && audible { p.accent } else if active { p.disabled } else { p.selected });
+        let num_fill = custom_num.unwrap_or(if active && audible {
+            p.accent
+        } else if active {
+            p.disabled
+        } else {
+            p.selected
+        });
         painter.rect_filled(num_rect, 0.0, num_fill);
-        painter.text(num_rect.center(), Align2::CENTER_CENTER, (index + 1).to_string(), crate::theme::semibold(11.0), if active || custom_num.is_some() { Color32::BLACK } else if audible { p.secondary } else { p.muted });
+        painter.text(
+            num_rect.center(),
+            Align2::CENTER_CENTER,
+            (index + 1).to_string(),
+            crate::theme::semibold(11.0),
+            if num_fill == p.accent && custom_num.is_none() {
+                p.accent_ink
+            } else if active || custom_num.is_some() {
+                Color32::BLACK
+            } else if audible {
+                p.secondary
+            } else {
+                p.muted
+            },
+        );
 
         // Right 24×25 M / S buttons (`gap: 3 px`, right margin `6 px`).
         let s_rect = Rect::from_min_size(Pos2::new(row.right() - 6.0 - 24.0, row.center().y - 12.5), egui::vec2(24.0, 25.0));
@@ -81,9 +101,21 @@ pub(crate) fn show_side(
             let resp = ui.interact(btn_rect, ui.scope_id().with(("ks-ms", track.id, slot)), egui::Sense::click());
             resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &tip));
             let resp = resp.on_hover_text(tip);
-            let fill = if on { on_fill } else if resp.hovered() { p.hover } else { p.control };
+            let fill = if on {
+                on_fill
+            } else if resp.hovered() {
+                p.hover
+            } else {
+                p.control
+            };
             let stroke = if on { Stroke::NONE } else { Stroke::new(1.0, p.border) };
-            let ink = if on { Color32::BLACK } else if resp.hovered() { p.text } else { p.secondary };
+            let ink = if on {
+                if on_fill == p.accent { p.accent_ink } else { Color32::BLACK }
+            } else if resp.hovered() {
+                p.text
+            } else {
+                p.secondary
+            };
             painter.rect(btn_rect, 4.0, fill, stroke, egui::StrokeKind::Inside);
             painter.text(btn_rect.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(12.0), ink);
             if resp.clicked() {
@@ -120,7 +152,12 @@ pub(crate) fn show_side(
         // Bottom 1 px `#0e0e10` separator and 1 px inset `#5ac8fa` active border.
         painter.hline(row.left()..=row.right(), row.bottom() - 0.5, Stroke::new(1.0, p.canvas));
         if active {
-            painter.rect_stroke(Rect::from_min_max(row.min, Pos2::new(row.right(), row.bottom() - 1.0)), 0.0, Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                Rect::from_min_max(row.min, Pos2::new(row.right(), row.bottom() - 1.0)),
+                0.0,
+                Stroke::new(1.0, p.accent),
+                egui::StrokeKind::Inside,
+            );
         }
         y += TRACK_H;
     }

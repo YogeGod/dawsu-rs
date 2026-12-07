@@ -123,7 +123,13 @@ pub fn marks(spec: &Spec, start: f64, end: f64, zoom: f64, ruler: bool) -> Vec<M
         }
         let meter_i = i64::from(meter);
         let width_of_bar = beat * f64::from(meter) * zoom;
-        let stride = if width_of_bar < 24.0 { meter_i * musical_bar_stride(width_of_bar, 28.0) } else if beat * zoom < 12.0 { meter_i } else { 1 };
+        let stride = if width_of_bar < 24.0 {
+            meter_i * musical_bar_stride(width_of_bar, 28.0)
+        } else if beat * zoom < 12.0 {
+            meter_i
+        } else {
+            1
+        };
         if spec.snap_grid && spec.beats == 1 && spec.divisor > 1 {
             let step = beat / f64::from(spec.divisor);
             if step * zoom >= 6.0 {
@@ -148,7 +154,13 @@ pub fn marks(spec: &Spec, start: f64, end: f64, zoom: f64, ruler: bool) -> Vec<M
             let number = first_bars[i] + bar_index;
             let room = next.map_or(f64::INFINITY, |next| (next - start) * zoom - f64::from(x));
             let label = (ruler && bar && bar_index.rem_euclid(every) == 0 && room >= (number.to_string().len() * 8 + 8) as f64).then_some(number);
-            let kind = if bar { Kind::Bar } else if long_snap { Kind::LongSnap } else { Kind::Beat };
+            let kind = if bar {
+                Kind::Bar
+            } else if long_snap {
+                Kind::LongSnap
+            } else {
+                Kind::Beat
+            };
             out.push(Mark { x, kind, label });
             n += 1;
         }
@@ -200,10 +212,10 @@ mod tests {
     fn beats_and_numbered_bars() {
         let m = marks(&spec(vec![(0.0, 500.0, 4)]), 0.0, 2100.0, 0.2, true);
         let kinds: Vec<_> = m.iter().map(|m| (m.x, m.kind, m.label)).collect();
-        assert_eq!(kinds, vec![
-            (0.0, Kind::Bar, Some(1)), (100.0, Kind::Beat, None), (200.0, Kind::Beat, None), (300.0, Kind::Beat, None),
-            (400.0, Kind::Bar, Some(2)),
-        ]);
+        assert_eq!(
+            kinds,
+            vec![(0.0, Kind::Bar, Some(1)), (100.0, Kind::Beat, None), (200.0, Kind::Beat, None), (300.0, Kind::Beat, None), (400.0, Kind::Bar, Some(2)),]
+        );
     }
 
     /// Zoomed far out (a bar under 24 px) only bars are drawn, doubled until they span 28 px;
@@ -221,7 +233,13 @@ mod tests {
     #[test]
     fn snap_steps_between_beats() {
         let s = Spec { snap_grid: true, beats: 1, divisor: 4, ..spec(vec![(0.0, 500.0, 4)]) };
-        let subs: Vec<_> = marks(&s, 0.0, 499.0, 0.2, true).into_iter().filter_map(|m| match m.kind { Kind::Sub(d) => Some((m.x, d)), _ => None }).collect();
+        let subs: Vec<_> = marks(&s, 0.0, 499.0, 0.2, true)
+            .into_iter()
+            .filter_map(|m| match m.kind {
+                Kind::Sub(d) => Some((m.x, d)),
+                _ => None,
+            })
+            .collect();
         assert_eq!(subs, vec![(25.0, 4), (50.0, 2), (75.0, 4)]);
         assert_eq!((snap_tick_height(2), snap_tick_height(4), snap_colour(2)), (9.0, 7.0, Color32::from_rgb(0xed, 0x11, 0x21)));
     }

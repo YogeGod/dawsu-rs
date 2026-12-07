@@ -123,8 +123,7 @@ fn synthesize_pcm_wav(kind: FallbackKind) -> Vec<u8> {
                         (-d * d).exp()
                     })
                     .fold(0.0_f32, f32::max);
-                let carrier = 0.6 * (2.0 * std::f32::consts::PI * freq_hz * t).sin()
-                    + 0.4 * (2.0 * std::f32::consts::PI * (freq_hz * 1.47) * t).sin();
+                let carrier = 0.6 * (2.0 * std::f32::consts::PI * freq_hz * t).sin() + 0.4 * (2.0 * std::f32::consts::PI * (freq_hz * 1.47) * t).sin();
                 carrier * burst * 14_000.0
             }
         };
@@ -136,28 +135,17 @@ fn synthesize_pcm_wav(kind: FallbackKind) -> Vec<u8> {
 #[cfg(not(feature = "bundle-osu-defaults"))]
 fn fallback_sounds() -> &'static [(&'static str, Vec<u8>)] {
     static FALLBACKS: OnceLock<Vec<(&'static str, Vec<u8>)>> = OnceLock::new();
-    FALLBACKS.get_or_init(|| {
-        FALLBACK_SPECS
-            .iter()
-            .map(|&(name, kind)| (name, synthesize_pcm_wav(kind)))
-            .collect()
-    })
+    FALLBACKS.get_or_init(|| FALLBACK_SPECS.iter().map(|&(name, kind)| (name, synthesize_pcm_wav(kind))).collect())
 }
 
 fn find_sound(file_name: &str) -> Option<(&'static str, &'static [u8])> {
     #[cfg(feature = "bundle-osu-defaults")]
     {
-        DEFAULT_SOUNDS
-            .iter()
-            .copied()
-            .find(|(name, _)| name.eq_ignore_ascii_case(file_name))
+        DEFAULT_SOUNDS.iter().copied().find(|(name, _)| name.eq_ignore_ascii_case(file_name))
     }
     #[cfg(not(feature = "bundle-osu-defaults"))]
     {
-        fallback_sounds()
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(file_name))
-            .map(|(name, bytes)| (*name, bytes.as_slice()))
+        fallback_sounds().iter().find(|(name, _)| name.eq_ignore_ascii_case(file_name)).map(|(name, bytes)| (*name, bytes.as_slice()))
     }
 }
 
@@ -211,8 +199,7 @@ fn path_in(folder: &Path, file_name: &str) -> Option<PathBuf> {
     static PART: AtomicU64 = AtomicU64::new(0);
     let part = folder.join(format!("{name}.{}-{}.part", std::process::id(), PART.fetch_add(1, Ordering::Relaxed)));
     // `create_new` never follows a link or reuses a file someone else left under that name.
-    let written = std::fs::OpenOptions::new().write(true).create_new(true).open(&part)
-        .and_then(|mut file| std::io::Write::write_all(&mut file, bytes));
+    let written = std::fs::OpenOptions::new().write(true).create_new(true).open(&part).and_then(|mut file| std::io::Write::write_all(&mut file, bytes));
     if written.is_err() {
         let _ = std::fs::remove_file(&part);
         return None;
@@ -295,7 +282,8 @@ mod tests {
     #[test]
     fn names_match_in_any_letter_case_and_other_names_are_not_shipped() {
         assert_eq!(path("Soft-SliderSlide.WAV").unwrap().file_name().unwrap(), "soft-sliderslide.wav");
-        for name in ["soft-hitclap2.wav", "soft-sliderslide2.wav", "taiko-soft-hitnormal.wav", "combobreak.wav", "soft-sliderslide.ogg", "sliderslide.wav", ""] {
+        for name in ["soft-hitclap2.wav", "soft-sliderslide2.wav", "taiko-soft-hitnormal.wav", "combobreak.wav", "soft-sliderslide.ogg", "sliderslide.wav", ""]
+        {
             assert_eq!(path(name), None, "{name}");
         }
     }

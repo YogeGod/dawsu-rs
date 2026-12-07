@@ -199,12 +199,19 @@ impl Dock {
         if drag.moved && should_detach(pointer.x, Some((sidebar.left(), sidebar.right()))) {
             let screen = ui.ctx().content_rect();
             let at = pointer - drag.grab;
-            let (left, top) = clamp_floating(f64::from(at.x), f64::from(at.y), f64::from(sidebar.width().max(240.0)), (f64::from(screen.width()), f64::from(screen.height())));
+            let (left, top) = clamp_floating(
+                f64::from(at.x),
+                f64::from(at.y),
+                f64::from(sidebar.width().max(240.0)),
+                (f64::from(screen.width()), f64::from(screen.height())),
+            );
             self.floating.push((drag.section, egui::pos2(left as f32, top as f32)));
             self.drag = None;
             return;
         }
-        if drag.moved && let Some(&(_, top, bottom)) = self.rects.get(target) {
+        if drag.moved
+            && let Some(&(_, top, bottom)) = self.rects.get(target)
+        {
             // Where the section would go: a line above (or below, for the last slot) that section.
             let y = if target > current { bottom } else { top };
             ui.painter().hline(sidebar.x_range(), y, egui::Stroke::new(2.0, ui.visuals().selection.bg_fill));
@@ -265,14 +272,7 @@ mod tests {
 
     #[test]
     fn legacy_five_section_order_filters_cleanly_to_left_inspector_sections() {
-        let legacy_saved = [
-            "inspector-difficulty",
-            "inspector-bookmarks",
-            "inspector-history",
-            "inspector-lane",
-            "inspector-selection",
-        ]
-        .map(String::from);
+        let legacy_saved = ["inspector-difficulty", "inspector-bookmarks", "inspector-history", "inspector-lane", "inspector-selection"].map(String::from);
         let ids: Vec<&str> = Section::ALL.iter().map(|s| s.id()).collect();
         let order: Vec<Section> = normalize_order(&legacy_saved, &ids).iter().filter_map(|id| Section::of(id)).collect();
         let mut dock = Dock { order: Some(order), ..Dock::default() };

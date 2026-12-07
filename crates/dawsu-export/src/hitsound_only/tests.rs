@@ -19,13 +19,7 @@ impl ExportFixture {
         fs::write(scratch.path("mapset").join(SONG), b"fake-mp3").unwrap();
         Self {
             scratch,
-            difficulties: [(
-                DIFFICULTY.into(),
-                format!(
-                    "osu file format v14\r\n\r\n[General]\r\nAudioFilename: {SONG}\r\nMode: 0\r\n",
-                )
-                .into_bytes(),
-            )],
+            difficulties: [(DIFFICULTY.into(), format!("osu file format v14\r\n\r\n[General]\r\nAudioFilename: {SONG}\r\nMode: 0\r\n",).into_bytes())],
             samples: [(SAMPLE.into(), b"RIFF".to_vec())],
         }
     }
@@ -39,13 +33,7 @@ impl ExportFixture {
     }
 
     fn export(&self, cancelled: &dyn Fn() -> bool) -> Result<HitsoundOnlyExportResult, String> {
-        write_hitsound_only_directory(
-            &self.mapset(),
-            &self.destination(),
-            &self.difficulties,
-            &self.samples,
-            cancelled,
-        )
+        write_hitsound_only_directory(&self.mapset(), &self.destination(), &self.difficulties, &self.samples, cancelled)
     }
 }
 
@@ -59,18 +47,9 @@ fn copies_all_files_to_an_isolated_folder_and_reuses_identical_destinations() {
     assert_eq!(first, second);
     assert_eq!(second.copied_song.as_deref(), Some(SONG));
     assert_eq!(fs::read(&song).unwrap(), b"fake-mp3");
-    assert_eq!(
-        fs::metadata(song).unwrap().modified().unwrap(),
-        song_modified
-    );
-    assert_eq!(
-        fs::read(fixture.destination().join(DIFFICULTY)).unwrap(),
-        fixture.difficulties[0].1
-    );
-    assert_eq!(
-        fs::read(fixture.destination().join(SAMPLE)).unwrap(),
-        fixture.samples[0].1
-    );
+    assert_eq!(fs::metadata(song).unwrap().modified().unwrap(), song_modified);
+    assert_eq!(fs::read(fixture.destination().join(DIFFICULTY)).unwrap(), fixture.difficulties[0].1);
+    assert_eq!(fs::read(fixture.destination().join(SAMPLE)).unwrap(), fixture.samples[0].1);
     assert!(fixture.mapset().join(SONG).is_file());
     assert!(!fixture.mapset().join(DIFFICULTY).exists());
     assert!(!fixture.mapset().join(SAMPLE).exists());
@@ -85,18 +64,12 @@ fn every_conflicting_file_is_reported_before_any_output_is_written() {
         fs::write(destination.join(name), b"user file").unwrap();
         let error = fixture.export(&|| false).unwrap_err();
         assert!(error.contains("conflicts with"), "{error}");
-        assert!(
-            error.contains(Path::new(name).file_name().unwrap().to_str().unwrap()),
-            "{error}"
-        );
+        assert!(error.contains(Path::new(name).file_name().unwrap().to_str().unwrap()), "{error}");
         for path in [DIFFICULTY, SAMPLE, SONG] {
             if path == name {
                 assert_eq!(fs::read(destination.join(path)).unwrap(), b"user file");
             } else {
-                assert!(
-                    !destination.join(path).exists(),
-                    "unexpected write to {path}"
-                );
+                assert!(!destination.join(path).exists(), "unexpected write to {path}");
             }
         }
     }
@@ -117,18 +90,9 @@ fn a_failed_later_write_keeps_completed_files_for_retry() {
             false
         })
         .unwrap_err();
-    assert!(
-        error.contains("write") && error.contains("song.mp3"),
-        "{error}"
-    );
-    assert_eq!(
-        fs::read(destination.join(DIFFICULTY)).unwrap(),
-        fixture.difficulties[0].1
-    );
-    assert_eq!(
-        fs::read(destination.join(SAMPLE)).unwrap(),
-        fixture.samples[0].1
-    );
+    assert!(error.contains("write") && error.contains("song.mp3"), "{error}");
+    assert_eq!(fs::read(destination.join(DIFFICULTY)).unwrap(), fixture.difficulties[0].1);
+    assert_eq!(fs::read(destination.join(SAMPLE)).unwrap(), fixture.samples[0].1);
     assert_eq!(fs::read_dir(destination.join("music")).unwrap().count(), 0);
 
     fs::write(source_song, b"fake-mp3").unwrap();
@@ -142,14 +106,7 @@ fn refuses_the_mapset_or_a_new_folder_inside_it() {
     let mapset = fixture.mapset();
     let nested = mapset.join("new").join("export");
     for destination in [&mapset, &nested] {
-        let error = write_hitsound_only_directory(
-            &mapset,
-            destination,
-            &fixture.difficulties,
-            &fixture.samples,
-            &|| false,
-        )
-        .unwrap_err();
+        let error = write_hitsound_only_directory(&mapset, destination, &fixture.difficulties, &fixture.samples, &|| false).unwrap_err();
         assert!(error.contains("outside the mapset"), "{error}");
     }
     assert!(!mapset.join("new").exists());

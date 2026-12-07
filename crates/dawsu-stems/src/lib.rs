@@ -9,14 +9,8 @@ pub mod audio;
 pub mod download;
 pub mod onnx;
 
-pub use audio::{
-    chunk_starts, interleaved_to_stereo_44100, resample_stereo_linear, separate_stereo_chunks,
-    write_stereo_wav_atomic,
-};
-pub use download::{
-    download_file_atomic, ensure_onnxruntime_library, find_onnxruntime_library,
-    onnxruntime_lib_filename, onnxruntime_package_entry,
-};
+pub use audio::{chunk_starts, interleaved_to_stereo_44100, resample_stereo_linear, separate_stereo_chunks, write_stereo_wav_atomic};
+pub use download::{download_file_atomic, ensure_onnxruntime_library, find_onnxruntime_library, onnxruntime_lib_filename, onnxruntime_package_entry};
 pub use onnx::run_htdemucs_onnx;
 
 use sha2::{Digest, Sha256};
@@ -33,11 +27,11 @@ pub const HOP_SAMPLES: usize = 257_985;
 /// Default HT-Demucs fp16-weights ONNX model (166 MB).
 pub const DEFAULT_MODEL_FILENAME: &str = "htdemucs_fp16weights.onnx";
 /// Pinned to one revision of the repository, so the address always serves the same file.
-pub const DEFAULT_MODEL_URL: &str = "https://huggingface.co/StemSplitio/htdemucs-onnx/resolve/d54ed9eb60e258ea82131c6ee14578628816456a/htdemucs_fp16weights.onnx";
+pub const DEFAULT_MODEL_URL: &str =
+    "https://huggingface.co/StemSplitio/htdemucs-onnx/resolve/d54ed9eb60e258ea82131c6ee14578628816456a/htdemucs_fp16weights.onnx";
 /// SHA-256 and size of the pinned model (the repository's LFS object id). A download or a cached
 /// copy that differs is refused, so a changed or damaged file is never run.
-pub const DEFAULT_MODEL_SHA256: &str =
-    "d05c269d0178d2a72ad484b10b11dd370193fc923201c3b27a99f848745db70a";
+pub const DEFAULT_MODEL_SHA256: &str = "d05c269d0178d2a72ad484b10b11dd370193fc923201c3b27a99f848745db70a";
 pub const DEFAULT_MODEL_SIZE: u64 = 165_612_636;
 /// Official Microsoft ONNX Runtime release version for on-demand dynamic loading.
 pub const ORT_RELEASE_VERSION: &str = "1.22.0";
@@ -45,8 +39,7 @@ pub const ORT_RELEASE_VERSION: &str = "1.22.0";
 /// every supported platform, and nuget.org publishes its hash, so it is pinned here and checked
 /// before anything is unpacked (its SHA-512 matched nuget.org's catalog entry on 2026-11-24).
 pub const ORT_PACKAGE_URL: &str = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.22.0/microsoft.ml.onnxruntime.1.22.0.nupkg";
-pub const ORT_PACKAGE_SHA256: &str =
-    "d571e63a2329baacb713f441e65ad75284de354db6e1ac435fe4bebbb417986a";
+pub const ORT_PACKAGE_SHA256: &str = "d571e63a2329baacb713f441e65ad75284de354db6e1ac435fe4bebbb417986a";
 pub const ORT_PACKAGE_SIZE: u64 = 121_402_697;
 
 static ATOMIC_TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -101,15 +94,12 @@ pub fn file_matches_sha256(path: &Path, expected_hex: &str) -> bool {
 
 /// Computes lowercase hex SHA-256 of a file by streaming in 64 KiB chunks.
 pub fn file_sha256_hex(path: &Path) -> Result<String, String> {
-    let file = File::open(path)
-        .map_err(|e| format!("Could not read song file for stem cache key: {e}"))?;
+    let file = File::open(path).map_err(|e| format!("Could not read song file for stem cache key: {e}"))?;
     let mut reader = BufReader::new(file);
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
-        let n = reader
-            .read(&mut buf)
-            .map_err(|e| format!("Could not hash song file: {e}"))?;
+        let n = reader.read(&mut buf).map_err(|e| format!("Could not hash song file: {e}"))?;
         if n == 0 {
             break;
         }
@@ -121,16 +111,12 @@ pub fn file_sha256_hex(path: &Path) -> Result<String, String> {
 pub(crate) fn unique_temp_path(target: &Path) -> PathBuf {
     let seq = ATOMIC_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
-    let name = target
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "tmp".into());
+    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "tmp".into());
     target.with_file_name(format!(".{name}.tmp.{pid}.{seq}"))
 }
 
 pub(crate) fn atomic_rename(tmp: &Path, dest: &Path) -> io::Result<()> {
-    dawsu_foundation::safe_write::rename_waiting(tmp, dest)
-        .map_err(|e| io::Error::other(e.to_string()))
+    dawsu_foundation::safe_write::rename_waiting(tmp, dest).map_err(|e| io::Error::other(e.to_string()))
 }
 
 #[cfg(test)]
@@ -150,28 +136,16 @@ mod tests {
         fs::write(&file, b"pinned bytes").unwrap();
         assert!(file_matches_sha256(&file, &sha256_of(b"pinned bytes")));
         assert!(!file_matches_sha256(&file, &sha256_of(b"other bytes")));
-        assert!(!file_matches_sha256(
-            &scratch.path("missing.onnx"),
-            &sha256_of(b"pinned bytes")
-        ));
+        assert!(!file_matches_sha256(&scratch.path("missing.onnx"), &sha256_of(b"pinned bytes")));
     }
 
     #[test]
     fn pinned_download_constants_are_well_formed() {
         for hash in [DEFAULT_MODEL_SHA256, ORT_PACKAGE_SHA256] {
             assert_eq!(hash.len(), 64);
-            assert!(
-                hash.bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            );
+            assert!(hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
         }
-        assert!(
-            DEFAULT_MODEL_URL.starts_with("https://")
-                && !DEFAULT_MODEL_URL.contains("/resolve/main/")
-        );
-        assert!(
-            ORT_PACKAGE_URL.starts_with("https://api.nuget.org/")
-                && ORT_PACKAGE_URL.contains(ORT_RELEASE_VERSION)
-        );
+        assert!(DEFAULT_MODEL_URL.starts_with("https://") && !DEFAULT_MODEL_URL.contains("/resolve/main/"));
+        assert!(ORT_PACKAGE_URL.starts_with("https://api.nuget.org/") && ORT_PACKAGE_URL.contains(ORT_RELEASE_VERSION));
     }
 }

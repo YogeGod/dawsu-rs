@@ -69,11 +69,7 @@ impl VolumeEnvelope {
 
     /// Adds or updates a point at `time_ms` and keeps the envelope normalized.
     pub fn upsert(&mut self, point: VolumePoint) {
-        let clamped = VolumePoint {
-            time_ms: point.time_ms,
-            volume: point.volume.clamp(MIN_ENVELOPE_VOLUME, MAX_ENVELOPE_VOLUME),
-            curve: point.curve,
-        };
+        let clamped = VolumePoint { time_ms: point.time_ms, volume: point.volume.clamp(MIN_ENVELOPE_VOLUME, MAX_ENVELOPE_VOLUME), curve: point.curve };
         match self.points.binary_search_by_key(&clamped.time_ms, |p| p.time_ms) {
             Ok(idx) => self.points[idx] = clamped,
             Err(idx) => self.points.insert(idx, clamped),
@@ -177,10 +173,7 @@ pub fn apply_envelope_to_osu(file: &OsuFile, envelope: &VolumeEnvelope) -> (OsuF
     }
 
     // Collect timestamps already covered by a timing point so we don't duplicate.
-    let mut tp_times: Vec<i64> = existing_tps
-        .iter()
-        .map(|tp| (tp.time() + offset).round() as i64)
-        .collect();
+    let mut tp_times: Vec<i64> = existing_tps.iter().map(|tp| (tp.time() + offset).round() as i64).collect();
     tp_times.sort_unstable();
     tp_times.dedup();
 
@@ -215,16 +208,10 @@ pub fn apply_envelope_to_osu(file: &OsuFile, envelope: &VolumeEnvelope) -> (OsuF
         let sample_set = sample_pt.map_or(0, |sp| sample_set_code(sp.bank.as_str()));
         let sample_index = sample_pt.map_or(0, |sp| sp.custom_sample_bank.max(0));
         let dp = cp.difficulty_point_at(t_ms as f64);
-        let beat_length = if dp.slider_velocity > 0.0 {
-            -100.0 / dp.slider_velocity
-        } else {
-            -100.0
-        };
+        let beat_length = if dp.slider_velocity > 0.0 { -100.0 / dp.slider_velocity } else { -100.0 };
         let effects = active_effects(&existing_tps, t_ms as f64 - offset);
         let raw_time = (t_ms as f64 - offset).round() as i64;
-        let line = format!(
-            "{raw_time},{beat_length:.6},4,{sample_set},{sample_index},{target_vol},0,{effects}"
-        );
+        let line = format!("{raw_time},{beat_length:.6},4,{sample_set},{sample_index},{target_vol},0,{effects}");
         out.insert_green_line(&line);
         tp_times.push(t_ms);
         tp_times.sort_unstable();
@@ -236,11 +223,7 @@ pub fn apply_envelope_to_osu(file: &OsuFile, envelope: &VolumeEnvelope) -> (OsuF
 }
 
 fn active_effects(tps: &[TimingPoint], raw_time: f64) -> i32 {
-    tps.iter()
-        .rev()
-        .find(|tp| tp.time() <= raw_time)
-        .and_then(TimingPoint::effects)
-        .unwrap_or(0)
+    tps.iter().rev().find(|tp| tp.time() <= raw_time).and_then(TimingPoint::effects).unwrap_or(0)
 }
 
 fn is_on_sloped_ramp(envelope: &VolumeEnvelope, time_ms: i64) -> bool {
@@ -284,11 +267,7 @@ mod tests {
 
     #[test]
     fn linear_ramp_and_step_hold_evaluate_and_clamp_correctly() {
-        let env = VolumeEnvelope::new(vec![
-            pt(1000, 100, CurveKind::Linear),
-            pt(2000, 60, CurveKind::Step),
-            pt(3000, 80, CurveKind::Linear),
-        ]);
+        let env = VolumeEnvelope::new(vec![pt(1000, 100, CurveKind::Linear), pt(2000, 60, CurveKind::Step), pt(3000, 80, CurveKind::Linear)]);
         assert_eq!(env.at(0.0), 100.0);
         assert!((env.at(1500.0) - 80.0).abs() < 1e-6);
         assert_eq!(env.at(2500.0), 60.0);
@@ -363,10 +342,7 @@ mod tests {
             "256,192,2000,1,0,0:0:0:0:\r\n",
         );
         let file = OsuFile::read(raw.as_bytes().to_vec()).file;
-        let env = VolumeEnvelope::new(vec![
-            pt(1000, 100, CurveKind::Linear),
-            pt(2000, 50, CurveKind::Step),
-        ]);
+        let env = VolumeEnvelope::new(vec![pt(1000, 100, CurveKind::Linear), pt(2000, 50, CurveKind::Step)]);
         let (patched, changed) = apply_envelope_to_osu(&file, &env);
         assert!(changed >= 2, "expected ramp & endpoint green lines");
         assert_eq!(patched.hit_objects().len(), 3, "hit objects unchanged");

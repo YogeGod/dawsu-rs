@@ -13,8 +13,8 @@ body:
     id: version
     attributes:
       label: dawsu! version
-      description: Found in Preferences → Updates or the installer/ZIP filename (for example `1.7.0-alpha.2`).
-      placeholder: "v1.7.0-alpha.2"
+      description: Found in Preferences → Updates or the installer/ZIP filename (for example `1.8.0-alpha.1`).
+      placeholder: "v1.8.0-alpha.1"
     validations:
       required: true
 

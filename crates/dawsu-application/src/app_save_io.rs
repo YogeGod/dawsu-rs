@@ -1,11 +1,9 @@
 use crate::document::{PrepareSaveInput, last_written, prepare_save};
 use crate::{
-    Application, DEFAULT_SONG_OFFSET_MS, Document, ExportSettings, JobProgress, JobResult, Loaded,
-    MIN_ZOOM, ManiaImportReport, MidiImportOptions, MidiImportOutcome, OpenSource, OutputProblem,
-    PendingSave, RecoveryOffer, ReloadPreserve, SampleHealthReport, SnapshotPreview, gain_recovery,
-    generate_receipt, keysound_session, lane_name, midi_import, midi_record, mixes,
-    original_snapshot, output, pending, project, recovery, refusals, roll_back, safe_child,
-    sample_checks, sample_path, sample_watch, sound_sets, sweep, unwritten, vst3,
+    Application, DEFAULT_SONG_OFFSET_MS, Document, ExportSettings, JobProgress, JobResult, Loaded, MIN_ZOOM, ManiaImportReport, MidiImportOptions,
+    MidiImportOutcome, OpenSource, OutputProblem, PendingSave, RecoveryOffer, ReloadPreserve, SampleHealthReport, SnapshotPreview, gain_recovery,
+    generate_receipt, keysound_session, lane_name, midi_import, midi_record, mixes, original_snapshot, output, pending, project, recovery, refusals, roll_back,
+    safe_child, sample_checks, sample_path, sample_watch, sound_sets, sweep, unwritten, vst3,
 };
 use dawsu_audio::{AudioClip, AudioEngine};
 use dawsu_editor::transport::BookmarkList;
@@ -21,11 +19,7 @@ impl Application {
     /// Writes the last completed state, even if the live editor was interrupted mid-edit. Once
     /// it is on disk, this session's timed copy is removed, so one card is left.
     pub fn write_recovery_copy(&mut self) -> Result<Option<RecoveryOffer>, String> {
-        let result = self
-            .checkpoint
-            .as_ref()
-            .map(|copy| copy.write(&self.data_root))
-            .transpose();
+        let result = self.checkpoint.as_ref().map(|copy| copy.write(&self.data_root)).transpose();
         if let Ok(Some(_)) = &result {
             self.drop_autosave();
         }
@@ -88,22 +82,14 @@ impl Application {
                 }
                 // Tests hold the writer here, past the cancel check, to race it against a drop.
                 #[cfg(test)]
-                while hold.as_ref().is_some_and(|hold| hold.load(Ordering::Relaxed))
-                    && !worker_cancel.load(Ordering::Relaxed)
-                {
+                while hold.as_ref().is_some_and(|hold| hold.load(Ordering::Relaxed)) && !worker_cancel.load(Ordering::Relaxed) {
                     std::thread::sleep(std::time::Duration::from_millis(1));
                 }
                 Ok(())
             });
             let _ = send.send(result);
         });
-        self.autosave_job = Some(recovery::AutosaveJob {
-            cancel,
-            rx,
-            handle: Some(handle),
-            generation: self.autosave_generation,
-            key,
-        });
+        self.autosave_job = Some(recovery::AutosaveJob { cancel, rx, handle: Some(handle), generation: self.autosave_generation, key });
     }
 
     /// Takes the writer's answer: a new copy replaces the one before it, which is removed only
@@ -348,11 +334,7 @@ impl Application {
     ) -> Option<project::SessionSettings> {
         let document = self.document.as_ref()?;
         Some(project::SessionSettings {
-            unanchored: saved_hits.or_else(|| {
-                self.project
-                    .as_ref()
-                    .and_then(|p| p.settings.unanchored.clone())
-            }),
+            unanchored: saved_hits.or_else(|| self.project.as_ref().and_then(|p| p.settings.unanchored.clone())),
             song_offset: self.song_offset,
             locator_left: self.locator_left,
             locator_right: Some(self.locator_right),
@@ -360,28 +342,18 @@ impl Application {
             zoom: Some(self.zoom),
             row_height: Some(self.row_height),
             view_start: document.composer.view_start,
-            bookmarks: document.bookmark_override.then(|| {
-                document.bookmarks.items().iter().map(|mark| project::ProjectBookmark {
-                    time: mark.time.ms(),
-                    label: mark.label.clone(),
-                }).collect()
-            }),
+            bookmarks: document
+                .bookmark_override
+                .then(|| document.bookmarks.items().iter().map(|mark| project::ProjectBookmark { time: mark.time.ms(), label: mark.label.clone() }).collect()),
             lane_layout: document.lane_layout.clone(),
             hidden_lanes: {
-                let items: std::collections::BTreeSet<_> = document.composer.hitsounds()
-                    .hidden_lanes().map(project::lane_key).collect();
-                (!items.is_empty()
-                    || self.project.as_ref().is_some_and(|p| {
-                        p.has_saved_file || p.settings.hidden_lanes.is_some()
-                    }))
-                .then_some(items)
+                let items: std::collections::BTreeSet<_> = document.composer.hitsounds().hidden_lanes().map(project::lane_key).collect();
+                (!items.is_empty() || self.project.as_ref().is_some_and(|p| p.has_saved_file || p.settings.hidden_lanes.is_some())).then_some(items)
             },
             hs_mode: Some(document.hs_mode),
             starter_mode: document.starter_mode,
             snap_mode: Some(document.composer.snap_mode.into()),
-            hs_circle_ownership: saved_ownership.unwrap_or_else(|| {
-                self.project.as_ref().and_then(|p| p.settings.hs_circle_ownership.clone())
-            }),
+            hs_circle_ownership: saved_ownership.unwrap_or_else(|| self.project.as_ref().and_then(|p| p.settings.hs_circle_ownership.clone())),
             gain_recovery: self.project.as_ref().and_then(|p| p.settings.gain_recovery.clone()),
             unwritten: self.project.as_ref().and_then(|p| p.settings.unwritten.clone()),
             sound_sets: self.project.as_ref().and_then(|p| p.settings.sound_sets.clone()),
@@ -401,20 +373,12 @@ impl Application {
                         state_b64: self.drum_vst_state_b64.clone(),
                     })
                     .or_else(|| self.drum_vst_saved.clone())
-                    .or_else(|| {
-                        self.project
-                            .as_ref()
-                            .and_then(|p| p.settings.drum_vst.clone())
-                    })
+                    .or_else(|| self.project.as_ref().and_then(|p| p.settings.drum_vst.clone()))
             }),
             drum_map_json: document.drum_map_json.clone(),
             drum_view_enabled: document.drum_view_enabled,
-            mixer_fx: (!self.mixer_fx.session().is_empty())
-                .then(|| self.mixer_fx.session().clone()),
-            drum_stem_path: self
-                .drum_stem_path
-                .as_ref()
-                .map(|p| p.to_string_lossy().into_owned()),
+            mixer_fx: (!self.mixer_fx.session().is_empty()).then(|| self.mixer_fx.session().clone()),
+            drum_stem_path: self.drum_stem_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
             hit_colors: crate::colors::collect_project_hit_colors(document.composer.hitsounds()),
         })
     }
@@ -426,8 +390,7 @@ impl Application {
         saved_ownership: Option<Option<project::HsCircleOwnership>>,
         saved_drum_vst: Option<Option<project::DrumVstSession>>,
     ) -> Result<(), String> {
-        let settings =
-            self.session_settings(saved_hits, saved_slots, saved_ownership, saved_drum_vst);
+        let settings = self.session_settings(saved_hits, saved_slots, saved_ownership, saved_drum_vst);
         if let (Some(project), Some(settings)) = (&mut self.project, settings) {
             project.save(settings).map_err(|e| format!("Saving session settings: {e}"))?;
         }
@@ -443,10 +406,7 @@ impl Application {
         let result = std::fs::create_dir_all(root)
             .map_err(|e| e.to_string())
             .and_then(|_| serde_json::to_vec_pretty(&self.preferences).map_err(|e| e.to_string()))
-            .and_then(|bytes| {
-                dawsu_foundation::safe_write::write_new(&root.join("preferences.json"), &bytes)
-                    .map_err(|e| e.to_string())
-            });
+            .and_then(|bytes| dawsu_foundation::safe_write::write_new(&root.join("preferences.json"), &bytes).map_err(|e| e.to_string()));
         if let Err(e) = result {
             self.error = Some(e);
         }
@@ -464,10 +424,7 @@ impl Application {
         let document = self.document.as_mut().ok_or("Open a difficulty first.")?;
         let outcome = midi_import::apply_midi_import(&mut document.composer, options, drum_map)?;
         self.refresh_recovery_edit();
-        self.status = format!(
-            "Imported {} MIDI hits ({} skipped).",
-            outcome.added, outcome.skipped
-        );
+        self.status = format!("Imported {} MIDI hits ({} skipped).", outcome.added, outcome.skipped);
         self.bump_view_revision();
         Ok(outcome)
     }
@@ -476,82 +433,64 @@ impl Application {
     /// timeline as one single Undo step.
     pub fn import_mania_hitsound_diff(&mut self, path: &Path) -> Result<ManiaImportReport, String> {
         if self.busy {
-            return Err(
-                "Wait for the current job to finish before importing mania hitsounds.".into(),
-            );
+            return Err("Wait for the current job to finish before importing mania hitsounds.".into());
         }
         if self.document.is_none() {
             return Err("Open a difficulty first.".into());
         }
-        let bytes = std::fs::read(path)
-            .map_err(|e| format!("Could not read mania hitsound file: {e}"))?;
+        let bytes = std::fs::read(path).map_err(|e| format!("Could not read mania hitsound file: {e}"))?;
         let hits = dawsu_hitsounding::mania_import::parse_mania_hitsounds_bytes(&bytes)?;
         if hits.is_empty() {
             self.status = "No hitsounds found in that mania difficulty.".into();
             self.bump_view_revision();
-            return Ok(ManiaImportReport {
-                hits_imported: 0,
-                lanes_touched: 0,
-                lanes_added: 0,
-                matched_moments: 0,
-                created_moments: 0,
-            });
+            return Ok(ManiaImportReport { hits_imported: 0, lanes_touched: 0, lanes_added: 0, matched_moments: 0, created_moments: 0 });
         }
 
         const MATCH_TOLERANCE_MS: f64 = 5.0;
         let document = self.document.as_mut().ok_or("Open a difficulty first.")?;
-        let existing_lanes: std::collections::BTreeSet<SampleIdentity> = document
-            .composer
-            .hitsounds()
-            .lanes()
-            .iter()
-            .map(|l| l.identity.clone())
-            .collect();
-        let mut touched_lanes: std::collections::BTreeSet<SampleIdentity> =
-            std::collections::BTreeSet::new();
+        let existing_lanes: std::collections::BTreeSet<SampleIdentity> = document.composer.hitsounds().lanes().iter().map(|l| l.identity.clone()).collect();
+        let mut touched_lanes: std::collections::BTreeSet<SampleIdentity> = std::collections::BTreeSet::new();
         let mut matched_moments = 0usize;
         let mut created_moments = 0usize;
         let hits_imported = hits.len();
 
-        document
-            .composer
-            .apply("Import mania hitsounds", |h| {
-                for hit in &hits {
-                    touched_lanes.insert(hit.lane.clone());
-                    let existing_moment = h
-                        .moments()
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, m)| (m.time().ms() - hit.time_ms).abs() <= MATCH_TOLERANCE_MS)
-                        .min_by(|(_, a), (_, b)| {
-                            let da = (a.time().ms() - hit.time_ms).abs();
-                            let db = (b.time().ms() - hit.time_ms).abs();
-                            da.total_cmp(&db).then_with(|| {
-                                let a_loose = matches!(a.place(), dawsu_hitsounding::Place::NoObject);
-                                let b_loose = matches!(b.place(), dawsu_hitsounding::Place::NoObject);
-                                a_loose.cmp(&b_loose)
-                            })
+        document.composer.apply("Import mania hitsounds", |h| {
+            for hit in &hits {
+                touched_lanes.insert(hit.lane.clone());
+                let existing_moment = h
+                    .moments()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| (m.time().ms() - hit.time_ms).abs() <= MATCH_TOLERANCE_MS)
+                    .min_by(|(_, a), (_, b)| {
+                        let da = (a.time().ms() - hit.time_ms).abs();
+                        let db = (b.time().ms() - hit.time_ms).abs();
+                        da.total_cmp(&db).then_with(|| {
+                            let a_loose = matches!(a.place(), dawsu_hitsounding::Place::NoObject);
+                            let b_loose = matches!(b.place(), dawsu_hitsounding::Place::NoObject);
+                            a_loose.cmp(&b_loose)
                         })
-                        .map(|(i, _)| dawsu_hitsounding::MomentId(i));
+                    })
+                    .map(|(i, _)| dawsu_hitsounding::MomentId(i));
 
-                    let moment = match existing_moment {
-                        Some(id) => {
-                            matched_moments += 1;
-                            id
-                        }
-                        None => {
-                            created_moments += 1;
-                            h.add_moment(SongTime::from_ms(hit.time_ms), hit.volume)
-                        }
-                    };
-
-                    if h.moment(moment).has_hit(&hit.lane) {
-                        h.set_hit_volume(moment, &hit.lane, hit.volume);
-                    } else {
-                        h.add_hit_with_volume(moment, hit.lane.clone(), hit.volume);
+                let moment = match existing_moment {
+                    Some(id) => {
+                        matched_moments += 1;
+                        id
                     }
+                    None => {
+                        created_moments += 1;
+                        h.add_moment(SongTime::from_ms(hit.time_ms), hit.volume)
+                    }
+                };
+
+                if h.moment(moment).has_hit(&hit.lane) {
+                    h.set_hit_volume(moment, &hit.lane, hit.volume);
+                } else {
+                    h.add_hit_with_volume(moment, hit.lane.clone(), hit.volume);
                 }
-            });
+            }
+        });
 
         let mut lanes_added = 0usize;
         for lane in &touched_lanes {
@@ -574,25 +513,13 @@ impl Application {
             if lanes_touched == 1 { "lane" } else { "lanes" },
         );
         self.bump_view_revision();
-        Ok(ManiaImportReport {
-            hits_imported,
-            lanes_touched,
-            lanes_added,
-            matched_moments,
-            created_moments,
-        })
+        Ok(ManiaImportReport { hits_imported, lanes_touched, lanes_added, matched_moments, created_moments })
     }
 
     /// Exports the active document's hitsounds (and any keysound tracks) to a Standard MIDI File.
     pub fn export_midi(&self, path: &Path) -> Result<usize, String> {
         let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
-        let bpm = document
-            .composer
-            .tempo
-            .sections()
-            .first()
-            .map(|s| 60_000.0 / s.beat_length_ms)
-            .unwrap_or(120.0);
+        let bpm = document.composer.tempo.sections().first().map(|s| 60_000.0 / s.beat_length_ms).unwrap_or(120.0);
         let ks = (!self.keysounds.document.tracks.is_empty()).then_some(&self.keysounds);
         midi_import::export_midi_file(path, &document.composer, bpm, ks)
     }
@@ -611,24 +538,13 @@ impl Application {
             if (!notes.is_empty() || !taps.is_empty())
                 && let Some(doc) = self.document.as_mut()
             {
-                committed_hits = midi_record::commit_retrospective_to_composer(
-                    &notes,
-                    &taps,
-                    &mut doc.composer,
-                    drum_map,
-                    snap_divisor,
-                )?;
+                committed_hits = midi_record::commit_retrospective_to_composer(&notes, &taps, &mut doc.composer, drum_map, snap_divisor)?;
             }
         } else {
             if !notes.is_empty()
                 && let Some(doc) = self.document.as_mut()
             {
-                committed_hits += midi_record::commit_to_composer(
-                    &notes,
-                    &mut doc.composer,
-                    drum_map,
-                    snap_divisor,
-                )?;
+                committed_hits += midi_record::commit_to_composer(&notes, &mut doc.composer, drum_map, snap_divisor)?;
             }
             if !taps.is_empty()
                 && let Some(doc) = self.document.as_mut()
@@ -650,8 +566,7 @@ impl Application {
                 .or_else(|| self.keysounds.document.tracks.first().map(|t| t.id));
             if let Some(tid) = target_tid {
                 let before = self.keysounds.document.clone();
-                let ks_added =
-                    midi_record::commit_to_keysounds(&notes, &mut self.keysounds, tid, 200.0);
+                let ks_added = midi_record::commit_to_keysounds(&notes, &mut self.keysounds, tid, 200.0);
                 if ks_added > 0 {
                     self.keysound_history.record(before);
                     self.keysound_history.active_track_id = Some(tid);
@@ -660,10 +575,7 @@ impl Application {
             }
         }
 
-        Ok(midi_record::RetrospectiveCaptureStatus {
-            committed_hits,
-            committed_keysounds,
-        })
+        Ok(midi_record::RetrospectiveCaptureStatus { committed_hits, committed_keysounds })
     }
 
     fn monitor_live_midi_note(&self, pitch: u8, velocity: u8) {
@@ -706,18 +618,12 @@ impl Application {
         if notes.is_empty() && taps.is_empty() {
             self.status = "Nothing recent in retrospective buffer.".into();
             self.bump_view_revision();
-            return Ok(midi_record::RetrospectiveCaptureStatus {
-                committed_hits: 0,
-                committed_keysounds: 0,
-            });
+            return Ok(midi_record::RetrospectiveCaptureStatus { committed_hits: 0, committed_keysounds: 0 });
         }
         let summary = self.commit_captured_midi_and_taps(notes, taps, drum_map, snap_divisor, true)?;
         let total = summary.committed_hits.max(summary.committed_keysounds);
         self.status = if total > 0 {
-            format!(
-                "Captured {total} retrospective hit{}. Press Ctrl+Z to undo.",
-                if total == 1 { "" } else { "s" }
-            )
+            format!("Captured {total} retrospective hit{}. Press Ctrl+Z to undo.", if total == 1 { "" } else { "s" })
         } else {
             "No matching lanes for buffered retrospective events.".into()
         };
@@ -737,32 +643,17 @@ impl Application {
             let port_name = self.midi_recorder.port_name.clone();
             let notes = if self.midi_recorder.armed {
                 let snap = self.clock_snapshot();
-                self.midi_recorder.disarm_with_snapshot(
-                    snap,
-                    self.position_ms(),
-                    self.is_playing(),
-                    self.playback_speed,
-                )
+                self.midi_recorder.disarm_with_snapshot(snap, self.position_ms(), self.is_playing(), self.playback_speed)
             } else {
                 Vec::new()
             };
             self.tap_recording_armed = false;
             let taps = std::mem::take(&mut self.tap_recorded_hits);
-            let summary =
-                self.commit_captured_midi_and_taps(notes, taps, drum_map, snap_divisor, false)?;
+            let summary = self.commit_captured_midi_and_taps(notes, taps, drum_map, snap_divisor, false)?;
             let committed = summary.committed_hits.max(summary.committed_keysounds);
-            self.status = if committed > 0 {
-                format!("Recorded {committed} hits.")
-            } else {
-                "Recording stopped.".into()
-            };
+            self.status = if committed > 0 { format!("Recorded {committed} hits.") } else { "Recording stopped.".into() };
             self.bump_view_revision();
-            return Ok(midi_record::MidiRecordStatus {
-                armed: false,
-                port_name,
-                buffered_notes: 0,
-                committed_notes: committed,
-            });
+            return Ok(midi_record::MidiRecordStatus { armed: false, port_name, buffered_notes: 0, committed_notes: committed });
         }
         let port_name = self.midi_recorder.arm(port_index)?;
         self.tap_recording_armed = true;
@@ -772,12 +663,7 @@ impl Application {
             None => "Tap recording armed. Press Space and tap A–L or Numpad 1–9.".into(),
         };
         self.bump_view_revision();
-        Ok(midi_record::MidiRecordStatus {
-            armed: true,
-            port_name,
-            buffered_notes: 0,
-            committed_notes: 0,
-        })
+        Ok(midi_record::MidiRecordStatus { armed: true, port_name, buffered_notes: 0, committed_notes: 0 })
     }
 
     /// True while live keyboard tap-recording (or MIDI recording) is armed.
@@ -798,36 +684,25 @@ impl Application {
         }
         let pos_ms = self.position_ms().max(0.0);
         let armed = self.tap_recording_armed();
-        let Some((audition_row, primary, recorded_lane, volume)) =
-            self.document.as_ref().and_then(|d| {
-                let members: Vec<usize> = self
-                    .drum_row_groups
-                    .as_ref()
-                    .and_then(|g| g.members_for_row(row))
-                    .map(|rows| rows.to_vec())
-                    .filter(|v| !v.is_empty())
-                    .unwrap_or_else(|| vec![row]);
-                let primary_row = members[0];
-                let primary = d.composer.lanes.get(primary_row)?.clone();
-                let vol = d.composer.insert_volume.clamp(1, 100);
-                let recorded = if armed && members.len() > 1 {
-                    let member_ids: Vec<SampleIdentity> = members
-                        .iter()
-                        .filter_map(|&r| d.composer.lanes.get(r).cloned())
-                        .collect();
-                    crate::drum_editing::choose_member_lane(
-                        d.composer.hitsounds(),
-                        &d.file,
-                        pos_ms,
-                        &member_ids,
-                        Some(&primary),
-                    )
-                } else {
-                    primary.clone()
-                };
-                Some((primary_row, primary, recorded, vol))
-            })
-        else {
+        let Some((audition_row, primary, recorded_lane, volume)) = self.document.as_ref().and_then(|d| {
+            let members: Vec<usize> = self
+                .drum_row_groups
+                .as_ref()
+                .and_then(|g| g.members_for_row(row))
+                .map(|rows| rows.to_vec())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| vec![row]);
+            let primary_row = members[0];
+            let primary = d.composer.lanes.get(primary_row)?.clone();
+            let vol = d.composer.insert_volume.clamp(1, 100);
+            let recorded = if armed && members.len() > 1 {
+                let member_ids: Vec<SampleIdentity> = members.iter().filter_map(|&r| d.composer.lanes.get(r).cloned()).collect();
+                crate::drum_editing::choose_member_lane(d.composer.hitsounds(), &d.file, pos_ms, &member_ids, Some(&primary))
+            } else {
+                primary.clone()
+            };
+            Some((primary_row, primary, recorded, vol))
+        }) else {
             return false;
         };
         if self.active_lane != audition_row {
@@ -835,11 +710,7 @@ impl Application {
             self.bump_view_revision();
         }
         self.audition_lane(&primary, volume as f32 / 100.0);
-        let tap = midi_record::RecordedTap {
-            time_ms: pos_ms,
-            lane: recorded_lane,
-            volume,
-        };
+        let tap = midi_record::RecordedTap { time_ms: pos_ms, lane: recorded_lane, volume };
         if armed {
             self.tap_recorded_hits.push(tap);
             self.bump_view_revision();
@@ -859,10 +730,7 @@ impl Application {
         match self.commit_captured_midi_and_taps(Vec::new(), taps, None, None, false) {
             Ok(summary) => {
                 let n = summary.committed_hits;
-                self.status = format!(
-                    "Recorded {n} tap{}. Still armed: play again for another pass, Ctrl+Z to undo this one.",
-                    if n == 1 { "" } else { "s" }
-                );
+                self.status = format!("Recorded {n} tap{}. Still armed: play again for another pass, Ctrl+Z to undo this one.", if n == 1 { "" } else { "s" });
             }
             Err(error) => self.error = Some(error),
         }
@@ -876,12 +744,7 @@ impl Application {
             self.tap_recording_armed = false;
             let notes = if self.midi_recorder.armed {
                 let snap = self.clock_snapshot();
-                self.midi_recorder.disarm_with_snapshot(
-                    snap,
-                    self.position_ms(),
-                    self.is_playing(),
-                    self.playback_speed,
-                )
+                self.midi_recorder.disarm_with_snapshot(snap, self.position_ms(), self.is_playing(), self.playback_speed)
             } else {
                 Vec::new()
             };
@@ -889,29 +752,18 @@ impl Application {
             let summary = self.commit_captured_midi_and_taps(notes, taps, None, None, false)?;
             let committed = summary.committed_hits.max(summary.committed_keysounds);
             self.status = if committed > 0 {
-                format!(
-                    "Recorded {committed} tap{}. Press Ctrl+Z to undo.",
-                    if committed == 1 { "" } else { "s" }
-                )
+                format!("Recorded {committed} tap{}. Press Ctrl+Z to undo.", if committed == 1 { "" } else { "s" })
             } else {
                 "Tap recording stopped.".into()
             };
             self.bump_view_revision();
-            return Ok(midi_record::TapRecordStatus {
-                armed: false,
-                buffered_taps: 0,
-                committed_taps: committed,
-            });
+            return Ok(midi_record::TapRecordStatus { armed: false, buffered_taps: 0, committed_taps: committed });
         }
         self.tap_recording_armed = true;
         self.tap_recorded_hits.clear();
         self.status = "Tap recording armed. Press Space and tap A–L or Numpad 1–9.".into();
         self.bump_view_revision();
-        Ok(midi_record::TapRecordStatus {
-            armed: true,
-            buffered_taps: 0,
-            committed_taps: 0,
-        })
+        Ok(midi_record::TapRecordStatus { armed: true, buffered_taps: 0, committed_taps: 0 })
     }
 
     pub fn set_reload_osu_after_save(&mut self, enabled: bool) {
@@ -938,22 +790,12 @@ impl Application {
     }
 
     /// Parses and inspects an `.sfz` or `.sf2` SoundFont file, caching it for fast playback.
-    pub fn inspect_soundfont_file(
-        &mut self,
-        path: &Path,
-    ) -> Result<dawsu_audio_instruments::SamplerSummary, String> {
+    pub fn inspect_soundfont_file(&mut self, path: &Path) -> Result<dawsu_audio_instruments::SamplerSummary, String> {
         keysound_session::inspect_soundfont(self, path)
     }
 
     /// Renders and auditions one note from an `.sfz` or `.sf2` SoundFont file.
-    pub fn audition_soundfont_note(
-        &mut self,
-        path: &Path,
-        preset_index: usize,
-        pitch: u8,
-        velocity: u8,
-        duration_ms: f64,
-    ) -> Result<(), String> {
+    pub fn audition_soundfont_note(&mut self, path: &Path, preset_index: usize, pitch: u8, velocity: u8, duration_ms: f64) -> Result<(), String> {
         keysound_session::audition_soundfont_note(self, path, preset_index, pitch, velocity, duration_ms)
     }
 
@@ -984,9 +826,10 @@ impl Application {
         let ch = (self.keysounds.document.tracks.len() % 15) as u8;
         let id = self.keysounds.document.add_track(name, ch, false);
         if let Some(plugin) = vst3_plugin_name
-            && let Some(track) = self.keysounds.document.tracks.iter_mut().find(|t| t.id == id) {
-                track.instrument.name = plugin.to_string();
-            }
+            && let Some(track) = self.keysounds.document.tracks.iter_mut().find(|t| t.id == id)
+        {
+            track.instrument.name = plugin.to_string();
+        }
         id
     }
 
@@ -1048,11 +891,7 @@ impl Application {
     }
 
     pub fn preview_revert_mapset_to_original(&self) -> Result<SnapshotPreview, String> {
-        let path = self
-            .document
-            .as_ref()
-            .map(|d| &d.path)
-            .ok_or("Open a difficulty first.")?;
+        let path = self.document.as_ref().map(|d| &d.path).ok_or("Open a difficulty first.")?;
         let folder = path.parent().ok_or("Missing mapset folder.")?;
         original_snapshot::preview(&self.data_root, folder)
     }
@@ -1061,21 +900,14 @@ impl Application {
         if self.busy || self.is_stroke_open() {
             return Err("Finish the current operation before reverting the mapset.".into());
         }
-        let path = self
-            .document
-            .as_ref()
-            .map(|d| d.path.clone())
-            .ok_or("Open a difficulty first.")?;
+        let path = self.document.as_ref().map(|d| d.path.clone()).ok_or("Open a difficulty first.")?;
         let folder = path.parent().ok_or("Missing mapset folder.")?.to_path_buf();
         let restored = original_snapshot::restore_with_options(&self.data_root, &folder, include_deleted)?;
         self.pending_open = None;
         self.revert_requested = false;
         self.start_open(OpenSource::Map(path), false);
         self.sweep_after_open = true;
-        self.can_undo_revert.store(
-            original_snapshot::has_pre_revert_backup(&self.data_root, &folder),
-            Ordering::Relaxed,
-        );
+        self.can_undo_revert.store(original_snapshot::has_pre_revert_backup(&self.data_root, &folder), Ordering::Relaxed);
         self.status = format!("Reverted {restored} mapset file(s) to original snapshot (pre-revert backup saved).");
         self.bump_view_revision();
         Ok(restored)
@@ -1085,11 +917,7 @@ impl Application {
         if self.busy || self.is_stroke_open() {
             return Err("Finish the current operation before undoing the revert.".into());
         }
-        let path = self
-            .document
-            .as_ref()
-            .map(|d| d.path.clone())
-            .ok_or("Open a difficulty first.")?;
+        let path = self.document.as_ref().map(|d| d.path.clone()).ok_or("Open a difficulty first.")?;
         let folder = path.parent().ok_or("Missing mapset folder.")?.to_path_buf();
         let restored = original_snapshot::undo_revert(&self.data_root, &folder)?;
         self.pending_open = None;
@@ -1136,10 +964,7 @@ impl Application {
             return;
         };
         let path = d.path.clone();
-        let song_path = d
-            .file
-            .general("AudioFilename")
-            .and_then(|name| d.path.parent().and_then(|folder| safe_child(folder, &name).ok()));
+        let song_path = d.file.general("AudioFilename").and_then(|name| d.path.parent().and_then(|folder| safe_child(folder, &name).ok()));
         let preserve = ReloadPreserve {
             position_ms: self.position_ms(),
             view_start: d.composer.view_start,
@@ -1163,12 +988,7 @@ impl Application {
         self.start_open_inner(source, keep_settings, None);
     }
 
-    pub(crate) fn start_open_inner(
-        &mut self,
-        source: OpenSource,
-        keep_settings: bool,
-        preserve: Option<ReloadPreserve>,
-    ) {
+    pub(crate) fn start_open_inner(&mut self, source: OpenSource, keep_settings: bool, preserve: Option<ReloadPreserve>) {
         // A cleanup the last Save started finishes before the difficulty changes.
         self.poll_sweep(true);
         self.sweep_after_open = false;
@@ -1216,11 +1036,7 @@ impl Application {
             .persist_preferences
             .then(|| std::env::var_os("LOCALAPPDATA"))
             .flatten()
-            .map(|base| {
-                PathBuf::from(base)
-                    .join("OsuHitsoundEditor")
-                    .join("projects")
-            });
+            .map(|base| PathBuf::from(base).join("OsuHitsoundEditor").join("projects"));
         let (send, receive) = mpsc::channel();
         self.jobs = Some(receive);
         self.busy = true;
@@ -1240,72 +1056,33 @@ impl Application {
                         let copy = recovery::read_copy(&path)?;
                         (copy.source().to_owned(), Some(copy))
                     }
-                    OpenSource::Practice => (
-                        crate::practice::materialize_practice_mapset(outgoing_mapset.as_deref())?,
-                        None,
-                    ),
+                    OpenSource::Practice => (crate::practice::materialize_practice_mapset(outgoing_mapset.as_deref())?, None),
                 };
-                let path = if path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("osz"))
-                {
+                let path = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osz")) {
                     std::fs::create_dir_all(&imports).map_err(|e| e.to_string())?;
-                    match dawsu_osu_format::import_osz(
-                        &path,
-                        &imports,
-                        Default::default(),
-                        &|| cancel.load(Ordering::Relaxed),
-                        &mut |_, _| {},
-                    )
-                    .map_err(|e| e.to_string())?
+                    match dawsu_osu_format::import_osz(&path, &imports, Default::default(), &|| cancel.load(Ordering::Relaxed), &mut |_, _| {})
+                        .map_err(|e| e.to_string())?
                     {
-                        dawsu_osu_format::OszImport::Imported { folder } => {
-                            std::fs::read_dir(folder)
-                                .map_err(|e| e.to_string())?
-                                .filter_map(Result::ok)
-                                .map(|e| e.path())
-                                .find(|p| {
-                                    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu"))
-                                })
-                                .ok_or("Archive contains no difficulty")?
-                        }
+                        dawsu_osu_format::OszImport::Imported { folder } => std::fs::read_dir(folder)
+                            .map_err(|e| e.to_string())?
+                            .filter_map(Result::ok)
+                            .map(|e| e.path())
+                            .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")))
+                            .ok_or("Archive contains no difficulty")?,
                         other => return Err(refusals::import(&other)),
                     }
                 } else {
                     path
                 };
                 let is_practice = crate::practice::is_practice_mapset_path(&path);
-                let practice_project_root = is_practice
-                    .then(|| crate::practice::practice_project_root_for(&path))
-                    .flatten();
-                let effective_project_root = if is_practice {
-                    practice_project_root.as_deref()
-                } else {
-                    project_root.as_deref()
-                };
-                let effective_legacy_root = if is_practice {
-                    None
-                } else {
-                    legacy_root.as_deref()
-                };
-                let mut loaded = load(
-                    &path,
-                    &defaults,
-                    &data_root,
-                    &cancel,
-                    effective_project_root,
-                    effective_legacy_root,
-                    recovery,
-                )?;
+                let practice_project_root = is_practice.then(|| crate::practice::practice_project_root_for(&path)).flatten();
+                let effective_project_root = if is_practice { practice_project_root.as_deref() } else { project_root.as_deref() };
+                let effective_legacy_root = if is_practice { None } else { legacy_root.as_deref() };
+                let mut loaded = load(&path, &defaults, &data_root, &cancel, effective_project_root, effective_legacy_root, recovery)?;
                 loaded.outgoing_keep = outgoing_mapset.filter(|_| !outgoing_had_autosave).and_then(|mapset| {
-                    let outgoing_practice_root = crate::practice::is_practice_mapset_path(&mapset)
-                        .then(|| crate::practice::practice_project_root_for(&mapset))
-                        .flatten();
-                    let outgoing_project_root = if outgoing_practice_root.is_some() {
-                        outgoing_practice_root.as_deref()
-                    } else {
-                        project_root.as_deref()
-                    };
+                    let outgoing_practice_root =
+                        crate::practice::is_practice_mapset_path(&mapset).then(|| crate::practice::practice_project_root_for(&mapset)).flatten();
+                    let outgoing_project_root = if outgoing_practice_root.is_some() { outgoing_practice_root.as_deref() } else { project_root.as_deref() };
                     recorded_pending(outgoing_project_root, &data_root, &mapset)
                 });
                 Ok(loaded)
@@ -1313,11 +1090,7 @@ impl Application {
             let _ = send.send(JobResult::Open(outgoing, keep_settings, preserve, result.map(Box::new)));
             // Housekeeping of dawsu!'s data folder, after the open so it never delays it.
             pending::prune_kept_copies(&data_root, project_root.as_deref(), pending::PRUNE_MIN_AGE);
-            pending::cap_removed_samples(
-                &data_root,
-                std::time::Duration::from_secs(pending::REMOVED_SAMPLES_DAYS * 24 * 3600),
-                pending::REMOVED_SAMPLES_BYTES,
-            );
+            pending::cap_removed_samples(&data_root, std::time::Duration::from_secs(pending::REMOVED_SAMPLES_DAYS * 24 * 3600), pending::REMOVED_SAMPLES_BYTES);
         });
     }
     pub fn cancel_job(&mut self) {
@@ -1333,9 +1106,7 @@ impl Application {
         self.bump_view_revision();
     }
     pub fn collect_retired_audio(&self) -> bool {
-        self.audio
-            .as_ref()
-            .is_some_and(AudioEngine::collect_retired)
+        self.audio.as_ref().is_some_and(AudioEngine::collect_retired)
     }
 
     pub(crate) fn track_progress(&mut self, label: &'static str) -> JobProgress {
@@ -1359,24 +1130,15 @@ impl Application {
         self.poll_stem_separation();
         self.poll_async_jobs();
         let clock_snap = self.clock_snapshot();
-        let midi_events = self.midi_recorder.poll_with_snapshot(
-            clock_snap,
-            self.position_ms(),
-            self.is_playing(),
-            self.playback_speed,
-            std::time::Instant::now(),
-        );
+        let midi_events =
+            self.midi_recorder.poll_with_snapshot(clock_snap, self.position_ms(), self.is_playing(), self.playback_speed, std::time::Instant::now());
         if let Some(err) = self.midi_recorder.listener.last_error.take() {
             self.status = err;
             self.bump_view_revision();
         }
         if !self.busy {
             for ev in midi_events {
-                if let dawsu_audio_instruments::MidiInputEvent::NoteOn {
-                    pitch,
-                    velocity,
-                    ..
-                } = ev
+                if let dawsu_audio_instruments::MidiInputEvent::NoteOn { pitch, velocity, .. } = ev
                     && velocity > 0
                 {
                     self.monitor_live_midi_note(pitch, velocity);
@@ -1440,10 +1202,8 @@ impl Application {
             self.bump_view_revision();
         }
         if !self.cancel.load(Ordering::Relaxed)
-            && let Some((done, total, label)) = self
-                .job_progress
-                .as_ref()
-                .and_then(|progress| progress.current.try_lock().ok().and_then(|mut c| c.take()).map(|(d, t)| (d, t, progress.label)))
+            && let Some((done, total, label)) =
+                self.job_progress.as_ref().and_then(|progress| progress.current.try_lock().ok().and_then(|mut c| c.take()).map(|(d, t)| (d, t, progress.label)))
         {
             self.status = format!("{label} {done} / {total} objects");
             self.bump_view_revision();
@@ -1452,11 +1212,9 @@ impl Application {
             Some(Ok(result)) => Some(result),
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
                 self.jobs = None;
-                self.busy = false;
+                self.busy = self.export.cleaning_up();
                 self.job_progress = None;
-                self.error = Some(
-                    "The background job stopped unexpectedly. Your open edits are kept.".into(),
-                );
+                self.error = Some("The background job stopped unexpectedly. Your open edits are kept.".into());
                 self.bump_view_revision();
                 None
             }
@@ -1465,7 +1223,7 @@ impl Application {
         if let Some(result) = result {
             self.job_progress = None;
             self.jobs = None;
-            self.busy = false;
+            self.busy = self.export.cleaning_up();
             self.bump_view_revision();
             self.mapset_overview_after_job(&result);
             match result {
@@ -1481,9 +1239,7 @@ impl Application {
                             return;
                         }
                         self.pending_open = Some(loaded.document.path);
-                        self.status =
-                            "The outgoing difficulty changed. Review your edits before switching."
-                                .into();
+                        self.status = "The outgoing difficulty changed. Review your edits before switching.".into();
                         return;
                     }
                     if keep_settings && let Err(error) = self.save_session() {
@@ -1495,10 +1251,7 @@ impl Application {
                     let is_practice = crate::practice::is_practice_mapset_path(&path);
                     let snap_flag = Arc::new(AtomicBool::new(false));
                     self.has_original_snapshot = snap_flag.clone();
-                    let has_undo = !is_practice
-                        && path
-                            .parent()
-                            .is_some_and(|folder| original_snapshot::has_pre_revert_backup(&self.data_root, folder));
+                    let has_undo = !is_practice && path.parent().is_some_and(|folder| original_snapshot::has_pre_revert_backup(&self.data_root, folder));
                     self.can_undo_revert = Arc::new(AtomicBool::new(has_undo));
                     if !is_practice && let Some(folder) = path.parent().map(Path::to_path_buf) {
                         let data_root = self.data_root.clone();
@@ -1515,8 +1268,7 @@ impl Application {
                     self.drop_autosave();
                     let keep = if had_autosave { None } else { loaded.outgoing_keep };
                     self.forget_unneeded_pending(keep);
-                    let mut checkpoint = (!is_practice || loaded.recovery.is_some())
-                        .then(|| recovery::Checkpoint::new(&loaded.document));
+                    let mut checkpoint = (!is_practice || loaded.recovery.is_some()).then(|| recovery::Checkpoint::new(&loaded.document));
                     let restored_id = match (loaded.recovery, checkpoint.as_mut()) {
                         (Some(copy), Some(checkpoint)) => Some(copy.resume(checkpoint)),
                         _ => None,
@@ -1550,9 +1302,7 @@ impl Application {
                             });
                         }
                     }
-                    let keep_song = preserve.as_ref().is_some_and(|p| {
-                        p.song_path == loaded.song_path && (self.song.is_some() || self.song_loading)
-                    });
+                    let keep_song = preserve.as_ref().is_some_and(|p| p.song_path == loaded.song_path && (self.song.is_some() || self.song_loading));
                     if !keep_song {
                         self.song_generation = self.document_generation;
                         self.waveform_revision += 1;
@@ -1609,23 +1359,12 @@ impl Application {
                         crate::preferences::remember_recent(&mut self.preferences.recent, path);
                     }
                     self.project = loaded.project;
-                    let settings = self
-                        .project
-                        .as_ref()
-                        .map(|project| project.settings.clone())
-                        .unwrap_or_default();
+                    let settings = self.project.as_ref().map(|project| project.settings.clone()).unwrap_or_default();
                     let duration = self.duration_ms();
                     self.locator_left = settings.locator_left.clamp(0.0, duration);
-                    self.locator_right = settings
-                        .locator_right
-                        .unwrap_or(duration)
-                        .clamp(0.0, duration);
+                    self.locator_right = settings.locator_right.unwrap_or(duration).clamp(0.0, duration);
                     self.cycle = settings.cycle && self.locator_left != self.locator_right;
-                    self.song_offset = if self.project.is_some() {
-                        settings.song_offset
-                    } else {
-                        DEFAULT_SONG_OFFSET_MS
-                    };
+                    self.song_offset = if self.project.is_some() { settings.song_offset } else { DEFAULT_SONG_OFFSET_MS };
                     if let Some(keep_view) = &preserve {
                         self.zoom = keep_view.zoom.clamp(MIN_ZOOM, 3.0);
                         self.row_height = keep_view.row_height.clamp(20.0, 65.0);
@@ -1653,10 +1392,7 @@ impl Application {
                         if let Some(saved_vst) = settings.drum_vst.clone() {
                             self.drum_vst_saved = Some(saved_vst.clone());
                             if !Path::new(&saved_vst.plugin_path).exists() {
-                                vst_status_note = Some(format!(
-                                    "Drum VST3 unavailable: plugin not found at {}",
-                                    saved_vst.plugin_path
-                                ));
+                                vst_status_note = Some(format!("Drum VST3 unavailable: plugin not found at {}", saved_vst.plugin_path));
                             } else {
                                 self.spawn_drum_vst_restore(saved_vst);
                                 vst_status_note = Some("Loading drum kit…".into());
@@ -1674,10 +1410,8 @@ impl Application {
                     self.sync_audio();
                     if !keep_song && let Some(song_path) = loaded.song_path {
                         if settings.locator_left > duration || settings.locator_right.is_none_or(|r| r > duration) {
-                            self.pending_locators = Some((
-                                (self.locator_left, self.locator_right),
-                                (settings.locator_left, settings.locator_right, settings.cycle),
-                            ));
+                            self.pending_locators =
+                                Some(((self.locator_left, self.locator_right), (settings.locator_left, settings.locator_right, settings.cycle)));
                         }
                         self.spawn_song_decode(song_path);
                     }
@@ -1731,7 +1465,8 @@ impl Application {
                     self.save_problem_review = false;
                     match result {
                         Ok(plan) => {
-                            self.output_review = Some(*plan);
+                            let (plan, copies) = *plan;
+                            (self.output_review, self.output_copies) = (Some(plan), copies);
                             self.status = "Review the output before writing".into();
                         }
                         Err(e) => {
@@ -1741,9 +1476,7 @@ impl Application {
                     }
                 }
                 JobResult::SaveCheck { version, path, hs, result, diagnostics } => {
-                    if !self.document.as_ref().is_some_and(|d| {
-                        d.path == path && d.composer.history.version() == version && d.hs_mode == hs
-                    }) {
+                    if !self.document.as_ref().is_some_and(|d| d.path == path && d.composer.history.version() == version && d.hs_mode == hs) {
                         self.status = "The difficulty changed. Review Save again.".into();
                     } else {
                         self.output_problems = diagnostics;
@@ -1768,7 +1501,8 @@ impl Application {
                             }
                         }
                     }
-                }                JobResult::Output(result) => match result {
+                }
+                JobResult::Output(result) => match result {
                     Err(e) => {
                         self.export.pending_manifest = None;
                         if self.export.take_write(&Err(e.clone())) {
@@ -1782,6 +1516,18 @@ impl Application {
                         self.export.commit_pending_manifest(&self.data_root);
                         self.export.take_write(&Ok(count));
                         self.pending_published(&published, &[]);
+                        // The folder watch skips the new mixes: their clips load here for a listen, with no lane and no edit.
+                        let clips: Vec<(SampleIdentity, Arc<AudioClip>)> = published
+                            .iter()
+                            .filter(|name| !self.samples.contains_key(&SampleIdentity::File(name.to_string())))
+                            .filter_map(|name| {
+                                Some((
+                                    SampleIdentity::File(name.clone()),
+                                    dawsu_audio::decode(&safe_child(self.document.as_ref()?.path.parent()?, name).ok()?).ok()?,
+                                ))
+                            })
+                            .collect();
+                        self.samples.extend(clips);
                         self.status = format!("Wrote {count} reviewed files with backups");
                         if let Some(warning) = tracking_warning {
                             self.warnings.push(warning);
@@ -1796,23 +1542,13 @@ impl Application {
                                 d.difficulties = entries
                                     .filter_map(Result::ok)
                                     .map(|e| e.path())
-                                    .filter(|p| {
-                                        p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu"))
-                                    })
+                                    .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")))
                                     .collect();
                             }
                         }
                     }
                 },
-                JobResult::Save {
-                    version,
-                    path,
-                    hs_mode,
-                    settings,
-                    project,
-                    result,
-                    diagnostics,
-                } => {
+                JobResult::Save { version, path, hs_mode, settings, project, result, diagnostics } => {
                     let project = project.map(|p| *p);
                     let settings = settings.map(|s| *s);
                     self.output_problems = diagnostics;
@@ -1865,9 +1601,7 @@ impl Application {
                                 }
                                 None => error,
                             };
-                            let current = self.document.as_ref().is_some_and(|d| {
-                                d.path == path && d.composer.history.version() == version
-                            });
+                            let current = self.document.as_ref().is_some_and(|d| d.path == path && d.composer.history.version() == version);
                             if let Some(error) = report.gain_recovery_warning {
                                 self.error = Some(with_archive_error(error));
                                 self.status = format!("Difficulty saved. {}", report.unfinished_record);
@@ -1885,9 +1619,7 @@ impl Application {
                                 }
                             }
                             if let Some(error) = &archive_error {
-                                self.error = Some(format!(
-                                    "Difficulty saved. Could not archive the recovery copy: {error}"
-                                ));
+                                self.error = Some(format!("Difficulty saved. Could not archive the recovery copy: {error}"));
                             }
                             // The files dawsu! made that nothing plays now leave the mapset, in a job.
                             self.start_sweep(false);
@@ -1916,21 +1648,12 @@ impl Application {
                                 if cleaned > 0 {
                                     parts.push(format!("Removed {cleaned} redundant greenline{}.", plural(cleaned)));
                                 }
-                                let has_unbounced_vst_drums = document
-                                    .composer
-                                    .hitsounds()
-                                    .moments()
-                                    .iter()
-                                    .flat_map(|m| m.hits())
-                                    .any(|id| match id {
-                                        SampleIdentity::File(name)
-                                            if name.starts_with(crate::app_drum_vst::VST_DRUM_LANE_PREFIX) =>
-                                        {
-                                            !document.files.iter().any(|f| f.eq_ignore_ascii_case(name))
-                                                && document.pending.get(name).is_none()
-                                        }
-                                        _ => false,
-                                    });
+                                let has_unbounced_vst_drums = document.composer.hitsounds().moments().iter().flat_map(|m| m.hits()).any(|id| match id {
+                                    SampleIdentity::File(name) if name.starts_with(crate::app_drum_vst::VST_DRUM_LANE_PREFIX) => {
+                                        !document.files.iter().any(|f| f.eq_ignore_ascii_case(name)) && document.pending.get(name).is_none()
+                                    }
+                                    _ => false,
+                                });
                                 if has_unbounced_vst_drums {
                                     parts.push("Some hits still use live VST3 drum lanes — Bounce VST3 Kit before playing in osu!.".into());
                                 }
@@ -1951,18 +1674,14 @@ impl Application {
         self.poll_sample_folder();
         self.poll_osu_watch();
         if !self.is_stroke_open()
-            && self.document.as_ref().is_some_and(|d| {
-                d.composer.history.version() != self.cached_version
-                    || d.composer.listen_version != self.cached_listen_version
-            })
+            && self
+                .document
+                .as_ref()
+                .is_some_and(|d| d.composer.history.version() != self.cached_version || d.composer.listen_version != self.cached_listen_version)
         {
             self.sync_audio();
         }
-        let requests = self
-            .document
-            .as_mut()
-            .map(|d| std::mem::take(&mut d.composer.audition_requests))
-            .unwrap_or_default();
+        let requests = self.document.as_mut().map(|d| std::mem::take(&mut d.composer.audition_requests)).unwrap_or_default();
         if self.preferences.audition {
             for (lane, gain) in self.plan_audition_burst(&requests) {
                 self.audition_lane(&lane, gain);
@@ -1981,17 +1700,8 @@ impl Application {
         let mut seen = HashSet::new();
         let mut unique = Vec::new();
         for lane in requests {
-            let vst_routed = self
-                .drum_vst
-                .as_ref()
-                .is_some_and(|v| v.routed_note_for(lane).is_some());
-            let resolved = if vst_routed {
-                lane.clone()
-            } else {
-                hits.and_then(|h| h.lane(lane))
-                    .map(|m| m.plays_as())
-                    .unwrap_or_else(|| lane.clone())
-            };
+            let vst_routed = self.drum_vst.as_ref().is_some_and(|v| v.routed_note_for(lane).is_some());
+            let resolved = if vst_routed { lane.clone() } else { hits.and_then(|h| h.lane(lane)).map(|m| m.plays_as()).unwrap_or_else(|| lane.clone()) };
             if seen.insert(resolved) {
                 unique.push(lane.clone());
                 if unique.len() >= MAX_BURST_AUDITIONS {
@@ -2005,15 +1715,8 @@ impl Application {
     /// The problems of the last check of this revision, then each moment the last Save left out
     /// (F052), which stays listed after other edits.
     pub fn output_problems(&self) -> Vec<OutputProblem> {
-        let revision = self
-            .document
-            .as_ref()
-            .map(|doc| (doc.composer.history.version(), doc.hs_mode));
-        let mut problems = if revision == self.output_problem_revision {
-            self.output_problems.clone()
-        } else {
-            Vec::new()
-        };
+        let revision = self.document.as_ref().map(|doc| (doc.composer.history.version(), doc.hs_mode));
+        let mut problems = if revision == self.output_problem_revision { self.output_problems.clone() } else { Vec::new() };
         if let Some(doc) = &self.document {
             let hits = doc.composer.hitsounds();
             let checked = problems.len();
@@ -2089,10 +1792,12 @@ impl Application {
             self.bump_view_revision();
             return;
         }
-        if self.is_stroke_open() || !self.document.as_ref().is_some_and(|doc| {
-            doc.path == review.plan.path && doc.composer.history.version() == review.version
-                && doc.hs_mode == review.hs
-        }) {
+        if self.is_stroke_open()
+            || !self
+                .document
+                .as_ref()
+                .is_some_and(|doc| doc.path == review.plan.path && doc.composer.history.version() == review.version && doc.hs_mode == review.hs)
+        {
             self.error = Some("The difficulty changed. Review Save again.".into());
             self.bump_view_revision();
             return;
@@ -2166,8 +1871,7 @@ impl Application {
         let project = self.project.clone();
         let settings = project.as_ref().and_then(|_| {
             let saved_hits = if hs { Vec::new() } else { project_hits(d) };
-            let saved_slots = hits.lane_slots()
-                .map(|(source, slot)| (project::lane_key(source), project::lane_key(slot))).collect();
+            let saved_slots = hits.lane_slots().map(|(source, slot)| (project::lane_key(source), project::lane_key(slot))).collect();
             self.session_settings(Some(saved_hits), Some(saved_slots), None, None)
         });
         let defaults = self.preferences.default_samples.clone();
@@ -2207,7 +1911,8 @@ impl Application {
                 &cancelled,
                 &mut diagnostics,
                 &mut |done, total| progress.report(done, total),
-            ).map(|plan| {
+            )
+            .map(|plan| {
                 let settings = settings.map(|mut settings| {
                     settings.hs_circle_ownership = plan.ownership.clone();
                     // In HS mode every written loose hit is a circle; a group left out before it
@@ -2225,13 +1930,11 @@ impl Application {
             } else {
                 match result {
                     // Every Save that leaves moments out shows the Save hitsounds summary first.
-                    Ok(plan) if !plan.plan.left_out.is_empty() => {
-                        JobResult::SaveCheck { version, path, hs, result: Ok(Box::new(plan)), diagnostics }
-                    }
+                    Ok(plan) if !plan.plan.left_out.is_empty() => JobResult::SaveCheck { version, path, hs, result: Ok(Box::new(plan)), diagnostics },
                     Ok(plan) => plan.finish(&cancelled),
-                    Err(error) => JobResult::Save {
-                        version, path, hs_mode: hs, project: project.map(Box::new), settings: None, result: Err(error), diagnostics,
-                    },
+                    Err(error) => {
+                        JobResult::Save { version, path, hs_mode: hs, project: project.map(Box::new), settings: None, result: Err(error), diagnostics }
+                    }
                 }
             };
             let _ = send.send(job);
@@ -2268,6 +1971,7 @@ impl Application {
             return;
         };
         let source = output::Source::from_document(d);
+        let timeline = source.path.clone();
         self.output_problems.clear();
         self.output_problem_revision = Some((source.version, d.hs_mode));
         let cancel = Arc::new(AtomicBool::new(false));
@@ -2281,7 +1985,12 @@ impl Application {
             let result = prepare(source, cancel, &mut diagnostics, &mut |done, total| {
                 progress.report(done, total);
             });
-            let _ = send.send(JobResult::Review(result.map(Box::new), diagnostics));
+            // Default sound copies: Leave it out unless chosen in the review (as in Export).
+            let result = result.map(|mut plan| {
+                let copies = crate::default_copies::review::hold_back(&mut plan, &timeline, &mut diagnostics);
+                Box::new((plan, copies))
+            });
+            let _ = send.send(JobResult::Review(result, diagnostics));
         });
     }
     pub fn generate(&mut self) {
@@ -2292,11 +2001,7 @@ impl Application {
         self.generate_with_options(include_slider_audio, false);
     }
 
-    pub fn generate_with_options(
-        &mut self,
-        include_slider_audio: bool,
-        auto_fix_staged_mixes: bool,
-    ) {
+    pub fn generate_with_options(&mut self, include_slider_audio: bool, auto_fix_staged_mixes: bool) {
         let defaults = self.preferences.default_samples.clone();
         let clean_redundant_greenlines = self.preferences.clean_redundant_greenlines;
         let settings = self.document.as_ref().and_then(|document| document.export_settings.clone());
@@ -2326,11 +2031,7 @@ impl Application {
         let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
         let root = document.path.parent().ok_or("Missing mapset folder.")?;
         let song_audio = document.file.value("General", "AudioFilename");
-        Ok(sample_checks::audit_folder(
-            root,
-            &document.files,
-            song_audio.as_deref(),
-        ))
+        Ok(sample_checks::audit_folder(root, &document.files, song_audio.as_deref()))
     }
     pub fn new_diff(&mut self, name: String) {
         self.review_job(move |source, _, _, _| output::new_diff(&source, &name));
@@ -2342,12 +2043,7 @@ impl Application {
     ///
     /// When `reuse_existing` is `true` and a hitsound diff already exists in the folder, returns
     /// that path without touching or overwriting its saved project.
-    pub fn create_hitsound_diff(
-        &self,
-        sibling_path: &Path,
-        reuse_existing: bool,
-        starter_mode: Option<project::HsStarterMode>,
-    ) -> Result<PathBuf, String> {
+    pub fn create_hitsound_diff(&self, sibling_path: &Path, reuse_existing: bool, starter_mode: Option<project::HsStarterMode>) -> Result<PathBuf, String> {
         let (folder, resolved_sibling) = if sibling_path.is_dir() {
             let mut diffs: Vec<PathBuf> = std::fs::read_dir(sibling_path)
                 .map_err(|e| e.to_string())?
@@ -2366,21 +2062,13 @@ impl Application {
                     std::fs::read(p)
                         .ok()
                         .map(|bytes| dawsu_osu_format::OsuFile::read(bytes).file)
-                        .is_some_and(|f| {
-                            f.general("Mode")
-                                .and_then(|m| m.trim().parse::<u8>().ok())
-                                .unwrap_or(0)
-                                == 0
-                        })
+                        .is_some_and(|f| f.general("Mode").and_then(|m| m.trim().parse::<u8>().ok()).unwrap_or(0) == 0)
                 })
                 .cloned()
                 .unwrap_or_else(|| diffs[0].clone());
             (sibling_path.to_path_buf(), chosen)
         } else {
-            let parent = sibling_path
-                .parent()
-                .ok_or_else(|| "Difficulty has no parent folder.".to_string())?
-                .to_path_buf();
+            let parent = sibling_path.parent().ok_or_else(|| "Difficulty has no parent folder.".to_string())?.to_path_buf();
             (parent, sibling_path.to_path_buf())
         };
 
@@ -2405,20 +2093,13 @@ impl Application {
             }
         }
 
-        let source_bytes = std::fs::read(&resolved_sibling)
-            .map_err(|e| format!("Reading {}: {e}", resolved_sibling.display()))?;
+        let source_bytes = std::fs::read(&resolved_sibling).map_err(|e| format!("Reading {}: {e}", resolved_sibling.display()))?;
         let source_file = dawsu_osu_format::OsuFile::read(source_bytes).file;
-        let source_mode = source_file
-            .general("Mode")
-            .and_then(|m| m.trim().parse::<u8>().ok())
-            .unwrap_or(0);
+        let source_mode = source_file.general("Mode").and_then(|m| m.trim().parse::<u8>().ok()).unwrap_or(0);
         if source_mode != 0 {
             return Err("Choose an osu!standard difficulty as the timing reference for a Hitsounds diff.".into());
         }
-        let source_name = resolved_sibling
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("map.osu");
+        let source_name = resolved_sibling.file_name().and_then(|n| n.to_str()).unwrap_or("map.osu");
 
         let (planned, file_name) = (1..=999u32)
             .find_map(|n| {
@@ -2427,15 +2108,8 @@ impl Application {
                 } else {
                     format!("{} {n}", dawsu_hitsounding::generate::HITSOUNDS_VERSION)
                 };
-                match dawsu_hitsounding::generate::new_hitsound_diff(
-                    &source_file,
-                    source_name,
-                    &version,
-                    &sibling_entries,
-                ) {
-                    dawsu_hitsounding::generate::NewDiff::Planned { file, file_name } => {
-                        Some((file, file_name))
-                    }
+                match dawsu_hitsounding::generate::new_hitsound_diff(&source_file, source_name, &version, &sibling_entries) {
+                    dawsu_hitsounding::generate::NewDiff::Planned { file, file_name } => Some((file, file_name)),
                     _ => None,
                 }
             })
@@ -2445,8 +2119,7 @@ impl Application {
         dawsu_hitsounding::generate::skin_index_timing(&mut planned);
 
         let target = folder.join(&file_name);
-        dawsu_foundation::safe_write::create(&target, &planned.to_bytes())
-            .map_err(|e| format!("Writing {file_name}: {e}"))?;
+        dawsu_foundation::safe_write::create(&target, &planned.to_bytes()).map_err(|e| format!("Writing {file_name}: {e}"))?;
 
         let canonical_target = target.canonicalize().unwrap_or_else(|_| target.clone());
         if let Some(project_root) = self.project_root.as_deref() {
@@ -2456,24 +2129,14 @@ impl Application {
             settings.hs_mode = Some(true);
             if let Some(mode) = starter_mode {
                 settings.starter_mode = Some(mode);
-                if let dawsu_hitsounding::Decompiled::Done(hits) =
-                    dawsu_hitsounding::decompile(&planned, &folder_files, &|| false, &mut |_, _| {})
-                {
+                if let dawsu_hitsounding::Decompiled::Done(hits) = dawsu_hitsounding::decompile(&planned, &folder_files, &|| false, &mut |_, _| {}) {
                     match mode {
                         project::HsStarterMode::CustomOnly | project::HsStarterMode::Vst3Kit => {
-                            let all_hidden: std::collections::BTreeSet<String> = hits
-                                .lanes()
-                                .iter()
-                                .map(|lane| project::lane_key(&lane.identity))
-                                .collect();
+                            let all_hidden: std::collections::BTreeSet<String> = hits.lanes().iter().map(|lane| project::lane_key(&lane.identity)).collect();
                             settings.hidden_lanes = Some(all_hidden);
-                            settings.lane_layout = Some(project::LaneLayout {
-                                plain_list: true,
-                                ..Default::default()
-                            });
+                            settings.lane_layout = Some(project::LaneLayout { plain_list: true, ..Default::default() });
                             let mut choices = settings.export_choices.unwrap_or_default();
-                            choices.addition_only_normal =
-                                dawsu_hitsounding::index_packing::AdditionOnlyNormal::Silent;
+                            choices.addition_only_normal = dawsu_hitsounding::index_packing::AdditionOnlyNormal::Silent;
                             settings.export_choices = Some(choices);
                         }
                         project::HsStarterMode::Default12 => {
@@ -2511,16 +2174,9 @@ impl Application {
             return Err("Finish the current operation before creating a Hitsounds diff.".into());
         }
         let doc = self.document.as_ref().ok_or("Open a difficulty first.")?;
-        let folder = doc
-            .path
-            .parent()
-            .ok_or("Difficulty has no parent folder.")?;
+        let folder = doc.path.parent().ok_or("Difficulty has no parent folder.")?;
         let source = output::Source::from_document(doc);
-        let source_name = doc
-            .path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("map.osu");
+        let source_name = doc.path.file_name().and_then(|n| n.to_str()).unwrap_or("map.osu");
 
         let mut existing_names = std::collections::BTreeSet::new();
         let mut existing_versions = std::collections::BTreeSet::new();
@@ -2550,8 +2206,7 @@ impl Application {
             })
             .find(|v| {
                 let fname = dawsu_hitsounding::generate::file_name_for(&source.file, source_name, v);
-                !existing_versions.contains(&v.to_ascii_lowercase())
-                    && !existing_names.contains(&fname.to_ascii_lowercase())
+                !existing_versions.contains(&v.to_ascii_lowercase()) && !existing_names.contains(&fname.to_ascii_lowercase())
             })
             .ok_or("Could not find a free Hitsounds difficulty name in this mapset.")?;
 
@@ -2572,10 +2227,7 @@ impl Application {
         if self.preferences.clean_redundant_greenlines {
             plan.clean_redundant_greenlines();
         }
-        let target = plan
-            .generated_file()
-            .map(Path::to_path_buf)
-            .ok_or("No generated Hitsounds difficulty in write plan.")?;
+        let target = plan.generated_file().map(Path::to_path_buf).ok_or("No generated Hitsounds difficulty in write plan.")?;
         plan.apply(&self.backups_folder(), &|| false)?;
 
         let canonical_target = target.canonicalize().unwrap_or(target);
@@ -2590,18 +2242,11 @@ impl Application {
 }
 
 fn is_existing_hs_diff(file: &dawsu_osu_format::OsuFile, version: Option<&str>) -> bool {
-    crate::desktop_services::is_hs_version_name(
-        version.unwrap_or(""),
-        !file.hit_objects().is_empty(),
-    )
+    crate::desktop_services::is_hs_version_name(version.unwrap_or(""), !file.hit_objects().is_empty())
 }
 
 impl Application {
-    pub fn copy_hitsounds(
-        &mut self,
-        targets: Vec<PathBuf>,
-        options: dawsu_hitsounding::copy::CopyOptions,
-    ) {
+    pub fn copy_hitsounds(&mut self, targets: Vec<PathBuf>, options: dawsu_hitsounding::copy::CopyOptions) {
         let defaults = self.preferences.default_samples.clone();
         let clean_redundant_greenlines = self.preferences.clean_redundant_greenlines;
         self.review_job(move |source, cancel, diagnostics, progress| {
@@ -2613,9 +2258,7 @@ impl Application {
         });
     }
     pub fn audition_output_mix(&self, index: usize) -> Result<(), String> {
-        let clip = self.output_review.as_ref()
-            .and_then(|plan| plan.mix_clip(index))
-            .ok_or("This sample mix is no longer in the review.")?;
+        let clip = self.output_review.as_ref().and_then(|plan| plan.mix_clip(index)).ok_or("This sample mix is no longer in the review.")?;
         let audio = self.audio.as_ref().ok_or("Audio output is unavailable.")?;
         audio.audition(Arc::new(clip), 1.0);
         Ok(())
@@ -2629,19 +2272,16 @@ impl Application {
         if self.busy {
             return;
         }
-        let Some(plan) = self.output_review.take() else {
+        let Some(mut plan) = self.output_review.take() else {
             return;
         };
-        if !self
-            .document
-            .as_ref()
-            .is_some_and(|d| d.path == plan.source && d.composer.history.version() == plan.version)
-        {
-            self.error =
-                Some("The source changed since this review. Prepare the output again.".into());
+        let copies = std::mem::take(&mut self.output_copies);
+        if !self.document.as_ref().is_some_and(|d| d.path == plan.source && d.composer.history.version() == plan.version) {
+            self.error = Some("The source changed since this review. Prepare the output again.".into());
             self.bump_view_revision();
             return;
         }
+        crate::default_copies::review::put_back(&mut plan, &copies);
         self.write_reviewed(plan, backups);
     }
 
@@ -2655,21 +2295,22 @@ impl Application {
         self.bump_view_revision();
         let project_root = self.project_root.clone();
         std::thread::spawn(move || {
-            let result = plan.apply(&backups, &|| cancel.load(Ordering::Relaxed))
-                .map(|count| {
-                    if let Some(root) = project_root.as_deref() {
-                        for path in &plan.hs_mode_targets {
-                            if let Ok(mut proj) = project::Project::load(root, None, path)
-                                && proj.settings.hs_mode.is_none()
-                            {
-                                let mut next = proj.settings.clone();
-                                next.hs_mode = Some(true);
-                                let _ = proj.save(next);
-                            }
+            let result = plan.apply(&backups, &|| cancel.load(Ordering::Relaxed)).map(|count| {
+                if let Some(root) = project_root.as_deref() {
+                    for path in &plan.hs_mode_targets {
+                        if let Ok(mut proj) = project::Project::load(root, None, path)
+                            && proj.settings.hs_mode.is_none()
+                        {
+                            let mut next = proj.settings.clone();
+                            next.hs_mode = Some(true);
+                            let _ = proj.save(next);
                         }
                     }
-                    (count, generate_receipt::record(&plan).err(), plan.pending_names(), plan.export_index_schema)
-                });
+                }
+                let mut published = plan.pending_names(); // New mixes too: the folder watch never takes them in as an edit.
+                published.extend(plan.mix_paths().filter_map(|path| path.file_name()?.to_str().map(str::to_owned)));
+                (count, generate_receipt::record(&plan).err(), published, plan.export_index_schema)
+            });
             let _ = send.send(JobResult::Output(result));
         });
     }
@@ -2690,13 +2331,19 @@ impl Application {
         let clashes: Vec<String> = clashes.into_iter().map(|(name, _)| name).collect();
         self.sample_watch.remember_reported(clashes.iter().cloned());
         let document = self.document.as_ref().expect("open document");
-        let differing: Vec<String> = clashes.into_iter().filter(|name| {
-            let kept = document.pending.get(name).and_then(|file| std::fs::read(&file.path).ok());
-            let on_disk = root.as_ref().and_then(|root| safe_child(root, name).ok()).and_then(|path| std::fs::read(path).ok());
-            kept != on_disk
-        }).collect();
+        let differing: Vec<String> = clashes
+            .into_iter()
+            .filter(|name| {
+                let kept = document.pending.get(name).and_then(|file| std::fs::read(&file.path).ok());
+                let on_disk = root.as_ref().and_then(|root| safe_child(root, name).ok()).and_then(|path| std::fs::read(path).ok());
+                kept != on_disk
+            })
+            .collect();
         if !differing.is_empty() {
-            self.status = format!("Another program wrote {} in the mapset. dawsu!'s new sample of that name keeps playing; rename or remove the other file before saving.", differing.join(", "));
+            self.status = format!(
+                "Another program wrote {} in the mapset. dawsu!'s new sample of that name keeps playing; rename or remove the other file before saving.",
+                differing.join(", ")
+            );
             self.bump_view_revision();
         }
         self.register_added_samples(additions);
@@ -2709,10 +2356,7 @@ impl Application {
         let Some(document) = &self.document else {
             return;
         };
-        if !self
-            .osu_watch
-            .poll(&document.path, document.file.original_bytes())
-        {
+        if !self.osu_watch.poll(&document.path, document.file.original_bytes()) {
             return;
         }
         if !document.composer.dirty() {
@@ -2735,14 +2379,12 @@ impl Application {
         d.files.sort();
         d.files.dedup();
         if let Err(error) = self.record_written_sets(&[names, kept].concat()) {
-
             self.error = Some(format!("The files were written. The sound set record could not be updated: {error}"));
             self.bump_view_revision();
         }
     }
 
     pub(crate) fn register_added_samples(&mut self, additions: Vec<(String, Arc<AudioClip>)>) {
-
         self.register_samples(additions, true);
     }
 
@@ -2788,8 +2430,11 @@ pub(crate) fn load(
     let mut document = Document::read_matching(path, recovery.as_ref())?;
     let mapset = document.path.parent().ok_or("Missing mapset folder")?.to_path_buf();
     document.pending = pending::Pending::for_mapset(data_root, &mapset);
-    document.presence = Some(pending::Presence::enter(data_root, &mapset).map(Arc::new)
-        .map_err(|error| format!("Could not record this editing session for the mapset, so nothing was opened: {error}"))?);
+    document.presence = Some(
+        pending::Presence::enter(data_root, &mapset)
+            .map(Arc::new)
+            .map_err(|error| format!("Could not record this editing session for the mapset, so nothing was opened: {error}"))?,
+    );
     // With no other session on the mapset, claims no record keeps were left by a session that
     // closed without Save or crashed: their numbers are free again.
     if document.presence.as_ref().is_some_and(|presence| !presence.others_live()) {
@@ -2813,15 +2458,11 @@ pub(crate) fn load(
         let names = restore_pending(&mut document, copy.pending(), &mut warnings);
         document.composer.history.update_external(|hits| hits.add_folder_samples(&names));
     }
-    let mut project = project_root.and_then(|root| {
-        match project::Project::load(root, legacy_root, &document.path) {
-            Ok(project) => Some(project),
-            Err(error) => {
-                warnings.push(format!(
-                    "Session settings unavailable: {error}. The existing project file was kept."
-                ));
-                None
-            }
+    let mut project = project_root.and_then(|root| match project::Project::load(root, legacy_root, &document.path) {
+        Ok(project) => Some(project),
+        Err(error) => {
+            warnings.push(format!("Session settings unavailable: {error}. The existing project file was kept."));
+            None
         }
     });
     // A recovery copy is matched against the decoded difficulty. It already holds the
@@ -2856,9 +2497,7 @@ pub(crate) fn load(
         document.written = document.composer.hitsounds().clone();
     }
     if recovery.is_none()
-        && let Some(saved) = project
-            .as_ref()
-            .and_then(|p| p.settings.unanchored.as_deref())
+        && let Some(saved) = project.as_ref().and_then(|p| p.settings.unanchored.as_deref())
     {
         restore_project_hits(&mut document.composer, saved)?;
     }
@@ -2914,11 +2553,7 @@ pub(crate) fn load(
         document.composer.snap_mode = mode.into();
     }
     let has_saved_file = project.as_ref().is_some_and(|p| p.has_saved_file);
-    if recovery.is_none()
-        && !has_saved_file
-        && (saved_hs.is_none() || !document.hs_mode)
-        && !document.composer.hitsounds().moments().is_empty()
-    {
+    if recovery.is_none() && !has_saved_file && (saved_hs.is_none() || !document.hs_mode) && !document.composer.hitsounds().moments().is_empty() {
         // Path 3 first open (editing an existing gameplay difficulty directly):
         // default to Objects snap and show only lanes that currently have hits
         // (keeping normal-hitnormal Index 0 visible if no lane has hits yet).
@@ -2926,14 +2561,8 @@ pub(crate) fn load(
         if !document.hs_mode {
             document.composer.snap_mode = dawsu_editor::tempo::SnapMode::Objects;
         }
-        let used: std::collections::BTreeSet<SampleIdentity> = document
-            .composer
-            .hitsounds()
-            .moments()
-            .iter()
-            .flat_map(|moment| moment.hits())
-            .cloned()
-            .collect();
+        let used: std::collections::BTreeSet<SampleIdentity> =
+            document.composer.hitsounds().moments().iter().flat_map(|moment| moment.hits()).cloned().collect();
         let fallback_lane = SampleIdentity::Standard {
             set: dawsu_foundation::SampleSet::Normal,
             sound: dawsu_foundation::Sound::Hit(dawsu_foundation::Hitsound::Normal),
@@ -2945,13 +2574,7 @@ pub(crate) fn load(
             .lanes()
             .iter()
             .map(|lane| lane.identity.clone())
-            .filter(|id| {
-                if used.is_empty() {
-                    id != &fallback_lane
-                } else {
-                    !used.contains(id)
-                }
-            })
+            .filter(|id| if used.is_empty() { id != &fallback_lane } else { !used.contains(id) })
             .collect();
         if !to_hide.is_empty() {
             document.composer.history.update_external(|hits| {
@@ -2988,8 +2611,7 @@ pub(crate) fn load(
     // The moments the last Save left out are listed again before any Save: those put back from
     // the project or a recovery copy, and in HS mode loose hits kept in the project because they
     // never became a circle.
-    let loose = || document.composer.hitsounds().moments().iter()
-        .any(|m| m.place() == dawsu_hitsounding::Place::NoObject && m.hits().next().is_some());
+    let loose = || document.composer.hitsounds().moments().iter().any(|m| m.place() == dawsu_hitsounding::Place::NoObject && m.hits().next().is_some());
     if project.is_some() && (restored_left_out || recovery.is_some() || document.hs_mode && loose()) {
         match left_out_on_open(&document, &|| cancel.load(Ordering::Relaxed)) {
             Ok(left_out) => document.left_out = left_out,
@@ -2997,11 +2619,7 @@ pub(crate) fn load(
         }
     }
     let folder = document.path.parent().ok_or("Missing folder")?;
-    let defaults_list = if defaults.is_dir() {
-        crate::pending::sample_folder(defaults)
-    } else {
-        Vec::new()
-    };
+    let defaults_list = if defaults.is_dir() { crate::pending::sample_folder(defaults) } else { Vec::new() };
     let mut unique_sources: Vec<(SampleIdentity, Result<PathBuf, String>)> = Vec::new();
     let mut seen_sources = std::collections::HashSet::new();
     for lane in document.composer.hitsounds().lanes() {
@@ -3021,15 +2639,15 @@ pub(crate) fn load(
         },
         None => None,
     };
+    // Read-only osu! Ranking Criteria checks on the mapset's hitsound files; MP3 and over-48 kHz
+    // files are named in the open warnings. Every difficulty's song audio is skipped.
+    let (root, files, song) = (folder.to_path_buf(), document.files.clone(), document.file.value("General", "AudioFilename"));
+    let audit = std::thread::spawn(move || sample_checks::audit_folder(&root, &files, song.as_deref()));
     type DecodedSamplesMap = (HashMap<SampleIdentity, Arc<AudioClip>>, Vec<String>);
-    let samples_mutex: Mutex<DecodedSamplesMap> =
-        Mutex::new((HashMap::with_capacity(unique_sources.len()), Vec::new()));
+    let samples_mutex: Mutex<DecodedSamplesMap> = Mutex::new((HashMap::with_capacity(unique_sources.len()), Vec::new()));
 
     if !unique_sources.is_empty() {
-        let worker_count = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(2)
-            .clamp(1, 6);
+        let worker_count = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 6);
         let next_idx = std::sync::atomic::AtomicUsize::new(0);
 
         std::thread::scope(|scope| {
@@ -3075,15 +2693,11 @@ pub(crate) fn load(
     }
     let (samples, sample_warnings) = samples_mutex.into_inner().unwrap_or_default();
     warnings.extend(sample_warnings);
-    Ok(Loaded {
-        document,
-        project,
-        song_path,
-        samples,
-        warnings,
-        recovery,
-        outgoing_keep: None,
-    })
+    use sample_checks::SampleHealthIssue::{Mp3ActiveHitsound, SampleRateTooHigh};
+    warnings.extend(audit.join().unwrap_or_default().iter().flat_map(|report| {
+        report.issues.iter().filter(|issue| matches!(issue, Mp3ActiveHitsound | SampleRateTooHigh { .. })).map(|issue| issue.plain_english(&report.name))
+    }));
+    Ok(Loaded { document, project, song_path, samples, warnings, recovery, outgoing_keep: None })
 }
 
 /// The pending files a record still lists for this mapset: the project of any of its
@@ -3119,14 +2733,7 @@ fn restore_pending(document: &mut Document, list: &[pending::PendingSample], war
 
 pub(crate) fn project_hits(document: &Document) -> Vec<project::ProjectHit> {
     let mut saved = Vec::new();
-    for (group, moment) in document
-        .composer
-        .hitsounds()
-        .moments()
-        .iter()
-        .filter(|m| m.place() == dawsu_hitsounding::Place::NoObject)
-        .enumerate()
-    {
+    for (group, moment) in document.composer.hitsounds().moments().iter().filter(|m| m.place() == dawsu_hitsounding::Place::NoObject).enumerate() {
         for lane in moment.hits() {
             let key = project::lane_key(lane);
             saved.push(project::ProjectHit {
@@ -3147,15 +2754,23 @@ fn left_out_on_open(document: &Document, cancel: &dyn Fn() -> bool) -> Result<Ve
     // Save adds green lines in HS mode too, so this lists what that Save would leave out.
     let placement = Placement::GreenLines;
     let inputs = roll_back::Inputs {
-        base: &document.compile_base, drawn: hits, written: &document.written, hs: document.hs_mode,
-        owned: &document.owned_hs_circles, loose_in_project: true, roll_back: true,
+        base: &document.compile_base,
+        drawn: hits,
+        written: &document.written,
+        hs: document.hs_mode,
+        owned: &document.owned_hs_circles,
+        loose_in_project: true,
+        roll_back: true,
     };
     let root = document.path.parent().ok_or("Missing mapset folder")?;
     roll_back::compile_with_roll_back(
-        &inputs, &|problem| mixes::can_render(problem, placement),
+        &inputs,
+        &|problem| mixes::can_render(problem, placement),
         &mut |pass, _, mixable| mix_stand_in(pass, &mixable, root, &document.pending, cancel),
-        cancel, &mut |_, _| {},
-    ).map(|rolled| rolled.left_out)
+        cancel,
+        &mut |_, _| {},
+    )
+    .map(|rolled| rolled.left_out)
 }
 
 /// Save's mix compile without rendering: each moment Save would mix gets one sample at a custom
@@ -3199,19 +2814,22 @@ fn mix_stand_in(
 /// Project rows for loose moments, one group each. Each row names its moment's volume, so a row is
 /// never taken for a hit the file already holds.
 fn loose_rows(states: &[roll_back::MomentState]) -> Vec<project::ProjectHit> {
-    states.iter().enumerate().flat_map(|(group, state)| state.hits.iter().map(move |(lane, volume)| project::ProjectHit {
-        group: Some(group),
-        default_volume: Some(state.volume),
-        lane: project::lane_key(lane),
-        time: f64::from_bits(state.time_bits),
-        volume: Some(*volume),
-    })).collect()
+    states
+        .iter()
+        .enumerate()
+        .flat_map(|(group, state)| {
+            state.hits.iter().map(move |(lane, volume)| project::ProjectHit {
+                group: Some(group),
+                default_volume: Some(state.volume),
+                lane: project::lane_key(lane),
+                time: f64::from_bits(state.time_bits),
+                volume: Some(*volume),
+            })
+        })
+        .collect()
 }
 
-pub(crate) fn restore_project_hits(
-    composer: &mut Composer,
-    saved: &[project::ProjectHit],
-) -> Result<(), String> {
+pub(crate) fn restore_project_hits(composer: &mut Composer, saved: &[project::ProjectHit]) -> Result<(), String> {
     if saved.is_empty() {
         return Ok(());
     }
@@ -3219,25 +2837,22 @@ pub(crate) fn restore_project_hits(
     let mut anchored = HashMap::new();
     for m in hits.moments() {
         for lane in m.hits() {
-            anchored
-                .entry((m.time().ms().to_bits(), lane.clone(), m.hit_volume(lane)))
-                .and_modify(|count| *count += 1)
-                .or_insert(1usize);
+            anchored.entry((m.time().ms().to_bits(), lane.clone(), m.hit_volume(lane))).and_modify(|count| *count += 1).or_insert(1usize);
         }
     }
     let mut groups = HashMap::new();
     let mut voices = HashMap::new();
     for hit in saved {
-        let lane = project::lane_identity(&hit.lane)
-            .ok_or_else(|| format!("Cannot restore project hit on lane {}", hit.lane))?;
+        let lane = project::lane_identity(&hit.lane).ok_or_else(|| format!("Cannot restore project hit on lane {}", hit.lane))?;
         let volume = hit.volume.unwrap_or(100).clamp(0, 100);
         let time = hit.time.to_bits();
         if hit.default_volume.is_none()
             && let Some(count) = anchored.get_mut(&(time, lane.clone(), volume))
-            && *count > 0 {
-                *count -= 1;
-                continue;
-            }
+            && *count > 0
+        {
+            *count -= 1;
+            continue;
+        }
         // Legacy rows have no moment identifier. Co-timed lanes share volume;
         // repeated voices on the same lane need distinct moments.
         let group = hit.group.unwrap_or_else(|| {
@@ -3247,9 +2862,7 @@ pub(crate) fn restore_project_hits(
             index
         });
         let default = hit.default_volume.unwrap_or(volume).clamp(0, 100);
-        let moment = groups
-            .entry((time, default, group))
-            .or_insert_with(|| hits.add_moment(SongTime::from_ms(hit.time), default));
+        let moment = groups.entry((time, default, group)).or_insert_with(|| hits.add_moment(SongTime::from_ms(hit.time), default));
         hits.add_hit_with_volume(*moment, lane, volume);
     }
     let tempo = std::mem::take(&mut composer.tempo);
@@ -3291,9 +2904,7 @@ pub(crate) fn problem_description(problem: &dawsu_hitsounding::ProblemKind, time
         NeedsSampleMix(layers) if layers.is_empty() => {
             "This object has no hits left, and osu! always plays a sound here. Its old sound stays in the difficulty."
         }
-        NeedsSampleMix(_) => {
-            "This hit needs a sample mix that the current Save mode cannot write."
-        }
+        NeedsSampleMix(_) => "This hit needs a sample mix that the current Save mode cannot write.",
         NeedsGreenLine => "This hit needs a green line that the output mode does not allow.",
         LookupWindowTaken => "Another lookup overlaps the timing line needed by this hit.",
         LineRefused => "This object cannot hold the requested change.",
@@ -3301,4 +2912,145 @@ pub(crate) fn problem_description(problem: &dawsu_hitsounding::ProblemKind, time
         SliderSoundOnHit(_) => unreachable!("described above"),
     }
     .into()
+}
+
+#[cfg(test)]
+mod open_audit_tests {
+    use crate::Application;
+    use std::time::{Duration, Instant};
+
+    const MAP: &str = "osu file format v14\n[General]\nAudioFilename: SONG\nMode:0\n[Metadata]\nVersion:VERSION\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
+
+    #[test]
+    fn open_warns_about_an_mp3_hitsound_but_never_about_any_difficultys_song_audio() {
+        let scratch = dawsu_test_support::Scratch::new("open-audit-mp3");
+        let normal = scratch.path("Artist - Song (Mapper) [Normal].osu");
+        std::fs::write(&normal, MAP.replace("SONG", "song_a.mp3").replace("VERSION", "Normal")).unwrap();
+        let hard = scratch.path("Artist - Song (Mapper) [Hard].osu");
+        std::fs::write(&hard, MAP.replace("SONG", "song_b.mp3").replace("VERSION", "Hard")).unwrap();
+        for name in ["song_a.mp3", "song_b.mp3", "soft-hitclap.mp3"] {
+            std::fs::write(scratch.path(name), b"not real mp3 data").unwrap();
+        }
+        let before = std::fs::read(scratch.path("soft-hitclap.mp3")).unwrap();
+
+        let mut app = Application::headless();
+        app.project_root = Some(scratch.path("projects"));
+        app.request_open(normal);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < deadline, "open timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.error.is_none(), "{:?}", app.error);
+
+        let mp3 = |w: &&String| w.contains("is an MP3");
+        assert!(app.warnings().iter().filter(mp3).any(|w| w.contains("soft-hitclap.mp3") && w.contains("WAV or OGG")), "{:?}", app.warnings());
+        assert!(!app.warnings().iter().filter(mp3).any(|w| w.contains("song_a.mp3") || w.contains("song_b.mp3")), "{:?}", app.warnings());
+        assert_eq!(std::fs::read(scratch.path("soft-hitclap.mp3")).unwrap(), before, "open never edits files");
+    }
+}
+
+#[cfg(test)]
+mod export_watch_tests {
+    use crate::Application;
+    use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
+    use dawsu_hitsounding::copy::CopyOptions;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    const MAP: &str = "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nArtist:Artist\nTitle:Title\nCreator:Mapper\nVersion:DIFF\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n";
+
+    fn wait_main(app: &mut Application) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < deadline, "main job did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn preview(app: &mut Application, target: &Path) -> u64 {
+        let options = crate::ExportOptions {
+            targets: vec![target.to_path_buf()],
+            copy: CopyOptions { leniency: 5.0, ..CopyOptions::default() },
+            ..crate::ExportOptions::default()
+        };
+        let id = app.request_export_preview(options).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            app.poll();
+            let status = app.export_status();
+            if !status.running && !status.waiting {
+                assert!(status.error.is_none(), "{:?}", status.error);
+                return id;
+            }
+            assert!(Instant::now() < deadline, "preview did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Export's own new mixes are mapset files once written: the 1 s folder watch does not take
+    /// them in as lanes, so the edit stays the same and a preview made after the write stays
+    /// current however late the watch runs.
+    #[test]
+    fn the_folder_watch_after_an_export_leaves_the_next_preview_current() {
+        let scratch = dawsu_test_support::Scratch::new("export-watch-own-mixes");
+        std::fs::write(scratch.path("source.osu"), format!("{}256,192,1000,1,0,1:0:3:100:\n", MAP.replace("DIFF", "Source"))).unwrap();
+        std::fs::write(scratch.path("target.osu"), format!("{}100,100,1000,1,0,0:0:0:0:\n", MAP.replace("DIFF", "Target"))).unwrap();
+        let mut wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x04\0\0\0".to_vec();
+        wav.extend([0x00, 0x20, 0x00, 0x20]);
+        std::fs::write(scratch.path("normal-hitnormal3.wav"), &wav).unwrap();
+        let source = scratch.path("source.osu").canonicalize().unwrap();
+        let target = scratch.path("target.osu").canonicalize().unwrap();
+        let mut app = Application::headless();
+        let data = source.parent().unwrap().join("data");
+        app.data_root = data.clone();
+        app.project_root = Some(data.join("projects"));
+        app.request_open(source);
+        wait_main(&mut app);
+        assert!(app.error.is_none(), "{:?}", app.error);
+        let clap = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
+        app.document.as_mut().unwrap().composer.add(1000.0, clap, 100, 1.0);
+
+        let id = preview(&mut app, &target);
+        let mixes: Vec<String> =
+            app.export_status().preview.unwrap().plan.mix_paths().filter_map(|path| path.file_name()?.to_str().map(str::to_owned)).collect();
+        assert!(!mixes.is_empty(), "the export writes a new mix");
+        app.run_export_in(id, scratch.path("backups")).unwrap();
+        wait_main(&mut app);
+        assert!(app.export_status().write_error.is_none(), "{:?}", app.export_status().write_error);
+        // Listening to the target right after the write, before any watch scan, plays the new mixes.
+        let is_mix = |id: &SampleIdentity| matches!(id, SampleIdentity::File(name) if mixes.iter().any(|mix| mix.eq_ignore_ascii_case(name)));
+        let written = dawsu_osu_format::OsuFile::read(std::fs::read(&target).unwrap()).file;
+        let dawsu_hitsounding::Decompiled::Done(hits) =
+            dawsu_hitsounding::decompile(&written, &app.document.as_ref().unwrap().files, &|| false, &mut |_, _| {})
+        else {
+            panic!("the written target decompiles");
+        };
+        let silent = std::sync::Arc::new(dawsu_audio::AudioClip { samples: vec![0.0], channels: 1, sample_rate: 48_000 });
+        let (expected, _) = crate::app_playback::cue_schedule::build_export_preview_cues(&app, &hits, |id| is_mix(id).then(|| silent.clone()));
+        let (played, _) = crate::app_playback::cue_schedule::build_export_preview_cues(&app, &hits, |id| app.samples.get(id).filter(|_| is_mix(id)).cloned());
+        assert!(!expected.is_empty(), "the written target plays a new mix");
+        assert_eq!(played.len(), expected.len(), "every new mix cue has its clip right after the write");
+        let id = preview(&mut app, &target);
+        let version = app.document.as_ref().unwrap().composer.history.version();
+        let lanes = app.document.as_ref().unwrap().composer.lanes.len();
+        // Over two scan intervals of the folder watch.
+        let until = Instant::now() + Duration::from_millis(2500);
+        while Instant::now() < until {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let document = app.document.as_ref().unwrap();
+        assert_eq!(document.composer.history.version(), version, "the watch took in Export's own mixes as an edit");
+        assert_eq!(document.composer.lanes.len(), lanes, "the watch took in Export's own mixes as lanes");
+        for mix in &mixes {
+            assert!(document.files.binary_search(mix).is_ok(), "{mix} is a mapset file: {:?}", document.files);
+            assert!(app.samples.contains_key(&SampleIdentity::File(mix.clone())), "{mix} has its clip");
+        }
+        app.run_export_in(id, scratch.path("backups")).unwrap();
+        wait_main(&mut app);
+        assert!(app.export_status().write_error.is_none(), "{:?}", app.export_status().write_error);
+    }
 }

@@ -35,9 +35,7 @@ pub fn non_test_lines(source: &str) -> Vec<(usize, String)> {
             range_idx += 1;
         }
 
-        let fully_covered = range_idx < stripped.len()
-            && stripped[range_idx].start <= line_start
-            && stripped[range_idx].end >= content_end;
+        let fully_covered = range_idx < stripped.len() && stripped[range_idx].start <= line_start && stripped[range_idx].end >= content_end;
 
         if !fully_covered {
             let mut kept = String::with_capacity(content.len());
@@ -80,16 +78,9 @@ pub fn collect_production_rs_files(src_dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn walk_src_dir(
-    root_src: &Path,
-    dir: &Path,
-    excluded: &mut HashSet<PathBuf>,
-    out: &mut Vec<PathBuf>,
-) {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
-        .unwrap_or_else(|e| panic!("read_dir {}: {e}", dir.display()))
-        .map(|e| e.expect("dir entry").path())
-        .collect();
+fn walk_src_dir(root_src: &Path, dir: &Path, excluded: &mut HashSet<PathBuf>, out: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> =
+        fs::read_dir(dir).unwrap_or_else(|e| panic!("read_dir {}: {e}", dir.display())).map(|e| e.expect("dir entry").path()).collect();
     entries.sort();
 
     // First pass: scan module root files (`lib.rs`, `main.rs`, `mod.rs`) for `#[cfg(test)] mod <name>;`.
@@ -98,8 +89,7 @@ fn walk_src_dir(
             && matches!(name, "lib.rs" | "main.rs" | "mod.rs")
             && path.is_file()
         {
-            let text = fs::read_to_string(path)
-                .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+            let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
             for mod_name in parent_gated_test_mods(&text) {
                 excluded.insert(dir.join(format!("{mod_name}.rs")));
                 excluded.insert(dir.join(&mod_name));
@@ -165,11 +155,7 @@ fn extract_external_mod_name(item: &str) -> Option<String> {
     pos = skip_ws_and_comments(bytes, pos);
     let (name, after_name) = read_ident(bytes, pos)?;
     let after = skip_ws_and_comments(bytes, after_name);
-    if after < bytes.len() && bytes[after] == b';' {
-        Some(name.to_owned())
-    } else {
-        None
-    }
+    if after < bytes.len() && bytes[after] == b';' { Some(name.to_owned()) } else { None }
 }
 
 /// Computes merged byte ranges for all items/fields/statements annotated with `#[cfg(test)]`.
@@ -206,11 +192,7 @@ fn match_cfg_test_attr(bytes: &[u8], start: usize) -> Option<usize> {
     let end = skip_bracket_group(bytes, start + 1);
     let inner = std::str::from_utf8(&bytes[start + 2..end.saturating_sub(1)]).ok()?;
     let compact: String = inner.chars().filter(|c| !c.is_whitespace()).collect();
-    if compact == "cfg(test)" {
-        Some(end)
-    } else {
-        None
-    }
+    if compact == "cfg(test)" { Some(end) } else { None }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -291,12 +273,7 @@ fn find_annotated_item_end(bytes: &[u8], after_attr: usize) -> usize {
             b';' if brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 => {
                 return i + 1;
             }
-            b',' if kind == ItemKind::FieldOrExpr
-                && brace_depth == 0
-                && paren_depth == 0
-                && bracket_depth == 0
-                && angle_depth == 0 =>
-            {
+            b',' if kind == ItemKind::FieldOrExpr && brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 && angle_depth == 0 => {
                 return i + 1;
             }
             _ => {}
@@ -345,8 +322,9 @@ fn classify_item_kind(bytes: &[u8], start: usize) -> ItemKind {
     match kw {
         "if" => ItemKind::IfExpr,
         "use" | "type" | "static" => ItemKind::SemiOnly,
-        "mod" | "fn" | "async" | "unsafe" | "extern" | "impl" | "struct" | "enum" | "trait"
-        | "union" | "macro_rules" | "while" | "for" | "loop" | "match" => ItemKind::BlockOrSemi,
+        "mod" | "fn" | "async" | "unsafe" | "extern" | "impl" | "struct" | "enum" | "trait" | "union" | "macro_rules" | "while" | "for" | "loop" | "match" => {
+            ItemKind::BlockOrSemi
+        }
         _ => ItemKind::FieldOrExpr,
     }
 }
@@ -548,11 +526,7 @@ fn skip_char_literal(bytes: &[u8], start: usize) -> Option<usize> {
     let tail = std::str::from_utf8(rest).ok()?;
     let ch = tail.chars().next()?;
     let after = start + 1 + ch.len_utf8();
-    if bytes.get(after) == Some(&b'\'') {
-        Some(after + 1)
-    } else {
-        None
-    }
+    if bytes.get(after) == Some(&b'\'') { Some(after + 1) } else { None }
 }
 
 /// Extracts all production dependency crate names from a `Cargo.toml` string, covering
@@ -594,9 +568,7 @@ pub fn cargo_production_dependencies(manifest_text: &str) -> Vec<String> {
             continue;
         }
 
-        if in_prod_deps_table
-            && let Some((key, _)) = line.split_once('=')
-        {
+        if in_prod_deps_table && let Some((key, _)) = line.split_once('=') {
             let name = key.trim().trim_matches('"');
             if !name.is_empty() {
                 deps.push(name.to_owned());
@@ -771,9 +743,6 @@ dawsu-test-support = { path = "../dawsu-test-support" }
 [target.'cfg(windows)'.dev-dependencies]
 ignored-dev = "1"
 "#;
-        assert_eq!(
-            cargo_production_dependencies(manifest),
-            vec!["dawsu-foundation", "foo-bar", "libc", "serde", "windows"]
-        );
+        assert_eq!(cargo_production_dependencies(manifest), vec!["dawsu-foundation", "foo-bar", "libc", "serde", "windows"]);
     }
 }

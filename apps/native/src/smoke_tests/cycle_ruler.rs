@@ -190,7 +190,9 @@ fn cycle_outline_and_flags(h: &H) -> (eframe::egui::Rect, Vec<f32>) {
     for clipped in &h.output().shapes {
         match &clipped.shape {
             Shape::Rect(r) if r.stroke_kind == StrokeKind::Inside && r.stroke.width == 1.0 && in_strip(r.rect.top(), r.rect.bottom()) => outline = Some(r.rect),
-            Shape::LineSegment { points, stroke } if stroke.width == 1.5 && points[0].x == points[1].x && in_strip(points[0].y, points[1].y) => flags.push(points[0].x),
+            Shape::LineSegment { points, stroke } if stroke.width == 1.5 && points[0].x == points[1].x && in_strip(points[0].y, points[1].y) => {
+                flags.push(points[0].x)
+            }
             _ => {}
         }
     }

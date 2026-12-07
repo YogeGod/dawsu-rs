@@ -66,10 +66,33 @@ const BACKUP_HINT: &str = "dawsu! keeps backups: File › Revert mapset to origi
 
 fn ask_text(ask: Ask, status: &SharedBaseStatus, others: usize) -> (&'static str, String, &'static str) {
     match ask {
-        Ask::Capture => ("Replace the Shared Base?", format!("The current Base ({} from {}) is replaced by this difficulty's hitsounds.", plural(status.base_moment_count, "moment"), status.source_difficulty.as_deref().unwrap_or("another difficulty")), "Capture"),
-        Ask::ApplyAll => ("Apply Shared Base to all difficulties?", format!("Writes the Shared Base into {others} other difficulty {} on disk within {DEFAULT_LENIENCY_MS} ms. Ctrl+Z does not undo this. {BACKUP_HINT}", if others == 1 { "file" } else { "files" }), "Apply to all"),
-        Ask::ResetOverrides => ("Reset overrides for this difficulty?", "This difficulty's own changes to the Shared Base are forgotten, so the next Apply writes the Base over them.".into(), "Reset overrides"),
-        Ask::Clear => ("Clear Shared Base for this mapset?", "The captured Base, its overrides, lane rules and volume curve are removed. The .osu files are not changed.".into(), "Clear Shared Base"),
+        Ask::Capture => (
+            "Replace the Shared Base?",
+            format!(
+                "The current Base ({} from {}) is replaced by this difficulty's hitsounds.",
+                plural(status.base_moment_count, "moment"),
+                status.source_difficulty.as_deref().unwrap_or("another difficulty")
+            ),
+            "Capture",
+        ),
+        Ask::ApplyAll => (
+            "Apply Shared Base to all difficulties?",
+            format!(
+                "Writes the Shared Base into {others} other difficulty {} on disk within {DEFAULT_LENIENCY_MS} ms. Ctrl+Z does not undo this. {BACKUP_HINT}",
+                if others == 1 { "file" } else { "files" }
+            ),
+            "Apply to all",
+        ),
+        Ask::ResetOverrides => (
+            "Reset overrides for this difficulty?",
+            "This difficulty's own changes to the Shared Base are forgotten, so the next Apply writes the Base over them.".into(),
+            "Reset overrides",
+        ),
+        Ask::Clear => (
+            "Clear Shared Base for this mapset?",
+            "The captured Base, its overrides, lane rules and volume curve are removed. The .osu files are not changed.".into(),
+            "Clear Shared Base",
+        ),
     }
 }
 
@@ -138,7 +161,11 @@ impl SharedBase {
         spec.max_height = 580.0;
         crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
             m.header(|ui| {
-                crate::chrome::segmented_tabs(ui, &mut self.tab, &[(Tab::Overview, "Overview", true), (Tab::Rules, "Rules", true), (Tab::Volume, "Volume", true)]);
+                crate::chrome::segmented_tabs(
+                    ui,
+                    &mut self.tab,
+                    &[(Tab::Overview, "Overview", true), (Tab::Rules, "Rules", true), (Tab::Volume, "Volume", true)],
+                );
             });
             m.body(|ui| {
                 let status = app.shared_base_status();
@@ -152,13 +179,34 @@ impl SharedBase {
                     let p = crate::theme::palette();
                     for tab in &projections {
                         let picked = self.diff_file.as_deref().map_or(tab.is_active, |f| f == tab.file);
-                        let tip = format!("{} matched · {} empty · {} orphaned · {} · {}", tab.matched, tab.empty, tab.orphaned, plural(tab.rule_count, "rule"), if tab.has_volume_envelope { "volume curve" } else { "no volume curve" });
-                        let g = ui.painter().layout_no_wrap(tab.version.clone(), if picked { crate::theme::semibold(12.0) } else { egui::FontId::proportional(12.0) }, if picked { p.text } else { p.secondary });
+                        let tip = format!(
+                            "{} matched · {} empty · {} orphaned · {} · {}",
+                            tab.matched,
+                            tab.empty,
+                            tab.orphaned,
+                            plural(tab.rule_count, "rule"),
+                            if tab.has_volume_envelope { "volume curve" } else { "no volume curve" }
+                        );
+                        let g = ui.painter().layout_no_wrap(
+                            tab.version.clone(),
+                            if picked { crate::theme::semibold(12.0) } else { egui::FontId::proportional(12.0) },
+                            if picked { p.text } else { p.secondary },
+                        );
                         let (r, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 18.0, 26.0), egui::Sense::click());
-                        let fill = if picked { p.control } else if resp.hovered() { p.hover } else { egui::Color32::TRANSPARENT };
+                        let fill = if picked {
+                            p.control
+                        } else if resp.hovered() {
+                            p.hover
+                        } else {
+                            egui::Color32::TRANSPARENT
+                        };
                         let stroke = if picked { egui::Stroke::new(1.0, p.border) } else { egui::Stroke::NONE };
                         ui.painter().rect(r, egui::CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
-                        ui.painter().galley(egui::pos2(r.center().x - g.size().x * 0.5, r.center().y - g.size().y * 0.5), g, if picked { p.text } else { p.secondary });
+                        ui.painter().galley(
+                            egui::pos2(r.center().x - g.size().x * 0.5, r.center().y - g.size().y * 0.5),
+                            g,
+                            if picked { p.text } else { p.secondary },
+                        );
                         if resp.on_hover_text(tip).clicked() {
                             self.diff_file = Some(tab.file.clone());
                         }
@@ -180,7 +228,9 @@ impl SharedBase {
                             for tab in &projections {
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new(&tab.version).strong());
-                                    ui.label(RichText::new(format!("{} matched · {} empty · {} orphaned", tab.matched, tab.empty, tab.orphaned)).small().weak());
+                                    ui.label(
+                                        RichText::new(format!("{} matched · {} empty · {} orphaned", tab.matched, tab.empty, tab.orphaned)).small().weak(),
+                                    );
                                     if !tab.is_active && ui.small_button("Open").clicked() {
                                         app.request_open(std::path::PathBuf::from(&tab.path));
                                     }
@@ -289,7 +339,13 @@ impl SharedBase {
                                 for pct in [100.0f32, 50.0, 0.0] {
                                     let y = y_of(pct);
                                     painter.hline(inner.x_range(), y, egui::Stroke::new(1.0, p.grid));
-                                    painter.text(egui::pos2(rect.left() + 4.0, y), egui::Align2::LEFT_CENTER, format!("{pct:.0}"), egui::FontId::proportional(9.0), p.muted);
+                                    painter.text(
+                                        egui::pos2(rect.left() + 4.0, y),
+                                        egui::Align2::LEFT_CENTER,
+                                        format!("{pct:.0}"),
+                                        egui::FontId::proportional(9.0),
+                                        p.muted,
+                                    );
                                 }
                                 let play_x = x_of(app.visual_position_ms());
                                 painter.vline(play_x, inner.y_range(), egui::Stroke::new(1.0, p.play));
@@ -320,7 +376,8 @@ impl SharedBase {
                                         painter.circle(pos, 4.0, p.accent, egui::Stroke::new(1.5, egui::Color32::WHITE));
                                     }
                                 }
-                                if resp.clicked() && !busy
+                                if resp.clicked()
+                                    && !busy
                                     && let Some(pos) = resp.interact_pointer_pos()
                                     && inner.contains(pos)
                                 {
@@ -340,7 +397,11 @@ impl SharedBase {
                                     ui.monospace(crate::problems::signed_clock(point.time_ms as f64));
                                     ui.label(format!("{}%", point.volume));
                                     let step = point.curve == CurveKind::Step;
-                                    if ui.small_button(if step { "Step" } else { "Ramp" }).on_hover_text("Hold this volume until the next point, or ramp to it").clicked() {
+                                    if ui
+                                        .small_button(if step { "Step" } else { "Ramp" })
+                                        .on_hover_text("Hold this volume until the next point, or ramp to it")
+                                        .clicked()
+                                    {
                                         point.curve = if step { CurveKind::Linear } else { CurveKind::Step };
                                         changed = true;
                                     }
@@ -401,8 +462,17 @@ impl SharedBase {
                                         Ask::ApplyAll => {
                                             let r = app.shared_base_apply_to_all_diffs(leniency, self.overwrite);
                                             self.result(r, |r| {
-                                                let summary = apply_all_summary(r.updated_diffs, r.total_applied_moments, r.total_skipped_overrides, r.failed_diffs.len());
-                                                if r.failed_diffs.is_empty() { summary } else { format!("{summary} Not updated: {}", r.failed_diffs.join("; ")) }
+                                                let summary = apply_all_summary(
+                                                    r.updated_diffs,
+                                                    r.total_applied_moments,
+                                                    r.total_skipped_overrides,
+                                                    r.failed_diffs.len(),
+                                                );
+                                                if r.failed_diffs.is_empty() {
+                                                    summary
+                                                } else {
+                                                    format!("{summary} Not updated: {}", r.failed_diffs.join("; "))
+                                                }
                                             });
                                         }
                                         Ask::ResetOverrides => {
@@ -452,7 +522,11 @@ impl SharedBase {
                 }
                 BaseRule::ReplaceLane { from: lane, to, range }
             }
-            2 => BaseRule::AddHit { lane, time_ms: ms(&self.rule_time), volume: self.rule_volume.trim().parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(80.0).round().clamp(5.0, 100.0) as u8 },
+            2 => BaseRule::AddHit {
+                lane,
+                time_ms: ms(&self.rule_time),
+                volume: self.rule_volume.trim().parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(80.0).round().clamp(5.0, 100.0) as u8,
+            },
             _ => BaseRule::RemoveHit { lane, time_ms: ms(&self.rule_time) },
         })
     }
@@ -473,7 +547,9 @@ fn rule_text(rule: &BaseRule) -> String {
         BaseRule::ReplaceLane { from, to, range: r } => format!("Replace {from} with {to}{}", range(r)),
         BaseRule::AddHit { lane, time_ms, volume } => format!("Add {lane} at {time_ms} ms, {volume}%"),
         BaseRule::RemoveHit { lane, time_ms } => format!("Remove {lane} at {time_ms} ms"),
-        BaseRule::SliderBody { slider_time_ms, sample_set, whistle } => format!("Slider body at {slider_time_ms} ms: {sample_set}{}", if *whistle { " + whistle" } else { "" }),
+        BaseRule::SliderBody { slider_time_ms, sample_set, whistle } => {
+            format!("Slider body at {slider_time_ms} ms: {sample_set}{}", if *whistle { " + whistle" } else { "" })
+        }
     }
 }
 
@@ -500,7 +576,12 @@ mod tests {
             assert_eq!(clamp_leniency(input), want, "{input}");
         }
         assert_eq!(status_line(&SharedBaseStatus::default()), "No Shared Base captured for this mapset yet.");
-        let status = |source: &str, count| SharedBaseStatus { has_base: true, source_difficulty: Some(source.into()), base_moment_count: count, ..SharedBaseStatus::default() };
+        let status = |source: &str, count| SharedBaseStatus {
+            has_base: true,
+            source_difficulty: Some(source.into()),
+            base_moment_count: count,
+            ..SharedBaseStatus::default()
+        };
         assert_eq!(status_line(&status("Insane", 42)), "Base from Insane · 42 moments");
         assert_eq!(status_line(&status("Hard", 1)), "Base from Hard · 1 moment");
         assert_eq!(apply_summary(12, 2, 3), "Applied to 12 moments · 2 overrides kept · 3 unmatched. Press Ctrl+Z to undo in one step.");

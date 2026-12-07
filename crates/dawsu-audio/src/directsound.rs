@@ -16,15 +16,14 @@ use windows::{
         Foundation::{CloseHandle, E_FAIL, HANDLE, WAIT_OBJECT_0},
         Media::Audio::{
             DirectSound::{
-                DSBCAPS_GETCURRENTPOSITION2, DSBCAPS_GLOBALFOCUS, DSBPLAY_LOOPING, DSBUFFERDESC,
-                DSSCL_NORMAL, DirectSoundCreate, DirectSoundEnumerateW, IDirectSound,
-                IDirectSoundBuffer,
+                DSBCAPS_GETCURRENTPOSITION2, DSBCAPS_GLOBALFOCUS, DSBPLAY_LOOPING, DSBUFFERDESC, DSSCL_NORMAL, DirectSoundCreate, DirectSoundEnumerateW,
+                IDirectSound, IDirectSoundBuffer,
             },
             WAVE_FORMAT_PCM, WAVEFORMATEX,
         },
         System::Threading::{
-            CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW,
-            SYNCHRONIZATION_SYNCHRONIZE, SetWaitableTimer, TIMER_MODIFY_STATE, WaitForSingleObject,
+            CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, SYNCHRONIZATION_SYNCHRONIZE, SetWaitableTimer, TIMER_MODIFY_STATE,
+            WaitForSingleObject,
         },
         UI::WindowsAndMessaging::GetDesktopWindow,
     },
@@ -45,27 +44,12 @@ struct Device {
     info: OutputDevice,
 }
 
-unsafe extern "system" fn enumerate(
-    guid: *mut GUID,
-    description: PCWSTR,
-    _module: PCWSTR,
-    context: *mut c_void,
-) -> BOOL {
+unsafe extern "system" fn enumerate(guid: *mut GUID, description: PCWSTR, _module: PCWSTR, context: *mut c_void) -> BOOL {
     if !guid.is_null() && !context.is_null() {
         // DirectSound calls us synchronously with the vector and device descriptors still live.
         let (devices, guid) = unsafe { (&mut *context.cast::<Vec<Device>>(), *guid) };
-        let name = if description.is_null() {
-            "DirectSound output".into()
-        } else {
-            String::from_utf16_lossy(unsafe { description.as_wide() })
-        };
-        devices.push(Device {
-            guid,
-            info: OutputDevice {
-                id: format!("{:032x}", guid.to_u128()),
-                name,
-            },
-        });
+        let name = if description.is_null() { "DirectSound output".into() } else { String::from_utf16_lossy(unsafe { description.as_wide() }) };
+        devices.push(Device { guid, info: OutputDevice { id: format!("{:032x}", guid.to_u128()), name } });
     }
     true.into()
 }
@@ -78,10 +62,7 @@ fn enumerate_devices() -> Result<Vec<Device>, String> {
 }
 
 pub(super) fn devices() -> Result<Vec<OutputDevice>, String> {
-    Ok(enumerate_devices()?
-        .into_iter()
-        .map(|device| device.info)
-        .collect())
+    Ok(enumerate_devices()?.into_iter().map(|device| device.info).collect())
 }
 
 pub(super) fn open(
@@ -94,10 +75,7 @@ pub(super) fn open(
     validate_buffer_ms(crate::OutputBackend::DirectSound, buffer_ms)?;
     let (guid, name) = match device {
         Some(id) => {
-            let device = enumerate_devices()?
-                .into_iter()
-                .find(|device| device.info.id == id)
-                .ok_or("Selected DirectSound output is unavailable")?;
+            let device = enumerate_devices()?.into_iter().find(|device| device.info.id == id).ok_or("Selected DirectSound output is unavailable")?;
             (Some(device.guid), device.info.name)
         }
         None => (None, "System default".into()),
@@ -118,24 +96,12 @@ pub(super) fn open(
             };
             if ready.send(Ok(())).is_ok() {
                 let _rt = crate::rt_thread::promote_current_thread();
-                run(
-                    &buffer.buffer,
-                    &mut scratch,
-                    buffer_ms,
-                    render,
-                    &worker_stop,
-                    &errors,
-                );
+                run(&buffer.buffer, &mut scratch, buffer_ms, render, &worker_stop, &errors);
             }
         })
         .map_err(|error| format!("Could not start DirectSound worker: {error}"))?;
     match started.recv_timeout(Duration::from_secs(5)) {
-        Ok(Ok(())) => Ok(NativeStream {
-            name,
-            buffer_ms,
-            stop,
-            thread: Some(handle),
-        }),
+        Ok(Ok(())) => Ok(NativeStream { name, buffer_ms, stop, thread: Some(handle) }),
         Ok(Err(error)) => {
             let _ = handle.join();
             Err(error)
@@ -186,10 +152,7 @@ fn open_buffer(guid: Option<&GUID>, scratch: &mut [i16]) -> WinResult<SoundBuffe
     unsafe { device.CreateSoundBuffer(&desc, &mut buffer, None)? };
     let buffer = buffer.ok_or_else(|| Error::from_hresult(E_FAIL))?;
     start_silent(&buffer, scratch)?;
-    Ok(SoundBuffer {
-        buffer,
-        _device: device,
-    })
+    Ok(SoundBuffer { buffer, _device: device })
 }
 
 fn start_silent(buffer: &IDirectSoundBuffer, scratch: &mut [i16]) -> WinResult<()> {
@@ -200,14 +163,7 @@ fn start_silent(buffer: &IDirectSoundBuffer, scratch: &mut [i16]) -> WinResult<(
     }
 }
 
-fn run(
-    buffer: &IDirectSoundBuffer,
-    scratch: &mut [i16],
-    buffer_ms: u32,
-    mut render: impl FnMut(&mut [i16]),
-    stop: &AtomicBool,
-    errors: &AtomicU64,
-) {
+fn run(buffer: &IDirectSoundBuffer, scratch: &mut [i16], buffer_ms: u32, mut render: impl FnMut(&mut [i16]), stop: &AtomicBool, errors: &AtomicU64) {
     let timer = PollTimer::new();
     let poll_ms = (buffer_ms / 4).clamp(2, 10);
     let queued = NATIVE_SAMPLE_RATE * buffer_ms / 1000;
@@ -226,9 +182,7 @@ fn run(
             next = None;
             // Restore also succeeds when the buffer has not been lost.
             let _ = unsafe { buffer.Stop() };
-            unsafe { buffer.Restore() }
-                .and_then(|()| start_silent(buffer, scratch))
-                .is_ok()
+            unsafe { buffer.Restore() }.and_then(|()| start_silent(buffer, scratch)).is_ok()
         } else {
             pump(buffer, scratch, queued, &mut next, &mut render).unwrap_or(false)
         };
@@ -252,31 +206,14 @@ fn recovery_stalled(failed_since: &mut Option<Instant>, pumped: bool, now: Insta
     now.duration_since(*failed_since.get_or_insert(now)) >= RECOVERY_TIMEOUT
 }
 
-fn pump(
-    buffer: &IDirectSoundBuffer,
-    scratch: &mut [i16],
-    queued: u32,
-    next: &mut Option<u32>,
-    render: impl FnOnce(&mut [i16]),
-) -> WinResult<bool> {
+fn pump(buffer: &IDirectSoundBuffer, scratch: &mut [i16], queued: u32, next: &mut Option<u32>, render: impl FnOnce(&mut [i16])) -> WinResult<bool> {
     let (mut play, mut writer) = (0, 0);
     unsafe { buffer.GetCurrentPosition(Some(&mut play), Some(&mut writer))? };
-    let Some((frame, frames)) = refill(
-        RING_FRAMES,
-        play / FRAME_BYTES,
-        write_frame(writer),
-        *next,
-        queued,
-    ) else {
+    let Some((frame, frames)) = refill(RING_FRAMES, play / FRAME_BYTES, write_frame(writer), *next, queued) else {
         return Ok(false);
     };
     if frames > 0 {
-        write(
-            buffer,
-            frame,
-            &mut scratch[..frames as usize * CHANNELS],
-            render,
-        )?;
+        write(buffer, frame, &mut scratch[..frames as usize * CHANNELS], render)?;
         *next = Some((frame + frames) % RING_FRAMES);
     }
     Ok(true)
@@ -286,13 +223,7 @@ fn write_frame(writer: u32) -> u32 {
     (writer.div_ceil(FRAME_BYTES) + WRITE_GUARD_FRAMES) % RING_FRAMES
 }
 
-fn refill(
-    capacity: u32,
-    play: u32,
-    safe: u32,
-    next: Option<u32>,
-    target: u32,
-) -> Option<(u32, u32)> {
+fn refill(capacity: u32, play: u32, safe: u32, next: Option<u32>, target: u32) -> Option<(u32, u32)> {
     let distance = |from, to| (to + capacity - from) % capacity;
     let available = capacity - distance(play, safe);
     let offset = next.unwrap_or(safe);
@@ -304,30 +235,15 @@ fn refill(
     Some((offset, target.saturating_sub(queued)))
 }
 
-fn write(
-    buffer: &IDirectSoundBuffer,
-    frame: u32,
-    scratch: &mut [i16],
-    render: impl FnOnce(&mut [i16]),
-) -> WinResult<()> {
+fn write(buffer: &IDirectSoundBuffer, frame: u32, scratch: &mut [i16], render: impl FnOnce(&mut [i16])) -> WinResult<()> {
     let (mut first, mut second) = (ptr::null_mut::<c_void>(), ptr::null_mut::<c_void>());
     let (mut first_bytes, mut second_bytes) = (0, 0);
     let bytes = size_of_val(scratch) as u32;
     // The driver may split a write at the end of the ring. Both regions are
     // valid until Unlock, and neither exceeds the size we requested.
     unsafe {
-        buffer.Lock(
-            frame * FRAME_BYTES,
-            bytes,
-            &mut first,
-            &mut first_bytes,
-            Some(&mut second),
-            Some(&mut second_bytes),
-            0,
-        )?;
-        let valid = first_bytes.checked_add(second_bytes) == Some(bytes)
-            && !first.is_null()
-            && (second_bytes == 0 || !second.is_null());
+        buffer.Lock(frame * FRAME_BYTES, bytes, &mut first, &mut first_bytes, Some(&mut second), Some(&mut second_bytes), 0)?;
+        let valid = first_bytes.checked_add(second_bytes) == Some(bytes) && !first.is_null() && (second_bytes == 0 || !second.is_null());
         if valid {
             render(scratch);
             let source = slice::from_raw_parts(scratch.as_ptr().cast::<u8>(), bytes as usize);
@@ -337,12 +253,7 @@ fn write(
                 ptr::copy_nonoverlapping(b.as_ptr(), second.cast(), b.len());
             }
         }
-        buffer.Unlock(
-            first,
-            first_bytes,
-            (!second.is_null()).then_some(second.cast_const()),
-            second_bytes,
-        )?;
+        buffer.Unlock(first, first_bytes, (!second.is_null()).then_some(second.cast_const()), second_bytes)?;
         if !valid {
             return Err(Error::from_hresult(E_FAIL));
         }
@@ -356,26 +267,14 @@ impl PollTimer {
     fn new() -> Self {
         let access = (SYNCHRONIZATION_SYNCHRONIZE | TIMER_MODIFY_STATE).0;
         // High-resolution wait avoids changing the Windows timer resolution for the process.
-        Self(
-            unsafe {
-                CreateWaitableTimerExW(
-                    None,
-                    PCWSTR::null(),
-                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-                    access,
-                )
-            }
-            .ok(),
-        )
+        Self(unsafe { CreateWaitableTimerExW(None, PCWSTR::null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, access) }.ok())
     }
 
     fn wait(&self, millis: u32) {
         if let Some(timer) = self.0 {
             let due_100ns = -i64::from(millis) * 10_000;
             unsafe {
-                if SetWaitableTimer(timer, &due_100ns, 0, None, None, false).is_ok()
-                    && WaitForSingleObject(timer, 20) == WAIT_OBJECT_0
-                {
+                if SetWaitableTimer(timer, &due_100ns, 0, None, None, false).is_ok() && WaitForSingleObject(timer, 20) == WAIT_OBJECT_0 {
                     return;
                 }
             }
@@ -431,10 +330,7 @@ mod tests {
     #[test]
     fn rounds_the_write_cursor_away_from_the_protected_region() {
         assert_eq!(write_frame(1), WRITE_GUARD_FRAMES + 1);
-        assert_eq!(
-            write_frame(RING_FRAMES * FRAME_BYTES - 1),
-            WRITE_GUARD_FRAMES
-        );
+        assert_eq!(write_frame(RING_FRAMES * FRAME_BYTES - 1), WRITE_GUARD_FRAMES);
     }
 
     #[test]
@@ -445,20 +341,8 @@ mod tests {
         let mut second = GUID::from_u128(2);
         let context = ptr::from_mut(&mut devices).cast();
         // Feed the same in-memory descriptors DirectSound would pass to the callback.
-        for guid in [
-            ptr::null_mut(),
-            ptr::from_mut(&mut first),
-            ptr::from_mut(&mut second),
-        ] {
-            assert!(unsafe {
-                enumerate(
-                    guid,
-                    PCWSTR::from_raw(name.as_ptr()),
-                    PCWSTR::null(),
-                    context,
-                )
-                .as_bool()
-            });
+        for guid in [ptr::null_mut(), ptr::from_mut(&mut first), ptr::from_mut(&mut second)] {
+            assert!(unsafe { enumerate(guid, PCWSTR::from_raw(name.as_ptr()), PCWSTR::null(), context,).as_bool() });
         }
         assert_eq!(devices.len(), 2);
         assert_eq!(devices[0].info.name, devices[1].info.name);

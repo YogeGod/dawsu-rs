@@ -1,0 +1,4 @@
+# Keep the existing dense style: the default 100-column layout would push about 20 more
+# files past the 800 non-test LOC cap (crates/dawsu-application/tests/architecture.rs).
+max_width = 160
+use_small_heuristics = "Max"

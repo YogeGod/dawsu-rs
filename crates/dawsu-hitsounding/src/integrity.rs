@@ -21,11 +21,11 @@
 //! The clean rule (8.2 items 16-17) lives on `IntegrityReport`. Every pile-up here is unresolved;
 //! the application resolves them by rendering (slice S5).
 
-use crate::compile::{problem_is_mixable, Placement, SaveProblem};
-use crate::copy::{copy_hitsounds, CopyMode, CopyOptions, CopyOutcome, MomentOutcome, MomentReport, TargetOutcome};
-use crate::decompile::{decompile, Decompiled};
-use crate::model::{legacy_sample, Hitsounds, Moment, Place};
-use crate::rules::{played_volume, resolve_one, Plays};
+use crate::compile::{Placement, SaveProblem, problem_is_mixable};
+use crate::copy::{CopyMode, CopyOptions, CopyOutcome, MomentOutcome, MomentReport, TargetOutcome, copy_hitsounds};
+use crate::decompile::{Decompiled, decompile};
+use crate::model::{Hitsounds, Moment, Place, legacy_sample};
+use crate::rules::{Plays, played_volume, resolve_one};
 use dawsu_foundation::{Hitsound, SampleIdentity, SongTime, Sound};
 use dawsu_osu_format::OsuFile;
 use std::collections::{BTreeMap, HashSet};
@@ -144,7 +144,9 @@ pub enum IntegrityOutcome {
     /// The plan and the child disagree on the child's moments; no finding is given.
     NotChecked(String),
     /// A taiko, catch or mania child.
-    UnsupportedMode { mode: i32 },
+    UnsupportedMode {
+        mode: i32,
+    },
     /// Copy cannot plan this pair with these options.
     Refused(String),
     Cancelled,
@@ -184,11 +186,8 @@ fn compare(expected: &Hitsounds, moments: &[MomentReport], problems: &[SaveProbl
     if planned.len() != own.len() || planned.iter().zip(own).any(|(p, c)| p.place() != c.place() || p.time() != c.time()) {
         return IntegrityOutcome::NotChecked("The master's plan and this difficulty disagree on its objects".into());
     }
-    let blocking: HashSet<(Place, u64)> = problems
-        .iter()
-        .filter(|p| !problem_is_mixable(p, Placement::GreenLines))
-        .map(|p| (p.place, p.time.ms().to_bits()))
-        .collect();
+    let blocking: HashSet<(Place, u64)> =
+        problems.iter().filter(|p| !problem_is_mixable(p, Placement::GreenLines)).map(|p| (p.place, p.time.ms().to_bits())).collect();
     let blocked: HashSet<Place> = blocking.iter().map(|(place, _)| *place).collect();
     let mut mixes: BTreeMap<usize, &SaveProblem> = BTreeMap::new();
     let covered_times: HashSet<u64> = moments
@@ -211,7 +210,15 @@ fn compare(expected: &Hitsounds, moments: &[MomentReport], problems: &[SaveProbl
             } else {
                 report.child_only += 1;
                 let remove = have.hits().cloned().collect();
-                report.findings.push(Finding { time: have.time(), place, kind: FindingKind::ChildOnly, add: Vec::new(), remove, volume: None, mixed_gains: false });
+                report.findings.push(Finding {
+                    time: have.time(),
+                    place,
+                    kind: FindingKind::ChildOnly,
+                    add: Vec::new(),
+                    remove,
+                    volume: None,
+                    mixed_gains: false,
+                });
             }
             continue;
         }
@@ -311,7 +318,9 @@ mod tests {
     }
 
     fn map_mode(mode: u8, objects: &str) -> OsuFile {
-        read(&format!("osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\nMode: {mode}\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[Events]\r\n\r\n[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n\r\n[HitObjects]\r\n{objects}\r\n"))
+        read(&format!(
+            "osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\nMode: {mode}\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[Events]\r\n\r\n[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n\r\n[HitObjects]\r\n{objects}\r\n"
+        ))
     }
 
     fn map(objects: &str) -> OsuFile {
@@ -661,7 +670,15 @@ mod tests {
         println!("of which a child decompile takes about {} ms", started.elapsed().as_millis());
         println!(
             "blocking={} pile_ups={} not_checked={} missing={} extra={} volume_only={} compared={} covered={} child_objects={}",
-            r.blocking, r.pile_ups.len(), r.not_checked, r.missing, r.extra, r.volume_only, r.compared, r.covered, r.child_objects
+            r.blocking,
+            r.pile_ups.len(),
+            r.not_checked,
+            r.missing,
+            r.extra,
+            r.volume_only,
+            r.compared,
+            r.covered,
+            r.child_objects
         );
         // With the master's custom-index files in the folder, each changed moment is a finding or
         // sits on a blocked (not checked) object.
@@ -678,7 +695,12 @@ mod tests {
         let r = report_with(&master, &master_file, &child_file, &folder);
         println!(
             "with {} custom files: missing={} extra={} volume_only={} findings={} not_checked={}",
-            folder.len(), r.missing, r.extra, r.volume_only, r.findings.len(), r.not_checked
+            folder.len(),
+            r.missing,
+            r.extra,
+            r.volume_only,
+            r.findings.len(),
+            r.not_checked
         );
         assert_eq!(r.findings.len() + r.not_checked, p.changed, "{r:?}");
     }

@@ -1,10 +1,7 @@
 //! Single-flight cache for the Songs browser.
 
 use crate::songs_filter::{Collection, CollectionSummary, SongsFilterOptions};
-use crate::songs_index::{
-    OsuDbFingerprint, SongsIndex, SongsSearchResult, build_songs_index_from_cache,
-    collection_db_stamp, read_collection_db,
-};
+use crate::songs_index::{OsuDbFingerprint, SongsIndex, SongsSearchResult, build_songs_index_from_cache, collection_db_stamp, read_collection_db};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -39,11 +36,7 @@ impl Drop for BuildGuard<'_> {
             self.inner.1.notify_all();
             return;
         };
-        if state
-            .in_flight
-            .as_ref()
-            .is_some_and(|(g, _)| *g == self.my_gen)
-        {
+        if state.in_flight.as_ref().is_some_and(|(g, _)| *g == self.my_gen) {
             state.in_flight = None;
         }
         self.inner.1.notify_all();
@@ -83,26 +76,11 @@ impl SongsIndexCache {
         self.get_or_build_with(songs_dir, false, build_songs_index_from_cache)
     }
 
-    pub fn search(
-        &self,
-        songs_dir: &Path,
-        query: &str,
-        limit: usize,
-        refresh: bool,
-        filters: &SongsFilterOptions,
-    ) -> SongsSearchResult {
+    pub fn search(&self, songs_dir: &Path, query: &str, limit: usize, refresh: bool, filters: &SongsFilterOptions) -> SongsSearchResult {
         self.search_with(songs_dir, query, limit, refresh, filters, build_songs_index_from_cache)
     }
 
-    fn search_with<F>(
-        &self,
-        songs_dir: &Path,
-        query: &str,
-        limit: usize,
-        refresh: bool,
-        filters: &SongsFilterOptions,
-        builder: F,
-    ) -> SongsSearchResult
+    fn search_with<F>(&self, songs_dir: &Path, query: &str, limit: usize, refresh: bool, filters: &SongsFilterOptions, builder: F) -> SongsSearchResult
     where
         F: FnOnce(&Path, &Path, bool) -> (SongsIndex, bool),
     {
@@ -118,10 +96,7 @@ impl SongsIndexCache {
             matching: outcome.matching,
             groups: outcome.groups,
             open_group: outcome.open_group,
-            collections: collections
-                .iter()
-                .map(|c| CollectionSummary { name: c.name.clone(), count: c.md5s.len() })
-                .collect(),
+            collections: collections.iter().map(|c| CollectionSummary { name: c.name.clone(), count: c.md5s.len() }).collect(),
             skipped: outcome.skipped,
         }
     }
@@ -148,11 +123,7 @@ impl SongsIndexCache {
         if !refresh {
             let candidate = {
                 let state = self.inner.0.lock().unwrap_or_else(|e| e.into_inner());
-                state
-                    .ready
-                    .as_ref()
-                    .filter(|idx| idx.songs_dir == songs_dir)
-                    .cloned()
+                state.ready.as_ref().filter(|idx| idx.songs_dir == songs_dir).cloned()
             };
             if let Some(idx) = candidate
                 && idx.is_fresh()
@@ -167,10 +138,7 @@ impl SongsIndexCache {
             if !refresh
                 && let Some(expected) = waited_for_gen
                 && state.ready_gen >= expected
-                && let Some(idx) = state
-                    .ready
-                    .as_ref()
-                    .filter(|idx| idx.songs_dir == songs_dir)
+                && let Some(idx) = state.ready.as_ref().filter(|idx| idx.songs_dir == songs_dir)
             {
                 return Arc::clone(idx);
             }
@@ -185,13 +153,7 @@ impl SongsIndexCache {
             state.generation = state.generation.wrapping_add(1);
             let my_gen = state.generation;
             state.in_flight = Some((my_gen, songs_dir.to_path_buf()));
-            break (
-                my_gen,
-                BuildGuard {
-                    inner: &self.inner,
-                    my_gen,
-                },
-            );
+            break (my_gen, BuildGuard { inner: &self.inner, my_gen });
         };
 
         let (index, needs_save) = builder(songs_dir, &self.data_root, refresh);
@@ -203,11 +165,7 @@ impl SongsIndexCache {
             }
             state.ready = Some(Arc::clone(&arc));
             state.ready_gen = my_gen;
-            if state
-                .in_flight
-                .as_ref()
-                .is_some_and(|(g, _)| *g == my_gen)
-            {
+            if state.in_flight.as_ref().is_some_and(|(g, _)| *g == my_gen) {
                 state.in_flight = None;
             }
             self.inner.1.notify_all();
@@ -220,33 +178,18 @@ impl SongsIndexCache {
     }
 
     pub fn patch_mapset_folder(&self, songs_dir: &Path, mapset_folder: &Path) -> bool {
-        self.patch_mapset_folder_with(songs_dir, mapset_folder, |idx, folder| {
-            idx.patch_folder(folder)
-        })
+        self.patch_mapset_folder_with(songs_dir, mapset_folder, |idx, folder| idx.patch_folder(folder))
     }
 
-    fn patch_mapset_folder_with<F>(
-        &self,
-        songs_dir: &Path,
-        mapset_folder: &Path,
-        patcher: F,
-    ) -> bool
+    fn patch_mapset_folder_with<F>(&self, songs_dir: &Path, mapset_folder: &Path, patcher: F) -> bool
     where
         F: FnOnce(&mut SongsIndex, &Path) -> bool,
     {
         let (base, base_gen) = {
             let mut state = self.inner.0.lock().unwrap_or_else(|e| e.into_inner());
-            let matching = state
-                .ready
-                .as_ref()
-                .filter(|idx| idx.songs_dir == songs_dir)
-                .cloned();
+            let matching = state.ready.as_ref().filter(|idx| idx.songs_dir == songs_dir).cloned();
             let Some(base) = matching else {
-                if state
-                    .in_flight
-                    .as_ref()
-                    .is_some_and(|(_, dir)| dir == songs_dir)
-                {
+                if state.in_flight.as_ref().is_some_and(|(_, dir)| dir == songs_dir) {
                     state.generation = state.generation.wrapping_add(1);
                     state.in_flight = None;
                     self.inner.1.notify_all();
@@ -262,12 +205,7 @@ impl SongsIndexCache {
         let updated_arc = Arc::new(updated);
         let my_gen = {
             let mut state = self.inner.0.lock().unwrap_or_else(|e| e.into_inner());
-            if state.generation != base_gen
-                || state
-                    .ready
-                    .as_ref()
-                    .is_none_or(|r| r.songs_dir != songs_dir)
-            {
+            if state.generation != base_gen || state.ready.as_ref().is_none_or(|r| r.songs_dir != songs_dir) {
                 return false;
             }
             state.generation = state.generation.wrapping_add(1);
@@ -287,12 +225,7 @@ impl SongsIndexCache {
 
     fn save_if_current(&self, index: &SongsIndex, expected_gen: u64) {
         let _write_guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let current_gen = self
-            .inner
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .generation;
+        let current_gen = self.inner.0.lock().unwrap_or_else(|e| e.into_inner()).generation;
         if current_gen == expected_gen {
             let _ = index.save_to_cache(&self.data_root);
         }
@@ -302,19 +235,13 @@ impl SongsIndexCache {
 #[cfg(test)]
 mod songs_index_cache_tests {
     use super::*;
-    use crate::songs_index::{
-        SongDiffEntry, SongMapsetEntry, SongsIndex, build_songs_index_from_cache,
-        load_or_build_songs_index,
-    };
+    use crate::songs_index::{SongDiffEntry, SongMapsetEntry, SongsIndex, build_songs_index_from_cache, load_or_build_songs_index};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Barrier, mpsc};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     fn scratch_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("dawsu_sidx_cache_{label}_{nanos}"));
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -326,11 +253,7 @@ mod songs_index_cache_tests {
         let songs = root.join("Songs");
         let map_dir = songs.join("1 Artist - Title");
         std::fs::create_dir_all(&map_dir).unwrap();
-        std::fs::write(
-            map_dir.join("Map.osu"),
-            "[Metadata]\nArtist:Artist\nTitle:Title\nVersion:Hard\n",
-        )
-        .unwrap();
+        std::fs::write(map_dir.join("Map.osu"), "[Metadata]\nArtist:Artist\nTitle:Title\nVersion:Hard\n").unwrap();
 
         let cache = SongsIndexCache::new(root.join("data"));
         let builds = Arc::new(AtomicUsize::new(0));
@@ -380,11 +303,7 @@ mod songs_index_cache_tests {
         let songs = root.join("Songs");
         let map_dir = songs.join("1 Artist - Title");
         std::fs::create_dir_all(&map_dir).unwrap();
-        std::fs::write(
-            map_dir.join("Map.osu"),
-            "[Metadata]\nArtist:Artist\nTitle:Title\nVersion:Hard\n",
-        )
-        .unwrap();
+        std::fs::write(map_dir.join("Map.osu"), "[Metadata]\nArtist:Artist\nTitle:Title\nVersion:Hard\n").unwrap();
 
         let cache = SongsIndexCache::new(root.join("data"));
         let entered = Arc::new(Barrier::new(2));
@@ -416,9 +335,7 @@ mod songs_index_cache_tests {
         std::thread::sleep(Duration::from_millis(30));
         release_panic.wait();
 
-        let recovered = done_rx
-            .recv_timeout(Duration::from_secs(3))
-            .expect("waiter must not deadlock after builder panic");
+        let recovered = done_rx.recv_timeout(Duration::from_secs(3)).expect("waiter must not deadlock after builder panic");
         assert_eq!(recovered.total_mapsets, 1);
         t1.join().unwrap();
         t2.join().unwrap();
@@ -433,17 +350,9 @@ mod songs_index_cache_tests {
         let songs_b = root.join("SongsB");
         let data = root.join("data");
         std::fs::create_dir_all(songs_a.join("1 A - Song")).unwrap();
-        std::fs::write(
-            songs_a.join("1 A - Song/a.osu"),
-            "[Metadata]\nArtist:OldA\nTitle:SongA\nVersion:Normal\n",
-        )
-        .unwrap();
+        std::fs::write(songs_a.join("1 A - Song/a.osu"), "[Metadata]\nArtist:OldA\nTitle:SongA\nVersion:Normal\n").unwrap();
         std::fs::create_dir_all(songs_b.join("2 B - Song")).unwrap();
-        std::fs::write(
-            songs_b.join("2 B - Song/b.osu"),
-            "[Metadata]\nArtist:NewB\nTitle:SongB\nVersion:Hard\n",
-        )
-        .unwrap();
+        std::fs::write(songs_b.join("2 B - Song/b.osu"), "[Metadata]\nArtist:NewB\nTitle:SongB\nVersion:Hard\n").unwrap();
 
         let cache = SongsIndexCache::new(data.clone());
         let entered = Arc::new(Barrier::new(2));
@@ -470,9 +379,7 @@ mod songs_index_cache_tests {
             let guard = cache.inner.0.lock().unwrap();
             assert!(guard.ready.is_none());
         }
-        let entries_in_cache_dir = std::fs::read_dir(data.join("songs-index"))
-            .map(|rd| rd.count())
-            .unwrap_or(0);
+        let entries_in_cache_dir = std::fs::read_dir(data.join("songs-index")).map(|rd| rd.count()).unwrap_or(0);
         assert_eq!(entries_in_cache_dir, 0);
 
         let b_res = cache.search(&songs_b, "", 50, false, &SongsFilterOptions::default());
@@ -491,16 +398,8 @@ mod songs_index_cache_tests {
         let data = root.join("data");
         std::fs::create_dir_all(&map_dir).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(
-            map_dir.join("Track [Hard].osu"),
-            "[Metadata]\nArtist:Artist\nTitle:Track\nVersion:Hard\n",
-        )
-        .unwrap();
-        std::fs::write(
-            outside.join("Out.osu"),
-            "[Metadata]\nArtist:Out\nTitle:Side\nVersion:Normal\n",
-        )
-        .unwrap();
+        std::fs::write(map_dir.join("Track [Hard].osu"), "[Metadata]\nArtist:Artist\nTitle:Track\nVersion:Hard\n").unwrap();
+        std::fs::write(outside.join("Out.osu"), "[Metadata]\nArtist:Out\nTitle:Side\nVersion:Normal\n").unwrap();
 
         let cache = SongsIndexCache::new(data.clone());
         let initial = cache.search(&songs, "", 50, false, &SongsFilterOptions::default());
@@ -508,11 +407,7 @@ mod songs_index_cache_tests {
 
         assert!(!cache.patch_mapset_folder(&songs, &outside));
 
-        std::fs::write(
-            map_dir.join("Track [Hitsounds].osu"),
-            "[Metadata]\nArtist:Artist\nTitle:Track\nVersion:Hitsounds\n",
-        )
-        .unwrap();
+        std::fs::write(map_dir.join("Track [Hitsounds].osu"), "[Metadata]\nArtist:Artist\nTitle:Track\nVersion:Hitsounds\n").unwrap();
         assert!(cache.patch_mapset_folder(&songs, &map_dir));
 
         let updated = cache.search(&songs, "Hitsounds", 50, false, &SongsFilterOptions::default());
@@ -526,23 +421,12 @@ mod songs_index_cache_tests {
         std::thread::sleep(Duration::from_millis(25));
         let added = songs.join("20 Another - Song");
         std::fs::create_dir_all(&added).unwrap();
-        std::fs::write(
-            added.join("Another.osu"),
-            "[Metadata]\nArtist:Another\nTitle:Song\nVersion:Normal\n",
-        )
-        .unwrap();
+        std::fs::write(added.join("Another.osu"), "[Metadata]\nArtist:Another\nTitle:Song\nVersion:Normal\n").unwrap();
         let reloaded = cache.search(&songs, "", 50, false, &SongsFilterOptions::default());
         assert_eq!(reloaded.total_mapsets, 2);
 
-        let _: fn(&[SongMapsetEntry], &Path) -> Option<PathBuf> =
-            crate::songs_index::find_relink_candidate;
-        let _ = SongDiffEntry {
-            version: String::new(),
-            path: String::new(),
-            mode: 0,
-            stars: 0.0,
-            matched: true,
-        };
+        let _: fn(&[SongMapsetEntry], &Path) -> Option<PathBuf> = crate::songs_index::find_relink_candidate;
+        let _ = SongDiffEntry { version: String::new(), path: String::new(), mode: 0, stars: 0.0, matched: true };
         let _ = SongMapsetEntry {
             set_id: -1,
             artist: String::new(),
@@ -564,22 +448,14 @@ mod songs_index_cache_tests {
         let map_dir = songs.join("10 Artist - Track");
         let data = root.join("data");
         std::fs::create_dir_all(&map_dir).unwrap();
-        std::fs::write(
-            map_dir.join("Track [Hard].osu"),
-            "[Metadata]\nArtist:Artist\nTitle:Track\nVersion:Hard\n",
-        )
-        .unwrap();
+        std::fs::write(map_dir.join("Track [Hard].osu"), "[Metadata]\nArtist:Artist\nTitle:Track\nVersion:Hard\n").unwrap();
 
         let cache = SongsIndexCache::new(data.clone());
         let seeded = cache.search(&songs, "", 50, false, &SongsFilterOptions::default());
         assert_eq!(seeded.total_diffs, 1);
 
         let _ = std::fs::remove_dir_all(data.join("songs-index"));
-        std::fs::write(
-            map_dir.join("Track [Hitsounds].osu"),
-            "[Metadata]\nArtist:Artist\nTitle:Track\nVersion:Hitsounds\n",
-        )
-        .unwrap();
+        std::fs::write(map_dir.join("Track [Hitsounds].osu"), "[Metadata]\nArtist:Artist\nTitle:Track\nVersion:Hitsounds\n").unwrap();
 
         let entered = Arc::new(Barrier::new(2));
         let release = Arc::new(Barrier::new(2));
@@ -606,12 +482,9 @@ mod songs_index_cache_tests {
             assert!(guard.ready.is_none());
         }
         std::thread::sleep(Duration::from_millis(50));
-        let entries_in_cache_dir = std::fs::read_dir(data.join("songs-index"))
-            .map(|rd| rd.count())
-            .unwrap_or(0);
+        let entries_in_cache_dir = std::fs::read_dir(data.join("songs-index")).map(|rd| rd.count()).unwrap_or(0);
         assert_eq!(entries_in_cache_dir, 0);
 
         let _ = std::fs::remove_dir_all(&root);
     }
-
 }

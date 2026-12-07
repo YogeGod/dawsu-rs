@@ -11,11 +11,7 @@ use std::path::Path;
 impl Application {
     /// The lanes a header action on `clicked` applies to.
     pub fn header_targets(&self, clicked: &SampleIdentity) -> Vec<SampleIdentity> {
-        if self.is_lane_selected(clicked) {
-            self.selected_lanes()
-        } else {
-            vec![clicked.clone()]
-        }
+        if self.is_lane_selected(clicked) { self.selected_lanes() } else { vec![clicked.clone()] }
     }
 
     /// M or S on a lane header ("mute" / "solo"): the clicked lane decides on or off for all.
@@ -84,7 +80,8 @@ impl Application {
         }
         let hits = doc.composer.hitsounds();
         let count = |lane: &SampleIdentity| hits.moments().iter().filter(|m| m.has_hit(lane)).count();
-        let names: Vec<(SampleIdentity, String, usize)> = lanes.iter().map(|lane| (lane.clone(), lane_label(doc, hits.lane_slot(lane).unwrap_or(lane)), count(lane))).collect();
+        let names: Vec<(SampleIdentity, String, usize)> =
+            lanes.iter().map(|lane| (lane.clone(), lane_label(doc, hits.lane_slot(lane).unwrap_or(lane)), count(lane))).collect();
         let doc = self.document.as_mut().expect("open map was just validated");
         let skipped = doc.composer.delete_lanes(lanes);
         self.restore_active_lane(slot);
@@ -96,10 +93,13 @@ impl Application {
             n => format!("Removed {n} lanes and {removed_hits} hits."),
         };
         if !skipped.is_empty() {
-            let named: Vec<String> = skipped.iter().map(|(lane, why)| {
-                let name = names.iter().find(|(l, ..)| l == lane).map_or_else(String::new, |(_, n, _)| n.clone());
-                format!("{name} ({why})")
-            }).collect();
+            let named: Vec<String> = skipped
+                .iter()
+                .map(|(lane, why)| {
+                    let name = names.iter().find(|(l, ..)| l == lane).map_or_else(String::new, |(_, n, _)| n.clone());
+                    format!("{name} ({why})")
+                })
+                .collect();
             status.push_str(&format!(" Skipped {}.", named.join(", ")));
         }
         if !removed.is_empty() {

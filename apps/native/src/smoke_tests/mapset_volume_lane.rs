@@ -81,7 +81,13 @@ fn drag(harness: &mut Harness<'_, Native>, from: egui::Pos2, to: egui::Pos2, esc
         harness.input_mut().events.push(egui::Event::PointerMoved(at));
         harness.step();
         if escape && i == 2 {
-            harness.input_mut().events.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
+            harness.input_mut().events.push(egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
             harness.step();
         }
     }
@@ -287,7 +293,12 @@ fn lane_hidden_for_taiko_row() {
     let taiko = harness.state().app.mapset_overview().rows.iter().find(|r| r.version == "Taiko").unwrap().clone();
     assert!(!volume_lane::supported(&taiko));
     let n = harness.state().app.volume_curves().curves().len();
-    assert!(!harness.state_mut().app.volume_curve_edit(&taiko.path, dawsu_hitsounding::volume_group::CurveEdit::Add { time_ms: 1000, volume: 50, curve: CurveKind::Linear }));
+    assert!(
+        !harness
+            .state_mut()
+            .app
+            .volume_curve_edit(&taiko.path, dawsu_hitsounding::volume_group::CurveEdit::Add { time_ms: 1000, volume: 50, curve: CurveKind::Linear })
+    );
     assert_eq!(harness.state().app.volume_curves().curves().len(), n);
 }
 
@@ -338,10 +349,15 @@ fn lane_shows_loading_until_curves_load() {
     unfold(&mut harness, "Hard");
     assert_eq!(harness.state().app.volume_curves().load_state(), CurveLoad::Ready);
     harness.run_steps(1);
-    let texts: Vec<String> = harness.output().shapes.iter().filter_map(|c| match &c.shape {
-        egui::Shape::Text(t) => Some(t.galley.text().to_string()),
-        _ => None,
-    }).collect();
+    let texts: Vec<String> = harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        })
+        .collect();
     assert!(!texts.iter().any(|t| t == "Loading volume curves…"), "the note is gone once loaded");
 }
 
@@ -432,10 +448,15 @@ fn read_only_curves_refuse_gestures() {
     right_click(&mut harness, at);
     click_at(&mut harness, at, 2);
     assert!(curve(&harness, &hard).is_empty(), "no gesture edits read-only curves");
-    let texts: Vec<String> = harness.output().shapes.iter().filter_map(|c| match &c.shape {
-        egui::Shape::Text(t) => Some(t.galley.text().to_string()),
-        _ => None,
-    }).collect();
+    let texts: Vec<String> = harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        })
+        .collect();
     assert!(texts.iter().any(|t| t.starts_with("Read-only: Volume curves were saved by a newer dawsu!")), "the status shows: {texts:?}");
     assert!(harness.get_by_label("Undo volume change").accesskit_node().is_disabled(), "Undo is off");
     harness.run_steps(5);
@@ -469,10 +490,7 @@ fn status_note_never_covers_points() {
     harness.run_steps(1);
     let area_left = lane_rect(&harness, "Hard").left() + crate::overview_screen::HEADER_W;
     let shapes = harness.output().shapes.clone();
-    let circle = shapes
-        .iter()
-        .rposition(|c| matches!(&c.shape, egui::Shape::Circle(s) if s.center.distance(dot) < 1.5))
-        .expect("the point is painted");
+    let circle = shapes.iter().rposition(|c| matches!(&c.shape, egui::Shape::Circle(s) if s.center.distance(dot) < 1.5)).expect("the point is painted");
     for c in &shapes[circle + 1..] {
         let covers = c.clip_rect.contains(dot) && c.shape.visual_bounding_rect().contains(dot);
         assert!(!covers || matches!(c.shape, egui::Shape::LineSegment { .. } | egui::Shape::Path(_)), "nothing is painted over the point: {:?}", c.shape);
@@ -615,7 +633,10 @@ fn write_button_disabled_when_no_curve() {
     assert!(harness.query_by_label_contains("A Write is one-way").is_some(), "the disabled button's tooltip says a Write is one-way");
     let node = harness.get_by_label_contains(volume_header::POINT_FIRST);
     let tip = node.accesskit_node().label().or_else(|| node.accesskit_node().value()).unwrap_or_default().to_string();
-    assert!(tip.starts_with(volume_header::POINT_FIRST) && tip.contains("A Write is one-way"), "the tooltip says why first, then that a Write is one-way: {tip:?}");
+    assert!(
+        tip.starts_with(volume_header::POINT_FIRST) && tip.contains("A Write is one-way"),
+        "the tooltip says why first, then that a Write is one-way: {tip:?}"
+    );
     let added = add_point(&mut harness, &hard);
     assert!(!write_disabled(&harness), "a point enables the Write");
     let at = point_pos(&harness, "Hard", added);

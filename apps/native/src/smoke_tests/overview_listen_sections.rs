@@ -385,7 +385,9 @@ fn vlines(harness: &Harness<'_, Native>, colour: egui::Color32, width: f32) -> V
     shapes(harness)
         .iter()
         .filter_map(|s| match s {
-            egui::Shape::LineSegment { points, stroke } if stroke.color == colour && (stroke.width - width).abs() < 0.01 && (points[0].x - points[1].x).abs() < 0.01 => {
+            egui::Shape::LineSegment { points, stroke }
+                if stroke.color == colour && (stroke.width - width).abs() < 0.01 && (points[0].x - points[1].x).abs() < 0.01 =>
+            {
                 Some((points[0].x, points[0].y.min(points[1].y), points[0].y.max(points[1].y)))
             }
             _ => None,
@@ -397,13 +399,23 @@ fn vlines(harness: &Harness<'_, Native>, colour: egui::Color32, width: f32) -> V
 fn drag_on(harness: &mut Harness<'_, Native>, from: egui::Pos2, to: egui::Pos2) {
     harness.input_mut().events.push(egui::Event::PointerMoved(from));
     harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
     harness.step();
     for f in [0.25, 0.5, 0.75, 1.0] {
         harness.input_mut().events.push(egui::Event::PointerMoved(from + (to - from) * f));
         harness.step();
     }
-    harness.input_mut().events.push(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
     harness.run_steps(2);
 }
 
@@ -413,7 +425,9 @@ fn cycle_fills(harness: &Harness<'_, Native>, area: egui::Rect) -> Vec<egui::Rec
     shapes(harness)
         .iter()
         .filter_map(|s| match s {
-            egui::Shape::Rect(r) if r.fill == fill && area.contains(r.rect.center()) && (r.rect.height() - crate::cycle_ruler::CYCLE_BAND_H).abs() < 0.5 => Some(r.rect),
+            egui::Shape::Rect(r) if r.fill == fill && area.contains(r.rect.center()) && (r.rect.height() - crate::cycle_ruler::CYCLE_BAND_H).abs() < 0.5 => {
+                Some(r.rect)
+            }
             _ => None,
         })
         .collect()
@@ -429,7 +443,10 @@ fn grid_lines_run_through_every_row() {
     for version in ["Hitsounds", "Hard", "Normal", "Easy"] {
         let row = row_rect(&harness, version);
         let lane = egui::Rect::from_min_max(egui::pos2(row.left() + HEADER_W, row.top()), row.max);
-        let through: Vec<_> = lines.iter().filter(|(x, top, bottom)| lane.x_range().contains(*x) && (top - lane.top()).abs() < 0.5 && (bottom - lane.bottom()).abs() < 0.5).collect();
+        let through: Vec<_> = lines
+            .iter()
+            .filter(|(x, top, bottom)| lane.x_range().contains(*x) && (top - lane.top()).abs() < 0.5 && (bottom - lane.bottom()).abs() < 0.5)
+            .collect();
         assert!(through.len() >= 2, "{version}: the editor's grid lines run down the row: {through:?}");
         // The editor's pixel rule: every line sits on a pixel centre.
         assert!(through.iter().all(|(x, _, _)| (x.fract() - 0.5).abs() < 1e-3 || (x.fract() + 0.5).abs() < 1e-3), "{version}: {through:?}");
@@ -452,7 +469,10 @@ fn playhead_is_the_editors_from_the_ruler_through_the_rows() {
     assert!((x - m.x_of(2000.0)).abs() < 0.5, "at the playhead's time: {x}");
     assert!((top - ruler_rect.top()).abs() < 0.5 && bottom >= easy.bottom() - 0.5, "from the ruler's top through the rows: {heads:?}");
     let rows = egui::Rect::from_min_max(egui::pos2(ruler_rect.left() + HEADER_W, ruler_rect.bottom()), easy.max);
-    assert!(vlines(&harness, theme::palette().playhead, 1.0).iter().all(|(x, top, _)| !rows.contains(egui::pos2(*x, *top + 1.0))), "the old 1 px row playhead is gone");
+    assert!(
+        vlines(&harness, theme::palette().playhead, 1.0).iter().all(|(x, top, _)| !rows.contains(egui::pos2(*x, *top + 1.0))),
+        "the old 1 px row playhead is gone"
+    );
 }
 
 #[test]

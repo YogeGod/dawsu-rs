@@ -18,11 +18,10 @@ pub mod time_list;
 pub use cue::Cue;
 pub use error::Error;
 pub use midi::{
-    MidiError, MidiEvent, MidiEventKind, MidiFile, MidiFormat, MidiNote, MidiTrack, TempoChange,
-    TempoMap, TimeDivision, TimeSignature, TimedMidi, TimedProgramChange, TimedSustainEvent,
-    TimedTimeSignature, TimedTrack,
+    MidiError, MidiEvent, MidiEventKind, MidiFile, MidiFormat, MidiNote, MidiTrack, TempoChange, TempoMap, TimeDivision, TimeSignature, TimedMidi,
+    TimedProgramChange, TimedSustainEvent, TimedTimeSignature, TimedTrack,
 };
 pub use path::display_path;
 pub use samples::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
 pub use time::{NoteTicks, SongTime};
-pub use time_list::{Timed, TimeOrderedList};
+pub use time_list::{TimeOrderedList, Timed};

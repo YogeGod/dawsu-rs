@@ -16,11 +16,7 @@ const MAX_INDEXED_SAMPLES: usize = 4_000;
 /// Shared predicate identifying a `[Hitsounds]`-style difficulty version or empty hit-object chart.
 pub fn is_hs_version_name(version: &str, has_objects: bool) -> bool {
     let lower = version.trim().to_ascii_lowercase();
-    lower.contains("hitsound")
-        || lower == "hs"
-        || lower.ends_with(" hs")
-        || lower.contains("[hs]")
-        || (!has_objects && !lower.is_empty())
+    lower.contains("hitsound") || lower == "hs" || lower.ends_with(" hs") || lower.contains("[hs]") || (!has_objects && !lower.is_empty())
 }
 
 /// Fast header scan determining whether a `.osu` file is a hitsounding difficulty.
@@ -41,10 +37,7 @@ pub fn is_osu_hs_diff(path: &Path) -> bool {
             if let Some(rest) = line.strip_prefix("Version:") {
                 version = rest.trim().to_string();
             }
-        } else if section.eq_ignore_ascii_case("HitObjects")
-            && !line.is_empty()
-            && !line.starts_with("//")
-        {
+        } else if section.eq_ignore_ascii_case("HitObjects") && !line.is_empty() && !line.starts_with("//") {
             has_objects = true;
             break;
         }
@@ -53,14 +46,7 @@ pub fn is_osu_hs_diff(path: &Path) -> bool {
 }
 
 fn is_supported_bg_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| {
-            matches!(
-                ext.to_ascii_lowercase().as_str(),
-                "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp"
-            )
-        })
+    path.extension().and_then(|e| e.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp"))
 }
 
 /// Resolves a relative beatmap background path inside `folder`, rejecting `..` or
@@ -77,9 +63,7 @@ fn resolve_safe_folder_image(folder: &Path, raw_rel: &str) -> Option<PathBuf> {
         match comp {
             std::path::Component::Normal(seg) => parts.push(seg),
             std::path::Component::CurDir => {}
-            std::path::Component::ParentDir
-            | std::path::Component::RootDir
-            | std::path::Component::Prefix(_) => return None,
+            std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_) => return None,
         }
     }
     if parts.is_empty() {
@@ -96,13 +80,10 @@ fn resolve_safe_folder_image(folder: &Path, raw_rel: &str) -> Option<PathBuf> {
     let mut cursor = folder.to_path_buf();
     for seg in &parts {
         let wanted = seg.to_string_lossy().to_ascii_lowercase();
-        let next = std::fs::read_dir(&cursor).ok()?.flatten().find_map(|entry| {
-            if entry.file_name().to_string_lossy().to_ascii_lowercase() == wanted {
-                Some(entry.path())
-            } else {
-                None
-            }
-        })?;
+        let next = std::fs::read_dir(&cursor)
+            .ok()?
+            .flatten()
+            .find_map(|entry| if entry.file_name().to_string_lossy().to_ascii_lowercase() == wanted { Some(entry.path()) } else { None })?;
         cursor = next;
     }
     (cursor.is_file() && is_supported_bg_extension(&cursor)).then_some(cursor)
@@ -125,19 +106,13 @@ pub fn resolve_osu_background_path(osu_path: &Path) -> Option<PathBuf> {
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
             section.clear();
             section.push_str(&trimmed[1..trimmed.len() - 1]);
-            if section.eq_ignore_ascii_case("TimingPoints")
-                || section.eq_ignore_ascii_case("HitObjects")
-            {
+            if section.eq_ignore_ascii_case("TimingPoints") || section.eq_ignore_ascii_case("HitObjects") {
                 break;
             }
             line.clear();
             continue;
         }
-        if section.eq_ignore_ascii_case("Events")
-            && !trimmed.is_empty()
-            && !trimmed.starts_with("//")
-            && !trimmed.starts_with(' ')
-            && !trimmed.starts_with('_')
+        if section.eq_ignore_ascii_case("Events") && !trimmed.is_empty() && !trimmed.starts_with("//") && !trimmed.starts_with(' ') && !trimmed.starts_with('_')
         {
             let parts: Vec<&str> = trimmed.split(',').collect();
             let event_type = parts.first().map(|s| s.trim()).unwrap_or("");
@@ -206,11 +181,7 @@ impl BackgroundPathCache {
                     break;
                 }
                 let sibling = entry.path();
-                if sibling != osu_path
-                    && sibling
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("osu"))
-                {
+                if sibling != osu_path && sibling.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("osu")) {
                     checked += 1;
                     if let Some(found) = resolve_osu_background_path(&sibling) {
                         resolved = Some(found);
@@ -244,23 +215,13 @@ pub struct MapsetInspectEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MapsetInspectResult {
-    Open {
-        path: PathBuf,
-    },
-    Choose {
-        folder: PathBuf,
-        artist: String,
-        title: String,
-        creator: String,
-        difficulties: Vec<MapsetInspectEntry>,
-    },
+    Open { path: PathBuf },
+    Choose { folder: PathBuf, artist: String, title: String, creator: String, difficulties: Vec<MapsetInspectEntry> },
 }
 
 pub fn inspect_mapset_folder(path: &Path) -> Result<MapsetInspectResult, String> {
     if path.is_file() {
-        return Ok(MapsetInspectResult::Open {
-            path: path.to_path_buf(),
-        });
+        return Ok(MapsetInspectResult::Open { path: path.to_path_buf() });
     }
     if !path.is_dir() {
         return Err("That folder does not exist.".into());
@@ -281,16 +242,8 @@ pub fn inspect_mapset_folder(path: &Path) -> Result<MapsetInspectResult, String>
     let entries: Vec<MapsetInspectEntry> = diffs
         .iter()
         .map(|p| {
-            let file_name = p
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_string();
-            let fallback_name = p
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_string();
+            let file_name = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
+            let fallback_name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
             let mut version = String::new();
             let mut mode: u8 = 0;
             if let Ok(bytes) = std::fs::read(p) {
@@ -300,9 +253,7 @@ pub fn inspect_mapset_folder(path: &Path) -> Result<MapsetInspectResult, String>
                     let line = raw.trim().trim_start_matches('\u{feff}');
                     if line.starts_with('[') && line.ends_with(']') {
                         section = &line[1..line.len() - 1];
-                        if section.eq_ignore_ascii_case("HitObjects")
-                            || section.eq_ignore_ascii_case("TimingPoints")
-                        {
+                        if section.eq_ignore_ascii_case("HitObjects") || section.eq_ignore_ascii_case("TimingPoints") {
                             break;
                         }
                         continue;
@@ -334,29 +285,12 @@ pub fn inspect_mapset_folder(path: &Path) -> Result<MapsetInspectResult, String>
                     }
                 }
             }
-            let version = if version.is_empty() {
-                fallback_name.clone()
-            } else {
-                version
-            };
+            let version = if version.is_empty() { fallback_name.clone() } else { version };
             let is_hs = is_osu_hs_diff(p);
-            MapsetInspectEntry {
-                path: p.clone(),
-                name: fallback_name,
-                version,
-                file_name,
-                is_hs,
-                mode,
-            }
+            MapsetInspectEntry { path: p.clone(), name: fallback_name, version, file_name, is_hs, mode }
         })
         .collect();
-    Ok(MapsetInspectResult::Choose {
-        folder: path.to_path_buf(),
-        artist,
-        title,
-        creator,
-        difficulties: entries,
-    })
+    Ok(MapsetInspectResult::Choose { folder: path.to_path_buf(), artist, title, creator, difficulties: entries })
 }
 
 #[derive(Deserialize)]
@@ -376,12 +310,8 @@ pub struct SampleOutline {
 pub fn sample_outline(app: &mut Application, source: PreviewSource) -> Result<SampleOutline, String> {
     let (ms, peaks) = match source {
         PreviewSource::Lane { row } => {
-            let lane = app
-                .document()
-                .and_then(|d| d.composer.lanes.get(row))
-                .ok_or("No such lane.")?;
-            app.lane_sample_outline(lane, PREVIEW_BARS)
-                .ok_or("The sample isn't loaded.")?
+            let lane = app.document().and_then(|d| d.composer.lanes.get(row)).ok_or("No such lane.")?;
+            app.lane_sample_outline(lane, PREVIEW_BARS).ok_or("The sample isn't loaded.")?
         }
         PreviewSource::Library { location } => {
             let sample = location.sample(app.preferences().hitsound_library.as_deref())?;
@@ -417,10 +347,7 @@ impl Drop for FingerprintScanGuard {
 
 impl SampleFingerprintCache {
     pub fn new(cache_dir: PathBuf) -> Self {
-        Self {
-            cache_dir,
-            inner: Arc::new(Mutex::new(FingerprintCacheState::default())),
-        }
+        Self { cache_dir, inner: Arc::new(Mutex::new(FingerprintCacheState::default())) }
     }
 
     pub fn invalidate(&self, root: &Path) {
@@ -436,16 +363,10 @@ impl SampleFingerprintCache {
     }
 
     pub fn ensure_scan(&self, root: PathBuf) -> bool {
-        self.ensure_scan_with(root, |root, cache_dir| {
-            SampleFingerprintIndex::load_or_update(root, cache_dir, MAX_INDEXED_SAMPLES)
-        })
+        self.ensure_scan_with(root, |root, cache_dir| SampleFingerprintIndex::load_or_update(root, cache_dir, MAX_INDEXED_SAMPLES))
     }
 
-    fn ensure_scan_with(
-        &self,
-        root: PathBuf,
-        build: impl FnOnce(&Path, &Path) -> SampleFingerprintIndex + Send + 'static,
-    ) -> bool {
+    fn ensure_scan_with(&self, root: PathBuf, build: impl FnOnce(&Path, &Path) -> SampleFingerprintIndex + Send + 'static) -> bool {
         {
             let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if state.scanning.contains(&root) {
@@ -456,10 +377,7 @@ impl SampleFingerprintCache {
             }
             state.scanning.insert(root.clone());
         }
-        let guard = FingerprintScanGuard {
-            inner: Arc::clone(&self.inner),
-            root: root.clone(),
-        };
+        let guard = FingerprintScanGuard { inner: Arc::clone(&self.inner), root: root.clone() };
         let cache = self.clone();
         std::thread::Builder::new()
             .name("dawsu-fp-scan".into())
@@ -491,29 +409,13 @@ impl ExportCache {
     pub fn refresh_lane_counts(&mut self, app: &Application) -> Option<&[usize]> {
         let d = app.document()?;
         let generation = app.document_generation();
-        let key = (
-            d.path.clone(),
-            generation,
-            d.composer.history.version(),
-            d.composer.lanes.len(),
-        );
+        let key = (d.path.clone(), generation, d.composer.history.version(), d.composer.lanes.len());
         if self.counts_for.as_ref() != Some(&key) {
             let mut hit_counts = HashMap::new();
-            for lane in d
-                .composer
-                .hitsounds()
-                .moments()
-                .iter()
-                .flat_map(|moment| moment.hits())
-            {
+            for lane in d.composer.hitsounds().moments().iter().flat_map(|moment| moment.hits()) {
                 *hit_counts.entry(lane).or_insert(0_usize) += 1;
             }
-            self.counts = d
-                .composer
-                .lanes
-                .iter()
-                .map(|lane| hit_counts.get(lane).copied().unwrap_or(0))
-                .collect();
+            self.counts = d.composer.lanes.iter().map(|lane| hit_counts.get(lane).copied().unwrap_or(0)).collect();
             self.counts_for = Some(key);
             self.reads += 1;
         }
@@ -524,9 +426,7 @@ impl ExportCache {
         match app.document() {
             Some(d) => {
                 let generation = app.document_generation();
-                let fresh = self.targets_for.as_ref().is_some_and(|(path, read, list)| {
-                    *path == d.path && *read == generation && *list == d.difficulties
-                });
+                let fresh = self.targets_for.as_ref().is_some_and(|(path, read, list)| *path == d.path && *read == generation && *list == d.difficulties);
                 if !fresh {
                     self.targets = app.export_targets();
                     self.targets_for = Some((d.path.clone(), generation, d.difficulties.clone()));
@@ -558,25 +458,13 @@ pub struct KeysoundDedupReport {
     pub budget: OszBudgetSummary,
 }
 
-pub fn keysounds_dedup_report(
-    source_notes: usize,
-    unique_samples: usize,
-    base_bytes: u64,
-    bounced_bytes: u64,
-) -> KeysoundDedupReport {
+pub fn keysounds_dedup_report(source_notes: usize, unique_samples: usize, base_bytes: u64, bounced_bytes: u64) -> KeysoundDedupReport {
     let dedup_percent = if source_notes == 0 {
         0
     } else {
-        (((source_notes.saturating_sub(unique_samples)) as f64 / source_notes as f64) * 100.0)
-            .round()
-            .clamp(0.0, 100.0) as u8
+        (((source_notes.saturating_sub(unique_samples)) as f64 / source_notes as f64) * 100.0).round().clamp(0.0, 100.0) as u8
     };
-    KeysoundDedupReport {
-        source_notes,
-        unique_samples,
-        dedup_percent,
-        budget: calculate_osz_budget(base_bytes, bounced_bytes),
-    }
+    KeysoundDedupReport { source_notes, unique_samples, dedup_percent, budget: calculate_osz_budget(base_bytes, bounced_bytes) }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -599,48 +487,28 @@ pub struct AudioOutputSettingsSnapshot {
     pub error: Option<String>,
 }
 
-pub fn audio_output_settings(
-    app: &Application,
-    requested: Option<OutputBackend>,
-) -> AudioOutputSettingsSnapshot {
+pub fn audio_output_settings(app: &Application, requested: Option<OutputBackend>) -> AudioOutputSettingsSnapshot {
     let available = OutputBackend::available();
     let prefs = app.preferences();
     let preferred = prefs.audio_backend;
-    let backend = requested.unwrap_or_else(|| {
-        if available.contains(&preferred) {
-            preferred
-        } else {
-            OutputBackend::System
-        }
-    });
+    let backend = requested.unwrap_or_else(|| if available.contains(&preferred) { preferred } else { OutputBackend::System });
     let (mut devices, error) = match app.output_devices(backend) {
         Ok(devices) => (devices, None),
         Err(error) => (Vec::new(), Some(error)),
     };
     devices.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
-    let qualified_id = (preferred == backend)
-        .then_some(prefs.audio_device_id.as_deref())
-        .flatten();
+    let qualified_id = (preferred == backend).then_some(prefs.audio_device_id.as_deref()).flatten();
     let device = if let Some(id) = qualified_id {
         devices.iter().find(|device| device.id == id)
     } else if backend == OutputBackend::System {
-        prefs
-            .device
-            .as_ref()
-            .and_then(|name| devices.iter().find(|device| &device.name == name))
+        prefs.device.as_ref().and_then(|name| devices.iter().find(|device| &device.name == name))
     } else {
         None
     };
 
     AudioOutputSettingsSnapshot {
         backend,
-        available: available
-            .iter()
-            .map(|choice| AudioBackendOption {
-                id: *choice,
-                label: choice.label(),
-            })
-            .collect(),
+        available: available.iter().map(|choice| AudioBackendOption { id: *choice, label: choice.label() }).collect(),
         current: app.device_name().to_owned(),
         current_backend: app.active_output_backend().map(OutputBackend::label),
         device: device.map(|d| d.id.clone()),
@@ -657,10 +525,7 @@ mod background_tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("dawsu_bg_{label}_{nanos}"));
         std::fs::create_dir_all(&dir).unwrap();
         dir

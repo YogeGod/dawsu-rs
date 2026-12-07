@@ -11,9 +11,7 @@ pub struct Clipboard<T: Clone> {
 
 impl<T: Clone> Default for Clipboard<T> {
     fn default() -> Self {
-        Clipboard {
-            entries: Vec::new(),
-        }
+        Clipboard { entries: Vec::new() }
     }
 }
 
@@ -34,18 +32,12 @@ impl<T: Clone> Clipboard<T> {
         }
         items.sort_by(|a, b| a.0.ms().total_cmp(&b.0.ms()));
         let first = items[0].0.ms();
-        self.entries = items
-            .into_iter()
-            .map(|(t, item)| (t.ms() - first, item))
-            .collect();
+        self.entries = items.into_iter().map(|(t, item)| (t.ms() - first, item)).collect();
     }
 
     /// The items placed so the first lands at `at` (the playhead); the others keep their spacing.
     pub fn paste_at(&self, at: SongTime) -> Vec<(SongTime, T)> {
-        self.entries
-            .iter()
-            .map(|(offset, item)| (SongTime::from_ms(at.ms() + offset), item.clone()))
-            .collect()
+        self.entries.iter().map(|(offset, item)| (SongTime::from_ms(at.ms() + offset), item.clone())).collect()
     }
 
     /// The time from the first item to the last.

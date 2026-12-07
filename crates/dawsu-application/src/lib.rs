@@ -1,110 +1,97 @@
 //! Documents, playback, storage and background jobs.
 
-pub mod base_layer;
-pub mod desktop_services;
-mod drum_editing;
-pub mod drum_library;
-pub mod drum_view;
-pub mod drum_view_presets;
-mod drum_preset_jobs;
-mod drum_sample_presets;
-mod drum_view_snapshot;
-pub mod export_manifest;
-pub mod folders;
-pub mod library;
-pub mod media_pool;
-pub mod media_pool_query;
-pub mod media_preview;
-pub mod mixer_fx;
-pub mod osu_link;
-pub mod practice;
-pub mod presentation;
-pub mod view;
-pub mod selection;
-pub mod skin_textures;
-pub mod stem_separation;
-mod bookmarks;
-mod colors;
-mod default_sounds;
-mod slider_body;
-mod slider_export;
-mod commands;
-mod edit_workflows;
-mod controller;
-mod controller_transform;
-mod editor_meter;
-pub mod drum_classify;
-pub mod drum_vst;
-mod export;
-mod export_settings;
-mod generate_receipt;
-mod gain_recovery;
-mod lane_edit;
-pub mod lane_selection;
-mod lane_bulk;
-mod layers;
-mod mixes;
-mod original_snapshot;
-mod pending;
-mod playhead_snap;
-mod sweep;
-pub mod output;
-pub mod verdict;
-pub mod midi_import;
-pub mod midi_record;
-pub mod vst3;
-mod keysound_color;
-mod keysound_ops;
-mod keysound_session;
-pub mod bounce_plan;
-pub mod preview_diff;
-pub mod mapset_overview;
-mod project;
-mod async_jobs;
 mod app_drum_vst;
 mod app_editing;
 mod app_playback;
 mod app_save_io;
+mod async_jobs;
+pub mod base_layer;
+mod bookmarks;
+pub mod bounce_plan;
+pub mod chord_check;
+mod colors;
+mod commands;
+mod controller;
+mod controller_transform;
+mod default_copies;
+mod default_sounds;
+pub mod desktop_services;
 mod document;
+pub mod drum_classify;
+mod drum_editing;
+pub mod drum_library;
+mod drum_preset_jobs;
+mod drum_sample_presets;
+pub mod drum_view;
+pub mod drum_view_presets;
+mod drum_view_snapshot;
+pub mod drum_vst;
+mod edit_workflows;
+mod editor_meter;
+mod export;
+pub mod export_manifest;
+mod export_settings;
+pub mod folders;
+mod gain_recovery;
+mod generate_receipt;
+mod keysound_color;
+mod keysound_ops;
+mod keysound_session;
+mod lane_bulk;
+mod lane_edit;
+pub mod lane_selection;
+mod layers;
+pub mod library;
+pub mod mapset_overview;
+pub mod media_pool;
+pub mod media_pool_query;
+pub mod media_preview;
+pub mod midi_import;
+pub mod midi_record;
+pub mod mixer_fx;
+mod mixes;
+mod original_snapshot;
+pub mod osu_link;
+pub mod output;
+mod pending;
+mod playhead_snap;
+pub mod practice;
+pub mod presentation;
+pub mod preview_diff;
+mod project;
+pub mod selection;
+pub mod skin_textures;
+mod slider_body;
+mod slider_export;
+pub mod stem_separation;
+mod sweep;
 #[cfg(test)]
 mod tests;
-pub use document::{
-    CoverageSummary, Document, SaveReport, save_document, save_document_with_cleanup,
-};
-use app_save_io::{problem_description, recorded_pending};
+pub mod verdict;
+pub mod view;
+pub mod vst3;
+pub use app_drum_vst::DrumVstBounceOutcome;
 #[cfg(test)]
 use app_save_io::{load, project_hits, restore_project_hits};
+use app_save_io::{problem_description, recorded_pending};
+pub use base_layer::{
+    BaseHit, BaseMoment, BaseRule, DiffProjectionTab, RelinkMapsetResult, SharedBaseApplyAllResult, SharedBaseApplyResult, SharedBaseLayer, SharedBaseStatus,
+    TimeRangeMs,
+};
+pub use dawsu_audio::{OutputBackend, OutputDevice};
+pub use dawsu_audio_instruments::midi_in::{MidiInputEvent, MidiInputRouter, decode_midi_bytes, list_midi_input_ports};
+pub use dawsu_audio_instruments::{SampleInstrument, SamplerNote, SamplerSummary};
+pub use dawsu_hitsounding::index_packing::{AdditionOnlyNormal, CustomIndexBucket, CustomIndexPool, STANDARD_SILENT_WAV, SlotContent, SlotKey};
+pub use dawsu_hitsounding::tick_render::{SliderEditHistory, TickPolicy, TickWrite};
+pub use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
+pub use document::{CoverageSummary, Document, SaveReport, save_document, save_document_with_cleanup};
 use document::{Pass, PreparedSave, compile_pass, compile_snapshot, last_written};
 #[cfg(test)]
 use document::{PrepareSaveInput, compile_for_save, prepare_save, unfinished_record};
-pub use base_layer::{
-    BaseHit, BaseMoment, BaseRule, DiffProjectionTab, RelinkMapsetResult, SharedBaseApplyAllResult,
-    SharedBaseApplyResult, SharedBaseLayer, SharedBaseStatus, TimeRangeMs,
-};
-pub use dawsu_hitsounding::index_packing::{
-    AdditionOnlyNormal, CustomIndexBucket, CustomIndexPool, STANDARD_SILENT_WAV, SlotContent,
-    SlotKey,
-};
-pub use dawsu_hitsounding::tick_render::{SliderEditHistory, TickPolicy, TickWrite};
-pub use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
-pub use export_manifest::{
-    ExportOwnershipManifest, ExportWriteMode, HitsoundOnlyExportResult, SingleSampleFormat,
-    StaleCleanupReport,
-};
-pub use stem_separation::{
-    StemSeparationJobState, StemSeparationStartOptions, StemSeparationStatus,
-};
+pub use export_manifest::{ExportOwnershipManifest, ExportWriteMode, HitsoundOnlyExportResult, SingleSampleFormat, StaleCleanupReport};
+pub use midi_import::{MidiImportOptions, MidiImportOutcome, MidiInspectResult, MidiTrackSummary, apply_midi_import, export_midi_file, inspect_midi_file};
 pub use project::lane_key as lane_layout_key;
-pub use app_drum_vst::DrumVstBounceOutcome;
-pub use dawsu_audio::{OutputBackend, OutputDevice};
-pub use dawsu_audio_instruments::midi_in::{
-    MidiInputEvent, MidiInputRouter, decode_midi_bytes, list_midi_input_ports,
-};
-pub use dawsu_audio_instruments::{SampleInstrument, SamplerNote, SamplerSummary};
-pub use midi_import::{
-    MidiImportOptions, MidiImportOutcome, MidiInspectResult, MidiTrackSummary, apply_midi_import,
-    export_midi_file, inspect_midi_file,
-};
+pub use stem_separation::{StemSeparationJobState, StemSeparationStartOptions, StemSeparationStatus};
 
 /// Summary returned after importing hitsounds from an osu!mania (Mode 3) difficulty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -117,69 +104,68 @@ pub struct ManiaImportReport {
     pub created_moments: usize,
 }
 pub use midi_record::{MidiRecordStatus, RecordedTap, TapRecordStatus};
-pub use vst3::{
-    BounceFormat, BounceOptions, BounceOutput, LoadedPluginSummary, MidiPreviewNote, PluginRole,
-    ScanSkip, VelocityExportMode, Vst3BounceJob, Vst3DrumExportPlan, Vst3DrumHit, Vst3Error,
-    Vst3HitAssignment, Vst3Manager, Vst3ScanReport, plan_vst3_drum_export,
-};
 pub use mixer_fx::{
-    AbBank, AvailableEffectView, FxSlotConfig, FxSlotView, MAX_INSERTS_PER_STRIP, MixerFxManager,
-    MixerFxSession, MixerFxSnapshot, normalize_strip_key,
+    AbBank, AvailableEffectView, FxSlotConfig, FxSlotView, MAX_INSERTS_PER_STRIP, MixerFxManager, MixerFxSession, MixerFxSnapshot, normalize_strip_key,
+};
+pub use vst3::{
+    BounceFormat, BounceOptions, BounceOutput, LoadedPluginSummary, MidiPreviewNote, PluginRole, ScanSkip, VelocityExportMode, Vst3BounceJob,
+    Vst3DrumExportPlan, Vst3DrumHit, Vst3Error, Vst3HitAssignment, Vst3Manager, Vst3ScanReport, plan_vst3_drum_export,
 };
 mod preferences;
-mod shortcuts;
 mod problems;
-mod test_hooks;
 mod recovery;
 mod refusals;
 mod roll_back;
 pub mod sample_checks;
 pub mod sample_fingerprint;
+mod shortcuts;
+mod test_hooks;
 pub use dawsu_songs::{songs_filter, songs_index};
+mod osu_watch;
+mod sample_watch;
+mod skin_only;
 pub(crate) mod sound_groups;
 mod sound_sets;
 pub mod spectrum;
 mod unwritten;
-mod osu_watch;
-mod sample_watch;
+use skin_only::sample_path;
 pub mod waveform;
+pub use dawsu_audio::{AudioTelemetryHandle, SpectrumTap};
 use dawsu_editor::commands::CommandCatalog;
 pub use dawsu_editor::commands::KeyMap;
 #[cfg(test)]
 use dawsu_editor::keys::KeyChord;
-pub use problems::{OutputProblem, orphaned_hit_times};
+pub use default_copies::{DefaultCopy, reason_words, sound_words};
+pub use edit_workflows::{RangeOperation, TimelineEdit, VolumeScope};
 pub use editor_meter::{EditorBarSection, EditorTimeSignature};
 pub use export::{ExportChoices, ExportOptions, ExportPreview, ExportStatus, PreviewOrigin, Stale};
 pub use export_settings::{ExportCombination, ExportSettings};
 pub use mixes::MixFormat;
 pub use original_snapshot::SnapshotPreview;
+pub use playhead_snap::{MusicalSample, MusicalTimingSnapshot};
+pub use problems::{OutputProblem, orphaned_hit_times};
 pub use project::{HsStarterMode, LaneLayout};
-pub use recovery::{
-    AUTOSAVE_INTERVAL_CHOICES, DEFAULT_AUTOSAVE_INTERVAL_SECS, RecoveryOffer, autosave_due,
-    normalize_autosave_interval_secs,
-};
+pub use recovery::{AUTOSAVE_INTERVAL_CHOICES, DEFAULT_AUTOSAVE_INTERVAL_SECS, RecoveryOffer, autosave_due, normalize_autosave_interval_secs};
 pub use sample_checks::{FixedWav, SampleHealthIssue, SampleHealthReport};
 pub use sound_sets::{LibrarySet, PlacementView, SaveSetError, SetUpdatePrompt, SoundSetLibrary};
-pub use playhead_snap::{MusicalSample, MusicalTimingSnapshot};
-pub use dawsu_audio::{AudioTelemetryHandle, SpectrumTap};
-pub use waveform::{WaveBin, build_pyramid_levels, pool_wave_bins_r4};
-pub use edit_workflows::{RangeOperation, TimelineEdit, VolumeScope};
 pub use sweep::{SweepDryRunSnapshot, UnusedSampleCandidate, run_plan_sweep};
+pub use waveform::{WaveBin, build_pyramid_levels, pool_wave_bins_r4};
 
 use dawsu_audio::{AudioClip, AudioEngine};
 #[cfg(test)]
 use dawsu_editor::tempo::SnapSpacing;
 use dawsu_editor::tools::ToolBox;
 use dawsu_editor_composer::HitKey;
-use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
 #[cfg(test)]
 use dawsu_foundation::SongTime;
-use dawsu_hitsounding::{Lane, LaneSource};
+use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
 #[cfg(test)]
 use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
-use dawsu_osu_format::{check_map_path, find_case_insensitive};
+#[cfg(test)]
+use dawsu_hitsounding::{Lane, LaneSource};
 #[cfg(test)]
 use dawsu_osu_format::OsuFile;
+use dawsu_osu_format::{check_map_path, find_case_insensitive};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -270,8 +256,13 @@ impl PendingSave {
         let path = self.plan.path.clone();
         let result = self.plan.apply(self.project.as_mut(), cancel);
         JobResult::Save {
-            version: self.version, path, hs_mode: self.hs, project: self.project.map(Box::new), settings: self.settings.map(Box::new),
-            result: result.map(Box::new), diagnostics: Vec::new(),
+            version: self.version,
+            path,
+            hs_mode: self.hs,
+            project: self.project.map(Box::new),
+            settings: self.settings.map(Box::new),
+            result: result.map(Box::new),
+            diagnostics: Vec::new(),
         }
     }
 }
@@ -298,10 +289,7 @@ enum JobResult {
         generation: u64,
         saved: project::DrumVstSession,
         note_names: Vec<(u8, String)>,
-        result: Result<
-            dawsu_audio_instruments::HostSession<dawsu_audio_instruments::ProcessTransport>,
-            String,
-        >,
+        result: Result<dawsu_audio_instruments::HostSession<dawsu_audio_instruments::ProcessTransport>, String>,
     },
     Save {
         version: u64,
@@ -319,7 +307,7 @@ enum JobResult {
         result: Result<Box<PendingSave>, String>,
         diagnostics: Vec<OutputProblem>,
     },
-    Review(Result<Box<output::WritePlan>, String>, Vec<OutputProblem>),
+    Review(Result<Box<(output::WritePlan, default_copies::review::Review)>, String>, Vec<OutputProblem>),
     /// The files written, a receipt warning, and the pending files the write put in the mapset.
     Output(Result<OutputJobResult, String>),
 }
@@ -407,6 +395,7 @@ pub struct Application {
     stem_separation: stem_separation::StemSeparationManager,
     waveform_revision: u64,
     view_revision: u64,
+    skin_only: skin_only::SkinOnly,
     /// Locators as loaded (clamped pre-decode), then as saved (L, R, cycle), for `SongReady`.
     pending_locators: Option<PendingLocators>,
     #[cfg(test)]
@@ -414,6 +403,8 @@ pub struct Application {
     #[cfg(test)]
     started_play_count: usize,
     pub(crate) output_review: Option<output::WritePlan>,
+    /// The default copies `output_review` holds back, and the mapper's choices.
+    output_copies: default_copies::review::Review,
     export: export::Slot,
     /// Counts loads and Saves of the open difficulty, for the Export preview's identity.
     document_generation: u64,
@@ -496,6 +487,8 @@ pub struct Application {
     pub keysounds: dawsu_keysounding::KeysoundProject,
     pub keysound_history: keysound_session::KeysoundUndoHistory,
     pub(crate) keysounds_playback: bool,
+    /// Synth clips for live Keysounds cues, kept between `sync_audio` calls.
+    pub(crate) keysound_cue_clips: std::sync::Mutex<keysound_ops::CueClipCache>,
     pub bounce_cancel: bounce_plan::BounceCancelToken,
     pub vst3: vst3::Vst3Manager,
     pub mixer_fx: mixer_fx::MixerFxManager,
@@ -536,25 +529,20 @@ impl Application {
     }
     pub fn with_data_root(data_root: PathBuf) -> Self {
         let file = data_root.join("preferences.json");
-        let legacy = std::env::var_os("LOCALAPPDATA")
-            .map(|base| PathBuf::from(base).join("OsuHitsoundEditor").join("preferences.json"));
+        let legacy = std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("OsuHitsoundEditor").join("preferences.json"));
         let (mut preferences, first_launch) = preferences::load(&file, legacy.as_deref());
         preferences::detect_songs_folder_if_empty(&mut preferences);
         preferences.master_gain = preferences.master_gain.clamp(0.2, 1.0);
-        preferences.autosave_interval_secs =
-            normalize_autosave_interval_secs(preferences.autosave_interval_secs);
-        preferences.custom_media_folders =
-            media_pool::normalize_custom_folders(preferences.custom_media_folders);
+        preferences.autosave_interval_secs = normalize_autosave_interval_secs(preferences.autosave_interval_secs);
+        preferences.custom_media_folders = media_pool::normalize_custom_folders(preferences.custom_media_folders);
         let output = open_preferred_audio(&preferences, preferences.audio_buffer_ms);
         let (audio, error) = match output {
             Ok(engine) => (Some(engine), None),
             Err(error) => {
-                let same_device = preferences.audio_buffer_ms.is_some()
-                    .then(|| open_preferred_audio(&preferences, None));
+                let same_device = preferences.audio_buffer_ms.is_some().then(|| open_preferred_audio(&preferences, None));
                 match same_device {
                     Some(Ok(engine)) => (Some(engine), Some(format!("Using the default audio buffer. {error}"))),
-                    _ if preferences.audio_backend != OutputBackend::System
-                        || preferences.audio_device_id.is_some() || preferences.device.is_some() => {
+                    _ if preferences.audio_backend != OutputBackend::System || preferences.audio_device_id.is_some() || preferences.device.is_some() => {
                         match AudioEngine::open_output(OutputBackend::System, None, None) {
                             Ok(engine) => (Some(engine), Some(format!("Using the default system output. {error}"))),
                             Err(fallback) => (None, Some(format!("{error} System default: {fallback}"))),
@@ -597,13 +585,7 @@ impl Application {
             doc.composer.history.update_external(|hits| {
                 hits.restore_hidden_lanes(std::iter::empty());
             });
-            doc.composer.lanes = doc
-                .composer
-                .hitsounds()
-                .lanes()
-                .iter()
-                .map(|lane| lane.identity.clone())
-                .collect();
+            doc.composer.lanes = doc.composer.hitsounds().lanes().iter().map(|lane| lane.identity.clone()).collect();
         }
         self.bump_view_revision();
     }
@@ -663,6 +645,7 @@ impl Application {
             #[cfg(test)]
             started_play_count: 0,
             output_review: None,
+            output_copies: Default::default(),
             export: export::Slot::default(),
             document_generation: 0,
             pending_save_review: None,
@@ -710,9 +693,7 @@ impl Application {
             bookmark_step: None,
             persist_preferences,
             project_root: persist_preferences.then(|| data_root.join("projects")),
-            vst3: vst3::Vst3Manager::new()
-                .with_blacklist_path(data_root.join("vst3-blacklist.json"))
-                .with_always_on_top(vst3_always_on_top),
+            vst3: vst3::Vst3Manager::new().with_blacklist_path(data_root.join("vst3-blacklist.json")).with_always_on_top(vst3_always_on_top),
             mixer_fx: mixer_fx::MixerFxManager::default(),
             data_root,
             project: None,
@@ -736,8 +717,10 @@ impl Application {
             keysounds: dawsu_keysounding::KeysoundProject::new("", "Keysounds"),
             keysound_history: keysound_session::KeysoundUndoHistory::default(),
             keysounds_playback: false,
+            keysound_cue_clips: Default::default(),
             bounce_cancel: bounce_plan::BounceCancelToken::new(),
             view_revision: 0,
+            skin_only: skin_only::SkinOnly::default(),
             drum_vst: None,
             drum_vst_loading: false,
             drum_row_groups: None,
@@ -803,13 +786,7 @@ impl Application {
             has_drum_stem: self.has_drum_stem(),
             monitoring_stem: self.is_monitoring_stem(),
             drum_vst_loading: self.drum_vst_loading,
-            drum_vst_state: self.drum_vst.as_ref().map(|v| {
-                (
-                    v.is_enabled(),
-                    v.routed_notes().len(),
-                    v.muted_vst_lanes().len(),
-                )
-            }),
+            drum_vst_state: self.drum_vst.as_ref().map(|v| (v.is_enabled(), v.routed_notes().len(), v.muted_vst_lanes().len())),
             external_osu_changed: self.external_osu_changed,
             has_original_snapshot: self.has_original_snapshot(),
             can_undo_revert: self.can_undo_revert(),
@@ -882,7 +859,7 @@ impl Application {
     }
     pub fn is_busy(&self) -> bool {
         // A sample preset job writes into the data folder: closing must wait for it too.
-        self.busy || self.async_jobs.drum_presets.is_active()
+        self.busy || self.async_jobs.drum_presets.is_active() || self.export.cleaning_up()
     }
     pub fn is_song_loading(&self) -> bool {
         self.song_loading
@@ -1106,10 +1083,7 @@ impl Application {
         taken
     }
     pub fn take_tool_picker_request(&mut self) -> bool {
-        let taken = self
-            .document
-            .as_mut()
-            .is_some_and(|d| std::mem::take(&mut d.composer.picker_requested));
+        let taken = self.document.as_mut().is_some_and(|d| std::mem::take(&mut d.composer.picker_requested));
         if taken {
             self.bump_view_revision();
         }
@@ -1124,9 +1098,7 @@ impl Application {
     }
     pub fn take_shortcut_open_request(&mut self) -> bool {
         let had = !self.requests.is_empty();
-        let taken = std::mem::take(&mut self.requests)
-            .iter()
-            .any(|request| matches!(request, PlatformRequest::OpenMap));
+        let taken = std::mem::take(&mut self.requests).iter().any(|request| matches!(request, PlatformRequest::OpenMap));
         if had {
             self.bump_view_revision();
         }
@@ -1205,54 +1177,16 @@ pub fn lane_name(identity: &SampleIdentity) -> String {
                 Sound::Slider(SliderSound::Whistle) => "sliderwhistle",
                 Sound::Slider(SliderSound::Tick) => "slidertick",
             };
-            format!(
-                "{set}-{sound}{}",
-                if index.get() > 1 {
-                    index.get().to_string()
-                } else {
-                    String::new()
-                }
-            )
+            format!("{set}-{sound}{}", if index.get() > 1 { index.get().to_string() } else { String::new() })
         }
     }
 }
 fn safe_child(root: &Path, name: &str) -> Result<PathBuf, String> {
     check_map_path(name).map_err(|e| refusals::file_name(&e))?;
     let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let child = root
-        .join(name.replace('\\', "/"))
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
+    let child = root.join(name.replace('\\', "/")).canonicalize().map_err(|e| e.to_string())?;
     if !child.starts_with(&root) {
         return Err("A sample path leaves its folder".into());
     }
     Ok(child)
-}
-/// The file a lane plays: a pending file's kept copy, the mapset's file, or the skin's sound
-/// (the default sounds folder's file, else the one dawsu! ships).
-fn sample_path(
-    lane: &Lane,
-    folder: &Path,
-    pending: &pending::Pending,
-    defaults: &Path,
-    defaults_list: &[String],
-) -> Result<PathBuf, String> {
-    match &lane.source {
-        LaneSource::File(name) => match pending.get(name) {
-            Some(file) => Ok(file.path.clone()),
-            None => safe_child(folder, name),
-        },
-        LaneSource::Skin => {
-            let name = lane_name(&lane.plays_as());
-            ["wav", "ogg", "mp3"]
-                .iter()
-                .find_map(|ext| {
-                    find_case_insensitive(defaults_list, &format!("{name}.{ext}"))
-                        .and_then(|n| safe_child(defaults, n).ok())
-                })
-                // The chosen default sounds folder lacks it: osu!'s own sound, shipped with dawsu!.
-                .or_else(|| default_sounds::path(&format!("{name}.wav")))
-                .ok_or_else(|| format!("Sample unavailable: {}", lane_name(&lane.identity)))
-        }
-    }
 }

@@ -18,14 +18,7 @@ pub enum SampleRateFilter {
 }
 
 impl SampleRateFilter {
-    pub const ALL: [Self; 6] = [
-        Self::Any,
-        Self::Hz44100,
-        Self::Hz48000,
-        Self::Hz88200,
-        Self::Hz96000,
-        Self::Other,
-    ];
+    pub const ALL: [Self; 6] = [Self::Any, Self::Hz44100, Self::Hz48000, Self::Hz88200, Self::Hz96000, Self::Other];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -61,13 +54,7 @@ pub enum BitDepthFilter {
 }
 
 impl BitDepthFilter {
-    pub const ALL: [Self; 5] = [
-        Self::Any,
-        Self::Bits16,
-        Self::Bits24,
-        Self::Bits32,
-        Self::Lossy,
-    ];
+    pub const ALL: [Self; 5] = [Self::Any, Self::Bits16, Self::Bits24, Self::Bits32, Self::Lossy];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -133,14 +120,7 @@ pub enum SizeFilter {
 }
 
 impl SizeFilter {
-    pub const ALL: [Self; 6] = [
-        Self::Any,
-        Self::Under100Kb,
-        Self::Under500Kb,
-        Self::Under2Mb,
-        Self::From2To10Mb,
-        Self::Over10Mb,
-    ];
+    pub const ALL: [Self; 6] = [Self::Any, Self::Under100Kb, Self::Under500Kb, Self::Under2Mb, Self::From2To10Mb, Self::Over10Mb];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -178,13 +158,7 @@ pub enum DateFilter {
 }
 
 impl DateFilter {
-    pub const ALL: [Self; 5] = [
-        Self::Any,
-        Self::Last24h,
-        Self::Last7d,
-        Self::Last30d,
-        Self::LastYear,
-    ];
+    pub const ALL: [Self; 5] = [Self::Any, Self::Last24h, Self::Last7d, Self::Last30d, Self::LastYear];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -324,61 +298,46 @@ fn glob_match_chars(pat: &[char], text: &[char]) -> bool {
 }
 
 /// Returns matching entries in source order so the caller can refine them with sample analysis.
-pub fn matching_media_entries<'a>(
-    entries: &'a [MediaSampleEntry],
-    query: &MediaQuery,
-    now_ms: i128,
-) -> impl Iterator<Item = (usize, &'a MediaSampleEntry)> {
+pub fn matching_media_entries<'a>(entries: &'a [MediaSampleEntry], query: &MediaQuery, now_ms: i128) -> impl Iterator<Item = (usize, &'a MediaSampleEntry)> {
     let search = query.search.trim();
     let match_rel_path = search.contains('/') || search.contains('\\');
-    let normalized_search = if match_rel_path {
-        search.replace('\\', "/")
-    } else {
-        search.to_string()
-    };
-    entries
-        .iter()
-        .enumerate()
-        .filter_map(move |(idx, entry)| {
-            if !query.sample_rate.matches(entry.sample_rate)
-                || !query.bit_depth.matches(entry.bit_depth, entry.codec)
-                || !query.channels.matches(entry.channels)
-                || !query.size.matches(entry.size_bytes)
-                || !query.date.matches(entry.mtime_ms, now_ms)
-            {
-                return None;
-            }
-            if !normalized_search.is_empty() {
-                let target = if match_rel_path {
-                    entry.rel_path.as_str()
-                } else if !normalized_search.contains('*') && !normalized_search.contains('?') {
-                    // Plain substring matches either filename or folder path.
-                    if wildcard_match(&normalized_search, &entry.file_name)
-                        || wildcard_match(&normalized_search, &entry.rel_path)
-                    {
-                        ""
-                    } else {
-                        return None;
-                    }
+    let normalized_search = if match_rel_path { search.replace('\\', "/") } else { search.to_string() };
+    entries.iter().enumerate().filter_map(move |(idx, entry)| {
+        if !query.sample_rate.matches(entry.sample_rate)
+            || !query.bit_depth.matches(entry.bit_depth, entry.codec)
+            || !query.channels.matches(entry.channels)
+            || !query.size.matches(entry.size_bytes)
+            || !query.date.matches(entry.mtime_ms, now_ms)
+        {
+            return None;
+        }
+        if !normalized_search.is_empty() {
+            let target = if match_rel_path {
+                entry.rel_path.as_str()
+            } else if !normalized_search.contains('*') && !normalized_search.contains('?') {
+                // Plain substring matches either filename or folder path.
+                if wildcard_match(&normalized_search, &entry.file_name) || wildcard_match(&normalized_search, &entry.rel_path) {
+                    ""
                 } else {
-                    entry.file_name.as_str()
-                };
-                if !target.is_empty() && !wildcard_match(&normalized_search, target) {
                     return None;
                 }
+            } else {
+                entry.file_name.as_str()
+            };
+            if !target.is_empty() && !wildcard_match(&normalized_search, target) {
+                return None;
             }
+        }
 
-            Some((idx, entry))
-        })
+        Some((idx, entry))
+    })
 }
 
 /// Compares two entries using the selected metadata column and direction.
 pub fn compare_media_entries(query: &MediaQuery, a: &MediaSampleEntry, b: &MediaSampleEntry) -> Ordering {
     let order = match query.sort_column {
-        SortColumn::Name => compare_names(&a.file_name, &b.file_name)
-            .then_with(|| a.rel_path.cmp(&b.rel_path)),
-        SortColumn::Length => a.duration_ms.total_cmp(&b.duration_ms)
-            .then_with(|| compare_names(&a.file_name, &b.file_name)),
+        SortColumn::Name => compare_names(&a.file_name, &b.file_name).then_with(|| a.rel_path.cmp(&b.rel_path)),
+        SortColumn::Length => a.duration_ms.total_cmp(&b.duration_ms).then_with(|| compare_names(&a.file_name, &b.file_name)),
         SortColumn::Folder => compare_names(top_folder(&a.rel_path), top_folder(&b.rel_path))
             .then_with(|| compare_names(&a.file_name, &b.file_name))
             .then_with(|| a.rel_path.cmp(&b.rel_path)),
@@ -424,7 +383,17 @@ mod tests {
 
     #[test]
     fn folder_sort_orders_by_top_folder_then_name() {
-        let entry = |rel: &str| MediaSampleEntry { rel_path: rel.into(), file_name: rel.rsplit('/').next().unwrap().into(), size_bytes: 0, mtime_ms: 0, duration_ms: 0.0, sample_rate: 44_100, bit_depth: None, channels: 1, codec: crate::AudioCodec::Wav };
+        let entry = |rel: &str| MediaSampleEntry {
+            rel_path: rel.into(),
+            file_name: rel.rsplit('/').next().unwrap().into(),
+            size_bytes: 0,
+            mtime_ms: 0,
+            duration_ms: 0.0,
+            sample_rate: 44_100,
+            bit_depth: None,
+            channels: 1,
+            codec: crate::AudioCodec::Wav,
+        };
         let mut entries = [entry("b-pack/a.wav"), entry("root.wav"), entry("A-pack/z.wav"), entry("A-pack/sub/b.wav")];
         let query = MediaQuery { sort_column: SortColumn::Folder, ..MediaQuery::default() };
         entries.sort_by(|a, b| compare_media_entries(&query, a, b));

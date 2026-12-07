@@ -9,8 +9,8 @@ use crate::inspector_chrome::{SectionHeaderSpec, cubase_section};
 use crate::inspector_selection::SelectionState;
 #[cfg(test)]
 pub use crate::inspector_selection::{
-    ChangeVolumeState, SliderBodyDraft, VolumeChangeMode, VolumeScopeMode, parse_clock,
-    parse_move_start, sample_set_label, selected_sounds, selected_volume_range, whistle_set_label,
+    ChangeVolumeState, SliderBodyDraft, VolumeChangeMode, VolumeScopeMode, parse_clock, parse_move_start, sample_set_label, selected_sounds,
+    selected_volume_range, whistle_set_label,
 };
 use crate::timeline::Lanes;
 use crate::transport::clock;
@@ -25,12 +25,7 @@ pub enum Ask {
     NewDifficulty,
     Copy,
     MergeSettings,
-    TrackColor {
-        keys: Vec<String>,
-        label: String,
-        current: Option<String>,
-        at: egui::Pos2,
-    },
+    TrackColor { keys: Vec<String>, label: String, current: Option<String>, at: egui::Pos2 },
 }
 
 /// One bookmark row (`bookmarkRows` in Tauri `lib/inspector.js`).
@@ -46,12 +41,7 @@ pub struct BookmarkRow {
 pub fn bookmark_rows(marks: &[(f64, Option<String>)], picked: Option<f64>) -> Vec<BookmarkRow> {
     marks
         .iter()
-        .map(|(time, label)| BookmarkRow {
-            time: *time,
-            label: label.clone().unwrap_or_default(),
-            clock: clock(*time),
-            current: picked == Some(*time),
-        })
+        .map(|(time, label)| BookmarkRow { time: *time, label: label.clone().unwrap_or_default(), clock: clock(*time), current: picked == Some(*time) })
         .collect()
 }
 
@@ -142,13 +132,7 @@ impl Inspector {
         }
         let Some(doc) = app.document() else { return };
         let value = doc.export_settings().cloned().unwrap_or_default();
-        self.merge_modal = Some(MergeSettingsModal {
-            map: doc.path.clone(),
-            value,
-            priority_index: 0,
-            status: String::new(),
-            status_is_error: false,
-        });
+        self.merge_modal = Some(MergeSettingsModal { map: doc.path.clone(), value, priority_index: 0, status: String::new(), status_is_error: false });
     }
 
     fn open_bookmark_modal(&mut self, path: PathBuf, time: f64, editing: bool, label: String) {
@@ -203,11 +187,7 @@ impl Inspector {
         });
         if submit {
             if app.document().is_some_and(|d| d.path == modal.path) {
-                let result = if modal.editing {
-                    app.rename_bookmark(modal.time, modal.label)
-                } else {
-                    app.add_bookmark_at(modal.time, Some(modal.label))
-                };
+                let result = if modal.editing { app.rename_bookmark(modal.time, modal.label) } else { app.add_bookmark_at(modal.time, Some(modal.label)) };
                 match result {
                     Ok(()) => {
                         let picked = app
@@ -291,13 +271,18 @@ impl Inspector {
                 if crate::chrome::switch_row(ui, &mut modal.value.pair_samples, "Pair samples by hitsound role", !busy).changed() {
                     modal.priority_index = 0;
                 }
-                ui.label(RichText::new("Priority chooses the output sample slot. A merge rule can override the priority for its combination.").size(12.0).color(p.secondary));
+                ui.label(
+                    RichText::new("Priority chooses the output sample slot. A merge rule can override the priority for its combination.")
+                        .size(12.0)
+                        .color(p.secondary),
+                );
                 let len = modal.value.priorities.len();
                 if len > 0 {
                     modal.priority_index = modal.priority_index.min(len - 1);
                 }
                 ui.horizontal(|ui| {
-                    let selected_text = modal.value.priorities.get(modal.priority_index).map_or_else(String::new, |slot| format!("{}. {slot}", modal.priority_index + 1));
+                    let selected_text =
+                        modal.value.priorities.get(modal.priority_index).map_or_else(String::new, |slot| format!("{}. {slot}", modal.priority_index + 1));
                     egui::ComboBox::from_id_salt("merge-slot-priority").width(220.0).selected_text(selected_text).show_ui(ui, |ui| {
                         for (i, slot) in modal.value.priorities.iter().enumerate() {
                             ui.selectable_value(&mut modal.priority_index, i, format!("{}. {slot}", i + 1));
@@ -391,11 +376,8 @@ fn pick_merge_preset_file() -> Result<Option<ExportSettings>, String> {
 fn save_merge_preset_file(value: &ExportSettings) -> Result<bool, String> {
     use dawsu_foundation::safe_write::{self, BackupPolicy, WriteOutcome};
     let bytes = value.checked_bytes()?;
-    let Some(mut path) = rfd::FileDialog::new()
-        .set_title("Save merge preset")
-        .add_filter("Merge preset", &["json"])
-        .set_file_name("hitsound-merge.json")
-        .save_file()
+    let Some(mut path) =
+        rfd::FileDialog::new().set_title("Save merge preset").add_filter("Merge preset", &["json"]).set_file_name("hitsound-merge.json").save_file()
     else {
         return Ok(false);
     };
@@ -483,14 +465,7 @@ pub fn show_left(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
 pub fn collapsing(ui: &mut egui::Ui, title: &str, default_open: bool, add: impl FnOnce(&mut egui::Ui)) {
     cubase_section(
         ui,
-        SectionHeaderSpec {
-            id: title,
-            title,
-            a11y_label: (title == "Keysounds").then_some("Keysounds section"),
-            icon: None,
-            default_open,
-            dock: None,
-        },
+        SectionHeaderSpec { id: title, title, a11y_label: (title == "Keysounds").then_some("Keysounds section"), icon: None, default_open, dock: None },
         None,
         add,
     );
@@ -520,7 +495,10 @@ pub fn field_row(ui: &mut egui::Ui, label: &str, height: f32, control: impl FnOn
 
 /// A 26 px Inspector button (Tauri's control-coloured buttons).
 pub fn button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
-    ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(12.0)).fill(crate::theme::palette().control).corner_radius(4).min_size(egui::vec2(0.0, 26.0)))
+    ui.add_enabled(
+        enabled,
+        egui::Button::new(RichText::new(text).size(12.0)).fill(crate::theme::palette().control).corner_radius(4).min_size(egui::vec2(0.0, 26.0)),
+    )
 }
 
 /// One Left Inspector section (`Selection` or `Sample & Routing`).
@@ -563,7 +541,10 @@ fn section(
                     let folder = row.group.map(crate::lanes::folder_name);
                     let title_text = folder.map_or(row.name.clone(), |f| format!("{} · {f}", row.name));
                     let title_resp = ui
-                        .add(egui::Label::new(RichText::new(title_text).size(12.0).family(crate::theme::semi_family()).color(p.text)).sense(egui::Sense::click()))
+                        .add(
+                            egui::Label::new(RichText::new(title_text).size(12.0).family(crate::theme::semi_family()).color(p.text))
+                                .sense(egui::Sense::click()),
+                        )
                         .on_hover_text("Alt-click to choose track color");
                     if title_resp.clicked() && ui.input(|i| i.modifiers.alt) {
                         asked = Some(Ask::TrackColor {
@@ -593,9 +574,16 @@ fn section(
                     if button(ui, !busy && row.can_replace && lane.is_some(), "Replace sample…").clicked()
                         && let (Some(lane), Some(map)) = (lane, path.clone())
                         && let Some(file) = rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()
-                        && let Err(error) = app.replace_lane_sample(&map, &lane, &file)
                     {
-                        app.set_error(Some(error));
+                        match app.replace_lane_sample(&map, &lane, &file) {
+                            Err(error) => app.set_error(Some(error)),
+                            // osu! plays an MP3 hitsound, but the Ranking Criteria allow only WAV or OGG.
+                            Ok(()) if file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp3")) => {
+                                let name = file.file_name().map_or_else(|| file.display().to_string(), |n| n.to_string_lossy().into_owned());
+                                app.push_warning(dawsu_application::SampleHealthIssue::Mp3ActiveHitsound.plain_english(&name));
+                            }
+                            Ok(()) => {}
+                        }
                     }
                 },
             );
@@ -689,7 +677,8 @@ pub fn show_bookmarks_body(ui: &mut egui::Ui, app: &mut Application, state: &mut
     } else {
         egui::ScrollArea::vertical().id_salt("right-zone-bookmarks").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
             for row in &rows {
-                let (rect, mut resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), if locked { egui::Sense::hover() } else { egui::Sense::click() });
+                let (rect, mut resp) =
+                    ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), if locked { egui::Sense::hover() } else { egui::Sense::click() });
                 if row.current {
                     ui.painter().rect_filled(rect, 4.0, p.selected);
                 } else if !locked && resp.hovered() {
@@ -699,7 +688,11 @@ pub fn show_bookmarks_body(ui: &mut egui::Ui, app: &mut Application, state: &mut
                 ui.painter().circle_filled(egui::pos2(rect.left() + 10.0, rect.center().y), 3.0, dot_colour);
                 let time_galley = ui.painter().layout_no_wrap(row.clock.clone(), egui::FontId::monospace(11.5), if row.current { p.text } else { p.secondary });
                 let time_x = rect.right() - 8.0 - time_galley.size().x;
-                ui.painter().galley(egui::pos2(time_x, rect.center().y - time_galley.size().y * 0.5), time_galley, if row.current { p.text } else { p.secondary });
+                ui.painter().galley(
+                    egui::pos2(time_x, rect.center().y - time_galley.size().y * 0.5),
+                    time_galley,
+                    if row.current { p.text } else { p.secondary },
+                );
                 if !row.label.is_empty() {
                     let label_budget = (time_x - (rect.left() + 20.0) - 8.0).max(16.0);
                     let mut job = egui::text::LayoutJob::simple_singleline(row.label.clone(), egui::FontId::proportional(12.0), p.text);
@@ -842,7 +835,12 @@ pub struct HistoryRow {
 
 /// `historyRows`: the steps newest first; steps after the current one are undone.
 pub fn history_rows(steps: &[String], position: usize) -> Vec<HistoryRow> {
-    steps.iter().enumerate().rev().map(|(index, label)| HistoryRow { label: label.clone(), position: index, current: index == position, undone: index > position }).collect()
+    steps
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, label)| HistoryRow { label: label.clone(), position: index, current: index == position, undone: index > position })
+        .collect()
 }
 
 #[cfg(test)]
@@ -868,7 +866,10 @@ mod tests {
     fn history_rows_list_the_newest_step_first() {
         let steps: Vec<String> = ["Opened difficulty", "Draw hit", "Move 4 hits"].map(String::from).to_vec();
         let row = |label: &str, position, current, undone| HistoryRow { label: label.into(), position, current, undone };
-        assert_eq!(history_rows(&steps, 1), vec![row("Move 4 hits", 2, false, true), row("Draw hit", 1, true, false), row("Opened difficulty", 0, false, false)]);
+        assert_eq!(
+            history_rows(&steps, 1),
+            vec![row("Move 4 hits", 2, false, true), row("Draw hit", 1, true, false), row("Opened difficulty", 0, false, false)]
+        );
         assert!(history_rows(&[], 0).is_empty());
     }
     use crate::timeline::Row;
@@ -982,14 +983,7 @@ mod tests {
 
     #[test]
     fn slider_body_draft_maps_sets_and_labels() {
-        let body = SliderBodySelection {
-            index: 2,
-            set: Some("soft"),
-            start: 1000.0,
-            volume: 75,
-            whistle: true,
-            whistle_set: "drum",
-        };
+        let body = SliderBodySelection { index: 2, set: Some("soft"), start: 1000.0, volume: 75, whistle: true, whistle_set: "drum" };
         let draft = SliderBodyDraft::from_selection(&body);
         assert_eq!(draft, SliderBodyDraft { set: Some(SampleSet::Soft), whistle: true, whistle_set: Some(SampleSet::Drum), volume: 75 });
         assert_eq!(sample_set_label(None), "Current sample");
@@ -1006,10 +1000,13 @@ mod tests {
     fn bookmark_rows_and_pick_resolution_match_tauri() {
         let marks = vec![(1000.0, Some("Intro".into())), (2500.0, None)];
         let rows = bookmark_rows(&marks, Some(2500.0));
-        assert_eq!(rows, vec![
-            BookmarkRow { time: 1000.0, label: "Intro".into(), clock: "00:01.000".into(), current: false },
-            BookmarkRow { time: 2500.0, label: String::new(), clock: "00:02.500".into(), current: true },
-        ]);
+        assert_eq!(
+            rows,
+            vec![
+                BookmarkRow { time: 1000.0, label: "Intro".into(), clock: "00:01.000".into(), current: false },
+                BookmarkRow { time: 2500.0, label: String::new(), clock: "00:02.500".into(), current: true },
+            ]
+        );
 
         let a = PathBuf::from("a.osu");
         let b = PathBuf::from("b.osu");

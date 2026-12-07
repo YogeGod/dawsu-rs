@@ -7,13 +7,7 @@ mod drum_vst_routing_tests {
     fn toggling_drum_vst_lane_bypasses_midi_and_schedules_sample_cue() {
         struct SilentDrumProcessor;
         impl drum_vst::DrumBlockProcessor for SilentDrumProcessor {
-            fn process_block(
-                &mut self,
-                _sample_rate: f64,
-                _events: &[dawsu_audio_instruments::ShmEvent],
-                left: &mut [f32],
-                right: &mut [f32],
-            ) -> bool {
+            fn process_block(&mut self, _sample_rate: f64, _events: &[dawsu_audio_instruments::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
                 left.fill(0.0);
                 right.fill(0.0);
                 true
@@ -38,29 +32,15 @@ mod drum_vst_routing_tests {
         }
         assert!(app.error.is_none(), "{:?}", app.error);
 
-        let normal = SampleIdentity::Standard {
-            set: SampleSet::Normal,
-            sound: Sound::Hit(Hitsound::Normal),
-            index: dawsu_foundation::CustomIndex::new(0),
-        };
-        let clap = SampleIdentity::Standard {
-            set: SampleSet::Normal,
-            sound: Sound::Hit(Hitsound::Clap),
-            index: dawsu_foundation::CustomIndex::new(0),
-        };
+        let normal = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: dawsu_foundation::CustomIndex::new(0) };
+        let clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(0) };
         let normal_clip = Arc::new(AudioClip { samples: vec![0.4], channels: 1, sample_rate: 48_000 });
         let clap_clip = Arc::new(AudioClip { samples: vec![0.8], channels: 1, sample_rate: 48_000 });
         app.samples.insert(normal.clone(), normal_clip);
         app.samples.insert(clap.clone(), clap_clip);
 
-        let (mut handle, _source) = drum_vst::DrumVstLiveHandle::new(
-            "vst-test".into(),
-            "Test Drum Kit".into(),
-            "test-kit.vst3".into(),
-            None,
-            true,
-            Box::new(SilentDrumProcessor),
-        );
+        let (mut handle, _source) =
+            drum_vst::DrumVstLiveHandle::new("vst-test".into(), "Test Drum Kit".into(), "test-kit.vst3".into(), None, true, Box::new(SilentDrumProcessor));
         handle.set_routed_notes(HashMap::from([(normal.clone(), 36), (clap.clone(), 38)]));
         app.drum_vst = Some(handle);
 
@@ -73,14 +53,7 @@ mod drum_vst_routing_tests {
         assert!(midi.iter().any(|c| c.at_ms == 1500.0 && c.note == 38));
 
         // Bypass the Clap lane via toggle_drum_vst_lane -> Clap plays its WAV sample, Normal stays on MIDI.
-        let clap_row = app
-            .document()
-            .unwrap()
-            .composer
-            .lanes
-            .iter()
-            .position(|l| l == &clap)
-            .unwrap();
+        let clap_row = app.document().unwrap().composer.lanes.iter().position(|l| l == &clap).unwrap();
         assert!(!app.toggle_drum_vst_lane(clap_row).unwrap());
         assert_eq!(app.drum_vst.as_ref().unwrap().routed_note_for(&clap), None);
         assert_eq!(app.drum_vst.as_ref().unwrap().routed_note_for(&normal), Some(36));
@@ -113,11 +86,7 @@ mod drum_vst_routing_tests {
         let mut hits = document.composer.hitsounds().clone();
         hits.add_hit(
             dawsu_hitsounding::MomentId(0),
-            SampleIdentity::Standard {
-                set: SampleSet::Normal,
-                sound: Sound::Hit(Hitsound::Clap),
-                index: dawsu_foundation::CustomIndex::new(0),
-            },
+            SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(0) },
         );
         hits.set_volume(dawsu_hitsounding::MomentId(0), 65);
 
@@ -150,36 +119,17 @@ mod drum_vst_routing_tests {
         assert_ne!(compiled_text, tampered_text);
         plan.out = OsuFile::read(tampered_text.into_bytes()).file;
 
-        let err = plan
-            .apply(None, &|| false)
-            .err()
-            .expect("tampered output must be rejected before writing");
-        assert!(
-            err.contains("1000 ms"),
-            "error should report the mismatched timestamp: {err}"
-        );
-        assert!(
-            err.contains("normal-hitclap") && err.contains("normal-hitfinish"),
-            "error should describe expected vs actual samples: {err}"
-        );
-        assert_eq!(
-            std::fs::read(&map).unwrap(),
-            original_bytes,
-            "original .osu file on disk must remain untouched when verification fails"
-        );
+        let err = plan.apply(None, &|| false).err().expect("tampered output must be rejected before writing");
+        assert!(err.contains("1000 ms"), "error should report the mismatched timestamp: {err}");
+        assert!(err.contains("normal-hitclap") && err.contains("normal-hitfinish"), "error should describe expected vs actual samples: {err}");
+        assert_eq!(std::fs::read(&map).unwrap(), original_bytes, "original .osu file on disk must remain untouched when verification fails");
     }
 
     #[test]
     fn vst3_kit_starter_builds_ggd_p5_virtual_lanes_routes_and_persists_without_sibling_bleed() {
         struct SilentDrumProcessor;
         impl drum_vst::DrumBlockProcessor for SilentDrumProcessor {
-            fn process_block(
-                &mut self,
-                _sample_rate: f64,
-                _events: &[dawsu_audio_instruments::ShmEvent],
-                left: &mut [f32],
-                right: &mut [f32],
-            ) -> bool {
+            fn process_block(&mut self, _sample_rate: f64, _events: &[dawsu_audio_instruments::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
                 left.fill(0.0);
                 right.fill(0.0);
                 true
@@ -194,9 +144,7 @@ mod drum_vst_routing_tests {
 
         let mut app = Application::headless();
         app.project_root = Some(scratch.path("projects"));
-        let hs_path = app
-            .create_hitsound_diff(&insane, false, Some(crate::HsStarterMode::Vst3Kit))
-            .expect("create Vst3Kit HS diff");
+        let hs_path = app.create_hitsound_diff(&insane, false, Some(crate::HsStarterMode::Vst3Kit)).expect("create Vst3Kit HS diff");
         app.request_open(hs_path.clone());
         while app.busy {
             app.poll();
@@ -207,9 +155,7 @@ mod drum_vst_routing_tests {
         let mut drums = crate::drum_view::DrumView::for_editor();
         drums.sync_on_document_open(&mut app);
 
-        let summary = drums
-            .build_from_instrument(&mut app, &hs_path, Some("GGD P5"), false, None, false)
-            .expect("build GGD P5 kit map");
+        let summary = drums.build_from_instrument(&mut app, &hs_path, Some("GGD P5"), false, None, false).expect("build GGD P5 kit map");
         assert_eq!(summary.source, "preset");
         assert_eq!(summary.kit_name, "GGD P5");
         assert!(summary.row_count >= 20, "expected full GGD P5 kit rows, got {}", summary.row_count);
@@ -224,14 +170,8 @@ mod drum_vst_routing_tests {
         );
 
         // Attach a mock Drum VST3 *after* building and verify sync_on_document_open re-syncs routing.
-        let (handle, _source) = crate::drum_vst::DrumVstLiveHandle::new(
-            "vst-ggd-p5".into(),
-            "GGD P5".into(),
-            "GGD P5.vst3".into(),
-            None,
-            true,
-            Box::new(SilentDrumProcessor),
-        );
+        let (handle, _source) =
+            crate::drum_vst::DrumVstLiveHandle::new("vst-ggd-p5".into(), "GGD P5".into(), "GGD P5.vst3".into(), None, true, Box::new(SilentDrumProcessor));
         app.drum_vst = Some(handle);
         assert!(drums.sync_on_document_open(&mut app), "attaching VST3 should trigger re-sync");
 
@@ -246,16 +186,11 @@ mod drum_vst_routing_tests {
         assert_eq!(burst.len(), 2, "both Kick and Snare virtual lanes must audition");
 
         // Playback scheduling on virtual VST3 lanes MUST emit DrumMidiCues (not fall back to skin).
-        app.document
-            .as_mut()
-            .unwrap()
-            .composer
-            .history
-            .update_external(|hits| {
-                let moment = hits.add_moment(dawsu_foundation::SongTime::from_ms(1000.0), 80);
-                hits.add_hit(moment, kick_lane.clone());
-                hits.add_hit(moment, snare_lane.clone());
-            });
+        app.document.as_mut().unwrap().composer.history.update_external(|hits| {
+            let moment = hits.add_moment(dawsu_foundation::SongTime::from_ms(1000.0), 80);
+            hits.add_hit(moment, kick_lane.clone());
+            hits.add_hit(moment, snare_lane.clone());
+        });
         let (sounds, midi) = app.scheduled_audio_and_midi(app.document().unwrap());
         assert!(sounds.is_empty(), "VST3-routed virtual hits must not schedule fallback skin audio");
         let notes: Vec<u8> = midi.iter().map(|c| c.note).collect();
@@ -268,10 +203,7 @@ mod drum_vst_routing_tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         drums.sync_on_document_open(&mut app);
-        assert!(
-            drums.active_map(&app).is_none(),
-            "VST3 kit on [Hitsounds] must not bleed into sibling gameplay diff"
-        );
+        assert!(drums.active_map(&app).is_none(), "VST3 kit on [Hitsounds] must not bleed into sibling gameplay diff");
 
         // Reopening [Hitsounds] in a fresh DrumView must restore the saved GGD P5 DrumMap + virtual lanes.
         app.request_open(hs_path.clone());
@@ -288,13 +220,7 @@ mod drum_vst_routing_tests {
         // Switching away to a built-in osu! preset must clear saved per-diff drum_map_json so
         // GGD P5 does not resurrect on the next reopen.
         fresh_drums
-            .apply_action_and_sync(
-                &mut app,
-                &hs_path,
-                crate::drum_view::DrumMapAction::LoadBuiltin {
-                    name: "Two kicks".into(),
-                },
-            )
+            .apply_action_and_sync(&mut app, &hs_path, crate::drum_view::DrumMapAction::LoadBuiltin { name: "Two kicks".into() })
             .expect("switch to built-in preset");
         assert_eq!(app.saved_drum_map(), (None, None));
         app.request_open(hs_path.clone());
@@ -304,9 +230,6 @@ mod drum_vst_routing_tests {
         }
         let mut reopened_drums = crate::drum_view::DrumView::for_editor();
         reopened_drums.sync_on_document_open(&mut app);
-        assert!(
-            reopened_drums.active_map(&app).is_none(),
-            "old GGD P5 per-diff kit must not resurrect after switching away"
-        );
+        assert!(reopened_drums.active_map(&app).is_none(), "old GGD P5 per-diff kit must not resurrect after switching away");
     }
 }

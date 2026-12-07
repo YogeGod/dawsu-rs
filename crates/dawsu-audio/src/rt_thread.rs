@@ -16,9 +16,8 @@ pub(crate) fn promote_current_thread() -> RtThreadGuard {
     {
         use std::ffi::c_void;
         use windows::Win32::System::Threading::{
-            AvSetMmThreadCharacteristicsW, GetCurrentThread, SetThreadInformation,
-            THREAD_POWER_THROTTLING_CURRENT_VERSION, THREAD_POWER_THROTTLING_EXECUTION_SPEED,
-            THREAD_POWER_THROTTLING_STATE, ThreadPowerThrottling,
+            AvSetMmThreadCharacteristicsW, GetCurrentThread, SetThreadInformation, THREAD_POWER_THROTTLING_CURRENT_VERSION,
+            THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE, ThreadPowerThrottling,
         };
         use windows::core::w;
 
@@ -41,33 +40,24 @@ pub(crate) fn promote_current_thread() -> RtThreadGuard {
         let mut task_index = 0u32;
         // SAFETY: `"Pro Audio"` is a NUL-terminated static UTF-16 task name; `task_index` is valid.
         let mmcss_handle = unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task_index) }.ok();
-        RtThreadGuard {
-            mmcss_handle,
-            _own_thread_only: PhantomData,
-        }
+        RtThreadGuard { mmcss_handle, _own_thread_only: PhantomData }
     }
 
     #[cfg(target_os = "macos")]
     {
         promote_macos_user_interactive();
-        RtThreadGuard {
-            _own_thread_only: PhantomData,
-        }
+        RtThreadGuard { _own_thread_only: PhantomData }
     }
 
     #[cfg(target_os = "linux")]
     {
         promote_linux_fifo();
-        RtThreadGuard {
-            _own_thread_only: PhantomData,
-        }
+        RtThreadGuard { _own_thread_only: PhantomData }
     }
 
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
-        RtThreadGuard {
-            _own_thread_only: PhantomData,
-        }
+        RtThreadGuard { _own_thread_only: PhantomData }
     }
 }
 
@@ -78,8 +68,7 @@ pub(crate) fn promote_callback_thread() {
     {
         use std::ffi::c_void;
         use windows::Win32::System::Threading::{
-            GetCurrentThread, SetThreadInformation, SetThreadPriority,
-            THREAD_POWER_THROTTLING_CURRENT_VERSION, THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+            GetCurrentThread, SetThreadInformation, SetThreadPriority, THREAD_POWER_THROTTLING_CURRENT_VERSION, THREAD_POWER_THROTTLING_EXECUTION_SPEED,
             THREAD_POWER_THROTTLING_STATE, THREAD_PRIORITY_TIME_CRITICAL, ThreadPowerThrottling,
         };
 
@@ -113,9 +102,7 @@ impl Drop for RtThreadGuard {
         #[cfg(windows)]
         if let Some(handle) = self.mmcss_handle.take() {
             // SAFETY: `!Send` guarantees this drops on the same thread that registered MMCSS.
-            let _ = unsafe {
-                windows::Win32::System::Threading::AvRevertMmThreadCharacteristics(handle)
-            };
+            let _ = unsafe { windows::Win32::System::Threading::AvRevertMmThreadCharacteristics(handle) };
         }
     }
 }

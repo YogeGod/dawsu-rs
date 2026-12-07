@@ -2,7 +2,7 @@
 //! decompiles them to confirm every hit moment and slider body matches the intended
 //! hitsound state before any bytes are committed to disk.
 
-use crate::decompile::{decompile, Decompiled};
+use crate::decompile::{Decompiled, decompile};
 use crate::model::{Hitsounds, Moment, ObjectId, Place, SliderBody};
 use crate::rules::saved_volume;
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
@@ -24,16 +24,8 @@ pub struct VerificationMismatch {
 impl fmt::Display for VerificationMismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.time_ms {
-            Some(ms) => write!(
-                f,
-                "Save verification stopped before writing: mismatch at {ms:.0} ms ({}).",
-                self.detail
-            ),
-            None => write!(
-                f,
-                "Save verification stopped before writing: {}.",
-                self.detail
-            ),
+            Some(ms) => write!(f, "Save verification stopped before writing: mismatch at {ms:.0} ms ({}).", self.detail),
+            None => write!(f, "Save verification stopped before writing: {}.", self.detail),
         }
     }
 }
@@ -86,11 +78,7 @@ fn format_sample(sample: &SampleIdentity) -> String {
                 Sound::Slider(SliderSound::Tick) => "slidertick",
             };
             let idx = index.get();
-            if idx == 0 {
-                format!("{set_name}-{sound_name}")
-            } else {
-                format!("{set_name}-{sound_name}{idx}")
-            }
+            if idx == 0 { format!("{set_name}-{sound_name}") } else { format!("{set_name}-{sound_name}{idx}") }
         }
     }
 }
@@ -104,10 +92,7 @@ fn format_samples(samples: &BTreeSet<&SampleIdentity>) -> String {
 
 fn expected_moment_volume(moment: &Moment, body_volume_overrides: &HashMap<ObjectId, i32>) -> i32 {
     if moment.is_changed() {
-        let raw = moment
-            .hits()
-            .next()
-            .map_or_else(|| moment.volume(), |lane| moment.hit_volume(lane));
+        let raw = moment.hits().next().map_or_else(|| moment.volume(), |lane| moment.hit_volume(lane));
         saved_volume(raw)
     } else if let Place::SliderNode { object, node: 0 } = moment.place()
         && let Some(&vol) = body_volume_overrides.get(&object)
@@ -119,11 +104,7 @@ fn expected_moment_volume(moment: &Moment, body_volume_overrides: &HashMap<Objec
 }
 
 fn expected_body_volume(body: &SliderBody) -> i32 {
-    if body.volume_changed() {
-        saved_volume(body.volume())
-    } else {
-        body.volume()
-    }
+    if body.volume_changed() { saved_volume(body.volume()) } else { body.volume() }
 }
 
 /// Re-parses `compiled_bytes` in memory with `dawsu-osu-format` and decompiles it,
@@ -132,25 +113,15 @@ fn expected_body_volume(body: &SliderBody) -> i32 {
 ///
 /// Accounts for osu!'s documented encoding rules (such as the 5% saved volume floor
 /// for edited moments and bodies) so valid edits never false-positive.
-pub fn verify_compiled_osu(
-    compiled_bytes: &[u8],
-    expected: &Hitsounds,
-    folder_files: &[String],
-) -> Result<(), VerificationMismatch> {
+pub fn verify_compiled_osu(compiled_bytes: &[u8], expected: &Hitsounds, folder_files: &[String]) -> Result<(), VerificationMismatch> {
     let read = OsuFile::read(compiled_bytes.to_vec());
     if read.file.format_version().is_none() {
-        return Err(VerificationMismatch {
-            time_ms: None,
-            detail: "compiled output is missing a valid osu! file format header".into(),
-        });
+        return Err(VerificationMismatch { time_ms: None, detail: "compiled output is missing a valid osu! file format header".into() });
     }
     let actual = match decompile(&read.file, folder_files, &|| false, &mut |_, _| {}) {
         Decompiled::Done(hits) => hits,
         Decompiled::UnsupportedMode { mode } => {
-            return Err(VerificationMismatch {
-                time_ms: None,
-                detail: format!("compiled output parsed as unsupported game mode {mode}"),
-            });
+            return Err(VerificationMismatch { time_ms: None, detail: format!("compiled output parsed as unsupported game mode {mode}") });
         }
         Decompiled::Cancelled => unreachable!("read-back verification does not cancel"),
     };
@@ -160,30 +131,15 @@ pub fn verify_compiled_osu(
 /// Confirms that applying a green-line volume envelope kept every non-loose hit moment's
 /// timestamp, place kind, and sample identities and every slider body's slide/whistle unchanged,
 /// while allowing scaled volumes in `5..=100` (or the untouched pre-envelope explicit volume).
-pub fn verify_envelope_preserved(
-    pre: &Hitsounds,
-    post: &Hitsounds,
-) -> Result<(), VerificationMismatch> {
+pub fn verify_envelope_preserved(pre: &Hitsounds, post: &Hitsounds) -> Result<(), VerificationMismatch> {
     compare_hitsounds(pre, post, true)
 }
 
-fn compare_hitsounds(
-    expected: &Hitsounds,
-    actual: &Hitsounds,
-    allow_envelope_volume: bool,
-) -> Result<(), VerificationMismatch> {
-    let body_volume_overrides: HashMap<ObjectId, i32> = expected
-        .bodies()
-        .iter()
-        .filter(|b| b.volume_changed())
-        .map(|b| (b.object(), saved_volume(b.volume())))
-        .collect();
+fn compare_hitsounds(expected: &Hitsounds, actual: &Hitsounds, allow_envelope_volume: bool) -> Result<(), VerificationMismatch> {
+    let body_volume_overrides: HashMap<ObjectId, i32> =
+        expected.bodies().iter().filter(|b| b.volume_changed()).map(|b| (b.object(), saved_volume(b.volume()))).collect();
 
-    let expected_moments: Vec<&Moment> = expected
-        .moments()
-        .iter()
-        .filter(|m| m.place() != Place::NoObject)
-        .collect();
+    let expected_moments: Vec<&Moment> = expected.moments().iter().filter(|m| m.place() != Place::NoObject).collect();
     let actual_moments = actual.moments();
 
     for (exp, act) in expected_moments.iter().zip(actual_moments.iter()) {
@@ -202,11 +158,7 @@ fn compare_hitsounds(
         if place_kind(exp.place()) != place_kind(act.place()) {
             return Err(VerificationMismatch {
                 time_ms: Some(exp.time().ms()),
-                detail: format!(
-                    "expected {}, but re-reading found {}",
-                    place_label(exp.place()),
-                    place_label(act.place()),
-                ),
+                detail: format!("expected {}, but re-reading found {}", place_label(exp.place()), place_label(act.place()),),
             });
         }
         let exp_hits: BTreeSet<&SampleIdentity> = exp.hits().collect();
@@ -214,24 +166,17 @@ fn compare_hitsounds(
         if exp_hits != act_hits {
             return Err(VerificationMismatch {
                 time_ms: Some(exp.time().ms()),
-                detail: format!(
-                    "expected samples [{}], but re-reading produced [{}]",
-                    format_samples(&exp_hits),
-                    format_samples(&act_hits),
-                ),
+                detail: format!("expected samples [{}], but re-reading produced [{}]", format_samples(&exp_hits), format_samples(&act_hits),),
             });
         }
         let exp_vol = expected_moment_volume(exp, &body_volume_overrides);
         let act_vol = act.volume();
-        let volume_ok = exp_vol == act_vol
-            || (allow_envelope_volume && (5..=100).contains(&act_vol));
+        let volume_ok = exp_vol == act_vol || (allow_envelope_volume && (5..=100).contains(&act_vol));
         if !volume_ok {
             return Err(VerificationMismatch {
                 time_ms: Some(exp.time().ms()),
                 detail: if allow_envelope_volume {
-                    format!(
-                        "expected scaled volume in 5..=100% (or {exp_vol}%), but re-reading produced {act_vol}%",
-                    )
+                    format!("expected scaled volume in 5..=100% (or {exp_vol}%), but re-reading produced {act_vol}%",)
                 } else {
                     format!("expected volume {exp_vol}%, but re-reading produced {act_vol}%")
                 },
@@ -240,27 +185,17 @@ fn compare_hitsounds(
     }
 
     if expected_moments.len() != actual_moments.len() {
-        let time_ms = expected_moments
-            .get(actual_moments.len())
-            .copied()
-            .or_else(|| actual_moments.get(expected_moments.len()))
-            .map(|m| m.time().ms());
+        let time_ms = expected_moments.get(actual_moments.len()).copied().or_else(|| actual_moments.get(expected_moments.len())).map(|m| m.time().ms());
         return Err(VerificationMismatch {
             time_ms,
-            detail: format!(
-                "expected {} hit moments, but re-reading found {}",
-                expected_moments.len(),
-                actual_moments.len(),
-            ),
+            detail: format!("expected {} hit moments, but re-reading found {}", expected_moments.len(), actual_moments.len(),),
         });
     }
 
     let expected_bodies = expected.bodies();
     let actual_bodies = actual.bodies();
     for (exp, act) in expected_bodies.iter().zip(actual_bodies.iter()) {
-        if (exp.start().ms() - act.start().ms()).abs() > TIME_EPSILON_MS
-            || (exp.end().ms() - act.end().ms()).abs() > TIME_EPSILON_MS
-        {
+        if (exp.start().ms() - act.start().ms()).abs() > TIME_EPSILON_MS || (exp.end().ms() - act.end().ms()).abs() > TIME_EPSILON_MS {
             return Err(VerificationMismatch {
                 time_ms: Some(exp.start().ms()),
                 detail: format!(
@@ -275,11 +210,7 @@ fn compare_hitsounds(
         if exp.slide() != act.slide() {
             return Err(VerificationMismatch {
                 time_ms: Some(exp.start().ms()),
-                detail: format!(
-                    "expected slider slide {}, but re-reading produced {}",
-                    format_sample(exp.slide()),
-                    format_sample(act.slide()),
-                ),
+                detail: format!("expected slider slide {}, but re-reading produced {}", format_sample(exp.slide()), format_sample(act.slide()),),
             });
         }
         if exp.whistle() != act.whistle() {
@@ -304,36 +235,24 @@ fn compare_hitsounds(
         }
         let exp_vol = expected_body_volume(exp);
         let act_vol = act.volume();
-        let volume_ok = exp_vol == act_vol
-            || (allow_envelope_volume && (5..=100).contains(&act_vol));
+        let volume_ok = exp_vol == act_vol || (allow_envelope_volume && (5..=100).contains(&act_vol));
         if !volume_ok {
             return Err(VerificationMismatch {
                 time_ms: Some(exp.start().ms()),
                 detail: if allow_envelope_volume {
-                    format!(
-                        "expected scaled slider body volume in 5..=100% (or {exp_vol}%), but re-reading produced {act_vol}%",
-                    )
+                    format!("expected scaled slider body volume in 5..=100% (or {exp_vol}%), but re-reading produced {act_vol}%",)
                 } else {
-                    format!(
-                        "expected slider body volume {exp_vol}%, but re-reading produced {act_vol}%"
-                    )
+                    format!("expected slider body volume {exp_vol}%, but re-reading produced {act_vol}%")
                 },
             });
         }
     }
 
     if expected_bodies.len() != actual_bodies.len() {
-        let time_ms = expected_bodies
-            .get(actual_bodies.len())
-            .or_else(|| actual_bodies.get(expected_bodies.len()))
-            .map(|b| b.start().ms());
+        let time_ms = expected_bodies.get(actual_bodies.len()).or_else(|| actual_bodies.get(expected_bodies.len())).map(|b| b.start().ms());
         return Err(VerificationMismatch {
             time_ms,
-            detail: format!(
-                "expected {} slider bodies, but re-reading found {}",
-                expected_bodies.len(),
-                actual_bodies.len(),
-            ),
+            detail: format!("expected {} slider bodies, but re-reading found {}", expected_bodies.len(), actual_bodies.len(),),
         });
     }
 
@@ -343,7 +262,7 @@ fn compare_hitsounds(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compile::{compile, Compiled, Placement};
+    use crate::compile::{Compiled, Placement, compile};
     use crate::model::MomentId;
     use dawsu_foundation::CustomIndex;
 
@@ -365,11 +284,7 @@ SliderTickRate:1\r\n\
 100,100,2000,2,0,L|200:100,1,140\r\n";
 
     fn skin(set: SampleSet, sound: Hitsound) -> SampleIdentity {
-        SampleIdentity::Standard {
-            set,
-            sound: Sound::Hit(sound),
-            index: CustomIndex::new(0),
-        }
+        SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(0) }
     }
 
     fn decompile_ok(file: &OsuFile, folder: &[String]) -> Hitsounds {
@@ -466,13 +381,11 @@ osu file format v14\r\n\
 [HitObjects]\r\n256,192,1000,1,4,0:0:0:2:\r\n256,192,2000,1,8,0:0:0:50:\r\n";
         let pre_file = OsuFile::read(raw.as_bytes().to_vec()).file;
         let pre_hits = decompile_ok(&pre_file, &[]);
-        let env = crate::volume_envelope::VolumeEnvelope::new(vec![
-            crate::volume_envelope::VolumePoint {
-                time_ms: 1000,
-                volume: 50,
-                curve: crate::volume_envelope::CurveKind::Step,
-            },
-        ]);
+        let env = crate::volume_envelope::VolumeEnvelope::new(vec![crate::volume_envelope::VolumePoint {
+            time_ms: 1000,
+            volume: 50,
+            curve: crate::volume_envelope::CurveKind::Step,
+        }]);
         let (post_file, changed) = crate::volume_envelope::apply_envelope_to_osu(&pre_file, &env);
         assert!(changed > 0);
         let post_hits = decompile_ok(&post_file, &[]);

@@ -71,8 +71,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     let siblings = siblings(scene);
     // The Objects overview bar (Tauri `OverviewDiagnostics`): every issue's count, Previous and Next,
     // a fix for the one under the playhead (or the first that has one), and Diffs.
-    let empty: Vec<f64> = crate::coverage::normalize(&scene.coverage, &crate::coverage::moments(scene)).issues.iter().filter(|i| i.empty).map(|i| i.time).collect();
-    let problems: Vec<crate::problems::Problem> = app.output_problems().iter().map(|p| crate::problems::Problem { target: p.target.to_string_lossy().into_owned(), time: p.time, message: p.message.clone() }).collect();
+    let empty: Vec<f64> =
+        crate::coverage::normalize(&scene.coverage, &crate::coverage::moments(scene)).issues.iter().filter(|i| i.empty).map(|i| i.time).collect();
+    let problems: Vec<crate::problems::Problem> = app
+        .output_problems()
+        .iter()
+        .map(|p| crate::problems::Problem { target: p.target.to_string_lossy().into_owned(), time: p.time, message: p.message.clone() })
+        .collect();
     let orphans: &[f64] = if sound_first { &[] } else { &scene.orphaned_hits };
     let diag = crate::problems::consolidate(&problems, orphans, &empty);
     let bar = egui::Rect::from_min_max(egui::pos2(cell.left() + 141.0, cell.top()), egui::pos2(cell.right() - 4.0, cell.bottom()));
@@ -96,23 +101,39 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         ui.add_space(2.0);
         if total > 0 {
             let now = app.position_ms();
-            if ui.small_button("◀").on_hover_text("Previous issue").clicked() && let Some(p) = crate::problems::step(&diag.points, now, false) {
+            if ui.small_button("◀").on_hover_text("Previous issue").clicked()
+                && let Some(p) = crate::problems::step(&diag.points, now, false)
+            {
                 app.seek(p.time);
             }
-            if ui.small_button("▶").on_hover_text("Next issue").clicked() && let Some(p) = crate::problems::step(&diag.points, now, true) {
+            if ui.small_button("▶").on_hover_text("Next issue").clicked()
+                && let Some(p) = crate::problems::step(&diag.points, now, true)
+            {
                 app.seek(p.time);
             }
             // The issue under the playhead when it can be fixed, else the first that can.
             let target = diag.points.iter().find(|p| p.fixable && (p.time - now).abs() < 1.0).or_else(|| diag.points.iter().find(|p| p.fixable));
             if let Some(target) = target {
-                let (label, tip) = if target.kind == "empty" { ("Fix", "Add a default hitnormal to this empty object") } else { ("Fix", "Snap the orphaned hit to the nearest object within 50 ms, or remove it if none (Undoable)") };
-                if ui.add_enabled(!app.is_busy(), egui::Button::new(RichText::new(label).small())).on_hover_text(format!("{tip} · {}", crate::problems::signed_clock(target.time))).clicked() {
+                let (label, tip) = if target.kind == "empty" {
+                    ("Fix", "Add a default hitnormal to this empty object")
+                } else {
+                    ("Fix", "Snap the orphaned hit to the nearest object within 50 ms, or remove it if none (Undoable)")
+                };
+                if ui
+                    .add_enabled(!app.is_busy(), egui::Button::new(RichText::new(label).small()))
+                    .on_hover_text(format!("{tip} · {}", crate::problems::signed_clock(target.time)))
+                    .clicked()
+                {
                     app.auto_fix_problem(target.time);
                 }
             }
         }
         let p = crate::theme::palette();
-        let diffs = egui::Button::new(RichText::new(format!("Diffs ({})", siblings.len())).size(10.0).color(p.text)).fill(if ribbon.open { p.selected } else { p.panel }).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(4).min_size(egui::vec2(0.0, 18.0));
+        let diffs = egui::Button::new(RichText::new(format!("Diffs ({})", siblings.len())).size(10.0).color(p.text))
+            .fill(if ribbon.open { p.selected } else { p.panel })
+            .stroke(egui::Stroke::new(1.0, p.border))
+            .corner_radius(4)
+            .min_size(egui::vec2(0.0, 18.0));
         if !siblings.is_empty() && ui.add(diffs).on_hover_text("Preview coverage across up to 4 sibling difficulties").clicked() {
             toggle = true;
         }
@@ -137,19 +158,25 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         return;
     }
     let rects = row_rects(ribbon.rows.len(), RIBBON_HEIGHT);
-    egui::Area::new(ui.scope_id().with("diff-ribbon")).order(egui::Order::Foreground).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(egui::pos2(cell.left(), cell.top() - 4.0)).show(ui.ctx(), |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.label(RichText::new("Sibling difficulty coverage").weak().small());
-            for (row, (_, height)) in ribbon.rows.iter().zip(&rects) {
-                let text = summary(row);
-                ui.horizontal(|ui| {
-                    ui.set_min_height(*height);
-                    ui.label(RichText::new(&row.version).strong());
-                    ui.label(RichText::new(&text).weak());
-                }).response.on_hover_text(text);
-            }
+    egui::Area::new(ui.scope_id().with("diff-ribbon"))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::LEFT_BOTTOM)
+        .fixed_pos(egui::pos2(cell.left(), cell.top() - 4.0))
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.label(RichText::new("Sibling difficulty coverage").weak().small());
+                for (row, (_, height)) in ribbon.rows.iter().zip(&rects) {
+                    let text = summary(row);
+                    ui.horizontal(|ui| {
+                        ui.set_min_height(*height);
+                        ui.label(RichText::new(&row.version).strong());
+                        ui.label(RichText::new(&text).weak());
+                    })
+                    .response
+                    .on_hover_text(text);
+                }
+            });
         });
-    });
 }
 
 #[cfg(test)]
@@ -164,7 +191,8 @@ mod tests {
         assert_eq!(c["height"].as_f64().unwrap() as f32, RIBBON_HEIGHT);
         assert_eq!(c["max"].as_u64().unwrap() as usize, MAX_ROWS);
         for x in c["rects"].as_array().unwrap() {
-            let got: Vec<(f64, f64)> = row_rects(x[0].as_u64().unwrap() as usize, x[1].as_f64().unwrap() as f32).iter().map(|&(y, h)| (f64::from(y), f64::from(h))).collect();
+            let got: Vec<(f64, f64)> =
+                row_rects(x[0].as_u64().unwrap() as usize, x[1].as_f64().unwrap() as f32).iter().map(|&(y, h)| (f64::from(y), f64::from(h))).collect();
             let want: Vec<(f64, f64)> = x[2].as_array().unwrap().iter().map(|r| (r[1].as_f64().unwrap(), r[2].as_f64().unwrap())).collect();
             assert_eq!(got, want, "{x}");
         }
@@ -179,7 +207,12 @@ mod tests {
                 "unreadable" => PreviewDiffStatus::Unreadable { message: "io".into() },
                 _ => PreviewDiffStatus::Ready,
             };
-            let buckets = x[2].as_array().unwrap().iter().map(|b| RibbonBucket { matched: b[0].as_u64().unwrap() as u16, unmatched: b[1].as_u64().unwrap() as u16, silent: 0 }).collect();
+            let buckets = x[2]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|b| RibbonBucket { matched: b[0].as_u64().unwrap() as u16, unmatched: b[1].as_u64().unwrap() as u16, silent: 0 })
+                .collect();
             let row = DiffRibbonRow { path: PathBuf::new(), version: x[0].as_str().unwrap().into(), status, buckets };
             assert_eq!(summary(&row), x[3].as_str().unwrap());
         }

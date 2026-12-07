@@ -16,11 +16,7 @@ pub struct FollowState {
 
 impl FollowState {
     pub fn style(&self) -> FollowStyle {
-        if self.centre {
-            FollowStyle::StationaryCursor
-        } else {
-            FollowStyle::PageScroll
-        }
+        if self.centre { FollowStyle::StationaryCursor } else { FollowStyle::PageScroll }
     }
 
     /// Resets explicit-seek tracking on map open so the initial first-object viewport is kept.
@@ -47,10 +43,7 @@ impl FollowState {
         let explicit_jump = seek_revision != self.last_seek_revision;
         self.last_seek_revision = seek_revision;
 
-        if std::mem::take(&mut self.pending_centre_snap)
-            && self.mode == FollowMode::Active(FollowStyle::StationaryCursor)
-            && width_ms > 0.0
-        {
+        if std::mem::take(&mut self.pending_centre_snap) && self.mode == FollowMode::Active(FollowStyle::StationaryCursor) && width_ms > 0.0 {
             return Some(playhead_ms - width_ms * 0.5);
         }
 
@@ -58,10 +51,7 @@ impl FollowState {
             return Some(scroll);
         }
 
-        if explicit_jump
-            && width_ms > 0.0
-            && (playhead_ms < current_scroll_ms || playhead_ms > current_scroll_ms + width_ms)
-        {
+        if explicit_jump && width_ms > 0.0 && (playhead_ms < current_scroll_ms || playhead_ms > current_scroll_ms + width_ms) {
             return Some(match self.mode {
                 FollowMode::Active(FollowStyle::StationaryCursor) => playhead_ms - width_ms * 0.5,
                 _ => playhead_ms - width_ms * 0.1,
@@ -104,8 +94,7 @@ impl FollowState {
 }
 
 fn pointer_on_background(ctx: &egui::Context, pos: Pos2) -> bool {
-    ctx.layer_id_at(pos)
-        .is_none_or(|l| l.order == egui::Order::Background)
+    ctx.layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background)
 }
 
 /// Pointer travel (px) that decides what a lower-ruler press does (P2-03 decision 6.6).
@@ -150,12 +139,7 @@ pub fn update_ruler_scrub(
     }
     let (pos, pressed_left, released_left, primary_down, bypass_snap) = ui.input(|i| {
         let ctrl_event = i.events.iter().any(|e| match e {
-            egui::Event::PointerButton {
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers,
-                ..
-            } => modifiers.ctrl || modifiers.command,
+            egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: true, modifiers, .. } => modifiers.ctrl || modifiers.command,
             _ => false,
         });
         (
@@ -178,7 +162,9 @@ pub fn update_ruler_scrub(
     {
         // FIX-08: a press on a bookmark pin seeks to the bookmark's exact time, without snapping.
         let marks = app.document().map_or(&[][..], |d| d.bookmarks());
-        if let Some(ms) = crate::bookmark_pins::pin_at(marks, p.x, |ms| time_left + view.x_of(ms)).filter(|_| p.y >= top + crate::timeline::RULER_H - 16.0 && p.y < top + crate::timeline::RULER_H) {
+        if let Some(ms) = crate::bookmark_pins::pin_at(marks, p.x, |ms| time_left + view.x_of(ms))
+            .filter(|_| p.y >= top + crate::timeline::RULER_H - 16.0 && p.y < top + crate::timeline::RULER_H)
+        {
             actions.push(Action::Seek(ms));
             return;
         }
@@ -224,19 +210,8 @@ pub fn update_ruler_scrub(
 
 /// Emits [`Action::TimelineInteract`] when a primary or secondary press lands on the timeline's
 /// time canvas (`pos.x >= time_left`), suspending active playhead follow during playback.
-pub fn detect_timeline_canvas_press(
-    ui: &egui::Ui,
-    hovered: bool,
-    timeline_rect: Rect,
-    time_left: f32,
-    actions: &mut Vec<Action>,
-) {
-    let (pressed, pos) = ui.input(|i| {
-        (
-            i.pointer.primary_pressed() || i.pointer.secondary_pressed(),
-            i.pointer.interact_pos(),
-        )
-    });
+pub fn detect_timeline_canvas_press(ui: &egui::Ui, hovered: bool, timeline_rect: Rect, time_left: f32, actions: &mut Vec<Action>) {
+    let (pressed, pos) = ui.input(|i| (i.pointer.primary_pressed() || i.pointer.secondary_pressed(), i.pointer.interact_pos()));
     if pressed
         && hovered
         && let Some(p) = pos

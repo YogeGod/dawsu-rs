@@ -29,14 +29,7 @@ mod live_osu_reload_tests {
     }
 
     fn make_app(scratch: &Scratch) -> Application {
-        Application::create(
-            Preferences::default(),
-            false,
-            None,
-            None,
-            false,
-            scratch.path("data"),
-        )
+        Application::create(Preferences::default(), false, None, None, false, scratch.path("data"))
     }
 
     #[test]
@@ -57,8 +50,7 @@ mod live_osu_reload_tests {
         app.row_height = 44.0;
         app.set_view_start(250.0);
         app.seek(600.0);
-        app.osu_watch
-            .set_timings(Duration::ZERO, Duration::from_millis(15));
+        app.osu_watch.set_timings(Duration::ZERO, Duration::from_millis(15));
 
         // Simulate osu! saving a new hitobject at 2000 ms.
         let updated = format!("{BASE_MAP}300,200,2000,1,0,0:0:0:0:\n");
@@ -96,11 +88,7 @@ mod live_osu_reload_tests {
         wait_busy(&mut app);
 
         // Make an unsaved hitsound edit (add Clap at moment 0).
-        let clap = SampleIdentity::Standard {
-            set: SampleSet::Normal,
-            sound: Sound::Hit(Hitsound::Clap),
-            index: dawsu_foundation::CustomIndex::new(0),
-        };
+        let clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(0) };
         app.document
             .as_mut()
             .unwrap()
@@ -123,30 +111,15 @@ mod live_osu_reload_tests {
         assert!(!app.busy, "dirty document must NOT auto-reload");
         assert!(app.external_osu_changed);
         assert!(app.is_dirty(), "unsaved edits must remain intact");
-        assert_eq!(
-            app.document().unwrap().composer.hitsounds().moments().len(),
-            1,
-            "external file must not overwrite dirty document"
-        );
-        assert!(
-            app.document()
-                .unwrap()
-                .composer
-                .hitsounds()
-                .moments()[0]
-                .has_hit(&clap),
-            "mapper's unsaved Clap hit must still be present"
-        );
+        assert_eq!(app.document().unwrap().composer.hitsounds().moments().len(), 1, "external file must not overwrite dirty document");
+        assert!(app.document().unwrap().composer.hitsounds().moments()[0].has_hit(&clap), "mapper's unsaved Clap hit must still be present");
 
         // Choose "Keep my edits": clears notice and does not re-trigger for the same bytes.
         app.dismiss_external_osu_change();
         assert!(!app.external_osu_changed);
         assert!(app.is_dirty());
         app.poll();
-        assert!(
-            !app.external_osu_changed,
-            "dismissed external edit must not re-alert on subsequent polls"
-        );
+        assert!(!app.external_osu_changed, "dismissed external edit must not re-alert on subsequent polls");
 
         // External edit #2: add hitobject at 3000 ms -> alerts again.
         let updated2 = format!("{updated1}320,210,3000,1,0,0:0:0:0:\n");
@@ -176,11 +149,7 @@ mod live_osu_reload_tests {
         app.open_now(OpenSource::Map(path.clone()));
         wait_busy(&mut app);
 
-        let clap = SampleIdentity::Standard {
-            set: SampleSet::Normal,
-            sound: Sound::Hit(Hitsound::Clap),
-            index: dawsu_foundation::CustomIndex::new(0),
-        };
+        let clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(0) };
         app.document
             .as_mut()
             .unwrap()
@@ -237,11 +206,7 @@ mod draw_paint_stroke_tests {
         }
         assert!(app.error.is_none(), "{:?}", app.error);
 
-        let clap = SampleIdentity::Standard {
-            set: SampleSet::Normal,
-            sound: Sound::Hit(Hitsound::Clap),
-            index: dawsu_foundation::CustomIndex::new(0),
-        };
+        let clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(0) };
         // Ensure clap lane exists and pre-place one clap at 1250 ms at volume 90.
         let clap_row = {
             let c = &mut app.document.as_mut().unwrap().composer;
@@ -262,18 +227,9 @@ mod draw_paint_stroke_tests {
         assert_eq!(placed, 4, "should place 4 new hits and skip occupied 1250 ms");
 
         let c = &app.document().unwrap().composer;
-        assert_eq!(
-            c.history.position(),
-            history_before + 1,
-            "entire painted stroke must be a single undo step"
-        );
-        let mut clap_hits: Vec<(f64, i32)> = c
-            .hitsounds()
-            .moments()
-            .iter()
-            .filter(|m| m.has_hit(&clap))
-            .map(|m| (m.time().ms(), m.hit_volume(&clap)))
-            .collect();
+        assert_eq!(c.history.position(), history_before + 1, "entire painted stroke must be a single undo step");
+        let mut clap_hits: Vec<(f64, i32)> =
+            c.hitsounds().moments().iter().filter(|m| m.has_hit(&clap)).map(|m| (m.time().ms(), m.hit_volume(&clap))).collect();
         clap_hits.sort_by(|a, b| a.0.total_cmp(&b.0));
         assert_eq!(
             clap_hits,
@@ -288,16 +244,8 @@ mod draw_paint_stroke_tests {
 
         // Single undo removes all 4 painted hits and leaves only the pre-existing 1250 ms hit.
         app.document.as_mut().unwrap().composer.undo();
-        let after_undo: Vec<(f64, i32)> = app
-            .document()
-            .unwrap()
-            .composer
-            .hitsounds()
-            .moments()
-            .iter()
-            .filter(|m| m.has_hit(&clap))
-            .map(|m| (m.time().ms(), m.hit_volume(&clap)))
-            .collect();
+        let after_undo: Vec<(f64, i32)> =
+            app.document().unwrap().composer.hitsounds().moments().iter().filter(|m| m.has_hit(&clap)).map(|m| (m.time().ms(), m.hit_volume(&clap))).collect();
         assert_eq!(after_undo, vec![(1250.0, 90)]);
 
         // Objects snap mode paints only at object times (1000 ms and 1500 ms).
@@ -305,16 +253,8 @@ mod draw_paint_stroke_tests {
         app.set_insert_volume(72);
         let placed_obj = app.paint_hits_on_lane(clap_row, 990.0, 1510.0);
         assert_eq!(placed_obj, 2);
-        let mut obj_hits: Vec<(f64, i32)> = app
-            .document()
-            .unwrap()
-            .composer
-            .hitsounds()
-            .moments()
-            .iter()
-            .filter(|m| m.has_hit(&clap))
-            .map(|m| (m.time().ms(), m.hit_volume(&clap)))
-            .collect();
+        let mut obj_hits: Vec<(f64, i32)> =
+            app.document().unwrap().composer.hitsounds().moments().iter().filter(|m| m.has_hit(&clap)).map(|m| (m.time().ms(), m.hit_volume(&clap))).collect();
         obj_hits.sort_by(|a, b| a.0.total_cmp(&b.0));
         assert_eq!(obj_hits, vec![(1000.0, 72), (1250.0, 90), (1500.0, 72)]);
 
@@ -324,10 +264,7 @@ mod draw_paint_stroke_tests {
         app.set_insert_volume(55);
         // Dragging backwards across 100,000 ms (800 steps) must be capped at 512 steps.
         let placed_capped = app.paint_hits_on_lane(clap_row, 100_000.0, 0.0);
-        assert!(
-            placed_capped <= dawsu_editor_composer::MAX_PAINT_STROKE_STEPS,
-            "placed {placed_capped} hits, exceeding cap"
-        );
+        assert!(placed_capped <= dawsu_editor_composer::MAX_PAINT_STROKE_STEPS, "placed {placed_capped} hits, exceeding cap");
         assert_eq!(placed_capped, dawsu_editor_composer::MAX_PAINT_STROKE_STEPS);
     }
 }

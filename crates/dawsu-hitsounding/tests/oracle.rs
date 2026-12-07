@@ -3,8 +3,8 @@
 //! perfect-circle curve. Spinner bonus ticks are not compared: they are spin rewards, not parts
 //! of an object that a map's hitsounds set (ADR 0036 lists the spinner's end).
 
-use dawsu_hitsounding::rules::{answer, Answer, Kind, ObjectAnswer, PartKind, Sample};
-use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint, LEVEL_MIN_VOLUME, MAX_ENVELOPE_VOLUME};
+use dawsu_hitsounding::rules::{Answer, Kind, ObjectAnswer, PartKind, Sample, answer};
+use dawsu_hitsounding::volume_envelope::{CurveKind, LEVEL_MIN_VOLUME, MAX_ENVELOPE_VOLUME, VolumeEnvelope, VolumePoint};
 use dawsu_osu_format::OsuFile;
 use dawsu_test_support::serde_json::Value;
 use dawsu_test_support::{oracle_case_files, oracle_cases_dir, oracle_result, oracle_results_dir, save_pack_files};
@@ -132,7 +132,8 @@ fn compare(name: &str, bytes: &[u8], lazer: &Value) -> Vec<String> {
             }
             let curves = file.hit_objects();
             for (i, (o, l)) in objects.iter().zip(lazer_objects).enumerate() {
-                let circular = curves.iter().find(|h| h.line() == o.line).and_then(|h| h.slider()).is_some_and(|s| s.curve.starts_with('P') || s.curve.contains("|P"));
+                let circular =
+                    curves.iter().find(|h| h.line() == o.line).and_then(|h| h.slider()).is_some_and(|s| s.curve.starts_with('P') || s.curve.contains("|P"));
                 check.object(i, o, l, circular);
             }
         }
@@ -180,7 +181,12 @@ fn raster_cases() -> Vec<RasterCase> {
         // A red line (70 %) in the middle of the span, with a circle on it.
         ("raster-red-in-span", VolumeEnvelope::new(vec![pt(1000, 100, CurveKind::Linear), pt(1900, 40, CurveKind::Step)]), &[], 6),
         // Own volumes 40 and 70 in the span (written), 3 % (frozen), 40 after the span; one circle reads the line.
-        ("raster-own-volume-circles", VolumeEnvelope::new(vec![pt(900, 90, CurveKind::Linear), pt(2000, 30, CurveKind::Step)]), &[(1400.0, 3), (3000.0, 40)], 3),
+        (
+            "raster-own-volume-circles",
+            VolumeEnvelope::new(vec![pt(900, 90, CurveKind::Linear), pt(2000, 30, CurveKind::Step)]),
+            &[(1400.0, 3), (3000.0, 40)],
+            3,
+        ),
         // Two circles before the first red line (80 %) with differing targets: reported, they keep 80.
         ("raster-before-first-red", VolumeEnvelope::new(vec![pt(400, 30, CurveKind::Linear), pt(1600, 90, CurveKind::Step)]), &[(500.0, 80), (700.0, 80)], 2),
     ]
@@ -303,7 +309,18 @@ fn the_local_corpus_matches_lazer() {
     files.sort();
     // The 10 maps holding the 14 sliders whose span Spike B found wrong in the old port
     // (E:\dawsu-rewrite-spikes\spike-b-lazer\parity-report.txt, "SPAN" lines).
-    for prefix in ["18fce1cc174e", "611fe5077d84", "77e2e03752af", "78cc704e998a", "7f39d930e1b4", "9eba7e89e9ea", "a5b10e7a1b3a", "a9ef204b763b", "b7214576e61e", "cd6cca0e871b"] {
+    for prefix in [
+        "18fce1cc174e",
+        "611fe5077d84",
+        "77e2e03752af",
+        "78cc704e998a",
+        "7f39d930e1b4",
+        "9eba7e89e9ea",
+        "a5b10e7a1b3a",
+        "a9ef204b763b",
+        "b7214576e61e",
+        "cd6cca0e871b",
+    ] {
         assert!(files.iter().any(|(n, _)| n.starts_with(prefix)), "the corpus lacks Spike B's map {prefix}");
     }
     let mut all = Vec::new();
@@ -318,5 +335,10 @@ fn the_local_corpus_matches_lazer() {
         all.extend(m);
     }
     eprintln!("corpus: {} maps compared, {maps_with_mismatches} with mismatches", files.len());
-    assert!(all.is_empty(), "{} mismatches in {maps_with_mismatches} corpus maps, first ones:\n{}", all.len(), all.iter().take(25).cloned().collect::<Vec<_>>().join("\n"));
+    assert!(
+        all.is_empty(),
+        "{} mismatches in {maps_with_mismatches} corpus maps, first ones:\n{}",
+        all.len(),
+        all.iter().take(25).cloned().collect::<Vec<_>>().join("\n")
+    );
 }

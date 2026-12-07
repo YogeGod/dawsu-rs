@@ -11,9 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Standard osu! Ranking Criteria 44-byte blank 16-bit mono PCM WAV (0 data bytes).
 pub const STANDARD_SILENT_WAV: [u8; 44] = [
-    b'R', b'I', b'F', b'F', 36, 0, 0, 0, b'W', b'A', b'V', b'E', b'f', b'm', b't', b' ', 16, 0,
-    0, 0, 1, 0, 1, 0, 0x44, 0xAC, 0, 0, 0x88, 0x58, 0x01, 0, 2, 0, 16, 0, b'd', b'a', b't', b'a',
-    0, 0, 0, 0,
+    b'R', b'I', b'F', b'F', 36, 0, 0, 0, b'W', b'A', b'V', b'E', b'f', b'm', b't', b' ', 16, 0, 0, 0, 1, 0, 1, 0, 0x44, 0xAC, 0, 0, 0x88, 0x58, 0x01, 0, 2, 0,
+    16, 0, b'd', b'a', b't', b'a', 0, 0, 0, 0,
 ];
 
 /// What hitnormal sound plays when a moment contains only additions (whistle, finish, or clap).
@@ -39,11 +38,7 @@ impl AdditionOnlyNormal {
     /// Resolves which hitnormal sample (or `None` for the standard 44-byte silent WAV) should
     /// accompany an addition-only moment given the difficulty's active normal set and the top
     /// addition's sample set.
-    pub fn resolve_normal_set(
-        self,
-        difficulty_set: SampleSet,
-        addition_set: SampleSet,
-    ) -> Option<SampleSet> {
+    pub fn resolve_normal_set(self, difficulty_set: SampleSet, addition_set: SampleSet) -> Option<SampleSet> {
         match self {
             Self::Difficulty => Some(difficulty_set),
             Self::AdditionsSet => Some(addition_set),
@@ -101,11 +96,7 @@ impl SlotKey {
 
     pub fn filename(self, index: u32, ext: &str) -> String {
         let stem = self.stem();
-        if index <= 1 {
-            format!("{stem}.{ext}")
-        } else {
-            format!("{stem}{index}.{ext}")
-        }
+        if index <= 1 { format!("{stem}.{ext}") } else { format!("{stem}{index}.{ext}") }
     }
 }
 
@@ -118,8 +109,7 @@ impl Serialize for SlotKey {
 impl<'de> Deserialize<'de> for SlotKey {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = String::deserialize(deserializer)?;
-        Self::from_stem(&raw)
-            .ok_or_else(|| serde::de::Error::custom(format!("Unknown slot key: {raw}")))
+        Self::from_stem(&raw).ok_or_else(|| serde::de::Error::custom(format!("Unknown slot key: {raw}")))
     }
 }
 
@@ -148,9 +138,7 @@ impl SlotContent {
             let quantized = ((rel + 2) / 5 * 5).clamp(5, 100) as u8;
             entries.insert((sample_identity_key(id), quantized));
         }
-        Self::Mix {
-            layers: entries.into_iter().collect(),
-        }
+        Self::Mix { layers: entries.into_iter().collect() }
     }
 }
 
@@ -179,8 +167,7 @@ impl CustomIndexBucket {
 
     /// Returns `true` if `req` has no conflicting slot contents with this bucket.
     pub fn can_merge(&self, req: &BTreeMap<SlotKey, SlotContent>) -> bool {
-        req.iter()
-            .all(|(k, v)| self.slots.get(k).is_none_or(|mine| mine == v))
+        req.iter().all(|(k, v)| self.slots.get(k).is_none_or(|mine| mine == v))
     }
 
     /// Merges all slot requirements from `req` into this bucket.
@@ -201,10 +188,7 @@ pub struct CustomIndexPool {
 
 impl CustomIndexPool {
     pub fn new(first_index: u32) -> Self {
-        Self {
-            first_index: first_index.max(1),
-            buckets: Vec::new(),
-        }
+        Self { first_index: first_index.max(1), buckets: Vec::new() }
     }
 
     /// Builds or extends a mapset-wide 12-slot pool from `requirements` (one slot map per moment
@@ -221,9 +205,7 @@ impl CustomIndexPool {
         allow_growth: bool,
     ) -> Result<Self, String> {
         let first_index = first_index.max(1);
-        let mut pool = saved
-            .cloned()
-            .unwrap_or_else(|| CustomIndexPool::new(first_index));
+        let mut pool = saved.cloned().unwrap_or_else(|| CustomIndexPool::new(first_index));
         pool.first_index = pool.first_index.max(first_index);
 
         // Sort distinct requirements largest-first (more constrained slots packed first).
@@ -238,30 +220,19 @@ impl CustomIndexPool {
         }
         unique.sort_by_key(|b| std::cmp::Reverse(b.len()));
 
-        let mut next_idx = pool
-            .buckets
-            .iter()
-            .map(|b| b.index)
-            .max()
-            .map_or(pool.first_index, |m| m.saturating_add(1).max(pool.first_index));
+        let mut next_idx = pool.buckets.iter().map(|b| b.index).max().map_or(pool.first_index, |m| m.saturating_add(1).max(pool.first_index));
 
         for req in unique {
             if pool.buckets.iter().any(|b| b.fits(req)) {
                 continue;
             }
             if !allow_growth {
-                return Err(
-                    "Export requires a new custom sample index, but schema growth is locked (allow_growth = false)."
-                        .into(),
-                );
+                return Err("Export requires a new custom sample index, but schema growth is locked (allow_growth = false).".into());
             }
             if let Some(target) = pool.buckets.iter_mut().find(|b| b.can_merge(req)) {
                 target.merge_in(req);
             } else {
-                let mut bucket = CustomIndexBucket {
-                    index: next_idx,
-                    slots: BTreeMap::new(),
-                };
+                let mut bucket = CustomIndexBucket { index: next_idx, slots: BTreeMap::new() };
                 bucket.merge_in(req);
                 pool.buckets.push(bucket);
                 next_idx = next_idx.saturating_add(1);
@@ -274,10 +245,7 @@ impl CustomIndexPool {
     /// Assigns one custom sample index to each chronological moment in `moments` using greedy
     /// longest-run selection so consecutive moments stay on the same index as long as possible,
     /// minimizing `[TimingPoints]` green-line switches.
-    pub fn assign_longest_runs(
-        &self,
-        moments: &[BTreeMap<SlotKey, SlotContent>],
-    ) -> Result<Vec<u32>, String> {
+    pub fn assign_longest_runs(&self, moments: &[BTreeMap<SlotKey, SlotContent>]) -> Result<Vec<u32>, String> {
         let mut out = Vec::with_capacity(moments.len());
         let mut i = 0usize;
         while i < moments.len() {
@@ -294,9 +262,7 @@ impl CustomIndexPool {
                     continue;
                 }
                 let mut run = 1usize;
-                while i + run < moments.len()
-                    && (moments[i + run].is_empty() || bucket.fits(&moments[i + run]))
-                {
+                while i + run < moments.len() && (moments[i + run].is_empty() || bucket.fits(&moments[i + run])) {
                     run += 1;
                 }
                 if best.is_none_or(|(_, best_run)| run > best_run) {
@@ -304,9 +270,7 @@ impl CustomIndexPool {
                 }
             }
             let Some((chosen_idx, run_len)) = best else {
-                return Err(format!(
-                    "Moment #{i} did not fit any custom index bucket in the mapset schema."
-                ));
+                return Err(format!("Moment #{i} did not fit any custom index bucket in the mapset schema."));
             };
             for _ in 0..run_len {
                 out.push(chosen_idx);
@@ -326,9 +290,7 @@ mod tests {
     }
 
     fn mix(name: &str) -> SlotContent {
-        SlotContent::Mix {
-            layers: vec![(format!("file:{name}"), 100)],
-        }
+        SlotContent::Mix { layers: vec![(format!("file:{name}"), 100)] }
     }
 
     #[test]
@@ -337,8 +299,7 @@ mod tests {
         let r2 = BTreeMap::from([(slot(SampleSet::Drum, Hitsound::Clap), mix("snare.wav"))]);
         let r3 = BTreeMap::from([(slot(SampleSet::Drum, Hitsound::Normal), mix("kick2.wav"))]);
 
-        let pool = CustomIndexPool::build_schema(&[r1.clone(), r2.clone(), r3.clone()], None, 1, true)
-            .unwrap();
+        let pool = CustomIndexPool::build_schema(&[r1.clone(), r2.clone(), r3.clone()], None, 1, true).unwrap();
         assert_eq!(pool.buckets.len(), 2, "kick + snare share index 1; kick2 needs index 2");
         assert_eq!(pool.buckets[0].index, 1);
         assert_eq!(pool.buckets[1].index, 2);
@@ -379,30 +340,12 @@ mod tests {
 
     #[test]
     fn addition_only_normal_resolves_all_six_policies() {
-        assert_eq!(
-            AdditionOnlyNormal::Difficulty.resolve_normal_set(SampleSet::Soft, SampleSet::Drum),
-            Some(SampleSet::Soft)
-        );
-        assert_eq!(
-            AdditionOnlyNormal::AdditionsSet.resolve_normal_set(SampleSet::Soft, SampleSet::Drum),
-            Some(SampleSet::Drum)
-        );
-        assert_eq!(
-            AdditionOnlyNormal::SkinNormal.resolve_normal_set(SampleSet::Soft, SampleSet::Drum),
-            Some(SampleSet::Normal)
-        );
-        assert_eq!(
-            AdditionOnlyNormal::SkinSoft.resolve_normal_set(SampleSet::Normal, SampleSet::Drum),
-            Some(SampleSet::Soft)
-        );
-        assert_eq!(
-            AdditionOnlyNormal::SkinDrum.resolve_normal_set(SampleSet::Normal, SampleSet::Soft),
-            Some(SampleSet::Drum)
-        );
-        assert_eq!(
-            AdditionOnlyNormal::Silent.resolve_normal_set(SampleSet::Normal, SampleSet::Drum),
-            None
-        );
+        assert_eq!(AdditionOnlyNormal::Difficulty.resolve_normal_set(SampleSet::Soft, SampleSet::Drum), Some(SampleSet::Soft));
+        assert_eq!(AdditionOnlyNormal::AdditionsSet.resolve_normal_set(SampleSet::Soft, SampleSet::Drum), Some(SampleSet::Drum));
+        assert_eq!(AdditionOnlyNormal::SkinNormal.resolve_normal_set(SampleSet::Soft, SampleSet::Drum), Some(SampleSet::Normal));
+        assert_eq!(AdditionOnlyNormal::SkinSoft.resolve_normal_set(SampleSet::Normal, SampleSet::Drum), Some(SampleSet::Soft));
+        assert_eq!(AdditionOnlyNormal::SkinDrum.resolve_normal_set(SampleSet::Normal, SampleSet::Soft), Some(SampleSet::Drum));
+        assert_eq!(AdditionOnlyNormal::Silent.resolve_normal_set(SampleSet::Normal, SampleSet::Drum), None);
         assert_eq!(STANDARD_SILENT_WAV.len(), 44);
     }
 }

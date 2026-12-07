@@ -85,11 +85,21 @@ pub fn problem_strip(data: Option<&StripData>, width: f64) -> Strip {
             None => messages.push((problem.time, vec![&problem.message])),
         }
     }
-    let mut single: Vec<Mark> = messages.iter().map(|(time, list)| {
-        let text = list.join(" ");
-        let label = if says_its_time(&text) { text } else { format!("{} · {text}", signed_clock(*time)) };
-        Mark { orphaned: false, time: *time, label, count: 1, left: 0.0 }
-    }).chain(data.orphaned.iter().map(|&time| Mark { orphaned: true, time, label: format!("{} · Hit with no object", signed_clock(time)), count: 1, left: 0.0 })).collect();
+    let mut single: Vec<Mark> = messages
+        .iter()
+        .map(|(time, list)| {
+            let text = list.join(" ");
+            let label = if says_its_time(&text) { text } else { format!("{} · {text}", signed_clock(*time)) };
+            Mark { orphaned: false, time: *time, label, count: 1, left: 0.0 }
+        })
+        .chain(data.orphaned.iter().map(|&time| Mark {
+            orphaned: true,
+            time,
+            label: format!("{} · Hit with no object", signed_clock(time)),
+            count: 1,
+            left: 0.0,
+        }))
+        .collect();
     single.sort_by(|a, b| a.time.total_cmp(&b.time));
     let mut marks: Vec<Mark> = Vec::new();
     let mut last: [Option<usize>; 2] = [None, None];
@@ -99,7 +109,11 @@ pub fn problem_strip(data: Option<&StripData>, width: f64) -> Strip {
             && column(into.time) == column(mark.time)
         {
             into.count += 1;
-            into.label = format!("{} · {}", signed_clock(into.time), if into.orphaned { format!("{} hits with no object", into.count) } else { format!("{} moments Save can't write", into.count) });
+            into.label = format!(
+                "{} · {}",
+                signed_clock(into.time),
+                if into.orphaned { format!("{} hits with no object", into.count) } else { format!("{} moments Save can't write", into.count) }
+            );
             continue;
         }
         last[kind] = Some(marks.len());
@@ -138,7 +152,9 @@ pub struct Diagnostics {
 
 /// `consolidateDiagnostics`: every Save problem, hit with no object and empty object, by time.
 pub fn consolidate(problems: &[Problem], orphaned: &[f64], empty: &[f64]) -> Diagnostics {
-    let mut points: Vec<Point> = problems.iter().filter(|p| p.time.is_finite())
+    let mut points: Vec<Point> = problems
+        .iter()
+        .filter(|p| p.time.is_finite())
         .map(|p| Point { time: p.time, kind: "problem", label: if p.message.is_empty() { "Save conflict".into() } else { p.message.clone() }, fixable: false })
         .chain(orphaned.iter().filter(|t| t.is_finite()).map(|&time| Point { time, kind: "orphaned", label: "Hit with no object".into(), fixable: true }))
         .chain(empty.iter().filter(|t| t.is_finite()).map(|&time| Point { time, kind: "empty", label: "Empty object".into(), fixable: true }))
@@ -150,11 +166,7 @@ pub fn consolidate(problems: &[Problem], orphaned: &[f64], empty: &[f64]) -> Dia
 /// `stepDiagnostic`: the next issue after the playhead (or the one before), wrapping round.
 pub fn step(points: &[Point], playhead_ms: f64, forward: bool) -> Option<&Point> {
     let now = if playhead_ms.is_finite() { playhead_ms } else { 0.0 };
-    if forward {
-        points.iter().find(|p| p.time > now + 1.0).or(points.first())
-    } else {
-        points.iter().rev().find(|p| p.time < now - 1.0).or(points.last())
-    }
+    if forward { points.iter().find(|p| p.time > now + 1.0).or(points.first()) } else { points.iter().rev().find(|p| p.time < now - 1.0).or(points.last()) }
 }
 
 /// This difficulty's strip data from the editor.
@@ -162,7 +174,11 @@ pub fn strip_data(app: &Application, scene: &dawsu_application::view::SceneSnaps
     let path = scene.path.to_string_lossy().into_owned();
     StripData {
         name: scene.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
-        problems: app.output_problems().iter().map(|p| Problem { target: p.target.to_string_lossy().into_owned(), time: p.time, message: p.message.clone() }).collect(),
+        problems: app
+            .output_problems()
+            .iter()
+            .map(|p| Problem { target: p.target.to_string_lossy().into_owned(), time: p.time, message: p.message.clone() })
+            .collect(),
         orphaned: scene.orphaned_hits.clone(),
         objects: objects.to_vec(),
         duration: app.duration_ms(),
@@ -206,7 +222,12 @@ pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
         painter.vline(x(tick), (rect.bottom() - 5.0)..=rect.bottom(), Stroke::new(1.0, p.muted));
     }
     if let Some((left, span)) = strip.frame {
-        painter.rect_stroke(Rect::from_min_max(Pos2::new(x(left), rect.top()), Pos2::new(x(left + span).max(x(left) + 2.0), rect.bottom())), 2.0, Stroke::new(1.0, Color32::from_white_alpha(90)), egui::StrokeKind::Inside);
+        painter.rect_stroke(
+            Rect::from_min_max(Pos2::new(x(left), rect.top()), Pos2::new(x(left + span).max(x(left) + 2.0), rect.bottom())),
+            2.0,
+            Stroke::new(1.0, Color32::from_white_alpha(90)),
+            egui::StrokeKind::Inside,
+        );
     }
     let mut jump = None;
     let mut focused = None;
@@ -218,7 +239,7 @@ pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
         painter.rect_filled(square, 1.0, if response.hovered() { Color32::WHITE } else { colour });
         if response.has_focus() {
             focused = Some(index);
-            painter.rect_stroke(square.expand(2.0), 2.0, Stroke::new(1.0, p.focus), egui::StrokeKind::Outside);
+            painter.rect_stroke(square.expand(2.0), 2.0, Stroke::new(1.0, p.focus_text()), egui::StrokeKind::Outside);
         }
         if response.clicked() {
             jump = Some(mark.time);
@@ -227,13 +248,19 @@ pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
     // The strip is one Tab stop; Left, Right, Home and End move between its marks.
     if let Some(at) = focused {
         MARK_FOCUSED.store(true, std::sync::atomic::Ordering::Relaxed);
-        let pressed = ui.input(|i| [egui::Key::ArrowLeft, egui::Key::ArrowRight, egui::Key::Home, egui::Key::End].into_iter().find(|k| i.key_pressed(*k) && i.modifiers.is_none()));
+        let pressed = ui.input(|i| {
+            [egui::Key::ArrowLeft, egui::Key::ArrowRight, egui::Key::Home, egui::Key::End].into_iter().find(|k| i.key_pressed(*k) && i.modifiers.is_none())
+        });
         if let Some(next) = pressed.and_then(|k| mark_key(k, at, strip.marks.len())) {
             ui.memory_mut(|m| m.request_focus(ui.scope_id().with(("problem-mark", next))));
         }
     }
     ui.horizontal(|ui| {
-        ui.label(RichText::new(if strip.orphaned == 1 { "1 hit with no object".to_string() } else { format!("{} hits with no object", strip.orphaned) }).small().color(p.accent));
+        ui.label(
+            RichText::new(if strip.orphaned == 1 { "1 hit with no object".to_string() } else { format!("{} hits with no object", strip.orphaned) })
+                .small()
+                .color(p.accent_text()),
+        );
         // Save problems are known only after a Save check, so no zero is shown.
         if strip.unsaved > 0 {
             ui.label(RichText::new(format!("{} can't be saved", strip.unsaved)).small().color(Color32::from_rgb(0xf5, 0x9e, 0x0b)));
@@ -256,7 +283,16 @@ mod tests {
             name: v["name"].as_str().unwrap().into(),
             path: v["path"].as_str().unwrap().into(),
             duration: v["duration"].as_f64().unwrap(),
-            problems: v["problems"].as_array().unwrap().iter().map(|p| Problem { target: p["target"].as_str().unwrap().into(), time: p["time"].as_f64().unwrap(), message: p["message"].as_str().unwrap().into() }).collect(),
+            problems: v["problems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| Problem {
+                    target: p["target"].as_str().unwrap().into(),
+                    time: p["time"].as_f64().unwrap(),
+                    message: p["message"].as_str().unwrap().into(),
+                })
+                .collect(),
             orphaned: nums("orphaned"),
             objects: nums("objects"),
             view_start: v["viewStart"].as_f64().unwrap_or(f64::NAN),
@@ -292,7 +328,10 @@ mod tests {
             let marks = want["marks"].as_array().unwrap();
             assert_eq!(s.marks.len(), marks.len(), "{}", x[1]);
             for (m, w) in s.marks.iter().zip(marks) {
-                assert_eq!((m.orphaned, m.time, m.label.as_str(), m.count as u64), (w["kind"] == "orphaned", w["time"].as_f64().unwrap(), w["label"].as_str().unwrap(), w["count"].as_u64().unwrap()));
+                assert_eq!(
+                    (m.orphaned, m.time, m.label.as_str(), m.count as u64),
+                    (w["kind"] == "orphaned", w["time"].as_f64().unwrap(), w["label"].as_str().unwrap(), w["count"].as_u64().unwrap())
+                );
                 assert!((m.left - pct(&w["left"])).abs() < 1e-9, "{} {}", m.left, w["left"]);
             }
             let ticks: Vec<f64> = want["ticks"].as_array().unwrap().iter().map(pct).collect();
@@ -316,7 +355,10 @@ mod tests {
             assert_eq!(d.points.len() as u64, want["total"].as_u64().unwrap());
             assert_eq!((d.problem_count as u64, d.orphaned_count as u64), (want["problemCount"].as_u64().unwrap(), want["orphanedCount"].as_u64().unwrap()));
             for (p, w) in d.points.iter().zip(want["points"].as_array().unwrap()) {
-                assert_eq!((p.time, p.kind, p.label.as_str(), p.fixable), (w["time"].as_f64().unwrap(), w["kind"].as_str().unwrap(), w["label"].as_str().unwrap(), w["fixable"].as_bool().unwrap()));
+                assert_eq!(
+                    (p.time, p.kind, p.label.as_str(), p.fixable),
+                    (w["time"].as_f64().unwrap(), w["kind"].as_str().unwrap(), w["label"].as_str().unwrap(), w["fixable"].as_bool().unwrap())
+                );
             }
             for s in x[3].as_array().unwrap() {
                 let t = s[0].as_f64().unwrap();

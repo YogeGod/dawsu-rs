@@ -1,9 +1,6 @@
 use crate::drum_vst;
 use crate::waveform::WaveBin;
-use crate::{
-    Application, Document, JobResult, OutputBackend, OutputDevice, Preferences,
-    open_preferred_audio, sample_watch, toggle, waveform,
-};
+use crate::{Application, Document, JobResult, OutputBackend, OutputDevice, Preferences, open_preferred_audio, sample_watch, toggle, waveform};
 use dawsu_audio::{AudioClip, AudioEngine, AudioTelemetryHandle, ScheduledSound};
 use dawsu_foundation::SampleIdentity;
 use std::path::{Path, PathBuf};
@@ -14,8 +11,7 @@ pub(crate) mod cue_schedule;
 
 impl Application {
     pub fn is_playing(&self) -> bool {
-        self.simulated_playing
-            .unwrap_or_else(|| self.audio.as_ref().is_some_and(AudioEngine::is_playing))
+        self.simulated_playing.unwrap_or_else(|| self.audio.as_ref().is_some_and(AudioEngine::is_playing))
     }
     pub fn position_ms(&self) -> f64 {
         self.audio.as_ref().map_or(self.playback_start, AudioEngine::position_ms)
@@ -28,28 +24,13 @@ impl Application {
     }
     /// Stationary playback-start anchor used by Return-to-Playback on stop.
     pub fn return_position_ms(&self) -> f64 {
-        if self.is_playing() {
-            self.return_position
-        } else {
-            self.position_ms()
-        }
+        if self.is_playing() { self.return_position } else { self.position_ms() }
     }
     pub fn duration_ms(&self) -> f64 {
-        self.song
-            .as_ref()
-            .map(|s| s.duration_ms())
-            .unwrap_or_else(|| {
-                self.document
-                    .as_ref()
-                    .map(|d| d.duration_ms())
-                    .unwrap_or(10000.0)
-            })
+        self.song.as_ref().map(|s| s.duration_ms()).unwrap_or_else(|| self.document.as_ref().map(|d| d.duration_ms()).unwrap_or(10000.0))
     }
     pub fn device_name(&self) -> &str {
-        self.audio
-            .as_ref()
-            .map(|a| a.device_name.as_str())
-            .unwrap_or("Audio unavailable")
+        self.audio.as_ref().map(|a| a.device_name.as_str()).unwrap_or("Audio unavailable")
     }
     pub fn devices(&self) -> Vec<String> {
         AudioEngine::devices()
@@ -59,10 +40,7 @@ impl Application {
             && let Some(audio) = self.audio.as_ref().filter(|audio| audio.backend() == backend)
         {
             // CPAL ASIO enumerates by loading drivers. Keep the live driver intact.
-            return Ok(audio.device_id().map(|id| OutputDevice {
-                id: id.to_owned(),
-                name: audio.device_name.clone(),
-            }).into_iter().collect());
+            return Ok(audio.device_id().map(|id| OutputDevice { id: id.to_owned(), name: audio.device_name.clone() }).into_iter().collect());
         }
         AudioEngine::output_devices(backend)
     }
@@ -96,9 +74,7 @@ impl Application {
         self.configure_audio_output(preferences)
     }
 
-    pub fn set_output_settings(
-        &mut self, backend: OutputBackend, device_id: Option<String>, buffer_ms: Option<u32>,
-    ) -> Result<(), String> {
+    pub fn set_output_settings(&mut self, backend: OutputBackend, device_id: Option<String>, buffer_ms: Option<u32>) -> Result<(), String> {
         let mut preferences = self.preferences.clone();
         preferences.audio_backend = backend;
         preferences.audio_device_id = device_id;
@@ -113,17 +89,11 @@ impl Application {
         if self.busy || self.is_playing() {
             return Err("Stop playback and finish the current job before changing audio output.".into());
         }
-        if preferences.audio_backend == OutputBackend::Asio
-            && preferences.audio_device_id.as_deref().map(str::trim).is_none_or(str::is_empty)
-        {
+        if preferences.audio_backend == OutputBackend::Asio && preferences.audio_device_id.as_deref().map(str::trim).is_none_or(str::is_empty) {
             return Err("Choose an ASIO driver first.".into());
         }
-        if preferences.audio_backend == OutputBackend::Asio
-            && self.active_output_backend() == Some(OutputBackend::Asio)
-        {
-            if preferences.audio_device_id == self.preferences.audio_device_id
-                && preferences.audio_buffer_ms == self.preferences.audio_buffer_ms
-            {
+        if preferences.audio_backend == OutputBackend::Asio && self.active_output_backend() == Some(OutputBackend::Asio) {
+            if preferences.audio_device_id == self.preferences.audio_device_id && preferences.audio_buffer_ms == self.preferences.audio_buffer_ms {
                 return Ok(());
             }
             return Err("Select WASAPI before changing the ASIO device or buffer.".into());
@@ -167,38 +137,23 @@ impl Application {
                 }
             }
             if cancel.load(Ordering::Relaxed) {
-                let _ = send.send(JobResult::SongReady {
-                    generation,
-                    song: None,
-                    waveform: Vec::new(),
-                    warning: None,
-                });
+                let _ = send.send(JobResult::SongReady { generation, song: None, waveform: Vec::new(), warning: None });
                 return;
             }
-            let (song, waveform, warning) =
-                match dawsu_audio::decode_with_cancel(&song_path, &|| cancel.load(Ordering::Relaxed)) {
-                    Ok(audio) => {
-                        let wf = if cancel.load(Ordering::Relaxed) {
-                            Vec::new()
-                        } else {
-                            waveform::analyse(&audio)
-                        };
-                        (Some(audio), wf, None)
+            let (song, waveform, warning) = match dawsu_audio::decode_with_cancel(&song_path, &|| cancel.load(Ordering::Relaxed)) {
+                Ok(audio) => {
+                    let wf = if cancel.load(Ordering::Relaxed) { Vec::new() } else { waveform::analyse(&audio) };
+                    (Some(audio), wf, None)
+                }
+                Err(e) => {
+                    if cancel.load(Ordering::Relaxed) {
+                        (None, Vec::new(), None)
+                    } else {
+                        (None, Vec::new(), Some(format!("Song audio unavailable: {e}")))
                     }
-                    Err(e) => {
-                        if cancel.load(Ordering::Relaxed) {
-                            (None, Vec::new(), None)
-                        } else {
-                            (None, Vec::new(), Some(format!("Song audio unavailable: {e}")))
-                        }
-                    }
-                };
-            let _ = send.send(JobResult::SongReady {
-                generation,
-                song,
-                waveform,
-                warning,
-            });
+                }
+            };
+            let _ = send.send(JobResult::SongReady { generation, song, waveform, warning });
         });
     }
 
@@ -251,11 +206,7 @@ impl Application {
     }
 
     pub fn active_song_clip(&self) -> Option<Arc<AudioClip>> {
-        if self.monitor_stem && self.drum_stem.is_some() {
-            self.drum_stem.clone()
-        } else {
-            self.song.clone()
-        }
+        if self.monitor_stem && self.drum_stem.is_some() { self.drum_stem.clone() } else { self.song.clone() }
     }
 
     pub fn active_waveform(&self) -> &[WaveBin] {
@@ -283,10 +234,7 @@ impl Application {
         if self.drum_stem.is_none() && !self.drum_stem_loading {
             return None;
         }
-        self.drum_stem_path
-            .as_deref()
-            .and_then(Path::file_name)
-            .map(|n| n.to_string_lossy().into_owned())
+        self.drum_stem_path.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned())
     }
 
     pub fn load_drum_stem(&mut self, path: PathBuf) {
@@ -336,11 +284,7 @@ impl Application {
             return false;
         }
         if self.drum_stem.is_none() {
-            self.status = if self.drum_stem_loading {
-                "Loading drum stem…".into()
-            } else {
-                "No drum stem attached — click + Stem to load one".into()
-            };
+            self.status = if self.drum_stem_loading { "Loading drum stem…".into() } else { "No drum stem attached — click + Stem to load one".into() };
             self.bump_view_revision();
             return false;
         }
@@ -369,40 +313,23 @@ impl Application {
         let generation = self.drum_stem_generation;
         std::thread::spawn(move || {
             if cancel.load(Ordering::Relaxed) {
-                let _ = send.send(JobResult::DrumStemReady {
-                    generation,
-                    path,
-                    clip: None,
-                    waveform: Vec::new(),
-                    warning: None,
-                });
+                let _ = send.send(JobResult::DrumStemReady { generation, path, clip: None, waveform: Vec::new(), warning: None });
                 return;
             }
-            let (clip, waveform, warning) =
-                match dawsu_audio::decode_with_cancel(&path, &|| cancel.load(Ordering::Relaxed)) {
-                    Ok(audio) => {
-                        let wf = if cancel.load(Ordering::Relaxed) {
-                            Vec::new()
-                        } else {
-                            waveform::analyse(&audio)
-                        };
-                        (Some(audio), wf, None)
+            let (clip, waveform, warning) = match dawsu_audio::decode_with_cancel(&path, &|| cancel.load(Ordering::Relaxed)) {
+                Ok(audio) => {
+                    let wf = if cancel.load(Ordering::Relaxed) { Vec::new() } else { waveform::analyse(&audio) };
+                    (Some(audio), wf, None)
+                }
+                Err(e) => {
+                    if cancel.load(Ordering::Relaxed) {
+                        (None, Vec::new(), None)
+                    } else {
+                        (None, Vec::new(), Some(format!("Drum stem unavailable: {e}")))
                     }
-                    Err(e) => {
-                        if cancel.load(Ordering::Relaxed) {
-                            (None, Vec::new(), None)
-                        } else {
-                            (None, Vec::new(), Some(format!("Drum stem unavailable: {e}")))
-                        }
-                    }
-                };
-            let _ = send.send(JobResult::DrumStemReady {
-                generation,
-                path,
-                clip,
-                waveform,
-                warning,
-            });
+                }
+            };
+            let _ = send.send(JobResult::DrumStemReady { generation, path, clip, waveform, warning });
         });
     }
 
@@ -541,19 +468,11 @@ impl Application {
         self.playhead_seek_revision = self.playhead_seek_revision.wrapping_add(1);
     }
     pub(crate) fn playback_song_gain(&self) -> f32 {
-        if crate::keysound_ops::song_muted_by_solo(self) {
-            0.0
-        } else {
-            self.preferences.effective_song_gain()
-        }
+        if crate::keysound_ops::song_muted_by_solo(self) { 0.0 } else { self.preferences.effective_song_gain() }
     }
 
     pub fn playback_hitsound_gain(&self) -> f32 {
-        if crate::keysound_ops::hitsound_bus_muted_by_solo(self) {
-            0.0
-        } else {
-            self.preferences.effective_hitsound_gain()
-        }
+        if crate::keysound_ops::hitsound_bus_muted_by_solo(self) { 0.0 } else { self.preferences.effective_hitsound_gain() }
     }
 
     pub fn gains_changed(&mut self) {
@@ -567,10 +486,7 @@ impl Application {
     }
     pub fn cycle_changed(&mut self) {
         if let Some(a) = &self.audio {
-            a.cycle(
-                self.cycle
-                    .then_some((self.locator_left, self.locator_right)),
-            );
+            a.cycle(self.cycle.then_some((self.locator_left, self.locator_right)));
             a.offset(self.song_offset);
         }
         self.bump_view_revision();
@@ -589,14 +505,13 @@ impl Application {
         if let Some(vst) = &self.drum_vst
             && let Some(note) = vst.routed_note_for(lane)
         {
-            let audible = !self.muted.contains(lane)
-                && (self.solo.is_empty() || self.solo.contains(lane));
+            let audible = !self.muted.contains(lane) && (self.solo.is_empty() || self.solo.contains(lane));
             if audible {
                 vst.preview(note, drum_vst::gain_to_midi_velocity(gain * self.lane_gain(lane)));
             }
             return;
         }
-        if let (Some(a), Some(clip)) = (&self.audio, self.clip_for_lane(lane)) {
+        if let (Some(a), Some(clip)) = (&self.audio, self.listen_clip_for_lane(lane)) {
             a.audition(clip.clone(), gain * self.lane_gain(lane));
         }
     }
@@ -623,7 +538,8 @@ impl Application {
     pub(crate) fn sample_file_clip(&mut self, source: &Path) -> Result<Arc<AudioClip>, String> {
         let stamp = sample_watch::file_stamp(source).ok_or_else(|| format!("Reading {}", source.display()))?;
         if let Some((path, kept, clip)) = &self.sample_file
-            && path == source && *kept == stamp
+            && path == source
+            && *kept == stamp
         {
             return Ok(clip.clone());
         }
@@ -645,7 +561,9 @@ impl Application {
     pub fn set_lane_muted(&mut self, lane: &SampleIdentity, muted: bool) {
         match (muted, self.muted.iter().position(|id| id == lane)) {
             (true, None) => self.muted.push(lane.clone()),
-            (false, Some(pos)) => { self.muted.remove(pos); }
+            (false, Some(pos)) => {
+                self.muted.remove(pos);
+            }
             _ => return,
         }
         self.sync_audio();
@@ -747,11 +665,7 @@ impl Application {
             a.keep_pitch(enabled);
         }
         self.save_preferences();
-        self.status = if enabled {
-            "Keep pitch during speed changes: On".into()
-        } else {
-            "Keep pitch during speed changes: Off".into()
-        };
+        self.status = if enabled { "Keep pitch during speed changes: On".into() } else { "Keep pitch during speed changes: Off".into() };
         self.bump_view_revision();
     }
 
@@ -761,7 +675,7 @@ impl Application {
     }
     pub(crate) fn scheduled_audio_and_midi(&self, d: &Document) -> (Vec<ScheduledSound>, Vec<drum_vst::DrumMidiCue>) {
         let composer = &d.composer;
-        cue_schedule::build_cues(self, composer.hitsounds(), &composer.listen_muted, |id| self.samples.get(id).cloned())
+        cue_schedule::build_cues(self, composer.hitsounds(), &composer.listen_muted, |id| self.playback_clip(composer.hitsounds(), id))
     }
     pub(crate) fn sync_audio(&mut self) {
         if let Some(d) = &self.document {
@@ -773,17 +687,12 @@ impl Application {
             }
             if let Some(a) = &self.audio {
                 a.keep_pitch(self.preferences.keep_pitch);
-                a.load_at_speed(
-                    self.active_song_clip(),
-                    cues,
-                    self.playback_speed,
-                );
+                a.load_at_speed(self.active_song_clip(), cues, self.playback_speed);
                 a.gains(self.playback_song_gain(), self.preferences.master_gain);
                 a.hitsound_gain(self.playback_hitsound_gain());
             }
         }
     }
-
 }
 
 #[cfg(test)]
@@ -795,13 +704,7 @@ mod tests {
 
     struct SilentDrumProcessor;
     impl drum_vst::DrumBlockProcessor for SilentDrumProcessor {
-        fn process_block(
-            &mut self,
-            _sample_rate: f64,
-            _events: &[dawsu_audio_instruments::ShmEvent],
-            left: &mut [f32],
-            right: &mut [f32],
-        ) -> bool {
+        fn process_block(&mut self, _sample_rate: f64, _events: &[dawsu_audio_instruments::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
             left.fill(0.0);
             right.fill(0.0);
             true
@@ -809,11 +712,7 @@ mod tests {
     }
 
     fn lane(sound: Hitsound) -> SampleIdentity {
-        SampleIdentity::Standard {
-            set: SampleSet::Normal,
-            sound: Sound::Hit(sound),
-            index: dawsu_foundation::CustomIndex::new(0),
-        }
+        SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(sound), index: dawsu_foundation::CustomIndex::new(0) }
     }
 
     fn diff(version: &str, objects: &str) -> String {
@@ -859,14 +758,8 @@ mod tests {
         app.request_open(open.clone());
         poll_until(&mut app, "the open job", |a| !a.busy);
         assert!(app.error.is_none(), "{:?}", app.error);
-        let (mut handle, _source) = drum_vst::DrumVstLiveHandle::new(
-            "vst-test".into(),
-            "Test Drum Kit".into(),
-            "test-kit.vst3".into(),
-            None,
-            true,
-            Box::new(SilentDrumProcessor),
-        );
+        let (mut handle, _source) =
+            drum_vst::DrumVstLiveHandle::new("vst-test".into(), "Test Drum Kit".into(), "test-kit.vst3".into(), None, true, Box::new(SilentDrumProcessor));
         handle.set_routed_notes(HashMap::from([(lane(Hitsound::Normal), 36), (lane(Hitsound::Clap), 38)]));
         app.drum_vst = Some(handle);
         let at = |cues: &[drum_vst::DrumMidiCue]| cues.iter().map(|c| (c.at_ms, c.note)).collect::<Vec<_>>();
@@ -878,9 +771,7 @@ mod tests {
 
         // A soloed closed difficulty is the playback target: its cues reach the schedule.
         app.request_mapset_overview(true, None);
-        poll_until(&mut app, "the overview rows", |a| {
-            !a.mapset_overview_in_flight() && a.mapset_overview().rows.len() == 2
-        });
+        poll_until(&mut app, "the overview rows", |a| !a.mapset_overview_in_flight() && a.mapset_overview().rows.len() == 2);
         let hard_row = app.mapset_overview().rows.iter().find(|r| r.version == "Hard").unwrap().path.clone();
         app.set_overview_solo(Some(hard_row.clone())).unwrap();
         poll_until(&mut app, "the listen job", |a| !a.async_jobs.mapset_overview.playback.job_running());

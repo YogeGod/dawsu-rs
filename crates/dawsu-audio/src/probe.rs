@@ -78,11 +78,8 @@ pub struct AudioFileMetadata {
 
 /// Probes audio format metadata from container headers without decoding PCM samples.
 pub fn probe_metadata(path: &Path) -> Result<AudioFileMetadata, String> {
-    let codec = AudioCodec::from_path(path)
-        .ok_or_else(|| format!("Unsupported audio format: {}", path.display()))?;
-    let file_size = std::fs::metadata(path)
-        .map_err(|e| format!("Reading metadata for {}: {e}", path.display()))?
-        .len();
+    let codec = AudioCodec::from_path(path).ok_or_else(|| format!("Unsupported audio format: {}", path.display()))?;
+    let file_size = std::fs::metadata(path).map_err(|e| format!("Reading metadata for {}: {e}", path.display()))?.len();
 
     if codec == AudioCodec::Wav
         && let Some(meta) = probe_riff_wav_header(path)?
@@ -114,9 +111,7 @@ fn probe_flac_streaminfo_header(path: &Path) -> Result<Option<AudioFileMetadata>
     if block_type != 0 || block_len < 34 {
         return Ok(None);
     }
-    let packed = u64::from_be_bytes([
-        buf[18], buf[19], buf[20], buf[21], buf[22], buf[23], buf[24], buf[25],
-    ]);
+    let packed = u64::from_be_bytes([buf[18], buf[19], buf[20], buf[21], buf[22], buf[23], buf[24], buf[25]]);
     let sample_rate = ((packed >> 44) & 0xF_FFFF) as u32;
     let channels = (((packed >> 41) & 0x7) as u16) + 1;
     let bit_depth = (((packed >> 36) & 0x1F) as u16) + 1;
@@ -126,13 +121,7 @@ fn probe_flac_streaminfo_header(path: &Path) -> Result<Option<AudioFileMetadata>
         return Ok(None);
     }
     let duration_ms = sanitize_duration_ms(total_samples as f64 * 1000.0 / f64::from(sample_rate));
-    Ok(Some(AudioFileMetadata {
-        duration_ms,
-        sample_rate,
-        channels,
-        bit_depth: Some(bit_depth),
-        codec: AudioCodec::Flac,
-    }))
+    Ok(Some(AudioFileMetadata { duration_ms, sample_rate, channels, bit_depth: Some(bit_depth), codec: AudioCodec::Flac }))
 }
 
 /// Fast RIFF header parser for standard PCM (1), IEEE-float (3), and WAVE_FORMAT_EXTENSIBLE WAVs.
@@ -201,8 +190,7 @@ fn probe_riff_wav_header(path: &Path) -> Result<Option<AudioFileMetadata>, Strin
         }
     }
 
-    let (Some((channels, sample_rate, block_align, bits)), Some(data_bytes)) = (fmt_info, data_bytes)
-    else {
+    let (Some((channels, sample_rate, block_align, bits)), Some(data_bytes)) = (fmt_info, data_bytes) else {
         return Ok(None);
     };
     if channels == 0 || sample_rate == 0 || block_align == 0 || data_bytes == u32::MAX {
@@ -210,62 +198,28 @@ fn probe_riff_wav_header(path: &Path) -> Result<Option<AudioFileMetadata>, Strin
     }
     let frames = u64::from(data_bytes) / u64::from(block_align);
     let duration_ms = sanitize_duration_ms(frames as f64 * 1000.0 / f64::from(sample_rate));
-    Ok(Some(AudioFileMetadata {
-        duration_ms,
-        sample_rate,
-        channels,
-        bit_depth: (bits > 0).then_some(bits),
-        codec: AudioCodec::Wav,
-    }))
+    Ok(Some(AudioFileMetadata { duration_ms, sample_rate, channels, bit_depth: (bits > 0).then_some(bits), codec: AudioCodec::Wav }))
 }
 
-fn probe_symphonia_header(
-    path: &Path,
-    codec: AudioCodec,
-    file_size: u64,
-) -> Result<AudioFileMetadata, String> {
+fn probe_symphonia_header(path: &Path, codec: AudioCodec, file_size: u64) -> Result<AudioFileMetadata, String> {
     let file = File::open(path).map_err(|e| format!("Opening {}: {e}", path.display()))?;
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
         hint.with_extension(ext);
     }
     let mut reader = symphonia::default::get_probe()
-        .probe(
-            &hint,
-            MediaSourceStream::new(Box::new(file), Default::default()),
-            FormatOptions::default(),
-            MetadataOptions::default(),
-        )
+        .probe(&hint, MediaSourceStream::new(Box::new(file), Default::default()), FormatOptions::default(), MetadataOptions::default())
         .map_err(|e| e.to_string())?;
-    let track = reader
-        .default_track(TrackType::Audio)
-        .ok_or("No audio track")?
-        .clone();
-    let params = track
-        .codec_params
-        .as_ref()
-        .and_then(|p| p.audio())
-        .ok_or("Missing audio format")?
-        .clone();
+    let track = reader.default_track(TrackType::Audio).ok_or("No audio track")?.clone();
+    let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or("Missing audio format")?.clone();
     let sample_rate = params.sample_rate.ok_or("Missing sample rate")?;
-    let channels_usize = params
-        .channels
-        .as_ref()
-        .map(|c| c.count())
-        .ok_or("Missing channels")?;
+    let channels_usize = params.channels.as_ref().map(|c| c.count()).ok_or("Missing channels")?;
     if channels_usize == 0 || sample_rate == 0 {
         return Err("Invalid audio format".into());
     }
     let channels = u16::try_from(channels_usize).unwrap_or(u16::MAX);
-    let bit_depth = if codec.is_lossy() {
-        None
-    } else {
-        params
-            .bits_per_sample
-            .or(params.bits_per_coded_sample)
-            .and_then(|b| u16::try_from(b).ok())
-            .filter(|&b| b > 0)
-    };
+    let bit_depth =
+        if codec.is_lossy() { None } else { params.bits_per_sample.or(params.bits_per_coded_sample).and_then(|b| u16::try_from(b).ok()).filter(|&b| b > 0) };
 
     let duration_ms = if let Some(frames) = track.num_frames {
         frames as f64 * 1000.0 / f64::from(sample_rate)
@@ -275,21 +229,11 @@ fn probe_symphonia_header(
         probe_duration_from_packets(reader.as_mut(), track.id, track.time_base, sample_rate, file_size)
     };
 
-    Ok(AudioFileMetadata {
-        duration_ms: sanitize_duration_ms(duration_ms),
-        sample_rate,
-        channels,
-        bit_depth,
-        codec,
-    })
+    Ok(AudioFileMetadata { duration_ms: sanitize_duration_ms(duration_ms), sample_rate, channels, bit_depth, codec })
 }
 
 fn ticks_to_ms(ticks: u64, time_base: Option<TimeBase>, sample_rate: u32) -> f64 {
-    if let Some(tb) = time_base {
-        ticks as f64 * f64::from(tb) * 1000.0
-    } else {
-        ticks as f64 * 1000.0 / f64::from(sample_rate.max(1))
-    }
+    if let Some(tb) = time_base { ticks as f64 * f64::from(tb) * 1000.0 } else { ticks as f64 * 1000.0 / f64::from(sample_rate.max(1)) }
 }
 
 fn probe_duration_from_packets(
@@ -300,11 +244,7 @@ fn probe_duration_from_packets(
     file_size: u64,
 ) -> f64 {
     let estimate_mode = file_size > EXACT_PACKET_COUNT_MAX_BYTES;
-    let limit = if estimate_mode {
-        HEADERLESS_SAMPLE_PACKETS
-    } else {
-        MAX_SMALL_FILE_PACKETS
-    };
+    let limit = if estimate_mode { HEADERLESS_SAMPLE_PACKETS } else { MAX_SMALL_FILE_PACKETS };
     let mut packets = 0usize;
     let mut total_ticks = 0u64;
     let mut sampled_bytes = 0u64;
@@ -346,10 +286,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn scratch_file(name: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("dawsu_probe_{nanos}_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir.join(name)

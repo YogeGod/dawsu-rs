@@ -13,11 +13,11 @@
 //! moment that needs a green line as a save problem instead.
 
 use crate::green_line_text::{beat_length_text, meter_and_effects, time_text};
-use crate::lazer::control_points::{offset_for, ControlPoints, SamplePointData, CONTROL_POINT_LENIENCY};
+use crate::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints, SamplePointData, offset_for};
 use crate::lazer::samples::bank_of;
-use crate::model::{set_name, Hitsounds, Moment, ObjectId, Place, SliderBody};
-use crate::rules::{self, saved_volume, Answer, ObjectAnswer};
-use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, Sound, SongTime};
+use crate::model::{Hitsounds, Moment, ObjectId, Place, SliderBody, set_name};
+use crate::rules::{self, Answer, ObjectAnswer, saved_volume};
+use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
 use dawsu_osu_format::number::try_parse_int;
 use dawsu_osu_format::{HitObject, HitSample, LineId, ObjectKind, OsuFile, SliderFields};
 use std::collections::{BTreeMap, HashMap};
@@ -327,6 +327,53 @@ fn native(m: &Moment) -> Result<Native, ProblemKind> {
     Ok(Native { slot, additions, addition_set: addition.map(|a| a.0), index, volume })
 }
 
+/// Which rule of `native` a moment's sounds break, so they need a sample mix. Kept apart from
+/// `native` so Save never changes; a test checks both agree (R-EXPORT-DEFAULT-COPIES).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MixReason {
+    /// Its sounds play at different volumes; one hit has one volume.
+    VolumesDiffer,
+    /// Its additions use different sample sets or custom indexes; one hit has one of each.
+    AdditionsDiffer,
+    /// It has no hitnormal and no sample file to carry its additions.
+    NoHitnormal,
+    /// Its hitnormal and its additions use different custom indexes; one hit has one index.
+    IndexesDiffer,
+    /// It holds a sound one hit cannot play next to the others (a second hitnormal, a sample
+    /// file next to a hitnormal, or a slider sound).
+    OtherSound,
+}
+
+/// The reason a mix plan's `layers` (at saved volumes, as `mix_problem` gives them) cannot be
+/// one native hit, checked in `native`'s order; `None` when they fit.
+pub fn mix_reason(layers: &[(SampleIdentity, i32)]) -> Option<MixReason> {
+    let volume = layers.first().map(|(_, v)| *v)?;
+    let (mut slot, mut slot_index, mut addition) = (false, None, None::<(SampleSet, u32)>);
+    for (lane, v) in layers {
+        if *v != volume {
+            return Some(MixReason::VolumesDiffer);
+        }
+        match lane {
+            SampleIdentity::File(_) if !slot => slot = true,
+            SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), index, .. } if !slot => (slot, slot_index) = (true, Some(index.get())),
+            SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap), index } => {
+                if addition.is_some_and(|a| a != (*set, index.get())) {
+                    return Some(MixReason::AdditionsDiffer);
+                }
+                addition = Some((*set, index.get()));
+            }
+            _ => return Some(MixReason::OtherSound),
+        }
+    }
+    if !slot {
+        return Some(MixReason::NoHitnormal);
+    }
+    match (slot_index, addition) {
+        (Some(n), Some((_, a))) if n != a => Some(MixReason::IndexesDiffer),
+        _ => None,
+    }
+}
+
 /// The timing point an object part reads, with lazer's defaults when there is none.
 struct Point<'a>(Option<&'a SamplePointData>);
 
@@ -412,7 +459,15 @@ impl Context {
     }
 
     /// Returns Ok(true) when the trial file changed.
-    fn circle_or_spinner(&self, trial: &mut OsuFile, cp: &ControlPoints, obj: &HitObject, answer: &ObjectAnswer, m: &Moment, problems: &mut Vec<SaveProblem>) -> Result<bool, ()> {
+    fn circle_or_spinner(
+        &self,
+        trial: &mut OsuFile,
+        cp: &ControlPoints,
+        obj: &HitObject,
+        answer: &ObjectAnswer,
+        m: &Moment,
+        problems: &mut Vec<SaveProblem>,
+    ) -> Result<bool, ()> {
         let problem = |problems: &mut Vec<SaveProblem>, kind| problems.push(SaveProblem { time: m.time(), place: m.place(), kind });
         let want = match native(m) {
             Ok(w) => w,
@@ -460,10 +515,11 @@ impl Context {
         let field4 = (obj.hitsound() & !ADDITIONS) | want.additions;
 
         if let Some(g) = green
-            && let Err(kind) = self.place_green(trial, cp, answer.line, &g) {
-                problem(problems, kind);
-                return Ok(false);
-            }
+            && let Err(kind) = self.place_green(trial, cp, answer.line, &g)
+        {
+            problem(problems, kind);
+            return Ok(false);
+        }
         let line = obj.line();
         if field4 != obj.hitsound() {
             trial.set_field(line, 4, &field4.to_string()).map_err(|_| ())?;
@@ -504,11 +560,13 @@ impl Context {
         let collapsed = s.repeat_count + 2 != nodes;
         let file_node = |node: usize| if collapsed && node > 0 { nodes - 1 } else { node };
         let own = obj.hit_sample().map_or((0, 0), |h| (h.normal_set, h.addition_set));
-        let mut sounds: Vec<i32> = (0..nodes).map(|i| fields.edge_sounds.as_ref().and_then(|e| e.get(i)).map_or(obj.hitsound(), |t| try_parse_int(t))).collect();
+        let mut sounds: Vec<i32> =
+            (0..nodes).map(|i| fields.edge_sounds.as_ref().and_then(|e| e.get(i)).map_or(obj.hitsound(), |t| try_parse_int(t))).collect();
         let entries: Vec<Option<&HitSample>> = (0..nodes).map(|i| fields.edge_sets.as_ref().and_then(|e| e.get(i)).and_then(Option::as_ref)).collect();
         let mut sets: Vec<(i32, i32)> = entries.iter().map(|e| e.map_or(own, |h| (h.normal_set, h.addition_set))).collect();
         let (original_sounds, original_sets) = (sounds.clone(), sets.clone());
-        let raw_entries: Vec<String> = trial.line_text(obj.line()).and_then(|t| t.split(',').nth(9).map(|f| f.split('|').map(String::from).collect())).unwrap_or_default();
+        let raw_entries: Vec<String> =
+            trial.line_text(obj.line()).and_then(|t| t.split(',').nth(9).map(|f| f.split('|').map(String::from).collect())).unwrap_or_default();
         let mut edited_nodes = vec![false; nodes];
         let mut changed = false;
 
@@ -550,10 +608,11 @@ impl Context {
             let Place::SliderNode { node, .. } = m.place() else { continue };
             let problem = |problems: &mut Vec<SaveProblem>, kind| problems.push(SaveProblem { time: m.time(), place: m.place(), kind });
             if node == 0
-                && let Some(kind) = &body_volume_blocked {
-                    problem(problems, kind.clone());
-                    continue;
-                }
+                && let Some(kind) = &body_volume_blocked
+            {
+                problem(problems, kind.clone());
+                continue;
+            }
             let want = match native(m) {
                 Ok(Native { slot: Slot::File(_), .. }) => {
                     problem(problems, mix_plan(m));
@@ -700,7 +759,16 @@ impl Context {
         let after = Point(cp.sample_point_at(restore_at));
         let text = |time: f64, point: &Point, index: i32, volume: i32| -> String {
             let (meter, effects) = meter_and_effects(trial, self.offset, time);
-            format!("{},{},{},{},{},{},0,{}", time_text(time - self.offset), beat_length_text(trial, self.offset, time), meter, point.bank_number(), index, volume, effects)
+            format!(
+                "{},{},{},{},{},{},0,{}",
+                time_text(time - self.offset),
+                beat_length_text(trial, self.offset, time),
+                meter,
+                point.bank_number(),
+                index,
+                volume,
+                effects
+            )
         };
         let ours = text(at, &before, g.index, g.volume);
         let restore = text(restore_at, &after, after.index(), after.volume());
@@ -713,11 +781,13 @@ impl Context {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{decompile, Decompiled, MomentId};
+    use crate::{Decompiled, MomentId, decompile};
     use dawsu_foundation::CustomIndex;
 
     fn map(version: u32) -> OsuFile {
-        let raw = format!("osu file format v{version}\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,1,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n");
+        let raw = format!(
+            "osu file format v{version}\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,1,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n"
+        );
         OsuFile::read(raw.into_bytes()).file
     }
 
@@ -745,15 +815,16 @@ mod tests {
                 }
             }
             let index_of = |h: &Hitsounds, k: usize| -> Vec<u32> {
-                h.moments()[k].hits().filter_map(|s| match s {
-                    SampleIdentity::Standard { index, .. } => Some(index.get()),
-                    SampleIdentity::File(_) => None,
-                }).collect()
+                h.moments()[k]
+                    .hits()
+                    .filter_map(|s| match s {
+                        SampleIdentity::Standard { index, .. } => Some(index.get()),
+                        SampleIdentity::File(_) => None,
+                    })
+                    .collect()
             };
             assert_eq!(index_of(&h, 0), [0], "v{version}");
-            let Compiled::Done { file: out, problems } = compile(&file, &h, Placement::GreenLines, &|| false, &mut |_, _| {}) else {
-                panic!("cancelled")
-            };
+            let Compiled::Done { file: out, problems } = compile(&file, &h, Placement::GreenLines, &|| false, &mut |_, _| {}) else { panic!("cancelled") };
             assert!(problems.is_empty(), "v{version}: {problems:?}");
             let greens: Vec<f64> = out.timing_points().into_iter().filter(|t| !t.uninherited()).map(|t| t.time()).collect();
             assert_eq!(greens.first(), Some(&1000.0), "v{version}: on the circle's raw time: {greens:?}");
@@ -771,7 +842,9 @@ mod tests {
     #[test]
     fn green_lines_on_a_pre_v5_target_copy_the_line_in_force_not_a_later_mapper_line() {
         for version in [14, 4] {
-            let raw = format!("osu file format v{version}\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,1,70,1,0\r\n1010,-50,4,1,1,70,0,1\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n");
+            let raw = format!(
+                "osu file format v{version}\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,1,70,1,0\r\n1010,-50,4,1,1,70,0,1\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n"
+            );
             let file = OsuFile::read(raw.into_bytes()).file;
             let mut h = dec(&file);
             let hits: Vec<SampleIdentity> = h.moments()[0].hits().cloned().collect();
@@ -781,20 +854,48 @@ mod tests {
                     h.add_hit(MomentId(0), SampleIdentity::Standard { set, sound, index: CustomIndex::new(0) });
                 }
             }
-            let Compiled::Done { file: out, problems } = compile(&file, &h, Placement::GreenLines, &|| false, &mut |_, _| {}) else {
-                panic!("cancelled")
-            };
+            let Compiled::Done { file: out, problems } = compile(&file, &h, Placement::GreenLines, &|| false, &mut |_, _| {}) else { panic!("cancelled") };
             assert!(problems.is_empty(), "v{version}: {problems:?}");
-            let ours: Vec<_> = out
-                .timing_points()
-                .into_iter()
-                .filter(|t| !t.uninherited() && t.time() >= 1000.0 && t.time() < 1010.0)
-                .collect();
+            let ours: Vec<_> = out.timing_points().into_iter().filter(|t| !t.uninherited() && t.time() >= 1000.0 && t.time() < 1010.0).collect();
             assert_eq!(ours.len(), 2, "v{version}: one line on the circle and one restoring line");
             for line in &ours {
                 assert_eq!(line.beat_length(), -100.0, "v{version} at {}: velocity of the red line", line.time());
                 assert_eq!(line.effects(), Some(0), "v{version} at {}: no kiai yet", line.time());
             }
+        }
+    }
+
+    /// `mix_reason` names a reason exactly when `native` asks for a mix, for each rule.
+    #[test]
+    fn mix_reason_agrees_with_native() {
+        let std = |set, sound, index| SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) };
+        type Case = (Vec<(SampleIdentity, i32)>, Option<MixReason>);
+        let cases: Vec<Case> = vec![
+            (vec![(std(SampleSet::Normal, Hitsound::Normal, 3), 70), (std(SampleSet::Soft, Hitsound::Clap, 3), 70)], None),
+            (vec![(std(SampleSet::Normal, Hitsound::Normal, 3), 70), (std(SampleSet::Soft, Hitsound::Clap, 3), 40)], Some(MixReason::VolumesDiffer)),
+            (
+                vec![
+                    (std(SampleSet::Normal, Hitsound::Normal, 3), 70),
+                    (std(SampleSet::Soft, Hitsound::Clap, 3), 70),
+                    (std(SampleSet::Drum, Hitsound::Whistle, 3), 70),
+                ],
+                Some(MixReason::AdditionsDiffer),
+            ),
+            (vec![(std(SampleSet::Soft, Hitsound::Clap, 1), 70)], Some(MixReason::NoHitnormal)),
+            (vec![(std(SampleSet::Normal, Hitsound::Normal, 3), 70), (std(SampleSet::Soft, Hitsound::Clap, 1), 70)], Some(MixReason::IndexesDiffer)),
+            (vec![(std(SampleSet::Normal, Hitsound::Normal, 3), 70), (std(SampleSet::Soft, Hitsound::Normal, 1), 70)], Some(MixReason::OtherSound)),
+        ];
+        for (layers, reason) in cases {
+            let mut h = dec(&map(14));
+            let old: Vec<SampleIdentity> = h.moments()[0].hits().cloned().collect();
+            for hit in &old {
+                h.remove_hit(MomentId(0), hit);
+            }
+            for (lane, volume) in &layers {
+                h.add_hit_with_volume(MomentId(0), lane.clone(), *volume);
+            }
+            assert_eq!(mix_reason(&layers), reason, "{layers:?}");
+            assert_eq!(native(&h.moments()[0]).is_err(), reason.is_some(), "{layers:?}");
         }
     }
 }

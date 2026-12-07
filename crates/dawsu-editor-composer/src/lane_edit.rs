@@ -8,15 +8,13 @@ use std::convert::Infallible;
 impl Composer {
     pub fn delete_lane(&mut self, lane: &SampleIdentity) -> Result<(), String> {
         let moments = self.delete_check(lane)?;
-        let _ = self
-            .history
-            .apply("Delete lane", !moments.is_empty(), |hits| {
-                for moment in moments {
-                    hits.remove_hit(moment, lane);
-                }
-                hits.set_lane_hidden(lane, true);
-                Ok::<_, Infallible>(())
-            });
+        let _ = self.history.apply("Delete lane", !moments.is_empty(), |hits| {
+            for moment in moments {
+                hits.remove_hit(moment, lane);
+            }
+            hits.set_lane_hidden(lane, true);
+            Ok::<_, Infallible>(())
+        });
         self.selected.retain(|key| &key.lane != lane);
         Ok(())
     }
@@ -62,21 +60,10 @@ impl Composer {
             return Err("This lane is no longer visible".into());
         }
         let slot = hits.lane_slot(lane).unwrap_or(lane);
-        if matches!(
-            slot,
-            SampleIdentity::Standard {
-                sound: Sound::Slider(_),
-                ..
-            }
-        ) {
+        if matches!(slot, SampleIdentity::Standard { sound: Sound::Slider(_), .. }) {
             return Err("Select the slider to edit its body sounds".into());
         }
-        let moments: Vec<_> = hits
-            .moments()
-            .iter()
-            .enumerate()
-            .filter_map(|(index, moment)| moment.has_hit(lane).then_some(MomentId(index)))
-            .collect();
+        let moments: Vec<_> = hits.moments().iter().enumerate().filter_map(|(index, moment)| moment.has_hit(lane).then_some(MomentId(index))).collect();
         if self.protect_normals && normal(slot) && !moments.is_empty() {
             return Err("Hitnormals are protected".into());
         }
@@ -98,11 +85,7 @@ impl Composer {
     /// Unhides every currently hidden lane in `lanes` as one undo step without marking dirty.
     pub fn show_lanes(&mut self, label: &str, lanes: &[SampleIdentity]) -> usize {
         let hits = self.hitsounds();
-        let to_show: Vec<_> = lanes
-            .iter()
-            .filter(|lane| hits.lane(lane).is_some() && hits.is_lane_hidden(lane))
-            .cloned()
-            .collect();
+        let to_show: Vec<_> = lanes.iter().filter(|lane| hits.lane(lane).is_some() && hits.is_lane_hidden(lane)).cloned().collect();
         if to_show.is_empty() {
             return 0;
         }
@@ -117,11 +100,7 @@ impl Composer {
     }
 
     /// Moves every second selected hit on `from_lane` (in chronological order) onto `to_lane`.
-    pub fn alternate_lane_hits(
-        &mut self,
-        from_lane: &SampleIdentity,
-        to_lane: &SampleIdentity,
-    ) -> usize {
+    pub fn alternate_lane_hits(&mut self, from_lane: &SampleIdentity, to_lane: &SampleIdentity) -> usize {
         if from_lane == to_lane {
             return 0;
         }
@@ -132,24 +111,14 @@ impl Composer {
         let mut selected_on_lane: Vec<_> = self
             .selected_keys_in_order()
             .into_iter()
-            .filter(|key| {
-                &key.lane == from_lane
-                    && hits
-                        .moments()
-                        .get(key.moment)
-                        .is_some_and(|m| m.has_hit(from_lane))
-            })
+            .filter(|key| &key.lane == from_lane && hits.moments().get(key.moment).is_some_and(|m| m.has_hit(from_lane)))
             .collect();
         selected_on_lane.sort_by(|a, b| {
             let ta = hits.moments()[a.moment].time().ms();
             let tb = hits.moments()[b.moment].time().ms();
             ta.total_cmp(&tb).then_with(|| a.moment.cmp(&b.moment))
         });
-        let to_move: Vec<_> = selected_on_lane
-            .into_iter()
-            .enumerate()
-            .filter_map(|(idx, key)| (idx % 2 == 1).then_some(key))
-            .collect();
+        let to_move: Vec<_> = selected_on_lane.into_iter().enumerate().filter_map(|(idx, key)| (idx % 2 == 1).then_some(key)).collect();
         if to_move.is_empty() {
             return 0;
         }
@@ -168,10 +137,7 @@ impl Composer {
         }
         let mut updated_selection: Vec<_> = self.selected_keys_in_order();
         for key in &to_move {
-            if let Some(entry) = updated_selection
-                .iter_mut()
-                .find(|k| k.moment == key.moment && &k.lane == from_lane)
-            {
+            if let Some(entry) = updated_selection.iter_mut().find(|k| k.moment == key.moment && &k.lane == from_lane) {
                 entry.lane = to_lane.clone();
             }
         }

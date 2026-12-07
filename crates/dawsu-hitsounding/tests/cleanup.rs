@@ -81,7 +81,12 @@ fn plays_the_same(name: &str, file: &OsuFile) -> usize {
             if x != y {
                 let (sx, sy) = (format!("{x:?}"), format!("{y:?}"));
                 let at = sx.bytes().zip(sy.bytes()).position(|(p, q)| p != q).unwrap_or(0);
-                panic!("{name} at {}: after …{}… before …{}…", y.start_time, &sx[at.saturating_sub(150)..(at + 150).min(sx.len())], &sy[at.saturating_sub(150)..(at + 150).min(sy.len())]);
+                panic!(
+                    "{name} at {}: after …{}… before …{}…",
+                    y.start_time,
+                    &sx[at.saturating_sub(150)..(at + 150).min(sx.len())],
+                    &sy[at.saturating_sub(150)..(at + 150).min(sy.len())]
+                );
             }
         }
     }

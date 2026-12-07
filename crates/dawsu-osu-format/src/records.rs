@@ -6,8 +6,8 @@
 //! The values are the file's own: no sample-set default is resolved here (Non-goals).
 //! Follows osu!lazer (ppy/osu) at 131fe72a15581049401a588a13684938d4d0e0c7; copyright (c) ppy Pty Ltd <contact@ppy.sh>, MIT Licence (ADR 0027, THIRD-PARTY-NOTICES.md).
 
-use crate::number::{parse_double, parse_float, parse_int, MAX_COORDINATE_VALUE, MAX_PARSE_VALUE};
 use crate::LineId;
+use crate::number::{MAX_COORDINATE_VALUE, MAX_PARSE_VALUE, parse_double, parse_float, parse_int};
 
 /// One timing line. Fields a short line leaves out are `None`.
 #[derive(Debug, Clone, PartialEq)]
@@ -263,11 +263,7 @@ pub(crate) fn parse_hit_object(line: LineId, text: &str) -> Result<HitObject, St
         } else {
             None
         };
-        let edge_sounds = if split.len() > 8 && !split[8].is_empty() {
-            Some(split[8].split('|').map(String::from).collect())
-        } else {
-            None
-        };
+        let edge_sounds = if split.len() > 8 && !split[8].is_empty() { Some(split[8].split('|').map(String::from).collect()) } else { None };
         ObjectKind::Slider(SliderFields { curve: field(&split, 5)?.to_string(), slides, length, edge_sounds, edge_sets })
     } else if kind_bits & SPINNER != 0 {
         let end = parse_double(field(&split, 5)?, MAX_PARSE_VALUE, false)?;

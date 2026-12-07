@@ -44,7 +44,8 @@ pub fn collapse_layers(app: &mut Application, lanes: &crate::timeline::Lanes) {
 
 /// Used only's snapshot: the keys of the lanes that have hits now.
 pub fn used_keys(scene: &SceneSnapshot) -> Vec<String> {
-    let mut keys: Vec<String> = scene.moments.hits_by_time().flat_map(|(_, _, hits)| hits.map(|h| scene.lanes[h.row].key.clone()).collect::<Vec<_>>()).collect();
+    let mut keys: Vec<String> =
+        scene.moments.hits_by_time().flat_map(|(_, _, hits)| hits.map(|h| scene.lanes[h.row].key.clone()).collect::<Vec<_>>()).collect();
     keys.sort();
     keys.dedup();
     keys
@@ -79,7 +80,11 @@ pub fn grid_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
     }
     let mut picked = mode;
     egui::ComboBox::from_label("Snap mode")
-        .selected_text(match mode { SnapMode::Objects => "Objects", SnapMode::GridRelative => "Grid relative", _ => "Grid" })
+        .selected_text(match mode {
+            SnapMode::Objects => "Objects",
+            SnapMode::GridRelative => "Grid relative",
+            _ => "Grid",
+        })
         .show_ui(ui, |ui| {
             ui.selectable_value(&mut picked, SnapMode::Grid, "Grid");
             ui.selectable_value(&mut picked, SnapMode::GridRelative, "Grid relative");

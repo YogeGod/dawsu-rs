@@ -10,7 +10,7 @@
 //! is Frozen. A Hold object (answered like a spinner, but stored with its end time in front of its
 //! samples) is never written here.
 
-use crate::rules::{played_volume, MINIMUM_PLAYED_VOLUME};
+use crate::rules::{MINIMUM_PLAYED_VOLUME, played_volume};
 use dawsu_osu_format::{HitObject, ObjectKind, OsuFile};
 
 /// How a circle or spinner's own volume part is treated.

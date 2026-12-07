@@ -48,10 +48,7 @@ pub struct Vst3Blacklist {
 
 impl Default for Vst3Blacklist {
     fn default() -> Self {
-        Self {
-            version: 1,
-            entries: Vec::new(),
-        }
+        Self { version: 1, entries: Vec::new() }
     }
 }
 
@@ -61,10 +58,7 @@ impl Vst3Blacklist {
         let Ok(bytes) = fs::read(path) else {
             return Self::default();
         };
-        serde_json::from_slice::<Self>(&bytes)
-            .ok()
-            .filter(|b| b.version == 1)
-            .unwrap_or_default()
+        serde_json::from_slice::<Self>(&bytes).ok().filter(|b| b.version == 1).unwrap_or_default()
     }
 
     /// Saves the blacklist atomically to `path`.
@@ -80,27 +74,16 @@ impl Vst3Blacklist {
     /// the recorded canonical path, byte size, and live modification timestamp.
     pub fn is_blocked(&self, plugin_path: &Path) -> Option<&BlacklistEntry> {
         let (binary_path, size, mtime) = binary_fingerprint(plugin_path)?;
-        self.entries.iter().find(|entry| {
-            entry.binary_path == binary_path
-                && entry.binary_size == size
-                && entry.modified_nanos == mtime
-        })
+        self.entries.iter().find(|entry| entry.binary_path == binary_path && entry.binary_size == size && entry.modified_nanos == mtime)
     }
 
     /// Records (or updates) a failure entry keyed on `plugin_path`'s inner binary.
     pub fn record_failure(&mut self, plugin_path: &Path, reason: String) {
-        let Some((binary_path, binary_size, modified_nanos)) = binary_fingerprint(plugin_path)
-        else {
+        let Some((binary_path, binary_size, modified_nanos)) = binary_fingerprint(plugin_path) else {
             return;
         };
         self.entries.retain(|entry| entry.binary_path != binary_path);
-        self.entries.push(BlacklistEntry {
-            plugin_path: plugin_path.to_path_buf(),
-            binary_path,
-            binary_size,
-            modified_nanos,
-            reason,
-        });
+        self.entries.push(BlacklistEntry { plugin_path: plugin_path.to_path_buf(), binary_path, binary_size, modified_nanos, reason });
     }
 
     pub fn clear(&mut self) {
@@ -111,10 +94,7 @@ impl Vst3Blacklist {
 /// Normalizes a 32-hex-digit UID string (stripping braces, hyphens, and whitespace)
 /// into uppercase 32-character canonical hex.
 pub fn canonicalize_vst3_uid(raw: &str) -> Option<String> {
-    let hex: String = raw
-        .chars()
-        .filter(|c| !c.is_ascii_whitespace() && *c != '-' && *c != '{' && *c != '}')
-        .collect();
+    let hex: String = raw.chars().filter(|c| !c.is_ascii_whitespace() && *c != '-' && *c != '{' && *c != '}').collect();
     if hex.len() != 32 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
@@ -197,19 +177,11 @@ impl std::error::Error for ScanError {}
 pub fn default_vst3_dirs() -> Vec<PathBuf> {
     #[cfg(target_os = "windows")]
     {
-        let common = std::env::var_os("CommonProgramFiles")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Common Files"));
+        let common = std::env::var_os("CommonProgramFiles").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Common Files"));
         let mut dirs = vec![common.join("VST3")];
         if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
-            let per_user = PathBuf::from(local_app_data)
-                .join("Programs")
-                .join("Common")
-                .join("VST3");
-            if !dirs.iter().any(|d| {
-                d.to_string_lossy()
-                    .eq_ignore_ascii_case(&per_user.to_string_lossy())
-            }) {
+            let per_user = PathBuf::from(local_app_data).join("Programs").join("Common").join("VST3");
+            if !dirs.iter().any(|d| d.to_string_lossy().eq_ignore_ascii_case(&per_user.to_string_lossy())) {
                 dirs.push(per_user);
             }
         }
@@ -227,10 +199,7 @@ pub fn default_vst3_dirs() -> Vec<PathBuf> {
 
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let mut dirs = vec![
-            PathBuf::from("/usr/lib/vst3"),
-            PathBuf::from("/usr/local/lib/vst3"),
-        ];
+        let mut dirs = vec![PathBuf::from("/usr/lib/vst3"), PathBuf::from("/usr/local/lib/vst3")];
         if let Some(home) = std::env::var_os("HOME") {
             dirs.push(PathBuf::from(home).join(".vst3"));
         }
@@ -249,10 +218,7 @@ pub fn resolve_vst3_binary(plugin_path: &Path) -> Option<PathBuf> {
     }
 
     let contents = plugin_path.join("Contents");
-    let stem = plugin_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default();
+    let stem = plugin_path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
 
     #[cfg(target_os = "windows")]
     let arch_dirs: &[&str] = {
@@ -312,10 +278,7 @@ pub fn resolve_vst3_binary(plugin_path: &Path) -> Option<PathBuf> {
                 for entry in entries.flatten() {
                     let path = entry.path();
                     if entry.file_type().is_ok_and(|ft| ft.is_file())
-                        && path
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .is_some_and(|e| e.eq_ignore_ascii_case("vst3"))
+                        && path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("vst3"))
                     {
                         return Some(path);
                     }
@@ -344,11 +307,7 @@ pub fn resolve_vst3_binary(plugin_path: &Path) -> Option<PathBuf> {
             if let Ok(entries) = fs::read_dir(&dir) {
                 for entry in entries.flatten() {
                     let path = entry.path();
-                    if entry.file_type().is_ok_and(|ft| ft.is_file())
-                        && path
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .is_some_and(|e| e.eq_ignore_ascii_case("so"))
+                    if entry.file_type().is_ok_and(|ft| ft.is_file()) && path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("so"))
                     {
                         return Some(path);
                     }
@@ -368,11 +327,7 @@ pub fn binary_fingerprint(plugin_path: &Path) -> Option<(PathBuf, u64, u128)> {
         return None;
     }
     let canonical = fs::canonicalize(&binary_path).unwrap_or(binary_path);
-    let modified_nanos = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_nanos());
+    let modified_nanos = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
     Some((canonical, meta.len(), modified_nanos))
 }
 
@@ -383,13 +338,7 @@ pub fn binary_fingerprint(plugin_path: &Path) -> Option<(PathBuf, u64, u128)> {
 /// explicit `Vendor`, and filters to `Audio Module Class` entries with `Instrument` or `Fx`.
 pub fn try_scan_moduleinfo(plugin_path: &Path) -> Option<Vec<Vst3PluginInfo>> {
     resolve_vst3_binary(plugin_path)?;
-    let candidates = [
-        plugin_path
-            .join("Contents")
-            .join("Resources")
-            .join("moduleinfo.json"),
-        plugin_path.join("Contents").join("moduleinfo.json"),
-    ];
+    let candidates = [plugin_path.join("Contents").join("Resources").join("moduleinfo.json"), plugin_path.join("Contents").join("moduleinfo.json")];
     let info_path = candidates.into_iter().find(|p| p.is_file())?;
     let meta = fs::metadata(&info_path).ok()?;
     if meta.len() > MAX_MODULEINFO_BYTES {
@@ -398,12 +347,7 @@ pub fn try_scan_moduleinfo(plugin_path: &Path) -> Option<Vec<Vst3PluginInfo>> {
     let raw = fs::read_to_string(&info_path).ok()?;
     let root: serde_json::Value = serde_json::from_str(&raw).ok()?;
 
-    let factory_vendor = root
-        .get("Factory Info")
-        .and_then(|f| f.get("Vendor"))
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .unwrap_or("");
+    let factory_vendor = root.get("Factory Info").and_then(|f| f.get("Vendor")).and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
     let classes = root.get("Classes")?.as_array()?;
 
     let mut plugins = Vec::new();
@@ -419,12 +363,7 @@ pub fn try_scan_moduleinfo(plugin_path: &Path) -> Option<Vec<Vst3PluginInfo>> {
         if name.is_empty() {
             return None;
         }
-        let vendor = obj
-            .get("Vendor")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .unwrap_or(factory_vendor);
+        let vendor = obj.get("Vendor").and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).unwrap_or(factory_vendor);
 
         let (is_instrument, is_effect) = match obj.get("Sub Categories") {
             Some(serde_json::Value::Array(items)) => {
@@ -442,23 +381,13 @@ pub fn try_scan_moduleinfo(plugin_path: &Path) -> Option<Vec<Vst3PluginInfo>> {
                 }
                 (inst, fx)
             }
-            Some(serde_json::Value::String(text)) => (
-                has_subcategory(text, "Instrument"),
-                has_subcategory(text, "Fx"),
-            ),
+            Some(serde_json::Value::String(text)) => (has_subcategory(text, "Instrument"), has_subcategory(text, "Fx")),
             _ => (false, false),
         };
         if !is_instrument && !is_effect {
             continue;
         }
-        plugins.push(Vst3PluginInfo {
-            path: plugin_path.to_path_buf(),
-            uid,
-            name: name.to_string(),
-            vendor: vendor.to_string(),
-            is_instrument,
-            is_effect,
-        });
+        plugins.push(Vst3PluginInfo { path: plugin_path.to_path_buf(), uid, name: name.to_string(), vendor: vendor.to_string(), is_instrument, is_effect });
     }
 
     Some(plugins)
@@ -485,11 +414,7 @@ pub fn list_installed_vst3_in(roots: &[PathBuf]) -> Vec<InstalledVst3> {
     let entries: Vec<(String, PathBuf)> = paths
         .into_iter()
         .map(|path| {
-            let stem = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("VST3")
-                .to_string();
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("VST3").to_string();
             *counts.entry(stem.to_lowercase()).or_insert(0) += 1;
             (stem, path)
         })
@@ -512,12 +437,7 @@ pub fn list_installed_vst3_in(roots: &[PathBuf]) -> Vec<InstalledVst3> {
         })
         .collect();
 
-    result.sort_by(|a, b| {
-        a.label
-            .to_lowercase()
-            .cmp(&b.label.to_lowercase())
-            .then_with(|| a.path.cmp(&b.path))
-    });
+    result.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()).then_with(|| a.path.cmp(&b.path)));
     result
 }
 
@@ -566,9 +486,7 @@ fn walk_dir_depth(dir: &Path, found: &mut BTreeSet<PathBuf>, depth: usize) {
 }
 
 fn is_vst3_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("vst3"))
+    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("vst3"))
 }
 
 /// Parses a single stdout line from `dawsu_vst3_host --scan`.
@@ -611,9 +529,7 @@ pub fn parse_scan_line(plugin_path: &Path, raw_line: &str) -> Result<Option<Vst3
 }
 
 fn has_subcategory(subcategories: &str, needle: &str) -> bool {
-    subcategories
-        .split('|')
-        .any(|token| token.trim().eq_ignore_ascii_case(needle))
+    subcategories.split('|').any(|token| token.trim().eq_ignore_ascii_case(needle))
 }
 
 /// Parses the full stdout of `dawsu_vst3_host --scan <plugin.vst3>`.
@@ -675,9 +591,7 @@ pub fn scan_plugin(host_executable: &Path, plugin_path: &Path) -> Result<Vec<Vst
                     let _ = child.wait();
                     let _ = stdout_thread.join();
                     let _ = stderr_thread.join();
-                    return Err(ScanError::HostReported(
-                        "Plugin scan timed out after 10 seconds.".to_string(),
-                    ));
+                    return Err(ScanError::HostReported("Plugin scan timed out after 10 seconds.".to_string()));
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -697,10 +611,7 @@ pub fn scan_plugin(host_executable: &Path, plugin_path: &Path) -> Result<Vec<Vst
     let stdout = String::from_utf8_lossy(&stdout_bytes);
     let parsed = parse_scan_output(plugin_path, &stdout)?;
     if !status.success() {
-        return Err(ScanError::HostExited {
-            code: status.code(),
-            stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
-        });
+        return Err(ScanError::HostExited { code: status.code(), stderr: String::from_utf8_lossy(&stderr_bytes).into_owned() });
     }
     Ok(parsed)
 }
@@ -711,10 +622,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn make_temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("dawsu-vst3-scan-{label}-{nanos}"));
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -734,11 +642,7 @@ mod tests {
         let vendor_dir = root.join("FabFilter");
         let fx_bundle = vendor_dir.join("Pro-Q 3.vst3");
         fs::create_dir_all(fx_bundle.join("Contents").join("x86_64-win")).unwrap();
-        fs::write(
-            fx_bundle.join("Contents").join("x86_64-win").join("Pro-Q 3.vst3"),
-            b"binary",
-        )
-        .unwrap();
+        fs::write(fx_bundle.join("Contents").join("x86_64-win").join("Pro-Q 3.vst3"), b"binary").unwrap();
         let flat_plugin = vendor_dir.join("LegacySynth.VST3");
         fs::write(&flat_plugin, b"flat-dll").unwrap();
 
@@ -752,10 +656,7 @@ mod tests {
         assert!(found.contains(&bundle));
         assert!(found.contains(&fx_bundle));
         assert!(found.contains(&flat_plugin));
-        assert!(
-            !found.iter().any(|p| p.to_string_lossy().contains("Contents")),
-            "nested bundle binary should be skipped: {found:?}"
-        );
+        assert!(!found.iter().any(|p| p.to_string_lossy().contains("Contents")), "nested bundle binary should be skipped: {found:?}");
     }
 
     #[test]
@@ -792,10 +693,7 @@ CLASS\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1\tHybridBox\tAcme\tInstrument|Fx|Sampler\
     fn reports_error_and_malformed_scan_lines() {
         let path = Path::new("/plugins/Broken.vst3");
         let err = parse_scan_output(path, "ERROR\tFailed to load module\n").unwrap_err();
-        assert_eq!(
-            err,
-            ScanError::HostReported("Failed to load module".to_string())
-        );
+        assert_eq!(err, ScanError::HostReported("Failed to load module".to_string()));
 
         let err = parse_scan_line(path, "CLASS\tonly-two-fields").unwrap_err();
         assert!(matches!(err, ScanError::MalformedLine(_)));
@@ -803,17 +701,10 @@ CLASS\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1\tHybridBox\tAcme\tInstrument|Fx|Sampler\
 
     #[test]
     fn lists_installed_vst3s_sorted_and_disambiguates_duplicates() {
-        let root = std::env::temp_dir().join(format!(
-            "dawsu-vst3-installed-test-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("dawsu-vst3-installed-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("GGD Matt Garstka.vst3/Contents/x86_64-win")).unwrap();
-        fs::write(
-            root.join("GGD Matt Garstka.vst3/Contents/x86_64-win/GGD Matt Garstka.vst3"),
-            b"bin",
-        )
-        .unwrap();
+        fs::write(root.join("GGD Matt Garstka.vst3/Contents/x86_64-win/GGD Matt Garstka.vst3"), b"bin").unwrap();
         fs::create_dir_all(root.join("VendorA")).unwrap();
         fs::create_dir_all(root.join("VendorB")).unwrap();
         fs::write(root.join("VendorA/Drums.vst3"), b"a").unwrap();
@@ -864,28 +755,18 @@ CLASS\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1\tHybridBox\tAcme\tInstrument|Fx|Sampler\
                 }
             ]
         });
-        fs::write(
-            resources.join("moduleinfo.json"),
-            serde_json::to_vec_pretty(&moduleinfo).unwrap(),
-        )
-        .unwrap();
+        fs::write(resources.join("moduleinfo.json"), serde_json::to_vec_pretty(&moduleinfo).unwrap()).unwrap();
 
         // Missing inner platform binary: must NEVER register from moduleinfo.json alone.
         assert!(try_scan_moduleinfo(&bundle).is_none());
 
         // Create matching inner binary for the active OS/architecture.
         #[cfg(target_os = "windows")]
-        let inner = bundle
-            .join("Contents")
-            .join("x86_64-win")
-            .join("Vital.vst3");
+        let inner = bundle.join("Contents").join("x86_64-win").join("Vital.vst3");
         #[cfg(target_os = "macos")]
         let inner = bundle.join("Contents").join("MacOS").join("Vital");
         #[cfg(all(unix, not(target_os = "macos")))]
-        let inner = bundle
-            .join("Contents")
-            .join("x86_64-linux")
-            .join("Vital.so");
+        let inner = bundle.join("Contents").join("x86_64-linux").join("Vital.so");
 
         fs::create_dir_all(inner.parent().unwrap()).unwrap();
         fs::write(&inner, b"pe-binary").unwrap();
@@ -908,17 +789,11 @@ CLASS\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1\tHybridBox\tAcme\tInstrument|Fx|Sampler\
         let root = make_temp_dir("blacklist");
         let bundle = root.join("CrashingSynth.vst3");
         #[cfg(target_os = "windows")]
-        let inner = bundle
-            .join("Contents")
-            .join("x86_64-win")
-            .join("CrashingSynth.vst3");
+        let inner = bundle.join("Contents").join("x86_64-win").join("CrashingSynth.vst3");
         #[cfg(target_os = "macos")]
         let inner = bundle.join("Contents").join("MacOS").join("CrashingSynth");
         #[cfg(all(unix, not(target_os = "macos")))]
-        let inner = bundle
-            .join("Contents")
-            .join("x86_64-linux")
-            .join("CrashingSynth.so");
+        let inner = bundle.join("Contents").join("x86_64-linux").join("CrashingSynth.so");
         fs::create_dir_all(inner.parent().unwrap()).unwrap();
         fs::write(&inner, b"v1-binary").unwrap();
 
@@ -935,27 +810,18 @@ CLASS\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1\tHybridBox\tAcme\tInstrument|Fx|Sampler\
         std::thread::sleep(std::time::Duration::from_millis(40));
         fs::write(&inner, b"v2-fixed-binary-larger").unwrap();
 
-        assert!(
-            loaded.is_blocked(&bundle).is_none(),
-            "updating inner binary must invalidate stale blacklist entry"
-        );
+        assert!(loaded.is_blocked(&bundle).is_none(), "updating inner binary must invalidate stale blacklist entry");
         let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn tuid_com_and_canonical_round_trip_and_equivalence() {
-        let raw = [
-            0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE,
-            0xFF, 0x00,
-        ];
+        let raw = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x00];
         let canonical = tuid_bytes_to_canonical_hex(&raw);
         assert_eq!(canonical, "112233445566778899AABBCCDDEEFF00");
         let com_hex = canonical_hex_to_com_guid_hex(&canonical).unwrap();
         assert_eq!(com_hex, "443322116655887799AABBCCDDEEFF00");
-        assert_eq!(
-            com_guid_hex_to_canonical_hex(&com_hex).unwrap(),
-            canonical
-        );
+        assert_eq!(com_guid_hex_to_canonical_hex(&com_hex).unwrap(), canonical);
         assert!(uids_equivalent(&canonical, &com_hex));
         assert!(uids_equivalent("{44332211-6655-8877-99AA-BBCCDDEEFF00}", &canonical));
     }

@@ -225,13 +225,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
     let modal = egui::Modal::new(egui::Id::unique("command-palette"))
         .backdrop_color(egui::Color32::from_rgba_unmultiplied(0, 0, 0, 143))
         .area(egui::Area::new(egui::Id::unique("command-palette-area")).anchor(egui::Align2::CENTER_TOP, [0.0, top_y]))
-        .frame(
-            egui::Frame::new()
-                .fill(p.panel)
-                .stroke(egui::Stroke::new(1.0, p.border))
-                .corner_radius(8)
-                .inner_margin(0),
-        )
+        .frame(egui::Frame::new().fill(p.panel).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(8).inner_margin(0))
         .show(ctx, |ui| {
             let width = 560.0f32.min((screen.width() - 40.0).max(320.0));
             ui.set_width(width);
@@ -277,19 +271,26 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
             let sr = search_resp.response.rect;
             ui.painter().line_segment([egui::pos2(sr.left(), sr.bottom() - 0.5), egui::pos2(sr.right(), sr.bottom() - 0.5)], egui::Stroke::new(1.0, p.border));
 
-            // Command list (padding 6, gap 2, 34 px rows, active #084266 + 1 px #5ac8fa + 6x6 dot).
+            // Command list (padding 6, gap 2, 34 px rows, active accent-tinted panel + 1 px #5ac8fa + 6x6 dot).
             egui::Frame::NONE.inner_margin(egui::Margin::same(6)).show(ui, |ui| {
                 ui.set_width((width - 12.0).max(160.0));
                 egui::ScrollArea::vertical().max_height(list_max_h).auto_shrink([false, true]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     let row_w = ui.available_width();
-                    let active_bg = egui::Color32::from_rgb(0x08, 0x42, 0x66);
+                    let active_bg = active_row_fill(&p);
+                    let active_group = crate::schemes::readable_ink(active_bg, &[p.muted, p.secondary, p.text]);
                     for (i, entry) in ranked.iter().take(40).enumerate() {
                         let active = i == palette.selected;
                         let is_recent = palette.recent.contains(&entry.id);
                         let (rect, resp) = ui.allocate_exact_size(egui::vec2(row_w, 34.0), egui::Sense::click());
                         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, &entry.label));
-                        let fill = if active { active_bg } else if resp.hovered() { p.hover } else { egui::Color32::TRANSPARENT };
+                        let fill = if active {
+                            active_bg
+                        } else if resp.hovered() {
+                            p.hover
+                        } else {
+                            egui::Color32::TRANSPARENT
+                        };
                         let stroke = if active { egui::Stroke::new(1.0, p.accent) } else { egui::Stroke::NONE };
                         let painter = ui.painter();
                         if fill != egui::Color32::TRANSPARENT || active {
@@ -300,26 +301,30 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
                             painter.circle_filled(egui::pos2(x + 3.0, rect.center().y), 3.0, p.accent);
                             x += 12.0;
                         }
-                        let label_g = painter.layout_no_wrap(entry.label.clone(), egui::FontId::proportional(13.0), p.text);
-                        painter.galley(egui::pos2(x, rect.center().y - label_g.size().y * 0.5), label_g.clone(), p.text);
+                        let label_ink = if active { crate::schemes::text_on(p.text, active_bg) } else { p.text };
+                        let label_g = painter.layout_no_wrap(entry.label.clone(), egui::FontId::proportional(13.0), label_ink);
+                        painter.galley(egui::pos2(x, rect.center().y - label_g.size().y * 0.5), label_g.clone(), label_ink);
                         x += label_g.size().x + 8.0;
                         if is_recent {
-                            let bg = painter.layout_no_wrap("Recent".into(), crate::theme::semibold(10.0), p.accent);
+                            let recent_ink = crate::schemes::text_on(p.accent, p.control);
+                            let bg = painter.layout_no_wrap("Recent".into(), crate::theme::semibold(10.0), recent_ink);
                             let pr = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 9.0), egui::vec2(bg.size().x + 12.0, 18.0));
                             painter.rect_filled(pr, egui::CornerRadius::same(9), p.control);
-                            painter.galley(egui::pos2(pr.center().x - bg.size().x * 0.5, pr.center().y - bg.size().y * 0.5), bg, p.accent);
+                            painter.galley(egui::pos2(pr.center().x - bg.size().x * 0.5, pr.center().y - bg.size().y * 0.5), bg, recent_ink);
                         }
                         let mut rx = rect.right() - 10.0;
                         if let Some(key) = entry.keys.first().filter(|k| !k.is_empty()) {
                             let kg = painter.layout_no_wrap(key.clone(), egui::FontId::monospace(11.0), p.secondary);
-                            let kr = egui::Rect::from_min_size(egui::pos2(rx - kg.size().x - 12.0, rect.center().y - 10.0), egui::vec2(kg.size().x + 12.0, 20.0));
+                            let kr =
+                                egui::Rect::from_min_size(egui::pos2(rx - kg.size().x - 12.0, rect.center().y - 10.0), egui::vec2(kg.size().x + 12.0, 20.0));
                             painter.rect(kr, egui::CornerRadius::same(4), p.canvas, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
                             painter.galley(egui::pos2(kr.center().x - kg.size().x * 0.5, kr.center().y - kg.size().y * 0.5), kg, p.secondary);
                             rx = kr.left() - 8.0;
                         }
-                        let gg = painter.layout_no_wrap(entry.group.clone(), egui::FontId::proportional(11.0), p.muted);
+                        let group_ink = if active { active_group } else { p.muted };
+                        let gg = painter.layout_no_wrap(entry.group.clone(), egui::FontId::proportional(11.0), group_ink);
                         if rx - gg.size().x > x + 8.0 {
-                            painter.galley(egui::pos2(rx - gg.size().x, rect.center().y - gg.size().y * 0.5), gg, p.muted);
+                            painter.galley(egui::pos2(rx - gg.size().x, rect.center().y - gg.size().y * 0.5), gg, group_ink);
                         }
                         if active && (up || down) {
                             resp.scroll_to_me(None);
@@ -358,20 +363,54 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
     }
 }
 
+/// The active command row: the panel tinted toward the scheme's accent (Obsidian: close to #084266).
+fn active_row_fill(p: &crate::theme::Palette) -> egui::Color32 {
+    p.panel.lerp_to_gamma(p.accent, 0.3)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn contrast(a: egui::Color32, b: egui::Color32) -> f32 {
+        let lum = |c: egui::Color32| {
+            let lin = |v: u8| {
+                let v = f32::from(v) / 255.0;
+                if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+        };
+        let (la, lb) = (lum(a), lum(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    /// The 11 px group label on the active row reads at 4.5:1 in every scheme (was 3.70:1 on #084266).
+    #[test]
+    fn the_active_row_group_label_is_readable_in_every_scheme() {
+        for (scheme, _, _) in crate::schemes::SCHEMES {
+            let p = crate::schemes::native_palette(&crate::schemes::ColorConfig { scheme: scheme.into(), ..Default::default() });
+            let fill = active_row_fill(&p);
+            let ink = crate::schemes::readable_ink(fill, &[p.muted, p.secondary, p.text]);
+            assert!(contrast(ink, fill) >= 4.5, "{scheme}: group {ink:?} on active row {fill:?}");
+            assert!(contrast(p.text, fill) >= 4.5, "{scheme}: label {:?} on active row {fill:?}", p.text);
+        }
+    }
 
     /// `filterAndRank` with recent commands and `recordRecent`, recorded with Node.
     #[test]
     fn recent_commands_rank_as_the_js_does() {
         let c: serde_json::Value = serde_json::from_str(include_str!("cases/palette-recent.json")).unwrap();
-        let entries: Vec<Entry> = c["entries"].as_array().unwrap().iter().map(|e| Entry {
-            id: e["id"].as_str().unwrap().into(),
-            label: e["label"].as_str().unwrap().into(),
-            group: e["group"].as_str().unwrap().into(),
-            keys: e["shortcuts"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().into()).collect(),
-        }).collect();
+        let entries: Vec<Entry> = c["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| Entry {
+                id: e["id"].as_str().unwrap().into(),
+                label: e["label"].as_str().unwrap().into(),
+                group: e["group"].as_str().unwrap().into(),
+                keys: e["shortcuts"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().into()).collect(),
+            })
+            .collect();
         for x in c["cases"].as_array().unwrap() {
             let recent: Vec<String> = x[0].as_array().unwrap().iter().map(|r| r.as_str().unwrap().into()).collect();
             let got: Vec<&str> = rank(&entries, x[1].as_str().unwrap(), &recent).iter().map(|e| e.id.as_str()).collect();
@@ -398,12 +437,15 @@ mod tests {
 
     #[test]
     fn ranking_puts_the_best_match_first() {
-        let entries: Vec<Entry> = ENTRIES.iter().map(|(label, group, keys)| Entry {
-            id: label.to_string(),
-            label: label.to_string(),
-            group: group.to_string(),
-            keys: keys.iter().map(|k| k.to_string()).collect(),
-        }).collect();
+        let entries: Vec<Entry> = ENTRIES
+            .iter()
+            .map(|(label, group, keys)| Entry {
+                id: label.to_string(),
+                label: label.to_string(),
+                group: group.to_string(),
+                keys: keys.iter().map(|k| k.to_string()).collect(),
+            })
+            .collect();
         let ranked: Vec<&str> = rank(&entries, "save", &[]).iter().map(|e| e.label.as_str()).collect();
         assert_eq!(ranked.first(), Some(&"Save"));
         assert_eq!(rank(&entries, "", &[]).len(), entries.len(), "an empty query lists everything");
@@ -411,6 +453,380 @@ mod tests {
     }
 
     type Case = (usize, &'static str, i64);
-    const ENTRIES: [(&str, &str, &[&str]); 12] = [("Open map…", "File", &["Ctrl+O"]), ("Save", "File", &["Ctrl+S"]), ("Undo", "Edit", &["Ctrl+Z"]), ("Select all", "Edit", &["Ctrl+A"]), ("Delete", "Edit", &["Delete"]), ("Play or pause", "Playback", &["Space"]), ("Go to start", "Playback", &["Home"]), ("Add bookmark", "Map", &["Ctrl+B"]), ("Drum hit detection…", "Map", &[]), ("Zoom in", "View", &["Ctrl+="]), ("Show/hide object lines", "View", &[]), ("Snap · 1/4", "Tool", &["Alt+4"])];
-    const CASES: [Case; 360] = [(0, "", 1), (0, "save", 0), (0, "Save", 0), (0, "sa", 0), (0, "undo", 0), (0, "un", 0), (0, "ctrl+z", 0), (0, "ctrlz", 0), (0, "z", 0), (0, "play", 0), (0, "p p", 559), (0, "bookmark", 0), (0, "add book", 0), (0, "drum", 0), (0, "hit det", 0), (0, "zoom", 0), (0, "zm", 0), (0, "obj", 0), (0, "lines", 0), (0, "edit", 0), (0, "view", 0), (0, "file", 380), (0, "1/4", 0), (0, "snap 1", 0), (0, "xyz", 0), (0, "space", 0), (0, "go st", 0), (0, "all", 0), (0, "·", 0), (0, "…", 652), (1, "", 1), (1, "save", 1400), (1, "Save", 1400), (1, "sa", 1076), (1, "undo", 0), (1, "un", 0), (1, "ctrl+z", 0), (1, "ctrlz", 0), (1, "z", 0), (1, "play", 0), (1, "p p", 0), (1, "bookmark", 0), (1, "add book", 0), (1, "drum", 0), (1, "hit det", 0), (1, "zoom", 0), (1, "zm", 0), (1, "obj", 0), (1, "lines", 0), (1, "edit", 0), (1, "view", 0), (1, "file", 380), (1, "1/4", 0), (1, "snap 1", 0), (1, "xyz", 0), (1, "space", 0), (1, "go st", 0), (1, "all", 0), (1, "·", 0), (1, "…", 0), (2, "", 1), (2, "save", 0), (2, "Save", 0), (2, "sa", 0), (2, "undo", 1400), (2, "un", 1076), (2, "ctrl+z", 460), (2, "ctrlz", 410), (2, "z", 410), (2, "play", 0), (2, "p p", 0), (2, "bookmark", 0), (2, "add book", 0), (2, "drum", 0), (2, "hit det", 0), (2, "zoom", 0), (2, "zm", 0), (2, "obj", 0), (2, "lines", 0), (2, "edit", 380), (2, "view", 0), (2, "file", 0), (2, "1/4", 0), (2, "snap 1", 0), (2, "xyz", 0), (2, "space", 0), (2, "go st", 0), (2, "all", 0), (2, "·", 0), (2, "…", 0), (3, "", 1), (3, "save", 0), (3, "Save", 0), (3, "sa", 60), (3, "undo", 0), (3, "un", 0), (3, "ctrl+z", 0), (3, "ctrlz", 0), (3, "z", 0), (3, "play", 0), (3, "p p", 0), (3, "bookmark", 0), (3, "add book", 0), (3, "drum", 0), (3, "hit det", 0), (3, "zoom", 0), (3, "zm", 0), (3, "obj", 0), (3, "lines", 0), (3, "edit", 380), (3, "view", 0), (3, "file", 0), (3, "1/4", 0), (3, "snap 1", 0), (3, "xyz", 0), (3, "space", 0), (3, "go st", 0), (3, "all", 813), (3, "·", 0), (3, "…", 0), (4, "", 1), (4, "save", 0), (4, "Save", 0), (4, "sa", 0), (4, "undo", 0), (4, "un", 0), (4, "ctrl+z", 0), (4, "ctrlz", 0), (4, "z", 0), (4, "play", 0), (4, "p p", 0), (4, "bookmark", 0), (4, "add book", 0), (4, "drum", 0), (4, "hit det", 0), (4, "zoom", 0), (4, "zm", 0), (4, "obj", 0), (4, "lines", 0), (4, "edit", 380), (4, "view", 0), (4, "file", 0), (4, "1/4", 0), (4, "snap 1", 0), (4, "xyz", 0), (4, "space", 0), (4, "go st", 0), (4, "all", 0), (4, "·", 0), (4, "…", 0), (5, "", 1), (5, "save", 0), (5, "Save", 0), (5, "sa", 0), (5, "undo", 0), (5, "un", 0), (5, "ctrl+z", 0), (5, "ctrlz", 0), (5, "z", 0), (5, "play", 1067), (5, "p p", 847), (5, "bookmark", 0), (5, "add book", 0), (5, "drum", 0), (5, "hit det", 0), (5, "zoom", 0), (5, "zm", 0), (5, "obj", 0), (5, "lines", 0), (5, "edit", 0), (5, "view", 0), (5, "file", 0), (5, "1/4", 0), (5, "snap 1", 0), (5, "xyz", 0), (5, "space", 460), (5, "go st", 0), (5, "all", 0), (5, "·", 0), (5, "…", 0), (6, "", 1), (6, "save", 0), (6, "Save", 0), (6, "sa", 40), (6, "undo", 0), (6, "un", 0), (6, "ctrl+z", 0), (6, "ctrlz", 0), (6, "z", 0), (6, "play", 340), (6, "p p", 340), (6, "bookmark", 0), (6, "add book", 0), (6, "drum", 0), (6, "hit det", 0), (6, "zoom", 0), (6, "zm", 0), (6, "obj", 0), (6, "lines", 0), (6, "edit", 0), (6, "view", 0), (6, "file", 0), (6, "1/4", 0), (6, "snap 1", 0), (6, "xyz", 0), (6, "space", 0), (6, "go st", 782), (6, "all", 0), (6, "·", 0), (6, "…", 0), (7, "", 1), (7, "save", 0), (7, "Save", 0), (7, "sa", 0), (7, "undo", 0), (7, "un", 0), (7, "ctrl+z", 0), (7, "ctrlz", 0), (7, "z", 0), (7, "play", 0), (7, "p p", 300), (7, "bookmark", 816), (7, "add book", 1002), (7, "drum", 0), (7, "hit det", 0), (7, "zoom", 0), (7, "zm", 0), (7, "obj", 0), (7, "lines", 0), (7, "edit", 0), (7, "view", 0), (7, "file", 0), (7, "1/4", 0), (7, "snap 1", 0), (7, "xyz", 0), (7, "space", 0), (7, "go st", 0), (7, "all", 0), (7, "·", 0), (7, "…", 0), (8, "", 1), (8, "save", 0), (8, "Save", 0), (8, "sa", 0), (8, "undo", 0), (8, "un", 40), (8, "ctrl+z", 0), (8, "ctrlz", 0), (8, "z", 0), (8, "play", 0), (8, "p p", 300), (8, "bookmark", 0), (8, "add book", 0), (8, "drum", 1061), (8, "hit det", 813), (8, "zoom", 0), (8, "zm", 0), (8, "obj", 0), (8, "lines", 0), (8, "edit", 0), (8, "view", 0), (8, "file", 0), (8, "1/4", 0), (8, "snap 1", 0), (8, "xyz", 0), (8, "space", 0), (8, "go st", 0), (8, "all", 0), (8, "·", 0), (8, "…", 642), (9, "", 1), (9, "save", 0), (9, "Save", 0), (9, "sa", 0), (9, "undo", 0), (9, "un", 0), (9, "ctrl+z", 0), (9, "ctrlz", 0), (9, "z", 1073), (9, "play", 0), (9, "p p", 0), (9, "bookmark", 0), (9, "add book", 0), (9, "drum", 0), (9, "hit det", 0), (9, "zoom", 1073), (9, "zm", 46), (9, "obj", 0), (9, "lines", 0), (9, "edit", 0), (9, "view", 380), (9, "file", 0), (9, "1/4", 0), (9, "snap 1", 0), (9, "xyz", 0), (9, "space", 0), (9, "go st", 0), (9, "all", 0), (9, "·", 0), (9, "…", 0), (10, "", 1), (10, "save", 0), (10, "Save", 0), (10, "sa", 0), (10, "undo", 0), (10, "un", 0), (10, "ctrl+z", 0), (10, "ctrlz", 0), (10, "z", 0), (10, "play", 0), (10, "p p", 0), (10, "bookmark", 0), (10, "add book", 0), (10, "drum", 0), (10, "hit det", 43), (10, "zoom", 0), (10, "zm", 0), (10, "obj", 810), (10, "lines", 803), (10, "edit", 0), (10, "view", 380), (10, "file", 0), (10, "1/4", 0), (10, "snap 1", 0), (10, "xyz", 0), (10, "space", 0), (10, "go st", 0), (10, "all", 0), (10, "·", 0), (10, "…", 0), (11, "", 1), (11, "save", 0), (11, "Save", 0), (11, "sa", 46), (11, "undo", 0), (11, "un", 0), (11, "ctrl+z", 0), (11, "ctrlz", 0), (11, "z", 0), (11, "play", 0), (11, "p p", 557), (11, "bookmark", 0), (11, "add book", 0), (11, "drum", 0), (11, "hit det", 0), (11, "zoom", 0), (11, "zm", 0), (11, "obj", 0), (11, "lines", 0), (11, "edit", 0), (11, "view", 0), (11, "file", 0), (11, "1/4", 813), (11, "snap 1", 782), (11, "xyz", 0), (11, "space", 0), (11, "go st", 0), (11, "all", 0), (11, "·", 815), (11, "…", 0)];
+    const ENTRIES: [(&str, &str, &[&str]); 12] = [
+        ("Open map…", "File", &["Ctrl+O"]),
+        ("Save", "File", &["Ctrl+S"]),
+        ("Undo", "Edit", &["Ctrl+Z"]),
+        ("Select all", "Edit", &["Ctrl+A"]),
+        ("Delete", "Edit", &["Delete"]),
+        ("Play or pause", "Playback", &["Space"]),
+        ("Go to start", "Playback", &["Home"]),
+        ("Add bookmark", "Map", &["Ctrl+B"]),
+        ("Drum hit detection…", "Map", &[]),
+        ("Zoom in", "View", &["Ctrl+="]),
+        ("Show/hide object lines", "View", &[]),
+        ("Snap · 1/4", "Tool", &["Alt+4"]),
+    ];
+    const CASES: [Case; 360] = [
+        (0, "", 1),
+        (0, "save", 0),
+        (0, "Save", 0),
+        (0, "sa", 0),
+        (0, "undo", 0),
+        (0, "un", 0),
+        (0, "ctrl+z", 0),
+        (0, "ctrlz", 0),
+        (0, "z", 0),
+        (0, "play", 0),
+        (0, "p p", 559),
+        (0, "bookmark", 0),
+        (0, "add book", 0),
+        (0, "drum", 0),
+        (0, "hit det", 0),
+        (0, "zoom", 0),
+        (0, "zm", 0),
+        (0, "obj", 0),
+        (0, "lines", 0),
+        (0, "edit", 0),
+        (0, "view", 0),
+        (0, "file", 380),
+        (0, "1/4", 0),
+        (0, "snap 1", 0),
+        (0, "xyz", 0),
+        (0, "space", 0),
+        (0, "go st", 0),
+        (0, "all", 0),
+        (0, "·", 0),
+        (0, "…", 652),
+        (1, "", 1),
+        (1, "save", 1400),
+        (1, "Save", 1400),
+        (1, "sa", 1076),
+        (1, "undo", 0),
+        (1, "un", 0),
+        (1, "ctrl+z", 0),
+        (1, "ctrlz", 0),
+        (1, "z", 0),
+        (1, "play", 0),
+        (1, "p p", 0),
+        (1, "bookmark", 0),
+        (1, "add book", 0),
+        (1, "drum", 0),
+        (1, "hit det", 0),
+        (1, "zoom", 0),
+        (1, "zm", 0),
+        (1, "obj", 0),
+        (1, "lines", 0),
+        (1, "edit", 0),
+        (1, "view", 0),
+        (1, "file", 380),
+        (1, "1/4", 0),
+        (1, "snap 1", 0),
+        (1, "xyz", 0),
+        (1, "space", 0),
+        (1, "go st", 0),
+        (1, "all", 0),
+        (1, "·", 0),
+        (1, "…", 0),
+        (2, "", 1),
+        (2, "save", 0),
+        (2, "Save", 0),
+        (2, "sa", 0),
+        (2, "undo", 1400),
+        (2, "un", 1076),
+        (2, "ctrl+z", 460),
+        (2, "ctrlz", 410),
+        (2, "z", 410),
+        (2, "play", 0),
+        (2, "p p", 0),
+        (2, "bookmark", 0),
+        (2, "add book", 0),
+        (2, "drum", 0),
+        (2, "hit det", 0),
+        (2, "zoom", 0),
+        (2, "zm", 0),
+        (2, "obj", 0),
+        (2, "lines", 0),
+        (2, "edit", 380),
+        (2, "view", 0),
+        (2, "file", 0),
+        (2, "1/4", 0),
+        (2, "snap 1", 0),
+        (2, "xyz", 0),
+        (2, "space", 0),
+        (2, "go st", 0),
+        (2, "all", 0),
+        (2, "·", 0),
+        (2, "…", 0),
+        (3, "", 1),
+        (3, "save", 0),
+        (3, "Save", 0),
+        (3, "sa", 60),
+        (3, "undo", 0),
+        (3, "un", 0),
+        (3, "ctrl+z", 0),
+        (3, "ctrlz", 0),
+        (3, "z", 0),
+        (3, "play", 0),
+        (3, "p p", 0),
+        (3, "bookmark", 0),
+        (3, "add book", 0),
+        (3, "drum", 0),
+        (3, "hit det", 0),
+        (3, "zoom", 0),
+        (3, "zm", 0),
+        (3, "obj", 0),
+        (3, "lines", 0),
+        (3, "edit", 380),
+        (3, "view", 0),
+        (3, "file", 0),
+        (3, "1/4", 0),
+        (3, "snap 1", 0),
+        (3, "xyz", 0),
+        (3, "space", 0),
+        (3, "go st", 0),
+        (3, "all", 813),
+        (3, "·", 0),
+        (3, "…", 0),
+        (4, "", 1),
+        (4, "save", 0),
+        (4, "Save", 0),
+        (4, "sa", 0),
+        (4, "undo", 0),
+        (4, "un", 0),
+        (4, "ctrl+z", 0),
+        (4, "ctrlz", 0),
+        (4, "z", 0),
+        (4, "play", 0),
+        (4, "p p", 0),
+        (4, "bookmark", 0),
+        (4, "add book", 0),
+        (4, "drum", 0),
+        (4, "hit det", 0),
+        (4, "zoom", 0),
+        (4, "zm", 0),
+        (4, "obj", 0),
+        (4, "lines", 0),
+        (4, "edit", 380),
+        (4, "view", 0),
+        (4, "file", 0),
+        (4, "1/4", 0),
+        (4, "snap 1", 0),
+        (4, "xyz", 0),
+        (4, "space", 0),
+        (4, "go st", 0),
+        (4, "all", 0),
+        (4, "·", 0),
+        (4, "…", 0),
+        (5, "", 1),
+        (5, "save", 0),
+        (5, "Save", 0),
+        (5, "sa", 0),
+        (5, "undo", 0),
+        (5, "un", 0),
+        (5, "ctrl+z", 0),
+        (5, "ctrlz", 0),
+        (5, "z", 0),
+        (5, "play", 1067),
+        (5, "p p", 847),
+        (5, "bookmark", 0),
+        (5, "add book", 0),
+        (5, "drum", 0),
+        (5, "hit det", 0),
+        (5, "zoom", 0),
+        (5, "zm", 0),
+        (5, "obj", 0),
+        (5, "lines", 0),
+        (5, "edit", 0),
+        (5, "view", 0),
+        (5, "file", 0),
+        (5, "1/4", 0),
+        (5, "snap 1", 0),
+        (5, "xyz", 0),
+        (5, "space", 460),
+        (5, "go st", 0),
+        (5, "all", 0),
+        (5, "·", 0),
+        (5, "…", 0),
+        (6, "", 1),
+        (6, "save", 0),
+        (6, "Save", 0),
+        (6, "sa", 40),
+        (6, "undo", 0),
+        (6, "un", 0),
+        (6, "ctrl+z", 0),
+        (6, "ctrlz", 0),
+        (6, "z", 0),
+        (6, "play", 340),
+        (6, "p p", 340),
+        (6, "bookmark", 0),
+        (6, "add book", 0),
+        (6, "drum", 0),
+        (6, "hit det", 0),
+        (6, "zoom", 0),
+        (6, "zm", 0),
+        (6, "obj", 0),
+        (6, "lines", 0),
+        (6, "edit", 0),
+        (6, "view", 0),
+        (6, "file", 0),
+        (6, "1/4", 0),
+        (6, "snap 1", 0),
+        (6, "xyz", 0),
+        (6, "space", 0),
+        (6, "go st", 782),
+        (6, "all", 0),
+        (6, "·", 0),
+        (6, "…", 0),
+        (7, "", 1),
+        (7, "save", 0),
+        (7, "Save", 0),
+        (7, "sa", 0),
+        (7, "undo", 0),
+        (7, "un", 0),
+        (7, "ctrl+z", 0),
+        (7, "ctrlz", 0),
+        (7, "z", 0),
+        (7, "play", 0),
+        (7, "p p", 300),
+        (7, "bookmark", 816),
+        (7, "add book", 1002),
+        (7, "drum", 0),
+        (7, "hit det", 0),
+        (7, "zoom", 0),
+        (7, "zm", 0),
+        (7, "obj", 0),
+        (7, "lines", 0),
+        (7, "edit", 0),
+        (7, "view", 0),
+        (7, "file", 0),
+        (7, "1/4", 0),
+        (7, "snap 1", 0),
+        (7, "xyz", 0),
+        (7, "space", 0),
+        (7, "go st", 0),
+        (7, "all", 0),
+        (7, "·", 0),
+        (7, "…", 0),
+        (8, "", 1),
+        (8, "save", 0),
+        (8, "Save", 0),
+        (8, "sa", 0),
+        (8, "undo", 0),
+        (8, "un", 40),
+        (8, "ctrl+z", 0),
+        (8, "ctrlz", 0),
+        (8, "z", 0),
+        (8, "play", 0),
+        (8, "p p", 300),
+        (8, "bookmark", 0),
+        (8, "add book", 0),
+        (8, "drum", 1061),
+        (8, "hit det", 813),
+        (8, "zoom", 0),
+        (8, "zm", 0),
+        (8, "obj", 0),
+        (8, "lines", 0),
+        (8, "edit", 0),
+        (8, "view", 0),
+        (8, "file", 0),
+        (8, "1/4", 0),
+        (8, "snap 1", 0),
+        (8, "xyz", 0),
+        (8, "space", 0),
+        (8, "go st", 0),
+        (8, "all", 0),
+        (8, "·", 0),
+        (8, "…", 642),
+        (9, "", 1),
+        (9, "save", 0),
+        (9, "Save", 0),
+        (9, "sa", 0),
+        (9, "undo", 0),
+        (9, "un", 0),
+        (9, "ctrl+z", 0),
+        (9, "ctrlz", 0),
+        (9, "z", 1073),
+        (9, "play", 0),
+        (9, "p p", 0),
+        (9, "bookmark", 0),
+        (9, "add book", 0),
+        (9, "drum", 0),
+        (9, "hit det", 0),
+        (9, "zoom", 1073),
+        (9, "zm", 46),
+        (9, "obj", 0),
+        (9, "lines", 0),
+        (9, "edit", 0),
+        (9, "view", 380),
+        (9, "file", 0),
+        (9, "1/4", 0),
+        (9, "snap 1", 0),
+        (9, "xyz", 0),
+        (9, "space", 0),
+        (9, "go st", 0),
+        (9, "all", 0),
+        (9, "·", 0),
+        (9, "…", 0),
+        (10, "", 1),
+        (10, "save", 0),
+        (10, "Save", 0),
+        (10, "sa", 0),
+        (10, "undo", 0),
+        (10, "un", 0),
+        (10, "ctrl+z", 0),
+        (10, "ctrlz", 0),
+        (10, "z", 0),
+        (10, "play", 0),
+        (10, "p p", 0),
+        (10, "bookmark", 0),
+        (10, "add book", 0),
+        (10, "drum", 0),
+        (10, "hit det", 43),
+        (10, "zoom", 0),
+        (10, "zm", 0),
+        (10, "obj", 810),
+        (10, "lines", 803),
+        (10, "edit", 0),
+        (10, "view", 380),
+        (10, "file", 0),
+        (10, "1/4", 0),
+        (10, "snap 1", 0),
+        (10, "xyz", 0),
+        (10, "space", 0),
+        (10, "go st", 0),
+        (10, "all", 0),
+        (10, "·", 0),
+        (10, "…", 0),
+        (11, "", 1),
+        (11, "save", 0),
+        (11, "Save", 0),
+        (11, "sa", 46),
+        (11, "undo", 0),
+        (11, "un", 0),
+        (11, "ctrl+z", 0),
+        (11, "ctrlz", 0),
+        (11, "z", 0),
+        (11, "play", 0),
+        (11, "p p", 557),
+        (11, "bookmark", 0),
+        (11, "add book", 0),
+        (11, "drum", 0),
+        (11, "hit det", 0),
+        (11, "zoom", 0),
+        (11, "zm", 0),
+        (11, "obj", 0),
+        (11, "lines", 0),
+        (11, "edit", 0),
+        (11, "view", 0),
+        (11, "file", 0),
+        (11, "1/4", 813),
+        (11, "snap 1", 782),
+        (11, "xyz", 0),
+        (11, "space", 0),
+        (11, "go st", 0),
+        (11, "all", 0),
+        (11, "·", 815),
+        (11, "…", 0),
+    ];
 }

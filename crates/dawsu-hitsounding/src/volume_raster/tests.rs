@@ -390,7 +390,8 @@ fn head_body_split_by_mapper_line_reports_too_close() {
 #[test]
 fn slider_repeat_and_tail_get_their_own_target() {
     let file = map(&[RED], &["256,192,1000,2,0,L|356:192,2,100"]);
-    let curve = VolumeEnvelope::new(vec![pt(1000, 90, CurveKind::Step), pt(1300, 60, CurveKind::Step), pt(1600, 30, CurveKind::Step), pt(1800, 30, CurveKind::Step)]);
+    let curve =
+        VolumeEnvelope::new(vec![pt(1000, 90, CurveKind::Step), pt(1300, 60, CurveKind::Step), pt(1600, 30, CurveKind::Step), pt(1800, 30, CurveKind::Step)]);
     let r = run(&file, &curve);
     let o = &objects(&r.file)[0];
     let s = o.slider.as_ref().unwrap();
@@ -444,7 +445,10 @@ fn inserted_line_copies_sample_set_index_velocity_meter_and_kiai() {
     let added: Vec<_> = r.file.timing_points().into_iter().filter(|t| !old.contains(&t.line())).collect();
     assert_eq!(added.len(), 1);
     let a = &added[0];
-    assert_eq!((a.time(), a.beat_length(), a.meter(), a.sample_set(), a.sample_index(), a.volume(), a.uninherited(), a.effects()), (1500.0, -50.0, Some(3), Some(3), Some(7), Some(40), false, Some(1)));
+    assert_eq!(
+        (a.time(), a.beat_length(), a.meter(), a.sample_set(), a.sample_index(), a.volume(), a.uninherited(), a.effects()),
+        (1500.0, -50.0, Some(3), Some(3), Some(7), Some(40), false, Some(1))
+    );
 }
 
 #[test]
@@ -494,7 +498,10 @@ fn untouched_lines_stay_byte_identical() {
 
 #[test]
 fn object_count_times_and_samples_are_unchanged() {
-    let file = map(&[RED, "1250,-100,4,2,0,80,0,0"], &["256,192,1000,2,2,L|356:192,2,100,2|0|8,1:2|2:0|0:0,0:0:0:0:", "256,192,1900,1,4,2:3:1:0:", "256,192,2100,8,0,2600,0:0:0:0:"]);
+    let file = map(
+        &[RED, "1250,-100,4,2,0,80,0,0"],
+        &["256,192,1000,2,2,L|356:192,2,100,2|0|8,1:2|2:0|0:0,0:0:0:0:", "256,192,1900,1,4,2:3:1:0:", "256,192,2100,8,0,2600,0:0:0:0:"],
+    );
     let r = run(&file, &steps());
     assert!(r.added + r.edited_lines > 0);
     assert_eq!(format!("{:?}", r.file.hit_objects()), format!("{:?}", file.hit_objects()));
@@ -610,7 +617,14 @@ fn node_entry_with_own_volume_is_frozen_and_reported() {
 fn own_volume_rasterize_twice_gives_identical_bytes() {
     let file = map(
         &[RED, "1250,-100,4,2,0,80,0,0"],
-        &["256,192,1000,1,0,0:0:0:45:", "256,192,1100,1,0,0:0:0:0:", "256,192,1200,8,0,1400,0:0:0:60:", "256,192,1500,1,0,0:0:0:3:", "256,192,1600,1,2,0:0:0:0:", "256,192,1700,1,0,0:0:0:25:"],
+        &[
+            "256,192,1000,1,0,0:0:0:45:",
+            "256,192,1100,1,0,0:0:0:0:",
+            "256,192,1200,8,0,1400,0:0:0:60:",
+            "256,192,1500,1,0,0:0:0:3:",
+            "256,192,1600,1,2,0:0:0:0:",
+            "256,192,1700,1,0,0:0:0:25:",
+        ],
     );
     for curve in [ramp(), steps()] {
         let once = run(&file, &curve);
@@ -652,8 +666,20 @@ fn empty_curve_changes_nothing() {
 fn volume_raster_reads_no_audio() {
     // A tripwire, not the enforcement (plan § 8 note m11): the self-check's post-conditions are.
     // `decompile` is allowed beside the listed modules: `verify_envelope_preserved` takes its output.
-    let allowed = ["crate::rules", "crate::volume_envelope", "crate::green_line_text", "crate::lazer::control_points", "crate::verify", "crate::decompile", "dawsu_osu_format", "std::", "super::"];
-    for (name, src) in [("volume_raster.rs", include_str!("../volume_raster.rs")), ("place.rs", include_str!("place.rs")), ("own_volume.rs", include_str!("own_volume.rs"))] {
+    let allowed = [
+        "crate::rules",
+        "crate::volume_envelope",
+        "crate::green_line_text",
+        "crate::lazer::control_points",
+        "crate::verify",
+        "crate::decompile",
+        "dawsu_osu_format",
+        "std::",
+        "super::",
+    ];
+    for (name, src) in
+        [("volume_raster.rs", include_str!("../volume_raster.rs")), ("place.rs", include_str!("place.rs")), ("own_volume.rs", include_str!("own_volume.rs"))]
+    {
         for line in src.lines().map(str::trim).filter(|l| l.starts_with("use ")) {
             let path = line.trim_start_matches("use ");
             assert!(allowed.iter().any(|a| path.starts_with(a)), "{name}: {line}");

@@ -3,7 +3,7 @@
 A desktop hitsound and keysound editor built for osu! mappers. **dawsu!** turns every sample in your mapset into a timeline lane right under the song waveform and gameplay objects so you can draw, balance, share across difficulties, and export safely.
 
 > [!NOTE]
-> **v1.7.0-alpha.2** — Alpha, Windows 10/11 (x64). Download the Setup installer or Portable ZIP from the [GitHub Releases page](https://github.com/YogeGod/dawsu-rs/releases) and verify it against `SHA256SUMS.txt`. To build from source instead: `cargo run -p dawsu-native --release` (prerequisites: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)).
+> **v1.8.0-alpha.1** — Alpha, Windows 10/11 (x64). Download the Setup installer or Portable ZIP from the [GitHub Releases page](https://github.com/YogeGod/dawsu-rs/releases) and verify it against `SHA256SUMS.txt`. To build from source instead: `cargo run -p dawsu-native --release` (prerequisites: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)).
 
 ![dawsu! hitsound timeline editor](docs/screenshots/timeline-editor.png)
 
@@ -52,6 +52,7 @@ See [docs/FEATURE-COVERAGE.md](docs/FEATURE-COVERAGE.md) for the detailed capabi
 ## Your Files, Licensing & Credits
 
 - **Mapset safety:** Opening a mapset never edits its files. Backups, Shared Base data, cached stems, projects, and crash logs are stored in `%LOCALAPPDATA%\dawsu-rs`, outside your osu! Songs folder.
+- **Privacy:** dawsu! has no telemetry, accounts or cloud services. It only goes online for the GitHub update check and the optional + Stem model download. See [PRIVACY.md](PRIVACY.md) for what is sent, to whom, and how to delete your local data.
 - **Source code license:** dawsu!'s source code is licensed under [GPL-3.0-or-later](LICENSE).
 - **Optional default sounds bundle:** Standard builds enable the `bundle-osu-defaults` Cargo feature to bundle osu!'s 21 default hit and slider sounds unchanged from `ppy/osu-resources` under the **CC BY-NC 4.0** licence (non-commercial — isolated in [assets/osu-defaults-cc-by-nc/](assets/osu-defaults-cc-by-nc/) with its own [LICENSE.txt](assets/osu-defaults-cc-by-nc/LICENSE.txt); any build bundling them must not be sold). Building with `--no-default-features` omits those assets and uses lightweight synthesized fallbacks. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 

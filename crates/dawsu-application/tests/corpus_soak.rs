@@ -27,11 +27,7 @@ fn corpus_osu_files() -> Vec<PathBuf> {
 }
 
 fn clap_normal() -> SampleIdentity {
-    SampleIdentity::Standard {
-        set: SampleSet::Normal,
-        sound: Sound::Hit(Hitsound::Clap),
-        index: CustomIndex::new(0),
-    }
+    SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) }
 }
 
 fn soak_one_map(source: &Path, idx: usize) -> Result<(), String> {
@@ -50,15 +46,10 @@ fn soak_one_map(source: &Path, idx: usize) -> Result<(), String> {
     };
 
     // 1. No-op save must leave the .osu file byte-identical.
-    let noop_result = save_document(&doc, backups.clone())
-        .map_err(|e| format!("no-op save failed: {e}"))?;
+    let noop_result = save_document(&doc, backups.clone()).map_err(|e| format!("no-op save failed: {e}"))?;
     let after_noop = fs::read(&copy).map_err(|e| format!("read after no-op failed: {e}"))?;
     if after_noop != original_bytes {
-        return Err(format!(
-            "no-op save modified bytes ({} -> {})",
-            original_bytes.len(),
-            after_noop.len()
-        ));
+        return Err(format!("no-op save modified bytes ({} -> {})", original_bytes.len(), after_noop.len()));
     }
     doc.file = noop_result.file;
 
@@ -98,11 +89,7 @@ fn soak_one_map(source: &Path, idx: usize) -> Result<(), String> {
         })
         .unwrap_or(Hitsound::Clap);
 
-    let identity = SampleIdentity::Standard {
-        set: existing_set,
-        sound: Sound::Hit(candidate_sound),
-        index: existing_index,
-    };
+    let identity = SampleIdentity::Standard { set: existing_set, sound: Sound::Hit(candidate_sound), index: existing_index };
 
     doc.composer.add(target_time, identity.clone(), 75, 5.0);
     doc.composer.undo();
@@ -115,29 +102,19 @@ fn soak_one_map(source: &Path, idx: usize) -> Result<(), String> {
         }
         Err(e) => return Err(format!("edit save failed: {e}")),
     };
-    let reopened =
-        Document::read(&copy).map_err(|e| format!("reopen after save failed: {e}"))?;
+    let reopened = Document::read(&copy).map_err(|e| format!("reopen after save failed: {e}"))?;
     if edit_report.problems.is_empty() {
-        let has_hit_after = reopened
-            .composer
-            .hitsounds()
-            .moments()
-            .iter()
-            .find(|m| (m.time().ms() - target_time).abs() < 1.0)
-            .is_some_and(|m| {
-                m.hits().any(|id| {
-                    matches!(
-                        id,
-                        SampleIdentity::Standard { sound: Sound::Hit(s), .. } if *s == candidate_sound
-                    )
-                })
-            });
+        let has_hit_after = reopened.composer.hitsounds().moments().iter().find(|m| (m.time().ms() - target_time).abs() < 1.0).is_some_and(|m| {
+            m.hits().any(|id| {
+                matches!(
+                    id,
+                    SampleIdentity::Standard { sound: Sound::Hit(s), .. } if *s == candidate_sound
+                )
+            })
+        });
 
         if !has_hit_after {
-            return Err(format!(
-                "round-trip hit missing at {target_time}ms for {identity:?} (problems={:?})",
-                edit_report.problems
-            ));
+            return Err(format!("round-trip hit missing at {target_time}ms for {identity:?} (problems={:?})", edit_report.problems));
         }
     }
 
@@ -166,16 +143,8 @@ fn corpus_sample_soak_25_maps() {
             Err(msg) => failures.push(format!("{}: {msg}", path.display())),
         }
     }
-    eprintln!(
-        "corpus_sample_soak_25_maps: tested={tested}, passed={}, rejected={rejected}, failed={}",
-        tested - rejected - failures.len(),
-        failures.len()
-    );
-    assert!(
-        failures.is_empty(),
-        "Corpus sample soak failures:\n{}",
-        failures.join("\n")
-    );
+    eprintln!("corpus_sample_soak_25_maps: tested={tested}, passed={}, rejected={rejected}, failed={}", tested - rejected - failures.len(), failures.len());
+    assert!(failures.is_empty(), "Corpus sample soak failures:\n{}", failures.join("\n"));
 }
 
 #[test]
@@ -221,14 +190,8 @@ fn corpus_full_soak_all_maps() {
 #[test]
 fn drum_classifier_handles_lanes_without_panic() {
     let lanes = vec![
-        Lane {
-            identity: SampleIdentity::File("custom-kick.wav".into()),
-            source: LaneSource::File("custom-kick.wav".into()),
-        },
-        Lane {
-            identity: clap_normal(),
-            source: LaneSource::Skin,
-        },
+        Lane { identity: SampleIdentity::File("custom-kick.wav".into()), source: LaneSource::File("custom-kick.wav".into()) },
+        Lane { identity: clap_normal(), source: LaneSource::Skin },
     ];
     let kit = drum_classify::auto_detect_drum_map(&lanes, |_| None);
     kit.validate().unwrap();

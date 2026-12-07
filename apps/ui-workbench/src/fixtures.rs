@@ -16,12 +16,7 @@ pub enum FixtureKind {
 }
 
 impl FixtureKind {
-    pub const ALL: [Self; 4] = [
-        Self::SixDiffMapset,
-        Self::ZeroTrackKeysounds,
-        Self::TwentyStripMixer,
-        Self::LongTitles,
-    ];
+    pub const ALL: [Self; 4] = [Self::SixDiffMapset, Self::ZeroTrackKeysounds, Self::TwentyStripMixer, Self::LongTitles];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -126,11 +121,7 @@ fn write_six_diff_mapset(dir: &Path) -> PathBuf {
 
 fn write_zero_track_keysounds(dir: &Path) -> PathBuf {
     let objs = "256,192,1000,1,0,0:0:0:0:\n256,192,1500,1,8,0:0:0:0:";
-    write_osu(
-        dir,
-        "Workbench - Empty Keysounds (Fixture) [Normal].osu",
-        &osu_document("Workbench", "Empty Keysounds", "Normal", objs),
-    )
+    write_osu(dir, "Workbench - Empty Keysounds (Fixture) [Normal].osu", &osu_document("Workbench", "Empty Keysounds", "Normal", objs))
 }
 
 fn write_twenty_strip_mixer(dir: &Path) -> PathBuf {
@@ -139,11 +130,7 @@ fn write_twenty_strip_mixer(dir: &Path) -> PathBuf {
         let time = i * 250;
         objs.push_str(&format!("256,192,{time},1,0,0:0:0:85:lane_{i:02}.wav\n"));
     }
-    write_osu(
-        dir,
-        "Workbench - Twenty Strips (Fixture) [Mixer Stress].osu",
-        &osu_document("Workbench", "Twenty Strips", "Mixer Stress", objs.trim_end()),
-    )
+    write_osu(dir, "Workbench - Twenty Strips (Fixture) [Mixer Stress].osu", &osu_document("Workbench", "Twenty Strips", "Mixer Stress", objs.trim_end()))
 }
 
 fn write_long_titles(dir: &Path) -> PathBuf {
@@ -151,11 +138,7 @@ fn write_long_titles(dir: &Path) -> PathBuf {
     let title = "Supercalifragilisticexpialidocious Unreasonably Long Beatmap Title 音楽テスト";
     let version = "Extraordinarily Long Difficulty Name With Nested (Parentheses) & Unicode 音楽 v2";
     let objs = "256,192,1000,1,0,0:0:0:0:\n256,192,1500,1,8,0:0:0:0:\n256,192,2000,1,4,0:0:0:0:";
-    write_osu(
-        dir,
-        "Workbench - Long Title (Fixture) [Long].osu",
-        &osu_document(artist, title, version, objs),
-    )
+    write_osu(dir, "Workbench - Long Title (Fixture) [Long].osu", &osu_document(artist, title, version, objs))
 }
 
 #[cfg(test)]

@@ -88,18 +88,8 @@ fn ruler_click_and_drag_snap_unless_ctrl_held() {
     // 1. Plain click at 1148 ms snaps to 1/4 grid in 120 BPM section (125 ms steps -> 1125 ms).
     let click_1148 = Pos2::new(timeline_x_for_ms(harness.state(), 1148.0), lower_ruler_y);
     harness.input_mut().events.push(Event::PointerMoved(click_1148));
-    harness.input_mut().events.push(Event::PointerButton {
-        pos: click_1148,
-        button: PointerButton::Primary,
-        pressed: true,
-        modifiers: Modifiers::NONE,
-    });
-    harness.input_mut().events.push(Event::PointerButton {
-        pos: click_1148,
-        button: PointerButton::Primary,
-        pressed: false,
-        modifiers: Modifiers::NONE,
-    });
+    harness.input_mut().events.push(Event::PointerButton { pos: click_1148, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    harness.input_mut().events.push(Event::PointerButton { pos: click_1148, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     harness.step();
     assert!(
         (harness.state().app.position_ms() - 1125.0).abs() < 1e-6,
@@ -110,12 +100,7 @@ fn ruler_click_and_drag_snap_unless_ctrl_held() {
     // 2. Multi-frame ruler drag across the 2000 ms tempo change (120 BPM -> 200 BPM, 75 ms 1/4 steps).
     let drag_start = Pos2::new(timeline_x_for_ms(harness.state(), 1612.0), lower_ruler_y);
     harness.input_mut().events.push(Event::PointerMoved(drag_start));
-    harness.input_mut().events.push(Event::PointerButton {
-        pos: drag_start,
-        button: PointerButton::Primary,
-        pressed: true,
-        modifiers: Modifiers::NONE,
-    });
+    harness.input_mut().events.push(Event::PointerButton { pos: drag_start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
     harness.step();
     // P2-03 decision 6.6: a press alone waits for 4 px of motion (sideways scrubs, up/down zooms),
     // so the playhead has not moved yet; the press is still held as a ruler gesture.
@@ -131,12 +116,7 @@ fn ruler_click_and_drag_snap_unless_ctrl_held() {
         harness.state().app.position_ms()
     );
 
-    harness.input_mut().events.push(Event::PointerButton {
-        pos: drag_mid,
-        button: PointerButton::Primary,
-        pressed: false,
-        modifiers: Modifiers::NONE,
-    });
+    harness.input_mut().events.push(Event::PointerButton { pos: drag_mid, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     harness.step();
     assert!(!harness.state().view.ruler_scrubbing);
 
@@ -145,12 +125,7 @@ fn ruler_click_and_drag_snap_unless_ctrl_held() {
     let ctrl_pt2 = Pos2::new(timeline_x_for_ms(harness.state(), 2164.0), lower_ruler_y);
     harness.input_mut().events.push(Event::ModifiersChanged(CTRL));
     harness.input_mut().events.push(Event::PointerMoved(ctrl_pt1));
-    harness.input_mut().events.push(Event::PointerButton {
-        pos: ctrl_pt1,
-        button: PointerButton::Primary,
-        pressed: true,
-        modifiers: CTRL,
-    });
+    harness.input_mut().events.push(Event::PointerButton { pos: ctrl_pt1, button: PointerButton::Primary, pressed: true, modifiers: CTRL });
     harness.step();
     assert!(
         (harness.state().app.position_ms() - 2150.0).abs() < 1e-6,
@@ -168,12 +143,7 @@ fn ruler_click_and_drag_snap_unless_ctrl_held() {
     );
 
     harness.input_mut().events.push(Event::ModifiersChanged(Modifiers::NONE));
-    harness.input_mut().events.push(Event::PointerButton {
-        pos: ctrl_pt2,
-        button: PointerButton::Primary,
-        pressed: false,
-        modifiers: Modifiers::NONE,
-    });
+    harness.input_mut().events.push(Event::PointerButton { pos: ctrl_pt2, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     harness.step();
 
     // 3b. A Ctrl+click (press and release in place) also bypasses snap.
@@ -202,25 +172,11 @@ fn ruler_click_and_drag_snap_unless_ctrl_held() {
     let expected_raw = harness.state().view.ms_of(x_95 - time_left);
     let near_right = Pos2::new(x_95, lower_ruler_y);
     harness.input_mut().events.push(Event::PointerMoved(near_right));
-    harness.input_mut().events.push(Event::PointerButton {
-        pos: near_right,
-        button: PointerButton::Primary,
-        pressed: true,
-        modifiers: Modifiers::NONE,
-    });
-    harness.input_mut().events.push(Event::PointerButton {
-        pos: near_right,
-        button: PointerButton::Primary,
-        pressed: false,
-        modifiers: Modifiers::NONE,
-    });
+    harness.input_mut().events.push(Event::PointerButton { pos: near_right, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    harness.input_mut().events.push(Event::PointerButton { pos: near_right, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     harness.step();
     assert!((harness.state().app.position_ms() - expected_raw).abs() < 0.5);
-    assert_eq!(
-        harness.state().view.start_ms,
-        start_before,
-        "clicking near 95% ruler width with Follow Off must never yank view.start_ms"
-    );
+    assert_eq!(harness.state().view.start_ms, start_before, "clicking near 95% ruler width with Follow Off must never yank view.start_ms");
 }
 
 #[test]
@@ -248,36 +204,18 @@ fn press_during_playback_suspends_follow_and_stop_resumes() {
     assert!(harness.state().app.is_playing());
     harness.state_mut().app.advance_simulated_playback_for_tests(6000.0);
     harness.run_steps(2);
-    assert_eq!(
-        harness.state().view.start_ms,
-        0.0,
-        "FollowMode::Off must never write scroll_ms during playback"
-    );
+    assert_eq!(harness.state().view.start_ms, 0.0, "FollowMode::Off must never write scroll_ms during playback");
 
     // 2. Click Follow button -> enters Active(PageScroll) and pages immediately to the live playhead.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Follow")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Follow").click();
     harness.run_steps(2);
-    assert_eq!(
-        harness.state().follow.mode,
-        FollowMode::Active(FollowStyle::PageScroll)
-    );
-    assert!(
-        harness.state().view.start_ms > 5000.0,
-        "Active(PageScroll) must page to reveal playhead at 6000 ms, got {}",
-        harness.state().view.start_ms
-    );
+    assert_eq!(harness.state().follow.mode, FollowMode::Active(FollowStyle::PageScroll));
+    assert!(harness.state().view.start_ms > 5000.0, "Active(PageScroll) must page to reveal playhead at 6000 ms, got {}", harness.state().view.start_ms);
 
     // 3. Click Centre button -> switches to Active(StationaryCursor), locking playhead in centre.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Centre")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Centre").click();
     harness.run_steps(2);
-    assert_eq!(
-        harness.state().follow.mode,
-        FollowMode::Active(FollowStyle::StationaryCursor)
-    );
+    assert_eq!(harness.state().follow.mode, FollowMode::Active(FollowStyle::StationaryCursor));
     harness.state_mut().app.advance_simulated_playback_for_tests(400.0);
     harness.step();
     let centred_start = harness.state().view.start_ms;
@@ -286,79 +224,40 @@ fn press_during_playback_suspends_follow_and_stop_resumes() {
     let lane_rect = harness.state().view.header_rects[0].1;
     let lane_canvas_pt = Pos2::new(lane_rect.right() + 180.0, lane_rect.center().y);
     harness.input_mut().events.push(Event::PointerMoved(lane_canvas_pt));
-    harness.input_mut().events.push(Event::PointerButton {
-        pos: lane_canvas_pt,
-        button: PointerButton::Primary,
-        pressed: true,
-        modifiers: Modifiers::NONE,
-    });
-    harness.input_mut().events.push(Event::PointerButton {
-        pos: lane_canvas_pt,
-        button: PointerButton::Primary,
-        pressed: false,
-        modifiers: Modifiers::NONE,
-    });
+    harness.input_mut().events.push(Event::PointerButton { pos: lane_canvas_pt, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    harness.input_mut().events.push(Event::PointerButton { pos: lane_canvas_pt, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     harness.run_steps(2);
     assert_eq!(harness.state().follow.mode, FollowMode::Suspended);
 
     // Verify Follow button renders the amber warning indicator (`theme::palette().warning`).
-    let follow_rect = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Follow")
-        .rect();
+    let follow_rect = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Follow").rect();
     let ctx = harness.ctx.clone();
-    let raw = egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, DEFAULT_SIZE)),
-        ..Default::default()
-    };
+    let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, DEFAULT_SIZE)), ..Default::default() };
     let mut out = ctx.run_ui(raw, |ui| {
         harness.state_mut().draw_ui(ui);
     });
     out.textures_delta.clear();
     let amber = crate::theme::palette().warning;
     let has_amber_follow = out.shapes.iter().any(|cs| match &cs.shape {
-        egui::Shape::Rect(r) => {
-            r.fill == amber && r.rect.intersects(follow_rect) && (r.rect.width() - 26.0).abs() < 1.5
-        }
+        egui::Shape::Rect(r) => r.fill == amber && r.rect.intersects(follow_rect) && (r.rect.width() - 26.0).abs() < 1.5,
         _ => false,
     });
-    assert!(
-        has_amber_follow,
-        "Suspended Follow button must paint with amber warning fill ({amber:?})"
-    );
+    assert!(has_amber_follow, "Suspended Follow button must paint with amber warning fill ({amber:?})");
 
     // 5. While Suspended, advancing playback never writes view.start_ms.
     harness.state_mut().app.advance_simulated_playback_for_tests(2000.0);
     harness.run_steps(2);
-    assert_eq!(
-        harness.state().view.start_ms,
-        centred_start,
-        "Suspended follow must hold viewport steady while playback continues"
-    );
+    assert_eq!(harness.state().view.start_ms, centred_start, "Suspended follow must hold viewport steady while playback continues");
 
     // 6. Clicking the amber Follow button re-engages Active(StationaryCursor); clicking timeline
     //    again suspends, and stopping playback via Space automatically resumes Active!
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Follow")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Follow").click();
     harness.run_steps(2);
-    assert_eq!(
-        harness.state().follow.mode,
-        FollowMode::Active(FollowStyle::StationaryCursor)
-    );
+    assert_eq!(harness.state().follow.mode, FollowMode::Active(FollowStyle::StationaryCursor));
 
     harness.input_mut().events.push(Event::PointerMoved(lane_canvas_pt));
-    harness.input_mut().events.push(Event::PointerButton {
-        pos: lane_canvas_pt,
-        button: PointerButton::Primary,
-        pressed: true,
-        modifiers: Modifiers::NONE,
-    });
-    harness.input_mut().events.push(Event::PointerButton {
-        pos: lane_canvas_pt,
-        button: PointerButton::Primary,
-        pressed: false,
-        modifiers: Modifiers::NONE,
-    });
+    harness.input_mut().events.push(Event::PointerButton { pos: lane_canvas_pt, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    harness.input_mut().events.push(Event::PointerButton { pos: lane_canvas_pt, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     harness.run_steps(2);
     assert_eq!(harness.state().follow.mode, FollowMode::Suspended);
 
@@ -366,10 +265,7 @@ fn press_during_playback_suspends_follow_and_stop_resumes() {
     harness.key_press(egui::Key::Space);
     harness.run_steps(2);
     assert!(!harness.state().app.is_playing());
-    assert_eq!(
-        harness.state().follow.mode,
-        FollowMode::Active(FollowStyle::StationaryCursor)
-    );
+    assert_eq!(harness.state().follow.mode, FollowMode::Active(FollowStyle::StationaryCursor));
 }
 
 #[test]
@@ -392,20 +288,12 @@ fn late_first_hit_and_reload_keep_viewport_while_bookmark_reveals_and_idle_repai
     harness.state_mut().app.request_open(map);
     super::step_until(&mut harness, Duration::from_secs(5), |n| !n.app.is_busy());
     harness.run_steps(2);
-    assert_eq!(
-        harness.state().view.start_ms,
-        3200.0,
-        "reloading the same map while stopped must not pull panned viewport back to cursor"
-    );
+    assert_eq!(harness.state().view.start_ms, 3200.0, "reloading the same map while stopped must not pull panned viewport back to cursor");
 
     // 3. Explicit jump to out-of-view bookmark (500 ms) reveals destination.
     harness.state_mut().app.jump_to_bookmark(500.0);
     harness.run_steps(2);
-    assert!(
-        harness.state().view.start_ms <= 500.0,
-        "explicit bookmark jump must reveal 500 ms target, got start_ms={}",
-        harness.state().view.start_ms
-    );
+    assert!(harness.state().view.start_ms <= 500.0, "explicit bookmark jump must reveal 500 ms target, got start_ms={}", harness.state().view.start_ms);
 
     // 4. Idle repaint check: when stopped with no background jobs, repaint_delay is >= 500 ms (no 0 ms spin).
     //    Frames repeat until the delay rests: widgets first seen by this raw run_ui root request a 0 ms
@@ -414,10 +302,7 @@ fn late_first_hit_and_reload_keep_viewport_while_bookmark_reveals_and_idle_repai
     let ctx = harness.ctx.clone();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     let idle_delay = loop {
-        let raw = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, DEFAULT_SIZE)),
-            ..Default::default()
-        };
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, DEFAULT_SIZE)), ..Default::default() };
         let mut out = ctx.run_ui(raw, |ui| {
             harness.state_mut().draw_ui(ui);
         });
@@ -453,28 +338,17 @@ fn centre_follow_near_song_start_stays_active_when_view_clamps() {
         native.app.set_simulated_playing_for_tests(Some(false));
     }
     harness.run_steps(1);
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Follow")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Follow").click();
     harness.run_steps(1);
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Centre")
-        .click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Centre").click();
     harness.run_steps(1);
-    assert_eq!(
-        harness.state().follow.mode,
-        FollowMode::Active(FollowStyle::StationaryCursor)
-    );
+    assert_eq!(harness.state().follow.mode, FollowMode::Active(FollowStyle::StationaryCursor));
 
     harness.key_press(egui::Key::Space);
     harness.step();
     assert!(harness.state().app.is_playing());
     harness.state_mut().app.advance_simulated_playback_for_tests(100.0);
     harness.run_steps(3);
-    assert_eq!(
-        harness.state().follow.mode,
-        FollowMode::Active(FollowStyle::StationaryCursor),
-        "the view clamp near the song start must not suspend Follow"
-    );
+    assert_eq!(harness.state().follow.mode, FollowMode::Active(FollowStyle::StationaryCursor), "the view clamp near the song start must not suspend Follow");
     assert!(harness.state().view.start_ms >= -1000.0);
 }

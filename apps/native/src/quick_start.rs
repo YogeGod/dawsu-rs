@@ -9,7 +9,7 @@ use eframe::egui::{self, RichText};
 pub fn steps_for(draw_key: Option<&str>) -> [(&'static str, String); 5] {
     let draw = draw_key.map_or_else(|| "Draw".to_string(), |k| format!("Draw ({k})"));
     [
-        ("Pick a sound for each row", "The Browser on the left holds your samples. Click one to hear it, then Use in active lane to give that row its sound.".into()),
+        ("Pick a sound for each row", "Open the Side Panel on the right (View › Side Panel); its Media tab holds your samples. Click one to hear it, then Select to give the active row its sound.".into()),
         ("Draw a hit on a circle", format!("Each row plays one sound. With {draw}, click a row under a circle and the hit snaps onto it. Press Space to hear it with the song.")),
         ("Set how loud each hit is", "Open Volume and Mixer under the timeline. Drag a bar up or down to change a hit's volume; hits at one moment move together.".into()),
         ("Check the difficulty", "The Difficulty card in the Inspector marks problems in this difficulty. Generate…, New… and Copy… fill other difficulties from it.".into()),
@@ -86,13 +86,7 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
         .id(egui::Id::unique("quick-start"))
         .title_bar(false)
         .resizable(false)
-        .frame(
-            egui::Frame::new()
-                .fill(card_bg)
-                .stroke(egui::Stroke::new(1.0, gold))
-                .corner_radius(8)
-                .inner_margin(egui::Margin::same(16)),
-        )
+        .frame(egui::Frame::new().fill(card_bg).stroke(egui::Stroke::new(1.0, gold)).corner_radius(8).inner_margin(egui::Margin::same(16)))
         .fixed_size([380.0, 0.0])
         .anchor(egui::Align2::CENTER_TOP, [0.0, 112.0])
         .show(ctx, |ui| {
@@ -117,8 +111,15 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
                 let back_enabled = step > 1;
                 let bg_ink = if back_enabled { p.text } else { p.disabled };
                 let bg_g = ui.painter().layout_no_wrap("Back".into(), crate::theme::medium(12.0), bg_ink);
-                let (br, back) = ui.allocate_exact_size(egui::vec2(bg_g.size().x + 24.0, 30.0), if back_enabled { egui::Sense::click() } else { egui::Sense::hover() });
-                let bfill = if !back_enabled { egui::Color32::from_rgb(0x32, 0x32, 0x32) } else if back.hovered() { egui::Color32::from_rgb(0x4a, 0x4a, 0x4a) } else { back_bg };
+                let (br, back) =
+                    ui.allocate_exact_size(egui::vec2(bg_g.size().x + 24.0, 30.0), if back_enabled { egui::Sense::click() } else { egui::Sense::hover() });
+                let bfill = if !back_enabled {
+                    egui::Color32::from_rgb(0x32, 0x32, 0x32)
+                } else if back.hovered() {
+                    egui::Color32::from_rgb(0x4a, 0x4a, 0x4a)
+                } else {
+                    back_bg
+                };
                 ui.painter().rect_filled(br, egui::CornerRadius::same(6), bfill);
                 ui.painter().galley(egui::pos2(br.center().x - bg_g.size().x * 0.5, br.center().y - bg_g.size().y * 0.5), bg_g, bg_ink);
                 if back_enabled && back.clicked() {
@@ -181,5 +182,15 @@ mod tests {
             let b = |i: usize| x[i].as_bool().unwrap();
             assert_eq!(should_auto_open(b(0), b(1), b(2), b(3)), b(4), "{x}");
         }
+    }
+
+    /// R-UX-START M3: samples are in the Side Panel on the right (it starts closed), and the
+    /// button that gives a row its sound is Select.
+    #[test]
+    fn the_tour_names_the_side_panel_and_select() {
+        let (_, body) = &steps_for(None)[0];
+        assert!(body.contains("Side Panel") && body.contains("View › Side Panel"), "{body}");
+        assert!(body.contains("then Select"), "{body}");
+        assert!(!body.contains("Browser on the left") && !body.contains("Use in active lane"), "{body}");
     }
 }

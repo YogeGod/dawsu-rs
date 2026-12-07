@@ -14,57 +14,25 @@ use symphonia::core::meta::MetadataOptions;
 const MAX_DECODE_PRE_RESERVE_SAMPLES: usize = 120_000_000;
 
 fn decode_pre_reserve_samples(num_frames: Option<u64>, channels: usize) -> usize {
-    num_frames
-        .map(|frames| {
-            usize::try_from(frames)
-                .unwrap_or(usize::MAX)
-                .saturating_mul(channels)
-                .min(MAX_DECODE_PRE_RESERVE_SAMPLES)
-        })
-        .unwrap_or(0)
+    num_frames.map(|frames| usize::try_from(frames).unwrap_or(usize::MAX).saturating_mul(channels).min(MAX_DECODE_PRE_RESERVE_SAMPLES)).unwrap_or(0)
 }
 
 pub fn decode(path: &Path) -> Result<Arc<AudioClip>, String> {
     decode_with_cancel(path, &|| false)
 }
 pub fn decode_bytes(bytes: Vec<u8>, extension: Option<&str>) -> Result<Arc<AudioClip>, String> {
-    decode_source(
-        Box::new(std::io::Cursor::new(bytes)),
-        extension,
-        "memory",
-        &|| false,
-        None,
-    )
+    decode_source(Box::new(std::io::Cursor::new(bytes)), extension, "memory", &|| false, None)
 }
 pub fn decode_prefix(path: &Path, max_frames: usize) -> Result<Arc<AudioClip>, String> {
     decode_prefix_with_cancel(path, max_frames, &|| false)
 }
-pub fn decode_prefix_with_cancel(
-    path: &Path,
-    max_frames: usize,
-    cancel: &dyn Fn() -> bool,
-) -> Result<Arc<AudioClip>, String> {
+pub fn decode_prefix_with_cancel(path: &Path, max_frames: usize, cancel: &dyn Fn() -> bool) -> Result<Arc<AudioClip>, String> {
     let source = File::open(path).map_err(|e| format!("Opening {}: {e}", path.display()))?;
-    decode_source(
-        Box::new(source),
-        path.extension().and_then(|s| s.to_str()),
-        &path.display().to_string(),
-        cancel,
-        Some(max_frames.max(1)),
-    )
+    decode_source(Box::new(source), path.extension().and_then(|s| s.to_str()), &path.display().to_string(), cancel, Some(max_frames.max(1)))
 }
-pub fn decode_with_cancel(
-    path: &Path,
-    cancel: &dyn Fn() -> bool,
-) -> Result<Arc<AudioClip>, String> {
+pub fn decode_with_cancel(path: &Path, cancel: &dyn Fn() -> bool) -> Result<Arc<AudioClip>, String> {
     let source = File::open(path).map_err(|e| format!("Opening {}: {e}", path.display()))?;
-    decode_source(
-        Box::new(source),
-        path.extension().and_then(|s| s.to_str()),
-        &path.display().to_string(),
-        cancel,
-        None,
-    )
+    decode_source(Box::new(source), path.extension().and_then(|s| s.to_str()), &path.display().to_string(), cancel, None)
 }
 fn decode_source(
     source: Box<dyn symphonia::core::io::MediaSource>,
@@ -78,35 +46,16 @@ fn decode_source(
         hint.with_extension(ext);
     }
     let mut reader = symphonia::default::get_probe()
-        .probe(
-            &hint,
-            MediaSourceStream::new(source, Default::default()),
-            FormatOptions::default(),
-            MetadataOptions::default(),
-        )
+        .probe(&hint, MediaSourceStream::new(source, Default::default()), FormatOptions::default(), MetadataOptions::default())
         .map_err(|e| e.to_string())?;
-    let track = reader
-        .default_track(TrackType::Audio)
-        .ok_or("No audio track")?
-        .clone();
-    let params = track
-        .codec_params
-        .as_ref()
-        .and_then(|p| p.audio())
-        .ok_or("Missing audio format")?
-        .clone();
+    let track = reader.default_track(TrackType::Audio).ok_or("No audio track")?.clone();
+    let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or("Missing audio format")?.clone();
     let sample_rate = params.sample_rate.ok_or("Missing sample rate")?;
-    let channels = params
-        .channels
-        .as_ref()
-        .map(|c| c.count())
-        .ok_or("Missing channels")?;
+    let channels = params.channels.as_ref().map(|c| c.count()).ok_or("Missing channels")?;
     if channels == 0 || sample_rate == 0 {
         return Err("Invalid audio format".into());
     }
-    let mut decoder = symphonia::default::get_codecs()
-        .make_audio_decoder(&params, &AudioDecoderOptions::default().gapless(true))
-        .map_err(|e| e.to_string())?;
+    let mut decoder = symphonia::default::get_codecs().make_audio_decoder(&params, &AudioDecoderOptions::default().gapless(true)).map_err(|e| e.to_string())?;
     let mut samples = Vec::new();
     let reserve = decode_pre_reserve_samples(track.num_frames, channels);
     let reserve = max_frames.map_or(reserve, |limit| reserve.min(limit.saturating_mul(channels)));
@@ -121,9 +70,7 @@ fn decode_source(
         if packet.track_id != track.id {
             continue;
         }
-        let buffer = decoder
-            .decode(&packet)
-            .map_err(|e| format!("Decoding {label}: {e}"))?;
+        let buffer = decoder.decode(&packet).map_err(|e| format!("Decoding {label}: {e}"))?;
         let old = samples.len();
         samples.resize(old + buffer.samples_interleaved(), 0.0);
         buffer.copy_to_slice_interleaved(&mut samples[old..]);
@@ -137,11 +84,7 @@ fn decode_source(
     if samples.is_empty() {
         return Err("Audio file contains no samples".into());
     }
-    Ok(Arc::new(AudioClip {
-        samples,
-        channels,
-        sample_rate,
-    }))
+    Ok(Arc::new(AudioClip { samples, channels, sample_rate }))
 }
 
 #[cfg(test)]
@@ -169,11 +112,7 @@ mod decode_tests {
         bytes.extend_from_slice(&data_bytes.to_le_bytes());
         for frame in 0..frames {
             for ch in 0..usize::from(channels) {
-                let sample: i16 = if ch == 0 {
-                    ((frame % 100) as i16) * 100
-                } else {
-                    -((frame % 100) as i16) * 100
-                };
+                let sample: i16 = if ch == 0 { ((frame % 100) as i16) * 100 } else { -((frame % 100) as i16) * 100 };
                 bytes.extend_from_slice(&sample.to_le_bytes());
             }
         }
@@ -184,26 +123,16 @@ mod decode_tests {
     fn decode_pre_reserve_handles_missing_normal_and_corrupted_frame_counts() {
         assert_eq!(decode_pre_reserve_samples(None, 2), 0);
         assert_eq!(decode_pre_reserve_samples(Some(0), 2), 0);
-        assert_eq!(
-            decode_pre_reserve_samples(Some(48_000 * 180), 2),
-            48_000 * 180 * 2
-        );
-        assert_eq!(
-            decode_pre_reserve_samples(Some(u64::MAX), 2),
-            MAX_DECODE_PRE_RESERVE_SAMPLES
-        );
-        assert_eq!(
-            decode_pre_reserve_samples(Some(100_000_000), 4),
-            MAX_DECODE_PRE_RESERVE_SAMPLES
-        );
+        assert_eq!(decode_pre_reserve_samples(Some(48_000 * 180), 2), 48_000 * 180 * 2);
+        assert_eq!(decode_pre_reserve_samples(Some(u64::MAX), 2), MAX_DECODE_PRE_RESERVE_SAMPLES);
+        assert_eq!(decode_pre_reserve_samples(Some(100_000_000), 4), MAX_DECODE_PRE_RESERVE_SAMPLES);
     }
 
     #[test]
     fn decode_with_cancel_pre_reserves_and_decodes_pcm_wav() {
         let frames = 10_000;
         let channels = 2;
-        let path =
-            std::env::temp_dir().join(format!("dawsu_audio_g9_decode_{}.wav", std::process::id()));
+        let path = std::env::temp_dir().join(format!("dawsu_audio_g9_decode_{}.wav", std::process::id()));
         write_test_pcm16_wav(&path, 44_100, channels as u16, frames);
         let clip = decode_with_cancel(&path, &|| false);
         let _ = std::fs::remove_file(&path);
@@ -219,8 +148,7 @@ mod decode_tests {
         let rate = 48_000u32;
         let channels = 2u16;
         let frames = rate as usize * 10; // 10 s WAV (~1.9 MB) capped cleanly at 72,000 frames (1.5 s)
-        let path =
-            std::env::temp_dir().join(format!("dawsu_audio_prefix_{}.wav", std::process::id()));
+        let path = std::env::temp_dir().join(format!("dawsu_audio_prefix_{}.wav", std::process::id()));
         write_test_pcm16_wav(&path, rate, channels, frames);
         let clip = decode_prefix(&path, 72_000).unwrap();
         let _ = std::fs::remove_file(&path);

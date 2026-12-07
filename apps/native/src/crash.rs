@@ -29,13 +29,7 @@ struct ReentrancyGuard;
 
 impl ReentrancyGuard {
     fn enter() -> Option<Self> {
-        IN_PANIC_HOOK.with(|active| {
-            if active.replace(true) {
-                None
-            } else {
-                Some(Self)
-            }
-        })
+        IN_PANIC_HOOK.with(|active| if active.replace(true) { None } else { Some(Self) })
     }
 }
 
@@ -72,34 +66,18 @@ pub(crate) fn install() {
 fn record_panic(info: &PanicHookInfo<'_>, message: &str) -> Option<PathBuf> {
     let timestamp = format_utc_timestamp(SystemTime::now());
     let version = env!("CARGO_PKG_VERSION");
-    let thread_name = std::thread::current()
-        .name()
-        .unwrap_or("<unnamed>")
-        .to_string();
-    let location = info
-        .location()
-        .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()));
+    let thread_name = std::thread::current().name().unwrap_or("<unnamed>").to_string();
+    let location = info.location().map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()));
     let backtrace = Backtrace::force_capture().to_string();
 
-    let entry = format_crash_entry(
-        &timestamp,
-        version,
-        &thread_name,
-        message,
-        location.as_deref(),
-        &backtrace,
-    );
+    let entry = format_crash_entry(&timestamp, version, &thread_name, message, location.as_deref(), &backtrace);
 
     let log_path = default_crash_log_path();
     let _lock = LOG_LOCK.lock().unwrap_or_else(|err| err.into_inner());
     match write_crash_log_with_limit(&log_path, &entry, MAX_CRASH_LOG_BYTES) {
         Ok(()) => Some(log_path),
         Err(error) => {
-            let _ = writeln!(
-                std::io::stderr(),
-                "dawsu!: failed to write crash log at {}: {error}",
-                dawsu_foundation::display_path(&log_path)
-            );
+            let _ = writeln!(std::io::stderr(), "dawsu!: failed to write crash log at {}: {error}", dawsu_foundation::display_path(&log_path));
             None
         }
     }
@@ -149,14 +127,7 @@ pub(crate) fn format_utc_timestamp(now: SystemTime) -> String {
     format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
-pub(crate) fn format_crash_entry(
-    timestamp: &str,
-    version: &str,
-    thread: &str,
-    message: &str,
-    location: Option<&str>,
-    backtrace: &str,
-) -> String {
+pub(crate) fn format_crash_entry(timestamp: &str, version: &str, thread: &str, message: &str, location: Option<&str>, backtrace: &str) -> String {
     let location = location.unwrap_or("<unknown>");
     let backtrace = backtrace.trim_end();
     format!(
@@ -172,19 +143,12 @@ pub(crate) fn format_crash_entry(
 }
 
 fn rotated_backup_path(log_path: &Path) -> PathBuf {
-    let mut name = log_path
-        .file_name()
-        .map(OsString::from)
-        .unwrap_or_else(|| OsString::from("crash.log"));
+    let mut name = log_path.file_name().map(OsString::from).unwrap_or_else(|| OsString::from("crash.log"));
     name.push(".1");
     log_path.with_file_name(name)
 }
 
-pub(crate) fn write_crash_log_with_limit(
-    log_path: &Path,
-    entry: &str,
-    max_bytes: u64,
-) -> std::io::Result<()> {
+pub(crate) fn write_crash_log_with_limit(log_path: &Path, entry: &str, max_bytes: u64) -> std::io::Result<()> {
     if let Some(parent) = log_path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -203,16 +167,9 @@ pub(crate) fn write_crash_log_with_limit(
     }
 
     let mut file = if truncate_in_place {
-        OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(log_path)?
+        OpenOptions::new().create(true).write(true).truncate(true).open(log_path)?
     } else {
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log_path)?
+        OpenOptions::new().create(true).append(true).open(log_path)?
     };
 
     file.write_all(entry.as_bytes())?;
@@ -225,9 +182,7 @@ fn is_truthy_env(value: Option<OsString>) -> bool {
     };
     let text = raw.to_string_lossy();
     let trimmed = text.trim();
-    !trimmed.is_empty()
-        && !trimmed.eq_ignore_ascii_case("0")
-        && !trimmed.eq_ignore_ascii_case("false")
+    !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("0") && !trimmed.eq_ignore_ascii_case("false")
 }
 
 fn should_show_dialog() -> bool {
@@ -249,8 +204,7 @@ where
         || get_env("NEXTEST").is_some_and(|v| !v.is_empty());
 
     #[cfg(all(unix, not(target_os = "macos")))]
-    let has_display = get_env("DISPLAY").is_some_and(|v| !v.is_empty())
-        || get_env("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    let has_display = get_env("DISPLAY").is_some_and(|v| !v.is_empty()) || get_env("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
     #[cfg(not(all(unix, not(target_os = "macos"))))]
     let has_display = true;
 
@@ -260,11 +214,7 @@ where
 fn truncate_summary(message: &str) -> String {
     let mut chars = message.chars();
     let truncated: String = chars.by_ref().take(MAX_DIALOG_MESSAGE_CHARS).collect();
-    if chars.next().is_some() {
-        format!("{truncated}...")
-    } else {
-        truncated
-    }
+    if chars.next().is_some() { format!("{truncated}...") } else { truncated }
 }
 
 fn show_crash_dialog(saved_path: Option<&Path>, message: &str) {
@@ -326,14 +276,7 @@ mod tests {
         assert!(entry.contains("0: dawsu_tauri::boom"));
         assert!(entry.ends_with("\n\n"));
 
-        let without_loc = format_crash_entry(
-            "2026-11-24T20:00:00Z",
-            "0.1.0",
-            "<unnamed>",
-            "boom",
-            None,
-            "disabled backtrace",
-        );
+        let without_loc = format_crash_entry("2026-11-24T20:00:00Z", "0.1.0", "<unnamed>", "boom", None, "disabled backtrace");
         assert!(without_loc.contains("location:  <unknown>"));
     }
 
@@ -342,38 +285,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "dawsu-crash-log-test-{}-{}",
             std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()
         ));
         let log_path = dir.join("nested").join("crash.log");
         let backup_path = dir.join("nested").join("crash.log.1");
 
-        let first = format_crash_entry(
-            "2026-11-24T20:00:01Z",
-            "0.1.0",
-            "main",
-            "first panic",
-            Some("a.rs:1:1"),
-            "frame0",
-        );
-        let second = format_crash_entry(
-            "2026-11-24T20:00:02Z",
-            "0.1.0",
-            "audio",
-            "second panic",
-            Some("b.rs:2:2"),
-            "frame1",
-        );
-        let third = format_crash_entry(
-            "2026-11-24T20:00:03Z",
-            "0.1.0",
-            "editor",
-            "third panic",
-            Some("c.rs:3:3"),
-            "frame2",
-        );
+        let first = format_crash_entry("2026-11-24T20:00:01Z", "0.1.0", "main", "first panic", Some("a.rs:1:1"), "frame0");
+        let second = format_crash_entry("2026-11-24T20:00:02Z", "0.1.0", "audio", "second panic", Some("b.rs:2:2"), "frame1");
+        let third = format_crash_entry("2026-11-24T20:00:03Z", "0.1.0", "editor", "third panic", Some("c.rs:3:3"), "frame2");
 
         // Allow first + second in the active log, then trigger rotation on third.
         let limit = (first.len() + second.len() + 10) as u64;
@@ -401,32 +320,17 @@ mod tests {
     #[test]
     fn suppresses_dialog_in_headless_and_automated_envs() {
         let env_from = |pairs: &[(&str, &str)]| {
-            let map: HashMap<String, OsString> = pairs
-                .iter()
-                .map(|(k, v)| ((*k).to_string(), OsString::from(v)))
-                .collect();
+            let map: HashMap<String, OsString> = pairs.iter().map(|(k, v)| ((*k).to_string(), OsString::from(v))).collect();
             move |key: &str| map.get(key).cloned()
         };
 
         assert!(!should_show_dialog(), "tests must never pop a crash dialog");
-        assert!(!should_show_dialog_from_env(env_from(&[(
-            "DAWSU_NO_CRASH_DIALOG",
-            "1"
-        )])));
-        assert!(!should_show_dialog_from_env(env_from(&[(
-            "DAWSU_SMOKE_WINDOW",
-            "1"
-        )])));
+        assert!(!should_show_dialog_from_env(env_from(&[("DAWSU_NO_CRASH_DIALOG", "1")])));
+        assert!(!should_show_dialog_from_env(env_from(&[("DAWSU_SMOKE_WINDOW", "1")])));
         assert!(!should_show_dialog_from_env(env_from(&[("CI", "true")])));
-        assert!(!should_show_dialog_from_env(env_from(&[(
-            "DAWSU_RECOVERY_SMOKE_DATA",
-            "/tmp/smoke"
-        )])));
+        assert!(!should_show_dialog_from_env(env_from(&[("DAWSU_RECOVERY_SMOKE_DATA", "/tmp/smoke")])));
 
         // Interactive env (with DISPLAY set so this assertion also holds on Linux).
-        assert!(should_show_dialog_from_env(env_from(&[
-            ("DAWSU_NO_CRASH_DIALOG", "0"),
-            ("DISPLAY", ":0"),
-        ])));
+        assert!(should_show_dialog_from_env(env_from(&[("DAWSU_NO_CRASH_DIALOG", "0"), ("DISPLAY", ":0"),])));
     }
 }

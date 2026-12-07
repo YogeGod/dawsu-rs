@@ -31,20 +31,14 @@ fn green_lines(bytes: &[u8]) -> usize {
 fn objects(bytes: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(bytes);
     let objects = text.split_once("[HitObjects]").map_or("", |(_, rest)| rest);
-    objects
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| l.split(',').take(4).collect::<Vec<_>>().join(","))
-        .collect()
+    objects.lines().filter(|l| !l.trim().is_empty()).map(|l| l.split(',').take(4).collect::<Vec<_>>().join(",")).collect()
 }
 
 /// `(time, played volume)` of every moment of a standard `.osu` file.
 fn moment_volumes(bytes: &[u8]) -> Vec<(i64, i32)> {
     let file = dawsu_osu_format::OsuFile::read(bytes.to_vec()).file;
     match dawsu_hitsounding::decompile(&file, &[], &|| false, &mut |_, _| {}) {
-        dawsu_hitsounding::Decompiled::Done(hits) => {
-            hits.moments().iter().map(|m| (m.time().ms().round() as i64, m.volume())).collect()
-        }
+        dawsu_hitsounding::Decompiled::Done(hits) => hits.moments().iter().map(|m| (m.time().ms().round() as i64, m.volume())).collect(),
         _ => panic!("not a standard map"),
     }
 }
@@ -52,11 +46,7 @@ fn moment_volumes(bytes: &[u8]) -> Vec<(i64, i32)> {
 /// The times of the hit circles of a `.osu` file.
 fn circle_times(bytes: &[u8]) -> std::collections::BTreeSet<i64> {
     let file = dawsu_osu_format::OsuFile::read(bytes.to_vec()).file;
-    file.hit_objects()
-        .iter()
-        .filter(|o| matches!(o.kind(), dawsu_osu_format::ObjectKind::Circle))
-        .map(|o| o.time().round() as i64)
-        .collect()
+    file.hit_objects().iter().filter(|o| matches!(o.kind(), dawsu_osu_format::ObjectKind::Circle)).map(|o| o.time().round() as i64).collect()
 }
 
 /// The hitsound difficulty with the own volume (above 5 %) of every hit on a target circle raised
@@ -89,9 +79,7 @@ fn louder(bytes: &[u8], circles: &std::collections::BTreeSet<i64>) -> Vec<u8> {
 }
 
 fn level(points: &[(i64, u32)]) -> VolumeEnvelope {
-    VolumeEnvelope::new(
-        points.iter().map(|&(time_ms, volume)| VolumePoint { time_ms, volume, curve: CurveKind::Linear }).collect(),
-    )
+    VolumeEnvelope::new(points.iter().map(|&(time_ms, volume)| VolumePoint { time_ms, volume, curve: CurveKind::Linear }).collect())
 }
 
 /// A mapset folder in a scratch dir: the hitsound difficulty as the Copy source and copies of
@@ -413,11 +401,7 @@ fn export_with_level_curve_never_adds_moves_or_removes_objects() {
 fn object_sets(bytes: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(bytes);
     let objects = text.split_once("[HitObjects]").map_or("", |(_, rest)| rest);
-    objects
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| l.rsplit(',').next().unwrap_or("").split(':').take(3).collect::<Vec<_>>().join(":"))
-        .collect()
+    objects.lines().filter(|l| !l.trim().is_empty()).map(|l| l.rsplit(',').next().unwrap_or("").split(':').take(3).collect::<Vec<_>>().join(":")).collect()
 }
 
 /// The same `.osu` file with every hit object's `normalSet:additionSet:index` set to `0:0:0`

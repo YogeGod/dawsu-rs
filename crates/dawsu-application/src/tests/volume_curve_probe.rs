@@ -55,12 +55,7 @@ fn volumes(path: &Path) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ");
-    let own = file
-        .hit_objects()
-        .iter()
-        .map(|obj| format!("{}:{}", obj.time(), obj.hit_sample().map_or(0, |hs| hs.volume)))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let own = file.hit_objects().iter().map(|obj| format!("{}:{}", obj.time(), obj.hit_sample().map_or(0, |hs| hs.volume))).collect::<Vec<_>>().join(" ");
     format!("lines [{lines}] own [{own}]")
 }
 
@@ -86,11 +81,7 @@ fn legacy_envelope_export_twice_compounds() {
     assert_eq!(app.shared_base_volume_envelope(None).points.len(), 1);
     assert!(app.export_targets().contains(&target), "{:?}", app.export_targets());
 
-    let options = crate::ExportOptions {
-        targets: vec![target.clone()],
-        apply_volume_envelope: true,
-        ..crate::ExportOptions::default()
-    };
+    let options = crate::ExportOptions { targets: vec![target.clone()], apply_volume_envelope: true, ..crate::ExportOptions::default() };
     let backups = scratch.path("backups");
     let before = volumes(&target);
     println!("before:   {before}");

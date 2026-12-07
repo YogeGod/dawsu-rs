@@ -21,10 +21,7 @@ pub struct EditorState<D: Clone, T: Clone + Eq + Hash> {
 
 impl<D: Clone + ItemDocument<T>, T: Clone + Eq + Hash> EditorState<D, T> {
     pub fn new(doc: D) -> Self {
-        EditorState {
-            history: EditHistory::new(doc),
-            selection: Selection::new(),
-        }
+        EditorState { history: EditHistory::new(doc), selection: Selection::new() }
     }
 
     pub fn history(&self) -> &EditHistory<D> {

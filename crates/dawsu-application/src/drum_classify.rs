@@ -97,10 +97,7 @@ pub(crate) struct AcousticFeatures {
 /// Automatically builds a kit `DrumMap` from `lanes` by grouping exact identical sounds,
 /// inspecting custom filenames, and analyzing each unique sound's primary lane audio clip.
 /// Silent samples and slider sounds are left unassigned.
-pub fn auto_detect_drum_map(
-    lanes: &[Lane],
-    clip_for: impl Fn(&SampleIdentity) -> Option<Arc<AudioClip>>,
-) -> DrumMap {
+pub fn auto_detect_drum_map(lanes: &[Lane], clip_for: impl Fn(&SampleIdentity) -> Option<Arc<AudioClip>>) -> DrumMap {
     auto_detect_drum_map_with_counts(lanes, clip_for, &HashMap::new())
 }
 
@@ -110,8 +107,7 @@ pub(crate) fn auto_detect_drum_map_with_counts(
     hit_counts: &HashMap<SampleIdentity, usize>,
 ) -> DrumMap {
     let lane_refs: Vec<&Lane> = lanes.iter().collect();
-    let (groups, _) =
-        crate::sound_groups::group_lanes_by_sound(&lane_refs, &clip_for, hit_counts, false);
+    let (groups, _) = crate::sound_groups::group_lanes_by_sound(&lane_refs, &clip_for, hit_counts, false);
 
     let mut fixed_buckets: Vec<(DrumRole, &Lane)> = Vec::new();
     let mut toms: Vec<(f32, &Lane)> = Vec::new();
@@ -176,15 +172,10 @@ pub(crate) fn auto_detect_drum_map_with_counts(
     let mut rows = Vec::new();
     let mut row_num = 1u64;
 
-    let roles_in_order = CORE_SLOTS
-        .into_iter()
-        .chain(std::iter::once(DrumRole::Perc));
+    let roles_in_order = CORE_SLOTS.into_iter().chain(std::iter::once(DrumRole::Perc));
 
     for role in roles_in_order {
-        let matched: Vec<&Lane> = fixed_buckets
-            .iter()
-            .filter_map(|&(r, lane)| (r == role).then_some(lane))
-            .collect();
+        let matched: Vec<&Lane> = fixed_buckets.iter().filter_map(|&(r, lane)| (r == role).then_some(lane)).collect();
         if matched.is_empty() {
             if role != DrumRole::Perc {
                 rows.push(DrumRow {
@@ -205,11 +196,7 @@ pub(crate) fn auto_detect_drum_map_with_counts(
         }
 
         for (i, lane) in matched.into_iter().enumerate() {
-            let name = if i == 0 {
-                role.label().to_owned()
-            } else {
-                format!("{} {}", role.label(), i + 1)
-            };
+            let name = if i == 0 { role.label().to_owned() } else { format!("{} {}", role.label(), i + 1) };
             rows.push(DrumRow {
                 id: row_guid(row_num),
                 name,
@@ -226,12 +213,7 @@ pub(crate) fn auto_detect_drum_map_with_counts(
         }
     }
 
-    DrumMap {
-        id: "d0000000-0000-4000-8000-000000000001".into(),
-        name: "Auto-detected kit".into(),
-        rows,
-        audio: Vec::new(),
-    }
+    DrumMap { id: "d0000000-0000-4000-8000-000000000001".into(), name: "Auto-detected kit".into(), rows, audio: Vec::new() }
 }
 
 fn row_guid(n: u64) -> String {
@@ -247,28 +229,14 @@ fn filename_hint(identity: &SampleIdentity) -> Option<ClassifiedRole> {
 }
 
 fn filename_hint_for_name(raw: &str, ignore_generic_osu: bool) -> Option<ClassifiedRole> {
-    let stem = raw
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(raw)
-        .split('.')
-        .next()
-        .unwrap_or(raw)
-        .to_ascii_lowercase();
+    let stem = raw.rsplit(['/', '\\']).next().unwrap_or(raw).split('.').next().unwrap_or(raw).to_ascii_lowercase();
 
     if stem.starts_with("dawsu-mix") || (ignore_generic_osu && is_generic_osu_sample(&stem)) {
         return None;
     }
 
-    let tokens: Vec<&str> = stem
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|t| !t.is_empty())
-        .collect();
-    let has_token = |word: &str| {
-        tokens
-            .iter()
-            .any(|t| *t == word || t.trim_end_matches(|c: char| c.is_ascii_digit()) == word)
-    };
+    let tokens: Vec<&str> = stem.split(|c: char| !c.is_ascii_alphanumeric()).filter(|t| !t.is_empty()).collect();
+    let has_token = |word: &str| tokens.iter().any(|t| *t == word || t.trim_end_matches(|c: char| c.is_ascii_digit()) == word);
 
     if stem.contains("kick") || stem.contains("bassdrum") || has_token("bd") {
         return Some(ClassifiedRole::Fixed(DrumRole::Kick));
@@ -287,10 +255,7 @@ fn filename_hint_for_name(raw: &str, ignore_generic_osu: bool) -> Option<Classif
     {
         return Some(ClassifiedRole::Fixed(DrumRole::Snare));
     }
-    if (stem.contains("open") && stem.contains("hat"))
-        || stem.contains("openhat")
-        || has_token("oh")
-    {
+    if (stem.contains("open") && stem.contains("hat")) || stem.contains("openhat") || has_token("oh") {
         return Some(ClassifiedRole::Fixed(DrumRole::OpenHat));
     }
     if stem.contains("hihat")
@@ -337,28 +302,18 @@ fn filename_hint_for_name(raw: &str, ignore_generic_osu: bool) -> Option<Classif
 }
 
 fn is_generic_osu_sample(stem: &str) -> bool {
-    let rest = stem
-        .strip_prefix("normal-")
-        .or_else(|| stem.strip_prefix("soft-"))
-        .or_else(|| stem.strip_prefix("drum-"));
+    let rest = stem.strip_prefix("normal-").or_else(|| stem.strip_prefix("soft-")).or_else(|| stem.strip_prefix("drum-"));
     let Some(rest) = rest else {
         return false;
     };
     let base = rest.trim_end_matches(|c: char| c.is_ascii_digit());
-    matches!(
-        base,
-        "hitnormal" | "hitclap" | "hitwhistle" | "hitfinish" | "sliderslide" | "sliderwhistle" | "slidertick"
-    )
+    matches!(base, "hitnormal" | "hitclap" | "hitwhistle" | "hitfinish" | "sliderslide" | "sliderwhistle" | "slidertick")
 }
 
 fn standard_fallback_role(identity: &SampleIdentity) -> Option<DrumRole> {
     use dawsu_foundation::{Hitsound, SampleSet, Sound};
     match identity {
-        SampleIdentity::Standard {
-            set,
-            sound: Sound::Hit(sound),
-            ..
-        } => Some(match (set, sound) {
+        SampleIdentity::Standard { set, sound: Sound::Hit(sound), .. } => Some(match (set, sound) {
             (SampleSet::Drum | SampleSet::Normal, Hitsound::Normal) => DrumRole::Kick,
             (SampleSet::Soft, Hitsound::Normal) => DrumRole::ClosedHat,
             (SampleSet::Soft | SampleSet::Normal, Hitsound::Clap) => DrumRole::Snare,
@@ -397,20 +352,12 @@ pub(crate) fn extract_features(clip: &AudioClip) -> Option<AcousticFeatures> {
         return None;
     }
 
-    let onset = mono
-        .iter()
-        .position(|s| s.abs() >= peak * 0.1)
-        .unwrap_or(0);
+    let onset = mono.iter().position(|s| s.abs() >= peak * 0.1).unwrap_or(0);
 
     let crest_end = mono.len().min(onset + (sample_rate * 0.250) as usize);
     let crest_slice = &mono[onset..crest_end.max(onset + 1).min(mono.len())];
-    let crest_mean_sq =
-        crest_slice.iter().map(|s| s * s).sum::<f32>() / crest_slice.len().max(1) as f32;
-    let crest_factor = if crest_mean_sq > 1.0e-12 {
-        (peak / crest_mean_sq.sqrt()).clamp(1.0, 30.0)
-    } else {
-        1.0
-    };
+    let crest_mean_sq = crest_slice.iter().map(|s| s * s).sum::<f32>() / crest_slice.len().max(1) as f32;
+    let crest_factor = if crest_mean_sq > 1.0e-12 { (peak / crest_mean_sq.sqrt()).clamp(1.0, 30.0) } else { 1.0 };
 
     // Measure effective -20 dB decay time via 10 ms hop RMS envelope.
     let win_10ms = ((sample_rate * 0.010) as usize).max(16);
@@ -423,12 +370,7 @@ pub(crate) fn extract_features(clip: &AudioClip) -> Option<AcousticFeatures> {
         env.push(mean_sq.sqrt());
         pos += hop_10ms;
     }
-    let (peak_env_idx, peak_env) = env
-        .iter()
-        .copied()
-        .enumerate()
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-        .unwrap_or((0, peak));
+    let (peak_env_idx, peak_env) = env.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, peak));
     let tail_thresh = peak_env * 0.1;
     let decay_steps = env
         .iter()
@@ -476,10 +418,7 @@ pub(crate) fn extract_features(clip: &AudioClip) -> Option<AcousticFeatures> {
     // Zero-crossing rate over the first 50 ms from onset.
     let zcr_end = mono.len().min(onset + (sample_rate * 0.050) as usize);
     let zcr = if zcr_end > onset + 1 {
-        let crossings = mono[onset..zcr_end]
-            .windows(2)
-            .filter(|w| (w[0] >= 0.0) != (w[1] >= 0.0))
-            .count();
+        let crossings = mono[onset..zcr_end].windows(2).filter(|w| (w[0] >= 0.0) != (w[1] >= 0.0)).count();
         crossings as f32 / (zcr_end - onset) as f32
     } else {
         0.0
@@ -584,16 +523,11 @@ fn classify_audio(f: AcousticFeatures) -> ClassifiedRole {
     let snare_wire = f.high_mid + f.high;
     let body = f.sub_low + f.low_mid;
 
-    if f.sub_low >= 0.42
-        || (body >= 0.65 && f.centroid_hz < 500.0 && f.peak_hz < 95.0 && snare_wire < 0.18)
-    {
+    if f.sub_low >= 0.42 || (body >= 0.65 && f.centroid_hz < 500.0 && f.peak_hz < 95.0 && snare_wire < 0.18) {
         return ClassifiedRole::Fixed(DrumRole::Kick);
     }
 
-    if (f.low_mid >= 0.30 || (body >= 0.50 && (75.0..=420.0).contains(&f.peak_hz)))
-        && f.flatness < 0.05
-        && snare_wire < 0.05
-    {
+    if (f.low_mid >= 0.30 || (body >= 0.50 && (75.0..=420.0).contains(&f.peak_hz))) && f.flatness < 0.05 && snare_wire < 0.05 {
         return ClassifiedRole::GenericTom { pitch_hz: f.peak_hz };
     }
 
@@ -614,20 +548,14 @@ fn classify_audio(f: AcousticFeatures) -> ClassifiedRole {
         return ClassifiedRole::Fixed(DrumRole::Crash);
     }
 
-    if f.sub_low < 0.36
-        && (f.mid + f.high_mid >= 0.30
-            || (f.low_mid >= 0.08
-                && (snare_wire >= 0.04 || (f.flatness >= 0.05 && f.mid + snare_wire >= 0.12))))
-    {
+    if f.sub_low < 0.36 && (f.mid + f.high_mid >= 0.30 || (f.low_mid >= 0.08 && (snare_wire >= 0.04 || (f.flatness >= 0.05 && f.mid + snare_wire >= 0.12)))) {
         if body < 0.14 && f.clap_peaks >= 2 && f.centroid_hz > 1100.0 && f.decay_ms < 320.0 {
             return ClassifiedRole::Fixed(DrumRole::Clap);
         }
         if f.flatness >= 0.05
             || f.zcr >= 0.045
             || (f.low_mid >= 0.08 && snare_wire >= 0.04)
-            || (f.mid + f.high_mid >= 0.45
-                && (snare_wire >= 0.15 || f.flatness >= 0.06)
-                && (40.0..=550.0).contains(&f.decay_ms))
+            || (f.mid + f.high_mid >= 0.45 && (snare_wire >= 0.15 || f.flatness >= 0.06) && (40.0..=550.0).contains(&f.decay_ms))
         {
             return ClassifiedRole::Fixed(DrumRole::Snare);
         }
@@ -650,8 +578,7 @@ pub(crate) fn classify_sample_tag(filename: &str, features: Option<AcousticFeatu
         Some(ClassifiedRole::Fixed(DrumRole::Snare)) => "Snare",
         Some(ClassifiedRole::Fixed(DrumRole::Clap)) => "Clap",
         Some(ClassifiedRole::Fixed(DrumRole::ClosedHat | DrumRole::OpenHat)) => "Hat",
-        Some(ClassifiedRole::Fixed(DrumRole::HighTom | DrumRole::MidTom | DrumRole::FloorTom)
-            | ClassifiedRole::GenericTom { .. }) => "Tom",
+        Some(ClassifiedRole::Fixed(DrumRole::HighTom | DrumRole::MidTom | DrumRole::FloorTom) | ClassifiedRole::GenericTom { .. }) => "Tom",
         Some(ClassifiedRole::Fixed(DrumRole::Crash | DrumRole::Ride)) => "Cymbal",
         Some(ClassifiedRole::Fixed(DrumRole::Perc)) => "Perc",
         None => "Other",
@@ -677,9 +604,7 @@ mod tests {
 
     fn make_clip(len_ms: f32, mut synth: impl FnMut(f32) -> f32) -> Arc<AudioClip> {
         let frames = (SR as f32 * len_ms / 1000.0) as usize;
-        let samples = (0..frames)
-            .map(|i| synth(i as f32 / SR as f32))
-            .collect();
+        let samples = (0..frames).map(|i| synth(i as f32 / SR as f32)).collect();
         Arc::new(AudioClip { samples, channels: 1, sample_rate: SR })
     }
 
@@ -693,9 +618,7 @@ mod tests {
     }
 
     fn tom_clip(freq_hz: f32) -> Arc<AudioClip> {
-        make_clip(300.0, |t| {
-            (2.0 * std::f32::consts::PI * freq_hz * t).sin() * (-t / 0.090).exp()
-        })
+        make_clip(300.0, |t| (2.0 * std::f32::consts::PI * freq_hz * t).sin() * (-t / 0.090).exp())
     }
 
     fn snare_clip() -> Arc<AudioClip> {
@@ -745,8 +668,7 @@ mod tests {
     fn ride_clip() -> Arc<AudioClip> {
         let mut rng = Rng(4);
         make_clip(800.0, |t| {
-            let bell = (2.0 * std::f32::consts::PI * 3200.0 * t).sin() * 0.65
-                + (2.0 * std::f32::consts::PI * 4850.0 * t).sin() * 0.45;
+            let bell = (2.0 * std::f32::consts::PI * 3200.0 * t).sin() * 0.65 + (2.0 * std::f32::consts::PI * 4850.0 * t).sin() * 0.45;
             let wash = rng.next_f32() * 0.06;
             (bell + wash) * (-t / 0.300).exp()
         })
@@ -757,21 +679,11 @@ mod tests {
     }
 
     fn file_lane(name: &str) -> Lane {
-        Lane {
-            identity: SampleIdentity::File(name.into()),
-            source: LaneSource::File(name.into()),
-        }
+        Lane { identity: SampleIdentity::File(name.into()), source: LaneSource::File(name.into()) }
     }
 
     fn std_lane(set: SampleSet, sound: Hitsound) -> Lane {
-        Lane {
-            identity: SampleIdentity::Standard {
-                set,
-                sound: Sound::Hit(sound),
-                index: CustomIndex::new(0),
-            },
-            source: LaneSource::Skin,
-        }
+        Lane { identity: SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(0) }, source: LaneSource::Skin }
     }
 
     #[test]
@@ -810,12 +722,7 @@ mod tests {
         let kit = auto_detect_drum_map(&lanes, |id| clips.get(id).cloned());
         kit.validate().expect("auto-detected kit must pass DrumMap::validate");
 
-        let find = |lane_file: &str| {
-            kit.rows
-                .iter()
-                .find(|r| r.lane.as_deref() == Some(&format!("BeatmapFile|{lane_file}")))
-                .map(|r| r.name.as_str())
-        };
+        let find = |lane_file: &str| kit.rows.iter().find(|r| r.lane.as_deref() == Some(&format!("BeatmapFile|{lane_file}"))).map(|r| r.name.as_str());
 
         assert_eq!(find("soft-hitwhistle.wav"), Some("Kick"));
         assert_eq!(find("custom_subkick_01.wav"), Some("Kick 2"));
@@ -833,20 +740,11 @@ mod tests {
 
     #[test]
     fn falls_back_cleanly_when_clips_are_not_decoded_yet() {
-        let lanes = vec![
-            std_lane(SampleSet::Drum, Hitsound::Normal),
-            std_lane(SampleSet::Soft, Hitsound::Clap),
-        ];
+        let lanes = vec![std_lane(SampleSet::Drum, Hitsound::Normal), std_lane(SampleSet::Soft, Hitsound::Clap)];
         let kit = auto_detect_drum_map(&lanes, |_| None);
         kit.validate().unwrap();
-        assert_eq!(
-            kit.rows.iter().find(|r| r.name == "Kick").and_then(|r| r.lane.as_deref()),
-            Some("Skin|drum-hitnormal")
-        );
-        assert_eq!(
-            kit.rows.iter().find(|r| r.name == "Snare").and_then(|r| r.lane.as_deref()),
-            Some("Skin|soft-hitclap")
-        );
+        assert_eq!(kit.rows.iter().find(|r| r.name == "Kick").and_then(|r| r.lane.as_deref()), Some("Skin|drum-hitnormal"));
+        assert_eq!(kit.rows.iter().find(|r| r.name == "Snare").and_then(|r| r.lane.as_deref()), Some("Skin|soft-hitclap"));
         // Unused standard slots stay present as unassigned rows for Drum Map Setup.
         assert!(kit.rows.iter().any(|r| r.name == "Crash" && r.lane.is_none()));
     }
@@ -856,32 +754,14 @@ mod tests {
         let lanes: Vec<Lane> = Vec::new();
         let kit = auto_detect_drum_map(&lanes, |_| None);
         let names: Vec<&str> = kit.rows.iter().map(|r| r.name.as_str()).collect();
-        assert_eq!(
-            names,
-            vec![
-                "Kick",
-                "Snare",
-                "Clap",
-                "High Tom",
-                "Mid Tom",
-                "Floor Tom",
-                "Closed Hat",
-                "Open Hat",
-                "Ride",
-                "Crash",
-            ]
-        );
+        assert_eq!(names, vec!["Kick", "Snare", "Clap", "High Tom", "Mid Tom", "Floor Tom", "Closed Hat", "Open Hat", "Ride", "Crash",]);
     }
 
     #[test]
     fn identical_kick_lanes_collapse_to_single_row_while_distinct_kicks_stay_separate() {
         fn indexed_kick(index: u32, name: &str) -> Lane {
             Lane {
-                identity: SampleIdentity::Standard {
-                    set: SampleSet::Drum,
-                    sound: Sound::Hit(Hitsound::Normal),
-                    index: CustomIndex::new(index),
-                },
+                identity: SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(index) },
                 source: LaneSource::File(name.into()),
             }
         }
@@ -916,11 +796,7 @@ mod tests {
 
         let kit = auto_detect_drum_map(&lanes, |id| clips.get(id).cloned());
         kit.validate().unwrap();
-        let kick_rows: Vec<&DrumRow> = kit
-            .rows
-            .iter()
-            .filter(|r| r.name.starts_with("Kick"))
-            .collect();
+        let kick_rows: Vec<&DrumRow> = kit.rows.iter().filter(|r| r.name.starts_with("Kick")).collect();
         assert_eq!(kick_rows.len(), 2, "expected 1 merged Kick + 1 distinct Kick 2: {kick_rows:?}");
         assert_eq!(kick_rows[0].name, "Kick");
         assert_eq!(kick_rows[0].lane.as_deref(), Some("BeatmapFile|drum-hitnormal.wav"));
@@ -933,11 +809,7 @@ mod tests {
         let mut lanes = vec![
             std_lane(SampleSet::Soft, Hitsound::Normal),
             Lane {
-                identity: SampleIdentity::Standard {
-                    set: SampleSet::Soft,
-                    sound: Sound::Hit(Hitsound::Normal),
-                    index: CustomIndex::new(2),
-                },
+                identity: SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(2) },
                 source: LaneSource::Skin,
             },
             Lane {
@@ -958,12 +830,7 @@ mod tests {
         // Grouping directly with singleton=true keeps silent & slider lanes isolated in singletons,
         // while merging the two missing Soft Normal skin lanes into one group anchored at index 0.
         let lane_refs: Vec<&Lane> = lanes.iter().collect();
-        let (all_groups, _) = crate::sound_groups::group_lanes_by_sound(
-            &lane_refs,
-            &|id| clips.get(id).cloned(),
-            &HashMap::new(),
-            true,
-        );
+        let (all_groups, _) = crate::sound_groups::group_lanes_by_sound(&lane_refs, &|id| clips.get(id).cloned(), &HashMap::new(), true);
         assert_eq!(all_groups.len(), 4);
         assert_eq!(all_groups[0].primary_index, 0);
         assert_eq!(all_groups[0].member_indices, vec![0, 1]);
@@ -974,11 +841,7 @@ mod tests {
         // auto_detect_drum_map collapses the skin fallback pair and skips silent & slider lanes.
         lanes.push(std_lane(SampleSet::Drum, Hitsound::Normal));
         let kit = auto_detect_drum_map(&lanes, |id| clips.get(id).cloned());
-        let hat_rows: Vec<&DrumRow> = kit
-            .rows
-            .iter()
-            .filter(|r| r.name.starts_with("Closed Hat"))
-            .collect();
+        let hat_rows: Vec<&DrumRow> = kit.rows.iter().filter(|r| r.name.starts_with("Closed Hat")).collect();
         assert_eq!(hat_rows.len(), 1);
         assert_eq!(hat_rows[0].lane.as_deref(), Some("Skin|soft-hitnormal"));
     }
@@ -987,20 +850,10 @@ mod tests {
     fn primary_selection_prefers_file_over_skin_then_lowest_index_then_highest_hit_count() {
         let lanes = vec![
             std_lane(SampleSet::Drum, Hitsound::Normal),
+            Lane { identity: SampleIdentity::File("b-kick.wav".into()), source: LaneSource::File("b-kick.wav".into()) },
+            Lane { identity: SampleIdentity::File("a-kick.wav".into()), source: LaneSource::File("a-kick.wav".into()) },
             Lane {
-                identity: SampleIdentity::File("b-kick.wav".into()),
-                source: LaneSource::File("b-kick.wav".into()),
-            },
-            Lane {
-                identity: SampleIdentity::File("a-kick.wav".into()),
-                source: LaneSource::File("a-kick.wav".into()),
-            },
-            Lane {
-                identity: SampleIdentity::Standard {
-                    set: SampleSet::Drum,
-                    sound: Sound::Hit(Hitsound::Normal),
-                    index: CustomIndex::new(3),
-                },
+                identity: SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(3) },
                 source: LaneSource::File("drum-hitnormal3.wav".into()),
             },
         ];
@@ -1014,12 +867,7 @@ mod tests {
         counts.insert(lanes[2].identity.clone(), 10);
 
         let lane_refs: Vec<&Lane> = lanes.iter().collect();
-        let (groups, _) = crate::sound_groups::group_lanes_by_sound(
-            &lane_refs,
-            &|id| clips.get(id).cloned(),
-            &counts,
-            false,
-        );
+        let (groups, _) = crate::sound_groups::group_lanes_by_sound(&lane_refs, &|id| clips.get(id).cloned(), &counts, false);
         assert_eq!(groups.len(), 1);
         // Standard File at index 3 beats generic File(_), and File(_) beats Skin (even with 999 hits).
         assert_eq!(groups[0].member_indices, vec![3, 1, 2, 0]);
@@ -1051,23 +899,14 @@ mod tests {
             (f1 + f2) * (-t / 0.025).exp()
         });
 
-        let lanes = vec![
-            file_lane("soft-hitclap.wav"),
-            file_lane("normal-hitclap.wav"),
-            file_lane("normal-hitwhistle.wav"),
-        ];
+        let lanes = vec![file_lane("soft-hitclap.wav"), file_lane("normal-hitclap.wav"), file_lane("normal-hitwhistle.wav")];
         let mut clips: HashMap<SampleIdentity, Arc<AudioClip>> = HashMap::new();
         clips.insert(SampleIdentity::File("soft-hitclap.wav".into()), heavy_snare);
         clips.insert(SampleIdentity::File("normal-hitclap.wav".into()), tight_snare);
         clips.insert(SampleIdentity::File("normal-hitwhistle.wav".into()), woodblock);
 
         let kit = auto_detect_drum_map(&lanes, |id| clips.get(id).cloned());
-        let find = |lane_file: &str| {
-            kit.rows
-                .iter()
-                .find(|r| r.lane.as_deref() == Some(&format!("BeatmapFile|{lane_file}")))
-                .map(|r| r.name.as_str())
-        };
+        let find = |lane_file: &str| kit.rows.iter().find(|r| r.lane.as_deref() == Some(&format!("BeatmapFile|{lane_file}"))).map(|r| r.name.as_str());
         assert_eq!(find("soft-hitclap.wav"), Some("Snare"));
         assert_eq!(find("normal-hitclap.wav"), Some("Snare 2"));
         assert_eq!(find("normal-hitwhistle.wav"), Some("Perc"));

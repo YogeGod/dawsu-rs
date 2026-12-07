@@ -7,9 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn manifest_dir() -> PathBuf {
-    std::env::var_os("CARGO_MANIFEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+    std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
 }
 
 fn collect_rs(dir: &Path, out: &mut Vec<(String, String)>) {
@@ -18,10 +16,7 @@ fn collect_rs(dir: &Path, out: &mut Vec<(String, String)>) {
         if path.is_dir() {
             collect_rs(&path, out);
         } else if path.extension().is_some_and(|e| e == "rs") {
-            out.push((
-                path.file_name().unwrap().to_string_lossy().into_owned(),
-                fs::read_to_string(&path).unwrap(),
-            ));
+            out.push((path.file_name().unwrap().to_string_lossy().into_owned(), fs::read_to_string(&path).unwrap()));
         }
     }
 }
@@ -38,15 +33,10 @@ fn crate_references_allowed_dawsu_dependencies_only() {
         }
         if line.starts_with('[') && line.ends_with(']') {
             let header = line[1..line.len() - 1].trim();
-            in_prod_deps = header == "dependencies"
-                || (header.starts_with("target.") && header.ends_with(".dependencies"));
+            in_prod_deps = header == "dependencies" || (header.starts_with("target.") && header.ends_with(".dependencies"));
             if let Some(name) = header
                 .strip_prefix("dependencies.")
-                .or_else(|| {
-                    header
-                        .find(".dependencies.")
-                        .map(|i| &header[i + ".dependencies.".len()..])
-                })
+                .or_else(|| header.find(".dependencies.").map(|i| &header[i + ".dependencies.".len()..]))
                 .and_then(|rest| rest.split('.').next())
                 .map(|s| s.trim().trim_matches('"'))
                 && name.starts_with("dawsu-")
@@ -55,9 +45,7 @@ fn crate_references_allowed_dawsu_dependencies_only() {
             }
             continue;
         }
-        if in_prod_deps
-            && let Some((key, _)) = line.split_once('=')
-        {
+        if in_prod_deps && let Some((key, _)) = line.split_once('=') {
             let name = key.trim().trim_matches('"');
             if name.starts_with("dawsu-") {
                 dawsu_deps.push(name.to_owned());
@@ -65,27 +53,14 @@ fn crate_references_allowed_dawsu_dependencies_only() {
         }
     }
     for dep in dawsu_deps {
-        assert_eq!(
-            dep, "dawsu-foundation",
-            "dawsu-stems may depend on dawsu-foundation only, found `{dep}`"
-        );
+        assert_eq!(dep, "dawsu-foundation", "dawsu-stems may depend on dawsu-foundation only, found `{dep}`");
     }
 }
 
 #[test]
 fn no_forbidden_domain_editor_graph_or_ui_references() {
-    let banned = [
-        "dawsu_osu_format",
-        "dawsu_hitsounding",
-        "dawsu_keysounding",
-        "dawsu_editor",
-        "dawsu_application",
-        "dawsu_native",
-        "egui",
-        "eframe",
-        "rfd",
-        "tauri",
-    ];
+    let banned =
+        ["dawsu_osu_format", "dawsu_hitsounding", "dawsu_keysounding", "dawsu_editor", "dawsu_application", "dawsu_native", "egui", "eframe", "rfd", "tauri"];
     let mut files = Vec::new();
     collect_rs(&manifest_dir().join("src"), &mut files);
     for (name, text) in files {
@@ -94,11 +69,7 @@ fn no_forbidden_domain_editor_graph_or_ui_references() {
                 continue;
             }
             for word in banned {
-                assert!(
-                    !line.contains(word),
-                    "{name}:{}: forbidden reference `{word}`: {line}",
-                    idx + 1
-                );
+                assert!(!line.contains(word), "{name}:{}: forbidden reference `{word}`: {line}", idx + 1);
             }
         }
     }

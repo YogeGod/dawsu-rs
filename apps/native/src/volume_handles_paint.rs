@@ -52,9 +52,7 @@ pub(crate) fn paint_pivot_guide(
             dashed_line(painter, p_left, p_right, Stroke::new(1.5, CYAN), 5.0, 4.0);
             painter.circle_filled(p_left, 4.0, YELLOW);
         }
-        TransformMode::CompressLeft
-        | TransformMode::CompressRight
-        | TransformMode::ScaleAroundRelativeCenter => {
+        TransformMode::CompressLeft | TransformMode::CompressRight | TransformMode::ScaleAroundRelativeCenter => {
             let y = y_of(mean as f32);
             dashed_line(painter, Pos2::new(x0, y), Pos2::new(x1, y), Stroke::new(1.5, YELLOW), 5.0, 4.0);
         }
@@ -74,10 +72,7 @@ pub(crate) fn paint_pivot_guide(
 }
 
 pub(crate) fn paint_alt_chip(painter: &egui::Painter, box_rect: Rect, alt: bool) {
-    let chip_rect = Rect::from_min_size(
-        Pos2::new(box_rect.left() + 6.0, box_rect.bottom() - 20.0),
-        egui::vec2(114.0, 16.0),
-    );
+    let chip_rect = Rect::from_min_size(Pos2::new(box_rect.left() + 6.0, box_rect.bottom() - 20.0), egui::vec2(114.0, 16.0));
     let chip_border = if alt { CYAN } else { PILL_BORDER };
     let chip_ink = if alt { CYAN } else { Color32::from_rgb(0x9a, 0x9a, 0xa2) };
     painter.rect_filled(chip_rect, CornerRadius::same(3), Color32::from_rgba_unmultiplied(21, 21, 23, 215));
@@ -85,21 +80,12 @@ pub(crate) fn paint_alt_chip(painter: &egui::Painter, box_rect: Rect, alt: bool)
     painter.text(chip_rect.center(), Align2::CENTER_CENTER, "Alt: Compress / Rel", FontId::proportional(9.5), chip_ink);
 }
 
-pub(crate) fn paint_hud_pill(
-    ui: &egui::Ui,
-    painter: &egui::Painter,
-    drag: &ActiveDrag,
-    geom: &OverlayGeometry,
-    lane: Rect,
-    bounds: ValueBounds,
-    suffix: &str,
-) {
+pub(crate) fn paint_hud_pill(ui: &egui::Ui, painter: &egui::Painter, drag: &ActiveDrag, geom: &OverlayGeometry, lane: Rect, bounds: ValueBounds, suffix: &str) {
     let text = hud_readout(drag.last_mode, drag.last_delta_v, bounds, suffix);
     let galley = ui.painter().layout_no_wrap(text, crate::theme::semibold(11.5), Color32::WHITE);
     let hud_w = galley.size().x + 14.0;
     let hud_h = 22.0;
-    let y = (geom.box_rect.bottom() - hud_h - 4.0)
-        .clamp(lane.top() + 4.0, (lane.bottom() - hud_h - 4.0).max(lane.top() + 4.0));
+    let y = (geom.box_rect.bottom() - hud_h - 4.0).clamp(lane.top() + 4.0, (lane.bottom() - hud_h - 4.0).max(lane.top() + 4.0));
     let x = if !geom.narrow && geom.box_rect.width() >= hud_w + 38.0 {
         geom.box_rect.left() + 6.0
     } else if geom.box_rect.right() + 6.0 + hud_w <= lane.right() - 4.0 {
@@ -111,11 +97,7 @@ pub(crate) fn paint_hud_pill(
     let rect = Rect::from_min_size(Pos2::new(x.clamp(lane.left() + 4.0, max_x), y), egui::vec2(hud_w, hud_h));
     painter.rect_filled(rect, CornerRadius::same(5), PILL_FILL);
     painter.rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, CYAN), egui::StrokeKind::Inside);
-    painter.galley(
-        Pos2::new(rect.left() + 7.0, rect.center().y - galley.size().y * 0.5),
-        galley,
-        Color32::WHITE,
-    );
+    painter.galley(Pos2::new(rect.left() + 7.0, rect.center().y - galley.size().y * 0.5), galley, Color32::WHITE);
 }
 
 fn dashed_line(painter: &egui::Painter, a: Pos2, b: Pos2, stroke: Stroke, dash: f32, gap: f32) {

@@ -1,11 +1,12 @@
 //! The bounce dialogs (MAP.md W4-4, Tauri `Vst3BounceModal.svelte`, `KeysoundBounceModal.svelte`,
 //! `BounceSampleBank.svelte`, `OszBudgetGauge.svelte` and `lib/bounce.js`): render the drum VST3
 //! kit, or the keysound tracks, to samples, see each sample and the .osz size against osu!'s
-//! 10 MB ranking ceiling, then commit them to the [Hitsounds] difficulty.
+//! 10 MB ranking ceiling, then commit them: the drum kit to the [Hitsounds] difficulty, the
+//! keysounds to the [Keysounds] difficulty.
 //!
-//! The renders run on the UI thread, as the native app's VST3 loads do: the dialog shows
-//! "Rendering…" for a frame, then waits for the render (Tauri's Cancel render has nothing to stop
-//! here).
+//! The renders run on the application's bounce worker: the dialog shows "Rendering…" with a
+//! Cancel button until the answer comes back. A preview stands for the settings it was rendered
+//! with: changing one disables Commit until "Render preview" runs again.
 
 use dawsu_application::bounce_plan::BounceAudioFormat;
 use dawsu_application::drum_view::DrumView;
@@ -114,6 +115,73 @@ enum Job {
     Commit,
 }
 
+/// What the footer of a bounce dialog asked for this frame.
+#[derive(Clone, Copy, PartialEq)]
+enum Ask {
+    Render,
+    Commit,
+    Close,
+}
+
+/// The footer both bounce dialogs share: while a render runs, its progress and Cancel; else
+/// Render preview, Commit (off unless `can_commit`) and Close.
+fn footer(
+    ui: &mut egui::Ui,
+    app: &Application,
+    busy: bool,
+    cancelling: &mut bool,
+    commit_label: &str,
+    can_commit: bool,
+    commit_hover: Option<&str>,
+) -> Option<Ask> {
+    let mut ask = None;
+    if busy {
+        ui.spinner();
+        ui.label(if *cancelling { "Cancelling…" } else { "Rendering…" });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if crate::chrome::secondary_button(ui, "Cancel", !*cancelling).clicked() {
+                app.bounce_cancel.cancel();
+                *cancelling = true;
+            }
+        });
+        return None;
+    }
+    if crate::chrome::secondary_button(ui, "Render preview", true).clicked() {
+        ask = Some(Ask::Render);
+    }
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let commit = crate::chrome::primary_button(ui, commit_label, can_commit);
+        let commit = match commit_hover {
+            Some(hover) => commit.on_hover_text(hover),
+            None => commit,
+        };
+        if commit.clicked() {
+            ask = Some(Ask::Commit);
+        }
+        if crate::chrome::secondary_button(ui, "Close", true).clicked() {
+            ask = Some(Ask::Close);
+        }
+    });
+    ask
+}
+
+/// The warning under the settings when the preview no longer matches them.
+fn stale_note(ui: &mut egui::Ui) {
+    ui.label(RichText::new("Settings changed: render the preview again before you commit.").small().color(crate::theme::palette().warning));
+}
+
+/// A bounce error, or a quiet note when the user cancelled it (Q-REV-1: toasts for answers).
+fn tell_bounce_error(title: &str, error: String, cancelled: bool) {
+    if cancelled {
+        crate::toasts::show(crate::toasts::Input { tone: "info", title: "Bounce cancelled".into(), body: "Nothing was written.".into(), ..Default::default() });
+    } else {
+        crate::toasts::show(crate::toasts::Input { tone: "error", title: title.into(), body: error, ..Default::default() });
+    }
+}
+
+/// The settings a kit preview was rendered with: exact velocity, format, auto-trim, normalize.
+type KitSettings = (bool, &'static str, bool, bool);
+
 /// Bounce VST3 Drum Kit (opened from the drum instrument slot).
 pub struct KitBounce {
     pub open: bool,
@@ -126,11 +194,27 @@ pub struct KitBounce {
     bounced: f64,
     /// A render asked for or running asynchronously on the backend's worker thread.
     job: Option<(Job, bool)>,
+    /// The settings `samples` were rendered with; Commit waits while they differ from the shown ones.
+    previewed: Option<KitSettings>,
+    /// Cancel was pressed on the running render.
+    cancelling: bool,
 }
 
 impl Default for KitBounce {
     fn default() -> Self {
-        KitBounce { open: false, exact: false, format: "ogg_vorbis", auto_trim: true, normalize: true, samples: Vec::new(), base: 0.0, bounced: 0.0, job: None }
+        KitBounce {
+            open: false,
+            exact: false,
+            format: "ogg_vorbis",
+            auto_trim: true,
+            normalize: true,
+            samples: Vec::new(),
+            base: 0.0,
+            bounced: 0.0,
+            job: None,
+            previewed: None,
+            cancelling: false,
+        }
     }
 }
 
@@ -138,7 +222,12 @@ impl KitBounce {
     /// Opens the dialog and renders its preview, as Tauri's `openBounce` does.
     pub fn show(&mut self) {
         self.open = true;
+        self.cancelling = false;
         self.job = Some((Job::Render, false));
+    }
+
+    fn settings(&self) -> KitSettings {
+        (self.exact, self.format, self.auto_trim, self.normalize)
     }
 
     fn mode(&self) -> VelocityExportMode {
@@ -147,6 +236,10 @@ impl KitBounce {
     fn audio_format(&self) -> BounceAudioFormat {
         if self.format == "wav16" { BounceAudioFormat::Wav16 } else { BounceAudioFormat::OggVorbis }
     }
+}
+
+fn kit_error_title(job: Job) -> &'static str {
+    if job == Job::Render { "Bounce preview" } else { "Commit to [Hitsounds]" }
 }
 
 pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, state: &mut KitBounce) {
@@ -165,35 +258,40 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
                     state.job = None;
                     if job == Job::Render {
                         state.samples.clear();
-                        app.set_error(Some(format!("Bounce Preview: {error}")));
-                    } else {
-                        app.set_error(Some(format!("Bounce VST3 Kit: {error}")));
+                        state.previewed = None;
                     }
+                    tell_bounce_error(kit_error_title(job), error, false);
                 }
             }
         }
         Some((job, true)) => {
             if let Some(outcome) = app.take_drum_vst_bounce_result() {
                 state.job = None;
+                let cancelled = std::mem::take(&mut state.cancelling);
                 match outcome {
                     Ok(dawsu_application::DrumVstBounceOutcome::Preview(res)) => {
                         state.samples = res["samples"].as_array().cloned().unwrap_or_default();
                         state.base = res["baseBytes"].as_f64().unwrap_or(0.0);
                         state.bounced = res["bouncedBytes"].as_f64().unwrap_or(0.0);
+                        state.previewed = Some(state.settings());
                     }
                     Ok(dawsu_application::DrumVstBounceOutcome::Rendered { plan, outputs }) => {
                         drums.sync_app(app);
-                        app.set_status_after_plugin_render(format!("Bounced VST3 drums: staged {} samples across {} hits.", outputs.len(), plan.assignments.len()));
+                        app.set_status_after_plugin_render(format!(
+                            "Bounced VST3 drums: staged {} samples across {} hits.",
+                            outputs.len(),
+                            plan.assignments.len()
+                        ));
                         state.open = false;
                         return;
                     }
                     Err(error) => {
-                        if job == Job::Render {
+                        // A cancelled render keeps the preview it would have replaced.
+                        if job == Job::Render && !cancelled {
                             state.samples.clear();
-                            app.set_error(Some(format!("Bounce Preview: {error}")));
-                        } else {
-                            app.set_error(Some(format!("Bounce VST3 Kit: {error}")));
+                            state.previewed = None;
                         }
+                        tell_bounce_error(kit_error_title(job), error, cancelled);
                     }
                 }
             } else {
@@ -203,6 +301,7 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
         None => {}
     }
     let busy = state.job.is_some();
+    let stale = !state.samples.is_empty() && state.previewed != Some(state.settings());
     let mut open = true;
     let mut spec = crate::chrome::ModalSpec::new("bounce-kit", "Bounce VST3 Drum Kit", 620.0);
     spec.radius = 12;
@@ -216,10 +315,12 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
                 cols[0].add_enabled_ui(!busy, |ui| {
                     ui.horizontal(|ui| {
                         ui.label("Velocity mode");
-                        egui::ComboBox::from_id_salt("bounce-kit-mode").selected_text(if state.exact { "Exact per volume" } else { "Smart 3-Tier (Ghost / Mid / Hard)" }).show_ui(ui, |ui| {
-                            ui.selectable_value(&mut state.exact, false, "Smart 3-Tier (Ghost / Mid / Hard)");
-                            ui.selectable_value(&mut state.exact, true, "Exact per volume");
-                        });
+                        egui::ComboBox::from_id_salt("bounce-kit-mode")
+                            .selected_text(if state.exact { "Exact per volume" } else { "Smart 3-Tier (Ghost / Mid / Hard)" })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut state.exact, false, "Smart 3-Tier (Ghost / Mid / Hard)");
+                                ui.selectable_value(&mut state.exact, true, "Exact per volume");
+                            });
                     });
                 });
                 format_choice(&mut cols[1], "bounce-kit-format", &mut state.format, !busy);
@@ -227,6 +328,9 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
             crate::chrome::switch_row(ui, &mut state.auto_trim, "Auto-trim (-60 dBFS)", !busy);
             let norm_label = format!("Uniform kit peak normalize ({})", target_dbfs(state.format));
             crate::chrome::switch_row(ui, &mut state.normalize, &norm_label, !busy);
+            if stale {
+                stale_note(ui);
+            }
             gauge(ui, state.base, state.bounced);
             if let Some(sample) = sample_bank(ui, &state.samples)
                 && let Some(vst) = app.drum_vst()
@@ -237,23 +341,14 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
         });
         let mut close_now = false;
         m.footer(|ui| {
-            if busy {
-                ui.spinner();
-                ui.label("Rendering…");
-            } else {
-                if crate::chrome::secondary_button(ui, "Render preview", true).clicked() {
-                    state.job = Some((Job::Render, false));
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let n = state.samples.len();
-                    let label = format!("Commit {n} {} to [Hitsounds] →", if n == 1 { "Sample" } else { "Samples" });
-                    if crate::chrome::primary_button(ui, &label, n > 0).clicked() {
-                        state.job = Some((Job::Commit, false));
-                    }
-                    if crate::chrome::secondary_button(ui, "Close", true).clicked() {
-                        close_now = true;
-                    }
-                });
+            let n = state.samples.len();
+            let label = format!("Commit {n} {} to [Hitsounds] →", if n == 1 { "Sample" } else { "Samples" });
+            let can_commit = n > 0 && state.previewed == Some(state.settings());
+            match footer(ui, app, busy, &mut state.cancelling, &label, can_commit, None) {
+                Some(Ask::Render) => state.job = Some((Job::Render, false)),
+                Some(Ask::Commit) => state.job = Some((Job::Commit, false)),
+                Some(Ask::Close) => close_now = true,
+                None => {}
             }
         });
         if close_now {
@@ -274,19 +369,66 @@ pub struct KeyBounce {
     format: &'static str,
     preview: Option<Value>,
     job: Option<(Job, bool)>,
+    /// The settings `preview` was rendered with; Commit waits while they differ from the shown ones.
+    previewed: Option<KeySettings>,
+    /// Cancel was pressed on the running render.
+    cancelling: bool,
 }
+
+/// What Commit finds at the `[Keysounds]` file.
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    /// No such file yet.
+    New,
+    /// A file Commit replaces (the application backs it up first).
+    Replaces,
+    /// The open difficulty itself, which Commit refuses to overwrite.
+    IsOpen,
+}
+
+/// The settings a keysound preview was rendered with: velocity buckets, duration step, flatten, format.
+type KeySettings = (u32, u32, bool, &'static str);
 
 impl Default for KeyBounce {
     fn default() -> Self {
-        KeyBounce { open: false, velocity_buckets: 4, duration_ms: 50, flatten: true, format: "ogg_vorbis", preview: None, job: None }
+        KeyBounce {
+            open: false,
+            velocity_buckets: 4,
+            duration_ms: 50,
+            flatten: true,
+            format: "ogg_vorbis",
+            preview: None,
+            job: None,
+            previewed: None,
+            cancelling: false,
+        }
     }
+}
+
+/// The `[Keysounds]` file Commit writes and what is there now, as the preview render reports it
+/// (`targetFile`: the application names the file, so the dialog never repeats the naming rule).
+fn keysounds_target(preview: &Value) -> Option<(String, Target)> {
+    let file = &preview["targetFile"];
+    let name = file["name"].as_str()?.to_string();
+    let target = if file["isOpen"].as_bool() == Some(true) {
+        Target::IsOpen
+    } else if file["exists"].as_bool() == Some(true) {
+        Target::Replaces
+    } else {
+        Target::New
+    };
+    Some((name, target))
 }
 
 impl KeyBounce {
     /// Opens the dialog and renders its preview, as Tauri's `openBounceModal` does.
     pub fn show(&mut self) {
         self.open = true;
+        self.cancelling = false;
         self.job = Some((Job::Render, false));
+    }
+    fn settings(&self) -> KeySettings {
+        (self.velocity_buckets, self.duration_ms, self.flatten, self.format)
     }
     fn options(&self, kind: &str) -> Value {
         json!({ "kind": kind, "velocityBuckets": self.velocity_buckets, "durationBucketMs": self.duration_ms, "flattenChords": self.flatten, "format": self.format })
@@ -313,6 +455,10 @@ pub fn generated_text(generated: &Value) -> Option<String> {
     Some(format!("[Keysounds] generated: wrote {file} with {notes}{}", if unsynced > 0 { format!(" ({unsynced} not on an object).") } else { ".".into() }))
 }
 
+fn keys_error_title(job: Job) -> &'static str {
+    if job == Job::Render { "Bounce preview" } else { "Commit to [Keysounds]" }
+}
+
 pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate::roll::Roll, state: &mut KeyBounce) {
     if !state.open {
         return;
@@ -327,17 +473,23 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
                 }
                 Err(error) => {
                     state.job = None;
-                    crate::toasts::show(crate::toasts::Input { tone: "error", title: (if job == Job::Render { "Bounce preview" } else { "Generate [Keysounds]" }).into(), body: error, ..Default::default() });
+                    if job == Job::Render {
+                        state.preview = None;
+                        state.previewed = None;
+                    }
+                    tell_bounce_error(keys_error_title(job), error, false);
                 }
             }
         }
         Some((job, true)) => {
             if let Some(outcome) = app.take_keysounds_bounce_result() {
                 state.job = None;
+                let cancelled = std::mem::take(&mut state.cancelling);
                 match outcome {
                     Ok(answer) => {
                         if job == Job::Render {
                             state.preview = answer.get("bouncePreview").cloned();
+                            state.previewed = Some(state.settings());
                         } else {
                             tell_generated(app, &answer["generated"]);
                             state.open = false;
@@ -347,7 +499,14 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
                             return;
                         }
                     }
-                    Err(error) => crate::toasts::show(crate::toasts::Input { tone: "error", title: (if job == Job::Render { "Bounce preview" } else { "Generate [Keysounds]" }).into(), body: error, ..Default::default() }),
+                    Err(error) => {
+                        // A cancelled render keeps the preview it would have replaced.
+                        if job == Job::Render && !cancelled {
+                            state.preview = None;
+                            state.previewed = None;
+                        }
+                        tell_bounce_error(keys_error_title(job), error, cancelled);
+                    }
                 }
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_millis(50));
@@ -356,10 +515,12 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
         None => {}
     }
     let busy = state.job.is_some();
+    let stale = state.preview.is_some() && state.previewed != Some(state.settings());
     let empty = Vec::new();
     let preview = state.preview.clone().unwrap_or_default();
     let samples = preview["samples"].as_array().unwrap_or(&empty);
     let source = preview["sourceNotes"].as_f64().unwrap_or(0.0);
+    let target = keysounds_target(&preview);
     let mut audition = Vec::new();
     let mut open = true;
     let mut spec = crate::chrome::ModalSpec::new("bounce-keys", "Bounce & Deduplicate Keysounds", 620.0);
@@ -370,7 +531,12 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
     spec.show_close = !busy;
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
-            ui.label(format!("{} MIDI notes → {} unique samples ({}% deduplicated)", source as i64, samples.len(), dedup_percent(source, samples.len() as f64)));
+            ui.label(format!(
+                "{} MIDI notes → {} unique samples ({}% deduplicated)",
+                source as i64,
+                samples.len(),
+                dedup_percent(source, samples.len() as f64)
+            ));
             ui.columns(2, |cols| {
                 cols[0].add_enabled_ui(!busy, |ui| {
                     ui.horizontal(|ui| {
@@ -386,30 +552,39 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
             });
             let flat_label = format!("Flatten chords (uniform gain {})", target_dbfs(state.format));
             crate::chrome::switch_row(ui, &mut state.flatten, &flat_label, !busy);
+            if stale {
+                stale_note(ui);
+            }
+            // The file Commit writes, named in every state (a new file, one it replaces, or the open one).
+            let warning = crate::theme::palette().warning;
+            let note = match &target {
+                Some((name, Target::New)) => Some((format!("Writes {name} (a new file)."), crate::theme::palette().muted)),
+                Some((name, Target::Replaces)) => Some((format!("{name} already exists: Commit replaces it (the old file is backed up)."), warning)),
+                Some((name, Target::IsOpen)) => Some((format!("{name} is the open difficulty: open another difficulty to commit."), warning)),
+                None => None,
+            };
+            if let Some((text, colour)) = note {
+                ui.label(RichText::new(text).small().color(colour));
+            }
             gauge(ui, preview["baseBytes"].as_f64().unwrap_or(0.0), preview["bouncedBytes"].as_f64().unwrap_or(0.0));
             if let Some(sample) = sample_bank(ui, samples) {
-                let pitches: Vec<u8> = sample["pitches"].as_array().map(|a| a.iter().filter_map(Value::as_u64).map(|p| p.min(127) as u8).collect()).unwrap_or_else(|| vec![60]);
+                let pitches: Vec<u8> =
+                    sample["pitches"].as_array().map(|a| a.iter().filter_map(Value::as_u64).map(|p| p.min(127) as u8).collect()).unwrap_or_else(|| vec![60]);
                 audition = pitches;
             }
         });
         let mut close_now = false;
         m.footer(|ui| {
-            if busy {
-                ui.spinner();
-                ui.label("Rendering…");
-            } else {
-                if crate::chrome::secondary_button(ui, "Render preview", true).clicked() {
-                    state.job = Some((Job::Render, false));
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = format!("Commit {} Keysounds to [Hitsounds] →", samples.len());
-                    if crate::chrome::primary_button(ui, &label, !samples.is_empty()).clicked() {
-                        state.job = Some((Job::Commit, false));
-                    }
-                    if crate::chrome::secondary_button(ui, "Close", true).clicked() {
-                        close_now = true;
-                    }
-                });
+            let n = samples.len();
+            let label = format!("Commit {n} {} to [Keysounds] →", if n == 1 { "Keysound" } else { "Keysounds" });
+            let is_open = matches!(target, Some((_, Target::IsOpen)));
+            let can_commit = n > 0 && state.previewed == Some(state.settings()) && !is_open;
+            let hover = target.as_ref().map(|(name, target)| if *target == Target::New { format!("Writes {name}") } else { format!("Replaces {name}") });
+            match footer(ui, app, busy, &mut state.cancelling, &label, can_commit, hover.as_deref()) {
+                Some(Ask::Render) => state.job = Some((Job::Render, false)),
+                Some(Ask::Commit) => state.job = Some((Job::Commit, false)),
+                Some(Ask::Close) => close_now = true,
+                None => {}
             }
         });
         if close_now {
@@ -449,5 +624,178 @@ mod tests {
         }
         let toast = generated_text(&json!({ "fileName": "a [Keysounds].osu", "syncedCount": 1, "unsyncedCount": 2 }));
         assert_eq!(toast.as_deref(), Some("[Keysounds] generated: wrote a [Keysounds].osu with 1 synced note (2 not on an object)."));
+    }
+
+    use crate::Native;
+    use crate::smoke_tests::{build_harness, copy_synthetic_multi_diff, open_copied_map};
+    use dawsu_test_support::Scratch;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    fn two_samples() -> Vec<Value> {
+        vec![json!({ "filename": "ks-a.wav", "durationMs": 100, "usageCount": 3 }), json!({ "filename": "ks-b.wav", "durationMs": 120, "usageCount": 1 })]
+    }
+
+    /// A map open with a `[Keysounds]` difficulty already in its folder.
+    fn harness_with_keysounds_diff(scratch: &Scratch) -> Harness<'static, Native> {
+        let (source, target) = copy_synthetic_multi_diff(scratch);
+        let keysounds = source.with_file_name("dawsu! - Journey (Tests) [Keysounds].osu");
+        std::fs::copy(&target, &keysounds).expect("copy a [Keysounds] difficulty");
+        let mut harness = build_harness(scratch);
+        open_copied_map(&mut harness, source);
+        harness
+    }
+
+    fn disabled(harness: &Harness<'_, Native>, label: &str) -> bool {
+        harness.get_by_label(label).accesskit_node().is_disabled()
+    }
+
+    /// Renders the Keysounds dialog's preview for real (so its `targetFile` is the application's),
+    /// then puts two samples into it, as a finished Render preview of four notes has.
+    fn put_keys_preview(harness: &mut Harness<'static, Native>) {
+        harness.state_mut().key_bounce.show();
+        crate::smoke_tests::step_until(harness, std::time::Duration::from_secs(20), |n| n.key_bounce.job.is_none());
+        let state = &mut harness.state_mut().key_bounce;
+        let target = state.preview.as_ref().expect("the preview render came back")["targetFile"].clone();
+        state.preview = Some(json!({ "sourceNotes": 4, "baseBytes": 1000, "bouncedBytes": 2000, "samples": two_samples(), "targetFile": target }));
+        state.previewed = Some(state.settings());
+    }
+
+    #[test]
+    fn kittest_keys_commit_names_keysounds_and_warns_it_is_replaced() {
+        let scratch = Scratch::new("bounce-keys-target");
+        let mut harness = harness_with_keysounds_diff(&scratch);
+        put_keys_preview(&mut harness);
+        harness.run_steps(2);
+        let label = "Commit 2 Keysounds to [Keysounds] →";
+        assert!(!disabled(&harness, label), "a fresh preview can be committed to [Keysounds]");
+        assert!(harness.query_by_label_contains("to [Hitsounds]").is_none(), "the keys commit writes [Keysounds], not [Hitsounds]");
+        assert!(
+            harness.query_by_label_contains("dawsu! - Journey (Tests) [Keysounds].osu already exists").is_some(),
+            "the dialog warns that Commit replaces the [Keysounds] file"
+        );
+    }
+
+    /// The `[Keysounds]` difficulty itself open: Commit would overwrite the open file.
+    fn harness_on_keysounds_diff(scratch: &Scratch) -> Harness<'static, Native> {
+        let (source, target) = copy_synthetic_multi_diff(scratch);
+        let keysounds = source.with_file_name("dawsu! - Journey (Tests) [Keysounds].osu");
+        std::fs::copy(&target, &keysounds).expect("copy a [Keysounds] difficulty");
+        let mut harness = build_harness(scratch);
+        open_copied_map(&mut harness, keysounds);
+        harness
+    }
+
+    #[test]
+    fn kittest_keys_commit_on_the_open_keysounds_diff_is_off_and_its_error_names_the_button() {
+        let scratch = Scratch::new("bounce-keys-open-target");
+        let mut harness = harness_on_keysounds_diff(&scratch);
+        put_keys_preview(&mut harness);
+        harness.run_steps(2);
+        assert!(disabled(&harness, "Commit 2 Keysounds to [Keysounds] →"), "Commit cannot overwrite the open difficulty");
+        assert!(harness.query_by_label_contains("is the open difficulty").is_some(), "the dialog says why");
+        // The application refuses it too; its toast is titled as the button.
+        harness.state_mut().key_bounce.job = Some((Job::Commit, false));
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Commit to [Keysounds]").is_some(), "the error toast names the Commit button");
+        assert!(harness.query_by_label("Generate [Keysounds]").is_none());
+    }
+
+    #[test]
+    fn kittest_keys_finished_preview_stands_for_its_settings() {
+        let scratch = Scratch::new("bounce-keys-real-preview");
+        let mut harness = harness_with_keysounds_diff(&scratch);
+        harness.state_mut().key_bounce.show();
+        crate::smoke_tests::step_until(&mut harness, std::time::Duration::from_secs(20), |n| n.key_bounce.job.is_none());
+        let state = &harness.state().key_bounce;
+        assert!(state.preview.is_some(), "the preview render came back");
+        assert!(state.previewed == Some(state.settings()), "a finished preview records the settings it was rendered with");
+        let target = &state.preview.as_ref().unwrap()["targetFile"];
+        assert_eq!(target["name"], json!("dawsu! - Journey (Tests) [Keysounds].osu"), "the application names the file Commit writes");
+        assert_eq!((target["exists"].as_bool(), target["isOpen"].as_bool()), (Some(true), Some(false)));
+    }
+
+    #[test]
+    fn kittest_keys_dialog_names_a_new_keysounds_file() {
+        let scratch = Scratch::new("bounce-keys-new-target");
+        let (source, _) = copy_synthetic_multi_diff(&scratch);
+        let mut harness = build_harness(&scratch);
+        open_copied_map(&mut harness, source);
+        put_keys_preview(&mut harness);
+        harness.run_steps(2);
+        assert!(
+            harness.query_by_label_contains("Writes dawsu! - Journey (Tests) [Keysounds].osu (a new file)").is_some(),
+            "the dialog names the [Keysounds] file it writes when there is none yet"
+        );
+        assert!(harness.query_by_label_contains("already exists").is_none());
+        assert!(!disabled(&harness, "Commit 2 Keysounds to [Keysounds] →"));
+    }
+
+    #[test]
+    fn kittest_keys_changed_setting_disables_commit_until_a_new_preview() {
+        let scratch = Scratch::new("bounce-keys-stale");
+        let mut harness = harness_with_keysounds_diff(&scratch);
+        put_keys_preview(&mut harness);
+        harness.run_steps(2);
+        let label = "Commit 2 Keysounds to [Keysounds] →";
+        assert!(!disabled(&harness, label), "a fresh preview can be committed");
+        harness.state_mut().key_bounce.velocity_buckets = 8;
+        harness.run_steps(2);
+        assert!(disabled(&harness, label), "the preview was rendered with other settings");
+        assert!(harness.query_by_label_contains("render the preview again").is_some(), "the dialog says why Commit is off");
+        // Back to the rendered settings: the preview stands for them again.
+        harness.state_mut().key_bounce.velocity_buckets = 4;
+        harness.run_steps(2);
+        assert!(!disabled(&harness, label));
+    }
+
+    #[test]
+    fn kittest_kit_changed_setting_disables_commit_until_a_new_preview() {
+        let scratch = Scratch::new("bounce-kit-stale");
+        let mut harness = harness_with_keysounds_diff(&scratch);
+        {
+            let state = &mut harness.state_mut().kit_bounce;
+            state.open = true;
+            state.job = None;
+            state.samples = two_samples();
+            state.previewed = Some(state.settings());
+        }
+        harness.run_steps(2);
+        let label = "Commit 2 Samples to [Hitsounds] →";
+        assert!(!disabled(&harness, label), "a fresh preview can be committed");
+        harness.state_mut().kit_bounce.format = "wav16";
+        harness.run_steps(2);
+        assert!(disabled(&harness, label), "the preview was rendered as Ogg Vorbis");
+        assert!(harness.query_by_label_contains("render the preview again").is_some(), "the dialog says why Commit is off");
+    }
+
+    #[test]
+    fn kittest_kit_bounce_error_is_a_toast() {
+        let scratch = Scratch::new("bounce-kit-toast");
+        let mut harness = harness_with_keysounds_diff(&scratch);
+        // No Drum VST3 is loaded, so the preview render is refused.
+        harness.state_mut().kit_bounce.show();
+        harness.run_steps(3);
+        assert_eq!(harness.state().app.error(), None, "bounce errors go to a toast, not the error line");
+        assert!(harness.query_by_label_contains("Load a Drum VST3 instrument first.").is_some(), "the toast says why");
+    }
+
+    #[test]
+    fn kittest_keys_render_can_be_cancelled() {
+        let scratch = Scratch::new("bounce-keys-cancel");
+        let mut harness = harness_with_keysounds_diff(&scratch);
+        {
+            let state = &mut harness.state_mut().key_bounce;
+            state.open = true;
+            // A render running on the worker: its answer has not come back yet.
+            state.job = Some((Job::Render, true));
+        }
+        // A few frames so the dialog has settled where the pointer clicks.
+        harness.run_steps(6);
+        harness.get_by_label("Cancel").click();
+        harness.run_steps(2);
+        assert!(harness.state().key_bounce.cancelling, "Cancel was clicked");
+        assert!(harness.state().app.bounce_cancel.is_cancelled(), "Cancel stops the running bounce");
+        assert!(harness.query_by_label_contains("Cancelling").is_some());
     }
 }

@@ -72,7 +72,11 @@ pub struct Chord {
 
 /// The resolver's two ways (`CHORD_STRATEGIES`): its id, label and what it does.
 pub const CHORD_STRATEGIES: [(&str, &str, &str); 2] = [
-    ("flatten_polyphonic", "Flatten Chord to 1 Polyphonic Sample (Recommended)", "Renders all chord notes together into one reusable sample on the hit circle."),
+    (
+        "flatten_polyphonic",
+        "Flatten Chord to 1 Polyphonic Sample (Recommended)",
+        "Renders all chord notes together into one reusable sample on the hit circle.",
+    ),
     ("top_note_only", "Top Note Only", "Keeps the highest melody note on the hit circle and mutes lower voices."),
 ];
 
@@ -111,7 +115,8 @@ pub fn format_chord_pitches(pitches: &[u8]) -> String {
 /// `chordMarks`: the chords in view as marks on the ruler, left to right: each mark's x and its
 /// chords (indexes into `conflicts`); chords under 8 px from a mark share it.
 pub fn chord_marks(conflicts: &[Chord], start: f64, zoom: f64, width: f64) -> Vec<(f64, Vec<usize>)> {
-    let mut seen: Vec<(usize, f64)> = conflicts.iter().enumerate().map(|(i, c)| (i, (c.time_ms - start) * zoom)).filter(|(_, x)| *x >= 0.0 && *x <= width).collect();
+    let mut seen: Vec<(usize, f64)> =
+        conflicts.iter().enumerate().map(|(i, c)| (i, (c.time_ms - start) * zoom)).filter(|(_, x)| *x >= 0.0 && *x <= width).collect();
     seen.sort_by(|a, b| a.1.total_cmp(&b.1));
     let mut marks: Vec<(f64, Vec<usize>)> = Vec::new();
     for (i, x) in seen {
@@ -274,11 +279,7 @@ pub fn ramp_move(curve: f64, keys: f64, alt: bool, ctrl: bool) -> (f64, f64) {
 
 /// `rampBend`: a wheel turn bends the ramp a quarter step, up to ±2.
 pub fn ramp_bend(curve: f64, delta: f64) -> f64 {
-    if delta == 0.0 {
-        curve
-    } else {
-        (curve + if delta > 0.0 { 0.25 } else { -0.25 }).clamp(-2.0, 2.0)
-    }
+    if delta == 0.0 { curve } else { (curve + if delta > 0.0 { 0.25 } else { -0.25 }).clamp(-2.0, 2.0) }
 }
 
 /// The editor's time axis: `x = (ms - start) * zoom`.
@@ -525,7 +526,17 @@ impl SnapScene {
 /// `noteDragPayload`: what a finished note drag sends (`move_note` or `resize_note`), or `None`
 /// when the note did not change. Without `snap`, the old fixed 125 ms grid.
 #[expect(clippy::too_many_arguments, reason = "the JS function's own parameters, kept for the recorded cases")]
-pub fn note_drag_payload(track_id: u64, note: &Note, resize: bool, dx: f64, dy: f64, visible: Option<&[u8]>, px_per_ms: f64, row_px: f64, snap: Option<&SnapScene>) -> Option<Value> {
+pub fn note_drag_payload(
+    track_id: u64,
+    note: &Note,
+    resize: bool,
+    dx: f64,
+    dy: f64,
+    visible: Option<&[u8]>,
+    px_per_ms: f64,
+    row_px: f64,
+    snap: Option<&SnapScene>,
+) -> Option<Value> {
     let nearest = |ms: f64| snap.map_or_else(|| js_round(ms / QUANTIZE_MS) * QUANTIZE_MS, |s| s.nearest(ms));
     if resize {
         if dx == 0.0 {
@@ -541,9 +552,10 @@ pub fn note_drag_payload(track_id: u64, note: &Note, resize: bool, dx: f64, dy: 
     let start = nearest(note.start_ms + dx / px_per_ms).max(0.0);
     let pitch = match visible.filter(|v| !v.is_empty()) {
         Some(visible) => {
-            let current = visible.iter().position(|p| *p == note.pitch).unwrap_or_else(|| {
-                (0..visible.len()).min_by_key(|&i| (i32::from(visible[i]) - i32::from(note.pitch)).abs()).unwrap_or(0)
-            });
+            let current = visible
+                .iter()
+                .position(|p| *p == note.pitch)
+                .unwrap_or_else(|| (0..visible.len()).min_by_key(|&i| (i32::from(visible[i]) - i32::from(note.pitch)).abs()).unwrap_or(0));
             visible[whole(current as f64 + js_round(dy / row_px), 0.0, (visible.len() - 1) as f64) as usize]
         }
         None => whole(f64::from(note.pitch) - js_round(dy / row_px), f64::from(ROLL_LOW), f64::from(ROLL_HIGH)) as u8,
@@ -615,8 +627,24 @@ pub fn sidecar_status(summary: &Summary) -> String {
 /// plays white keys from the base pitch, the row above the black keys; Z and X move an octave, C and
 /// V the velocity, Escape turns it off. Keys are named by their physical place (`KeyboardEvent.code`).
 pub const KEY_OFFSETS: [(&str, u8); 18] = [
-    ("KeyA", 0), ("KeyW", 1), ("KeyS", 2), ("KeyE", 3), ("KeyD", 4), ("KeyF", 5), ("KeyT", 6), ("KeyG", 7), ("KeyY", 8),
-    ("KeyH", 9), ("KeyU", 10), ("KeyJ", 11), ("KeyK", 12), ("KeyO", 13), ("KeyL", 14), ("KeyP", 15), ("Semicolon", 16), ("Quote", 17),
+    ("KeyA", 0),
+    ("KeyW", 1),
+    ("KeyS", 2),
+    ("KeyE", 3),
+    ("KeyD", 4),
+    ("KeyF", 5),
+    ("KeyT", 6),
+    ("KeyG", 7),
+    ("KeyY", 8),
+    ("KeyH", 9),
+    ("KeyU", 10),
+    ("KeyJ", 11),
+    ("KeyK", 12),
+    ("KeyO", 13),
+    ("KeyL", 14),
+    ("KeyP", 15),
+    ("Semicolon", 16),
+    ("Quote", 17),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -713,10 +741,29 @@ pub fn typed_note_records(armed: bool, playing: bool, track: Option<u64>) -> boo
 pub fn key_code(key: eframe::egui::Key) -> Option<&'static str> {
     use eframe::egui::Key;
     Some(match key {
-        Key::A => "KeyA", Key::W => "KeyW", Key::S => "KeyS", Key::E => "KeyE", Key::D => "KeyD", Key::F => "KeyF",
-        Key::T => "KeyT", Key::G => "KeyG", Key::Y => "KeyY", Key::H => "KeyH", Key::U => "KeyU", Key::J => "KeyJ",
-        Key::K => "KeyK", Key::O => "KeyO", Key::L => "KeyL", Key::P => "KeyP", Key::Semicolon => "Semicolon", Key::Quote => "Quote",
-        Key::Z => "KeyZ", Key::X => "KeyX", Key::C => "KeyC", Key::V => "KeyV", Key::Escape => "Escape",
+        Key::A => "KeyA",
+        Key::W => "KeyW",
+        Key::S => "KeyS",
+        Key::E => "KeyE",
+        Key::D => "KeyD",
+        Key::F => "KeyF",
+        Key::T => "KeyT",
+        Key::G => "KeyG",
+        Key::Y => "KeyY",
+        Key::H => "KeyH",
+        Key::U => "KeyU",
+        Key::J => "KeyJ",
+        Key::K => "KeyK",
+        Key::O => "KeyO",
+        Key::L => "KeyL",
+        Key::P => "KeyP",
+        Key::Semicolon => "Semicolon",
+        Key::Quote => "Quote",
+        Key::Z => "KeyZ",
+        Key::X => "KeyX",
+        Key::C => "KeyC",
+        Key::V => "KeyV",
+        Key::Escape => "Escape",
         _ => return None,
     })
 }
@@ -736,11 +783,24 @@ mod tests {
     }
 
     fn note(v: &Value) -> Note {
-        Note { index: v["index"].as_u64().unwrap() as usize, start_ms: f(&v["startMs"]), end_ms: f(&v["endMs"]), pitch: v["pitch"].as_u64().unwrap() as u8, velocity: v["velocity"].as_u64().unwrap() as u8, ..Note::default() }
+        Note {
+            index: v["index"].as_u64().unwrap() as usize,
+            start_ms: f(&v["startMs"]),
+            end_ms: f(&v["endMs"]),
+            pitch: v["pitch"].as_u64().unwrap() as u8,
+            velocity: v["velocity"].as_u64().unwrap() as u8,
+            ..Note::default()
+        }
     }
 
     fn roll(v: &Value) -> RollAxis {
-        RollAxis { top: f(&v["top"]), height: f(&v["height"]), row_height: f(&v["rowHeight"]), scroll_y: f(&v["scrollY"]), pitches: v["pitches"].as_array().unwrap().iter().map(|p| p.as_u64().unwrap() as u8).collect() }
+        RollAxis {
+            top: f(&v["top"]),
+            height: f(&v["height"]),
+            row_height: f(&v["rowHeight"]),
+            scroll_y: f(&v["scrollY"]),
+            pitches: v["pitches"].as_array().unwrap().iter().map(|p| p.as_u64().unwrap() as u8).collect(),
+        }
     }
 
     fn scene(v: &Value) -> SnapScene {
@@ -760,10 +820,11 @@ mod tests {
             None => b.is_null(),
             Some(a) => {
                 let (a, b) = (a.as_object().unwrap(), b.as_object().unwrap());
-                a.len() == b.len() && a.iter().all(|(k, v)| match (v.as_f64(), b[k].as_f64()) {
-                    (Some(x), Some(y)) => x == y,
-                    _ => *v == b[k],
-                })
+                a.len() == b.len()
+                    && a.iter().all(|(k, v)| match (v.as_f64(), b[k].as_f64()) {
+                        (Some(x), Some(y)) => x == y,
+                        _ => *v == b[k],
+                    })
             }
         }
     }
@@ -877,7 +938,8 @@ mod tests {
             assert_eq!(octave_label(num(&x[0])), x[1].as_str().unwrap(), "{x}");
         }
         for x in c["typingReadouts"].as_array().unwrap() {
-            let t = Typing { enabled: true, base_pitch: x[0]["basePitch"].as_u64().unwrap_or(60) as u8, velocity: x[0]["velocity"].as_u64().unwrap_or(100) as u8 };
+            let t =
+                Typing { enabled: true, base_pitch: x[0]["basePitch"].as_u64().unwrap_or(60) as u8, velocity: x[0]["velocity"].as_u64().unwrap_or(100) as u8 };
             assert_eq!(typing_readout(&t), x[1].as_str().unwrap(), "{x}");
         }
         for run in c["typingRuns"].as_array().unwrap() {
@@ -904,7 +966,11 @@ mod tests {
                 let opt = |k: &str| want[k].as_u64().map(|n| n as u8);
                 assert_eq!(as_js, (action, opt("pitch"), opt("velocity"), opt("basePitch")), "{step}");
                 let s = &want["state"];
-                assert_eq!((state.enabled, u64::from(state.base_pitch), u64::from(state.velocity)), (s["enabled"].as_bool().unwrap(), s["basePitch"].as_u64().unwrap(), s["velocity"].as_u64().unwrap()), "{step}");
+                assert_eq!(
+                    (state.enabled, u64::from(state.base_pitch), u64::from(state.velocity)),
+                    (s["enabled"].as_bool().unwrap(), s["basePitch"].as_u64().unwrap(), s["velocity"].as_u64().unwrap()),
+                    "{step}"
+                );
             }
         }
         for x in c["typingRecords"].as_array().unwrap() {
@@ -974,14 +1040,22 @@ mod tests {
             assert_eq!(selection_after_delete(x[0].as_u64().map(|s| s as usize), &deleted).map(|s| s as u64), x[2].as_u64(), "{x}");
         }
         for x in c["captions"].as_array().unwrap() {
-            let track = (!x[0].is_null()).then(|| Track { instrument: x[0]["instrument"].as_str().unwrap_or("").into(), note_count: x[0]["noteCount"].as_u64().unwrap_or(0) as usize, ..Track::default() });
+            let track = (!x[0].is_null()).then(|| Track {
+                instrument: x[0]["instrument"].as_str().unwrap_or("").into(),
+                note_count: x[0]["noteCount"].as_u64().unwrap_or(0) as usize,
+                ..Track::default()
+            });
             assert_eq!(track_caption(track.as_ref()), x[1].as_str().unwrap(), "{x}");
         }
         for x in c["hints"].as_array().unwrap() {
             assert_eq!(empty_roll_hint(x[0].as_str().unwrap_or(""), x[1].as_str()), x[2].as_str().unwrap(), "{x}");
         }
         for x in c["sidecars"].as_array().unwrap().iter().skip(1) {
-            let summary = Summary { sidecar_available: x[0]["sidecarAvailable"].as_bool().unwrap(), loaded_plugins: x[0]["loadedPlugins"].as_array().unwrap().clone(), ..Summary::default() };
+            let summary = Summary {
+                sidecar_available: x[0]["sidecarAvailable"].as_bool().unwrap(),
+                loaded_plugins: x[0]["loadedPlugins"].as_array().unwrap().clone(),
+                ..Summary::default()
+            };
             assert_eq!(sidecar_status(&summary), x[1].as_str().unwrap(), "{x}");
         }
     }

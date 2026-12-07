@@ -72,10 +72,7 @@ pub struct SfzRegion {
 
 impl SfzRegion {
     pub fn matches(&self, pitch: u8, velocity: u8) -> bool {
-        pitch >= self.lokey
-            && pitch <= self.hikey
-            && velocity >= self.lovel
-            && velocity <= self.hivel
+        pitch >= self.lokey && pitch <= self.hikey && velocity >= self.lovel && velocity <= self.hivel
     }
 }
 
@@ -224,10 +221,7 @@ impl OpcodeScope {
                 }
             }
             "loop_mode" => {
-                self.loop_continuous = matches!(
-                    val.to_ascii_lowercase().as_str(),
-                    "loop_continuous" | "loop_sustain"
-                );
+                self.loop_continuous = matches!(val.to_ascii_lowercase().as_str(), "loop_continuous" | "loop_sustain");
             }
             "loop_start" => {
                 if let Ok(v) = val.parse::<usize>() {
@@ -296,9 +290,7 @@ fn resolve_sfz_sample_path(base_dir: &Path, relative: &str) -> PathBuf {
             continue;
         }
         if let Ok(entries) = fs::read_dir(&current)
-            && let Some(found) = entries
-                .flatten()
-                .find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(segment))
+            && let Some(found) = entries.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(segment))
         {
             current = found.path();
         } else {
@@ -365,9 +357,7 @@ fn parse_opcodes_in_line(line: &str) -> Vec<(String, String)> {
     while i < bytes.len() {
         if bytes[i] == b'=' {
             let mut key_start = i;
-            while key_start > 0
-                && (bytes[key_start - 1].is_ascii_alphanumeric() || bytes[key_start - 1] == b'_')
-            {
+            while key_start > 0 && (bytes[key_start - 1].is_ascii_alphanumeric() || bytes[key_start - 1] == b'_') {
                 key_start -= 1;
             }
             if key_start < i && (key_start == 0 || bytes[key_start - 1].is_ascii_whitespace()) {
@@ -379,11 +369,7 @@ fn parse_opcodes_in_line(line: &str) -> Vec<(String, String)> {
     let mut out = Vec::with_capacity(starts.len());
     for idx in 0..starts.len() {
         let (ks, eq) = starts[idx];
-        let val_end = if idx + 1 < starts.len() {
-            starts[idx + 1].0
-        } else {
-            trimmed.len()
-        };
+        let val_end = if idx + 1 < starts.len() { starts[idx + 1].0 } else { trimmed.len() };
         let key = trimmed[ks..eq].to_ascii_lowercase();
         let val = trimmed[eq + 1..val_end].trim().to_string();
         out.push((key, val));
@@ -393,14 +379,9 @@ fn parse_opcodes_in_line(line: &str) -> Vec<(String, String)> {
 
 impl SfzInstrument {
     pub fn from_file(path: &Path) -> Result<Self, String> {
-        let text = fs::read_to_string(path)
-            .map_err(|e| format!("Could not read SFZ file {}: {e}", path.display()))?;
+        let text = fs::read_to_string(path).map_err(|e| format!("Could not read SFZ file {}: {e}", path.display()))?;
         let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
-        let name = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("SFZ Instrument")
-            .to_string();
+        let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("SFZ Instrument").to_string();
         let mut inst = Self::parse(&text, base_dir, name)?;
         inst.source_path = path.to_path_buf();
         Ok(inst)
@@ -425,14 +406,7 @@ impl SfzInstrument {
                 if let Some(open) = rest.find('<') {
                     let before = rest[..open].trim();
                     if !before.is_empty() {
-                        apply_opcodes(
-                            section,
-                            before,
-                            &mut default_path,
-                            &mut global,
-                            &mut group,
-                            &mut region,
-                        );
+                        apply_opcodes(section, before, &mut default_path, &mut global, &mut group, &mut region);
                     }
                     let after_open = &rest[open + 1..];
                     let Some(close) = after_open.find('>') else {
@@ -463,14 +437,7 @@ impl SfzInstrument {
                     }
                     rest = after_open[close + 1..].trim();
                 } else {
-                    apply_opcodes(
-                        section,
-                        rest,
-                        &mut default_path,
-                        &mut global,
-                        &mut group,
-                        &mut region,
-                    );
+                    apply_opcodes(section, rest, &mut default_path, &mut global, &mut group, &mut region);
                     break;
                 }
             }
@@ -483,11 +450,7 @@ impl SfzInstrument {
         if regions.is_empty() {
             return Err("No playable <region> entries found in SFZ file.".into());
         }
-        Ok(Self {
-            name: name.into(),
-            source_path: base_dir.to_path_buf(),
-            regions,
-        })
+        Ok(Self { name: name.into(), source_path: base_dir.to_path_buf(), regions })
     }
 
     pub fn summary(&self) -> SamplerSummary {
@@ -510,22 +473,13 @@ impl SfzInstrument {
     }
 
     /// Renders `notes` using a custom sample decoder (e.g. `dawsu_audio::decode` for `.wav`/`.ogg`/`.flac`/`.mp3`).
-    pub fn render_notes_with<F>(
-        &self,
-        notes: &[SamplerNote],
-        sample_rate: u32,
-        mut load_sample: F,
-    ) -> Result<SamplerAudio, String>
+    pub fn render_notes_with<F>(&self, notes: &[SamplerNote], sample_rate: u32, mut load_sample: F) -> Result<SamplerAudio, String>
     where
         F: FnMut(&Path) -> Result<SamplerClip, String>,
     {
         let sr = sample_rate.max(8_000);
         if notes.is_empty() {
-            return Ok(SamplerAudio {
-                samples: Vec::new(),
-                channels: 2,
-                sample_rate: sr,
-            });
+            return Ok(SamplerAudio { samples: Vec::new(), channels: 2, sample_rate: sr });
         }
         let mut sorted: Vec<SamplerNote> = notes.to_vec();
         sorted.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms));
@@ -555,9 +509,7 @@ impl SfzInstrument {
                 if !clip_cache.contains_key(&region.sample_path) {
                     continue;
                 }
-                let semitones = f64::from(note.pitch) - f64::from(region.pitch_keycenter)
-                    + f64::from(region.transpose)
-                    + f64::from(region.tune_cents) / 100.0;
+                let semitones = f64::from(note.pitch) - f64::from(region.pitch_keycenter) + f64::from(region.transpose) + f64::from(region.tune_cents) / 100.0;
                 let pitch_ratio = 2.0_f64.powf(semitones / 12.0);
                 let vel_gain = (f32::from(vel) / 127.0).powf(1.5);
                 let db_gain = 10.0_f32.powf(region.volume_db / 20.0);
@@ -582,19 +534,10 @@ impl SfzInstrument {
         }
 
         if voices.is_empty() {
-            return Ok(SamplerAudio {
-                samples: Vec::new(),
-                channels: 2,
-                sample_rate: sr,
-            });
+            return Ok(SamplerAudio { samples: Vec::new(), channels: 2, sample_rate: sr });
         }
 
-        let total_frames = voices
-            .iter()
-            .map(|v| v.end_frame.saturating_add(v.release_frames))
-            .max()
-            .unwrap_or(0)
-            .min(sr as usize * 30); // safety cap 30 s per bounce slice
+        let total_frames = voices.iter().map(|v| v.end_frame.saturating_add(v.release_frames)).max().unwrap_or(0).min(sr as usize * 30); // safety cap 30 s per bounce slice
         let mut out = vec![0.0_f32; total_frames * 2];
 
         for voice in &voices {
@@ -613,11 +556,7 @@ impl SfzInstrument {
                     pan: voice.pan,
                     attack_frames: voice.attack_frames,
                     release_frames: voice.release_frames,
-                    loop_range: voice
-                        .loop_continuous
-                        .then(|| voice.loop_start.zip(voice.loop_end))
-                        .flatten()
-                        .filter(|(s, e)| e > s),
+                    loop_range: voice.loop_continuous.then(|| voice.loop_start.zip(voice.loop_end)).flatten().filter(|(s, e)| e > s),
                 },
             );
         }
@@ -627,11 +566,7 @@ impl SfzInstrument {
             *s = soft_clip_sample(*s);
         }
 
-        Ok(SamplerAudio {
-            samples: out,
-            channels: 2,
-            sample_rate: sr,
-        })
+        Ok(SamplerAudio { samples: out, channels: 2, sample_rate: sr })
     }
 }
 
@@ -642,21 +577,10 @@ fn soft_clip_sample(x: f32) -> f32 {
     const KNEE: f32 = 0.95;
     const HEADROOM: f32 = 1.0 - KNEE;
     let ax = x.abs();
-    if ax <= KNEE {
-        x
-    } else {
-        (KNEE + HEADROOM * ((ax - KNEE) / HEADROOM).tanh()).copysign(x)
-    }
+    if ax <= KNEE { x } else { (KNEE + HEADROOM * ((ax - KNEE) / HEADROOM).tanh()).copysign(x) }
 }
 
-fn apply_opcodes(
-    section: Section,
-    text: &str,
-    default_path: &mut String,
-    global: &mut OpcodeScope,
-    group: &mut OpcodeScope,
-    region: &mut Option<OpcodeScope>,
-) {
+fn apply_opcodes(section: Section, text: &str, default_path: &mut String, global: &mut OpcodeScope, group: &mut OpcodeScope, region: &mut Option<OpcodeScope>) {
     for (key, value) in parse_opcodes_in_line(text) {
         match section {
             Section::Control => {
@@ -706,22 +630,14 @@ pub(crate) struct VoiceParams {
 }
 
 /// Shared click-free polyphonic voice mixer used by both SFZ and SF2 engines.
-pub(crate) fn mix_voice_into_stereo(
-    out_stereo: &mut [f32],
-    out_rate: u32,
-    clip: &SamplerClip,
-    params: VoiceParams,
-) {
+pub(crate) fn mix_voice_into_stereo(out_stereo: &mut [f32], out_rate: u32, clip: &SamplerClip, params: VoiceParams) {
     let src_channels = usize::from(clip.channels.max(1));
     let src_frames = clip.samples.len() / src_channels;
     if src_frames == 0 || clip.sample_rate == 0 {
         return;
     }
     let out_frames = out_stereo.len() / 2;
-    let total_end = params
-        .end_frame
-        .saturating_add(params.release_frames)
-        .min(out_frames);
+    let total_end = params.end_frame.saturating_add(params.release_frames).min(out_frames);
     if params.start_frame >= total_end {
         return;
     }
@@ -764,11 +680,7 @@ pub(crate) fn mix_voice_into_stereo(
         };
 
         let rel_frame = frame - params.start_frame;
-        let attack_env = if params.attack_frames > 0 && rel_frame < params.attack_frames {
-            rel_frame as f32 / params.attack_frames as f32
-        } else {
-            1.0
-        };
+        let attack_env = if params.attack_frames > 0 && rel_frame < params.attack_frames { rel_frame as f32 / params.attack_frames as f32 } else { 1.0 };
         let release_env = if frame >= params.end_frame && params.release_frames > 0 {
             let into_rel = frame - params.end_frame;
             (1.0 - into_rel as f32 / params.release_frames as f32).max(0.0)
@@ -785,8 +697,7 @@ pub(crate) fn mix_voice_into_stereo(
 
 /// Pure-Rust WAV decoder supporting 8/16/24-bit PCM and 32-bit IEEE float (mono & stereo).
 pub fn decode_wav_file(path: &Path) -> Result<SamplerClip, String> {
-    let bytes = fs::read(path)
-        .map_err(|e| format!("Could not read sample {}: {e}", path.display()))?;
+    let bytes = fs::read(path).map_err(|e| format!("Could not read sample {}: {e}", path.display()))?;
     decode_wav_bytes(&bytes)
 }
 
@@ -803,12 +714,7 @@ pub fn decode_wav_bytes(bytes: &[u8]) -> Result<SamplerClip, String> {
 
     while cursor + 8 <= bytes.len() {
         let id = &bytes[cursor..cursor + 4];
-        let size = u32::from_le_bytes([
-            bytes[cursor + 4],
-            bytes[cursor + 5],
-            bytes[cursor + 6],
-            bytes[cursor + 7],
-        ]) as usize;
+        let size = u32::from_le_bytes([bytes[cursor + 4], bytes[cursor + 5], bytes[cursor + 6], bytes[cursor + 7]]) as usize;
         cursor += 8;
         let end = cursor.saturating_add(size).min(bytes.len());
         let chunk = &bytes[cursor..end];
@@ -828,16 +734,8 @@ pub fn decode_wav_bytes(bytes: &[u8]) -> Result<SamplerClip, String> {
         return Err("WAV file missing valid fmt chunk.".into());
     }
     let samples = match (format_tag, bits_per_sample) {
-        (1, 8) => data
-            .iter()
-            .map(|&b| (f32::from(b) - 128.0) / 128.0)
-            .collect::<Vec<_>>(),
-        (1, 16) => data
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&c| f32::from(i16::from_le_bytes(c)) / 32768.0)
-            .collect(),
+        (1, 8) => data.iter().map(|&b| (f32::from(b) - 128.0) / 128.0).collect::<Vec<_>>(),
+        (1, 16) => data.as_chunks::<2>().0.iter().map(|&c| f32::from(i16::from_le_bytes(c)) / 32768.0).collect(),
         (1, 24) => data
             .as_chunks::<3>()
             .0
@@ -858,16 +756,10 @@ pub fn decode_wav_bytes(bytes: &[u8]) -> Result<SamplerClip, String> {
             })
             .collect(),
         _ => {
-            return Err(format!(
-                "Unsupported WAV format tag {format_tag} ({bits_per_sample}-bit)."
-            ));
+            return Err(format!("Unsupported WAV format tag {format_tag} ({bits_per_sample}-bit)."));
         }
     };
-    Ok(SamplerClip {
-        samples,
-        channels,
-        sample_rate,
-    })
+    Ok(SamplerClip { samples, channels, sample_rate })
 }
 
 #[cfg(test)]
@@ -877,10 +769,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn make_temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("dawsu-sfz-{label}-{nanos}"));
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -951,23 +840,14 @@ lokey=c4 hikey=c5 pitch_keycenter=a4
         assert_eq!(summary.key_high, Some(72));
 
         // Velocity layer selection: loud note is substantially louder than soft note.
-        let soft_audio = inst
-            .render_notes(&[SamplerNote { start_ms: 0.0, duration_ms: 100.0, pitch: 69, velocity: 50 }], 48_000)
-            .unwrap();
-        let loud_audio = inst
-            .render_notes(&[SamplerNote { start_ms: 0.0, duration_ms: 100.0, pitch: 69, velocity: 120 }], 48_000)
-            .unwrap();
+        let soft_audio = inst.render_notes(&[SamplerNote { start_ms: 0.0, duration_ms: 100.0, pitch: 69, velocity: 50 }], 48_000).unwrap();
+        let loud_audio = inst.render_notes(&[SamplerNote { start_ms: 0.0, duration_ms: 100.0, pitch: 69, velocity: 120 }], 48_000).unwrap();
         let peak = |buf: &[f32]| buf.iter().fold(0.0_f32, |m, &s| m.max(s.abs()));
         assert!(peak(&soft_audio.samples) > 0.01);
         assert!(peak(&loud_audio.samples) > peak(&soft_audio.samples) * 3.0);
 
         // Choke group: open hat at 0 ms (400 ms duration) is choked by closed hat at 80 ms.
-        let unchoked = inst
-            .render_notes(
-                &[SamplerNote { start_ms: 0.0, duration_ms: 400.0, pitch: 46, velocity: 100 }],
-                48_000,
-            )
-            .unwrap();
+        let unchoked = inst.render_notes(&[SamplerNote { start_ms: 0.0, duration_ms: 400.0, pitch: 46, velocity: 100 }], 48_000).unwrap();
         let choked = inst
             .render_notes(
                 &[

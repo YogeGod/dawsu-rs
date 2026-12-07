@@ -53,25 +53,11 @@ pub fn practice_temp_root() -> PathBuf {
 }
 
 fn canonical_practice_temp_root() -> PathBuf {
-    std::env::temp_dir()
-        .canonicalize()
-        .unwrap_or_else(|_| std::env::temp_dir())
-        .join(PRACTICE_DIR_NAME)
+    std::env::temp_dir().canonicalize().unwrap_or_else(|_| std::env::temp_dir()).join(PRACTICE_DIR_NAME)
 }
 
 fn strip_windows_verbatim(path: &Path) -> PathBuf {
-    let Some(raw) = path.to_str() else {
-        return path.to_path_buf();
-    };
-    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
-        return PathBuf::from(format!(r"\\{unc}"));
-    }
-    if let Some(rest) = raw.strip_prefix(r"\\?\")
-        && rest.as_bytes().get(1) == Some(&b':')
-    {
-        return PathBuf::from(rest);
-    }
-    path.to_path_buf()
+    dawsu_foundation::path::plain_os_path(path)
 }
 
 fn normalize_component_key(component: Component<'_>) -> Option<OsString> {
@@ -79,29 +65,20 @@ fn normalize_component_key(component: Component<'_>) -> Option<OsString> {
         Component::CurDir => None,
         other => {
             let raw = other.as_os_str();
-            if cfg!(windows) {
-                Some(raw.to_string_lossy().to_ascii_lowercase().into())
-            } else {
-                Some(raw.to_os_string())
-            }
+            if cfg!(windows) { Some(raw.to_string_lossy().to_ascii_lowercase().into()) } else { Some(raw.to_os_string()) }
         }
     }
 }
 
 fn normalized_components(path: &Path) -> Vec<OsString> {
     let clean = strip_windows_verbatim(path);
-    clean
-        .components()
-        .filter_map(normalize_component_key)
-        .collect()
+    clean.components().filter_map(normalize_component_key).collect()
 }
 
 pub(crate) fn is_path_under_root(path: &Path, root: &Path) -> bool {
     let path_parts = normalized_components(path);
     let root_parts = normalized_components(root);
-    !root_parts.is_empty()
-        && path_parts.len() >= root_parts.len()
-        && path_parts[..root_parts.len()] == root_parts[..]
+    !root_parts.is_empty() && path_parts.len() >= root_parts.len() && path_parts[..root_parts.len()] == root_parts[..]
 }
 
 pub(crate) fn same_normalized_path(a: &Path, b: &Path) -> bool {
@@ -179,11 +156,7 @@ fn synth_clap(duration_sec: f64) -> Vec<f32> {
         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) & 0x7fff_ffff;
         let rand = (f64::from(seed) / f64::from(0x7fff_ffff_u32)) * 2.0 - 1.0;
         let t = i as f64 / rate;
-        let burst = if t < 0.018 {
-            0.9
-        } else {
-            (-(t - 0.018) * 32.0).exp()
-        };
+        let burst = if t < 0.018 { 0.9 } else { (-(t - 0.018) * 32.0).exp() };
         out.push((rand * burst * 0.65) as f32);
     }
     out
@@ -196,8 +169,7 @@ fn synth_whistle(duration_sec: f64) -> Vec<f32> {
     for i in 0..count {
         let t = i as f64 / rate;
         let env = (-t * 18.0).exp();
-        let tone = (2.0 * std::f64::consts::PI * 1320.0 * t).sin() * 0.45
-            + (2.0 * std::f64::consts::PI * 1980.0 * t).sin() * 0.2;
+        let tone = (2.0 * std::f64::consts::PI * 1320.0 * t).sin() * 0.45 + (2.0 * std::f64::consts::PI * 1980.0 * t).sin() * 0.2;
         out.push((tone * env) as f32);
     }
     out
@@ -215,10 +187,7 @@ fn synth_song(duration_sec: f64) -> Vec<f32> {
         let pulse = (-beat_frac * 6.0).exp() * 0.18;
         let bass_freq = if beat % 4 < 2 { 110.0 } else { 130.81 };
         let bass = (2.0 * std::f64::consts::PI * bass_freq * t).sin() * pulse;
-        let pad: f64 = chords
-            .iter()
-            .map(|&f| (2.0 * std::f64::consts::PI * f * t).sin() * 0.045)
-            .sum();
+        let pad: f64 = chords.iter().map(|&f| (2.0 * std::f64::consts::PI * f * t).sin() * 0.045).sum();
         out.push((bass + pad) as f32);
     }
     out
@@ -285,11 +254,7 @@ fn prune_stale_sessions(root: &Path, active_folder: Option<&Path>, max_age: Dura
             continue;
         }
         // Always read live metadata on Windows rather than DirEntry::metadata() stale $I30 cache.
-        let expired = fs::metadata(&path)
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|modified| modified.elapsed().ok())
-            .is_some_and(|age| age >= max_age);
+        let expired = fs::metadata(&path).and_then(|meta| meta.modified()).ok().and_then(|modified| modified.elapsed().ok()).is_some_and(|age| age >= max_age);
         if expired {
             let _ = fs::remove_dir_all(&path);
             let _ = fs::remove_dir_all(root.join(PROJECTS_DIR_NAME).join(&name));
@@ -305,22 +270,14 @@ fn write_wav(path: &Path, samples: &[f32]) -> Result<(), String> {
 
 /// Materializes the bundled synthetic practice mapset inside a fresh `session-*` directory in `root`,
 /// best-effort prunes stale sibling sessions older than `max_age`, and returns the `[Hard].osu` path.
-pub fn materialize_practice_mapset_in(
-    root: &Path,
-    active_folder: Option<&Path>,
-    max_age: Duration,
-) -> Result<PathBuf, String> {
+pub fn materialize_practice_mapset_in(root: &Path, active_folder: Option<&Path>, max_age: Duration) -> Result<PathBuf, String> {
     fs::create_dir_all(root).map_err(|e| format!("Creating practice folder {}: {e}", root.display()))?;
     prune_stale_sessions(root, active_folder, max_age);
 
-    let unix_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
+    let unix_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
     let seq = NEXT_SESSION_SEQ.fetch_add(1, Ordering::Relaxed);
     let session_dir = root.join(format!("{SESSION_PREFIX}{unix_ms}-{}-{seq}", std::process::id()));
-    fs::create_dir(&session_dir)
-        .map_err(|e| format!("Creating practice session {}: {e}", session_dir.display()))?;
+    fs::create_dir(&session_dir).map_err(|e| format!("Creating practice session {}: {e}", session_dir.display()))?;
 
     let write_all = || -> Result<PathBuf, String> {
         write_wav(&session_dir.join("demo-song.wav"), &synth_song(8.0))?;
@@ -330,10 +287,8 @@ pub fn materialize_practice_mapset_in(
 
         let hard_path = session_dir.join(HARD_FILENAME);
         let normal_path = session_dir.join(NORMAL_FILENAME);
-        fs::write(&hard_path, build_osu("Hard", HARD_OBJECTS).as_bytes())
-            .map_err(|e| format!("Writing {}: {e}", hard_path.display()))?;
-        fs::write(&normal_path, build_osu("Normal", NORMAL_OBJECTS).as_bytes())
-            .map_err(|e| format!("Writing {}: {e}", normal_path.display()))?;
+        fs::write(&hard_path, build_osu("Hard", HARD_OBJECTS).as_bytes()).map_err(|e| format!("Writing {}: {e}", hard_path.display()))?;
+        fs::write(&normal_path, build_osu("Normal", NORMAL_OBJECTS).as_bytes()).map_err(|e| format!("Writing {}: {e}", normal_path.display()))?;
         Ok(hard_path.canonicalize().unwrap_or(hard_path))
     };
 
@@ -395,11 +350,7 @@ mod tests {
             .filter_map(Result::ok)
             .map(|entry| {
                 let p = entry.path();
-                if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
-                    folder_file_count(&p)
-                } else {
-                    1
-                }
+                if entry.file_type().is_ok_and(|ft| ft.is_dir()) { folder_file_count(&p) } else { 1 }
             })
             .sum()
     }
@@ -407,17 +358,9 @@ mod tests {
     #[test]
     fn materialize_writes_six_healthy_files_passing_sample_checks() {
         let scratch = Scratch::new("practice-materialize");
-        let hard = materialize_practice_mapset_in(scratch.dir(), None, PRACTICE_SESSION_MAX_AGE)
-            .expect("practice mapset writes cleanly");
+        let hard = materialize_practice_mapset_in(scratch.dir(), None, PRACTICE_SESSION_MAX_AGE).expect("practice mapset writes cleanly");
         let dir = hard.parent().expect("session dir").to_path_buf();
-        let expected = [
-            "demo-song.wav",
-            "drum-hitnormal.wav",
-            "drum-hitclap.wav",
-            "soft-hitwhistle.wav",
-            HARD_FILENAME,
-            NORMAL_FILENAME,
-        ];
+        let expected = ["demo-song.wav", "drum-hitnormal.wav", "drum-hitclap.wav", "soft-hitwhistle.wav", HARD_FILENAME, NORMAL_FILENAME];
         for name in expected {
             assert!(dir.join(name).is_file(), "missing {name}");
         }
@@ -436,32 +379,20 @@ mod tests {
         let missing_child = raw_root.join("session-missing").join(HARD_FILENAME);
         assert!(is_practice_mapset_path(&missing_child));
 
-        let canon_child = canonical_practice_temp_root()
-            .join("session-missing")
-            .join(HARD_FILENAME);
+        let canon_child = canonical_practice_temp_root().join("session-missing").join(HARD_FILENAME);
         assert!(is_practice_mapset_path(&canon_child));
 
-        let sibling_prefix = std::env::temp_dir()
-            .join("dawsu-practice-other")
-            .join("session-1")
-            .join(HARD_FILENAME);
+        let sibling_prefix = std::env::temp_dir().join("dawsu-practice-other").join("session-1").join(HARD_FILENAME);
         assert!(!is_practice_mapset_path(&sibling_prefix));
 
         let scratch = Scratch::new("practice-canon-real");
-        let hard = materialize_practice_mapset_in(scratch.dir(), None, PRACTICE_SESSION_MAX_AGE)
-            .unwrap();
+        let hard = materialize_practice_mapset_in(scratch.dir(), None, PRACTICE_SESSION_MAX_AGE).unwrap();
         assert!(is_path_under_root(&hard, scratch.dir()));
         assert!(!is_path_under_root(&hard, &scratch.dir().with_file_name("dawsu-other")));
 
         if cfg!(windows) {
-            assert!(is_path_under_root(
-                Path::new(r"\\?\C:\Temp\dawsu-practice\session-1\Map.osu"),
-                Path::new(r"c:\temp\DAWSU-PRACTICE")
-            ));
-            assert!(!is_path_under_root(
-                Path::new(r"\\?\C:\Temp\dawsu-practice-other\session-1\Map.osu"),
-                Path::new(r"C:\Temp\dawsu-practice")
-            ));
+            assert!(is_path_under_root(Path::new(r"\\?\C:\Temp\dawsu-practice\session-1\Map.osu"), Path::new(r"c:\temp\DAWSU-PRACTICE")));
+            assert!(!is_path_under_root(Path::new(r"\\?\C:\Temp\dawsu-practice-other\session-1\Map.osu"), Path::new(r"C:\Temp\dawsu-practice")));
         }
 
         // Canonical path under real practice_temp_root matches even when temp_dir() uses a short or
@@ -474,10 +405,8 @@ mod tests {
     #[test]
     fn stale_sessions_prune_while_canonical_active_session_and_other_dirs_stay() {
         let scratch = Scratch::new("practice-prune");
-        let stale = materialize_practice_mapset_in(scratch.dir(), None, PRACTICE_SESSION_MAX_AGE)
-            .unwrap();
-        let active = materialize_practice_mapset_in(scratch.dir(), None, PRACTICE_SESSION_MAX_AGE)
-            .unwrap();
+        let stale = materialize_practice_mapset_in(scratch.dir(), None, PRACTICE_SESSION_MAX_AGE).unwrap();
+        let active = materialize_practice_mapset_in(scratch.dir(), None, PRACTICE_SESSION_MAX_AGE).unwrap();
         let stale_dir = stale.parent().unwrap().to_path_buf();
         let active_dir_canon = active.parent().unwrap().canonicalize().unwrap();
         let stale_project = practice_project_root_for(&stale).unwrap();
@@ -490,12 +419,7 @@ mod tests {
 
         std::thread::sleep(Duration::from_millis(45));
 
-        let fresh = materialize_practice_mapset_in(
-            scratch.dir(),
-            Some(&active_dir_canon),
-            Duration::from_millis(25),
-        )
-        .unwrap();
+        let fresh = materialize_practice_mapset_in(scratch.dir(), Some(&active_dir_canon), Duration::from_millis(25)).unwrap();
         assert!(!stale_dir.exists(), "stale session dir should be pruned");
         assert!(!stale_project.exists(), "stale project dir should be pruned");
         assert!(!stale_backup.exists(), "stale backup dir should be pruned");
@@ -538,11 +462,7 @@ mod tests {
         app.document.as_mut().unwrap().composer.apply("Test edit", |hits| {
             hits.add_hit(
                 MomentId(0),
-                SampleIdentity::Standard {
-                    set: SampleSet::Normal,
-                    sound: Sound::Hit(Hitsound::Finish),
-                    index: dawsu_foundation::CustomIndex::new(0),
-                },
+                SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Finish), index: dawsu_foundation::CustomIndex::new(0) },
             );
         });
         assert!(app.is_dirty());
@@ -570,9 +490,7 @@ mod tests {
         assert_eq!(folder_file_count(&data_root.join("projects")), 0);
         assert_eq!(folder_file_count(&data_root.join("recovery")), 0);
         assert_eq!(folder_file_count(&data_root.join("backups")), 0);
-        let session_dirs = fs::read_dir(data_root.join("sessions"))
-            .map(|entries| entries.count())
-            .unwrap_or(0);
+        let session_dirs = fs::read_dir(data_root.join("sessions")).map(|entries| entries.count()).unwrap_or(0);
         assert_eq!(session_dirs, 0, "Presence::drop must clean up empty sessions/<hash> dirs");
     }
 }

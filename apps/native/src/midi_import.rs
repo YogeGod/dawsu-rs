@@ -6,16 +6,29 @@ use dawsu_application::{Application, MidiImportOptions, MidiInspectResult, drum_
 use eframe::egui::{self, RichText};
 
 /// `importArgs`: the picked tracks in order; an offset that is no number is 0.
-pub fn import_args(path: &str, tracks: &[usize], use_beatmap_tempo: bool, offset_ms: &str, snap: bool, follow_volume: bool) -> MidiImportOptions {
+pub fn import_args(path: &str, tracks: &[usize], use_beatmap_tempo: bool, offset_ms: &str, snap: bool, velocity_as_volume: bool) -> MidiImportOptions {
     let mut tracks = tracks.to_vec();
     tracks.sort_unstable();
     let offset = offset_ms.trim().parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(0.0);
-    MidiImportOptions { path: path.into(), tracks, use_beatmap_tempo, offset_ms: offset, snap, follow_volume }
+    MidiImportOptions { path: path.into(), tracks, use_beatmap_tempo, offset_ms: offset, snap, velocity_as_volume }
 }
 
-/// `importToast`'s body: how many hits were added and skipped, and how to undo.
+/// The Offset field as a number of ms: empty is 0, text that is no finite number is `None`.
+pub fn parse_offset(offset_ms: &str) -> Option<f64> {
+    let trimmed = offset_ms.trim();
+    if trimmed.is_empty() {
+        return Some(0.0);
+    }
+    trimmed.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// `importToast`'s body: how many hits were added and skipped, and how to undo. With no hit
+/// added nothing was changed, so there is nothing to undo (UX review M2).
 pub fn import_message(added: usize, skipped: usize) -> String {
     let skipped = if skipped > 0 { format!(" ({skipped} skipped)") } else { String::new() };
+    if added == 0 {
+        return format!("No hits added{skipped}.");
+    }
     format!("Added {added} hit{}{skipped}. Press Ctrl+Z to undo.", if added == 1 { "" } else { "s" })
 }
 
@@ -28,7 +41,7 @@ pub struct MidiImport {
     use_beatmap_tempo: bool,
     offset_ms: String,
     snap: bool,
-    follow_volume: bool,
+    velocity_as_volume: bool,
     error: String,
 }
 
@@ -63,7 +76,8 @@ impl MidiImport {
         spec.header_h = 50.0;
         spec.max_height = 540.0;
         spec.body_margin = egui::Margin::symmetric(20, 18);
-        let can_import = self.info.is_some() && !self.selected.is_empty() && !app.is_busy();
+        let offset_ok = parse_offset(&self.offset_ms).is_some();
+        let can_import = self.info.is_some() && !self.selected.is_empty() && offset_ok && !app.is_busy();
         crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
             m.body(|ui| {
                 ui.spacing_mut().item_spacing.y = 12.0;
@@ -71,10 +85,13 @@ impl MidiImport {
                     ui.label(RichText::new(&self.error).color(p.warning));
                 }
                 let Some(info) = &self.info else { return };
-                egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(7).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(format!("{} notes · {} BPM in file · {} matched to the drum map", info.note_count, info.bpm.round(), info.mapped_count));
-                });
+                egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(7).inner_margin(egui::Margin::symmetric(12, 10)).show(
+                    ui,
+                    |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(format!("{} notes · {} BPM in file · {} matched to the drum map", info.note_count, info.bpm.round(), info.mapped_count));
+                    },
+                );
                 ui.label(RichText::new("Tracks").size(13.0).family(crate::theme::semi_family()));
                 egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
@@ -92,13 +109,15 @@ impl MidiImport {
                                         if on { self.selected.push(track.index) } else { self.selected.retain(|&i| i != track.index) }
                                     }
                                     if track.is_drum {
-                                        egui::Frame::new()
-                                            .fill(egui::Color32::from_rgba_unmultiplied(79, 168, 255, 41))
-                                            .corner_radius(4)
-                                            .inner_margin(egui::Margin::symmetric(6, 2))
-                                            .show(ui, |ui| {
-                                                ui.label(RichText::new("Drums (Ch 10)").size(11.0).family(crate::theme::semi_family()).color(p.accent));
-                                            });
+                                        let tint = egui::Color32::from_rgba_unmultiplied(79, 168, 255, 41);
+                                        egui::Frame::new().fill(tint).corner_radius(4).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new("Drums (Ch 10)")
+                                                    .size(11.0)
+                                                    .family(crate::theme::semi_family())
+                                                    .color(p.accent_text_on(p.panel.blend(tint))),
+                                            );
+                                        });
                                     } else {
                                         ui.label(RichText::new(format!("Ch {}", track.channel + 1)).size(11.5).color(p.muted));
                                     }
@@ -114,9 +133,12 @@ impl MidiImport {
                 ui.horizontal(|ui| {
                     ui.label("Offset (ms)");
                     ui.add(egui::TextEdit::singleline(&mut self.offset_ms).desired_width(64.0));
+                    if !offset_ok {
+                        ui.label(RichText::new("Type a number of ms, such as -12 or 30.").size(11.5).color(p.error));
+                    }
                 });
                 crate::chrome::switch_row(ui, &mut self.snap, "Snap to the grid", true);
-                crate::chrome::switch_row(ui, &mut self.follow_volume, "Follow note velocity as volume", true);
+                crate::chrome::switch_row(ui, &mut self.velocity_as_volume, "Follow note velocity as volume", true);
             });
             let mut close_now = false;
             m.footer(|ui| {
@@ -134,10 +156,16 @@ impl MidiImport {
             }
         });
         if import && let Some(info) = &self.info {
-            let options = import_args(&info.path, &self.selected, self.use_beatmap_tempo, &self.offset_ms, self.snap, self.follow_volume);
+            let options = import_args(&info.path, &self.selected, self.use_beatmap_tempo, &self.offset_ms, self.snap, self.velocity_as_volume);
             match app.apply_midi_import(&options, drums.active_map(app).cloned().as_ref()) {
                 Ok(outcome) => {
-                    crate::toasts::show(crate::toasts::Input { tone: "success", title: "MIDI imported".into(), body: import_message(outcome.added, outcome.skipped), ..Default::default() });
+                    let tone = if outcome.added == 0 { "warning" } else { "success" };
+                    crate::toasts::show(crate::toasts::Input {
+                        tone,
+                        title: "MIDI imported".into(),
+                        body: import_message(outcome.added, outcome.skipped),
+                        ..Default::default()
+                    });
                     self.open = false;
                 }
                 Err(error) => self.error = error,
@@ -157,10 +185,77 @@ mod tests {
     #[test]
     fn the_import_sends_and_reports_as_tauri_s() {
         let args = import_args("E:/maps/song.mid", &[3, 0, 1], false, "-12", true, true);
-        assert_eq!((args.tracks, args.use_beatmap_tempo, args.offset_ms, args.snap, args.follow_volume), (vec![0, 1, 3], false, -12.0, true, true));
+        assert_eq!((args.tracks, args.use_beatmap_tempo, args.offset_ms, args.snap, args.velocity_as_volume), (vec![0, 1, 3], false, -12.0, true, true));
         assert_eq!(import_args("x", &[0], true, "abc", true, false).offset_ms, 0.0);
         assert_eq!(import_message(12, 3), "Added 12 hits (3 skipped). Press Ctrl+Z to undo.");
         assert_eq!(import_message(1, 0), "Added 1 hit. Press Ctrl+Z to undo.");
-        assert_eq!(import_message(0, 0), "Added 0 hits. Press Ctrl+Z to undo.");
+        // No hit added: no undo step was made, so the toast does not offer Ctrl+Z (UX review M2).
+        assert_eq!(import_message(0, 0), "No hits added.");
+        assert_eq!(import_message(0, 4), "No hits added (4 skipped).");
+    }
+
+    /// UX review L2: an offset that is no number is flagged (Import waits), not read as 0.
+    #[test]
+    fn the_offset_must_be_a_number() {
+        assert_eq!(parse_offset(" -12 "), Some(-12.0));
+        assert_eq!(parse_offset(""), Some(0.0));
+        assert_eq!(parse_offset("abc"), None);
+        assert_eq!(parse_offset("12ms"), None);
+        assert_eq!(parse_offset("NaN"), None);
+    }
+
+    /// A one-track type-0 MIDI file: two kicks (note 36, channel 10) one beat apart.
+    fn two_kicks_midi(first: u8, second: u8) -> Vec<u8> {
+        let track: Vec<u8> =
+            [&[0x00, 0x99, 36, first][..], &[0x60, 0x89, 36, 0], &[0x83, 0x00, 0x99, 36, second], &[0x60, 0x89, 36, 0], &[0x00, 0xFF, 0x2F, 0]].concat();
+        let mut out = b"MThd".to_vec();
+        out.extend_from_slice(&[0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xE0]);
+        out.extend_from_slice(b"MTrk");
+        out.extend_from_slice(&(track.len() as u32).to_be_bytes());
+        out.extend_from_slice(&track);
+        out
+    }
+
+    /// R-MIDI-VELOCITY (owner decision Q-R-UX-DRUMS-1): with "Follow note velocity as volume" on,
+    /// a velocity-64 kick imports at 50% and a velocity-127 kick at 100%. Off, both get the default
+    /// volume. Undo takes the import back.
+    #[test]
+    fn follow_note_velocity_as_volume_sets_each_hit_volume() {
+        use crate::smoke_tests::{build_harness, copy_fixture_map, open_copied_map};
+        use dawsu_test_support::Scratch;
+
+        // The imported hits' volumes, then whether undo removed them all.
+        let import = |follow: bool| -> (Vec<i32>, bool) {
+            let scratch = Scratch::new(if follow { "midi-velocity-on" } else { "midi-velocity-off" });
+            let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Midi Velocity (Tests) [Test].osu");
+            let midi = scratch.path("kicks.mid");
+            std::fs::write(&midi, two_kicks_midi(64, 127)).unwrap();
+            let mut harness = build_harness(&scratch);
+            open_copied_map(&mut harness, map_path);
+            crate::smoke_tests::settle_jobs(&mut harness, "before the MIDI import");
+            let app = &mut harness.state_mut().app;
+            let imported = |app: &Application| -> Vec<i32> {
+                let hitsounds = app.document().unwrap().composer.hitsounds();
+                hitsounds.moments().iter().filter(|m| m.time().ms() >= 7999.0).flat_map(|m| m.hits().map(|lane| m.hit_volume(lane))).collect()
+            };
+            assert!(imported(app).is_empty(), "the map has no hit after 8 s before the import");
+            let lanes = app.document().unwrap().composer.hitsounds().lanes();
+            let info = dawsu_application::inspect_midi_file(&midi, lanes, None).expect("the file reads");
+            let tracks: Vec<usize> = info.tracks.iter().map(|t| t.index).collect();
+            let options = import_args(&info.path, &tracks, true, "8000", true, follow);
+            let outcome = app.apply_midi_import(&options, None).expect("the import runs");
+            assert_eq!(outcome.added, 2, "both kicks are added");
+            let volumes = imported(app);
+            app.command("undo");
+            (volumes, imported(app).is_empty())
+        };
+        let (on, on_undone) = import(true);
+        assert_eq!(on, [50, 100], "switch on: velocity 64 is 50%, velocity 127 is 100%");
+        assert!(on_undone, "undo removes the imported hits");
+        let (off, off_undone) = import(false);
+        assert_eq!(off.len(), 2, "{off:?}");
+        assert_eq!(off[0], off[1], "switch off: both kicks use the default volume: {off:?}");
+        assert_ne!(off, [50, 100], "switch off: velocity is not used");
+        assert!(off_undone, "undo removes the imported hits");
     }
 }

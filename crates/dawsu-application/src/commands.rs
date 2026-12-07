@@ -23,13 +23,7 @@ fn select_across_lanes(app: &mut Application, direction: isize) -> Result<(), St
         && span > 0.0
     {
         if let Some(groups) = app.drum_row_groups.as_ref() {
-            crate::drum_editing::select_across_drum_groups(
-                &mut document.composer,
-                &rows,
-                groups,
-                direction,
-                span / 2.0,
-            );
+            crate::drum_editing::select_across_drum_groups(&mut document.composer, &rows, groups, direction, span / 2.0);
         } else {
             document.composer.select_across_lanes(&rows, direction, span / 2.0);
         }
@@ -38,26 +32,16 @@ fn select_across_lanes(app: &mut Application, direction: isize) -> Result<(), St
 }
 
 fn move_selection_lanes(app: &mut Application, delta: i32) -> Result<(), String> {
-    let visible_rows = app.key_lane_view.take().and_then(|(path, rows, _)| {
-        (app.document.as_ref().is_some_and(|d| d.path == path) && !rows.is_empty()).then_some(rows)
-    });
+    let visible_rows =
+        app.key_lane_view.take().and_then(|(path, rows, _)| (app.document.as_ref().is_some_and(|d| d.path == path) && !rows.is_empty()).then_some(rows));
     let d = app.document.as_mut().ok_or("Open a difficulty first")?;
     if let Some(groups) = app.drum_row_groups.as_ref() {
         let items: Vec<_> = d.composer.selected.items().iter().cloned().collect();
         if items.is_empty() {
             return Ok(());
         }
-        let ctx = crate::drum_editing::DrumGroupContext::new(
-            groups,
-            &d.composer.lanes,
-            visible_rows.as_deref(),
-        );
-        let mut target = crate::drum_editing::DrumRowTarget {
-            composer: &mut d.composer,
-            file: &d.file,
-            ctx,
-            move_stroke: &mut app.drum_move_stroke,
-        };
+        let ctx = crate::drum_editing::DrumGroupContext::new(groups, &d.composer.lanes, visible_rows.as_deref());
+        let mut target = crate::drum_editing::DrumRowTarget { composer: &mut d.composer, file: &d.file, ctx, move_stroke: &mut app.drum_move_stroke };
         dawsu_editor::tools::ToolTarget::begin(&mut target, "Move hits between lanes");
         dawsu_editor::tools::ToolTarget::move_by(&mut target, &items, 0.0, delta);
         dawsu_editor::tools::ToolTarget::commit(&mut target);
@@ -72,10 +56,15 @@ fn move_selection_lanes(app: &mut Application, delta: i32) -> Result<(), String>
 fn selection_start(document: &Document) -> Option<f64> {
     let composer = &document.composer;
     let moments = composer.hitsounds().moments();
-    composer.selected.items().iter().filter_map(|hit| {
-        let moment = moments.get(hit.moment)?;
-        moment.has_hit(&hit.lane).then(|| moment.time().ms())
-    }).min_by(f64::total_cmp)
+    composer
+        .selected
+        .items()
+        .iter()
+        .filter_map(|hit| {
+            let moment = moments.get(hit.moment)?;
+            moment.has_hit(&hit.lane).then(|| moment.time().ms())
+        })
+        .min_by(f64::total_cmp)
 }
 
 /// Sets L and R to the Range tool's range, or else to the span of the selected hits (one hit, or
@@ -96,10 +85,15 @@ fn locators_to_selection(app: &mut Application) -> bool {
         range
     } else {
         let moments = composer.hitsounds().moments();
-        let times: Vec<f64> = composer.selected.items().iter().filter_map(|hit| {
-            let moment = moments.get(hit.moment)?;
-            moment.has_hit(&hit.lane).then(|| moment.time().ms())
-        }).collect();
+        let times: Vec<f64> = composer
+            .selected
+            .items()
+            .iter()
+            .filter_map(|hit| {
+                let moment = moments.get(hit.moment)?;
+                moment.has_hit(&hit.lane).then(|| moment.time().ms())
+            })
+            .collect();
         let first = times.iter().copied().min_by(f64::total_cmp);
         let last = times.iter().copied().max_by(f64::total_cmp);
         first.zip(last).or(range)
@@ -130,8 +124,7 @@ fn align_selection(app: &mut Application, direction: i32) -> Result<(), String> 
     let composer = &mut document.composer;
     let moments = composer.hitsounds().moments();
     let target = if composer.snap_mode == SnapMode::Objects {
-        let object_times = moments.iter().filter(|moment| moment.place() != Place::NoObject)
-            .map(|moment| moment.time().ms());
+        let object_times = moments.iter().filter(|moment| moment.place() != Place::NoObject).map(|moment| moment.time().ms());
         if direction < 0 {
             object_times.filter(|&time| time < start).max_by(f64::total_cmp)
         } else {
@@ -151,16 +144,18 @@ fn jump_to_endpoint(app: &mut Application, first: bool) -> Result<(), String> {
     let now = Instant::now();
     let previous = app.last_endpoint_jump.replace((first, now));
     let boundary = if first { 0.0 } else { app.duration_ms() };
-    if previous.is_some_and(|(direction, at)| {
-        direction == first && now.duration_since(at) <= Duration::from_millis(400)
-    }) {
+    if previous.is_some_and(|(direction, at)| direction == first && now.duration_since(at) <= Duration::from_millis(400)) {
         app.last_endpoint_jump = None;
         app.seek(boundary);
         return Ok(());
     }
 
     let document = app.document().ok_or("Open a difficulty first")?;
-    let times = document.composer.hitsounds().moments().iter()
+    let times = document
+        .composer
+        .hitsounds()
+        .moments()
+        .iter()
         .filter(|moment| moment.place() != Place::NoObject || moment.hits().next().is_some())
         .map(|moment| moment.time().ms());
     let endpoint = if first { times.min_by(f64::total_cmp) } else { times.max_by(f64::total_cmp) };
@@ -181,8 +176,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
                 &$definition,
                 areas::HS_HIT_EDITING,
                 |app: &mut Application| {
-                    let $d: &mut Document =
-                        app.document.as_mut().ok_or("Open a difficulty first")?;
+                    let $d: &mut Document = app.document.as_mut().ok_or("Open a difficulty first")?;
                     $body;
                     Ok(())
                 },
@@ -190,18 +184,8 @@ pub fn catalogue() -> CommandCatalog<Application> {
             );
         };
     }
-    registry.bind(
-        &kernel::undo(),
-        areas::HS_HIT_EDITING,
-        Application::undo_with_layout,
-        Some(|app| app.document.is_some() && !app.busy),
-    );
-    registry.bind(
-        &kernel::redo(),
-        areas::HS_HIT_EDITING,
-        Application::redo_with_layout,
-        Some(|app| app.document.is_some() && !app.busy),
-    );
+    registry.bind(&kernel::undo(), areas::HS_HIT_EDITING, Application::undo_with_layout, Some(|app| app.document.is_some() && !app.busy));
+    registry.bind(&kernel::redo(), areas::HS_HIT_EDITING, Application::redo_with_layout, Some(|app| app.document.is_some() && !app.busy));
     doc!(kernel::copy(), d, { d.composer.copy() });
     doc!(kernel::cut(), d, {
         d.composer.copy();
@@ -264,8 +248,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         Some(can_edit),
     );
     registry.bind(
-        &CommandDefinition::new("volumeUp", "Increase volume by 5")
-            .keys(&[K::new(Key::Up, Mods::ALT)]),
+        &CommandDefinition::new("volumeUp", "Increase volume by 5").keys(&[K::new(Key::Up, Mods::ALT)]),
         areas::HS_HIT_EDITING,
         |app| {
             app.selection_volume(5, true);
@@ -274,8 +257,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         Some(can_edit),
     );
     registry.bind(
-        &CommandDefinition::new("volumeDown", "Decrease volume by 5")
-            .keys(&[K::new(Key::Down, Mods::ALT)]),
+        &CommandDefinition::new("volumeDown", "Decrease volume by 5").keys(&[K::new(Key::Down, Mods::ALT)]),
         areas::HS_HIT_EDITING,
         |app| {
             app.selection_volume(-5, true);
@@ -285,8 +267,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
     );
     let fine_volume = Mods::ALT.union(Mods::SHIFT);
     registry.bind(
-        &CommandDefinition::new("volumeUpFine", "Increase selected volume by 1%")
-            .keys(&[K::new(Key::Up, fine_volume)]),
+        &CommandDefinition::new("volumeUpFine", "Increase selected volume by 1%").keys(&[K::new(Key::Up, fine_volume)]),
         areas::HS_VOLUME,
         |app| {
             app.selection_volume(1, true);
@@ -295,8 +276,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         Some(can_edit_selection),
     );
     registry.bind(
-        &CommandDefinition::new("volumeDownFine", "Decrease selected volume by 1%")
-            .keys(&[K::new(Key::Down, fine_volume)]),
+        &CommandDefinition::new("volumeDownFine", "Decrease selected volume by 1%").keys(&[K::new(Key::Down, fine_volume)]),
         areas::HS_VOLUME,
         |app| {
             app.selection_volume(-1, true);
@@ -305,8 +285,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         Some(can_edit_selection),
     );
     registry.bind(
-        &CommandDefinition::new("jumpToSelection", "Play from the start of the selection")
-            .keys(&[K::new(Key::Space, Mods::ALT)]),
+        &CommandDefinition::new("jumpToSelection", "Play from the start of the selection").keys(&[K::new(Key::Space, Mods::ALT)]),
         areas::HS_TIMELINE,
         |app| {
             if let Some(start) = app.document().and_then(selection_start) {
@@ -319,52 +298,30 @@ pub fn catalogue() -> CommandCatalog<Application> {
         },
         Some(can_edit_selection),
     );
-    doc!(
-        CommandDefinition::new("nudgeLeft", "Move hits to the previous grid step")
-            .legacy(&["moveLeft"])
-            .keys(&[K::new(Key::Left, Mods::CTRL)]),
-        d,
-        { d.composer.nudge(-1) }
-    );
-    doc!(
-        CommandDefinition::new("nudgeRight", "Move hits to the next grid step")
-            .legacy(&["moveRight"])
-            .keys(&[K::new(Key::Right, Mods::CTRL)]),
-        d,
-        { d.composer.nudge(1) }
-    );
+    doc!(CommandDefinition::new("nudgeLeft", "Move hits to the previous grid step").legacy(&["moveLeft"]).keys(&[K::new(Key::Left, Mods::CTRL)]), d, {
+        d.composer.nudge(-1)
+    });
+    doc!(CommandDefinition::new("nudgeRight", "Move hits to the next grid step").legacy(&["moveRight"]).keys(&[K::new(Key::Right, Mods::CTRL)]), d, {
+        d.composer.nudge(1)
+    });
     let fine_mods = Mods::ALT.union(Mods::SHIFT);
-    doc!(
-        CommandDefinition::new("nudgeLeft1ms", "Nudge selected hits left by 1 ms")
-            .keys(&[K::new(Key::Left, fine_mods)]),
-        d,
-        { d.composer.nudge_ms(-1.0) }
-    );
-    doc!(
-        CommandDefinition::new("nudgeRight1ms", "Nudge selected hits right by 1 ms")
-            .keys(&[K::new(Key::Right, fine_mods)]),
-        d,
-        { d.composer.nudge_ms(1.0) }
-    );
+    doc!(CommandDefinition::new("nudgeLeft1ms", "Nudge selected hits left by 1 ms").keys(&[K::new(Key::Left, fine_mods)]), d, { d.composer.nudge_ms(-1.0) });
+    doc!(CommandDefinition::new("nudgeRight1ms", "Nudge selected hits right by 1 ms").keys(&[K::new(Key::Right, fine_mods)]), d, { d.composer.nudge_ms(1.0) });
     let align_mods = Mods::CTRL.union(Mods::ALT);
     registry.bind(
-        &CommandDefinition::new("gridLeft", "Align selection to the previous grid line")
-            .keys(&[K::new(Key::Left, align_mods)]),
+        &CommandDefinition::new("gridLeft", "Align selection to the previous grid line").keys(&[K::new(Key::Left, align_mods)]),
         areas::HS_HIT_EDITING,
         |app| align_selection(app, -1),
         Some(can_edit_selection),
     );
     registry.bind(
-        &CommandDefinition::new("gridRight", "Align selection to the next grid line")
-            .keys(&[K::new(Key::Right, align_mods)]),
+        &CommandDefinition::new("gridRight", "Align selection to the next grid line").keys(&[K::new(Key::Right, align_mods)]),
         areas::HS_HIT_EDITING,
         |app| align_selection(app, 1),
         Some(can_edit_selection),
     );
     registry.bind(
-        &CommandDefinition::new("navUp", "Move selected hits to the lane above")
-            .legacy(&["laneUp"])
-            .keys(&[K::plain(Key::Up), K::new(Key::Up, align_mods)]),
+        &CommandDefinition::new("navUp", "Move selected hits to the lane above").legacy(&["laneUp"]).keys(&[K::plain(Key::Up), K::new(Key::Up, align_mods)]),
         areas::HS_HIT_EDITING,
         |app| move_selection_lanes(app, -1),
         Some(|app| app.document.is_some() && !app.busy),
@@ -377,44 +334,24 @@ pub fn catalogue() -> CommandCatalog<Application> {
         |app| move_selection_lanes(app, 1),
         Some(|app| app.document.is_some() && !app.busy),
     );
-    doc!(
-        CommandDefinition::new("selectPrevious", "Select the previous hit")
-            .keys(&[K::plain(Key::Left)])
-            .osu(&[]),
-        d,
-        { d.composer.select_neighbour(-1, false) }
-    );
-    doc!(
-        CommandDefinition::new("selectNext", "Select the next hit")
-            .keys(&[K::plain(Key::Right)])
-            .osu(&[]),
-        d,
-        { d.composer.select_neighbour(1, false) }
-    );
-    doc!(
-        CommandDefinition::new("addPrevious", "Add the previous hit to the selection")
-            .keys(&[K::new(Key::Left, Mods::SHIFT)])
-            .osu(&[]),
-        d,
-        { d.composer.select_neighbour(-1, true) }
-    );
-    doc!(
-        CommandDefinition::new("addNext", "Add the next hit to the selection")
-            .keys(&[K::new(Key::Right, Mods::SHIFT)])
-            .osu(&[]),
-        d,
-        { d.composer.select_neighbour(1, true) }
-    );
+    doc!(CommandDefinition::new("selectPrevious", "Select the previous hit").keys(&[K::plain(Key::Left)]).osu(&[]), d, {
+        d.composer.select_neighbour(-1, false)
+    });
+    doc!(CommandDefinition::new("selectNext", "Select the next hit").keys(&[K::plain(Key::Right)]).osu(&[]), d, { d.composer.select_neighbour(1, false) });
+    doc!(CommandDefinition::new("addPrevious", "Add the previous hit to the selection").keys(&[K::new(Key::Left, Mods::SHIFT)]).osu(&[]), d, {
+        d.composer.select_neighbour(-1, true)
+    });
+    doc!(CommandDefinition::new("addNext", "Add the next hit to the selection").keys(&[K::new(Key::Right, Mods::SHIFT)]).osu(&[]), d, {
+        d.composer.select_neighbour(1, true)
+    });
     registry.bind(
-        &CommandDefinition::new("navAddUp", "Add the nearest hit in the lane above")
-            .keys(&[K::new(Key::Up, Mods::SHIFT)]),
+        &CommandDefinition::new("navAddUp", "Add the nearest hit in the lane above").keys(&[K::new(Key::Up, Mods::SHIFT)]),
         areas::HS_HIT_EDITING,
         |app| select_across_lanes(app, -1),
         Some(can_edit_selection),
     );
     registry.bind(
-        &CommandDefinition::new("navAddDown", "Add the nearest hit in the lane below")
-            .keys(&[K::new(Key::Down, Mods::SHIFT)]),
+        &CommandDefinition::new("navAddDown", "Add the nearest hit in the lane below").keys(&[K::new(Key::Down, Mods::SHIFT)]),
         areas::HS_HIT_EDITING,
         |app| select_across_lanes(app, 1),
         Some(can_edit_selection),
@@ -517,18 +454,8 @@ pub fn catalogue() -> CommandCatalog<Application> {
         None,
     );
     let can_bookmark: Option<fn(&Application) -> bool> = Some(|app| app.document.is_some() && !app.busy);
-    registry.bind(
-        &kernel::add_bookmark(),
-        areas::HS_TIMELINE,
-        |app| app.add_bookmark(None),
-        can_bookmark,
-    );
-    registry.bind(
-        &kernel::remove_bookmark(),
-        areas::HS_TIMELINE,
-        |app| app.remove_bookmark(app.position_ms()),
-        can_bookmark,
-    );
+    registry.bind(&kernel::add_bookmark(), areas::HS_TIMELINE, |app| app.add_bookmark(None), can_bookmark);
+    registry.bind(&kernel::remove_bookmark(), areas::HS_TIMELINE, |app| app.remove_bookmark(app.position_ms()), can_bookmark);
     registry.bind(
         &kernel::previous_bookmark(),
         areas::HS_TIMELINE,
@@ -557,12 +484,9 @@ pub fn catalogue() -> CommandCatalog<Application> {
         },
         Some(|app, _| app.document().is_some() && !app.busy),
     );
-    doc!(kernel::snap_toggle(), d, {
-        d.composer.snap_enabled = !d.composer.snap_enabled
-    });
+    doc!(kernel::snap_toggle(), d, { d.composer.snap_enabled = !d.composer.snap_enabled });
     registry.bind(
-        &CommandDefinition::new("open", "Open difficulty or mapset")
-            .keys(&[K::new(Key::O, Mods::CTRL)]),
+        &CommandDefinition::new("open", "Open difficulty or mapset").keys(&[K::new(Key::O, Mods::CTRL)]),
         areas::HS_MAP_FILES,
         |app| {
             app.requests.push(PlatformRequest::OpenMap);
@@ -589,22 +513,19 @@ pub fn catalogue() -> CommandCatalog<Application> {
         Some(can_edit),
     );
     registry.bind(
-        &CommandDefinition::new("filter", "Filter lanes by name")
-            .keys(&[K::new(Key::F, Mods::CTRL)]),
+        &CommandDefinition::new("filter", "Filter lanes by name").keys(&[K::new(Key::F, Mods::CTRL)]),
         areas::HS_LANES,
         |app| request_edit(app, "filter"),
         Some(can_edit),
     );
     registry.bind(
-        &CommandDefinition::new("newDiff", "New hitsound difficulty")
-            .keys(&[K::new(Key::N, Mods::CTRL)]),
+        &CommandDefinition::new("newDiff", "New hitsound difficulty").keys(&[K::new(Key::N, Mods::CTRL)]),
         areas::HS_MAP_FILES,
         |app| request_edit(app, "newDiff"),
         Some(can_edit),
     );
     registry.bind(
-        &CommandDefinition::new("openFolder", "Open the map folder")
-            .keys(&[K::new(Key::O, Mods::CTRL | Mods::SHIFT)]),
+        &CommandDefinition::new("openFolder", "Open the map folder").keys(&[K::new(Key::O, Mods::CTRL | Mods::SHIFT)]),
         areas::HS_MAP_FILES,
         |app| request_edit(app, "openFolder"),
         Some(can_edit),
@@ -629,9 +550,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         Some(|app| app.document.is_some() && !app.busy),
     );
     registry.bind(
-        &CommandDefinition::new("play", "Play or pause")
-            .keys(&[K::plain(Key::Space)])
-            .osu(&[K::plain(Key::Space), K::plain(Key::X), K::plain(Key::C)]),
+        &CommandDefinition::new("play", "Play or pause").keys(&[K::plain(Key::Space)]).osu(&[K::plain(Key::Space), K::plain(Key::X), K::plain(Key::C)]),
         areas::HS_PLAYBACK,
         |app| {
             app.play_pause();
@@ -640,8 +559,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         Some(|app| app.document.is_some()),
     );
     registry.bind(
-        &CommandDefinition::new("stop", "Stop playback, or go to start when stopped")
-            .keys(&[K::plain(Key::NumPad0)]),
+        &CommandDefinition::new("stop", "Stop playback, or go to start when stopped").keys(&[K::plain(Key::NumPad0)]),
         areas::HS_PLAYBACK,
         |app| {
             if app.is_playing() {
@@ -664,15 +582,13 @@ pub fn catalogue() -> CommandCatalog<Application> {
         Some(|app| app.document.is_some()),
     );
     registry.bind(
-        &CommandDefinition::new("first", "Jump to the first object or hit (twice: song start)")
-            .keys(&[K::plain(Key::Z)]),
+        &CommandDefinition::new("first", "Jump to the first object or hit (twice: song start)").keys(&[K::plain(Key::Z)]),
         areas::HS_TIMELINE,
         |app| jump_to_endpoint(app, true),
         Some(|app| app.document.is_some()),
     );
     registry.bind(
-        &CommandDefinition::new("last", "Jump to the last object or hit (twice: song end)")
-            .keys(&[K::plain(Key::V)]),
+        &CommandDefinition::new("last", "Jump to the last object or hit (twice: song end)").keys(&[K::plain(Key::V)]),
         areas::HS_TIMELINE,
         |app| jump_to_endpoint(app, false),
         Some(|app| app.document.is_some()),
@@ -748,8 +664,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         Some(|app| app.document.is_some()),
     );
     registry.bind(
-        &CommandDefinition::new("toggleStemMonitor", "Toggle Song / Stem monitor")
-            .keys(&[K::plain(Key::T)]),
+        &CommandDefinition::new("toggleStemMonitor", "Toggle Song / Stem monitor").keys(&[K::plain(Key::T)]),
         areas::HS_PLAYBACK,
         |app| {
             app.toggle_monitor_stem();
@@ -758,11 +673,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         Some(|app| app.document.is_some() && !app.busy),
     );
     registry.bind(
-        &CommandDefinition::new(
-            "captureRetrospectiveTaps",
-            "Capture retrospective MIDI / taps",
-        )
-        .keys(&[K::new(Key::R, Mods::CTRL | Mods::SHIFT)]),
+        &CommandDefinition::new("captureRetrospectiveTaps", "Capture retrospective MIDI / taps").keys(&[K::new(Key::R, Mods::CTRL | Mods::SHIFT)]),
         areas::HS_PLAYBACK,
         |app| {
             let _ = app.capture_retrospective(None, None)?;
@@ -771,8 +682,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         Some(|app| app.document.is_some() && !app.busy),
     );
     registry.bind(
-        &CommandDefinition::new("help", "Show shortcuts and mouse actions")
-            .keys(&[K::plain(Key::F1)]),
+        &CommandDefinition::new("help", "Show shortcuts and mouse actions").keys(&[K::plain(Key::F1)]),
         areas::HELP,
         |app| {
             app.help_requested = true;
@@ -823,20 +733,32 @@ pub fn catalogue() -> CommandCatalog<Application> {
         registry.bind(&tool.command(), areas::HS_HIT_EDITING, handler, None);
         registry.mouse(areas::HS_HIT_EDITING, tool.mouse_actions());
     }
-    registry.mouse(areas::HS_TIMELINE, &[
-        MouseAction { gesture: "Click or drag the overview", description: "Center the timeline on that part of the song." },
-        MouseAction { gesture: "Wheel without modifiers", description: "Scroll lanes in DAW-like, or seek one grid line over the timeline in osu!. The lane header area scrolls lanes in either preset." },
-        MouseAction { gesture: "Sideways wheel or trackpad swipe", description: "Scroll horizontally through the timeline." },
-        MouseAction { gesture: "Click the ruler or waveform", description: "Move the playhead. Click near a bookmark flag to land exactly on it." },
-        MouseAction { gesture: "Ctrl+click / Alt+click the ruler", description: "Place the left / right locator at a snapped time." },
-        MouseAction { gesture: "Drag the upper ruler", description: "Draw a cycle range outside the band. Drag within it to move it or drag an end to resize." },
-        MouseAction { gesture: "Click inside the cycle band", description: "Toggle cycling." },
-        MouseAction { gesture: "Drag / double-click under the waveform", description: "Resize the waveform or reset its height." },
-        MouseAction { gesture: "Click / double-click a gameplay object on the waveform", description: "Select the object's hits and move the playhead. Double-click also auditions those hits." },
-        MouseAction { gesture: "Ctrl+wheel (DAW-like) / Alt+wheel (osu!)", description: "Zoom time around the pointer." },
-        MouseAction { gesture: "Alt+wheel (DAW-like) / Ctrl+wheel (osu!)", description: "Change snap spacing." },
-        MouseAction { gesture: "Shift+wheel", description: "Scroll in time in DAW-like, or seek four grid lines in osu!." },
-    ]);
+    registry.mouse(
+        areas::HS_TIMELINE,
+        &[
+            MouseAction { gesture: "Click or drag the overview", description: "Center the timeline on that part of the song." },
+            MouseAction {
+                gesture: "Wheel without modifiers",
+                description: "Scroll lanes in DAW-like, or seek one grid line over the timeline in osu!. The lane header area scrolls lanes in either preset.",
+            },
+            MouseAction { gesture: "Sideways wheel or trackpad swipe", description: "Scroll horizontally through the timeline." },
+            MouseAction { gesture: "Click the ruler or waveform", description: "Move the playhead. Click near a bookmark flag to land exactly on it." },
+            MouseAction { gesture: "Ctrl+click / Alt+click the ruler", description: "Place the left / right locator at a snapped time." },
+            MouseAction {
+                gesture: "Drag the upper ruler",
+                description: "Draw a cycle range outside the band. Drag within it to move it or drag an end to resize.",
+            },
+            MouseAction { gesture: "Click inside the cycle band", description: "Toggle cycling." },
+            MouseAction { gesture: "Drag / double-click under the waveform", description: "Resize the waveform or reset its height." },
+            MouseAction {
+                gesture: "Click / double-click a gameplay object on the waveform",
+                description: "Select the object's hits and move the playhead. Double-click also auditions those hits.",
+            },
+            MouseAction { gesture: "Ctrl+wheel (DAW-like) / Alt+wheel (osu!)", description: "Zoom time around the pointer." },
+            MouseAction { gesture: "Alt+wheel (DAW-like) / Ctrl+wheel (osu!)", description: "Change snap spacing." },
+            MouseAction { gesture: "Shift+wheel", description: "Scroll in time in DAW-like, or seek four grid lines in osu!." },
+        ],
+    );
     registry.mouse(areas::HS_LANES, &[
         MouseAction { gesture: "Drag a sample-set folder header", description: "Reorder the Normal, Soft and Drum folders." },
         MouseAction { gesture: "Click a collapsed hit preview", description: "Expand the folder or numbered sample family and reveal that hit's lane." },
@@ -844,12 +766,18 @@ pub fn catalogue() -> CommandCatalog<Application> {
         MouseAction { gesture: "Right-click a lane name", description: "Rename, move, replace, color or delete a lane." },
         MouseAction { gesture: "Click / Ctrl+click / Shift+click a lane name", description: "Select and audition a lane, toggle it in the lane selection, or select a range of lanes. Mute and Solo apply to the selected lanes when you click one of them." },
     ]);
-    registry.mouse(areas::HS_VOLUME, &[
-        MouseAction { gesture: "Drag a bar", description: "Change its volume. Selected bars move together, keeping their differences." },
-        MouseAction { gesture: "Ctrl+drag a selected bar", description: "Drag up to spread the selected gains or down to bring them toward their average." },
-        MouseAction { gesture: "Alt+drag in the volume lane", description: "Paint volumes." },
-        MouseAction { gesture: "Shift+drag in the volume lane", description: "Draw a volume ramp." },
-    ]);
+    registry.mouse(
+        areas::HS_VOLUME,
+        &[
+            MouseAction { gesture: "Drag a bar", description: "Change its volume. Selected bars move together, keeping their differences." },
+            MouseAction {
+                gesture: "Ctrl+drag a selected bar",
+                description: "Drag up to spread the selected gains or down to bring them toward their average.",
+            },
+            MouseAction { gesture: "Alt+drag in the volume lane", description: "Paint volumes." },
+            MouseAction { gesture: "Shift+drag in the volume lane", description: "Draw a volume ramp." },
+        ],
+    );
     registry.bind(
         &kernel::toggle_group_editing(),
         areas::HS_VOLUME,
@@ -861,6 +789,5 @@ pub fn catalogue() -> CommandCatalog<Application> {
         None,
     );
     crate::problems::bind_commands(&mut registry);
-    CommandCatalog::build(registry)
-        .expect("the application's command catalogue must have no clashes or unbound commands")
+    CommandCatalog::build(registry).expect("the application's command catalogue must have no clashes or unbound commands")
 }

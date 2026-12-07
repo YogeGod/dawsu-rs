@@ -34,18 +34,12 @@ pub fn failure_text(report: &FileVerificationReport) -> String {
 
 /// Pure check matching Tauri's `exportVerificationError`: returns the blocking error string if any
 /// included file (or the overall verification summary) failed pre-write read-back verification.
-pub fn verification_error_from_summary(
-    summary: &ExportVerificationSummary,
-    included: &[PathBuf],
-    include_base: bool,
-) -> Option<String> {
+pub fn verification_error_from_summary(summary: &ExportVerificationSummary, included: &[PathBuf], include_base: bool) -> Option<String> {
     if summary.passed || (summary.checked_files == 0 && summary.files.is_empty() && summary.first_error.is_none()) {
         return None;
     }
     let included_set: HashSet<&Path> = included.iter().map(PathBuf::as_path).collect();
-    if let Some(failed) = summary.files.iter().find(|file| {
-        !file.passed && ((file.is_base && include_base) || included_set.contains(Path::new(&file.path)))
-    }) {
+    if let Some(failed) = summary.files.iter().find(|file| !file.passed && ((file.is_base && include_base) || included_set.contains(Path::new(&file.path)))) {
         let label = if failed.file_name.is_empty() { name_of(Path::new(&failed.path)) } else { failed.file_name.clone() };
         let detail = failed
             .failure_message
@@ -53,17 +47,12 @@ pub fn verification_error_from_summary(
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .or_else(|| {
-                failed.checks.iter().find(|c| !c.passed).map(|c| {
-                    if c.detail.is_empty() { c.label.clone() } else { format!("{}: {}", c.label, c.detail) }
-                })
+                failed.checks.iter().find(|c| !c.passed).map(|c| if c.detail.is_empty() { c.label.clone() } else { format!("{}: {}", c.label, c.detail) })
             })
             .unwrap_or_else(|| "Verification check failed.".into());
         return Some(format!("Read-back check failed for {label}: {detail}"));
     }
-    Some(format!(
-        "Read-back check failed: {}",
-        summary.first_error.as_deref().unwrap_or("Export blocked.")
-    ))
+    Some(format!("Read-back check failed: {}", summary.first_error.as_deref().unwrap_or("Export blocked.")))
 }
 
 pub fn verification_error(plan: Option<&WritePlan>, targets: &[PathBuf], choices: &Choices) -> Option<String> {

@@ -204,9 +204,7 @@ fn add_ms(ms: i64, delta: f64) -> Option<i64> {
 }
 
 fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -244,24 +242,11 @@ impl MatchContext<'_> {
         }
         if !c.terms.is_empty() {
             let text_match = c.terms.iter().all(|t| {
-                [
-                    name,
-                    &lower.creator,
-                    &lower.artist,
-                    &lower.artist_unicode,
-                    &lower.title,
-                    &lower.title_unicode,
-                    &lower.source,
-                    &lower.tags,
-                    &lower.folder,
-                ]
-                .iter()
-                .any(|field| t.matches(field))
+                [name, &lower.creator, &lower.artist, &lower.artist_unicode, &lower.title, &lower.title_unicode, &lower.source, &lower.tags, &lower.folder]
+                    .iter()
+                    .any(|field| t.matches(field))
             });
-            let number_match = !text_match
-                && c.search_number.is_some_and(|n| {
-                    (stats.beatmap_id != 0 && stats.beatmap_id == n) || set.entry.set_id == n
-                });
+            let number_match = !text_match && c.search_number.is_some_and(|n| (stats.beatmap_id != 0 && stats.beatmap_id == n) || set.entry.set_id == n);
             if !text_match && !number_match {
                 return false;
             }
@@ -278,9 +263,7 @@ impl MatchContext<'_> {
         if c.length.has_filter() && !c.length.is_in_range(stats.length_ms) {
             return false;
         }
-        if c.last_played.has_filter()
-            && !c.last_played.is_in_range(stats.last_played_ms.unwrap_or(DATE_MIN))
-        {
+        if c.last_played.has_filter() && !c.last_played.is_in_range(stats.last_played_ms.unwrap_or(DATE_MIN)) {
             return false;
         }
         if c.bpm.has_filter() && !c.bpm.is_in_range(stats.bpm) {
@@ -292,16 +275,9 @@ impl MatchContext<'_> {
         if !c.creator.matches(&lower.creator) {
             return false;
         }
-        for (f, a, b) in [
-            (&c.artist, &lower.artist, &lower.artist_unicode),
-            (&c.title, &lower.title, &lower.title_unicode),
-        ] {
+        for (f, a, b) in [(&c.artist, &lower.artist, &lower.artist_unicode), (&c.title, &lower.title, &lower.title_unicode)] {
             if f.has_filter() {
-                let ok = if f.exclude {
-                    f.matches(a) && f.matches(b)
-                } else {
-                    f.matches(a) || f.matches(b)
-                };
+                let ok = if f.exclude { f.matches(a) && f.matches(b) } else { f.matches(a) || f.matches(b) };
                 if !ok {
                     return false;
                 }
@@ -313,11 +289,7 @@ impl MatchContext<'_> {
         // osu!stable has no user tags: the mapper's tags stand in, one word per tag.
         for f in &c.tags {
             let mut tags = lower.tags.split_whitespace();
-            let ok = if f.exclude {
-                tags.all(|t| f.matches(t))
-            } else {
-                tags.any(|t| f.matches(t))
-            };
+            let ok = if f.exclude { tags.all(|t| f.matches(t)) } else { tags.any(|t| f.matches(t)) };
             if !ok {
                 return false;
             }
@@ -340,10 +312,7 @@ impl MatchContext<'_> {
 
 /// `OrdinalSortByCaseStringComparer`: ordinal ignore-case, then lowercase before uppercase.
 fn compare_text(a: &str, b: &str) -> Ordering {
-    a.chars()
-        .flat_map(char::to_uppercase)
-        .cmp(b.chars().flat_map(char::to_uppercase))
-        .then_with(|| b.cmp(a))
+    a.chars().flat_map(char::to_uppercase).cmp(b.chars().flat_map(char::to_uppercase)).then_with(|| b.cmp(a))
 }
 
 /// `ShouldGroupBeatmapsTogether` inverted: these show one card per difficulty.
@@ -380,15 +349,11 @@ fn compare_cards(index: &SongsIndex, a: &Card, b: &Card, sort: SortMode, split: 
     };
     let played = |s: &DiffStats| s.last_played_ms.unwrap_or(DATE_MIN) as f64;
     let ordering = match sort {
-        SortMode::Artist => compare_text(&ea.artist, &eb.artist)
-            .then_with(|| compare_text(&ea.title, &eb.title)),
+        SortMode::Artist => compare_text(&ea.artist, &eb.artist).then_with(|| compare_text(&ea.title, &eb.title)),
         SortMode::Title => compare_text(&ea.title, &eb.title),
         SortMode::Author => compare_text(&ea.creator, &eb.creator),
         SortMode::Source => compare_text(&sa.source, &sb.source),
-        SortMode::Difficulty => cmp_f(
-            native_stars(ea.diffs[a.diffs[0]].mode, one(sa, a)),
-            native_stars(eb.diffs[b.diffs[0]].mode, one(sb, b)),
-        ),
+        SortMode::Difficulty => cmp_f(native_stars(ea.diffs[a.diffs[0]].mode, one(sa, a)), native_stars(eb.diffs[b.diffs[0]].mode, one(sb, b))),
         SortMode::DateAdded => sb.added_ms.cmp(&sa.added_ms),
         SortMode::LastPlayed if split => one(sb, b).last_played_ms.cmp(&one(sa, a).last_played_ms),
         SortMode::LastPlayed => agg(aggregate_max(sb, played), aggregate_max(sa, played)),
@@ -545,9 +510,7 @@ fn groups_of(g: &GroupInputs, set: &IndexedMapset, i: usize) -> Vec<GroupDef> {
         }],
         // lazer groups by the set's status; osu!stable stores one per difficulty, so take the
         // highest (Loved > Qualified > Approved > Ranked > Pending > Unknown).
-        GroupMode::RankedStatus => vec![by_status(
-            set.diff_stats.iter().map(|d| d.status).max().unwrap_or(crate::songs_index::STATUS_UNKNOWN),
-        )],
+        GroupMode::RankedStatus => vec![by_status(set.diff_stats.iter().map(|d| d.status).max().unwrap_or(crate::songs_index::STATUS_UNKNOWN))],
         GroupMode::Bpm => vec![by_bpm(s.bpm)],
         GroupMode::Difficulty => vec![by_stars(native_stars(e.diffs[i].mode, s))],
         GroupMode::Length => vec![by_length(s.length_ms)],
@@ -565,18 +528,9 @@ fn groups_of(g: &GroupInputs, set: &IndexedMapset, i: usize) -> Vec<GroupDef> {
             if s.md5.is_empty() {
                 return Vec::new();
             }
-            let found: Vec<GroupDef> = g
-                .collections
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| c.md5s.contains(&s.md5))
-                .map(|(n, c)| group(n as i64, c.name.clone()))
-                .collect();
-            if found.is_empty() {
-                vec![group(i64::from(i32::MAX), "Not in collection")]
-            } else {
-                found
-            }
+            let found: Vec<GroupDef> =
+                g.collections.iter().enumerate().filter(|(_, c)| c.md5s.contains(&s.md5)).map(|(n, c)| group(n as i64, c.name.clone())).collect();
+            if found.is_empty() { vec![group(i64::from(i32::MAX), "Not in collection")] } else { found }
         }
     }
 }
@@ -589,34 +543,14 @@ impl SongsIndex {
     /// osu!lazer song-select filtering: matches difficulties, sorts and groups cards and returns
     /// up to `limit` cards of the open group. Each card lists every difficulty of its set (the
     /// mapset panel needs them all) with `matched` set on the ones it shows.
-    pub fn filter(
-        &self,
-        query: &str,
-        opts: &SongsFilterOptions,
-        collections: &[Collection],
-        limit: usize,
-    ) -> FilterOutcome {
+    pub fn filter(&self, query: &str, opts: &SongsFilterOptions, collections: &[Collection], limit: usize) -> FilterOutcome {
         self.filter_at(query, opts, collections, limit, now_ms())
     }
 
     /// [`filter`](Self::filter) against a given "now" (unix ms) for `lastplayed` and date groups.
-    pub fn filter_at(
-        &self,
-        query: &str,
-        opts: &SongsFilterOptions,
-        collections: &[Collection],
-        limit: usize,
-        now: i64,
-    ) -> FilterOutcome {
+    pub fn filter_at(&self, query: &str, opts: &SongsFilterOptions, collections: &[Collection], limit: usize, now: i64) -> FilterOutcome {
         let criteria = parse_query(query, now);
-        let ctx = MatchContext {
-            c: &criteria,
-            opts,
-            collection: opts
-                .collection
-                .as_ref()
-                .and_then(|name| collections.iter().find(|c| &c.name == name)),
-        };
+        let ctx = MatchContext { c: &criteria, opts, collection: opts.collection.as_ref().and_then(|name| collections.iter().find(|c| &c.name == name)) };
         let split = splits_difficulties(opts);
 
         let mut cards = Vec::new();
@@ -624,19 +558,16 @@ impl SongsIndex {
             if opts.online_only && set.entry.set_id <= 0 {
                 continue;
             }
-            let mut matched: Vec<usize> =
-                (0..set.entry.diffs.len()).filter(|&i| ctx.diff_matches(set, i)).collect();
+            let mut matched: Vec<usize> = (0..set.entry.diffs.len()).filter(|&i| ctx.diff_matches(set, i)).collect();
             if matched.is_empty() {
                 continue;
             }
             // `compareDifficulty`: inside a set, by mode then stars.
             matched.sort_by(|&x, &y| {
                 let (dx, dy) = (&set.entry.diffs[x], &set.entry.diffs[y]);
-                dx.mode.cmp(&dy.mode).then_with(|| {
-                    native_stars(dx.mode, &set.diff_stats[x])
-                        .partial_cmp(&native_stars(dy.mode, &set.diff_stats[y]))
-                        .unwrap_or(Ordering::Equal)
-                })
+                dx.mode
+                    .cmp(&dy.mode)
+                    .then_with(|| native_stars(dx.mode, &set.diff_stats[x]).partial_cmp(&native_stars(dy.mode, &set.diff_stats[y])).unwrap_or(Ordering::Equal))
             });
             if split {
                 cards.extend(matched.into_iter().map(|i| Card { set: set_idx, diffs: vec![i] }));
@@ -646,12 +577,7 @@ impl SongsIndex {
         }
         cards.sort_by(|a, b| compare_cards(self, a, b, opts.sort, split));
 
-        let inputs = GroupInputs {
-            opts,
-            collections,
-            player_name: &self.player_name,
-            now,
-        };
+        let inputs = GroupInputs { opts, collections, player_name: &self.player_name, now };
         // Bucket each card's difficulties by group, keeping the sorted order inside a group.
         let mut buckets: Vec<(GroupDef, Vec<Card>)> = Vec::new();
         let mut slot: HashMap<GroupDef, usize> = HashMap::new();
@@ -680,28 +606,15 @@ impl SongsIndex {
         }
 
         let grouped = opts.group != GroupMode::None;
-        let groups: Vec<GroupSummary> = if grouped {
-            buckets
-                .iter()
-                .map(|(d, list)| GroupSummary { title: d.title.clone(), count: list.len() })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let groups: Vec<GroupSummary> =
+            if grouped { buckets.iter().map(|(d, list)| GroupSummary { title: d.title.clone(), count: list.len() }).collect() } else { Vec::new() };
         let open = if grouped {
-            opts.open_group
-                .as_ref()
-                .and_then(|t| buckets.iter().position(|(d, _)| &d.title == t))
-                .or((!buckets.is_empty()).then_some(0))
+            opts.open_group.as_ref().and_then(|t| buckets.iter().position(|(d, _)| &d.title == t)).or((!buckets.is_empty()).then_some(0))
         } else {
             (!buckets.is_empty()).then_some(0)
         };
         let open_cards: &[Card] = open.map_or(&[], |i| &buckets[i].1);
-        let matches = open_cards
-            .iter()
-            .take(limit)
-            .map(|card| self.card_entry(card))
-            .collect();
+        let matches = open_cards.iter().take(limit).map(|card| self.card_entry(card)).collect();
         FilterOutcome {
             matches,
             matching: open_cards.len(),
@@ -774,11 +687,7 @@ mod filter_tests {
                     tags: "edm bass tech",
                     set_id: 123456,
                     ranked: true,
-                    diffs: vec![
-                        ("Expert", 0, ranked(st(0, 6.8, 150.0, "a2"))),
-                        ("Oni", 1, ranked(st(1, 4.5, 150.0, "a3"))),
-                        ("Easy", 0, easy),
-                    ],
+                    diffs: vec![("Expert", 0, ranked(st(0, 6.8, 150.0, "a2"))), ("Oni", 1, ranked(st(1, 4.5, 150.0, "a3"))), ("Easy", 0, easy)],
                     ..TestSet::default()
                 },
                 TestSet {
@@ -829,11 +738,7 @@ mod filter_tests {
     fn default_filter_lists_every_set_with_diffs_by_mode_then_stars() {
         let idx = fixture();
         let out = run(&idx, "", &opts());
-        assert_eq!(cards(&out), [
-            "Ghost: Easy, Expert, Oni",
-            "Freedom Dive: Four Dimensions, 7K Another",
-            "Local: Hitsounds",
-        ]);
+        assert_eq!(cards(&out), ["Ghost: Easy, Expert, Oni", "Freedom Dive: Four Dimensions, 7K Another", "Local: Hitsounds",]);
         assert_eq!(out.matching, 3);
         assert!(out.groups.is_empty() && out.open_group.is_none());
         assert_eq!(out.matches[0].diffs[1].stars, 6.8);
@@ -851,11 +756,7 @@ mod filter_tests {
         assert_eq!(cards(&run(&idx, "かめりあ", &opts())), ["Ghost: Easy, Expert, Oni"]);
         assert_eq!(cards(&run(&idx, "42000", &opts())), ["Freedom Dive: Four Dimensions, 7K Another"]);
         assert_eq!(cards(&run(&idx, "status=pending", &opts())), ["Freedom Dive: Four Dimensions, 7K Another"]);
-        assert_eq!(cards(&run(&idx, "played=no", &opts())), [
-            "Ghost: Expert, Oni",
-            "Freedom Dive: 7K Another",
-            "Local: Hitsounds",
-        ]);
+        assert_eq!(cards(&run(&idx, "played=no", &opts())), ["Ghost: Expert, Oni", "Freedom Dive: 7K Another", "Local: Hitsounds",]);
         assert_eq!(cards(&run(&idx, "lastplayed<1d", &opts())), ["Ghost: Easy"]);
         assert_eq!(cards(&run(&idx, "cs=7", &opts())), ["Freedom Dive: 7K Another"]);
         assert_eq!(cards(&run(&idx, "bpm>200 length>4:00", &opts())), ["Freedom Dive: Four Dimensions"]);
@@ -872,11 +773,7 @@ mod filter_tests {
     fn mode_converts_hide_offline_star_slider_and_limit() {
         let idx = fixture();
         let taiko = SongsFilterOptions { mode: Some(1), ..opts() };
-        assert_eq!(cards(&run(&idx, "", &taiko)), [
-            "Ghost: Easy, Expert, Oni",
-            "Freedom Dive: Four Dimensions",
-            "Local: Hitsounds",
-        ]);
+        assert_eq!(cards(&run(&idx, "", &taiko)), ["Ghost: Easy, Expert, Oni", "Freedom Dive: Four Dimensions", "Local: Hitsounds",]);
         let no_converts = SongsFilterOptions { mode: Some(1), converts: false, ..opts() };
         assert_eq!(cards(&run(&idx, "", &no_converts)), ["Ghost: Oni"]);
         let osu = SongsFilterOptions { mode: Some(0), ..opts() };
@@ -893,9 +790,7 @@ mod filter_tests {
     #[test]
     fn sort_orders_follow_lazer() {
         let idx = fixture();
-        let order = |sort: SortMode| -> Vec<String> {
-            run(&idx, "", &SongsFilterOptions { sort, ..opts() }).matches.into_iter().map(|e| e.title).collect()
-        };
+        let order = |sort: SortMode| -> Vec<String> { run(&idx, "", &SongsFilterOptions { sort, ..opts() }).matches.into_iter().map(|e| e.title).collect() };
         assert_eq!(order(SortMode::Artist), ["Ghost", "Freedom Dive", "Local"]);
         assert_eq!(order(SortMode::Title), ["Freedom Dive", "Ghost", "Local"]);
         assert_eq!(order(SortMode::Author), ["Ghost", "Freedom Dive", "Local"]);
@@ -909,14 +804,10 @@ mod filter_tests {
         assert_eq!(order(SortMode::Source), ["Ghost", "Local", "Freedom Dive"]);
         // Difficulty splits the sets into one card per difficulty.
         let out = run(&idx, "", &SongsFilterOptions { sort: SortMode::Difficulty, ..opts() });
-        assert_eq!(cards(&out), [
-            "Local: Hitsounds",
-            "Ghost: Easy",
-            "Ghost: Oni",
-            "Freedom Dive: 7K Another",
-            "Ghost: Expert",
-            "Freedom Dive: Four Dimensions",
-        ]);
+        assert_eq!(
+            cards(&out),
+            ["Local: Hitsounds", "Ghost: Easy", "Ghost: Oni", "Freedom Dive: 7K Another", "Ghost: Expert", "Freedom Dive: Four Dimensions",]
+        );
         assert_eq!(compare_text("abc", "ABC"), Ordering::Less, "lowercase first");
         // .NET ordinal ignore-case compares upper case: '_' (95) sorts after 'B' (66).
         assert_eq!(compare_text("_a", "b"), Ordering::Greater);

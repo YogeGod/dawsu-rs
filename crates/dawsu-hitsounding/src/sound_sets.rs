@@ -139,7 +139,11 @@ impl SoundSet {
             if m.lane.missing || m.lane.source == SetSource::Storyboard {
                 return bad("a missing or storyboard sound");
             }
-            if m.lane.name.is_empty() || utf16_len(&m.lane.name) > 1024 || utf16_len(&m.original_key) > 1024 || dawsu_osu_format::check_map_path(&m.lane.name).is_err() {
+            if m.lane.name.is_empty()
+                || utf16_len(&m.lane.name) > 1024
+                || utf16_len(&m.original_key) > 1024
+                || dawsu_osu_format::check_map_path(&m.lane.name).is_err()
+            {
                 return bad("not a file name inside the mapset");
             }
             if !(0..=100).contains(&m.volume) || m.audio.is_empty() || m.audio.len() > MAX_MEMBER_AUDIO {
@@ -208,7 +212,8 @@ pub fn read_dawsuset(text: &str) -> Result<SoundSet, SetRefusal> {
         return Err(SetRefusal::TooLarge);
     }
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let json: SetJson = serde_json::from_str(text).map_err(|e| SetRefusal::NotThisFormat(format!("this is not a sound set file (line {}, column {})", e.line(), e.column())))?;
+    let json: SetJson = serde_json::from_str(text)
+        .map_err(|e| SetRefusal::NotThisFormat(format!("this is not a sound set file (line {}, column {})", e.line(), e.column())))?;
     let missing = |what: &str| invalid(format!("the sound set has no {what}"));
     let members = json
         .members
@@ -235,7 +240,13 @@ pub fn read_dawsuset(text: &str) -> Result<SoundSet, SetRefusal> {
             })
         })
         .collect::<Result<Vec<_>, SetRefusal>>()?;
-    let set = SoundSet { id: json.id.ok_or_else(|| missing("id"))?, name: json.name.ok_or_else(|| missing("name"))?, members, library_id: json.library_id, kept: Kept(json.rest) };
+    let set = SoundSet {
+        id: json.id.ok_or_else(|| missing("id"))?,
+        name: json.name.ok_or_else(|| missing("name"))?,
+        members,
+        library_id: json.library_id,
+        kept: Kept(json.rest),
+    };
     set.validate()?;
     Ok(set)
 }
@@ -304,8 +315,12 @@ pub fn capture(new_id: &mut dyn FnMut() -> String, name: &str, hits: Vec<Capture
         .into_iter()
         .map(|hit| {
             let slot = match hit.lane.sample() {
-                Some(SampleIdentity::Standard { set, sound: sound @ Sound::Hit(_), .. }) => format!("{}-{}", crate::rules::set_word(set), crate::rules::sound_word(sound)),
-                Some(SampleIdentity::Standard { sound: Sound::Slider(_), .. }) => return Err(invalid("use hitnormal, whistle, finish or clap sounds in a sound set")),
+                Some(SampleIdentity::Standard { set, sound: sound @ Sound::Hit(_), .. }) => {
+                    format!("{}-{}", crate::rules::set_word(set), crate::rules::sound_word(sound))
+                }
+                Some(SampleIdentity::Standard { sound: Sound::Slider(_), .. }) => {
+                    return Err(invalid("use hitnormal, whistle, finish or clap sounds in a sound set"));
+                }
                 _ => "normal-hitnormal".to_string(),
             };
             Ok(SetMember { id: new_id(), original_key: hit.original_key, lane: hit.lane, slot, volume: hit.volume, audio: hit.audio, kept: Kept::default() })
@@ -324,10 +339,13 @@ pub fn capture(new_id: &mut dyn FnMut() -> String, name: &str, hits: Vec<Capture
 /// as "use the timing point's volume". A member at 0 is a silent hit in dawsu! and stays 0.
 pub fn placement_hits(set: &SoundSet, gain: i32) -> Vec<(String, i32)> {
     let floor = f64::from(crate::rules::MINIMUM_PLAYED_VOLUME);
-    set.members.iter().map(|m| {
-        let volume = if m.volume == 0 { 0.0 } else { (f64::from(m.volume) * f64::from(gain) / 100.0).round_ties_even().clamp(floor, 100.0) };
-        (m.lane.key(), volume as i32)
-    }).collect()
+    set.members
+        .iter()
+        .map(|m| {
+            let volume = if m.volume == 0 { 0.0 } else { (f64::from(m.volume) * f64::from(gain) / 100.0).round_ties_even().clamp(floor, 100.0) };
+            (m.lane.key(), volume as i32)
+        })
+        .collect()
 }
 
 /// One placement of a sound set on a moment: the link the panel shows and an update follows. It
@@ -378,7 +396,13 @@ pub struct Snapshot {
 /// is never taken. Otherwise the whole set is copied again at a new index. So placing a set again
 /// needs no new file (invariant 11), and later placements play the snapshot, never the outside
 /// source.
-pub fn plan_snapshot(set: &SoundSet, folder: &[String], used_indexes: &BTreeSet<u32>, previous: Option<&SoundSet>, existing: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Snapshot, SetRefusal> {
+pub fn plan_snapshot(
+    set: &SoundSet,
+    folder: &[String],
+    used_indexes: &BTreeSet<u32>,
+    previous: Option<&SoundSet>,
+    existing: &dyn Fn(&str) -> Option<Vec<u8>>,
+) -> Result<Snapshot, SetRefusal> {
     set.validate()?;
     if let Some(previous) = previous.filter(|p| p.members.len() == set.members.len()) {
         let reused: Option<Vec<SetMember>> = set

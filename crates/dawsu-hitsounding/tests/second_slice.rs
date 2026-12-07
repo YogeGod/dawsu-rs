@@ -1,9 +1,9 @@
 //! The second M2 slice (roadmap, Yoge 2026-11-15): the crate's error type, changing a slider
 //! body's sample set and volume, and compiling hold notes and zero-length sliders.
 
-use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, Sound, SongTime};
-use dawsu_hitsounding::rules::{answer, Answer};
-use dawsu_hitsounding::{compile, cue_list, decompile, Compiled, Decompiled, Error, Hitsounds, MomentId, Place, Placement, ProblemKind, SaveProblem};
+use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound};
+use dawsu_hitsounding::rules::{Answer, answer};
+use dawsu_hitsounding::{Compiled, Decompiled, Error, Hitsounds, MomentId, Place, Placement, ProblemKind, SaveProblem, compile, cue_list, decompile};
 use dawsu_osu_format::OsuFile;
 use dawsu_test_support::save_pack_files;
 
@@ -52,7 +52,8 @@ fn std(set: SampleSet, sound: Hitsound, index: u32) -> SampleIdentity {
 
 #[test]
 fn the_crate_error_holds_the_format_crate_s_error_unchanged() {
-    let format = dawsu_osu_format::Error::Io { step: "reading the map", path: "map.osu".into(), source: std::io::Error::new(std::io::ErrorKind::NotFound, "gone") };
+    let format =
+        dawsu_osu_format::Error::Io { step: "reading the map", path: "map.osu".into(), source: std::io::Error::new(std::io::ErrorKind::NotFound, "gone") };
     let e: Error = format.into();
     assert!(matches!(&e, Error::Format(dawsu_osu_format::Error::Io { step: "reading the map", .. })));
     assert_eq!(e.to_string(), "reading the map failed for map.osu: gone");
@@ -235,7 +236,8 @@ fn body_volume_round_trip(maps: &[(String, OsuFile)]) -> (usize, usize) {
         assert_eq!((summary.red_lines_changed, summary.green_lines_removed, summary.hit_objects_changed), (0, 0, 0), "{name}");
         let after = dec(&reopen(&out));
         assert_eq!(hits(&after), hits(&before), "{name}");
-        let saved = |b: &dawsu_hitsounding::SliderBody| !problems.iter().any(|p| p.place == Place::SliderNode { object: b.object(), node: 0 } && p.time == b.start());
+        let saved =
+            |b: &dawsu_hitsounding::SliderBody| !problems.iter().any(|p| p.place == Place::SliderNode { object: b.object(), node: 0 } && p.time == b.start());
         for (i, (b, a)) in before.bodies().iter().zip(after.bodies()).enumerate() {
             let want = if wanted.contains(&i) && saved(b) { 77 } else { b.volume() };
             assert_eq!(a.volume(), want, "{name}: body {i}");
@@ -365,10 +367,9 @@ fn slider_bodies_are_their_own_lanes_with_the_slider_sounds() {
 
 #[test]
 fn independent_whistle_set_and_auto_keep_other_slider_sounds() {
-    for (object, initial) in [
-        ("100,100,1000,2,2,L|300:100,2,200", None),
-        ("100,100,1000,2,2,L|300:100,2,200,0|2|0,0:0:1:77:|2:0|0:0,2:2:0:0:", Some(SampleSet::Soft)),
-    ] {
+    for (object, initial) in
+        [("100,100,1000,2,2,L|300:100,2,200", None), ("100,100,1000,2,2,L|300:100,2,200,0|2|0,0:0:1:77:|2:0|0:0,2:2:0:0:", Some(SampleSet::Soft))]
+    {
         let file = map(object);
         let before = dec(&file);
         assert_eq!(before.bodies()[0].whistle_set(), initial);
@@ -384,8 +385,10 @@ fn independent_whistle_set_and_auto_keep_other_slider_sounds() {
             assert_eq!((a.slide(), a.tick(), a.volume()), (b.slide(), b.tick(), b.volume()));
             assert_eq!(hits(&after), hits(&before), "every node keeps its sounds");
             assert_eq!(volumes(&after), volumes(&before), "every node keeps its volume");
-            assert_eq!(out.timing_points().iter().map(|p| out.line_text(p.line())).collect::<Vec<_>>(),
-                       file.timing_points().iter().map(|p| file.line_text(p.line())).collect::<Vec<_>>());
+            assert_eq!(
+                out.timing_points().iter().map(|p| out.line_text(p.line())).collect::<Vec<_>>(),
+                file.timing_points().iter().map(|p| file.line_text(p.line())).collect::<Vec<_>>()
+            );
             let line = out.line_text(out.hit_objects()[0].line()).unwrap();
             if object.contains("0:0:1:77:") {
                 assert!(line.contains(",0|2|0,0:0:1:77:|2:0|0:0,"), "{line}");
@@ -399,9 +402,7 @@ fn compile_keeps_equal_effective_gains_native_and_plans_a_mix_for_distinct_layer
     let source = map("256,192,1000,1,8,0:0:0:60:\r\n256,192,1500,1,8,0:0:0:60:");
     let mut edited = dec(&source);
     let clap = |moment: usize, hits: &Hitsounds| {
-        hits.moments()[moment].hits().find(|lane| matches!(lane,
-            SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Clap), .. }
-        )).unwrap().clone()
+        hits.moments()[moment].hits().find(|lane| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Clap), .. })).unwrap().clone()
     };
     let first_clap = clap(0, &edited);
     let second_clap = clap(1, &edited);
@@ -422,7 +423,7 @@ fn compile_keeps_equal_effective_gains_native_and_plans_a_mix_for_distinct_layer
 
 // ---------------------------------------------------------------- Save's merge per role (Yoge 2026-11-20)
 
-use dawsu_hitsounding::compile::{merge_roles, RoleFile};
+use dawsu_hitsounding::compile::{RoleFile, merge_roles};
 
 fn role(set: SampleSet, role: Hitsound, layers: &[(SampleIdentity, i32)]) -> RoleFile {
     RoleFile { set, role, layers: layers.to_vec() }
@@ -436,10 +437,7 @@ fn a_hitnormal_with_two_finishes_keeps_the_hitnormal_and_merges_the_finishes() {
     let merge = merge_roles(&[(normal.clone(), 80), (drum.clone(), 80), (soft.clone(), 40)]);
     assert_eq!(merge.volume, 80);
     // Each set is used once; the drum finish is the loudest, so it names the finish file.
-    assert_eq!(merge.files, [
-        role(SampleSet::Normal, Hitsound::Normal, &[(normal, 80)]),
-        role(SampleSet::Drum, Hitsound::Finish, &[(drum, 80), (soft, 40)]),
-    ]);
+    assert_eq!(merge.files, [role(SampleSet::Normal, Hitsound::Normal, &[(normal, 80)]), role(SampleSet::Drum, Hitsound::Finish, &[(drum, 80), (soft, 40)]),]);
     assert_eq!(merge.hits(5, SampleSet::Soft), [std(SampleSet::Normal, Hitsound::Normal, 5), std(SampleSet::Drum, Hitsound::Finish, 5)]);
 }
 
@@ -449,8 +447,15 @@ fn the_addition_set_is_the_one_most_additions_use_then_the_loudest_then_soft_dru
     let normal = add(SampleSet::Normal, Hitsound::Normal, 100);
     let pick = |layers: &[(SampleIdentity, i32)]| merge_roles(layers).files.iter().skip(1).map(|f| f.set).collect::<Vec<_>>();
     // Two drum sounds win over one louder soft one.
-    assert_eq!(pick(&[normal.clone(), add(SampleSet::Drum, Hitsound::Clap, 30), add(SampleSet::Drum, Hitsound::Whistle, 30), add(SampleSet::Soft, Hitsound::Clap, 90)]),
-        [SampleSet::Drum, SampleSet::Drum]);
+    assert_eq!(
+        pick(&[
+            normal.clone(),
+            add(SampleSet::Drum, Hitsound::Clap, 30),
+            add(SampleSet::Drum, Hitsound::Whistle, 30),
+            add(SampleSet::Soft, Hitsound::Clap, 90)
+        ]),
+        [SampleSet::Drum, SampleSet::Drum]
+    );
     // One each and the same volume: soft, then drum, then normal.
     assert_eq!(pick(&[normal.clone(), add(SampleSet::Normal, Hitsound::Clap, 50), add(SampleSet::Drum, Hitsound::Clap, 50)]), [SampleSet::Drum]);
     assert_eq!(pick(&[normal.clone(), add(SampleSet::Drum, Hitsound::Clap, 50), add(SampleSet::Soft, Hitsound::Clap, 50)]), [SampleSet::Soft]);
@@ -471,20 +476,15 @@ fn a_moment_without_a_hitnormal_gets_no_hitnormal_file_and_sample_files_join_the
     let whistle = std(SampleSet::Drum, Hitsound::Whistle, 3);
     let merge = merge_roles(&[(clap.clone(), 60), (whistle.clone(), 60)]);
     // Yoge 2026-11-20: the player's skin plays the hitnormal, in the set the object has today.
-    assert_eq!(merge.files, [
-        role(SampleSet::Drum, Hitsound::Whistle, &[(whistle, 60)]),
-        role(SampleSet::Drum, Hitsound::Clap, &[(clap.clone(), 60)]),
-    ]);
+    assert_eq!(merge.files, [role(SampleSet::Drum, Hitsound::Whistle, &[(whistle, 60)]), role(SampleSet::Drum, Hitsound::Clap, &[(clap.clone(), 60)]),]);
     assert!(!merge.has_hitnormal());
-    assert_eq!(merge.hits(6, SampleSet::Soft), [
-        std(SampleSet::Soft, Hitsound::Normal, 6), std(SampleSet::Drum, Hitsound::Whistle, 6), std(SampleSet::Drum, Hitsound::Clap, 6),
-    ]);
+    assert_eq!(
+        merge.hits(6, SampleSet::Soft),
+        [std(SampleSet::Soft, Hitsound::Normal, 6), std(SampleSet::Drum, Hitsound::Whistle, 6), std(SampleSet::Drum, Hitsound::Clap, 6),]
+    );
     let kick = SampleIdentity::File("kick.wav".into());
     let merge = merge_roles(&[(kick.clone(), 70), (clap.clone(), 30)]);
-    assert_eq!(merge.files, [
-        role(SampleSet::Drum, Hitsound::Normal, &[(kick, 70)]),
-        role(SampleSet::Drum, Hitsound::Clap, &[(clap, 30)]),
-    ]);
+    assert_eq!(merge.files, [role(SampleSet::Drum, Hitsound::Normal, &[(kick, 70)]), role(SampleSet::Drum, Hitsound::Clap, &[(clap, 30)]),]);
 }
 
 #[test]

@@ -74,11 +74,7 @@ impl TextFilter {
         } else {
             (raw, MatchMode::Substring)
         };
-        Self {
-            term: term.to_lowercase(),
-            mode,
-            exclude: false,
-        }
+        Self { term: term.to_lowercase(), mode, exclude: false }
     }
 
     pub fn has_filter(&self) -> bool {
@@ -132,17 +128,8 @@ fn isolated_phrase(value: &str, term: &str) -> bool {
 /// osu!lazer's `BeatmapOnlineStatus` values, -4 LocallyModified .. 4 Loved.
 const STATUS_VALUES: [i8; 9] = [-4, -3, -2, -1, 0, 1, 2, 3, 4];
 /// `Enum.GetNames` order: .NET sorts by the unsigned value, so 0..4 come before -4..-1.
-const STATUS_NAMES: [(&str, i8); 9] = [
-    ("pending", 0),
-    ("ranked", 1),
-    ("approved", 2),
-    ("qualified", 3),
-    ("loved", 4),
-    ("locallymodified", -4),
-    ("none", -3),
-    ("graveyard", -2),
-    ("wip", -1),
-];
+const STATUS_NAMES: [(&str, i8); 9] =
+    [("pending", 0), ("ranked", 1), ("approved", 2), ("qualified", 3), ("loved", 4), ("locallymodified", -4), ("none", -3), ("graveyard", -2), ("wip", -1)];
 
 /// `FilterCriteria.OptionalSet<BeatmapOnlineStatus>` as a bit per status (bit = value + 4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,10 +236,7 @@ fn keyword_matches(query: &str) -> Vec<KeywordMatch<'_>> {
             pos += c.len_utf8();
             continue;
         }
-        let key_len: usize = rest
-            .char_indices()
-            .find(|(_, ch)| !is_word(*ch))
-            .map_or(rest.len(), |(i, _)| i);
+        let key_len: usize = rest.char_indices().find(|(_, ch)| !is_word(*ch)).map_or(rest.len(), |(i, _)| i);
         let after_key = &rest[key_len..];
         let Some((op, op_len)) = parse_operator(after_key) else {
             pos += key_len;
@@ -260,19 +244,10 @@ fn keyword_matches(query: &str) -> Vec<KeywordMatch<'_>> {
         };
         let value_start = key_len + op_len;
         let value_text = &rest[value_start..];
-        let value_len = quoted_value_len(value_text).unwrap_or_else(|| {
-            value_text
-                .char_indices()
-                .find(|(_, ch)| ch.is_whitespace())
-                .map_or(value_text.len(), |(i, _)| i)
-        });
+        let value_len =
+            quoted_value_len(value_text).unwrap_or_else(|| value_text.char_indices().find(|(_, ch)| ch.is_whitespace()).map_or(value_text.len(), |(i, _)| i));
         let end = value_start + value_len;
-        out.push(KeywordMatch {
-            text: &rest[..end],
-            key: &rest[..key_len],
-            op,
-            value: rest[value_start..end].to_string(),
-        });
+        out.push(KeywordMatch { text: &rest[..end], key: &rest[..key_len], op, value: rest[value_start..end].to_string() });
         pos += end.max(1);
     }
     out
@@ -314,11 +289,7 @@ fn try_keyword(c: &mut Criteria, key: &str, value: &str, op: Operator, now: i64)
         "length" => length_range(&mut c.length, op, value),
         "lastplayed" => date_ago_range(&mut c.last_played, op, value, now),
         "ranked" | "created" | "submitted" | "divisor" => {
-            let valid = if key == "divisor" {
-                parse_digits_i32(value).is_some()
-            } else {
-                valid_date_filter(op, value)
-            };
+            let valid = if key == "divisor" { parse_digits_i32(value).is_some() } else { valid_date_filter(op, value) };
             if valid {
                 c.skipped.push(key.to_string());
             }
@@ -377,16 +348,12 @@ fn text(f: &mut TextFilter, op: Operator, value: &str) -> bool {
 fn parse_decimal(value: &str) -> Option<f64> {
     let digits = value.bytes().filter(u8::is_ascii_digit).count();
     let dots = value.bytes().filter(|&b| b == b'.').count();
-    (digits > 0 && dots <= 1 && digits + dots == value.len())
-        .then(|| value.parse::<f64>().ok())
-        .flatten()
+    (digits > 0 && dots <= 1 && digits + dots == value.len()).then(|| value.parse::<f64>().ok()).flatten()
 }
 
 /// `int.TryParse(value, NumberStyles.None)`.
 fn parse_digits_i32(value: &str) -> Option<i32> {
-    (!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| value.parse().ok())
-        .flatten()
+    (!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())).then(|| value.parse().ok()).flatten()
 }
 
 fn parse_bool(value: &str) -> Option<bool> {
@@ -521,9 +488,7 @@ fn is_number(s: &str, allow_fraction: bool) -> bool {
     let mut it = s.splitn(2, '.');
     let int = it.next().unwrap_or("");
     let frac = it.next();
-    !int.is_empty()
-        && int.bytes().all(|b| b.is_ascii_digit())
-        && frac.is_none_or(|f| allow_fraction && !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()))
+    !int.is_empty() && int.bytes().all(|b| b.is_ascii_digit()) && frac.is_none_or(|f| allow_fraction && !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// `tryUpdateLengthRange`: `h:m:s` / `m:s`, `1h2m3s` style, or bare seconds.
@@ -638,8 +603,7 @@ fn valid_date_filter(op: Operator, value: &str) -> bool {
     }
     // `<=`, `>`, `=` and `!=` step one year / month / day past the given date.
     let steps = !matches!(op, Operator::Less | Operator::GreaterOrEqual);
-    let last_day = year == 9999
-        && (month.is_none() || (m == 12 && (day.is_none() || d == 31)));
+    let last_day = year == 9999 && (month.is_none() || (m == 12 && (day.is_none() || d == 31)));
     !(steps && last_day)
 }
 
@@ -655,9 +619,7 @@ fn status_set(set: &mut StatusSet, op: Operator, value: &str) -> bool {
         }
         match op {
             Operator::Equal => StatusSet::of(parsed.into_iter().filter(|v| (-4..=4).contains(v)).map(|v| v as i8)),
-            Operator::NotEqual => StatusSet::of(
-                STATUS_VALUES.into_iter().filter(|v| !parsed.contains(&i32::from(*v))),
-            ),
+            Operator::NotEqual => StatusSet::of(STATUS_VALUES.into_iter().filter(|v| !parsed.contains(&i32::from(*v)))),
             _ => return false,
         }
     } else {
@@ -690,19 +652,14 @@ fn parse_status(value: &str) -> Option<i32> {
         return Some(n);
     }
     let lower = value.to_lowercase();
-    STATUS_NAMES
-        .iter()
-        .find(|(n, _)| n.starts_with(lower.as_str()))
-        .map(|(_, v)| i32::from(*v))
+    STATUS_NAMES.iter().find(|(n, _)| n.starts_with(lower.as_str())).map(|(_, v)| i32::from(*v))
 }
 
 /// The `SearchText` setter: `[diff name]`, quoted phrases, then words split on spaces.
 fn apply_search_text(c: &mut Criteria, value: &str) {
     let mut remaining = value.to_string();
     // `(^|\s)\[(.*)(\]\s|$)`: `.*` is greedy, so the match runs from the bracket to the end.
-    let bracket = value
-        .char_indices()
-        .find(|&(i, ch)| ch == '[' && (i == 0 || value[..i].chars().next_back().is_some_and(char::is_whitespace)));
+    let bracket = value.char_indices().find(|&(i, ch)| ch == '[' && (i == 0 || value[..i].chars().next_back().is_some_and(char::is_whitespace)));
     if let Some((i, _)) = bracket {
         let start = if i == 0 { 0 } else { i - value[..i].chars().next_back().map_or(0, char::len_utf8) };
         let line_end = value[i..].find('\n').map_or(value.len(), |n| i + n);
@@ -736,8 +693,8 @@ fn apply_search_text(c: &mut Criteria, value: &str) {
 mod tests {
     //! Cases mirror osu!lazer's `osu.Game.Tests/NonVisual/Filtering/FilterQueryParserTest.cs`
     //! and `FilterMatchingTest.cs` at `ppy-osu-131fe72`.
-    use super::*;
     use super::super::days_from_civil;
+    use super::*;
 
     /// 2026-03-31 12:00 UTC.
     const NOW: i64 = 1_774_958_400_000;
@@ -754,13 +711,16 @@ mod tests {
     fn bare_words_quotes_and_full_phrases() {
         assert_eq!(p("looking for a beatmap").terms.len(), 4);
         let c = p("looking for \"a beatmap\"! like \"this\"");
-        assert_eq!(term_list(&c), [
-            ("a beatmap", MatchMode::FullPhrase),
-            ("this", MatchMode::IsolatedPhrase),
-            ("looking", MatchMode::Substring),
-            ("for", MatchMode::Substring),
-            ("like", MatchMode::Substring),
-        ]);
+        assert_eq!(
+            term_list(&c),
+            [
+                ("a beatmap", MatchMode::FullPhrase),
+                ("this", MatchMode::IsolatedPhrase),
+                ("looking", MatchMode::Substring),
+                ("for", MatchMode::Substring),
+                ("like", MatchMode::Substring),
+            ]
+        );
         let c = p("looking for \"circles!\"!");
         assert_eq!(term_list(&c)[0], ("circles!", MatchMode::FullPhrase));
         assert_eq!(c.terms.len(), 3);
@@ -844,17 +804,33 @@ mod tests {
         assert_eq!(c.terms.len(), 5);
         assert_eq!(c.skipped, ["divisor"]);
         for q in [
-            "ranked<2012", "ranked<2012.03", "ranked<2012/03/05", "ranked<2012-3-5", "ranked<=2012",
-            "ranked>2012-3-5", "ranked>=2012", "ranked=2012-03", "ranked=2012-03-05",
-            "submitted<2012", "created<2012-3-5", "submitted>=2012/03/05",
+            "ranked<2012",
+            "ranked<2012.03",
+            "ranked<2012/03/05",
+            "ranked<2012-3-5",
+            "ranked<=2012",
+            "ranked>2012-3-5",
+            "ranked>=2012",
+            "ranked=2012-03",
+            "ranked=2012-03-05",
+            "submitted<2012",
+            "created<2012-3-5",
+            "submitted>=2012/03/05",
         ] {
             let c = p(q);
             assert_eq!(c.skipped.len(), 1, "{q}");
             assert!(c.terms.is_empty(), "{q}");
         }
         for q in [
-            "ranked<0", "ranked=99999", "ranked>=2012-03-05-04", "submitted>=2012/03.05-04",
-            "created<0", "ranked=2012-13", "ranked=2011-02-29", "ranked<=9999", "divisor<nah",
+            "ranked<0",
+            "ranked=99999",
+            "ranked>=2012-03-05-04",
+            "submitted>=2012/03.05-04",
+            "created<0",
+            "ranked=2012-13",
+            "ranked=2011-02-29",
+            "ranked<=9999",
+            "divisor<nah",
         ] {
             let c = p(q);
             assert!(c.skipped.is_empty(), "{q}");
@@ -917,10 +893,10 @@ mod tests {
         let c = p("find me songs with source=\"unit tests\" please");
         assert_eq!((c.source.term.as_str(), c.source.mode), ("unit tests", MatchMode::IsolatedPhrase));
         let c = p("tag=\"simple\" tag=\"clean\"!");
-        assert_eq!(c.tags.iter().map(|t| (t.term.as_str(), t.mode)).collect::<Vec<_>>(), [
-            ("simple", MatchMode::IsolatedPhrase),
-            ("clean", MatchMode::FullPhrase),
-        ]);
+        assert_eq!(
+            c.tags.iter().map(|t| (t.term.as_str(), t.mode)).collect::<Vec<_>>(),
+            [("simple", MatchMode::IsolatedPhrase), ("clean", MatchMode::FullPhrase),]
+        );
         // Unicode words are keys too, and every copy of a consumed keyword leaves the text.
         assert_eq!(p("ar>5 x ar>5").terms.len(), 1);
         assert_eq!(p("ゴースト=1").terms.len(), 1);
@@ -928,10 +904,9 @@ mod tests {
 
     #[test]
     fn played_and_lastplayed() {
-        for (v, played_match, never_match) in [
-            ("0", false, true), ("false", false, true), ("no", false, true),
-            ("1", true, false), ("true", true, false), ("yes", true, false),
-        ] {
+        for (v, played_match, never_match) in
+            [("0", false, true), ("false", false, true), ("no", false, true), ("1", true, false), ("true", true, false), ("yes", true, false)]
+        {
             let c = p(&format!("played={v}"));
             assert!(c.last_played.has_filter());
             assert_eq!(c.last_played.is_in_range(NOW), played_match, "{v}");
@@ -1016,18 +991,42 @@ mod tests {
     #[test]
     fn text_filter_matching_like_lazer() {
         // FilterMatchingTest's example beatmap, lowercased fields.
-        let fields = ["the artist", "check unicode too", "title goes here", "titleunicode goes here", "the author", "unit tests", "look for tags too", "version as well"];
+        let fields = [
+            "the artist",
+            "check unicode too",
+            "title goes here",
+            "titleunicode goes here",
+            "the author",
+            "unit tests",
+            "look for tags too",
+            "version as well",
+        ];
         let shown = |q: &str| {
             let c = p(q);
             c.terms.iter().all(|t| fields.iter().any(|f| t.matches(f)))
         };
         for (q, filtered) in [
-            ("artist", false), ("artist title author", false), ("an artist", true), ("tags too", false),
-            ("version", false), ("an auteur", true), ("unit", false),
-            ("\"artist\"", false), ("\"arti\"", true), ("\"artist title author\"", true),
-            ("\"artist\" \"title\" \"author\"", false), ("\"an artist\"", true), ("\"tags too\"", false),
-            ("\"tags to\"", true), ("\"version\"", false), ("\"an auteur\"", true), ("\"Artist\"!", true),
-            ("\"The Artist\"!", false), ("\"the artist\"!", false), ("\"unit tests\"!", false), ("\"\\\"", true),
+            ("artist", false),
+            ("artist title author", false),
+            ("an artist", true),
+            ("tags too", false),
+            ("version", false),
+            ("an auteur", true),
+            ("unit", false),
+            ("\"artist\"", false),
+            ("\"arti\"", true),
+            ("\"artist title author\"", true),
+            ("\"artist\" \"title\" \"author\"", false),
+            ("\"an artist\"", true),
+            ("\"tags too\"", false),
+            ("\"tags to\"", true),
+            ("\"version\"", false),
+            ("\"an auteur\"", true),
+            ("\"Artist\"!", true),
+            ("\"The Artist\"!", false),
+            ("\"the artist\"!", false),
+            ("\"unit tests\"!", false),
+            ("\"\\\"", true),
         ] {
             assert_eq!(!shown(q), filtered, "{q}");
         }

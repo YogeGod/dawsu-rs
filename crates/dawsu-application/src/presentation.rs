@@ -15,11 +15,7 @@ pub struct GameplayOverlay {
 pub fn gameplay_overlay(document: &Document) -> GameplayOverlay {
     let model = document.composer.hitsounds();
     let objects = document.file.hit_objects();
-    let index_by_line: HashMap<_, _> = objects
-        .iter()
-        .enumerate()
-        .map(|(index, object)| (object.line(), index))
-        .collect();
+    let index_by_line: HashMap<_, _> = objects.iter().enumerate().map(|(index, object)| (object.line(), index)).collect();
     let mut points = Vec::new();
     let mut spans: Vec<_> = model
         .bodies()
@@ -34,21 +30,14 @@ pub fn gameplay_overlay(document: &Document) -> GameplayOverlay {
         match moment.place() {
             Place::Circle(object) | Place::SliderNode { object, .. } => {
                 if let Some(&index) = index_by_line.get(&object.line()) {
-                    let kind = if matches!(moment.place(), Place::Circle(_)) {
-                        "circle"
-                    } else {
-                        "slider"
-                    };
+                    let kind = if matches!(moment.place(), Place::Circle(_)) { "circle" } else { "slider" };
                     points.push((kind, time, index));
                 }
             }
             Place::SpinnerEnd(object) => {
                 if let Some(&index) = index_by_line.get(&object.line()) {
                     let raw = &objects[index];
-                    let end = raw
-                        .spinner_end()
-                        .or_else(|| raw.hold_end())
-                        .unwrap_or(raw.time());
+                    let end = raw.spinner_end().or_else(|| raw.hold_end()).unwrap_or(raw.time());
                     // Keep the rendered start aligned with the decoded end.
                     spans.push(("spinner", time - (end - raw.time()).max(0.0), time, index));
                 }
@@ -74,22 +63,14 @@ pub fn combo_info(document: &Document) -> (Vec<(u32, usize, usize)>, Vec<String>
         .file
         .section_values("Colours")
         .into_iter()
-        .filter(|(key, _)| {
-            key.strip_prefix("Combo")
-                .and_then(|n| n.parse::<u8>().ok())
-                .is_some_and(|n| (1..=8).contains(&n))
-        })
+        .filter(|(key, _)| key.strip_prefix("Combo").and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=8).contains(&n)))
         .filter_map(|(_, value)| {
             let parts: Vec<_> = value.split(',').map(str::trim).collect();
             if !(3..=4).contains(&parts.len()) {
                 return None;
             }
             // Combo colours take no alpha; only the first three parts count.
-            let rgb: Vec<u8> = parts[..3]
-                .iter()
-                .map(|part| part.parse::<u8>())
-                .collect::<Result<_, _>>()
-                .ok()?;
+            let rgb: Vec<u8> = parts[..3].iter().map(|part| part.parse::<u8>()).collect::<Result<_, _>>().ok()?;
             Some(format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]))
         })
         .collect();
@@ -97,11 +78,7 @@ pub fn combo_info(document: &Document) -> (Vec<(u32, usize, usize)>, Vec<String>
     let mut starts = Vec::with_capacity(objects.len());
     for (index, object) in objects.iter().enumerate() {
         let bit = object.type_bits() & 4 != 0;
-        let offset = if bit && !spinner(index) {
-            (object.type_bits() >> 4) & 7
-        } else {
-            0
-        };
+        let offset = if bit && !spinner(index) { (object.type_bits() >> 4) & 7 } else { 0 };
         starts.push((bit, offset));
     }
     let mut order: Vec<usize> = (0..objects.len()).collect();
@@ -134,24 +111,9 @@ pub fn combo_overlay(document: &Document) -> ComboOverlay {
     let (combos, map_colours) = combo_info(document);
     let objects: Vec<(u32, usize)> = combos
         .iter()
-        .map(|&(number, combo, with_offsets)| {
-            (
-                number,
-                if map_colours.is_empty() {
-                    combo % 4
-                } else {
-                    with_offsets % map_colours.len()
-                },
-            )
-        })
+        .map(|&(number, combo, with_offsets)| (number, if map_colours.is_empty() { combo % 4 } else { with_offsets % map_colours.len() }))
         .collect();
-    let colours = if map_colours.is_empty() {
-        ["#ffc000", "#00ca00", "#127cff", "#f21839"]
-            .map(String::from)
-            .to_vec()
-    } else {
-        map_colours
-    };
+    let colours = if map_colours.is_empty() { ["#ffc000", "#00ca00", "#127cff", "#f21839"].map(String::from).to_vec() } else { map_colours };
     ComboOverlay { colours, objects }
 }
 
@@ -190,11 +152,7 @@ pub struct MapPreviewData {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum MapPreviewResult {
-    Unsupported {
-        path: PathBuf,
-        key: u64,
-        unsupported: bool,
-    },
+    Unsupported { path: PathBuf, key: u64, unsupported: bool },
     Supported(MapPreviewData),
 }
 
@@ -206,34 +164,18 @@ pub fn map_preview_data(app: &Application, map: &Path) -> Result<MapPreviewResul
     }
     let key = app.document_generation();
     let Some(field) = dawsu_hitsounding::playfield::playfield(&document.file) else {
-        return Ok(MapPreviewResult::Unsupported {
-            path: document.path.clone(),
-            key,
-            unsupported: true,
-        });
+        return Ok(MapPreviewResult::Unsupported { path: document.path.clone(), key, unsupported: true });
     };
     let (combos, map_colours) = combo_info(document);
     let colours: Vec<String> = if map_colours.is_empty() {
-        ["#f17400", "#00f135", "#0052f1", "#f10000", "#e8eb00", "#5c00f1"]
-            .map(String::from)
-            .to_vec()
+        ["#f17400", "#00f135", "#0052f1", "#f10000", "#e8eb00", "#5c00f1"].map(String::from).to_vec()
     } else {
         map_colours.clone()
     };
     let colour_of = |(_, combo, with_offsets): (u32, usize, usize)| {
-        if map_colours.is_empty() {
-            combo % colours.len()
-        } else {
-            with_offsets % colours.len()
-        }
+        if map_colours.is_empty() { combo % colours.len() } else { with_offsets % colours.len() }
     };
-    let file_index: HashMap<_, _> = document
-        .file
-        .hit_objects()
-        .iter()
-        .enumerate()
-        .map(|(index, object)| (object.line(), index))
-        .collect();
+    let file_index: HashMap<_, _> = document.file.hit_objects().iter().enumerate().map(|(index, object)| (object.line(), index)).collect();
     let round = |value: f32| (f64::from(value) * 100.0).round() / 100.0;
     let objects = field
         .objects
@@ -241,32 +183,16 @@ pub fn map_preview_data(app: &Application, map: &Path) -> Result<MapPreviewResul
         .map(|object| {
             let offset = object.stack_offset(field.scale);
             let at = object.position + offset;
-            let combo = file_index
-                .get(&object.line)
-                .and_then(|&index| combos.get(index).copied())
-                .unwrap_or((0, 0, 0));
+            let combo = file_index.get(&object.line).and_then(|&index| combos.get(index).copied()).unwrap_or((0, 0, 0));
             let kind = match object.kind {
                 dawsu_hitsounding::rules::Kind::Circle => "circle",
                 dawsu_hitsounding::rules::Kind::Slider => "slider",
                 dawsu_hitsounding::rules::Kind::Spinner => "spinner",
             };
             let (path, lengths, spans, ticks) = if let Some(path) = &object.path {
-                let points: Vec<f64> = path
-                    .points
-                    .iter()
-                    .flat_map(|point| [round(at.x + point.x), round(at.y + point.y)])
-                    .collect();
-                let lens: Vec<f64> = path
-                    .cumulative
-                    .iter()
-                    .map(|length| (length * 100.0).round() / 100.0)
-                    .collect();
-                (
-                    Some(points),
-                    Some(lens),
-                    Some(object.span_count),
-                    Some(object.ticks.clone()),
-                )
+                let points: Vec<f64> = path.points.iter().flat_map(|point| [round(at.x + point.x), round(at.y + point.y)]).collect();
+                let lens: Vec<f64> = path.cumulative.iter().map(|length| (length * 100.0).round() / 100.0).collect();
+                (Some(points), Some(lens), Some(object.span_count), Some(object.ticks.clone()))
             } else {
                 (None, None, None, None)
             };
@@ -304,21 +230,11 @@ pub fn musical_position_text(app: &Application, position: f64) -> Option<String>
         let (beat, (numerator, denominator)) = document.editor_bar_at(time);
         let tick = (beat.beat_fraction * 480.0 + 1e-9).floor() as u32;
         let snap = if composer.snap_enabled {
-            if composer.snap_mode == SnapMode::Objects {
-                "Objects".into()
-            } else {
-                format!("{}/{}", composer.spacing.beats(), composer.spacing.divisions())
-            }
+            if composer.snap_mode == SnapMode::Objects { "Objects".into() } else { format!("{}/{}", composer.spacing.beats(), composer.spacing.divisions()) }
         } else {
             "Snap off".into()
         };
-        format!(
-            "{}.{}.{:03} · {:.1} BPM · {numerator}/{denominator} · {snap}",
-            beat.bar,
-            beat.beat,
-            tick.min(479),
-            60_000.0 / tempo.beat_length_ms,
-        )
+        format!("{}.{}.{:03} · {:.1} BPM · {numerator}/{denominator} · {snap}", beat.bar, beat.beat, tick.min(479), 60_000.0 / tempo.beat_length_ms,)
     })
 }
 
@@ -348,13 +264,7 @@ impl PlaybackStart {
         let start = || {
             let composer = &app.document()?.composer;
             let moments = composer.hitsounds().moments();
-            composer
-                .selected
-                .items()
-                .iter()
-                .filter_map(|hit| moments.get(hit.moment))
-                .map(|moment| moment.time().ms())
-                .min_by(f64::total_cmp)
+            composer.selected.items().iter().filter_map(|hit| moments.get(hit.moment)).map(|moment| moment.time().ms()).min_by(f64::total_cmp)
         };
         match self {
             Self::Cursor => None,
@@ -395,8 +305,7 @@ impl RulerGesture {
         }
         let duration = app.duration_ms();
         let snap = |ms: f64| app.snap_playhead_ms(ms, bypass_snap);
-        let (mut left, mut right, mut enabled) =
-            (app.locator_left(), app.locator_right(), app.cycle_enabled());
+        let (mut left, mut right, mut enabled) = (app.locator_left(), app.locator_right(), app.cycle_enabled());
         let looping = left <= right;
         match self {
             Self::Left => left = if looping { snap(to).min(right) } else { snap(to) },
@@ -423,8 +332,7 @@ impl RulerGesture {
 }
 
 pub fn map_path(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("osu") || ext.eq_ignore_ascii_case("osz"))
+    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("osu") || ext.eq_ignore_ascii_case("osz"))
 }
 
 pub fn sample_set_name(set: SampleSet) -> &'static str {
@@ -441,13 +349,7 @@ pub fn scene_lane_key(lane: &SampleIdentity) -> String {
 
 pub fn lane_by_key(app: &Application, key: &str) -> Result<SampleIdentity, String> {
     app.document()
-        .and_then(|document| {
-            document
-                .composer
-                .lanes
-                .iter()
-                .find(|lane| scene_lane_key(lane) == key)
-        })
+        .and_then(|document| document.composer.lanes.iter().find(|lane| scene_lane_key(lane) == key))
         .cloned()
         .ok_or_else(|| "The lane changed. Choose a lane again.".into())
 }
@@ -476,12 +378,7 @@ pub fn set_row_gain(app: &mut Application, row: usize, gain: f32) {
     }
 }
 
-pub fn mix_lanes(
-    app: &mut Application,
-    lanes: Vec<SampleIdentity>,
-    operation: &str,
-    clicked: Option<SampleIdentity>,
-) {
+pub fn mix_lanes(app: &mut Application, lanes: Vec<SampleIdentity>, operation: &str, clicked: Option<SampleIdentity>) {
     type LanePredicate = fn(&Application, &SampleIdentity) -> bool;
     type LaneToggle = fn(&mut Application, SampleIdentity);
     let (enabled, toggle): (LanePredicate, LaneToggle) = match operation {
@@ -508,9 +405,7 @@ pub fn group_mix(app: &mut Application, set: &str, operation: &str) {
         .composer
         .lanes
         .iter()
-        .filter(|lane| {
-            matches!(lane, SampleIdentity::Standard { set: lane_set, .. } if sample_set_name(*lane_set) == set)
-        })
+        .filter(|lane| matches!(lane, SampleIdentity::Standard { set: lane_set, .. } if sample_set_name(*lane_set) == set))
         .cloned()
         .collect();
     mix_lanes(app, lanes, operation, None);
@@ -518,10 +413,7 @@ pub fn group_mix(app: &mut Application, set: &str, operation: &str) {
 
 /// The difficulty's lane rows (composer lanes) that get a lane header, in order, and the slots
 /// that rows stand in for.
-pub fn lane_header_rows<'a>(
-    document: &'a Document,
-    used: &dyn Fn(&SampleIdentity) -> bool,
-) -> (Vec<usize>, HashMap<usize, &'a SampleIdentity>) {
+pub fn lane_header_rows<'a>(document: &'a Document, used: &dyn Fn(&SampleIdentity) -> bool) -> (Vec<usize>, HashMap<usize, &'a SampleIdentity>) {
     let c = &document.composer;
     let model = c.hitsounds();
     let row_by_lane: HashMap<_, _> = c.lanes.iter().enumerate().map(|(row, lane)| (lane, row)).collect();
@@ -588,62 +480,30 @@ pub fn header_numbers(app: &Application) -> HashMap<&SampleIdentity, usize> {
         return HashMap::new();
     };
     let c = &document.composer;
-    let used: HashSet<_> = c
-        .hitsounds()
-        .moments()
-        .iter()
-        .flat_map(|moment| moment.hits())
-        .collect();
+    let used: HashSet<_> = c.hitsounds().moments().iter().flat_map(|moment| moment.hits()).collect();
     let (mut rows, backing_slots) = lane_header_rows(document, &|lane| used.contains(lane));
-    let saved = document
-        .lane_layout()
-        .map(|layout| layout.lane_order.as_slice())
-        .unwrap_or_default();
+    let saved = document.lane_layout().map(|layout| layout.lane_order.as_slice()).unwrap_or_default();
     if !saved.is_empty() {
         let rank = |row: &usize| {
             let key = lane_layout_key(backing_slots.get(row).copied().unwrap_or(&c.lanes[*row]));
-            saved
-                .iter()
-                .position(|saved| *saved == key)
-                .unwrap_or(saved.len())
+            saved.iter().position(|saved| *saved == key).unwrap_or(saved.len())
         };
         rows.sort_by_key(rank);
     }
-    let rows = family_order(rows, |row| {
-        backing_slots.get(&row).copied().unwrap_or(&c.lanes[row])
-    });
-    rows.into_iter()
-        .enumerate()
-        .map(|(n, row)| (&c.lanes[row], n + 1))
-        .collect()
+    let rows = family_order(rows, |row| backing_slots.get(&row).copied().unwrap_or(&c.lanes[row]));
+    rows.into_iter().enumerate().map(|(n, row)| (&c.lanes[row], n + 1)).collect()
 }
 
-pub fn assign_sample(
-    app: &mut Application,
-    expected_map: &Path,
-    expected_lane_key: &str,
-    path: PathBuf,
-    mapset: bool,
-) -> Result<(), String> {
+pub fn assign_sample(app: &mut Application, expected_map: &Path, expected_lane_key: &str, path: PathBuf, mapset: bool) -> Result<(), String> {
     let document = app.document().ok_or("Open a difficulty first.")?;
-    let lane = document
-        .composer
-        .lanes
-        .get(app.active_lane())
-        .ok_or("Choose an active lane.")?;
+    let lane = document.composer.lanes.get(app.active_lane()).ok_or("Choose an active lane.")?;
     if document.path != expected_map || scene_lane_key(lane) != expected_lane_key {
         return Err("The active lane changed while choosing a sample.".into());
     }
     let lane = lane.clone();
     let path = if mapset {
         let name = path.to_str().ok_or("Invalid sample filename.")?;
-        if !document
-            .composer
-            .hitsounds()
-            .lanes()
-            .iter()
-            .any(|lane| matches!(&lane.source, LaneSource::File(sample) if sample == name))
-        {
+        if !document.composer.hitsounds().lanes().iter().any(|lane| matches!(&lane.source, LaneSource::File(sample) if sample == name)) {
             return Err("The selected mapset sample is unavailable.".into());
         }
         let root = document.path.parent().ok_or("Missing mapset folder.")?;
@@ -658,16 +518,9 @@ pub fn assign_sample(
     app.replace_lane_sample(expected_map, &lane, &path)
 }
 
-pub fn lane_add_candidate_list(
-    app: &Application,
-    map: &Path,
-) -> Result<Vec<(SampleIdentity, String, String)>, String> {
+pub fn lane_add_candidate_list(app: &Application, map: &Path) -> Result<Vec<(SampleIdentity, String, String)>, String> {
     let candidates = app.scan_lane_add_candidates(map)?;
-    let model = app
-        .document()
-        .ok_or("Open a difficulty first.")?
-        .composer
-        .hitsounds();
+    let model = app.document().ok_or("Open a difficulty first.")?.composer.hitsounds();
     Ok(candidates
         .into_iter()
         .map(|lane| {

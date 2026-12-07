@@ -48,10 +48,7 @@ impl VelPaint {
     pub fn apply(&mut self, notes: &[keysounds::Note], ms: f64, vel: u8, stem_ms: f64) {
         let (from, to) = (self.last.0.min(ms), self.last.0.max(ms));
         if let Some(t) = self.anchor_ms
-            && ((ms - t).abs() > self.reach_ms
-                || notes
-                    .iter()
-                    .any(|n| (from..=to).contains(&n.start_ms) && (n.start_ms - t).abs() > 0.5))
+            && ((ms - t).abs() > self.reach_ms || notes.iter().any(|n| (from..=to).contains(&n.start_ms) && (n.start_ms - t).abs() > 0.5))
         {
             self.anchor_ms = None;
         }
@@ -66,14 +63,8 @@ impl VelPaint {
         let mut hit_any = false;
         for note in notes {
             if (from..=to).contains(&note.start_ms) {
-                let t = if span.abs() < 1e-6 {
-                    1.0
-                } else {
-                    ((note.start_ms - self.last.0) / span).clamp(0.0, 1.0)
-                };
-                let v = (f64::from(self.last.1) + (f64::from(vel) - f64::from(self.last.1)) * t)
-                    .round()
-                    .clamp(1.0, 127.0) as u8;
+                let t = if span.abs() < 1e-6 { 1.0 } else { ((note.start_ms - self.last.0) / span).clamp(0.0, 1.0) };
+                let v = (f64::from(self.last.1) + (f64::from(vel) - f64::from(self.last.1)) * t).round().clamp(1.0, 127.0) as u8;
                 self.touched.insert(note.index, v);
                 hit_any = true;
             }
@@ -135,11 +126,7 @@ impl roll::Roll {
     }
 
     pub fn selected_indices(&self) -> Vec<usize> {
-        if !self.selected_notes.is_empty() {
-            self.selected_notes.iter().copied().collect()
-        } else {
-            self.selected.into_iter().collect()
-        }
+        if !self.selected_notes.is_empty() { self.selected_notes.iter().copied().collect() } else { self.selected.into_iter().collect() }
     }
 
     pub fn select_all_notes(&mut self) {
@@ -158,11 +145,7 @@ impl roll::Roll {
     }
 
     pub fn has_active_stroke(&self) -> bool {
-        self.drag.is_some()
-            || self.velocity.is_some()
-            || self.vel_paint.is_some()
-            || self.ramp.is_some()
-            || self.vel_handles.is_active()
+        self.drag.is_some() || self.velocity.is_some() || self.vel_paint.is_some() || self.ramp.is_some() || self.vel_handles.is_active()
     }
 
     /// Cancels any active roll/velocity gesture without clearing note selection (C2).
@@ -179,21 +162,14 @@ impl roll::Roll {
     /// Prunes stale selections and cancels active velocity handle drags when the active track or
     /// note count changes (M4).
     pub(crate) fn sync_after_summary(&mut self, summary: &keysounds::Summary) {
-        let prev_notes = self
-            .summary
-            .as_ref()
-            .and_then(keysounds::Summary::active)
-            .map_or(0, |t| t.notes.len());
+        let prev_notes = self.summary.as_ref().and_then(keysounds::Summary::active).map_or(0, |t| t.notes.len());
         let next_notes = summary.active().map_or(0, |t| t.notes.len());
         if summary.active_track_id != self.last_track_id {
             self.clear_selection();
             self.cancel_active_stroke();
         } else {
             self.selected_notes.retain(|&s| s < next_notes);
-            self.selected = self
-                .selected
-                .filter(|s| *s < next_notes)
-                .or_else(|| self.selected_notes.iter().next().copied());
+            self.selected = self.selected.filter(|s| *s < next_notes).or_else(|| self.selected_notes.iter().next().copied());
             if next_notes != prev_notes {
                 self.vel_handles.cancel();
                 self.vel_paint = None;
@@ -213,11 +189,7 @@ fn copy_selected_notes(roll: &mut roll::Roll) -> Vec<usize> {
     let Some(track) = roll.summary.as_ref().and_then(keysounds::Summary::active) else {
         return Vec::new();
     };
-    let mut picked: Vec<&keysounds::Note> = track
-        .notes
-        .iter()
-        .filter(|n| indices.contains(&n.index))
-        .collect();
+    let mut picked: Vec<&keysounds::Note> = track.notes.iter().filter(|n| indices.contains(&n.index)).collect();
     if picked.is_empty() {
         return Vec::new();
     }
@@ -243,11 +215,7 @@ fn select_matching_notes(roll: &mut roll::Roll, placed: &[(f64, u8)]) {
     };
     let mut used = std::collections::BTreeSet::new();
     for &(start_ms, pitch) in placed {
-        if let Some(note) = track
-            .notes
-            .iter()
-            .find(|n| !used.contains(&n.index) && n.pitch == pitch && (n.start_ms - start_ms).abs() < 1.0)
-        {
+        if let Some(note) = track.notes.iter().find(|n| !used.contains(&n.index) && n.pitch == pitch && (n.start_ms - start_ms).abs() < 1.0) {
             used.insert(note.index);
             roll.selected_notes.insert(note.index);
         }
@@ -260,11 +228,7 @@ fn paste_clipboard_notes(app: &mut Application, roll: &mut roll::Roll) {
         return;
     };
     let anchor = app.position_ms().round().max(0.0);
-    let placed: Vec<(f64, u8)> = roll
-        .clipboard
-        .iter()
-        .map(|n| ((anchor + n.offset_ms).round().max(0.0), n.pitch))
-        .collect();
+    let placed: Vec<(f64, u8)> = roll.clipboard.iter().map(|n| ((anchor + n.offset_ms).round().max(0.0), n.pitch)).collect();
     let notes_json: Vec<serde_json::Value> = roll
         .clipboard
         .iter()
@@ -292,22 +256,14 @@ fn duplicate_selected_notes(app: &mut Application, roll: &mut roll::Roll) {
     let Some(track) = roll.summary.as_ref().and_then(keysounds::Summary::active) else {
         return;
     };
-    let picked: Vec<keysounds::Note> = track
-        .notes
-        .iter()
-        .filter(|n| indices.contains(&n.index))
-        .cloned()
-        .collect();
+    let picked: Vec<keysounds::Note> = track.notes.iter().filter(|n| indices.contains(&n.index)).cloned().collect();
     if picked.is_empty() {
         return;
     }
     let min_start = picked.iter().map(|n| n.start_ms).fold(f64::INFINITY, f64::min);
     let max_end = picked.iter().map(|n| n.end_ms).fold(f64::NEG_INFINITY, f64::max);
     let delta = (max_end - min_start).max(20.0);
-    let placed: Vec<(f64, u8)> = picked
-        .iter()
-        .map(|n| ((n.start_ms + delta).round().max(0.0), n.pitch))
-        .collect();
+    let placed: Vec<(f64, u8)> = picked.iter().map(|n| ((n.start_ms + delta).round().max(0.0), n.pitch)).collect();
     let notes_json: Vec<serde_json::Value> = picked
         .iter()
         .map(|n| {
@@ -355,19 +311,9 @@ pub fn handle(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll,
         i.events
             .iter()
             .filter_map(|e| match e {
-                egui::Event::Key {
-                    key,
-                    physical_key,
-                    pressed,
-                    repeat,
-                    modifiers,
-                } => Some(KeysEvent::Key {
-                    key: *key,
-                    physical: physical_key.unwrap_or(*key),
-                    pressed: *pressed,
-                    repeat: *repeat,
-                    modifiers: *modifiers,
-                }),
+                egui::Event::Key { key, physical_key, pressed, repeat, modifiers } => {
+                    Some(KeysEvent::Key { key: *key, physical: physical_key.unwrap_or(*key), pressed: *pressed, repeat: *repeat, modifiers: *modifiers })
+                }
                 egui::Event::Cut => Some(KeysEvent::Cut),
                 egui::Event::Copy => Some(KeysEvent::Copy),
                 egui::Event::Paste(_) => Some(KeysEvent::Paste),
@@ -414,23 +360,11 @@ pub fn handle(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll,
                     continue;
                 }
                 if let Some(code) = code.filter(|_| roll.typing.enabled)
-                    && let Some(action) = keysounds::typing_key_down(
-                        &mut roll.typing,
-                        &mut roll.held,
-                        code,
-                        m.ctrl,
-                        m.mac_cmd,
-                        m.alt,
-                        repeat,
-                    )
+                    && let Some(action) = keysounds::typing_key_down(&mut roll.typing, &mut roll.held, code, m.ctrl, m.mac_cmd, m.alt, repeat)
                 {
                     if let keysounds::TypingAction::Note(pitch, velocity) = action {
                         roll.preview(app, pitch, velocity);
-                        if keysounds::typed_note_records(
-                            app.tap_recording_armed(),
-                            app.is_playing(),
-                            roll.track_id(),
-                        ) {
+                        if keysounds::typed_note_records(app.tap_recording_armed(), app.is_playing(), roll.track_id()) {
                             let start = app.position_ms().round().max(0.0);
                             roll.send(
                                 app,

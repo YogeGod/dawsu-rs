@@ -18,7 +18,7 @@
 //! and only an edit of the first line or a line on its exact time reaches them.
 
 use crate::green_line_text::{beat_length_text, meter_and_effects, points_at_or_before, time_text};
-use crate::lazer::control_points::{default_sample_set, ControlPoints};
+use crate::lazer::control_points::{ControlPoints, default_sample_set};
 use dawsu_osu_format::{LineId, OsuFile};
 use std::collections::BTreeSet;
 
@@ -74,11 +74,8 @@ enum Action {
 /// Places the lines that make `items` play their targets, editing `out` (a copy of `input`).
 pub(super) fn place(out: &mut OsuFile, input: &OsuFile, offset: f64, items: Vec<Item>) -> Placed {
     let mut placed = Placed::default();
-    let mut lines: Vec<Line> = input
-        .timing_points()
-        .iter()
-        .map(|tp| Line { id: tp.line(), raw: tp.time(), time: tp.time() + offset, red: tp.uninherited() })
-        .collect();
+    let mut lines: Vec<Line> =
+        input.timing_points().iter().map(|tp| Line { id: tp.line(), raw: tp.time(), time: tp.time() + offset, red: tp.uninherited() }).collect();
     // Red before green at one time, file order otherwise (`cleanup.rs`, lazer's pending flush).
     lines.sort_by(|a, b| a.time.total_cmp(&b.time).then_with(|| b.red.cmp(&a.red)));
     let ms = |raw: f64| raw.round() as i64;
@@ -153,10 +150,7 @@ pub(super) fn place(out: &mut OsuFile, input: &OsuFile, offset: f64, items: Vec<
                 // Strictly after the previous lookup, and strictly after the first line when the
                 // previous sound is before it (a line on that time would reach it too).
                 let lo = seg_items[k - 1].0.last.max(if seg_items[k - 1].1 { line.time } else { f64::NEG_INFINITY });
-                [it.time.round(), lo.floor() + 1.0]
-                    .into_iter()
-                    .find(|&c| c > lo && c <= it.first && ok(c - offset, &taken))
-                    .map(|c| Action::Insert(c - offset))
+                [it.time.round(), lo.floor() + 1.0].into_iter().find(|&c| c > lo && c <= it.first && ok(c - offset, &taken)).map(|c| Action::Insert(c - offset))
             };
             if let Some(Action::Insert(raw)) = action {
                 taken.insert(ms(raw));

@@ -41,7 +41,9 @@ pub enum Warning {
 /// The expected outcomes of writing over a file (ADR 0034: outcomes, not errors).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteOutcome {
-    Saved { warnings: Vec<Warning> },
+    Saved {
+        warnings: Vec<Warning>,
+    },
     /// The file changed since the caller read it; nothing was written.
     ChangedOnDisk,
 }
@@ -84,9 +86,7 @@ pub fn create(target: &Path, bytes: &[u8]) -> Result<(), Error> {
 
 /// Copies a file to a new destination without buffering it in memory or replacing an existing file.
 pub fn copy_new(source: &Path, target: &Path) -> Result<(), Error> {
-    create_with(target, |file| {
-        std::io::copy(&mut File::open(source)?, file).map(|_| ())
-    })
+    create_with(target, |file| std::io::copy(&mut File::open(source)?, file).map(|_| ()))
 }
 
 fn create_with(target: &Path, write: impl Fn(&mut File) -> std::io::Result<()>) -> Result<(), Error> {
@@ -95,16 +95,14 @@ fn create_with(target: &Path, write: impl Fn(&mut File) -> std::io::Result<()>) 
     let _ = fs::remove_file(&temp);
     match result {
         Ok(()) => Ok(()),
-        Err(e) if hard_link_unsupported(&e) && !target.exists() => {
-            match OpenOptions::new().write(true).create_new(true).open(target) {
-                Ok(mut file) => write(&mut file).and_then(|()| file.sync_all()).map_err(|err| {
-                    drop(file);
-                    let _ = fs::remove_file(target);
-                    Error::io("creating the file", target, err)
-                }),
-                Err(err) => Err(Error::io("creating the file", target, err)),
-            }
-        }
+        Err(e) if hard_link_unsupported(&e) && !target.exists() => match OpenOptions::new().write(true).create_new(true).open(target) {
+            Ok(mut file) => write(&mut file).and_then(|()| file.sync_all()).map_err(|err| {
+                drop(file);
+                let _ = fs::remove_file(target);
+                Error::io("creating the file", target, err)
+            }),
+            Err(err) => Err(Error::io("creating the file", target, err)),
+        },
         Err(e) => Err(Error::io("creating the file", target, e)),
     }
 }
@@ -272,10 +270,12 @@ fn keep_backup(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), Error> {
         let path = dir.join(format!("{name}.{next}.bak"));
         // create_new: a new backup never replaces an existing one (invariant 5).
         match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => return write_and_sync(file, bytes).map_err(|e| {
-                let _ = fs::remove_file(&path);
-                Error::io("writing the backup", &path, e)
-            }),
+            Ok(file) => {
+                return write_and_sync(file, bytes).map_err(|e| {
+                    let _ = fs::remove_file(&path);
+                    Error::io("writing the backup", &path, e)
+                });
+            }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => next += 1,
             Err(e) => return Err(Error::io("creating the backup", &path, e)),
         }
@@ -299,10 +299,7 @@ fn write_temporary(target: &Path, bytes: &[u8]) -> Result<PathBuf, Error> {
     write_temporary_with(target, |file| file.write_all(bytes))
 }
 
-fn write_temporary_with(
-    target: &Path,
-    write: impl Fn(&mut File) -> std::io::Result<()>,
-) -> Result<PathBuf, Error> {
+fn write_temporary_with(target: &Path, write: impl Fn(&mut File) -> std::io::Result<()>) -> Result<PathBuf, Error> {
     let dir = target.parent().unwrap_or(Path::new("."));
     let name = file_name(target);
     let pid = std::process::id();

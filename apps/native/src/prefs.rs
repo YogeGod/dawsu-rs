@@ -11,6 +11,9 @@ use dawsu_application::folders::Folder;
 use dawsu_application::{Application, OutputBackend};
 use eframe::egui::{self, RichText};
 
+mod shortcuts;
+use shortcuts::{capture, shortcuts};
+
 pub const SCALES: [u32; 7] = [90, 100, 110, 125, 150, 175, 200];
 
 fn scale_file() -> std::path::PathBuf {
@@ -19,18 +22,39 @@ fn scale_file() -> std::path::PathBuf {
 
 /// Reads the persisted interface scale (0.9..=2.0), defaulting to 1.0.
 pub fn read_scale() -> f32 {
-    std::fs::read_to_string(scale_file())
-        .ok()
-        .and_then(|s| s.trim().parse::<f32>().ok())
-        .filter(|v| v.is_finite())
-        .map(|v| v.clamp(0.9, 2.0))
-        .unwrap_or(1.0)
+    std::fs::read_to_string(scale_file()).ok().and_then(|s| s.trim().parse::<f32>().ok()).filter(|v| v.is_finite()).map(|v| v.clamp(0.9, 2.0)).unwrap_or(1.0)
 }
 
-/// Persists the interface scale so it survives restarts.
+/// Persists the interface scale so it survives restarts; a failed save shows one toast per failure streak.
 pub fn write_scale(zoom: f32) {
+    static FAILING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    save_result(&FAILING, "Interface scale", write_scale_in(&scale_file(), zoom));
+}
+
+fn write_scale_in(file: &std::path::Path, zoom: f32) -> Result<(), String> {
     let clamped = zoom.clamp(0.9, 2.0);
-    let _ = dawsu_foundation::safe_write::write_new(&scale_file(), format!("{clamped:.2}").as_bytes());
+    dawsu_foundation::safe_write::write_new(file, format!("{clamped:.2}").as_bytes()).map_err(|e| e.to_string())
+}
+
+/// Toasts a save error once, until a later save of the same thing works again.
+fn save_result(failing: &std::sync::atomic::AtomicBool, what: &str, result: Result<(), String>) {
+    let failed = result.is_err();
+    if failing.swap(failed, std::sync::atomic::Ordering::Relaxed) != failed
+        && let Err(error) = result
+    {
+        toast("error", &format!("{what} not saved"), error);
+    }
+}
+
+/// Set when a footer reset asks its question, so Cancel takes keyboard focus once.
+fn confirm_focus() -> egui::Id {
+    egui::Id::unique("prefs-confirm-focus")
+}
+
+/// Applies `config` at once and saves it; a failed save shows one toast per failure streak.
+fn save_colours(ctx: &egui::Context, app: &Application, config: &crate::schemes::ColorConfig) {
+    static FAILING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    save_result(&FAILING, "Colors", crate::schemes::apply_in(ctx, app.data_root(), config));
 }
 pub(crate) const TABS: [(&str, &str); 8] = [
     ("general", "General"),
@@ -114,6 +138,8 @@ pub struct Prefs {
     colours: crate::schemes::ColorConfig,
     colours_loaded: bool,
     colour_row: Option<&'static str>,
+    /// The footer reset ("shortcuts" or "colours") waiting for its confirm.
+    confirm_reset: Option<&'static str>,
     /// Background GitHub Releases update check / download channels and results.
     update_check_rx: Option<std::sync::mpsc::Receiver<Result<crate::updater::UpdateCheckResult, String>>>,
     update_check: Option<Result<crate::updater::UpdateCheckResult, String>>,
@@ -125,7 +151,33 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None, scanning: false, scan: None, soundfont: None, midi_ports: None, midi_error: String::new(), colours: crate::schemes::ColorConfig::default(), colours_loaded: false, colour_row: None, update_check_rx: None, update_check: None, update_check_silent: false, update_dl_rx: None, update_dl: None, update_armed: false }
+        Prefs {
+            open: false,
+            map_scope: false,
+            tab: "general",
+            audio: None,
+            backend: None,
+            device: String::new(),
+            buffer: String::new(),
+            apply_error: String::new(),
+            query: String::new(),
+            capturing: None,
+            scanning: false,
+            scan: None,
+            soundfont: None,
+            midi_ports: None,
+            midi_error: String::new(),
+            colours: crate::schemes::ColorConfig::default(),
+            colours_loaded: false,
+            colour_row: None,
+            confirm_reset: None,
+            update_check_rx: None,
+            update_check: None,
+            update_check_silent: false,
+            update_dl_rx: None,
+            update_dl: None,
+            update_armed: false,
+        }
     }
 }
 
@@ -187,11 +239,7 @@ impl Prefs {
             if silent {
                 if let Ok(info) = res {
                     if info.update_available {
-                        toast(
-                            "info",
-                            &format!("Update available: v{}", info.latest_version),
-                            "Open Preferences › Updates to download and install.".into(),
-                        );
+                        toast("info", &format!("Update available: v{}", info.latest_version), "Open Preferences › Updates to download and install.".into());
                     }
                     self.update_check = Some(Ok(info));
                 }
@@ -222,7 +270,12 @@ fn load_audio(app: &Application, state: &mut Prefs, backend: Option<OutputBacken
 }
 
 pub(crate) fn open_folder(app: &mut Application, folder: Folder) {
-    let resolved = folder.resolve(app.document().map(|d| d.path.as_path()), app.preferences().hitsound_library.as_deref(), &dawsu_application::data_folder(), app.last_hitsound_only_export());
+    let resolved = folder.resolve(
+        app.document().map(|d| d.path.as_path()),
+        app.preferences().hitsound_library.as_deref(),
+        &dawsu_application::data_folder(),
+        app.last_hitsound_only_export(),
+    );
     #[cfg(test)]
     if let Err(error) = resolved {
         app.set_error(Some(error));
@@ -275,6 +328,20 @@ fn caption(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).small().color(crate::theme::palette().secondary));
 }
 
+/// The privacy note on GitHub (`PRIVACY.md` at the repository root).
+const PRIVACY_URL: &str = "https://github.com/YogeGod/dawsu-rs/blob/main/PRIVACY.md";
+
+/// One line under the update switch: the only network use, and a link to the privacy note.
+/// Returns true when the link was clicked.
+fn privacy_note(ui: &mut egui::Ui) -> bool {
+    ui.horizontal_wrapped(|ui| {
+        caption(ui, "No telemetry. dawsu! only goes online for update checks and the + Stem model download.");
+        ui.add_space(4.0);
+        ui.link(RichText::new("Privacy note").small()).on_hover_text(PRIVACY_URL).clicked()
+    })
+    .inner
+}
+
 /// Draws Preferences while it is open. A shortcut being captured takes the next key press.
 pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, update_state: &std::sync::Arc<crate::updater::StagedUpdate>) {
     if !state.open {
@@ -324,7 +391,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
                             });
                         });
                     let nr = nav_resp.response.rect;
-                    ui.painter().line_segment([egui::pos2(nr.right() - 0.5, nr.top()), egui::pos2(nr.right() - 0.5, nr.bottom())], egui::Stroke::new(1.0, p.border));
+                    ui.painter()
+                        .line_segment([egui::pos2(nr.right() - 0.5, nr.top()), egui::pos2(nr.right() - 0.5, nr.bottom())], egui::Stroke::new(1.0, p.border));
                     egui::Frame::NONE.inner_margin(egui::Margin::symmetric(28, 22)).show(ui, |ui| {
                         ui.vertical(|ui| {
                             let pane_w = (ui.available_width()).max(300.0);
@@ -345,7 +413,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
                                             state.colours_loaded = true;
                                         }
                                         if let Some(next) = crate::schemes::tab(ui, &state.colours, &mut state.colour_row) {
-                                            crate::schemes::apply_in(ui.ctx(), app.data_root(), &next);
+                                            save_colours(ui.ctx(), app, &next);
                                             state.colours = next;
                                         }
                                     }
@@ -359,24 +427,44 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
         });
         let mut close_now = false;
         m.footer(|ui| {
+            // One reset per tab; the ones that wipe custom work ask first.
+            if state.map_scope || state.confirm_reset.is_some_and(|tab| tab != state.tab) {
+                state.confirm_reset = None;
+            }
             let reset = match (state.map_scope, state.tab) {
-                (false, "general") => Some("Reset scale to 100%"),
-                (false, "shortcuts") => Some("Reset all shortcuts"),
-                (false, "colours") => Some("Defaults"),
+                (false, "general") => Some(("Reset scale to 100%", None)),
+                (false, "shortcuts") => Some(("Reset all", Some(("Reset every shortcut to its preset keys?", "Reset all shortcuts")))),
+                (false, "colours") => Some(("Defaults", Some(("Discard your custom colors and restore Obsidian?", "Restore default colors")))),
                 _ => None,
             };
-            if let Some(label) = reset
+            if let (Some((_, Some((question, confirm)))), Some(_)) = (reset, state.confirm_reset) {
+                ui.label(RichText::new(question).color(crate::theme::palette().secondary));
+                let cancel = crate::chrome::secondary_button(ui, "Cancel", true);
+                // Keyboard focus starts on the safe choice when the question opens.
+                if ui.ctx().data_mut(|d| d.remove_temp::<bool>(confirm_focus())).is_some() {
+                    cancel.request_focus();
+                }
+                if cancel.clicked() {
+                    state.confirm_reset = None;
+                } else if crate::chrome::danger_button(ui, confirm, true, true).clicked() {
+                    state.confirm_reset = None;
+                    if state.tab == "colours" {
+                        state.colour_row = None;
+                        state.colours = crate::schemes::ColorConfig::default();
+                        state.colours_loaded = true;
+                        save_colours(ui.ctx(), app, &state.colours);
+                    } else {
+                        app.reset_shortcuts();
+                    }
+                }
+            } else if let Some((label, confirm)) = reset
                 && crate::chrome::secondary_button(ui, label, true).clicked()
             {
-                if state.tab == "general" {
-                    ui.ctx().set_zoom_factor(1.0);
-                } else if state.tab == "colours" {
-                    state.colour_row = None;
-                    state.colours = crate::schemes::ColorConfig::default();
-                    state.colours_loaded = true;
-                    crate::schemes::apply_in(ui.ctx(), app.data_root(), &state.colours);
+                if confirm.is_some() {
+                    state.confirm_reset = Some(state.tab);
+                    ui.ctx().data_mut(|d| d.insert_temp(confirm_focus(), true));
                 } else {
-                    app.reset_shortcuts();
+                    ui.ctx().set_zoom_factor(1.0);
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -407,6 +495,9 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
     if auto != was {
         app.set_auto_check_updates(auto);
     }
+    if let Some(Err(error)) = privacy_note(ui).then(|| dawsu_application::folders::open_external_url(PRIVACY_URL)) {
+        app.set_error(Some(error));
+    }
     ui.add_space(8.0);
     let checking = state.update_check_rx.is_some();
     let downloading = state.update_dl_rx.is_some();
@@ -428,7 +519,7 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
                 ui.label(RichText::new(format!("You are up to date (latest: v{}).", info.latest_version)).color(p.play));
             }
             Ok(info) => {
-                ui.label(RichText::new(format!("Update available: v{}", info.latest_version)).strong().color(p.accent));
+                ui.label(RichText::new(format!("Update available: v{}", info.latest_version)).strong().color(crate::schemes::text_on(p.accent, p.panel)));
                 if !info.notes.trim().is_empty() {
                     egui::Frame::new().fill(p.chrome).corner_radius(4).inner_margin(8).show(ui, |ui| {
                         let preview: String = info.notes.chars().take(400).collect();
@@ -437,7 +528,12 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(!downloading && !state.update_armed, egui::Button::new(if downloading { "Downloading & verifying…" } else { "Download & verify update" })).clicked()
+                    if ui
+                        .add_enabled(
+                            !downloading && !state.update_armed,
+                            egui::Button::new(if downloading { "Downloading & verifying…" } else { "Download & verify update" }),
+                        )
+                        .clicked()
                         && let Some(release) = update_state.last_release()
                     {
                         let (tx, rx) = std::sync::mpsc::channel();
@@ -472,17 +568,32 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
                         match update_state.arm_verified_download(&dawsu_application::data_folder()) {
                             Ok(_) => {
                                 state.update_armed = true;
-                                crate::toasts::show(crate::toasts::Input { tone: "success", title: "Update armed".into(), body: "The update will install when you close dawsu!.".into(), ..Default::default() });
+                                crate::toasts::show(crate::toasts::Input {
+                                    tone: "success",
+                                    title: "Update armed".into(),
+                                    body: "The update will install when you close dawsu!.".into(),
+                                    ..Default::default()
+                                });
                             }
                             Err(err) => {
-                                crate::toasts::show(crate::toasts::Input { tone: "error", title: "Could not arm update".into(), body: err, ..Default::default() });
+                                crate::toasts::show(crate::toasts::Input {
+                                    tone: "error",
+                                    title: "Could not arm update".into(),
+                                    body: err,
+                                    ..Default::default()
+                                });
                             }
                         }
                     }
                     if ui.button("Install & quit now").clicked() {
                         if !state.update_armed {
                             if let Err(err) = update_state.arm_verified_download(&dawsu_application::data_folder()) {
-                                crate::toasts::show(crate::toasts::Input { tone: "error", title: "Could not arm update".into(), body: err, ..Default::default() });
+                                crate::toasts::show(crate::toasts::Input {
+                                    tone: "error",
+                                    title: "Could not arm update".into(),
+                                    body: err,
+                                    ..Default::default()
+                                });
                                 return;
                             }
                             state.update_armed = true;
@@ -543,7 +654,14 @@ fn general(ui: &mut egui::Ui, app: &mut Application) {
     if crate::chrome::segmented_tabs(ui, &mut osu, &[(true, "osu! editor controls", true), (false, "DAW-like keys", true)]) {
         pick_preset(app, if osu { "osu!" } else { "DAW" });
     }
-    caption(ui, if osu { "Wheel scrolls time, Alt+wheel zooms, osu! editor shortcuts active." } else { "Wheel scrolls the lanes, Ctrl+wheel zooms in time, 1-4 pick tools." });
+    caption(
+        ui,
+        if osu {
+            "Wheel scrolls time, Alt+wheel zooms, osu! editor shortcuts active."
+        } else {
+            "Wheel scrolls the lanes, Ctrl+wheel zooms in time, 1-4 pick tools."
+        },
+    );
     ui.separator();
     ui.label(RichText::new("osu! Songs folder").strong());
     caption(ui, "Used to browse mapsets and resolve default hitsounds.");
@@ -565,14 +683,20 @@ fn general(ui: &mut egui::Ui, app: &mut Application) {
         app.update_preferences(|p| p.clean_redundant_greenlines = clean);
         app.save_preferences();
     }
-    caption(ui, "Removes extra green timing lines that don't change sample set, volume, slider velocity, or kiai. Off by default so untouched .osu lines stay identical.");
+    caption(
+        ui,
+        "Removes extra green timing lines that don't change sample set, volume, slider velocity, or kiai. Off by default so untouched .osu lines stay identical.",
+    );
     let mut reload = app.preferences().reload_osu_after_save;
     let was_reload = reload;
     crate::chrome::switch_row(ui, &mut reload, "Reload osu! editor after Save", true);
     if reload != was_reload {
         app.set_reload_osu_after_save(reload);
     }
-    caption(ui, "On Windows, brings osu!stable forward and sends Ctrl+L when the open difficulty matches. For osu!lazer external edits, reminds you to click Finish.");
+    caption(
+        ui,
+        "On Windows, brings osu!stable forward and sends Ctrl+L when the open difficulty matches. For osu!lazer external edits, reminds you to click Finish.",
+    );
     let mut top = app.preferences().vst3_always_on_top;
     if crate::chrome::switch_row(ui, &mut top, "Keep plugin windows always on top", true).changed() {
         app.set_vst3_always_on_top(top);
@@ -800,7 +924,12 @@ pub fn scan_summary(plugins: usize, instruments: usize, skipped: usize) -> Strin
         let unread = if skipped > 0 { format!(" {} could not be read.", plural(skipped, "file")) } else { String::new() };
         return format!("No VST3 plug-ins found. Install one in the system VST3 folder, then scan again.{unread}");
     }
-    format!("Found {} ({}){}", plural(plugins, "plug-in"), plural(instruments, "instrument"), if skipped > 0 { format!(", {skipped} skipped.") } else { ".".into() })
+    format!(
+        "Found {} ({}){}",
+        plural(plugins, "plug-in"),
+        plural(instruments, "instrument"),
+        if skipped > 0 { format!(", {skipped} skipped.") } else { ".".into() }
+    )
 }
 
 /// MIDI input port, VST3 plug-ins (scan, retry blocked, drum-map toggle) and SoundFont / SFZ test.
@@ -880,7 +1009,10 @@ fn midi_and_vst3(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
             state.scanning = true;
         }
     });
-    caption(ui, "Scans the system VST3 folder. Keysound tracks and the drum instrument can use the instruments found. A scan opens every plug-in, so it can take minutes.");
+    caption(
+        ui,
+        "Scans the system VST3 folder. Keysound tracks and the drum instrument can use the instruments found. A scan opens every plug-in, so it can take minutes.",
+    );
     match &state.scan {
         Some(Err(error)) => {
             ui.label(RichText::new(error).color(p.error));
@@ -902,7 +1034,13 @@ fn midi_and_vst3(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
             }
             egui::ScrollArea::vertical().id_salt("pref-plugins").max_height(180.0).show(ui, |ui| {
                 for plugin in &plugins {
-                    let kind = if plugin["is_instrument"].as_bool() == Some(true) { " · Instrument" } else if plugin["is_effect"].as_bool() == Some(true) { " · Effect" } else { "" };
+                    let kind = if plugin["is_instrument"].as_bool() == Some(true) {
+                        " · Instrument"
+                    } else if plugin["is_effect"].as_bool() == Some(true) {
+                        " · Effect"
+                    } else {
+                        ""
+                    };
                     ui.horizontal(|ui| {
                         ui.label(plugin["name"].as_str().unwrap_or(""));
                         caption(ui, &format!("{}{kind}", plugin["vendor"].as_str().unwrap_or("")));
@@ -929,13 +1067,16 @@ fn midi_and_vst3(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
         Some(Ok(summary)) => {
             let regions = summary["regionCount"].as_u64().unwrap_or(0);
             let presets = summary["presets"].as_array().map_or(0, Vec::len);
-            caption(ui, &format!(
-                "{} ({}) · {regions} region{}{}",
-                summary["name"].as_str().unwrap_or(""),
-                summary["format"].as_str().unwrap_or("").to_uppercase(),
-                if regions == 1 { "" } else { "s" },
-                if presets > 1 { format!(" · {presets} presets") } else { String::new() }
-            ));
+            caption(
+                ui,
+                &format!(
+                    "{} ({}) · {regions} region{}{}",
+                    summary["name"].as_str().unwrap_or(""),
+                    summary["format"].as_str().unwrap_or("").to_uppercase(),
+                    if regions == 1 { "" } else { "s" },
+                    if presets > 1 { format!(" · {presets} presets") } else { String::new() }
+                ),
+            );
             if ui.button("Preview C4").clicked() {
                 let path = std::path::PathBuf::from(summary["path"].as_str().unwrap_or(""));
                 if let Err(error) = app.audition_soundfont_note(&path, 0, 60, 100, 300.0) {
@@ -944,84 +1085,6 @@ fn midi_and_vst3(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
             }
         }
         None => {}
-    }
-}
-
-fn shortcuts(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
-    let osu = app.preferences().key_preset == "osu!";
-    ui.horizontal(|ui| {
-        if ui.add(egui::Button::selectable(osu, "osu!")).clicked() {
-            pick_preset(app, "osu!");
-        }
-        if ui.add(egui::Button::selectable(!osu, "DAW-like")).clicked() {
-            pick_preset(app, "DAW");
-        }
-        let search = ui.add(egui::TextEdit::singleline(&mut state.query).hint_text("Search commands or keys").desired_width(220.0));
-        ui.ctx().accesskit_node_builder(search.id, |b| b.set_label("Search commands or keys"));
-        if ui.button("Reset all").clicked() {
-            app.reset_shortcuts();
-        }
-    });
-    let query = state.query.trim().to_lowercase();
-    let entries: Vec<(String, String, String)> = app
-        .shortcuts()
-        .into_iter()
-        .map(|(id, label, keys)| (id.to_string(), if label.is_empty() { id.to_string() } else { label.to_string() }, if keys.is_empty() { "Unbound".to_string() } else { keys.join(", ") }))
-        .filter(|(_, label, keys)| query.is_empty() || label.to_lowercase().contains(&query) || keys.to_lowercase().contains(&query))
-        .collect();
-    let mut clear = None;
-    egui::Grid::new("pref-shortcuts").num_columns(3).striped(true).show(ui, |ui| {
-        for (id, label, keys) in &entries {
-            ui.label(label);
-            let capturing = state.capturing.as_deref() == Some(id.as_str());
-            if ui.add(egui::Button::selectable(capturing, if capturing { "Press keys… · Esc cancels".to_string() } else { keys.clone() })).clicked() {
-                state.capturing = if capturing { None } else { Some(id.clone()) };
-            }
-            if ui.small_button("Clear").on_hover_text("Clear shortcut").clicked() {
-                clear = Some(id.clone());
-            }
-            ui.end_row();
-        }
-    });
-    if let Some(id) = clear
-        && let Err(error) = app.change_shortcut(&id, None)
-    {
-        toast("error", "Shortcut", error);
-    }
-}
-
-const MODIFIER_KEYS: [egui::Key; 8] = [
-    egui::Key::ShiftLeft,
-    egui::Key::ShiftRight,
-    egui::Key::ControlLeft,
-    egui::Key::ControlRight,
-    egui::Key::AltLeft,
-    egui::Key::AltRight,
-    egui::Key::SuperLeft,
-    egui::Key::SuperRight,
-];
-
-/// The next key press becomes the shortcut's keys; Escape alone cancels.
-fn capture(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, id: &str) {
-    let pressed = ctx.input_mut(|i| {
-        let found = i.events.iter().find_map(|e| match e {
-            // A modifier alone waits for the key it modifies, as the Tauri capture does.
-            egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } if !MODIFIER_KEYS.contains(key) => Some((*key, *modifiers)),
-            _ => None,
-        });
-        if found.is_some() {
-            i.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_)));
-        }
-        found
-    });
-    let Some((key, modifiers)) = pressed else { return };
-    state.capturing = None;
-    if key == egui::Key::Escape && !modifiers.ctrl && !modifiers.shift && !modifiers.alt {
-        return;
-    }
-    let result = crate::input::chord(key, modifiers).ok_or_else(|| "This key is unavailable for shortcuts.".to_string()).and_then(|chord| app.change_shortcut(id, Some(chord.combination())));
-    if let Err(error) = result {
-        toast("error", "Shortcut", error);
     }
 }
 
@@ -1083,5 +1146,131 @@ mod tests {
         }
         let reloaded = Application::with_data_root(data);
         assert_eq!(reloaded.preferences().midi_input_port.as_deref(), Some("Roland TD-17"));
+    }
+
+    mod kittest {
+        use crate::Native;
+        use crate::smoke_tests::{build_harness, palette_lock};
+        use dawsu_test_support::Scratch;
+        use eframe::egui;
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        fn click(harness: &mut Harness<'_, Native>, label: &str) {
+            harness.get_by_label(label).click();
+            harness.run_steps(3);
+        }
+
+        fn keys(harness: &Harness<'_, Native>) -> Vec<(String, Vec<String>)> {
+            harness.state().app.shortcuts().into_iter().map(|(id, _, keys)| (id.to_string(), keys.iter().map(|k| k.to_string()).collect())).collect()
+        }
+
+        /// Rebinds the first shortcut to F7 through the capture, as a user does.
+        fn rebind_first(harness: &mut Harness<'_, Native>) {
+            let id = harness.state().app.shortcuts().first().map(|(id, _, _)| id.to_string()).expect("a shortcut");
+            harness.state_mut().prefs.capturing = Some(id);
+            harness.run_steps(2);
+            harness.key_press(egui::Key::F7);
+            harness.run_steps(3);
+        }
+
+        #[test]
+        fn the_updates_tab_links_the_privacy_note() {
+            let _palette = palette_lock();
+            let scratch = Scratch::new("prefs-privacy-link");
+            let mut harness = build_harness(&scratch);
+            harness.state_mut().prefs.show_tab("updates");
+            harness.run_steps(3);
+            assert!(harness.query_by_label("Check for updates automatically").is_some(), "the update switch");
+            assert!(harness.query_by_label("Privacy note").is_some(), "the privacy link sits under the update switch");
+            assert!(harness.query_by_label_contains("No telemetry").is_some(), "the one-line privacy summary");
+            assert!(super::super::PRIVACY_URL.ends_with("/PRIVACY.md"));
+        }
+
+        #[test]
+        fn resetting_all_shortcuts_asks_first() {
+            let _palette = palette_lock();
+            let scratch = Scratch::new("prefs-reset-shortcuts");
+            let mut harness = build_harness(&scratch);
+            harness.state_mut().prefs.show_tab("shortcuts");
+            harness.run_steps(3);
+            let defaults = keys(&harness);
+            rebind_first(&mut harness);
+            let custom = keys(&harness);
+            assert_ne!(custom, defaults, "the capture rebinds a shortcut");
+            assert_eq!(harness.query_all_by_label("Reset all").count(), 1, "one reset on the Shortcuts tab");
+
+            click(&mut harness, "Reset all");
+            assert_eq!(keys(&harness), custom, "the reset button alone changes nothing");
+            assert!(harness.query_by_label("Reset every shortcut to its preset keys?").is_some(), "it asks first");
+            assert!(harness.get_by_label("Cancel").is_focused(), "keyboard focus starts on Cancel");
+            click(&mut harness, "Cancel");
+            assert_eq!(keys(&harness), custom, "Cancel keeps the shortcuts");
+            assert!(harness.query_by_label("Reset all shortcuts").is_none());
+
+            click(&mut harness, "Reset all");
+            click(&mut harness, "Reset all shortcuts");
+            assert_eq!(keys(&harness), defaults, "the confirm resets every shortcut");
+        }
+
+        #[test]
+        fn restoring_default_colors_asks_first() {
+            let _palette = palette_lock();
+            let scratch = Scratch::new("prefs-reset-colors");
+            let mut harness = build_harness(&scratch);
+            let mut custom = crate::schemes::ColorConfig::default();
+            custom.rows.insert("accent".into(), crate::schemes::row_start_hsb(&crate::schemes::COLOR_ROWS[1], &custom.scheme));
+            crate::schemes::write_in(harness.state().app.data_root(), &custom).expect("save the custom colors");
+            harness.state_mut().prefs.show_tab("colours");
+            harness.run_steps(3);
+            assert_eq!(harness.state().prefs.colours, custom);
+
+            click(&mut harness, "Defaults");
+            assert_eq!(harness.state().prefs.colours, custom, "Defaults alone keeps the custom colors");
+            click(&mut harness, "Cancel");
+            assert_eq!(harness.state().prefs.colours, custom, "Cancel keeps the custom colors");
+
+            click(&mut harness, "Defaults");
+            click(&mut harness, "Restore default colors");
+            assert_eq!(harness.state().prefs.colours, crate::schemes::ColorConfig::default());
+            assert_eq!(crate::schemes::read_in(harness.state().app.data_root()), crate::schemes::ColorConfig::default(), "the defaults are saved");
+        }
+
+        #[test]
+        fn a_search_with_no_match_says_so() {
+            let _palette = palette_lock();
+            let scratch = Scratch::new("prefs-shortcut-search");
+            let mut harness = build_harness(&scratch);
+            harness.state_mut().prefs.show_tab("shortcuts");
+            harness.state_mut().prefs.query = "zzqxv-no-such-command".into();
+            harness.run_steps(3);
+            assert!(harness.query_by_label("No matching commands").is_some());
+        }
+
+        #[test]
+        fn a_failed_color_save_is_a_toast() {
+            let _palette = palette_lock();
+            let scratch = Scratch::new("prefs-colors-save-error");
+            let mut harness = build_harness(&scratch);
+            // A folder where the file goes makes every save fail.
+            std::fs::create_dir_all(harness.state().app.data_root().join("colour-scheme.json")).unwrap();
+            harness.state_mut().prefs.show_tab("colours");
+            harness.run_steps(3);
+            click(&mut harness, "Defaults");
+            click(&mut harness, "Restore default colors");
+            harness.run_steps(3);
+            assert!(harness.query_by_label_contains("Colors not saved").is_some(), "the failed save shows a toast");
+        }
+
+        #[test]
+        fn a_failed_scale_save_is_an_error() {
+            let scratch = Scratch::new("prefs-scale-save-error");
+            let target = scratch.path("ui-scale.txt");
+            std::fs::create_dir_all(&target).unwrap();
+            assert!(super::super::write_scale_in(&target, 1.25).is_err());
+            let ok = scratch.path("ok-scale.txt");
+            super::super::write_scale_in(&ok, 1.25).unwrap();
+            assert_eq!(std::fs::read_to_string(ok).unwrap(), "1.25");
+        }
     }
 }

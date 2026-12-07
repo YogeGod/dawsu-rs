@@ -8,19 +8,11 @@ use eframe::egui::{self, RichText};
 /// The Playhead group (Tauri `PlayheadGroup`): Follow keeps the playhead in view (3-state
 /// `FollowMode`: `Off | Active(PageScroll | StationaryCursor) | Suspended` with amber indicator),
 /// Centre keeps it in the middle while following, Return goes back to the playback start on stop.
-pub fn playhead_group_compact(
-    ui: &mut egui::Ui,
-    app: &mut Application,
-    follow: &mut crate::follow_ui::FollowState,
-    compact: bool,
-) {
+pub fn playhead_group_compact(ui: &mut egui::Ui, app: &mut Application, follow: &mut crate::follow_ui::FollowState, compact: bool) {
     let ready = app.document().is_some() && !app.is_busy();
     let follow_pref = crate::menus::toggle(app, "follow").unwrap_or(false);
     let style = follow.style();
-    follow.mode = follow
-        .mode
-        .sync(follow_pref, style)
-        .on_playback_state(app.is_playing(), style);
+    follow.mode = follow.mode.sync(follow_pref, style).on_playback_state(app.is_playing(), style);
     let suspended = follow.mode.is_suspended();
     let follow_lit = !follow.mode.is_off();
     let returns = crate::menus::toggle(app, "returnOnStop").unwrap_or(false);
@@ -42,10 +34,20 @@ pub fn playhead_group_compact(
         }
         let toggle = |ui: &mut egui::Ui, enabled: bool, name: &str, label: &str, on: bool, on_fill: egui::Color32, tip: &str| {
             ui.add_enabled_ui(enabled, |ui| {
-                let btn = crate::chrome::icon_button(ui, name, egui::vec2(26.0, 26.0), 15.0, egui::Color32::TRANSPARENT, on_fill, on, if on { p.accent_ink } else { p.secondary });
+                let btn = crate::chrome::icon_button(
+                    ui,
+                    name,
+                    egui::vec2(26.0, 26.0),
+                    15.0,
+                    egui::Color32::TRANSPARENT,
+                    on_fill,
+                    on,
+                    if on { p.accent_ink } else { p.secondary },
+                );
                 btn.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, label));
                 btn.on_hover_text(tip).on_disabled_hover_text(tip).clicked()
-            }).inner
+            })
+            .inner
         };
         let follow_fill = if suspended { p.warning } else { p.accent };
         let follow_tip = if suspended {
@@ -114,7 +116,13 @@ pub struct Transport {
 /// bar of 34 × 30 segments (go to start and end, cycle, stop, play, MIDI record; stop lit while
 /// stopped, play green while playing, cycle in the accent, record red while armed), then the black
 /// readout: the time in 18 px semibold (click to type one), BPM and TIME, and the selection.
-pub fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Transport, selection: Option<&str>, playback_start: dawsu_application::presentation::PlaybackStart) {
+pub fn show(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    state: &mut Transport,
+    selection: Option<&str>,
+    playback_start: dawsu_application::presentation::PlaybackStart,
+) {
     use crate::chrome;
     let p = crate::theme::palette();
     let has_map = app.document().is_some();
@@ -135,28 +143,58 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Transport, sel
                             chrome::icon_button_radius(ui, name, egui::vec2(34.0, 30.0), 15.0, p.chrome, p.selected, on, ink, radius)
                         };
                         // Tauri's tab: 18 px on #1e1e1e, a 12 px chevron in #98989f, outer-left corners only.
-                        let tab = chrome::icon_button_radius(ui, if state.collapsed { "ChevronRight" } else { "ChevronLeft" }, egui::vec2(18.0, 30.0), 12.0, egui::Color32::from_rgb(30, 30, 30), p.selected, false, egui::Color32::from_rgb(152, 152, 159), left_r);
+                        let tab = chrome::icon_button_radius(
+                            ui,
+                            if state.collapsed { "ChevronRight" } else { "ChevronLeft" },
+                            egui::vec2(18.0, 30.0),
+                            12.0,
+                            egui::Color32::from_rgb(30, 30, 30),
+                            p.selected,
+                            false,
+                            egui::Color32::from_rgb(152, 152, 159),
+                            left_r,
+                        );
                         if tab.on_hover_text("Go to start and Go to end").clicked() {
                             state.collapsed = !state.collapsed;
                         }
                         if !state.collapsed {
-                            if seg(ui, "SkipBack", false, p.text, egui::CornerRadius::ZERO).on_hover_text("Go to start (Z; twice: the song's start)").clicked() {
+                            if seg(ui, "SkipBack", false, p.text, egui::CornerRadius::ZERO).on_hover_text("Go to start (Z; twice: the song's start)").clicked()
+                            {
                                 app.command("first");
                             }
                             if seg(ui, "SkipForward", false, p.text, egui::CornerRadius::ZERO).on_hover_text("Go to end (V; twice: the song's end)").clicked() {
                                 app.command("last");
                             }
                         }
-                        if seg(ui, "Repeat2", cycle, if cycle { p.accent } else { p.text }, egui::CornerRadius::ZERO).on_hover_text("Cycle between L and R").clicked() {
+                        if seg(ui, "Repeat2", cycle, if cycle { p.accent } else { p.text }, egui::CornerRadius::ZERO)
+                            .on_hover_text("Cycle between L and R")
+                            .clicked()
+                        {
                             app.set_cycle(!cycle);
                         }
                         if seg(ui, "Square", !playing, p.text, egui::CornerRadius::ZERO).on_hover_text("Stop").clicked() {
                             app.command("stop");
                         }
-                        if seg(ui, "Play", playing, if playing { p.play } else { p.text }, egui::CornerRadius::ZERO).on_hover_text("Play or pause (Space)").clicked() {
+                        if seg(ui, "Play", playing, if playing { p.play } else { p.text }, egui::CornerRadius::ZERO)
+                            .on_hover_text("Play or pause (Space)")
+                            .clicked()
+                        {
                             app.play_pause_from(playback_start.position(app));
                         }
-                        if chrome::icon_button_radius(ui, "Circle", egui::vec2(34.0, 30.0), 15.0, p.chrome, egui::Color32::from_rgb(0x4a, 0x1c, 0x1a), armed, if armed { p.error } else { p.text }, right_r).on_hover_text(if armed { "Stop MIDI recording and add the notes" } else { "Arm MIDI recording" }).clicked() {
+                        if chrome::icon_button_radius(
+                            ui,
+                            "Circle",
+                            egui::vec2(34.0, 30.0),
+                            15.0,
+                            p.chrome,
+                            egui::Color32::from_rgb(0x4a, 0x1c, 0x1a),
+                            armed,
+                            if armed { p.error } else { p.text },
+                            right_r,
+                        )
+                        .on_hover_text(if armed { "Stop MIDI recording and add the notes" } else { "Arm MIDI recording" })
+                        .clicked()
+                        {
                             let divisor = app.document().map(|d| d.composer.spacing.divisions());
                             let (tone, title, body) = match app.toggle_midi_recording(None, None, divisor) {
                                 Ok(status) => record_toast(&status),
@@ -175,7 +213,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Transport, sel
                     let position = app.visual_position_ms();
                     match &mut state.typing {
                         None => {
-                            let label = egui::Button::new(RichText::new(clock(position)).size(18.0).family(crate::theme::semi_family())).frame(false).min_size(egui::vec2(113.0, 34.0));
+                            let label = egui::Button::new(RichText::new(clock(position)).size(18.0).family(crate::theme::semi_family()))
+                                .frame(false)
+                                .min_size(egui::vec2(113.0, 34.0));
                             if ui.add_enabled(has_map, label).on_hover_text("Click and type a time, such as 01:54:385, to go there").clicked() {
                                 state.typing = Some(clock(position));
                             }
@@ -254,7 +294,12 @@ mod tests {
     #[test]
     fn the_record_button_says_what_it_did() {
         use dawsu_application::MidiRecordStatus;
-        let status = |armed: bool, port: Option<&str>, committed: usize| MidiRecordStatus { armed, port_name: port.map(String::from), buffered_notes: 0, committed_notes: committed };
+        let status = |armed: bool, port: Option<&str>, committed: usize| MidiRecordStatus {
+            armed,
+            port_name: port.map(String::from),
+            buffered_notes: 0,
+            committed_notes: committed,
+        };
         assert_eq!(record_toast(&status(true, None, 0)).1, "Tap recording armed");
         assert_eq!(record_toast(&status(true, Some("Keys"), 0)), ("info", "MIDI recording armed", "Listening on Keys. Press Space to play and record.".into()));
         assert_eq!(record_toast(&status(false, Some("Keys"), 0)), ("info", "MIDI recording stopped", "No notes were recorded.".into()));
@@ -278,6 +323,43 @@ mod tests {
         }
     }
 
-    const CLOCK_CASES: [(f64, &str); 15] = [(0.0, "00:00.000"), (1.0, "00:00.001"), (999.0, "00:00.999"), (1000.0, "00:01.000"), (59999.0, "00:59.999"), (60000.0, "01:00.000"), (61234.5, "01:01.234"), (140120.0, "02:20.120"), (177274.9, "02:57.274"), (333000.0, "05:33.000"), (3599999.0, "59:59.999"), (3600000.0, "60:00.000"), (-5.0, "00:00.000"), (0.4, "00:00.000"), (0.6, "00:00.000")];
-    const PARSE_CASES: [(&str, Option<f64>); 20] = [("01:54.385", Some(114385.0)), ("01:54:385 (1,2) -", Some(114385.0)), ("1:54", Some(114000.0)), ("114.5", Some(114500.0)), ("0", Some(0.0)), ("00:00.000", Some(0.0)), ("2:20.12", Some(140120.0)), ("2:20.1", Some(140100.0)), ("2:20:7", Some(140700.0)), ("1:60", None), ("1:59", Some(119000.0)), ("abc", None), ("", None), ("  02:21.067  ", Some(141067.0)), ("12", Some(12000.0)), ("1.0005", Some(1001.0)), ("10:5", Some(605000.0)), ("1:2:3:4", None), ("-1", None), ("05:24:324 -", Some(324324.0))];
+    const CLOCK_CASES: [(f64, &str); 15] = [
+        (0.0, "00:00.000"),
+        (1.0, "00:00.001"),
+        (999.0, "00:00.999"),
+        (1000.0, "00:01.000"),
+        (59999.0, "00:59.999"),
+        (60000.0, "01:00.000"),
+        (61234.5, "01:01.234"),
+        (140120.0, "02:20.120"),
+        (177274.9, "02:57.274"),
+        (333000.0, "05:33.000"),
+        (3599999.0, "59:59.999"),
+        (3600000.0, "60:00.000"),
+        (-5.0, "00:00.000"),
+        (0.4, "00:00.000"),
+        (0.6, "00:00.000"),
+    ];
+    const PARSE_CASES: [(&str, Option<f64>); 20] = [
+        ("01:54.385", Some(114385.0)),
+        ("01:54:385 (1,2) -", Some(114385.0)),
+        ("1:54", Some(114000.0)),
+        ("114.5", Some(114500.0)),
+        ("0", Some(0.0)),
+        ("00:00.000", Some(0.0)),
+        ("2:20.12", Some(140120.0)),
+        ("2:20.1", Some(140100.0)),
+        ("2:20:7", Some(140700.0)),
+        ("1:60", None),
+        ("1:59", Some(119000.0)),
+        ("abc", None),
+        ("", None),
+        ("  02:21.067  ", Some(141067.0)),
+        ("12", Some(12000.0)),
+        ("1.0005", Some(1001.0)),
+        ("10:5", Some(605000.0)),
+        ("1:2:3:4", None),
+        ("-1", None),
+        ("05:24:324 -", Some(324324.0)),
+    ];
 }

@@ -50,7 +50,7 @@ pub fn cue_list_filtered(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decompile::{decompile, Decompiled};
+    use crate::decompile::{Decompiled, decompile};
     use crate::model::MomentId;
     use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
     use dawsu_osu_format::OsuFile;
@@ -81,21 +81,9 @@ Mode: 0
     fn cue_list_filtered_matches_removing_hits_and_preserves_shared_sample_lanes() {
         let folder = vec!["soft-hitclap.wav".to_owned()];
         let mut hits = sample_hitsounds(&folder);
-        let clap1 = SampleIdentity::Standard {
-            set: SampleSet::Soft,
-            sound: Sound::Hit(Hitsound::Clap),
-            index: CustomIndex::new(1),
-        };
-        let clap2 = SampleIdentity::Standard {
-            set: SampleSet::Soft,
-            sound: Sound::Hit(Hitsound::Clap),
-            index: CustomIndex::new(2),
-        };
-        let clap3 = SampleIdentity::Standard {
-            set: SampleSet::Soft,
-            sound: Sound::Hit(Hitsound::Clap),
-            index: CustomIndex::new(3),
-        };
+        let clap1 = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
+        let clap2 = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(2) };
+        let clap3 = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(3) };
         // Both clap2 and clap3 have no numbered wav in the folder, so both resolve to the skin's
         // Soft Clap index 0. clap1 resolves to soft-hitclap.wav.
         hits.add_hit_with_volume(MomentId(0), clap2.clone(), 40);
@@ -115,35 +103,20 @@ Mode: 0
             cloned.remove_hit(MomentId(*m), lane);
         }
         let expected = cue_list(&cloned, &[], &[]);
-        let actual = cue_list_filtered(&hits, &[], &[], |m, lane| {
-            listen_muted.iter().any(|(mm, l)| *mm == m && l == lane)
-        });
+        let actual = cue_list_filtered(&hits, &[], &[], |m, lane| listen_muted.iter().any(|(mm, l)| *mm == m && l == lane));
         assert_eq!(actual, expected);
 
         // At moment 0 (1000 ms), clap2 (40%) was listen-muted, while clap3 (80%) — which resolves
         // to the exact same physical sample — must still play at 80%.
-        let skin_clap = SampleIdentity::Standard {
-            set: SampleSet::Soft,
-            sound: Sound::Hit(Hitsound::Clap),
-            index: CustomIndex::new(0),
-        };
-        let m0_claps: Vec<_> = actual
-            .iter()
-            .filter(|c| c.time().ms() == 1000.0 && c.sample() == &skin_clap)
-            .collect();
+        let skin_clap = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) };
+        let m0_claps: Vec<_> = actual.iter().filter(|c| c.time().ms() == 1000.0 && c.sample() == &skin_clap).collect();
         assert_eq!(m0_claps.len(), 1);
         assert_eq!(m0_claps[0].gain(), 0.8);
 
         // Lane mute/solo still applies alongside listen-mute.
-        let normal = SampleIdentity::Standard {
-            set: SampleSet::Soft,
-            sound: Sound::Hit(Hitsound::Normal),
-            index: CustomIndex::new(0),
-        };
+        let normal = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(0) };
         let expected_muted = cue_list(&cloned, std::slice::from_ref(&normal), &[]);
-        let actual_muted = cue_list_filtered(&hits, &[normal], &[], |m, lane| {
-            listen_muted.iter().any(|(mm, l)| *mm == m && l == lane)
-        });
+        let actual_muted = cue_list_filtered(&hits, &[normal], &[], |m, lane| listen_muted.iter().any(|(mm, l)| *mm == m && l == lane));
         assert_eq!(actual_muted, expected_muted);
     }
 }

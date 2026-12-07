@@ -21,10 +21,7 @@ fn mode_name(mode: i32) -> String {
 pub(crate) fn open(outcome: &Decompiled) -> String {
     match outcome {
         Decompiled::Done(_) => unreachable!("a read difficulty is not a refusal"),
-        Decompiled::UnsupportedMode { mode } => format!(
-            "This is {} difficulty. dawsu! edits osu!standard difficulties only.",
-            mode_name(*mode)
-        ),
+        Decompiled::UnsupportedMode { mode } => format!("This is {} difficulty. dawsu! edits osu!standard difficulties only.", mode_name(*mode)),
         Decompiled::Cancelled => "Opening the difficulty was cancelled.".into(),
     }
 }
@@ -33,13 +30,8 @@ pub(crate) fn new_difficulty(outcome: &NewDiff) -> String {
     match outcome {
         NewDiff::Planned { .. } => unreachable!("a planned difficulty is not a refusal"),
         NewDiff::BlankName => "Type a name for the new difficulty.".into(),
-        NewDiff::VersionTaken => {
-            "A difficulty with that name already exists in this mapset. Choose another name.".into()
-        }
-        NewDiff::NameTaken => {
-            "A difficulty file with that name is already in the mapset folder. Choose another name."
-                .into()
-        }
+        NewDiff::VersionTaken => "A difficulty with that name already exists in this mapset. Choose another name.".into(),
+        NewDiff::NameTaken => "A difficulty file with that name is already in the mapset folder. Choose another name.".into(),
     }
 }
 
@@ -64,10 +56,7 @@ pub(crate) fn copy(outcome: &CopyOutcome) -> String {
 pub(crate) fn copy_target(outcome: &TargetOutcome) -> String {
     match outcome {
         TargetOutcome::Planned(_) => unreachable!("a planned Copy target is not a refusal"),
-        TargetOutcome::UnsupportedMode { mode } => format!(
-            "this is {} difficulty, and Copy writes to osu!standard difficulties only",
-            mode_name(*mode)
-        ),
+        TargetOutcome::UnsupportedMode { mode } => format!("this is {} difficulty, and Copy writes to osu!standard difficulties only", mode_name(*mode)),
         TargetOutcome::Refused(why) => why.clone(),
     }
 }
@@ -89,13 +78,8 @@ pub(crate) fn import(outcome: &OszImport) -> String {
 pub(crate) fn write(outcome: &SaveOutcome) -> String {
     match outcome {
         SaveOutcome::Saved { .. } | SaveOutcome::NothingToSave => unreachable!("a finished write is not a refusal"),
-        SaveOutcome::ChangedOnDisk => {
-            "the file changed on disk after the review, so it was not written. Review again.".into()
-        }
-        SaveOutcome::AlreadyExists => {
-            "a file with this name appeared after the review, so it was not written. Review again."
-                .into()
-        }
+        SaveOutcome::ChangedOnDisk => "the file changed on disk after the review, so it was not written. Review again.".into(),
+        SaveOutcome::AlreadyExists => "a file with this name appeared after the review, so it was not written. Review again.".into(),
     }
 }
 
@@ -119,9 +103,9 @@ pub(crate) fn file_name(refusal: &PathRefusal) -> String {
 pub(crate) fn snap(beats: u32, divisions: u32, error: SnapSpacingError) -> String {
     match error {
         SnapSpacingError::Zero => format!("Snap {beats}/{divisions} is not available. Both numbers must be 1 or more."),
-        SnapSpacingError::LongAndFraction => format!(
-            "Snap {beats}/{divisions} is not available. Use a fraction of a beat, like 1/4, or whole beats, like 2/1."
-        ),
+        SnapSpacingError::LongAndFraction => {
+            format!("Snap {beats}/{divisions} is not available. Use a fraction of a beat, like 1/4, or whole beats, like 2/1.")
+        }
     }
 }
 
@@ -151,15 +135,9 @@ mod tests {
     fn no_refusal_shows_a_variant_name() {
         assert_plain(&[Decompiled::UnsupportedMode { mode: 3 }, Decompiled::Cancelled], open);
         assert_plain(&[NewDiff::BlankName, NewDiff::VersionTaken, NewDiff::NameTaken], new_difficulty);
-        assert_plain(
-            &[GenerateOutcome::NameTaken, GenerateOutcome::VersionTaken, GenerateOutcome::Cancelled],
-            generate,
-        );
+        assert_plain(&[GenerateOutcome::NameTaken, GenerateOutcome::VersionTaken, GenerateOutcome::Cancelled], generate);
         assert_plain(&[CopyOutcome::InvalidOptions("the leniency must be 0 or more".into()), CopyOutcome::Cancelled], copy);
-        assert_plain(
-            &[TargetOutcome::UnsupportedMode { mode: 1 }, TargetOutcome::Refused("turn on copying".into())],
-            copy_target,
-        );
+        assert_plain(&[TargetOutcome::UnsupportedMode { mode: 1 }, TargetOutcome::Refused("turn on copying".into())], copy_target);
         assert_plain(
             &[
                 OszImport::NotAnArchive("invalid Zip archive".into()),
@@ -171,17 +149,7 @@ mod tests {
             import,
         );
         assert_plain(&[SaveOutcome::ChangedOnDisk, SaveOutcome::AlreadyExists], write);
-        assert_plain(
-            &[
-                Refusal::NotUtf8,
-                Refusal::NotFound,
-                Refusal::RedLine,
-                Refusal::WrongKind,
-                Refusal::CannotFill,
-                Refusal::LineBreak,
-            ],
-            line,
-        );
+        assert_plain(&[Refusal::NotUtf8, Refusal::NotFound, Refusal::RedLine, Refusal::WrongKind, Refusal::CannotFill, Refusal::LineBreak], line);
         let path = PathRefusal { path: "C:/a.wav".into(), reason: "absolute and network paths are not allowed" };
         assert_plain(&[path], file_name);
         assert_plain(&[SnapSpacingError::Zero, SnapSpacingError::LongAndFraction], |error| snap(2, 3, *error));

@@ -62,9 +62,7 @@ impl AudioTelemetry {
     }
 
     pub(crate) fn output_latency_samples(&self) -> u32 {
-        self.observed_buffer_frames
-            .load(Ordering::Relaxed)
-            .saturating_add(self.pdc_latency_samples.load(Ordering::Relaxed))
+        self.observed_buffer_frames.load(Ordering::Relaxed).saturating_add(self.pdc_latency_samples.load(Ordering::Relaxed))
     }
 
     pub(crate) fn output_latency_ms(&self) -> f64 {
@@ -74,10 +72,8 @@ impl AudioTelemetry {
 
     #[cfg(any(windows, test))]
     pub(crate) fn set_observed_buffer_ms(&self, buffer_ms: u32, sample_rate: u32) {
-        let frames =
-            ((u64::from(buffer_ms) * u64::from(sample_rate.max(1)) + 500) / 1000).max(1) as u32;
-        self.observed_buffer_frames
-            .store(frames, Ordering::Release);
+        let frames = ((u64::from(buffer_ms) * u64::from(sample_rate.max(1)) + 500) / 1000).max(1) as u32;
+        self.observed_buffer_frames.store(frames, Ordering::Release);
     }
 
     pub(crate) fn visual_position_ms(&self, playing: bool) -> f64 {
@@ -88,11 +84,7 @@ impl AudioTelemetry {
             return pos;
         }
         let speed = f64::from_bits(self.speed_bits.load(Ordering::Relaxed));
-        let speed = if speed.is_finite() && speed > 0.0 {
-            speed
-        } else {
-            1.0
-        };
+        let speed = if speed.is_finite() && speed > 0.0 { speed } else { 1.0 };
         (pos - self.output_latency_ms() * speed).max(0.0)
     }
 }
@@ -170,10 +162,7 @@ pub(crate) fn pack_f32_pair(a: f32, b: f32) -> u64 {
 
 #[inline]
 pub(crate) fn unpack_f32_pair(packed: u64) -> (f32, f32) {
-    (
-        f32::from_bits((packed >> 32) as u32),
-        f32::from_bits(packed as u32),
-    )
+    (f32::from_bits((packed >> 32) as u32), f32::from_bits(packed as u32))
 }
 
 #[inline]
@@ -181,11 +170,7 @@ pub(crate) fn pack_listen_progress(pos_ms: f64, dur_ms: f64) -> u64 {
     if !dur_ms.is_finite() || dur_ms <= 0.0 {
         return LISTEN_PROGRESS_IDLE;
     }
-    let clamped = if pos_ms.is_finite() {
-        pos_ms.clamp(0.0, dur_ms)
-    } else {
-        0.0
-    };
+    let clamped = if pos_ms.is_finite() { pos_ms.clamp(0.0, dur_ms) } else { 0.0 };
     pack_f32_pair(clamped as f32, dur_ms as f32)
 }
 
@@ -195,11 +180,7 @@ pub(crate) fn unpack_listen_progress(packed: u64) -> Option<(f64, f64)> {
         return None;
     }
     let (pos, dur) = unpack_f32_pair(packed);
-    if pos.is_finite() && dur.is_finite() && dur > 0.0 {
-        Some((f64::from(pos.clamp(0.0, dur)), f64::from(dur)))
-    } else {
-        None
-    }
+    if pos.is_finite() && dur.is_finite() && dur > 0.0 { Some((f64::from(pos.clamp(0.0, dur)), f64::from(dur))) } else { None }
 }
 
 #[cfg(test)]

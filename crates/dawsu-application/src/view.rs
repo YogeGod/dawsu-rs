@@ -2,13 +2,11 @@
 //! Moved here from the Tauri app (rust/MAP.md W0-2) so the native egui app reads the same data.
 
 use crate::{
-    Application, EditorTimeSignature, LaneLayout, lane_name,
+    Application, EditorTimeSignature, LaneLayout,
     desktop_services::{BackgroundPathCache, is_osu_hs_diff},
-    drum_view, selection,
-    presentation::{
-        ComboOverlay, GameplayOverlay, PlaybackStart, combo_overlay, gameplay_overlay, lane_header_rows, sample_set_name,
-        scene_lane_key,
-    },
+    drum_view, lane_name,
+    presentation::{ComboOverlay, GameplayOverlay, PlaybackStart, combo_overlay, gameplay_overlay, lane_header_rows, sample_set_name, scene_lane_key},
+    selection,
 };
 use dawsu_editor::{
     keys::{Key, KeyCombination, Mods},
@@ -40,8 +38,13 @@ pub struct ViewTickSnapshot {
 pub enum ViewResponse {
     View(Box<ViewSnapshot>),
     Tick(ViewTickSnapshot),
-    Fault { fault: String },
-    NameTaken { #[serde(rename = "nameTaken")] name_taken: String },
+    Fault {
+        fault: String,
+    },
+    NameTaken {
+        #[serde(rename = "nameTaken")]
+        name_taken: String,
+    },
 }
 
 impl ViewResponse {
@@ -176,10 +179,7 @@ impl serde::Serialize for SceneMoments {
         }
         let mut seq = serializer.serialize_seq(Some(self.moments.len()))?;
         for entry in &self.moments {
-            seq.serialize_element(&MomentTuple {
-                entry,
-                hits: &self.hits[entry.hits_start..entry.hits_end],
-            })?;
+            seq.serialize_element(&MomentTuple { entry, hits: &self.hits[entry.hits_start..entry.hits_end] })?;
         }
         seq.end()
     }
@@ -552,73 +552,72 @@ pub fn snapshot_with_static(app: &Application, include_scene: bool, include_stat
         document.map(|d| {
             let c = &d.composer;
             let model = c.hitsounds();
-            let row_by_lane: std::collections::HashMap<_, _> =
-                c.lanes.iter().enumerate().map(|(row, lane)| (lane, row)).collect();
+            let row_by_lane: std::collections::HashMap<_, _> = c.lanes.iter().enumerate().map(|(row, lane)| (lane, row)).collect();
             let mut hit_counts = std::collections::HashMap::new();
             for lane in model.moments().iter().flat_map(|moment| moment.hits()) {
                 *hit_counts.entry(lane).or_insert(0) += 1;
             }
             let (lane_order, backing_slots) = lane_header_rows(d, &|lane| hit_counts.contains_key(lane));
-            let lanes = c.lanes.iter().enumerate().map(|(row, lane)| {
-                let slot = backing_slots.get(&row).copied().unwrap_or(lane);
-                let (family, index, group) = match slot {
-                    SampleIdentity::Standard { set, sound, index } => {
-                        let family = lane_name(&SampleIdentity::Standard { set: *set, sound: *sound, index: CustomIndex::new(0) });
-                        (Some(family), Some(index.get()), Some(sample_set_name(*set)))
+            let lanes = c
+                .lanes
+                .iter()
+                .enumerate()
+                .map(|(row, lane)| {
+                    let slot = backing_slots.get(&row).copied().unwrap_or(lane);
+                    let (family, index, group) = match slot {
+                        SampleIdentity::Standard { set, sound, index } => {
+                            let family = lane_name(&SampleIdentity::Standard { set: *set, sound: *sound, index: CustomIndex::new(0) });
+                            (Some(family), Some(index.get()), Some(sample_set_name(*set)))
+                        }
+                        SampleIdentity::File(_) => (None, None, None),
+                    };
+                    let sample = model.lane(lane).and_then(|lane| match &lane.source {
+                        LaneSource::File(name) => Some(name.clone()),
+                        LaneSource::Skin => None,
+                    });
+                    let hit_count = hit_counts.get(lane).copied().unwrap_or(0);
+                    let read_only = matches!(slot, SampleIdentity::Standard { sound: Sound::Slider(_), .. });
+                    let protected = c.protect_normals
+                        && hit_count > 0
+                        && matches!(slot, SampleIdentity::Standard { sound: Sound::Hit(dawsu_foundation::Hitsound::Normal), .. });
+                    let plays_as = model.lane(lane).map(|m| m.plays_as()).unwrap_or_else(|| lane.clone());
+                    let (vst_routed, vst_bypassed) = match app.drum_vst() {
+                        Some(vst) if vst.is_enabled() => {
+                            let has_note = vst.routed_notes().contains_key(lane);
+                            let bypassed = has_note && vst.is_lane_vst_muted(lane);
+                            (Some(has_note && !bypassed), Some(bypassed))
+                        }
+                        Some(_) => (Some(false), Some(false)),
+                        None => (None, None),
+                    };
+                    SceneLane {
+                        can_add_layer: index.is_some(),
+                        can_delete: !read_only && !protected,
+                        can_replace: !matches!(lane, SampleIdentity::Standard { sound: Sound::Slider(_), .. }),
+                        colour_key: crate::lane_layout_key(slot),
+                        family,
+                        fx_key: format!("lane:{}", crate::lane_layout_key(&plays_as)),
+                        gain: f64::from(app.lane_gain(&plays_as)),
+                        group,
+                        hit_count,
+                        index,
+                        key: scene_lane_key(slot),
+                        muted: app.is_muted(lane),
+                        name: lane_name(slot),
+                        sample,
+                        solo: app.is_solo(lane),
+                        source_key: scene_lane_key(lane),
+                        vst_bypassed,
+                        vst_routed,
                     }
-                    SampleIdentity::File(_) => (None, None, None),
-                };
-                let sample = model.lane(lane).and_then(|lane| match &lane.source {
-                    LaneSource::File(name) => Some(name.clone()),
-                    LaneSource::Skin => None,
-                });
-                let hit_count = hit_counts.get(lane).copied().unwrap_or(0);
-                let read_only = matches!(slot, SampleIdentity::Standard { sound: Sound::Slider(_), .. });
-                let protected = c.protect_normals && hit_count > 0
-                    && matches!(slot, SampleIdentity::Standard { sound: Sound::Hit(dawsu_foundation::Hitsound::Normal), .. });
-                let plays_as = model.lane(lane).map(|m| m.plays_as()).unwrap_or_else(|| lane.clone());
-                let (vst_routed, vst_bypassed) = match app.drum_vst() {
-                    Some(vst) if vst.is_enabled() => {
-                        let has_note = vst.routed_notes().contains_key(lane);
-                        let bypassed = has_note && vst.is_lane_vst_muted(lane);
-                        (Some(has_note && !bypassed), Some(bypassed))
-                    }
-                    Some(_) => (Some(false), Some(false)),
-                    None => (None, None),
-                };
-                SceneLane {
-                    can_add_layer: index.is_some(),
-                    can_delete: !read_only && !protected,
-                    can_replace: !matches!(lane, SampleIdentity::Standard { sound: Sound::Slider(_), .. }),
-                    colour_key: crate::lane_layout_key(slot),
-                    family,
-                    fx_key: format!("lane:{}", crate::lane_layout_key(&plays_as)),
-                    gain: f64::from(app.lane_gain(&plays_as)),
-                    group,
-                    hit_count,
-                    index,
-                    key: scene_lane_key(slot),
-                    muted: app.is_muted(lane),
-                    name: lane_name(slot),
-                    sample,
-                    solo: app.is_solo(lane),
-                    source_key: scene_lane_key(lane),
-                    vst_bypassed,
-                    vst_routed,
-                }
-            }).collect::<Vec<_>>();
+                })
+                .collect::<Vec<_>>();
             let has_selected = !c.selected.items().is_empty();
-            let selected: std::collections::HashSet<_> = if has_selected {
-                c.selected.items().iter().map(|key| (key.moment, &key.lane)).collect()
-            } else {
-                std::collections::HashSet::new()
-            };
+            let selected: std::collections::HashSet<_> =
+                if has_selected { c.selected.items().iter().map(|key| (key.moment, &key.lane)).collect() } else { std::collections::HashSet::new() };
             let has_listen_muted = !c.listen_muted.is_empty();
-            let listen_muted: std::collections::HashSet<_> = if has_listen_muted {
-                c.listen_muted.iter().map(|key| (key.moment, &key.lane)).collect()
-            } else {
-                std::collections::HashSet::new()
-            };
+            let listen_muted: std::collections::HashSet<_> =
+                if has_listen_muted { c.listen_muted.iter().map(|key| (key.moment, &key.lane)).collect() } else { std::collections::HashSet::new() };
             let source_moments = c.hitsounds().moments();
             let mut moment_entries = Vec::with_capacity(source_moments.len());
             let mut hit_entries = Vec::with_capacity(source_moments.len());
@@ -647,23 +646,20 @@ pub fn snapshot_with_static(app: &Application, include_scene: bool, include_stat
                 });
             }
             moment_entries.sort_by(|a, b| a.time.total_cmp(&b.time));
-            let moments = SceneMoments {
-                moments: moment_entries,
-                hits: hit_entries,
-            };
-            let sections = include_static.then(|| {
-                c.tempo.sections().iter()
-                    .map(|s| (s.start.ms(), s.beat_length_ms, s.beats_per_bar))
-                    .collect::<Vec<_>>()
-            });
+            let moments = SceneMoments { moments: moment_entries, hits: hit_entries };
+            let sections = include_static.then(|| c.tempo.sections().iter().map(|s| (s.start.ms(), s.beat_length_ms, s.beats_per_bar)).collect::<Vec<_>>());
             let ramp_preview = match c.preview {
                 ToolPreview::RampLine { from, to, shape } => {
                     let (from, to) = if from.0 > to.0 { (to, from) } else { (from, to) };
-                    Some((0..=16).map(|sample| {
-                        let fraction = sample as f64 / 16.0;
-                        let time = from.0.ms() + (to.0.ms() - from.0.ms()) * fraction;
-                        (time, ramp_at(shape, fraction, from.1, to.1))
-                    }).collect::<Vec<_>>())
+                    Some(
+                        (0..=16)
+                            .map(|sample| {
+                                let fraction = sample as f64 / 16.0;
+                                let time = from.0.ms() + (to.0.ms() - from.0.ms()) * fraction;
+                                (time, ramp_at(shape, fraction, from.1, to.1))
+                            })
+                            .collect::<Vec<_>>(),
+                    )
                 }
                 _ => None,
             };
@@ -683,10 +679,7 @@ pub fn snapshot_with_static(app: &Application, include_scene: bool, include_stat
             }
             SceneSnapshot {
                 beats: c.spacing.beats(),
-                bookmarks: d.bookmarks().iter().map(|b| SceneBookmark {
-                    label: b.label.clone(),
-                    time: b.time.ms(),
-                }).collect(),
+                bookmarks: d.bookmarks().iter().map(|b| SceneBookmark { label: b.label.clone(), time: b.time.ms() }).collect(),
                 combos: include_static.then(|| combo_overlay(d)),
                 coverage: d.coverage_summary(),
                 difficulties: d.difficulties.clone(),
@@ -718,7 +711,11 @@ pub fn snapshot_with_static(app: &Application, include_scene: bool, include_stat
                 sections,
                 selection,
                 snap: c.snap_enabled,
-                snap_mode: match c.snap_mode { SnapMode::Grid => "grid", SnapMode::GridRelative => "relative", SnapMode::Objects => "objects" },
+                snap_mode: match c.snap_mode {
+                    SnapMode::Grid => "grid",
+                    SnapMode::GridRelative => "relative",
+                    SnapMode::Objects => "objects",
+                },
                 starter_mode: d.starter_mode.map(crate::HsStarterMode::as_str),
                 time_signatures: d.time_signatures().iter().map(Into::into).collect(),
                 title: d.title.clone(),
@@ -731,20 +728,23 @@ pub fn snapshot_with_static(app: &Application, include_scene: bool, include_stat
         None
     };
     let review = app.output_review().map(|plan| {
-        let files = plan.files.iter().map(|file| {
-            let summary = file.file.change_summary();
-            let diff = file.diff_summary();
-            PlannedFileSnapshot {
-                added: summary.hit_objects_added,
-                changed: summary.hit_objects_changed,
-                diff: (!diff.is_empty()).then(|| diff.clone()),
-                path: file.path.clone(),
-                removed: summary.hit_objects_removed,
-                replace: file.expected.is_some(),
-                timing: summary.green_lines_added + summary.green_lines_edited
-                    + summary.green_lines_removed + summary.red_lines_changed,
-            }
-        }).collect::<Vec<_>>();
+        let files = plan
+            .files
+            .iter()
+            .map(|file| {
+                let summary = file.file.change_summary();
+                let diff = file.diff_summary();
+                PlannedFileSnapshot {
+                    added: summary.hit_objects_added,
+                    changed: summary.hit_objects_changed,
+                    diff: (!diff.is_empty()).then(|| diff.clone()),
+                    path: file.path.clone(),
+                    removed: summary.hit_objects_removed,
+                    replace: file.expected.is_some(),
+                    timing: summary.green_lines_added + summary.green_lines_edited + summary.green_lines_removed + summary.red_lines_changed,
+                }
+            })
+            .collect::<Vec<_>>();
         let mut details = plan.details.clone();
         details.extend(plan.volume_clarity_lines());
         let sample_warnings = plan.sample_warning_lines();
@@ -764,40 +764,37 @@ pub fn snapshot_with_static(app: &Application, include_scene: bool, include_stat
     });
     let output_problems = app.output_problems();
     let save_problem_review = app.save_problem_review_requested() && !output_problems.is_empty();
-    let output_problems = output_problems.into_iter().map(|problem| OutputProblemSnapshot {
-        message: problem.message,
-        target: problem.target,
-        time: problem.time,
-        timeline: problem.timeline,
-    }).collect();
+    let output_problems = output_problems
+        .into_iter()
+        .map(|problem| OutputProblemSnapshot { message: problem.message, target: problem.target, time: problem.time, timeline: problem.timeline })
+        .collect();
     let (master_peak, song_peak, hitsound_peak) = app.audio_peaks();
-    let tab_routes = [false, true].into_iter().flat_map(|ctrl| {
-        [false, true].into_iter().flat_map(move |shift| {
-            [false, true].into_iter().filter_map(move |alt| {
-                let mut mods = Mods::NONE;
-                for (pressed, flag) in [(ctrl, Mods::CTRL), (shift, Mods::SHIFT), (alt, Mods::ALT)] {
-                    if pressed {
-                        mods = mods.union(flag);
+    let tab_routes = [false, true]
+        .into_iter()
+        .flat_map(|ctrl| {
+            [false, true].into_iter().flat_map(move |shift| {
+                [false, true].into_iter().filter_map(move |alt| {
+                    let mut mods = Mods::NONE;
+                    for (pressed, flag) in [(ctrl, Mods::CTRL), (shift, Mods::SHIFT), (alt, Mods::ALT)] {
+                        if pressed {
+                            mods = mods.union(flag);
+                        }
                     }
-                }
-                let id = app.keymap.command_for(KeyCombination::new(Key::Tab, mods))?;
-                Some((ctrl, shift, alt, matches!(id, "open" | "help")))
+                    let id = app.keymap.command_for(KeyCombination::new(Key::Tab, mods))?;
+                    Some((ctrl, shift, alt, matches!(id, "open" | "help")))
+                })
             })
         })
-    }).collect::<Vec<_>>();
+        .collect::<Vec<_>>();
     let recovery = if include_scene && document.is_none() {
         Some(match app.recovery_offers() {
             Ok(offers) => RecoverySnapshot::Offers {
-                offers: offers.into_iter().map(|o| RecoveryOfferSnapshot {
-                    created_ms: o.created_ms,
-                    difficulty: o.difficulty,
-                    id: o.id,
-                    mapset: o.mapset,
-                }).collect(),
+                offers: offers
+                    .into_iter()
+                    .map(|o| RecoveryOfferSnapshot { created_ms: o.created_ms, difficulty: o.difficulty, id: o.id, mapset: o.mapset })
+                    .collect(),
             },
-            Err(error) => RecoverySnapshot::Error {
-                error: format!("Could not list recovery copies. {error}"),
-            },
+            Err(error) => RecoverySnapshot::Error { error: format!("Could not list recovery copies. {error}") },
         })
     } else {
         None
@@ -853,11 +850,7 @@ pub fn snapshot_with_static(app: &Application, include_scene: bool, include_stat
             inspector: prefs.show_inspector,
             lane_names: prefs.lane_names,
         },
-        peaks: PeaksSnapshot {
-            hitsounds: f64::from(hitsound_peak),
-            master: f64::from(master_peak),
-            song: f64::from(song_peak),
-        },
+        peaks: PeaksSnapshot { hitsounds: f64::from(hitsound_peak), master: f64::from(master_peak), song: f64::from(song_peak) },
         pending_home: None,
         pending_open: app.has_pending_open(),
         playback_start: None,
@@ -868,13 +861,7 @@ pub fn snapshot_with_static(app: &Application, include_scene: bool, include_stat
         quantize_strength: app.quantize_strength(),
         ramp_shape: format!("{:?}", app.ramp_shape()),
         recent: prefs.recent.clone(),
-        recent_meta: (document.is_none() || include_static).then(|| {
-            prefs
-                .recent
-                .iter()
-                .map(|path| cached_recent_meta(path))
-                .collect()
-        }),
+        recent_meta: (document.is_none() || include_static).then(|| prefs.recent.iter().map(|path| cached_recent_meta(path)).collect()),
         recovery,
         return_on_stop: prefs.return_on_stop,
         reload_osu_after_save: prefs.reload_osu_after_save,
@@ -889,9 +876,7 @@ pub fn snapshot_with_static(app: &Application, include_scene: bool, include_stat
         review,
         right: app.locator_right(),
         save_problem_review,
-        save_review: app.save_review_files().map(|files| {
-            files.into_iter().map(|(label, path)| (label, path.to_path_buf())).collect()
-        }),
+        save_review: app.save_review_files().map(|files| files.into_iter().map(|(label, path)| (label, path.to_path_buf())).collect()),
         scene,
         shared_base_enabled: app.shared_base_enabled(),
         shortcut_action: None,
@@ -902,17 +887,19 @@ pub fn snapshot_with_static(app: &Application, include_scene: bool, include_stat
         song_loading: app.is_song_loading(),
         song_muted: prefs.song_muted,
         song_solo: app.song_solo(),
-        songs_folder: (!prefs.songs_folder.as_os_str().is_empty())
-            .then(|| prefs.songs_folder.clone()),
-        sound_set_prompts: document.map(|_| app.sound_set_prompts()).unwrap_or_default().iter().map(|p| {
-            SoundSetPromptSnapshot {
+        songs_folder: (!prefs.songs_folder.as_os_str().is_empty()).then(|| prefs.songs_folder.clone()),
+        sound_set_prompts: document
+            .map(|_| app.sound_set_prompts())
+            .unwrap_or_default()
+            .iter()
+            .map(|p| SoundSetPromptSnapshot {
                 edited_keep_files: p.edited_keep_files,
                 name: p.name.clone(),
                 open: app.sound_set_prompt_open(),
                 placements: p.placements,
                 set_id: p.set_id.clone(),
-            }
-        }).collect(),
+            })
+            .collect(),
         speed: app.playback_speed(),
         state_rev: None,
         status: app.status().to_owned(),
@@ -936,25 +923,19 @@ pub fn resolve_mapset_background_path(osu_path: &Path) -> Option<PathBuf> {
 
 pub fn recent_osu_meta(path: &Path) -> (Option<String>, bool) {
     let is_hs = is_osu_hs_diff(path);
-    let background = resolve_mapset_background_path(path)
-        .as_deref()
-        .and_then(crate::skin_textures::image_data_url);
+    let background = resolve_mapset_background_path(path).as_deref().and_then(crate::skin_textures::image_data_url);
     (background, is_hs)
 }
 
 pub fn cached_recent_meta(path: &Path) -> RecentMetaSnapshot {
     type RecentMetaCache = std::collections::HashMap<PathBuf, (Option<String>, bool)>;
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<RecentMetaCache>> =
-        std::sync::OnceLock::new();
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<RecentMetaCache>> = std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     if let Ok(guard) = cache.lock()
-        && let Some((background, is_hs)) = guard.get(path) {
-            return RecentMetaSnapshot {
-                path: path.to_path_buf(),
-                background: background.clone(),
-                is_hs: *is_hs,
-            };
-        }
+        && let Some((background, is_hs)) = guard.get(path)
+    {
+        return RecentMetaSnapshot { path: path.to_path_buf(), background: background.clone(), is_hs: *is_hs };
+    }
     let (background, is_hs) = recent_osu_meta(path);
     if let Ok(mut guard) = cache.lock() {
         if guard.len() >= 64 {
@@ -962,9 +943,5 @@ pub fn cached_recent_meta(path: &Path) -> RecentMetaSnapshot {
         }
         guard.insert(path.to_path_buf(), (background.clone(), is_hs));
     }
-    RecentMetaSnapshot {
-        path: path.to_path_buf(),
-        background,
-        is_hs,
-    }
+    RecentMetaSnapshot { path: path.to_path_buf(), background, is_hs }
 }

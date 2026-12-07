@@ -18,11 +18,11 @@ mod place;
 #[cfg(test)]
 mod tests;
 
-use crate::decompile::{decompile, Decompiled};
+use crate::decompile::{Decompiled, decompile};
 use crate::lazer::control_points::offset_for;
-use crate::rules::{self, Answer, Kind, ObjectAnswer, PartKind, Sample, MINIMUM_PLAYED_VOLUME};
+use crate::rules::{self, Answer, Kind, MINIMUM_PLAYED_VOLUME, ObjectAnswer, PartKind, Sample};
 use crate::verify::verify_envelope_preserved;
-use crate::volume_envelope::{VolumeEnvelope, LEVEL_MIN_VOLUME, MAX_ENVELOPE_VOLUME};
+use crate::volume_envelope::{LEVEL_MIN_VOLUME, MAX_ENVELOPE_VOLUME, VolumeEnvelope};
 use dawsu_osu_format::{HitObject, LineId, ObjectKind, OsuFile};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -168,7 +168,17 @@ pub fn rasterize(file: &OsuFile, curve: &VolumeEnvelope, folder_files: &[String]
                 let old = s.played[0];
                 if s.class == Class::Hold && s.own <= 0 && old > MINIMUM_PLAYED_VOLUME {
                     // It reads the line: pinned to its volume, so no line it reads changes.
-                    items.push(place::Item { sound: i, first: s.first, last: s.last, time: s.time, target: old, old, body_old: old, unit: false, pinned: true });
+                    items.push(place::Item {
+                        sound: i,
+                        first: s.first,
+                        last: s.last,
+                        time: s.time,
+                        target: old,
+                        old,
+                        body_old: old,
+                        unit: false,
+                        pinned: true,
+                    });
                 }
             }
             Class::Line => {
@@ -207,7 +217,18 @@ pub fn rasterize(file: &OsuFile, curve: &VolumeEnvelope, folder_files: &[String]
         }
     }
     self_check(file, &out, folder_files, &objects, &pre, &expect, offset)?;
-    Ok(Raster { file: out, added: placed.added, edited_lines: placed.edited, edited_objects: writes.len(), too_close, too_close_plays, before_first_line, frozen, frozen_objects, own_volume })
+    Ok(Raster {
+        file: out,
+        added: placed.added,
+        edited_lines: placed.edited,
+        edited_objects: writes.len(),
+        too_close,
+        too_close_plays,
+        before_first_line,
+        frozen,
+        frozen_objects,
+        own_volume,
+    })
 }
 
 /// The volume a curve level writes: rounded and clamped to 6..=100 (plan § 8.1 M1).
@@ -310,7 +331,15 @@ fn masked(objects: &[ObjectAnswer]) -> String {
 }
 
 /// Plan § 8.3 S1a item 8.
-fn self_check(input: &OsuFile, out: &OsuFile, folder_files: &[String], objects: &[ObjectAnswer], pre: &[Sound], expect: &[Expect], offset: f64) -> Result<(), RasterError> {
+fn self_check(
+    input: &OsuFile,
+    out: &OsuFile,
+    folder_files: &[String],
+    objects: &[ObjectAnswer],
+    pre: &[Sound],
+    expect: &[Expect],
+    offset: f64,
+) -> Result<(), RasterError> {
     let Answer::Objects(post_objects) = rules::answer(out, folder_files) else {
         return Err(fail(None, "the output's game mode changed"));
     };

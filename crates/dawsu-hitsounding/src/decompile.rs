@@ -3,7 +3,7 @@
 
 use crate::model::{Hitsounds, Lane, LaneSource, Moment, ObjectId, Place, SliderBody};
 use crate::rules::{self, Answer, Kind, PartKind, Plays, Sample};
-use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, Sound, SongTime};
+use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound};
 use dawsu_osu_format::OsuFile;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,7 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum Decompiled {
     Done(Hitsounds),
     /// A taiko, catch or mania difficulty, as the rules answer it.
-    UnsupportedMode { mode: i32 },
+    UnsupportedMode {
+        mode: i32,
+    },
     /// The cancel check asked to stop; nothing is kept.
     Cancelled,
 }
@@ -51,7 +53,9 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
         } else {
             None
         };
-        if let Some(rank) = rank && Some(&lower) != song.as_ref() {
+        if let Some(rank) = rank
+            && Some(&lower) != song.as_ref()
+        {
             let identity = rules::read_sample_file_name(name).unwrap_or_else(|| SampleIdentity::File(name.clone()));
             folder_ranked
                 .entry(identity)
@@ -140,7 +144,16 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
     // Moments in time order, ties in object order (the rules' order).
     moments.sort_by(|a, b| a.time.ms().total_cmp(&b.time.ms()));
     let lanes = lanes.into_iter().map(|(identity, source)| Lane { identity, source }).collect();
-    Decompiled::Done(Hitsounds { lanes, moments, bodies, folder_files: folder_files.to_vec(), lane_slots: BTreeMap::new(), hidden_lanes: BTreeSet::new(), placements: Vec::new(), lane_colors: BTreeMap::new() })
+    Decompiled::Done(Hitsounds {
+        lanes,
+        moments,
+        bodies,
+        folder_files: folder_files.to_vec(),
+        lane_slots: BTreeMap::new(),
+        hidden_lanes: BTreeSet::new(),
+        placements: Vec::new(),
+        lane_colors: BTreeMap::new(),
+    })
 }
 
 fn push_moment(lanes: &mut BTreeMap<SampleIdentity, LaneSource>, moments: &mut Vec<Moment>, time: f64, place: Place, samples: &[Sample]) {

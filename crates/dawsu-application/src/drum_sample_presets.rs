@@ -5,10 +5,7 @@
 use crate::drum_library::{parse_drum_file_with_audio, truncate_utf16, unique_name_in};
 use dawsu_foundation::digest::sha256_hex;
 use dawsu_foundation::safe_write;
-use dawsu_hitsounding::drums::{
-    DrumAudio, DrumMap, DrumRow, MAX_DAWSUDRUM_BYTES, is_valid_drum_name, is_valid_guid,
-    read_dawsudrum, write_dawsudrum,
-};
+use dawsu_hitsounding::drums::{DrumAudio, DrumMap, DrumRow, MAX_DAWSUDRUM_BYTES, is_valid_drum_name, is_valid_guid, read_dawsudrum, write_dawsudrum};
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -54,20 +51,13 @@ fn preset_file(data_root: &Path, id: &str) -> Result<PathBuf, String> {
 
 fn read_bounded(path: &Path) -> Option<String> {
     let mut text = String::new();
-    File::open(path)
-        .ok()?
-        .take(MAX_DAWSUDRUM_BYTES as u64 + 1)
-        .read_to_string(&mut text)
-        .ok()?;
+    File::open(path).ok()?.take(MAX_DAWSUDRUM_BYTES as u64 + 1).read_to_string(&mut text).ok()?;
     Some(text)
 }
 
 /// SHA-256 over the sorted `(slot, sha256(bytes))` list, length-framed so no two lists collide.
 fn content_hash(audio: &[DrumAudio]) -> String {
-    let mut entries: Vec<(&str, String)> = audio
-        .iter()
-        .map(|a| (a.slot.as_str(), sha256_hex(&a.bytes)))
-        .collect();
+    let mut entries: Vec<(&str, String)> = audio.iter().map(|a| (a.slot.as_str(), sha256_hex(&a.bytes))).collect();
     entries.sort();
     let mut framed = String::new();
     for (slot, digest) in entries {
@@ -96,15 +86,10 @@ pub(crate) fn list(data_root: &Path) -> Vec<SamplePresetItem> {
             continue;
         }
         let path = entry.path();
-        if !path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("dawsudrum"))
-        {
+        if !path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("dawsudrum")) {
             continue;
         }
-        let Some(id) = path.file_stem().and_then(|s| s.to_str()).filter(|s| is_valid_guid(s))
-        else {
+        let Some(id) = path.file_stem().and_then(|s| s.to_str()).filter(|s| is_valid_guid(s)) else {
             continue;
         };
         let Ok(size_bytes) = fs::metadata(&path).map(|m| m.len()) else {
@@ -130,24 +115,14 @@ pub(crate) fn list(data_root: &Path) -> Vec<SamplePresetItem> {
             size_bytes,
         });
     }
-    items.sort_by(|a, b| {
-        a.name
-            .to_ascii_lowercase()
-            .cmp(&b.name.to_ascii_lowercase())
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    items.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()).then_with(|| a.id.cmp(&b.id)));
     items
 }
 
 /// Saves `audio` as a sample preset named after `name`, one row per sample named after the
 /// `rows` entry on its lane. Returns the preset id and whether a file was written: `false` when
 /// the same samples (by slot and bytes) already are a preset.
-pub(crate) fn save_preset(
-    data_root: &Path,
-    name: &str,
-    rows: &[DrumRow],
-    audio: Vec<DrumAudio>,
-) -> Result<(String, bool), String> {
+pub(crate) fn save_preset(data_root: &Path, name: &str, rows: &[DrumRow], audio: Vec<DrumAudio>) -> Result<(String, bool), String> {
     if audio.is_empty() {
         return Err("No custom samples to save.".into());
     }
@@ -181,10 +156,8 @@ pub(crate) fn save_preset(
         .collect();
     let preset = DrumMap { id: id.clone(), name, rows: preset_rows, audio };
     let json = write_dawsudrum(&preset).map_err(|e| e.to_string())?;
-    fs::create_dir_all(presets_dir(data_root))
-        .map_err(|e| format!("Creating sample presets folder: {e}"))?;
-    safe_write::write_new(&path, json.as_bytes())
-        .map_err(|e| format!("Saving sample preset: {e}"))?;
+    fs::create_dir_all(presets_dir(data_root)).map_err(|e| format!("Creating sample presets folder: {e}"))?;
+    safe_write::write_new(&path, json.as_bytes()).map_err(|e| format!("Saving sample preset: {e}"))?;
     Ok((id, true))
 }
 
@@ -242,9 +215,7 @@ fn default_hashes(defaults: &Path, sizes: &HashSet<u64>) -> HashSet<String> {
     for set in [SampleSet::Normal, SampleSet::Soft, SampleSet::Drum] {
         for sound in sounds {
             let lane = SampleIdentity::Standard { set, sound, index: dawsu_foundation::CustomIndex::new(0) };
-            if let Some(bytes) = crate::default_sounds::path(&format!("{}.wav", crate::lane_name(&lane)))
-                .and_then(|path| fs::read(path).ok())
-            {
+            if let Some(bytes) = crate::default_sounds::path(&format!("{}.wav", crate::lane_name(&lane))).and_then(|path| fs::read(path).ok()) {
                 hashes.insert(sha256_hex(&bytes));
             }
         }
@@ -266,20 +237,12 @@ fn default_hashes(defaults: &Path, sizes: &HashSet<u64>) -> HashSet<String> {
 /// Save as preset, on the worker: reads each source, skips the default osu! samples and names
 /// them, and saves the rest as preset `name`. `skipped` names the rows already left out (skin
 /// sounds). Returns the status line.
-pub(crate) fn save_kit_as_preset(
-    data_root: &Path,
-    defaults: &Path,
-    name: &str,
-    sources: Vec<SaveSource>,
-    mut skipped: Vec<String>,
-) -> Result<String, String> {
+pub(crate) fn save_kit_as_preset(data_root: &Path, defaults: &Path, name: &str, sources: Vec<SaveSource>, mut skipped: Vec<String>) -> Result<String, String> {
     let mut read = Vec::with_capacity(sources.len());
     for source in sources {
         let bytes = match &source.file {
             SourceFile::Pending(path) => fs::read(path).ok(),
-            SourceFile::Mapset { folder, name } => {
-                crate::safe_child(folder, name).ok().and_then(|path| fs::read(path).ok())
-            }
+            SourceFile::Mapset { folder, name } => crate::safe_child(folder, name).ok().and_then(|path| fs::read(path).ok()),
         };
         match bytes {
             Some(bytes) if !bytes.is_empty() => read.push((source, bytes)),
@@ -342,8 +305,7 @@ pub(crate) fn delete_preset(data_root: &Path, id: &str) -> Result<bool, String> 
 pub(crate) fn import_drum_file(data_root: &Path, path: &Path) -> Result<DrumMap, String> {
     let (map, audio) = parse_drum_file_with_audio(path)?;
     if !audio.is_empty() {
-        save_preset(data_root, &map.name, &map.rows, audio)
-            .map_err(|e| format!("Keeping the drum map's samples: {e}"))?;
+        save_preset(data_root, &map.name, &map.rows, audio).map_err(|e| format!("Keeping the drum map's samples: {e}"))?;
     }
     Ok(map)
 }
@@ -362,10 +324,7 @@ mod tests {
     fn data_root(name: &str) -> PathBuf {
         // `headless()` wipes `<pid>/` on its first call in the process: trigger it before seeding.
         drop(Application::headless());
-        let root = std::env::temp_dir()
-            .join("dawsu-headless")
-            .join(std::process::id().to_string())
-            .join(format!("sample-presets-{name}"));
+        let root = std::env::temp_dir().join("dawsu-headless").join(std::process::id().to_string()).join(format!("sample-presets-{name}"));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
@@ -411,27 +370,15 @@ mod tests {
 
     fn two_audio(seed: u8) -> Vec<DrumAudio> {
         vec![
-            DrumAudio {
-                lane: "Skin|drum-hitnormal".into(),
-                slot: "Skin|drum-hitnormal".into(),
-                bytes: vec![b'R', b'I', b'F', b'F', seed, 1, 2, 3],
-            },
-            DrumAudio {
-                lane: "Skin|normal-hitclap".into(),
-                slot: "Skin|normal-hitclap".into(),
-                bytes: vec![b'O', b'g', b'g', b'S', seed, 9, 8, 7, 6],
-            },
+            DrumAudio { lane: "Skin|drum-hitnormal".into(), slot: "Skin|drum-hitnormal".into(), bytes: vec![b'R', b'I', b'F', b'F', seed, 1, 2, 3] },
+            DrumAudio { lane: "Skin|normal-hitclap".into(), slot: "Skin|normal-hitclap".into(), bytes: vec![b'O', b'g', b'g', b'S', seed, 9, 8, 7, 6] },
         ]
     }
 
     /// Writes a `.dawsudrum` with two rows and `audio` to `path`.
     fn write_fixture(path: &Path, name: &str, audio: Vec<DrumAudio>) {
-        let map = DrumMap {
-            id: guid(100),
-            name: name.into(),
-            rows: vec![row(1, "Kick", "Skin|drum-hitnormal"), row(2, "Snare", "Skin|normal-hitclap")],
-            audio,
-        };
+        let map =
+            DrumMap { id: guid(100), name: name.into(), rows: vec![row(1, "Kick", "Skin|drum-hitnormal"), row(2, "Snare", "Skin|normal-hitclap")], audio };
         fs::write(path, write_dawsudrum(&map).unwrap()).unwrap();
     }
 
@@ -450,9 +397,7 @@ mod tests {
         drums.sync_on_document_open(&mut app);
         drums.import_and_wait(&mut app, &map, &file, false).unwrap();
         // `load` keeps the map per mapset; an edit writes it into the session file.
-        drums
-            .apply_action_and_sync(&mut app, &map, DrumMapAction::RenameRow { row_index: 0, name: "Kick 2".into() })
-            .unwrap();
+        drums.apply_action_and_sync(&mut app, &map, DrumMapAction::RenameRow { row_index: 0, name: "Kick 2".into() }).unwrap();
         assert_session_has_no_audio(&app);
         let presets = list(app.data_root());
         assert_eq!(presets.len(), 1);
@@ -575,10 +520,7 @@ mod tests {
         let dir = presets_dir(&root);
         fs::create_dir_all(&dir).unwrap();
         for n in 0..MAX_PRESETS as u64 {
-            let text = format!(
-                "{{\"Id\":\"{id}\",\"Name\":\"P{n}\",\"Rows\":[],\"Audio\":[]}}",
-                id = guid(n + 1),
-            );
+            let text = format!("{{\"Id\":\"{id}\",\"Name\":\"P{n}\",\"Rows\":[],\"Audio\":[]}}", id = guid(n + 1),);
             fs::write(dir.join(format!("{}.dawsudrum", guid(n + 1))), text).unwrap();
         }
         assert_eq!(list(&root).len(), MAX_PRESETS);

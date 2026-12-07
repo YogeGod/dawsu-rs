@@ -14,14 +14,7 @@ fn generate_review_lists_the_output_and_writes_a_new_reopenable_difficulty() {
     let target = plan.files[0].path.clone();
     plan.apply(&scratch.path("backups"), &|| false).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), MAP);
-    assert_eq!(
-        Document::read(&target)
-            .unwrap()
-            .file
-            .value("Metadata", "Version")
-            .as_deref(),
-        Some("Hitsounds")
-    );
+    assert_eq!(Document::read(&target).unwrap().file.value("Metadata", "Version").as_deref(), Some("Hitsounds"));
 }
 #[test]
 fn copy_refuses_source_duplicate_and_foreign_targets_before_any_write() {
@@ -32,15 +25,7 @@ fn copy_refuses_source_duplicate_and_foreign_targets_before_any_write() {
     std::fs::write(&target, MAP).unwrap();
     let source = output::Source::from_document(&Document::read(&path).unwrap());
     assert!(output::copy(&source, std::slice::from_ref(&path), &Default::default(), &|| false).is_err());
-    assert!(
-        output::copy(
-            &source,
-            &[target.clone(), target.clone()],
-            &Default::default(),
-            &|| false
-        )
-        .is_err()
-    );
+    assert!(output::copy(&source, &[target.clone(), target.clone()], &Default::default(), &|| false).is_err());
     let foreign = Scratch::new("output-foreign");
     let other = foreign.path("other.osu");
     std::fs::write(&other, MAP).unwrap();
@@ -67,20 +52,12 @@ fn cancellation_after_one_copy_target_restores_it_but_preserves_a_newer_external
     let source_path = scratch.path("source.osu");
     let first = scratch.path("first.osu");
     let second = scratch.path("second.osu");
-    let plain = String::from_utf8(MAP.to_vec())
-        .unwrap()
-        .replace("1000,1,8,", "1000,1,0,");
+    let plain = String::from_utf8(MAP.to_vec()).unwrap().replace("1000,1,8,", "1000,1,0,");
     std::fs::write(&source_path, MAP).unwrap();
     std::fs::write(&first, &plain).unwrap();
     std::fs::write(&second, &plain).unwrap();
     let source = output::Source::from_document(&Document::read(&source_path).unwrap());
-    let plan = output::copy(
-        &source,
-        &[first.clone(), second.clone()],
-        &Default::default(),
-        &|| false,
-    )
-    .unwrap();
+    let plan = output::copy(&source, &[first.clone(), second.clone()], &Default::default(), &|| false).unwrap();
     let calls = Cell::new(0);
     let result = plan.apply(&scratch.path("backups"), &|| {
         let call = calls.get();
@@ -113,18 +90,9 @@ fn new_difficulty_and_generate_refusals_are_worded_for_mappers() {
     let source = output::Source::from_document(&Document::read(&path).unwrap());
     let refusal = |result: Result<output::WritePlan, String>| result.err().expect("a refusal");
     assert_eq!(refusal(output::new_diff(&source, " ")), "Type a name for the new difficulty.");
-    assert_eq!(
-        refusal(output::new_diff(&source, "hard")),
-        "A difficulty with that name already exists in this mapset. Choose another name."
-    );
-    assert_eq!(
-        refusal(output::new_diff(&source, "Taken")),
-        "A difficulty file with that name is already in the mapset folder. Choose another name."
-    );
+    assert_eq!(refusal(output::new_diff(&source, "hard")), "A difficulty with that name already exists in this mapset. Choose another name.");
+    assert_eq!(refusal(output::new_diff(&source, "Taken")), "A difficulty file with that name is already in the mapset folder. Choose another name.");
     let hitsounds = String::from_utf8(MAP.to_vec()).unwrap().replace("Version:Hard", "Version:Hitsounds");
     std::fs::write(scratch.path("other.osu"), hitsounds).unwrap();
-    assert_eq!(
-        refusal(output::generate(&source, &|| false)),
-        "A difficulty in this mapset is already called \"Hitsounds\". Rename it, then generate again."
-    );
+    assert_eq!(refusal(output::generate(&source, &|| false)), "A difficulty in this mapset is already called \"Hitsounds\". Rename it, then generate again.");
 }

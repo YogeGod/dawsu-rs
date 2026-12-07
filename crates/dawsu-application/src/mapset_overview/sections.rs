@@ -31,22 +31,13 @@ pub struct Section {
 /// it merges into that boundary; 0 and `duration_ms` always stay, so a marker just before the
 /// end merges into the end. No section is shorter than a valid cycle. With no marker left
 /// inside the song the result is empty, so the Song row keeps its plain click.
-pub fn section_regions(
-    bookmarks_ms: &[f64],
-    kiai: &[(f64, f64)],
-    duration_ms: f64,
-) -> Vec<Section> {
+pub fn section_regions(bookmarks_ms: &[f64], kiai: &[(f64, f64)], duration_ms: f64) -> Vec<Section> {
     if !duration_ms.is_finite() || duration_ms <= 0.0 {
         return Vec::new();
     }
     let clamp = |ms: f64| ms.clamp(0.0, duration_ms);
-    let mut markers: Vec<f64> = bookmarks_ms
-        .iter()
-        .copied()
-        .chain(kiai.iter().flat_map(|&(start, end)| [start, end]))
-        .filter(|ms| ms.is_finite())
-        .map(clamp)
-        .collect();
+    let mut markers: Vec<f64> =
+        bookmarks_ms.iter().copied().chain(kiai.iter().flat_map(|&(start, end)| [start, end])).filter(|ms| ms.is_finite()).map(clamp).collect();
     markers.sort_by(f64::total_cmp);
     let mut bounds = vec![0.0];
     for ms in markers {
@@ -58,10 +49,7 @@ pub fn section_regions(
         return Vec::new();
     }
     bounds.push(duration_ms);
-    let in_kiai = |ms: f64| {
-        kiai.iter()
-            .any(|&(start, end)| clamp(start) <= ms && ms < clamp(end))
-    };
+    let in_kiai = |ms: f64| kiai.iter().any(|&(start, end)| clamp(start) <= ms && ms < clamp(end));
     bounds
         .windows(2)
         .map(|w| {
@@ -87,11 +75,7 @@ impl Application {
         };
         let duration = self.duration_ms();
         let bookmarks: Vec<f64> = d.bookmarks().iter().map(|mark| mark.time.ms()).collect();
-        section_regions(
-            &bookmarks,
-            &kiai_intervals(&d.file.timing_points(), duration),
-            duration,
-        )
+        section_regions(&bookmarks, &kiai_intervals(&d.file.timing_points(), duration), duration)
     }
 
     /// Sets the Cycle region to `start..end` with the cycle on, through the ruler's Draw path
@@ -102,14 +86,8 @@ impl Application {
     pub fn set_cycle_to_section(&mut self, start: f64, end: f64) -> Result<(), String> {
         let revision = self.view_revision;
         RulerGesture::Draw.apply(self, start, end, true);
-        let expected = (
-            self.snap_playhead_ms(start, true),
-            self.snap_playhead_ms(end, true),
-        );
-        if self.view_revision != revision
-            && self.cycle
-            && (self.locator_left, self.locator_right) == expected
-        {
+        let expected = (self.snap_playhead_ms(start, true), self.snap_playhead_ms(end, true));
+        if self.view_revision != revision && self.cycle && (self.locator_left, self.locator_right) == expected {
             return Ok(());
         }
         Err(if self.is_busy() {
@@ -152,58 +130,26 @@ mod tests {
     fn bookmarks_split_song_into_sections_from_zero_to_duration() {
         use SectionKind::*;
         let sections = section_regions(&[20_000.0, 5_000.0], &[], 30_000.0);
-        assert_eq!(
-            kinds(&sections),
-            vec![
-                (0.0, 5_000.0, Lead),
-                (5_000.0, 20_000.0, Bookmark),
-                (20_000.0, 30_000.0, Bookmark)
-            ]
-        );
+        assert_eq!(kinds(&sections), vec![(0.0, 5_000.0, Lead), (5_000.0, 20_000.0, Bookmark), (20_000.0, 30_000.0, Bookmark)]);
         // A bookmark at zero gives no Lead.
         let sections = section_regions(&[0.0, 10_000.0], &[], 30_000.0);
-        assert_eq!(
-            kinds(&sections),
-            vec![(0.0, 10_000.0, Bookmark), (10_000.0, 30_000.0, Bookmark)]
-        );
+        assert_eq!(kinds(&sections), vec![(0.0, 10_000.0, Bookmark), (10_000.0, 30_000.0, Bookmark)]);
         // Non-finite markers are ignored.
         let sections = section_regions(&[f64::NAN, 10_000.0, f64::INFINITY], &[], 30_000.0);
-        assert_eq!(
-            kinds(&sections),
-            vec![(0.0, 10_000.0, Lead), (10_000.0, 30_000.0, Bookmark)]
-        );
+        assert_eq!(kinds(&sections), vec![(0.0, 10_000.0, Lead), (10_000.0, 30_000.0, Bookmark)]);
     }
 
     #[test]
     fn kiai_start_and_end_are_boundaries_and_mark_kiai_sections() {
         use SectionKind::*;
         let sections = section_regions(&[2_000.0], &[(4_000.0, 8_000.0)], 12_000.0);
-        assert_eq!(
-            kinds(&sections),
-            vec![
-                (0.0, 2_000.0, Lead),
-                (2_000.0, 4_000.0, Bookmark),
-                (4_000.0, 8_000.0, Kiai),
-                (8_000.0, 12_000.0, Bookmark),
-            ]
-        );
+        assert_eq!(kinds(&sections), vec![(0.0, 2_000.0, Lead), (2_000.0, 4_000.0, Bookmark), (4_000.0, 8_000.0, Kiai), (8_000.0, 12_000.0, Bookmark),]);
         // A bookmark inside a kiai interval splits it into two kiai sections.
         let sections = section_regions(&[6_000.0], &[(4_000.0, 8_000.0)], 12_000.0);
-        assert_eq!(
-            kinds(&sections),
-            vec![
-                (0.0, 4_000.0, Lead),
-                (4_000.0, 6_000.0, Kiai),
-                (6_000.0, 8_000.0, Kiai),
-                (8_000.0, 12_000.0, Bookmark)
-            ]
-        );
+        assert_eq!(kinds(&sections), vec![(0.0, 4_000.0, Lead), (4_000.0, 6_000.0, Kiai), (6_000.0, 8_000.0, Kiai), (8_000.0, 12_000.0, Bookmark)]);
         // Kiai from the first beat: no Lead.
         let sections = section_regions(&[], &[(0.0, 3_000.0)], 5_000.0);
-        assert_eq!(
-            kinds(&sections),
-            vec![(0.0, 3_000.0, Kiai), (3_000.0, 5_000.0, Bookmark)]
-        );
+        assert_eq!(kinds(&sections), vec![(0.0, 3_000.0, Kiai), (3_000.0, 5_000.0, Bookmark)]);
     }
 
     #[test]
@@ -212,30 +158,17 @@ mod tests {
         let close = MIN_CYCLE_MS / 2.0;
         // Kiai starting just after a bookmark merges into the bookmark.
         let sections = section_regions(&[1_000.0], &[(1_000.0 + close, 3_000.0)], 5_000.0);
-        assert_eq!(
-            kinds(&sections),
-            vec![
-                (0.0, 1_000.0, Lead),
-                (1_000.0, 3_000.0, Kiai),
-                (3_000.0, 5_000.0, Bookmark)
-            ]
-        );
+        assert_eq!(kinds(&sections), vec![(0.0, 1_000.0, Lead), (1_000.0, 3_000.0, Kiai), (3_000.0, 5_000.0, Bookmark)]);
         // Markers just after zero merge into zero; markers just before the end merge into the end.
         let sections = section_regions(&[close, 2_000.0, 5_000.0 - close], &[], 5_000.0);
-        assert_eq!(
-            kinds(&sections),
-            vec![(0.0, 2_000.0, Bookmark), (2_000.0, 5_000.0, Bookmark)]
-        );
+        assert_eq!(kinds(&sections), vec![(0.0, 2_000.0, Bookmark), (2_000.0, 5_000.0, Bookmark)]);
         // Exactly MIN_CYCLE_MS apart stays split.
         let sections = section_regions(&[1_000.0, 1_000.0 + MIN_CYCLE_MS], &[], 5_000.0);
         assert_eq!(sections.len(), 3);
         // No section is ever shorter than a valid cycle.
         let marks: Vec<f64> = (0..200).map(|i| i as f64 * 3.7).collect();
         let sections = section_regions(&marks, &[(100.0, 104.0)], 1_000.0);
-        assert!(
-            sections.iter().all(|s| s.end - s.start >= MIN_CYCLE_MS),
-            "{sections:?}"
-        );
+        assert!(sections.iter().all(|s| s.end - s.start >= MIN_CYCLE_MS), "{sections:?}");
         assert_eq!(sections.first().map(|s| s.start), Some(0.0));
         assert_eq!(sections.last().map(|s| s.end), Some(1_000.0));
         assert!(sections.windows(2).all(|w| w[0].end == w[1].start));
@@ -248,21 +181,10 @@ mod tests {
         // A kiai shorter than a cycle gets no section of its own: its end merges into the next
         // boundary, and the merged section's middle lies outside the kiai, so it is a Bookmark.
         let sections = section_regions(&[], &[(2_000.0, 2_000.0 + short)], 5_000.0);
-        assert_eq!(
-            kinds(&sections),
-            vec![(0.0, 2_000.0, Lead), (2_000.0, 5_000.0, Bookmark)]
-        );
+        assert_eq!(kinds(&sections), vec![(0.0, 2_000.0, Lead), (2_000.0, 5_000.0, Bookmark)]);
         // A short kiai right before a bookmark: the kiai end merges away, the bookmark stays.
-        let sections =
-            section_regions(&[2_000.0 + MIN_CYCLE_MS], &[(2_000.0, 2_000.0 + short)], 5_000.0);
-        assert_eq!(
-            kinds(&sections),
-            vec![
-                (0.0, 2_000.0, Lead),
-                (2_000.0, 2_000.0 + MIN_CYCLE_MS, Bookmark),
-                (2_000.0 + MIN_CYCLE_MS, 5_000.0, Bookmark)
-            ]
-        );
+        let sections = section_regions(&[2_000.0 + MIN_CYCLE_MS], &[(2_000.0, 2_000.0 + short)], 5_000.0);
+        assert_eq!(kinds(&sections), vec![(0.0, 2_000.0, Lead), (2_000.0, 2_000.0 + MIN_CYCLE_MS, Bookmark), (2_000.0 + MIN_CYCLE_MS, 5_000.0, Bookmark)]);
     }
 
     #[test]
@@ -270,26 +192,13 @@ mod tests {
         use SectionKind::*;
         // A kiai running past the end is cut at the end; a bookmark past the end is dropped.
         let sections = section_regions(&[9_000.0, 15_000.0], &[(6_000.0, 20_000.0)], 10_000.0);
-        assert_eq!(
-            kinds(&sections),
-            vec![
-                (0.0, 6_000.0, Lead),
-                (6_000.0, 9_000.0, Kiai),
-                (9_000.0, 10_000.0, Kiai)
-            ]
-        );
+        assert_eq!(kinds(&sections), vec![(0.0, 6_000.0, Lead), (6_000.0, 9_000.0, Kiai), (9_000.0, 10_000.0, Kiai)]);
         // A kiai starting after the end is dropped.
         let sections = section_regions(&[4_000.0], &[(12_000.0, 14_000.0)], 10_000.0);
-        assert_eq!(
-            kinds(&sections),
-            vec![(0.0, 4_000.0, Lead), (4_000.0, 10_000.0, Bookmark)]
-        );
+        assert_eq!(kinds(&sections), vec![(0.0, 4_000.0, Lead), (4_000.0, 10_000.0, Bookmark)]);
         // A negative bookmark clamps to zero, so the first section starts on it.
         let sections = section_regions(&[-500.0, 4_000.0], &[], 10_000.0);
-        assert_eq!(
-            kinds(&sections),
-            vec![(0.0, 4_000.0, Bookmark), (4_000.0, 10_000.0, Bookmark)]
-        );
+        assert_eq!(kinds(&sections), vec![(0.0, 4_000.0, Bookmark), (4_000.0, 10_000.0, Bookmark)]);
     }
 
     // Application-level tests on a copied map in a scratch folder.
@@ -302,14 +211,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("Artist - Song (m) [Hard].osu");
         std::fs::write(&path, MAP).unwrap();
-        let mut app = Application::create(
-            Preferences::default(),
-            false,
-            None,
-            None,
-            false,
-            scratch.path("data"),
-        );
+        let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
         open(&mut app, &path);
         (scratch, path, app)
     }
@@ -335,40 +237,16 @@ mod tests {
         assert_eq!(app.duration_ms(), 10_000.0);
         assert_eq!(
             kinds(&app.overview_sections()),
-            vec![
-                (0.0, 1_000.0, Lead),
-                (1_000.0, 2_000.0, Bookmark),
-                (2_000.0, 4_000.0, Kiai),
-                (4_000.0, 6_000.0, Bookmark),
-                (6_000.0, 10_000.0, Bookmark),
-            ]
+            vec![(0.0, 1_000.0, Lead), (1_000.0, 2_000.0, Bookmark), (2_000.0, 4_000.0, Kiai), (4_000.0, 6_000.0, Bookmark), (6_000.0, 10_000.0, Bookmark),]
         );
-        app.song = Some(Arc::new(AudioClip {
-            samples: vec![0.0; 48_000 * 20],
-            channels: 1,
-            sample_rate: 48_000,
-        }));
+        app.song = Some(Arc::new(AudioClip { samples: vec![0.0; 48_000 * 20], channels: 1, sample_rate: 48_000 }));
         assert_eq!(app.duration_ms(), 20_000.0);
         let sections = app.overview_sections();
-        assert_eq!(
-            sections.last().map(|s| (s.start, s.end)),
-            Some((6_000.0, 20_000.0))
-        );
+        assert_eq!(sections.last().map(|s| (s.start, s.end)), Some((6_000.0, 20_000.0)));
         assert_eq!(sections.len(), 5);
         // A song shorter than the bookmarks drops them.
-        app.song = Some(Arc::new(AudioClip {
-            samples: vec![0.0; 48_000 * 3],
-            channels: 1,
-            sample_rate: 48_000,
-        }));
-        assert_eq!(
-            kinds(&app.overview_sections()),
-            vec![
-                (0.0, 1_000.0, Lead),
-                (1_000.0, 2_000.0, Bookmark),
-                (2_000.0, 3_000.0, Kiai)
-            ]
-        );
+        app.song = Some(Arc::new(AudioClip { samples: vec![0.0; 48_000 * 3], channels: 1, sample_rate: 48_000 }));
+        assert_eq!(kinds(&app.overview_sections()), vec![(0.0, 1_000.0, Lead), (1_000.0, 2_000.0, Bookmark), (2_000.0, 3_000.0, Kiai)]);
     }
 
     #[test]
@@ -377,18 +255,12 @@ mod tests {
         app.set_locators(0.0, 500.0, false);
         let section = app.overview_sections()[2];
         assert_eq!(app.set_cycle_to_section(section.start, section.end), Ok(()));
-        assert_eq!(
-            (app.locator_left(), app.locator_right(), app.cycle_enabled()),
-            (2_000.0, 4_000.0, true)
-        );
+        assert_eq!((app.locator_left(), app.locator_right(), app.cycle_enabled()), (2_000.0, 4_000.0, true));
         // A second double-click on the same section is still a success.
         assert_eq!(app.set_cycle_to_section(section.start, section.end), Ok(()));
         // No snap: an off-grid time is kept exactly; past the end clamps to the song length.
         assert_eq!(app.set_cycle_to_section(1_234.5, 99_999.0), Ok(()));
-        assert_eq!(
-            (app.locator_left(), app.locator_right()),
-            (1_234.5, app.duration_ms())
-        );
+        assert_eq!((app.locator_left(), app.locator_right()), (1_234.5, app.duration_ms()));
     }
 
     #[test]
@@ -396,8 +268,7 @@ mod tests {
         let (_scratch, _path, mut app) = open_map("sections-refuse");
         app.set_locators(0.0, 500.0, false);
         let before = (app.locator_left(), app.locator_right(), app.cycle_enabled());
-        let unchanged =
-            |app: &Application| (app.locator_left(), app.locator_right(), app.cycle_enabled());
+        let unchanged = |app: &Application| (app.locator_left(), app.locator_right(), app.cycle_enabled());
 
         app.busy = true;
         let err = app.set_cycle_to_section(2_000.0, 4_000.0).unwrap_err();
@@ -411,9 +282,7 @@ mod tests {
         app.busy = false;
         app.set_locators(0.0, 500.0, false);
 
-        let err = app
-            .set_cycle_to_section(2_000.0, 2_000.0 + MIN_CYCLE_MS / 2.0)
-            .unwrap_err();
+        let err = app.set_cycle_to_section(2_000.0, 2_000.0 + MIN_CYCLE_MS / 2.0).unwrap_err();
         assert!(err.contains("short"), "{err}");
         assert_eq!(unchanged(&app), before);
         // Too short only after clamping to the song length.
@@ -429,14 +298,7 @@ mod tests {
     #[test]
     fn set_cycle_to_section_refuses_with_no_document() {
         let scratch = Scratch::new("sections-no-doc");
-        let mut app = Application::create(
-            Preferences::default(),
-            false,
-            None,
-            None,
-            false,
-            scratch.path("data"),
-        );
+        let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
         assert!(app.overview_sections().is_empty());
         let err = app.set_cycle_to_section(0.0, 1_000.0).unwrap_err();
         assert!(err.contains("map"), "{err}");
@@ -450,19 +312,12 @@ mod tests {
         let sections = app.overview_sections();
         assert_eq!(sections.len(), 5, "the loop below must set real cycles: {sections:?}");
         for section in sections {
-            app.set_cycle_to_section(section.start, section.end)
-                .unwrap();
+            app.set_cycle_to_section(section.start, section.end).unwrap();
             app.poll();
         }
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().modified().unwrap(),
-            modified
-        );
-        assert!(
-            !app.is_dirty(),
-            "the cycle is session state, not a map edit"
-        );
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), modified);
+        assert!(!app.is_dirty(), "the cycle is session state, not a map edit");
     }
 
     #[test]

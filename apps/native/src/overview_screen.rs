@@ -16,10 +16,10 @@ pub(crate) mod volume_header;
 pub(crate) mod volume_lane;
 
 use crate::Native;
-use rows::{region_colors, status_note, tier_colors};
 use dawsu_application::Application;
 use dawsu_application::mapset_overview::{DiffSummary, RowStatus, rounded_stars, sr_tier};
 use eframe::egui::{self, Rect, Sense, pos2, vec2};
+use rows::{region_colors, status_note, tier_colors};
 use std::path::{Path, PathBuf};
 
 /// The free key that goes between the Overview and the editor (no default keymap binding).
@@ -58,7 +58,10 @@ pub(crate) struct PendingOpen {
 /// What the screen asks of `Native`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Ask {
-    Open { path: PathBuf, ms: f64 },
+    Open {
+        path: PathBuf,
+        ms: f64,
+    },
     /// A volume curve gesture, undo or redo (P3-05 S6); never the document.
     Curve(volume_lane::Act),
     /// Group editing or the reviewed Write (P3-05 S7); never the document.
@@ -66,9 +69,15 @@ pub(crate) enum Ask {
     /// Plays only this difficulty (`None`: the open one again; P3-04 S5). Never the document.
     Solo(Option<PathBuf>),
     /// Puts a song section's start 10 % in from the left; the playhead stays (OD3-A).
-    SectionScroll { start: f64, duration: f64 },
+    SectionScroll {
+        start: f64,
+        duration: f64,
+    },
     /// Sets the Cycle region to a song section (session state, never the document).
-    SectionCycle { start: f64, end: f64 },
+    SectionCycle {
+        start: f64,
+        end: f64,
+    },
 }
 
 /// The screen's state (native only, never in `Application`).
@@ -186,7 +195,12 @@ impl Native {
             return;
         }
         if self.app.is_busy() {
-            crate::toasts::show(crate::toasts::Input { tone: "warning", title: "Busy".into(), body: "Wait for the current job to finish, then open the difficulty again.".into(), ..Default::default() });
+            crate::toasts::show(crate::toasts::Input {
+                tone: "warning",
+                title: "Busy".into(),
+                body: "Wait for the current job to finish, then open the difficulty again.".into(),
+                ..Default::default()
+            });
             self.overview.pending = None;
             return;
         }
@@ -224,10 +238,15 @@ impl Native {
         {
             ask = Some(Ask::Open { path: row.path.clone(), ms: self.app.visual_position_ms() });
         }
-        let presses: Vec<_> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
-            egui::Event::Key { key, pressed: true, modifiers, .. } => crate::input::chord(*key, *modifiers),
-            _ => None,
-        }).collect());
+        let presses: Vec<_> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key { key, pressed: true, modifiers, .. } => crate::input::chord(*key, *modifiers),
+                    _ => None,
+                })
+                .collect()
+        });
         for chord in presses {
             // The editor's zoom keys (keymap `zoomIn` / `zoomOut`) zoom the Overview here.
             // Undo and Redo reach only the volume curves here (P3-05 S6), never the document.
@@ -250,7 +269,11 @@ impl Native {
                 v.set_zoom(v.zoom * factor);
                 continue;
             }
-            let safe = self.app.keymap().commands_for(chord.combination()).any(|id| matches!(id, "play" | "stop" | "save" | "open" | "help" | "importOsz" | "toggleGroupEditing"));
+            let safe = self
+                .app
+                .keymap()
+                .commands_for(chord.combination())
+                .any(|id| matches!(id, "play" | "stop" | "save" | "open" | "help" | "importOsz" | "toggleGroupEditing"));
             if safe {
                 self.app.key(chord);
             }
@@ -260,7 +283,10 @@ impl Native {
 
     /// Draws the screen in the central panel and runs its asks.
     pub(crate) fn show_overview(&mut self, ui: &mut egui::Ui, keys: Option<Ask>) {
-        let (asked, actions) = egui::CentralPanel::default().frame(egui::Frame::new().fill(crate::theme::palette().canvas)).show(ui, |ui| show(ui, &mut self.app, &mut self.overview, &mut self.follow)).inner;
+        let (asked, actions) = egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(crate::theme::palette().canvas))
+            .show(ui, |ui| show(ui, &mut self.app, &mut self.overview, &mut self.follow))
+            .inner;
         // The editor's ruler actions, applied as the editor applies them (`editor_screen`).
         for action in actions {
             match action {
@@ -304,7 +330,12 @@ fn openable(row: &DiffSummary) -> bool {
 /// and its divider, the difficulty rows and the info strip. Returns its ask and the editor's ruler
 /// actions; `follow` is the editor's playhead follow, with the editor's own Follow, Centre and
 /// Return on stop buttons in the header (they only change preferences, never the map).
-pub(crate) fn show(ui: &mut egui::Ui, app: &mut Application, st: &mut State, follow: &mut crate::follow_ui::FollowState) -> (Option<Ask>, Vec<crate::timeline::Action>) {
+pub(crate) fn show(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    st: &mut State,
+    follow: &mut crate::follow_ui::FollowState,
+) -> (Option<Ask>, Vec<crate::timeline::Action>) {
     let ctx = ui.ctx().clone();
     let shared = rows::state(&ctx);
     let mut tex = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -315,7 +346,11 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut Application, st: &mut State, fol
     st.hits.retain(|path| ov.rows.iter().any(|r| &r.path == path));
     volume_lane::retain(&mut st.vol, |path| ov.rows.iter().any(|r| r.path == path));
     let anchor = app.document().map(|d| d.path.clone());
-    let anchor_name = ov.rows.iter().find(|r| Some(&r.path) == anchor.as_ref()).map_or_else(|| anchor.as_ref().and_then(|a| a.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), |r| r.version.clone());
+    let anchor_name = ov
+        .rows
+        .iter()
+        .find(|r| Some(&r.path) == anchor.as_ref())
+        .map_or_else(|| anchor.as_ref().and_then(|a| a.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), |r| r.version.clone());
     let selected = st.selected.as_ref().and_then(|s| ov.rows.iter().find(|r| &r.path == s));
     let mut ask = None;
     let mut inline = true;
@@ -339,7 +374,11 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut Application, st: &mut State, fol
         ui.label(egui::RichText::new("Kiai").size(11.0).color(p.secondary));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let can = selected.is_some_and(openable);
-            if ui.add_enabled(can, egui::Button::new("Open in editor")).on_hover_text("Open the selected difficulty in the editor (Enter)").on_disabled_hover_text("Select a difficulty first").clicked()
+            if ui
+                .add_enabled(can, egui::Button::new("Open in editor"))
+                .on_hover_text("Open the selected difficulty in the editor (Enter)")
+                .on_disabled_hover_text("Select a difficulty first")
+                .clicked()
                 && let Some(row) = selected
             {
                 ask = Some(Ask::Open { path: row.path.clone(), ms: app.visual_position_ms() });
@@ -385,12 +424,16 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut Application, st: &mut State, fol
     }
     let duration = tex.duration(app, ov.revision);
     let playhead = app.visual_position_ms();
-    egui::Panel::bottom("overview-info").exact_size(INFO_H).frame(egui::Frame::new().fill(p.hover).inner_margin(egui::Margin::symmetric(12, 0))).show(ui, |ui| {
-        ui.horizontal_centered(|ui| {
-            let text = selected.map_or_else(|| "Select a difficulty to see its hits and volume".to_string(), |row| info_text(row, st.hits.sorted(row), playhead));
-            ui.label(egui::RichText::new(text).size(11.0).color(p.secondary));
-        });
-    });
+    egui::Panel::bottom("overview-info").exact_size(INFO_H).frame(egui::Frame::new().fill(p.hover).inner_margin(egui::Margin::symmetric(12, 0))).show(
+        ui,
+        |ui| {
+            ui.horizontal_centered(|ui| {
+                let text =
+                    selected.map_or_else(|| "Select a difficulty to see its hits and volume".to_string(), |row| info_text(row, st.hits.sorted(row), playhead));
+                ui.label(egui::RichText::new(text).size(11.0).color(p.secondary));
+            });
+        },
+    );
     // Shift + wheel over the ruler and lanes scrolls the view sideways.
     let lanes = Rect::from_min_max(pos2(ui.max_rect().left() + HEADER_W, ui.cursor().top()), ui.max_rect().max);
     let lane_w = (ui.available_width() - HEADER_W).max(0.0);
@@ -504,7 +547,13 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
     let solo = listen::s_button(ui, cx.app, rect, diff, cx.anchor == Some(&diff.path));
     let badge = Rect::from_min_size(pos2(rect.left() + 12.0 + listen::S_SIZE, rect.center().y - 10.0), vec2(46.0, 20.0));
     painter.rect_filled(badge, 3.0, fill);
-    painter.text(badge.center(), egui::Align2::CENTER_CENTER, stars.map_or_else(|| "–".to_string(), |s| format!("{s:.2}★")), egui::FontId::proportional(11.0), ink);
+    painter.text(
+        badge.center(),
+        egui::Align2::CENTER_CENTER,
+        stars.map_or_else(|| "–".to_string(), |s| format!("{s:.2}★")),
+        egui::FontId::proportional(11.0),
+        ink,
+    );
     let text_right = rect.left() + HEADER_W - 8.0;
     let mut name_right = text_right;
     if is_master {
@@ -518,17 +567,24 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
     // The `Vol` toggle (P3-05 S6) at the header's bottom right; the detail line stops before it.
     let detail_right = if volume_lane::supported(diff) { volume_lane::toggle(ui, rect, diff, &mut st.vol).left() - 4.0 } else { text_right };
     // The hit count first, so a long mapper name never hides it (the Master row too).
-    clip(detail_right).text(pos2(badge.right() + 6.0, rect.bottom() - 14.0), egui::Align2::LEFT_CENTER, header_detail(diff), egui::FontId::proportional(11.0), p.secondary);
+    clip(detail_right).text(
+        pos2(badge.right() + 6.0, rect.bottom() - 14.0),
+        egui::Align2::LEFT_CENTER,
+        header_detail(diff),
+        egui::FontId::proportional(11.0),
+        p.secondary,
+    );
     let hits = st.hits.sorted(diff);
     match &diff.status {
         RowStatus::Ready => {
-            let (region_fill, rim) = if is_master { (p.warning.gamma_multiply(rows::REGION_ALPHA), p.warning) } else { region_colors(sr_tier(stars)) };
+            let (region_fill, rim) = if is_master { rows::master_region_colors(&p) } else { region_colors(sr_tier(stars), &p) };
+            let rim = egui::Stroke::new(if is_master { rows::MASTER_RIM_W } else { 1.0 }, rim);
             let lane_painter = painter.with_clip_rect(lane.intersect(painter.clip_rect()));
             let inside = paint_region(&lane_painter, lane, &m, region_fill, rim);
             // The editor's grid lines through the row, under the hits.
             crate::grid::paint_lines(&lane_painter, lane, cx.grid, lane.left(), &p);
             // One crisp mesh per row, painted live (R-OVX-REGIONS fix round).
-            let (mesh, drawn) = rows::row_mesh(tex.marks(diff), inside, &m, ui.ctx().pixels_per_point(), st.view.zoom);
+            let (mesh, drawn) = rows::row_mesh(tex.marks(diff), inside, &m, ui.ctx().pixels_per_point(), st.view.zoom, rows::guide_color(&p));
             if !mesh.is_empty() {
                 lane_painter.add(egui::Shape::mesh(mesh));
             }
@@ -536,7 +592,13 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
         }
         status => {
             crate::grid::paint_lines(&painter, lane, cx.grid, lane.left(), &p);
-            painter.text(pos2(rect.left() + HEADER_W + 8.0, rect.center().y), egui::Align2::LEFT_CENTER, status_note(status), egui::FontId::proportional(11.0), p.muted);
+            painter.text(
+                pos2(rect.left() + HEADER_W + 8.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                status_note(status),
+                egui::FontId::proportional(11.0),
+                p.muted,
+            );
         }
     }
     if cx.anchor == Some(&diff.path) {
@@ -546,7 +608,10 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
         painter.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(2.0, p.accent), egui::StrokeKind::Inside);
     }
     // Hover inspect: the nearest hit within 6 px names its time and volume.
-    let near = response.hover_pos().filter(|at| at.x >= lane.left() && m.valid()).and_then(|at| view::nearest(hits, m.ms_at(at.x), f64::from(view::HOVER_PX) * m.ms_per_px()));
+    let near = response
+        .hover_pos()
+        .filter(|at| at.x >= lane.left() && m.valid())
+        .and_then(|at| view::nearest(hits, m.ms_at(at.x), f64::from(view::HOVER_PX) * m.ms_per_px()));
     let response = match near {
         Some(hit) if openable(diff) => {
             response.show_tooltip_text(hover_text(hit));
@@ -571,16 +636,17 @@ pub(crate) fn header_detail(diff: &DiffSummary) -> String {
 }
 
 /// The row's region (R-OVX-REGIONS): the song from start to end as a rounded block, `fill` with a
-/// 1 px `rim` (`region_colors`). Returns the region's inside (the lanes' height).
-fn paint_region(painter: &egui::Painter, lane: Rect, m: &view::Mapping, fill: egui::Color32, rim: egui::Color32) -> Rect {
+/// `rim` (`region_colors`, `master_region_colors`). Returns the region's inside (the lanes' height).
+fn paint_region(painter: &egui::Painter, lane: Rect, m: &view::Mapping, fill: egui::Color32, rim: egui::Stroke) -> Rect {
     let top = lane.top() + REGION_INSET;
     let bottom = lane.bottom() - REGION_INSET;
-    let inside = Rect::from_min_max(pos2(lane.left(), top + 1.0), pos2(lane.right(), bottom - 1.0));
+    // The lanes stay off the rim, so no mark sits on it (the Master rim is 2 px).
+    let inside = Rect::from_min_max(pos2(lane.left(), top + rim.width), pos2(lane.right(), bottom - rim.width));
     if !m.valid() {
         return inside;
     }
     let region = Rect::from_min_max(pos2(m.x_of(0.0), top), pos2(m.x_of(m.duration), bottom));
-    painter.rect(region, 4.0, fill, egui::Stroke::new(1.0, rim), egui::StrokeKind::Inside);
+    painter.rect(region, 4.0, fill, rim, egui::StrokeKind::Inside);
     inside
 }
 

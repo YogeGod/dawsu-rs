@@ -76,21 +76,37 @@ pub fn paint_row_hits(
     let vis_max_ms = view.ms_of(right - time_left + radius);
     let lo = row.hits_ms.partition_point(|&ms| ms < vis_min_ms);
     let hi = row.hits_ms.partition_point(|&ms| ms <= vis_max_ms);
-    let marks = column_marks(&row.hits_ms, &row.volumes, &row.selected, &row.hit_colors, lo..hi, view.ms_per_px, |ms| problem_times.contains(&(ms.round() as i64)));
+    let marks =
+        column_marks(&row.hits_ms, &row.volumes, &row.selected, &row.hit_colors, lo..hi, view.ms_per_px, |ms| problem_times.contains(&(ms.round() as i64)));
     for mark in marks {
         let x = time_left + view.x_of(mark.ms);
         let (colour, custom_fill) = crate::event_color::resolve_hitsound_fill(row.muted, mark.volume, row.colour.as_deref(), mark.rgb);
-        let stroke = if mark.selected {
-            Stroke::new(2.0, Color32::WHITE)
-        } else if mark.problem {
-            Stroke::new(2.0, Color32::from_rgb(0xe8, 0x6b, 0x72))
-        } else {
-            Stroke::NONE
-        };
+        let (stroke, ring) = mark_strokes(mark.selected, mark.problem);
+        // A selected hit with a problem keeps its red ring just outside the white edge (UX review L6).
+        if let Some(ring) = ring {
+            batch.push(x, mid, radius + RING_GAP, height + RING_GAP, Color32::TRANSPARENT, ring);
+        }
         batch.push(x, mid, radius, height, colour, stroke);
         if custom_fill && let Some(vol) = mark.volume {
             custom_vol_bars.push((x, mid, top, vol));
         }
+    }
+}
+
+/// The red of a problem hit's edge.
+const PROBLEM_RED: Color32 = Color32::from_rgb(0xe8, 0x6b, 0x72);
+/// How far outside a selected diamond a problem ring sits, in px.
+const RING_GAP: f32 = 2.5;
+
+/// A diamond's edge, and the separate ring outside it, for a hit that is `selected` and/or has a
+/// `problem`: selected is white, a problem red; both keep both, so a selection never hides a problem.
+fn mark_strokes(selected: bool, problem: bool) -> (Stroke, Option<Stroke>) {
+    let red = Stroke::new(2.0, PROBLEM_RED);
+    match (selected, problem) {
+        (true, true) => (Stroke::new(2.0, Color32::WHITE), Some(red)),
+        (true, false) => (Stroke::new(2.0, Color32::WHITE), None),
+        (false, true) => (red, None),
+        (false, false) => (Stroke::NONE, None),
     }
 }
 
@@ -103,7 +119,17 @@ fn diamond_size(ms_per_px: f64, row_h: f32) -> (f32, f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Mark, column_marks, diamond_size};
+    use super::{Mark, column_marks, diamond_size, mark_strokes};
+
+    #[test]
+    fn a_selected_problem_hit_shows_both_the_white_edge_and_the_red_ring() {
+        let (edge, ring) = mark_strokes(true, true);
+        assert_eq!(edge.color, Color32::WHITE);
+        assert_eq!(ring.map(|r| r.color), Some(Color32::from_rgb(0xe8, 0x6b, 0x72)), "the problem stays visible");
+        assert_eq!(mark_strokes(true, false).1, None);
+        assert_eq!(mark_strokes(false, true), (Stroke::new(2.0, Color32::from_rgb(0xe8, 0x6b, 0x72)), None));
+        assert_eq!(mark_strokes(false, false), (Stroke::NONE, None));
+    }
 
     #[test]
     fn diamonds_keep_their_ratio_at_every_zoom_and_lane_height() {
