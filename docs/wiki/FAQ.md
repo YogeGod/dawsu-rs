@@ -4,7 +4,7 @@
 
 ## Does dawsu! modify my `.osu` files when I open them?
 
-No. Opening a difficulty only reads it into memory. Nothing is written to your mapset until you press **Save** (`Ctrl+S`), apply changes across all difficulties in **Shared Base**, or run **Export** (**File → Export…**) with **Write to: Mapset (with backups)**. Before overwriting any `.osu` file, dawsu! snapshots/backs up originals outside your mapset folder and leaves unedited lines byte-identical.
+No. Opening a difficulty only reads it into memory. Nothing is written to your mapset until you press **Save** (`Ctrl+S`), apply changes across all difficulties in **Shared Base**, or run **Export** (**File → Export…**) with **Into the mapset** picked as the destination. Before overwriting any `.osu` file, dawsu! snapshots/backs up originals outside your mapset folder and leaves unedited lines byte-identical.
 
 ## How can I try dawsu! without risking my maps?
 
@@ -36,7 +36,7 @@ Editing individual hit volumes (or dragging bars in the timeline's **Volume** pa
 
 ## What is the pre-write read-back check in Export?
 
-Before **Export** overwrites any mapset file or writes a **Hitsound-only folder**, dawsu! runs a 4-part pre-write read-back check (re-parse round-trip, structure check, compiled object/envelope preservation, and sample resolution). If anything fails, export is blocked and **Read-back check failed — Export blocked** explains which difficulty and timestamp failed.
+Before **Export** overwrites any mapset file or writes a **Hitsound-only folder**, dawsu! runs a 4-part pre-write read-back check (**Valid .osu file**, **Hit objects & red lines**, **Hitsounds & volumes**, and **Sample files**). If anything fails, export is blocked and **Read-back check failed — Export blocked** explains which difficulty and timestamp failed.
 
 ## Does AI drum stem separation upload my music anywhere?
 
@@ -56,7 +56,7 @@ By default, dawsu! checks GitHub Releases quietly when it launches (you can togg
 
 ## Can I switch between osu! editor shortcuts and DAW shortcuts?
 
-Yes — open **Preferences → General** (or **Preferences → Shortcuts**) to switch between **osu! editor controls** and **DAW-like keys** anytime, rebind individual commands, or press `Ctrl+K` to run any action from the Command Palette.
+Yes — open **Preferences → General** (or **Preferences → Shortcuts**) to switch between **osu! editor controls** and **DAW-like keys** anytime, rebind individual commands, or press `Ctrl+K` (**View → Command palette…**) to run any action from the command palette.
 
 ## Is macOS or Linux supported yet?
 

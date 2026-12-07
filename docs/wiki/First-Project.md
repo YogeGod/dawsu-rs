@@ -10,9 +10,10 @@ This walkthrough takes you through a complete hitsounding session in **dawsu!**,
 2. To experiment with zero risk, click **Try practice mapset** on the Start screen. This opens a temporary 2-difficulty sandbox (`dawsu! Studio - dawsu! Demo Track [Hard]` and `[Normal]`) with a backing song and three samples (`drum-hitnormal.wav`, `drum-hitclap.wav`, `soft-hitwhistle.wav`) — it never touches your real maps, recent list, or backups.
 3. To work on your own mapset instead:
    - Click any mapset in **Songs folder** on the Start screen to open the intake card, or drag and drop a `.osu`, `.osz`, or mapset folder anywhere onto the window, or use **Open map…** / **Import .osz…** / **Open from osu!**.
-   - Choose one of the three intake paths:
-     - **Start a dedicated `[Hitsounds]` diff → Custom samples only:** Starts blank with `0` lanes so you only see the `.wav` files you add or drop in.
-     - **Start a dedicated `[Hitsounds]` diff → 12 osu! default lanes:** Starts blank with osu!'s 12 default skin sounds pre-organized in Drum Map order.
+   - Choose one of the four intake paths:
+     - **Start a dedicated [Hitsounds] diff → Custom samples only:** Starts blank with `0` lanes so you only see the `.wav` files you add or drop in.
+     - **Start a dedicated [Hitsounds] diff → 12 osu! default lanes:** Starts blank with osu!'s 12 default skin sounds pre-organized in Drum Map order.
+     - **Start a dedicated [Hitsounds] diff → Drum VST3 kit:** Starts a blank `[Hitsounds]` diff ready for a drum plugin and builds the full kit map for it.
      - **Or edit a difficulty directly:** Opens an existing osu!standard difficulty with **Objects** snap and its existing sample lanes.
 
 > [!TIP]
@@ -26,7 +27,7 @@ This walkthrough takes you through a complete hitsounding session in **dawsu!**,
 - **Slow down tricky passages:** Use the bottom-left speed buttons (**25%**, **50%**, **75%**, **100%**, **125%**, **150%**) to slow down or speed up playback. Toggle **Pitch** to keep the song's original pitch while slowed down.
 - **Object lines & Map preview:** The `Song · objects` row shows the song waveform with gameplay circles, sliders, and spinners directly over your lanes. In the Inspector on the left, **Map Preview** renders the beatmap in sync with the playhead (toggle in **View → Map preview** or pop it out with **Open in its own window**).
 - **Isolate drums while listening:** Click **+ Stem** on the `Song · objects` row (or **Playback → Separate drums (AI)…**) to generate a local CPU drum stem, then press `T` anytime to flip between the full song and drums only.
-- **Overview & snap:** Drag across the **Objects overview** strip at the bottom to jump anywhere in the song. On the top ribbon, switch **Snap** between **Grid** (beat divisions `1/1`–`1/16`, plus `1/5`, `1/7`, `1/9`, `1/12`, `1/64`, and `2/1`–`4/1` in the `▾` menu) and **Objects** (snaps directly onto hit objects).
+- **Overview & snap:** Drag across the **Objects overview** strip at the bottom to jump anywhere in the song. On the top ribbon, the **Snap** slider steps through `1/1`, `1/2`, `1/3`, `1/4`, `1/6`, `1/8`, `1/12`, and `1/16`, and the **Grid** / **Objects** button switches between the beat grid and snapping directly onto hit objects. The `▾` menu beside it has **Snap mode** (**Grid**, **Grid relative**, **Objects**), a **Beat** field where you type any snap up to `64` on either side (such as `1/5`, `1/7`, or `2/1`), and **Triplets**.
 
 ## 3. Place, Tap & Edit Hitsounds
 
@@ -34,9 +35,9 @@ Every sample file in your mapset appears as a timeline lane grouped under `Norma
 
 - **Draw hits:** Pick **Draw** (`3` in DAW-like keys, `2` in osu! editor controls, or hold `Alt` while using **Select**) and click or drag across a lane to snap hits onto the grid or objects.
 - **Right-click / More tools (`▾`):** Switch among all seven tools — **Select**, **Draw**, **Erase**, **Mute**, **Grab**, **Range**, and **Ramp**.
-- **Tap hits live:** Press `Numpad 1–9` anytime to trigger visible lanes 1–9, or arm **Tap record (`A–L / Numpad 1–9`)** via **Playback** (or the round Record button in the transport bar) and tap along while playing — each take commits as a single `Ctrl+Z` Undo step.
+- **Tap hits live:** Arm **Playback → Tap record (A–L / Numpad 1–9)** (or the round Record button in the transport bar), press `Space` to play, and tap the home-row keys `A`–`L` to hit visible lanes 1–9 (`;` taps lane 10). Click Record again to commit the take as a single `Ctrl+Z` Undo step.
 - **Manage lanes & samples:**
-  - Browse **Mapset** or **Library** samples in the left **Browser** panel, preview them, and click **+ Add as lane** or drag a sample directly onto a lane header.
+  - Open the **Side Panel** on the right (**View → Side Panel**). Its **Media** tab browses the **Mapset Folder** or your **Hitsound Library**. Click a sample to hear it, then click **Select** to give the active lane that sound or **+ Import** to add it as a new lane, or drag a sample directly onto a lane.
   - Right-click any lane header (or press `Shift+F10`) to **Rename…**, **Replace sample…**, set **Lane color…**, **Add numbered layer**, **Clone as next numbered variant**, **Alternate selected hits with next lane**, or **Delete lane…**.
   - Filter to only lanes that contain hits with **View → Used lanes only**, or collapse numbered variations under their base lane with **View → Collapse sample layers**.
 
@@ -45,9 +46,9 @@ Every sample file in your mapset appears as a timeline lane grouped under `Norma
 
 ## 4. Balance Volumes & Refine Selections
 
-- **Volume lane:** Drag bars up or down in the **Volume** tab below the timeline to adjust hit volumes, or switch the **Ramp** shape dropdown (**Linear**, **Ease in**, **Ease out**, **S-curve**) and drag a smooth volume ramp across hits.
+- **Volume lane:** Drag bars up or down in the **Volume** tab below the timeline (**View → Volume and Mixer**) to adjust hit volumes, or pick the **Ramp** tool, choose a shape in the dropdown below the tabs (**Linear**, **Ease in**, **Ease out**, **S-curve**), and drag a smooth volume ramp across hits.
 - **Mixer:** Switch the bottom panel tab from **Volume** to **Mixer** for per-lane **M** (Mute), **S** (Solo), gain faders, and live peak meters alongside the **Song**, **Hitsounds**, and **Master output** buses.
-- **Selection Inspector:** Select one or more hits to adjust **Start** time, **Volume** slider, sample set (`Normal | Soft | Drum`), additions (`W | F | C`), and **Slider body sounds** (slide/tick sample set, whistle on slide, whistle sample set, body/head volume).
+- **Selection Inspector:** Select one or more hits to adjust **Start** time, the **Vol** slider, sample set (`Normal | Soft | Drum`), additions (`W | F | C`), and **Slider body sounds** (**Slide & tick set**, **Whistle on slide**, **Whistle set**, **Body volume**).
 - **Edit tools:** Use **Edit → Quantize…**, **Repeat…**, **Edit range…**, and **Scale by volume…**. Keep **Protect hitnormals from deletion** on when you want to prevent accidentally erasing base hitnormals.
 
 ## 5. Save Safely & Move Across Difficulties
