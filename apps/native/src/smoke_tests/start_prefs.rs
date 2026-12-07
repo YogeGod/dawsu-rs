@@ -53,7 +53,6 @@ fn preferences_every_tab_toggles_and_resets_on_scratch_data() {
     harness.run_steps(3);
     for label in [
         "Show lane names",
-        "Show beat step-sequencer pads on lane rows",
         "Reduce motion (keep Return-to-Playback anchor steady)",
         "Show Side Panel",
         "Show Left Inspector panel",

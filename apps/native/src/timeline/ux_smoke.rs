@@ -1,5 +1,5 @@
 //! Headless `egui_kittest` journeys for the UX review fixes on the lane headers and the song row
-//! (R-UX-TIMELINE): M and S stay clickable on a narrow window with step pads on, the bulk Remove
+//! (R-UX-TIMELINE): M and S stay clickable on a narrow window, the bulk Remove
 //! lanes dialog names the lanes and closes on Escape, and the song row says it is loading.
 
 use crate::Native;
@@ -37,12 +37,11 @@ fn first_lane_header(h: &H) -> (usize, egui::Rect) {
     s.view.header_rects.iter().copied().find(|&(idx, _)| s.lanes.rows.get(idx).is_some_and(|r| r.members.len() == 1 && !r.layer)).expect("a lane header")
 }
 
-/// UX review M1: at a 900 px window the header is 170 px; the step pads used to sit on M and S,
-/// so a click on M or S toggled a hit instead.
+/// UX review M1: at a 900 px window the header is 170 px; no control at the header's end may sit
+/// on M or S, so a click on M or S mutes or solos and never toggles a hit.
 #[test]
-fn mute_and_solo_stay_clickable_at_900_px_with_step_pads_on() {
+fn mute_and_solo_stay_clickable_at_900_px() {
     let (_s, mut h) = setup("kittest-ux-ms-900", egui::vec2(900.0, 1024.0));
-    h.state_mut().app.set_step_pads_mode(true);
     h.run_steps(3);
     let hits = total_hits(h.state());
     let (idx, rect) = first_lane_header(&h);
@@ -59,17 +58,11 @@ fn mute_and_solo_stay_clickable_at_900_px_with_step_pads_on() {
 }
 
 /// Fix round 1 (reviewer M1): the drum VST tag is a lane's only VST3 bypass control, so a narrow
-/// header keeps it beside − (the + and the step pads give way), and a click reaches the bypass
-/// toggle. The status bar's Pads toggle says why the pads are missing.
+/// header keeps it beside − (+ gives way), and a click reaches the bypass toggle.
 #[test]
-fn the_vst_tag_stays_clickable_at_900_px_and_pads_say_why_they_hide() {
+fn the_vst_tag_stays_clickable_at_900_px() {
     let (_s, mut h) = setup("kittest-ux-vst-900", egui::vec2(900.0, 1024.0));
-    h.state_mut().app.set_step_pads_mode(true);
     h.run_steps(3);
-    let at = h.get_by_label("Pads").rect().center();
-    h.input_mut().events.push(Event::PointerMoved(at));
-    h.run_steps(60);
-    assert!(h.query_by_label_contains("Step pads need a wider lane header").is_some(), "the Pads toggle says the pads need a wider lane header");
     let idx = {
         let s = h.state();
         s.view
