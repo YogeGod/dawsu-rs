@@ -4,6 +4,9 @@
 use dawsu_application::{Application, PlacementView, SaveSetError, SoundSetLibrary, view::SceneSnapshot};
 use eframe::egui::{self, RichText};
 
+/// What Reset in the placement window does (`reset_sound_set_placement`).
+const RESET_TIP: &str = "Put the sounds you edited by hand back as the set placed them (Ctrl+Z undoes this)";
+
 #[derive(Default)]
 pub struct SoundSets {
     place_open: bool,
@@ -262,7 +265,10 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                                 && next_gain != view.gain
                             {
                                 match app.set_sound_set_placement_gain(id, next_gain) {
-                                    Ok(()) => state.placement = app.sound_set_placement(id).ok(),
+                                    Ok(()) => {
+                                        state.error = None;
+                                        state.placement = app.sound_set_placement(id).ok();
+                                    }
                                     Err(error) => state.error = Some(error),
                                 }
                             }
@@ -280,15 +286,17 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                         match app.update_sound_set(&view.set_id) {
                             Ok(()) => {
                                 crate::toasts::show(crate::toasts::Input { tone: "success", title: "Sound set updated".into(), ..Default::default() });
+                                state.error = None;
                                 state.placement_gain_draft = None;
                                 state.placement = app.sound_set_placement(id).ok();
                             }
                             Err(error) => state.error = Some(error),
                         }
                     }
-                    if crate::chrome::secondary_button(ui, "Reset", true).clicked() {
+                    if crate::chrome::secondary_button(ui, "Reset", true).on_hover_text(RESET_TIP).clicked() {
                         match app.reset_sound_set_placement(id) {
                             Ok(()) => {
+                                state.error = None;
                                 state.placement_gain_draft = None;
                                 state.placement = app.sound_set_placement(id).ok();
                             }
@@ -350,5 +358,91 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
         if !open {
             let _ = app.answer_sound_set_prompt(&prompt.set_id, false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::smoke_tests::{CTRL, build_harness, open_copied_map, replace_focused_text, step_until};
+    use dawsu_test_support::Scratch;
+    use eframe::egui;
+    use egui_kittest::kittest::Queryable;
+    use std::fs;
+    use std::time::Duration;
+
+    const MAP: &str = "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nSampleSet: Normal\nMode: 0\n\n[Metadata]\nTitle:Sets\nArtist:dawsu!\nCreator:Tests\nVersion:Sets\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,70,1,0\n\n[HitObjects]\n256,192,1000,1,10,0:0:0:0:\n";
+
+    /// A short 16-bit mono 44.1 kHz PCM `.wav` a sound set can copy from the skin.
+    fn wav() -> Vec<u8> {
+        let data: Vec<u8> = (0..64).flat_map(|i: i16| ((i % 16) * 1000).to_le_bytes()).collect();
+        let mut out = b"RIFF".to_vec();
+        out.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x44\xac\0\0\x88\x58\x01\0\x02\0\x10\0data");
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&data);
+        out
+    }
+
+    /// R-UX-SHAREDBASE-SETS L8: a step that works clears the last error in the placement window,
+    /// and Reset says what it does.
+    #[test]
+    fn kittest_placement_window_clears_an_old_error_when_reset_works() {
+        let scratch = Scratch::new("kittest-sound-set-error");
+        let mapset = scratch.path("mapset");
+        fs::create_dir_all(&mapset).unwrap();
+        let map = mapset.join("dawsu! - Sets (Tests) [Sets].osu");
+        fs::write(&map, MAP).unwrap();
+        let (skin, library) = (scratch.path("skin"), scratch.path("library"));
+        fs::create_dir_all(&skin).unwrap();
+        fs::create_dir_all(&library).unwrap();
+        for bank in ["normal", "soft", "drum"] {
+            for sound in ["hitnormal", "hitwhistle", "hitfinish", "hitclap"] {
+                fs::write(skin.join(format!("{bank}-{sound}.wav")), wav()).unwrap();
+            }
+        }
+        let mut harness = build_harness(&scratch);
+        open_copied_map(&mut harness, map);
+        harness.state_mut().app.update_preferences(|p| {
+            p.hitsound_library = Some(library.clone());
+            p.default_samples = skin.clone();
+        });
+        let click = |harness: &mut egui_kittest::Harness<'_, crate::Native>, label: &str| {
+            harness.query_all_by_label(label).last().unwrap_or_else(|| panic!("missing {label:?}")).click();
+            harness.run_steps(3);
+        };
+
+        // Save the selection as a set and place it at 2 s.
+        harness.key_press_modifiers(CTRL, egui::Key::A);
+        harness.run_steps(2);
+        harness.state_mut().sound_sets.open_save();
+        harness.run_steps(3);
+        harness.query_all_by_role(egui::accesskit::Role::TextInput).last().expect("name field").click();
+        harness.run_steps(2);
+        replace_focused_text(&mut harness, "Kick and clap");
+        click(&mut harness, "Save");
+        assert!(!harness.state().sound_sets.modal(), "save closes the window (error: {:?})", harness.state().sound_sets.error);
+        {
+            let native = harness.state_mut();
+            native.sound_sets.open_place(&native.app);
+        }
+        step_until(&mut harness, Duration::from_secs(5), |n| n.app.sound_set_library().is_ok_and(|l| !l.reading && !l.sets.is_empty()));
+        harness.run_steps(3);
+        click(&mut harness, "Refresh");
+        harness.state_mut().app.seek(2000.0);
+        harness.run_steps(2);
+        click(&mut harness, "Place");
+        step_until(&mut harness, Duration::from_secs(5), |n| !n.app.is_busy() && n.scene.as_ref().is_some_and(|s| s.placement.is_some()));
+
+        // An error from an earlier step goes away once Reset works.
+        {
+            let native = harness.state_mut();
+            native.sound_sets.open_placement(&native.app, native.scene.as_ref());
+            native.sound_sets.error = Some("An earlier step failed.".into());
+        }
+        harness.run_steps(3);
+        assert!(harness.query_by_label("An earlier step failed.").is_some());
+        click(&mut harness, "Reset");
+        assert!(harness.query_by_label("An earlier step failed.").is_none(), "Reset worked, so the old error is gone");
+        assert_eq!(super::RESET_TIP, "Put the sounds you edited by hand back as the set placed them (Ctrl+Z undoes this)");
     }
 }

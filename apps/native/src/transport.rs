@@ -248,12 +248,45 @@ pub fn show(
                     };
                     cell(ui, &tempo, "BPM", 12.0, p.text);
                     cell(ui, &meter, "TIME", 12.0, p.text);
-                    cell(ui, selection.unwrap_or("No selection"), "SELECTION", 13.0, if selection.is_some() { p.text } else { p.disabled });
+                    match selection {
+                        Some(stamp) => {
+                            chrome_divider(ui);
+                            selection_cell(ui, stamp);
+                        }
+                        None => cell(ui, "No selection", "SELECTION", 13.0, p.disabled),
+                    }
                     ui.add_space(0.0);
                 });
             });
         });
     });
+}
+
+/// The readout's SELECTION cell: a frameless button that copies the full modding timestamp and
+/// says so in a toast (IDEA-8).
+fn selection_cell(ui: &mut egui::Ui, stamp: &str) {
+    let p = crate::theme::palette();
+    let shown = short_stamp(stamp);
+    let value = ui
+        .vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.spacing_mut().button_padding = egui::Vec2::ZERO;
+            ui.add_space(2.0);
+            let value = ui.add(egui::Button::new(RichText::new(&shown).size(13.0).color(p.text)).frame(false));
+            ui.add(egui::Label::new(RichText::new("SELECTION").size(11.0).color(p.muted)).extend());
+            value
+        })
+        .inner;
+    let tip = if shown == stamp { format!("Click to copy {stamp} for a mod post") } else { format!("{stamp}\nClick to copy it for a mod post") };
+    if value.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {
+        ui.ctx().copy_text(stamp.to_string());
+        crate::toasts::show(copy_toast(stamp));
+    }
+}
+
+/// The toast after the SELECTION cell copied a modding timestamp.
+fn copy_toast(stamp: &str) -> crate::toasts::Input {
+    crate::toasts::Input { tone: "success", title: format!("Copied {stamp}"), body: "Paste it into your mod post.".into(), ..Default::default() }
 }
 
 /// The readout's 1 × 22 px dividers (`#2b2b30`).
@@ -262,9 +295,26 @@ fn chrome_divider(ui: &mut egui::Ui) {
     ui.painter().rect_filled(rect, 0.0, crate::theme::palette().border);
 }
 
-/// `osuTimestamp`: the time as osu!'s editor writes it, `00:29:582 -`.
-pub fn osu_timestamp(ms: f64) -> String {
-    format!("{} -", clock(ms).replacen('.', ":", 1))
+/// The selection's modding timestamp as the readout shows it: a long combo list is cut after the
+/// last whole number that fits, `00:42:123 (1,2,3,…) -`. Copy takes the full text.
+pub fn short_stamp(stamp: &str) -> String {
+    const LIMIT: usize = 28;
+    let (Some(open), Some(list)) = (stamp.find(" ("), stamp.strip_suffix(") -")) else {
+        return stamp.to_string();
+    };
+    if stamp.chars().count() <= LIMIT {
+        return stamp.to_string();
+    }
+    let mut kept = String::new();
+    for number in list[open + 2..].split(',') {
+        // `time (` + kept + `number,` + `…) -`
+        if !kept.is_empty() && open + 2 + kept.len() + number.len() + 1 + 4 > LIMIT {
+            break;
+        }
+        kept.push_str(number);
+        kept.push(',');
+    }
+    format!("{} ({kept}…) -", &stamp[..open])
 }
 
 /// True while the readout holds typed text, so Space types a space instead of playing.
@@ -313,6 +363,45 @@ mod tests {
         for (ms, text) in CLOCK_CASES {
             assert_eq!(clock(ms), text, "{ms} ms");
         }
+    }
+
+    /// IDEA-8: a copied modding timestamp, combo list included, reads back to the same ms.
+    #[test]
+    fn parse_time_reads_a_modding_timestamp_back() {
+        use dawsu_application::presentation::modding_timestamp;
+        for (ms, combos) in [(42_123.0, &[1u32, 2][..]), (29_582.0, &[][..]), (61_005.0, &[3][..]), (3_599_999.0, &[1, 2, 3, 4][..])] {
+            assert_eq!(parse_time(&modding_timestamp(ms, combos)), Some(ms), "{ms} {combos:?}");
+        }
+    }
+
+    #[test]
+    fn a_long_combo_list_is_cut_in_the_readout_only() {
+        assert_eq!(short_stamp("00:42:123 (1,2) -"), "00:42:123 (1,2) -");
+        assert_eq!(short_stamp("00:42:123 -"), "00:42:123 -");
+        let long = "00:42:123 (1,2,3,4,5,6,7,8,9,10,11,12) -";
+        let shown = short_stamp(long);
+        assert_eq!(shown, "00:42:123 (1,2,3,4,5,6,…) -");
+        assert!(shown.chars().count() <= 28);
+    }
+
+    /// IDEA-8 fix round 1: the SELECTION cell is a button that copies the full stamp and says so.
+    #[test]
+    fn clicking_the_selection_cell_copies_the_stamp_and_shows_a_toast() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let stamp = "00:42:123 (1,2) -";
+        let mut stack = crate::toasts::Stack::default();
+        let mut harness = egui_kittest::Harness::new_ui(|ui| {
+            selection_cell(ui, stamp);
+            stack.ui(ui.ctx());
+        });
+        let cell = harness.get_by_label(stamp);
+        assert_eq!(cell.accesskit_node().role(), eframe::egui::accesskit::Role::Button);
+        cell.click();
+        harness.step();
+        let copied = harness.output().platform_output.commands.iter().any(|c| matches!(c, eframe::egui::OutputCommand::CopyText(text) if text == stamp));
+        assert!(copied, "the click copies the full stamp");
+        harness.run_steps(2);
+        assert!(harness.query_by_label(&format!("Copied {stamp}")).is_some(), "the click shows a toast");
     }
 
     /// Recorded from the original: `parseTime` in ui/src/lib/transport.js, run with Node (2026-11-29).

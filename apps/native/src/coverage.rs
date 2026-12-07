@@ -140,17 +140,23 @@ pub fn step_playhead(app: &mut dawsu_application::Application, scene: &SceneSnap
     }
 }
 
+/// The Coverage section's badge. It names coverage, because the Objects bar's "N issues" also
+/// counts conflicts and is a different number.
+pub fn badge_text(count: usize) -> String {
+    match count {
+        0 => "All clear".into(),
+        1 => "1 coverage issue".into(),
+        n => format!("{n} coverage issues"),
+    }
+}
+
 /// The Inspector's Coverage section: a badge, the counts, the filter chips, Prev and Next, and the
 /// issues (the one under the playhead marked); a row moves the playhead to its issue.
 pub fn show(ui: &mut egui::Ui, app: &mut dawsu_application::Application, scene: &SceneSnapshot, chosen: &mut Filter) {
     let p = &crate::theme::palette();
     let summary = normalize(&scene.coverage, &moments(scene));
     let count = summary.issues.len();
-    let badge = match count {
-        0 => RichText::new("All clear").color(p.play),
-        1 => RichText::new("1 issue").color(p.warning),
-        n => RichText::new(format!("{n} issues")).color(p.warning),
-    };
+    let badge = RichText::new(badge_text(count)).color(if count == 0 { p.play } else { p.warning });
     let tip = format!("{} covered, {} empty, {} orphaned", summary.matched, summary.empty, summary.orphaned);
     let state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), ui.make_persistent_id("coverage-review"), false);
     state
@@ -220,6 +226,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut dawsu_application::Application, scene: 
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    /// R-UX-SHAREDBASE-SETS L5: the Coverage badge never reads like the Objects bar's issue count.
+    #[test]
+    fn the_coverage_badge_names_coverage() {
+        assert_eq!([badge_text(0), badge_text(1), badge_text(3)], ["All clear", "1 coverage issue", "3 coverage issues"]);
+    }
 
     fn id(issue: &Issue) -> String {
         format!("{}:{}", if issue.empty { "empty" } else { "orphaned" }, issue.index)
