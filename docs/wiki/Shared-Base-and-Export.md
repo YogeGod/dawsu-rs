@@ -34,7 +34,7 @@ Pick the **Rule**, the **Lane**, and its settings, then click **Add rule**:
 
 Switch to the **Volume** tab to shape loudness across your song without creating extra mixed `.wav` files:
 
-- Until you click a difficulty tab at the top of the Shared Base window, the curve is shared by the whole mapset. Click a difficulty tab to give that difficulty its own curve.
+- Until you click a difficulty tab at the top of the **Shared Base layer** window, the curve is shared by the whole mapset. Click a difficulty tab to give that difficulty its own curve.
 - Click the graph (or set **Volume %** and click **Add point at the playhead**) to add a point. Each point either holds its volume until the next one (**Step**) or ramps to it (**Ramp**). **Delete** removes a point and **Clear curve** removes them all.
 - On export, dawsu! writes only `[TimingPoints]` green lines — zero extra sample files are generated for section volume changes.
 
