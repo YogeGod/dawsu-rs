@@ -35,11 +35,11 @@ dawsu! keeps its data in one data folder on your computer:
 - **Windows:** `%LOCALAPPDATA%\dawsu-rs` (usually `C:\Users\<you>\AppData\Local\dawsu-rs`)
 - **macOS and Linux:** `$XDG_DATA_HOME/dawsu` when that is set, otherwise `~/.local/share/dawsu`
 
-It holds your settings (`preferences.json`), backups made before each save, Shared Base data, projects and sessions, recovery copies of unsaved work, your saved Drum Map library and sample presets, cached stems and the + Stem model, downloaded updates, and crash logs. **Preferences › Updates › Open crash logs folder** opens this folder.
+It holds your settings (`preferences.json`), backups made before each save, Shared Base data, projects and sessions, recovery copies of unsaved work, your saved drum maps (**Drum Map Setup › Drum maps**) and sample presets, cached stems and the + Stem model, downloaded updates, and crash logs. **Preferences › Updates › Open crash logs folder** opens this folder.
 
-One exception: **Try practice mapset** unpacks the built-in practice mapset into a `dawsu-practice` folder in your system temp folder (`%TEMP%` on Windows), so practice edits never mix with your real data.
+One exception: **Try practice mapset** unpacks the built-in practice mapset into a `dawsu-practice` folder in your system temp folder (`%TEMP%` on Windows, usually `$TMPDIR` or `/tmp` on macOS and Linux), so practice edits never mix with your real data. Saves of the practice mapset keep their backups in that folder too, not in the data folder.
 
-**Opening a mapset never edits its files.** dawsu! only writes to your mapset folder when you **Save**, **Export**, **Copy hitsounds** or **Generate hitsound difficulty**, and it keeps a backup in the data folder first.
+**Opening a mapset never edits its files.** dawsu! only writes to your mapset folder when you **Save**, **Export**, **Copy hitsounds** or **Generate hitsound difficulty**, and it keeps a backup in the data folder first (the practice mapset keeps its backup in its own temp folder, see above).
 
 ## How to delete your data
 
@@ -47,4 +47,4 @@ One exception: **Try practice mapset** unpacks the built-in practice mapset into
 2. Open the data folder: `%LOCALAPPDATA%\dawsu-rs` on Windows (paste it into the Explorer address bar), or the macOS/Linux folder named above.
 3. Delete the folder.
 
-This removes your settings, backups, Shared Base data, recovery copies of unsaved work, your saved Drum Map library and sample presets, cached stems and logs. Your maps in the osu! Songs folder are not touched. Uninstalling dawsu! does **not** delete this folder, so delete it by hand if you want it gone. Check first that you no longer need any backup, recovery copy, Drum Map or sample preset in it. The practice mapset in `%TEMP%\dawsu-practice` can be deleted the same way.
+This removes your settings, backups, Shared Base data, recovery copies of unsaved work, your saved drum maps and sample presets, cached stems and logs. Your maps in the osu! Songs folder are not touched. Uninstalling dawsu! does **not** delete this folder, so delete it by hand if you want it gone. Check first that you no longer need any backup, recovery copy, drum map or sample preset in it. The practice mapset and its backups in `%TEMP%\dawsu-practice` (`$TMPDIR/dawsu-practice` or `/tmp/dawsu-practice` on macOS and Linux) can be deleted the same way.
