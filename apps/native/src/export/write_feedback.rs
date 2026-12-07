@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 /// The dry run's answer when its worker stopped without one.
 pub(super) const DRY_RUN_STOPPED: &str = "Could not check for unused files: the check stopped unexpectedly.";
 /// The dry run's answer when the map has no sample record to check against.
-pub(super) const DRY_RUN_NO_RECORD: &str = "Could not check for unused files: dawsu! has no sample record for this map yet.";
+/// A normal state for a map dawsu! never wrote to, so it is shown muted, not as an error.
+pub(super) const DRY_RUN_NO_RECORD: &str = "Nothing to check yet: dawsu! has not written sample files to this map.";
 
 /// A failed action's short footer line; its full message shows wrapped above the footer.
 pub(super) const PREVIEW_FAILED: &str = "Preview did not start. Details above.";

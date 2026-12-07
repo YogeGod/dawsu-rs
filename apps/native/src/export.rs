@@ -1183,7 +1183,8 @@ fn draw_dry_run(
                     });
                 }
                 Some(Err(error)) => {
-                    ui.add(egui::Label::new(RichText::new(error).color(p.error)).wrap_mode(egui::TextWrapMode::Wrap));
+                    let colour = if error == write_feedback::DRY_RUN_NO_RECORD { p.muted } else { p.error };
+                    ui.add(egui::Label::new(RichText::new(error).color(colour)).wrap_mode(egui::TextWrapMode::Wrap));
                 }
                 None => {}
             }

@@ -282,7 +282,12 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
                         drums.sync_app(app);
                         let text = format!("Bounced VST3 drums: staged {} samples across {} hits.", outputs.len(), plan.assignments.len());
                         // A toast as for the keysounds Commit (Q-REV-1), and the status line keeps it.
-                        crate::toasts::show(crate::toasts::Input { tone: "success", title: "Drum kit committed".into(), body: text.clone(), ..Default::default() });
+                        crate::toasts::show(crate::toasts::Input {
+                            tone: "success",
+                            title: "Drum kit committed".into(),
+                            body: text.clone(),
+                            ..Default::default()
+                        });
                         app.set_status_after_plugin_render(text);
                         state.open = false;
                         return;
@@ -540,12 +545,8 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
     spec.show_close = !busy;
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
-            let counts = format!(
-                "{} MIDI notes → {} unique samples ({}% deduplicated)",
-                source as i64,
-                samples.len(),
-                dedup_percent(source, samples.len() as f64)
-            );
+            let counts =
+                format!("{} MIDI notes → {} unique samples ({}% deduplicated)", source as i64, samples.len(), dedup_percent(source, samples.len() as f64));
             // After a setting changes these numbers are the old preview's: say so and dim them.
             if stale {
                 ui.label(RichText::new(format!("{counts} (last preview)")).color(crate::theme::palette().muted));
