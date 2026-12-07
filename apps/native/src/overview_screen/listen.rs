@@ -128,7 +128,17 @@ pub(crate) fn keys(ctx: &egui::Context, app: &Application, selected: Option<&Pat
         ask = ask.or(Some(Ask::Solo(None)));
     }
     if cycle_key {
-        ask = ask.or_else(|| sections_ui::cycle_ask(app, sections));
+        let cycle = sections_ui::cycle_ask(app, sections);
+        if cycle.is_none() {
+            // Else the key looks broken: say why nothing happened.
+            crate::toasts::show(crate::toasts::Input {
+                tone: "info",
+                title: "No section here".into(),
+                body: "Move the playhead into a section (add bookmarks to make sections), then press L.".into(),
+                ..Default::default()
+            });
+        }
+        ask = ask.or(cycle);
     }
     ask
 }

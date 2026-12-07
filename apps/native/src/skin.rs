@@ -183,7 +183,7 @@ impl Skin {
             match loaded {
                 Ok(Ok(images)) => self.textures = images.map(|images| upload(ctx, images)),
                 Ok(Err(error)) => self.error = error,
-                Err(_) => self.error = "The skin could not be loaded.".into(),
+                Err(_) => self.error = "The skin could not be loaded. Pick another skin, or use Browse… to choose its folder.".into(),
             }
         }
         let id = read_pick_cached(&mut self.id);

@@ -115,7 +115,10 @@ impl MidiImport {
                                                 RichText::new("Drums (Ch 10)")
                                                     .size(11.0)
                                                     .family(crate::theme::semi_family())
-                                                    .color(p.accent_text_on(p.panel.blend(tint))),
+                                                    // The chip sits on the row frame over the panel.
+                                                    .color(
+                                                        p.accent_text_on(p.panel.blend(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 6)).blend(tint)),
+                                                    ),
                                             );
                                         });
                                     } else {
@@ -224,8 +227,8 @@ mod tests {
         use crate::smoke_tests::{build_harness, copy_fixture_map, open_copied_map};
         use dawsu_test_support::Scratch;
 
-        // The imported hits' volumes, then whether undo removed them all.
-        let import = |follow: bool| -> (Vec<i32>, bool) {
+        // The imported hits' volumes, whether undo removed them all, and the insert volume.
+        let import = |follow: bool| -> (Vec<i32>, bool, i32) {
             let scratch = Scratch::new(if follow { "midi-velocity-on" } else { "midi-velocity-off" });
             let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Midi Velocity (Tests) [Test].osu");
             let midi = scratch.path("kicks.mid");
@@ -246,15 +249,15 @@ mod tests {
             let outcome = app.apply_midi_import(&options, None).expect("the import runs");
             assert_eq!(outcome.added, 2, "both kicks are added");
             let volumes = imported(app);
+            let insert = app.document().unwrap().composer.insert_volume.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
             app.command("undo");
-            (volumes, imported(app).is_empty())
+            (volumes, imported(app).is_empty(), insert)
         };
-        let (on, on_undone) = import(true);
+        let (on, on_undone, _) = import(true);
         assert_eq!(on, [50, 100], "switch on: velocity 64 is 50%, velocity 127 is 100%");
         assert!(on_undone, "undo removes the imported hits");
-        let (off, off_undone) = import(false);
-        assert_eq!(off.len(), 2, "{off:?}");
-        assert_eq!(off[0], off[1], "switch off: both kicks use the default volume: {off:?}");
+        let (off, off_undone, insert) = import(false);
+        assert_eq!(off, [insert, insert], "switch off: both kicks use the insert volume");
         assert_ne!(off, [50, 100], "switch off: velocity is not used");
         assert!(off_undone, "undo removes the imported hits");
     }

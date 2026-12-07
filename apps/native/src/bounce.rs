@@ -139,7 +139,10 @@ fn footer(
         ui.spinner();
         ui.label(if *cancelling { "Cancelling…" } else { "Rendering…" });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if crate::chrome::secondary_button(ui, "Cancel", !*cancelling).clicked() {
+            // Escape cancels too: the dialog does not close while a render runs, so Escape
+            // stops the render instead of doing nothing.
+            let escape = !*cancelling && ui.input(|i| i.key_pressed(egui::Key::Escape));
+            if crate::chrome::secondary_button(ui, "Cancel", !*cancelling).clicked() || escape {
                 app.bounce_cancel.cancel();
                 *cancelling = true;
             }
@@ -152,7 +155,7 @@ fn footer(
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let commit = crate::chrome::primary_button(ui, commit_label, can_commit);
         let commit = match commit_hover {
-            Some(hover) => commit.on_hover_text(hover),
+            Some(hover) => commit.on_hover_text(hover).on_disabled_hover_text(hover),
             None => commit,
         };
         if commit.clicked() {
@@ -239,7 +242,7 @@ impl KitBounce {
 }
 
 fn kit_error_title(job: Job) -> &'static str {
-    if job == Job::Render { "Bounce preview" } else { "Commit to [Hitsounds]" }
+    if job == Job::Render { "Render preview" } else { "Commit to [Hitsounds]" }
 }
 
 pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, state: &mut KitBounce) {
@@ -277,11 +280,15 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
                     }
                     Ok(dawsu_application::DrumVstBounceOutcome::Rendered { plan, outputs }) => {
                         drums.sync_app(app);
-                        app.set_status_after_plugin_render(format!(
-                            "Bounced VST3 drums: staged {} samples across {} hits.",
-                            outputs.len(),
-                            plan.assignments.len()
-                        ));
+                        let text = format!("Bounced VST3 drums: staged {} samples across {} hits.", outputs.len(), plan.assignments.len());
+                        // A toast as for the keysounds Commit (Q-REV-1), and the status line keeps it.
+                        crate::toasts::show(crate::toasts::Input {
+                            tone: "success",
+                            title: "Drum kit committed".into(),
+                            body: text.clone(),
+                            ..Default::default()
+                        });
+                        app.set_status_after_plugin_render(text);
                         state.open = false;
                         return;
                     }
@@ -373,6 +380,9 @@ pub struct KeyBounce {
     previewed: Option<KeySettings>,
     /// Cancel was pressed on the running render.
     cancelling: bool,
+    /// The `[Keysounds]` file the last finished preview named, shown while a new render runs or
+    /// after one fails (the backend names it only in a finished preview).
+    last_target: Option<(String, Target)>,
 }
 
 /// What Commit finds at the `[Keysounds]` file.
@@ -401,6 +411,7 @@ impl Default for KeyBounce {
             job: None,
             previewed: None,
             cancelling: false,
+            last_target: None,
         }
     }
 }
@@ -456,7 +467,7 @@ pub fn generated_text(generated: &Value) -> Option<String> {
 }
 
 fn keys_error_title(job: Job) -> &'static str {
-    if job == Job::Render { "Bounce preview" } else { "Commit to [Keysounds]" }
+    if job == Job::Render { "Render preview" } else { "Commit to [Keysounds]" }
 }
 
 pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate::roll::Roll, state: &mut KeyBounce) {
@@ -490,6 +501,9 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
                         if job == Job::Render {
                             state.preview = answer.get("bouncePreview").cloned();
                             state.previewed = Some(state.settings());
+                            if let Some(target) = state.preview.as_ref().and_then(keysounds_target) {
+                                state.last_target = Some(target);
+                            }
                         } else {
                             tell_generated(app, &answer["generated"]);
                             state.open = false;
@@ -520,7 +534,7 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
     let preview = state.preview.clone().unwrap_or_default();
     let samples = preview["samples"].as_array().unwrap_or(&empty);
     let source = preview["sourceNotes"].as_f64().unwrap_or(0.0);
-    let target = keysounds_target(&preview);
+    let target = keysounds_target(&preview).or_else(|| state.last_target.clone());
     let mut audition = Vec::new();
     let mut open = true;
     let mut spec = crate::chrome::ModalSpec::new("bounce-keys", "Bounce & Deduplicate Keysounds", 620.0);
@@ -531,12 +545,14 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
     spec.show_close = !busy;
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
-            ui.label(format!(
-                "{} MIDI notes → {} unique samples ({}% deduplicated)",
-                source as i64,
-                samples.len(),
-                dedup_percent(source, samples.len() as f64)
-            ));
+            let counts =
+                format!("{} MIDI notes → {} unique samples ({}% deduplicated)", source as i64, samples.len(), dedup_percent(source, samples.len() as f64));
+            // After a setting changes these numbers are the old preview's: say so and dim them.
+            if stale {
+                ui.label(RichText::new(format!("{counts} (last preview)")).color(crate::theme::palette().muted));
+            } else {
+                ui.label(counts);
+            }
             ui.columns(2, |cols| {
                 cols[0].add_enabled_ui(!busy, |ui| {
                     ui.horizontal(|ui| {
@@ -579,7 +595,11 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
             let label = format!("Commit {n} {} to [Keysounds] →", if n == 1 { "Keysound" } else { "Keysounds" });
             let is_open = matches!(target, Some((_, Target::IsOpen)));
             let can_commit = n > 0 && state.previewed == Some(state.settings()) && !is_open;
-            let hover = target.as_ref().map(|(name, target)| if *target == Target::New { format!("Writes {name}") } else { format!("Replaces {name}") });
+            let hover = target.as_ref().map(|(name, target)| match target {
+                Target::New => format!("Writes {name}"),
+                Target::Replaces => format!("Replaces {name}"),
+                Target::IsOpen => format!("Commit is blocked: {name} is the open difficulty. Open another difficulty to commit."),
+            });
             match footer(ui, app, busy, &mut state.cancelling, &label, can_commit, hover.as_deref()) {
                 Some(Ask::Render) => state.job = Some((Job::Render, false)),
                 Some(Ask::Commit) => state.job = Some((Job::Commit, false)),
@@ -743,10 +763,12 @@ mod tests {
         harness.run_steps(2);
         assert!(disabled(&harness, label), "the preview was rendered with other settings");
         assert!(harness.query_by_label_contains("render the preview again").is_some(), "the dialog says why Commit is off");
+        assert!(harness.query_by_label_contains("(last preview)").is_some(), "the old counts say they are the last preview's");
         // Back to the rendered settings: the preview stands for them again.
         harness.state_mut().key_bounce.velocity_buckets = 4;
         harness.run_steps(2);
         assert!(!disabled(&harness, label));
+        assert!(harness.query_by_label_contains("(last preview)").is_none());
     }
 
     #[test]
@@ -797,5 +819,22 @@ mod tests {
         assert!(harness.state().key_bounce.cancelling, "Cancel was clicked");
         assert!(harness.state().app.bounce_cancel.is_cancelled(), "Cancel stops the running bounce");
         assert!(harness.query_by_label_contains("Cancelling").is_some());
+    }
+
+    #[test]
+    fn kittest_escape_cancels_a_running_render() {
+        let scratch = Scratch::new("bounce-keys-escape");
+        let mut harness = harness_with_keysounds_diff(&scratch);
+        {
+            let state = &mut harness.state_mut().key_bounce;
+            state.open = true;
+            state.job = Some((Job::Render, true));
+        }
+        harness.run_steps(4);
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        assert!(harness.state().key_bounce.open, "the dialog stays open while the render stops");
+        assert!(harness.state().key_bounce.cancelling, "Escape starts Cancel");
+        assert!(harness.state().app.bounce_cancel.is_cancelled(), "Escape stops the running bounce");
     }
 }

@@ -7,6 +7,12 @@ use dawsu_foundation::SongTime;
 use dawsu_hitsounding::Place;
 use std::time::{Duration, Instant};
 
+impl Application {
+    /// The mode Group editing turns on in, for the toggle command and the Overview's Group switch:
+    /// Relative never replaces another row's curve.
+    pub const GROUP_EDITING_START: dawsu_hitsounding::volume_group::GroupMode = dawsu_hitsounding::volume_group::GroupMode::Relative;
+}
+
 fn can_edit(app: &Application) -> bool {
     app.document().is_some() && !app.busy && !app.is_stroke_open()
 }
@@ -783,7 +789,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         areas::HS_VOLUME,
         |a| {
             let group = a.volume_curves().group();
-            a.set_group_editing(group.xor(Some(dawsu_hitsounding::volume_group::GroupMode::Relative)));
+            a.set_group_editing(group.xor(Some(Application::GROUP_EDITING_START)));
             Ok(())
         },
         None,

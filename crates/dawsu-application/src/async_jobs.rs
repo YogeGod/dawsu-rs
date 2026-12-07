@@ -342,7 +342,7 @@ impl Application {
         };
         let _ = file_name;
         let out_path = folder.join(&plan.file_name);
-        if !preview_only && out_path == open_path {
+        if !preview_only && crate::keysound_ops::same_file_name(&out_path, &open_path) {
             return Err("Cannot overwrite the currently open difficulty with [Keysounds].".into());
         }
         let is_ogg = settings.sample_extension.eq_ignore_ascii_case("ogg");
@@ -365,7 +365,8 @@ impl Application {
                 if preview_only {
                     let mut preview = build_keysounds_preview_value(&plan, raw_clips, base_bytes, apply_batch_norm, is_ogg, &cancel)?;
                     // The `[Keysounds]` file Commit writes and what is there (PL-FINDING-48).
-                    preview["targetFile"] = json!({ "name": plan.file_name, "exists": out_path.exists(), "isOpen": out_path == open_path });
+                    preview["targetFile"] =
+                        json!({ "name": plan.file_name, "exists": out_path.exists(), "isOpen": crate::keysound_ops::same_file_name(&out_path, &open_path) });
                     Ok(KeysoundsBounceWorkerDone::Preview { generation, preview, newly_loaded_sf })
                 } else {
                     let mut plan = plan;
@@ -684,6 +685,13 @@ fn prepare_sound_manifest_job_safe(app: &mut Application, plan: &GeneratePlan) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_open_difficulty_matches_in_any_case() {
+        let open = Path::new("C:/Songs/Map/Artist - Song (Me) [Keysounds].osu");
+        assert!(crate::keysound_ops::same_file_name(open, Path::new("C:/Songs/Map/artist - song (me) [keysounds].osu")));
+        assert!(!crate::keysound_ops::same_file_name(open, Path::new("C:/Songs/Map/Artist - Song (Me) [Hard].osu")));
+    }
     use crate::{ColorSchemePreference, Preferences};
     use dawsu_editor_composer::VolumeScope;
     use dawsu_foundation::SampleIdentity;

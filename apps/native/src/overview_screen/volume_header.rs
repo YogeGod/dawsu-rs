@@ -11,9 +11,8 @@ use dawsu_application::mapset_overview::volume_curves::CurveLoad;
 use dawsu_hitsounding::volume_group::GroupMode;
 use eframe::egui;
 
-/// Group turns on in this mode (the toggle command does the same): Relative never replaces
-/// another row's curve.
-pub(crate) const GROUP_START: GroupMode = GroupMode::Relative;
+/// Group turns on in this mode, the same one the toggle command uses (one place to change it).
+pub(crate) const GROUP_START: GroupMode = dawsu_application::Application::GROUP_EDITING_START;
 
 pub(crate) const GROUP_TIP: &str = "Group editing: an edit on one row also changes the other rows' curves.";
 pub(crate) const ABSOLUTE_TIP: &str = "Absolute: an edit copies this row's whole curve to every row. Undo brings the old curves back.";
@@ -47,7 +46,8 @@ pub(crate) fn write_blocked(app: &Application) -> Option<&'static str> {
     let curves = app.volume_curves();
     if app.is_busy() {
         Some(BUSY_FIRST)
-    } else if curves.load_state() == CurveLoad::Loading {
+    } else if curves.load_state() == CurveLoad::Loading || app.document().is_some_and(|d| d.path.parent() != Some(curves.folder())) {
+        // The same check as the write itself: curves of another folder count as still loading.
         Some(LOADING_FIRST)
     } else if curves.curves().values().all(|c| c.is_empty()) {
         Some(POINT_FIRST)

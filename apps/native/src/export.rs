@@ -899,6 +899,10 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                 Ok(()) => {
                     export.listening_target = Some(target);
                     export.listen_saw_playing = false;
+                    // A Listen that starts clears an earlier Listen error (never another action's).
+                    if export.action_error.as_ref().is_some_and(|(short, _)| *short == LISTEN_FAILED) {
+                        export.action_error = None;
+                    }
                 }
                 Err(error) => export.action_error = Some((LISTEN_FAILED, error)),
             }
@@ -1179,7 +1183,8 @@ fn draw_dry_run(
                     });
                 }
                 Some(Err(error)) => {
-                    ui.add(egui::Label::new(RichText::new(error).color(p.error)).wrap_mode(egui::TextWrapMode::Wrap));
+                    let colour = if error == write_feedback::DRY_RUN_NO_RECORD { p.muted } else { p.error };
+                    ui.add(egui::Label::new(RichText::new(error).color(colour)).wrap_mode(egui::TextWrapMode::Wrap));
                 }
                 None => {}
             }

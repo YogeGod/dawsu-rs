@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
 mod hitsound_only;
+pub(crate) mod published;
 pub(crate) mod volume_curves;
 
 fn default_true() -> bool {
@@ -248,6 +249,10 @@ pub(crate) struct Slot {
     /// The clean-up runs on its own worker and keeps `busy` set until it reports, as the sweep
     /// does: no job, folder watch or reload runs while it moves files.
     cleanup_holds_busy: bool,
+    /// The sample files the running reviewed write puts in the mapset (new mixes and pending
+    /// files). A failed write that keeps some marks those as published too, so the folder watch
+    /// does not take them in as an edit.
+    pub(crate) publishing: Vec<String>,
 }
 
 /// The clean-up's result when its worker stopped without a report.
@@ -1016,8 +1021,9 @@ mod tests {
         }
     }
 
-    /// Waits until the 1 s sample-folder watch has taken in every audio file a write left in the
-    /// mapset: its lanes bump the edit, which would make a preview made before it stale.
+    /// Waits until every audio file a write left in the mapset is in the document's file list.
+    /// A reviewed write marks its own mixes as published, so this usually returns at once; it
+    /// guards against a file the folder watch still has to take in.
     fn settle_folder_watch(app: &mut Application) {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -3067,5 +3073,24 @@ mod tests {
                 assert!(scratch.path(&held).is_file() || listed.contains(&held), "{held}: moved {moved:?}, listed {listed:?}");
             }
         }
+    }
+
+    /// A failed reviewed write that keeps one of its new mixes (a rollback that could not remove
+    /// it) marks that file as published, so the folder watch does not take it in as an edit.
+    #[test]
+    fn a_failed_write_that_keeps_a_mix_marks_it_published() {
+        let map = mapset("export-failed-write-kept-mix");
+        let mut app = opened(&map.source);
+        std::fs::write(map.scratch.path("dawsu-mix-kept.wav"), b"RIFF").unwrap();
+        app.export.publishing = vec!["dawsu-mix-kept.wav".into(), "dawsu-mix-removed.wav".into()];
+        let (send, receive) = mpsc::channel();
+        app.jobs = Some(receive);
+        app.busy = true;
+        send.send(crate::JobResult::Output(Err("Write failed".into()))).unwrap();
+        wait_main(&mut app);
+        let files = &app.document.as_ref().unwrap().files;
+        assert!(files.binary_search(&"dawsu-mix-kept.wav".to_string()).is_ok(), "{files:?}");
+        assert!(files.binary_search(&"dawsu-mix-removed.wav".to_string()).is_err(), "{files:?}");
+        assert!(app.export.publishing.is_empty());
     }
 }

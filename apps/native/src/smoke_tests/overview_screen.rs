@@ -422,6 +422,23 @@ fn overview_keys_never_edit() {
     assert_ne!(history_version(&harness), pasted, "Ctrl+Z undoes in the editor");
 }
 
+/// R-P3-02b-SCR-1a review: another row asked while the first open runs gets the Busy toast, and
+/// the first open still lands in the editor.
+#[test]
+fn another_row_during_an_open_keeps_the_first_open() {
+    let scratch = Scratch::new("ovs-open-other-row");
+    let (mut harness, hard) = open_overview(&scratch);
+    let easy = diff_path(&hard, "Easy");
+    harness.state_mut().overview_open(easy.clone(), 500.0);
+    assert!(harness.state().app.is_busy() || harness.state().app.has_pending_open(), "the first open runs");
+    harness.state_mut().overview_open(diff_path(&hard, "Normal"), 0.0);
+    assert!(harness.state().overview.pending.as_ref().is_some_and(|p| p.path == easy), "the first open stays pending");
+    harness.run_steps(2);
+    assert!(harness.query_by_label_contains("Busy").is_some(), "the second row gets the busy toast");
+    wait_open(&mut harness, &easy);
+    assert_eq!(screen(&harness), Screen::Editor, "the first open still goes on to the editor");
+}
+
 #[test]
 fn second_open_of_the_same_row_keeps_the_first() {
     // Enter twice (or double-click then Enter) while the open runs: one open, it lands in the editor (review M1).

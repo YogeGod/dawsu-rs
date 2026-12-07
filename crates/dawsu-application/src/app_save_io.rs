@@ -1505,6 +1505,7 @@ impl Application {
                 JobResult::Output(result) => match result {
                     Err(e) => {
                         self.export.pending_manifest = None;
+                        self.publish_kept_after_failed_write();
                         if self.export.take_write(&Err(e.clone())) {
                             self.status = "Output did not complete".into();
                         } else {
@@ -1517,17 +1518,7 @@ impl Application {
                         self.export.take_write(&Ok(count));
                         self.pending_published(&published, &[]);
                         // The folder watch skips the new mixes: their clips load here for a listen, with no lane and no edit.
-                        let clips: Vec<(SampleIdentity, Arc<AudioClip>)> = published
-                            .iter()
-                            .filter(|name| !self.samples.contains_key(&SampleIdentity::File(name.to_string())))
-                            .filter_map(|name| {
-                                Some((
-                                    SampleIdentity::File(name.clone()),
-                                    dawsu_audio::decode(&safe_child(self.document.as_ref()?.path.parent()?, name).ok()?).ok()?,
-                                ))
-                            })
-                            .collect();
-                        self.samples.extend(clips);
+                        self.load_published_clips(&published);
                         self.status = format!("Wrote {count} reviewed files with backups");
                         if let Some(warning) = tracking_warning {
                             self.warnings.push(warning);
@@ -2294,6 +2285,8 @@ impl Application {
         self.status = "Writing reviewed output…".into();
         self.bump_view_revision();
         let project_root = self.project_root.clone();
+        let published = crate::export::published::names(&plan); // The folder watch never takes these in as an edit.
+        self.export.publishing = published.clone();
         std::thread::spawn(move || {
             let result = plan.apply(&backups, &|| cancel.load(Ordering::Relaxed)).map(|count| {
                 if let Some(root) = project_root.as_deref() {
@@ -2307,8 +2300,6 @@ impl Application {
                         }
                     }
                 }
-                let mut published = plan.pending_names(); // New mixes too: the folder watch never takes them in as an edit.
-                published.extend(plan.mix_paths().filter_map(|path| path.file_name()?.to_str().map(str::to_owned)));
                 (count, generate_receipt::record(&plan).err(), published, plan.export_index_schema)
             });
             let _ = send.send(JobResult::Output(result));

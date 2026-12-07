@@ -64,6 +64,8 @@ pub struct Roll {
     sustain_off: bool,
     /// The chord check's findings for the chord resolver (report only).
     checks: chord_check::Checks,
+    /// A pitch a check row jumped to: the next frame scrolls its row into view.
+    reveal: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -113,6 +115,7 @@ impl Default for Roll {
             sustain: Vec::new(),
             sustain_off: false,
             checks: Default::default(),
+            reveal: None,
         }
     }
 }
@@ -355,6 +358,9 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
     let view = TimeAxis { start: frame.start_ms, zoom: 1.0 / frame.ms_per_px };
     let pitches = roll.pitches();
     let area = frame.area;
+    if let Some(row) = roll.reveal.take().and_then(|pitch| pitches.iter().position(|p| *p == pitch)) {
+        roll.scroll_y = Some((row as f32 * roll.row_height - area.height() / 2.0).max(0.0));
+    }
     // First sight: the octave around middle C in the middle.
     let scroll = *roll.scroll_y.get_or_insert_with(|| {
         let middle = pitches.iter().position(|p| *p <= 66).unwrap_or(0) as f32;
@@ -564,6 +570,8 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
     for (x0, x1) in sustain_band(&roll.sustain, frame.start_ms, frame.ms_per_px, area.left(), area.right()) {
         let band = Rect::from_min_max(Pos2::new(x0, area.bottom() - SUSTAIN_BAND_PX), Pos2::new(x1, area.bottom()));
         painter.rect_filled(band, 0.0, p.accent.gamma_multiply(if roll.sustain_off { 0.15 } else { 0.5 }));
+        // A solid top edge keeps the band visible over any scheme or note colour; fainter when off.
+        painter.hline(x0..=x1, band.top() + 0.5, Stroke::new(1.0, p.accent.gamma_multiply(if roll.sustain_off { 0.6 } else { 1.0 })));
         ui.interact(band, ui.scope_id().with(("sustain-band", x0 as i32)), egui::Sense::hover()).on_hover_text(if roll.sustain_off {
             "Sustain pedal held (off for this track)"
         } else {
@@ -1261,7 +1269,7 @@ pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll)
     let chord = summary.chord_conflicts.first().cloned();
     let total = summary.chord_conflicts.len();
     let mut open = true;
-    let mut asks = Vec::new();
+    let (mut asks, mut jump) = (Vec::new(), None);
     let frame = egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(10).inner_margin(14).shadow(egui::Shadow {
         offset: [0, 10],
         blur: 28,
@@ -1288,7 +1296,7 @@ pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll)
                 });
             });
             let Some(chord) = chord.as_ref() else {
-                chord_check::list(ui, app, &rows);
+                jump = chord_check::list(ui, &rows);
                 return;
             };
             ui.label(
@@ -1330,8 +1338,11 @@ pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll)
                     open = false;
                 }
             });
-            chord_check::list(ui, app, &rows);
+            jump = chord_check::list(ui, &rows);
         });
+    if let Some(row) = jump {
+        chord_check::jump(roll, app, &row);
+    }
     if !open {
         roll.chords_open = false;
     }

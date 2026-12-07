@@ -67,10 +67,30 @@ mod tests {
         harness.run_steps(3);
         assert!(harness.state().keys_mode);
         assert!(harness.query_by_label(TOOLTIP).is_none(), "no tooltip before hovering");
-        let at = harness.get_by_role_and_label(eframe::egui::accesskit::Role::Button, "Velocity").rect().center();
+        let at = harness.get_by_role_and_label(eframe::egui::accesskit::Role::Tab, "Velocity").rect().center();
         harness.input_mut().events.push(eframe::egui::Event::PointerMoved(at));
         harness.run_steps(40);
         assert!(harness.query_by_label(TOOLTIP).is_some(), "the Velocity tab's tooltip says every hint");
+    }
+
+    /// The painter draws exactly the lines that fit: three, then one, then none, never a cut line.
+    #[test]
+    fn paint_draws_three_then_one_then_no_line() {
+        let ctx = eframe::egui::Context::default();
+        let seg = Rect::from_min_size(Pos2::new(0.0, 100.0), eframe::egui::vec2(120.0, 30.0));
+        for (room, expected) in [(118.0, &LINES[..]), (40.0, &LINES[..1]), (10.0, &[][..])] {
+            let mut out = ctx.run_ui(eframe::egui::RawInput::default(), |ui| paint(ui.painter(), seg, seg.bottom() + room, Color32::WHITE));
+            out.textures_delta.clear();
+            let drawn: Vec<String> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    eframe::egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(drawn, expected.iter().map(|l| l.to_string()).collect::<Vec<_>>(), "room {room}");
+        }
     }
 
     #[test]

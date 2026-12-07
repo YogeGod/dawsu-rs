@@ -20,7 +20,23 @@ pub(super) fn empty_text(query: &str, filters: &[String], hide_offline: bool) ->
 
 /// The line for a Songs folder that cannot be read (missing, not a folder, no access).
 pub(super) fn folder_error_text(folder: &str, error: &str) -> String {
-    format!("Can't read the Songs folder {folder}: {error}")
+    format!("Can't read the Songs folder {folder}: {}", plain_folder_error(error))
+}
+
+/// The OS error in plain words: not found, not a folder or no access; any other error keeps its
+/// text without the `(os error N)` code.
+fn plain_folder_error(error: &str) -> String {
+    let code = error.rsplit_once("(os error ").and_then(|(_, rest)| rest.trim_end_matches(')').parse::<i32>().ok());
+    let lower = error.to_ascii_lowercase();
+    match code {
+        Some(2 | 3) => "not found".into(),
+        Some(5 | 13) => "no access".into(),
+        Some(20 | 267) => "not a folder".into(),
+        _ if lower.contains("not found") || lower.contains("no such file") => "not found".into(),
+        _ if lower.contains("permission denied") || lower.contains("access is denied") => "no access".into(),
+        _ if lower.contains("not a directory") => "not a folder".into(),
+        _ => error.rsplit_once(" (os error ").map_or(error, |(text, _)| text).to_owned(),
+    }
 }
 
 /// No cards: the reason, and Clear filters when filters hide them.
@@ -54,5 +70,20 @@ fn choose_songs_folder(app: &mut Application) {
     } else if let Some(folder) = rfd::FileDialog::new().set_title("osu! Songs folder").pick_folder() {
         app.update_preferences(|p| p.songs_folder = folder);
         app.save_preferences();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_errors_read_in_plain_words() {
+        assert_eq!(plain_folder_error("The system cannot find the path specified. (os error 3)"), "not found");
+        assert_eq!(plain_folder_error("Access is denied. (os error 5)"), "no access");
+        assert_eq!(plain_folder_error("The directory name is invalid. (os error 267)"), "not a folder");
+        assert_eq!(plain_folder_error("Not a directory (os error 20)"), "not a folder");
+        assert_eq!(plain_folder_error("The disk is full. (os error 112)"), "The disk is full.");
+        assert_eq!(folder_error_text("C:/Songs", "No such file or directory"), "Can't read the Songs folder C:/Songs: not found");
     }
 }

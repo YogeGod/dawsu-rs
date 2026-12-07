@@ -1,0 +1,55 @@
+//! The sample files a reviewed write puts in the mapset: marked as published so the folder
+//! watch never takes them in as an edit, and decoded for a listen.
+
+use crate::{Application, output, safe_child};
+use dawsu_foundation::SampleIdentity;
+use std::path::Path;
+
+/// The pending files and mixes a reviewed write puts in the mapset, by file name.
+pub(crate) fn names(plan: &output::WritePlan) -> Vec<String> {
+    let mut published = plan.pending_names();
+    published.extend(plan.mix_paths().filter_map(|path| path.file_name()?.to_str().map(str::to_owned)));
+    published
+}
+
+impl Application {
+    /// A failed write may keep some of its sample files (a rollback that could not remove them):
+    /// those still on disk are marked as published, so the folder watch skips them.
+    pub(crate) fn publish_kept_after_failed_write(&mut self) {
+        let publishing = std::mem::take(&mut self.export.publishing);
+        let root = self.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf));
+        let left: Vec<String> =
+            publishing.into_iter().filter(|name| root.as_deref().is_some_and(|root| safe_child(root, name).is_ok_and(|path| path.is_file()))).collect();
+        // Only the folder listing: a failed write records no sound set as written.
+        if let Some(d) = self.document.as_mut().filter(|_| !left.is_empty()) {
+            d.files.extend(left);
+            d.files.sort();
+            d.files.dedup();
+        }
+    }
+
+    /// Loads the clips of a finished write's new files for a listen, with no lane and no edit.
+    /// A file that cannot be read is named in a warning, so the listen never skips it silently.
+    pub(crate) fn load_published_clips(&mut self, published: &[String]) {
+        self.export.publishing.clear();
+        let root = self.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf));
+        let fresh: Vec<&String> = published.iter().filter(|name| !self.samples.contains_key(&SampleIdentity::File(name.to_string()))).collect();
+        let mut unread = Vec::new();
+        for name in fresh {
+            let clip = root
+                .as_deref()
+                .ok_or_else(|| "no mapset folder".to_string())
+                .and_then(|root| safe_child(root, name))
+                .and_then(|path| dawsu_audio::decode(&path).map_err(|e| e.to_string()));
+            match clip {
+                Ok(clip) => {
+                    self.samples.insert(SampleIdentity::File(name.clone()), clip);
+                }
+                Err(_) => unread.push(name.clone()),
+            }
+        }
+        if !unread.is_empty() {
+            self.warnings.push(format!("Listen skips these new sample files because they could not be read: {}", unread.join(", ")));
+        }
+    }
+}

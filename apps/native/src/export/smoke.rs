@@ -80,6 +80,25 @@ fn a_failed_export_shows_its_full_message_once_with_a_short_footer_line() {
     assert!(harness.query_by_label(super::write_feedback::EXPORT_FAILED).is_some(), "short footer line");
 }
 
+/// R-UX-EXPORT review: a map dawsu! never wrote to has no sample record; the dry run says there
+/// is nothing to check yet, as a normal state.
+#[test]
+fn a_dry_run_on_a_map_never_written_says_nothing_to_check_yet() {
+    let scratch = Scratch::new("kittest-export-dry-run-no-record");
+    let (source, _target) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    click_menu_item(&mut harness, "File", "Export…");
+    harness.run_steps(3);
+    // The answer `plan_sweep_snapshot` gives when the map has no sample record.
+    harness.state_mut().export.dry_run_files = Some(Err(super::write_feedback::DRY_RUN_NO_RECORD.into()));
+    harness.get_by_label("Unused files dry-run").scroll_to_me();
+    harness.run_steps(2);
+    harness.get_by_label("Unused files dry-run").click();
+    harness.run_steps(4);
+    assert!(harness.query_by_label(super::write_feedback::DRY_RUN_NO_RECORD).is_some(), "says there is nothing to check yet");
+}
+
 #[test]
 fn a_dry_run_whose_worker_stops_says_it_could_not_check() {
     let scratch = Scratch::new("kittest-export-dry-run-stopped");
