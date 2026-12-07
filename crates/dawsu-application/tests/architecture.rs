@@ -269,21 +269,11 @@ const LEGACY_MAX_TEST_FILE_LOC: &[(&str, usize)] =
 
 /// Production files that still call raw `fs::write(` (number of calls). Convert them to
 /// `dawsu_foundation::safe_write` and lower or remove the entry; never add new files here.
-const LEGACY_RAW_FS_WRITE: &[(&str, usize)] = &[
-    ("crates/dawsu-application/src/keysound_session.rs", 1),
-    ("crates/dawsu-application/src/midi_import.rs", 1),
-    ("crates/dawsu-application/src/practice.rs", 3),
-];
+const LEGACY_RAW_FS_WRITE: &[(&str, usize)] = &[];
 
 /// Production files that still read `DirEntry::metadata` (number of calls). Switch them to
 /// `entry.file_type()` + live `fs::metadata(&path)`; never add new files here.
-const LEGACY_DIR_ENTRY_METADATA: &[(&str, usize)] = &[
-    ("crates/dawsu-application/src/app_drum_vst.rs", 1),
-    ("crates/dawsu-application/src/keysound_session.rs", 1),
-    ("crates/dawsu-application/src/osu_link.rs", 1),
-    ("crates/dawsu-application/src/pending.rs", 1),
-    ("crates/dawsu-application/src/sound_sets.rs", 2),
-];
+const LEGACY_DIR_ENTRY_METADATA: &[(&str, usize)] = &[];
 
 /// Production files outside `dawsu-foundation` that still strip `\\?\` themselves.
 /// Route them through `dawsu_foundation::path`; never add new files here.

@@ -265,7 +265,7 @@ fn prune_stale_sessions(root: &Path, active_folder: Option<&Path>, max_age: Dura
 
 fn write_wav(path: &Path, samples: &[f32]) -> Result<(), String> {
     let bytes = crate::sample_checks::encode_pcm16_wav(samples, SAMPLE_RATE, 1)?;
-    fs::write(path, bytes).map_err(|e| format!("Writing {}: {e}", path.display()))
+    dawsu_foundation::safe_write::write_new(path, &bytes).map_err(|e| format!("Writing {}: {e}", path.display()))
 }
 
 /// Materializes the bundled synthetic practice mapset inside a fresh `session-*` directory in `root`,
@@ -287,8 +287,10 @@ pub fn materialize_practice_mapset_in(root: &Path, active_folder: Option<&Path>,
 
         let hard_path = session_dir.join(HARD_FILENAME);
         let normal_path = session_dir.join(NORMAL_FILENAME);
-        fs::write(&hard_path, build_osu("Hard", HARD_OBJECTS).as_bytes()).map_err(|e| format!("Writing {}: {e}", hard_path.display()))?;
-        fs::write(&normal_path, build_osu("Normal", NORMAL_OBJECTS).as_bytes()).map_err(|e| format!("Writing {}: {e}", normal_path.display()))?;
+        dawsu_foundation::safe_write::write_new(&hard_path, build_osu("Hard", HARD_OBJECTS).as_bytes())
+            .map_err(|e| format!("Writing {}: {e}", hard_path.display()))?;
+        dawsu_foundation::safe_write::write_new(&normal_path, build_osu("Normal", NORMAL_OBJECTS).as_bytes())
+            .map_err(|e| format!("Writing {}: {e}", normal_path.display()))?;
         Ok(hard_path.canonicalize().unwrap_or(hard_path))
     };
 
