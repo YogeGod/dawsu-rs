@@ -239,8 +239,8 @@ fn resolve_reorder_target(drag: &LaneReorderDrag, geom: &LaneDropGeometry, lanes
 }
 
 /// Returns whether `x` lies in a movable lane header's drag zone (left number/icon strip or
-/// lane name zone, excluding M/S, family fold arrow, VST tag, step pads, and +/- buttons).
-pub fn in_lane_reorder_zone(geom: &LaneDropGeometry, row: &crate::timeline::Row, x: f32, step_pads_mode: bool) -> bool {
+/// lane name zone, excluding M/S, family fold arrow, VST tag, and +/- buttons).
+pub fn in_lane_reorder_zone(geom: &LaneDropGeometry, row: &crate::timeline::Row, x: f32) -> bool {
     if row.layer || row.colour_key.is_empty() || x < geom.outer.left() || x >= geom.time_left {
         return false;
     }
@@ -249,13 +249,12 @@ pub fn in_lane_reorder_zone(geom: &LaneDropGeometry, row: &crate::timeline::Row,
         return true;
     }
     // The painter's own layout (UX review L10), so the zone follows controls that give way.
-    let slots = crate::timeline::header_layout::header_slots(geom.outer.left(), geom.time_left, row, step_pads_mode);
+    let slots = crate::timeline::header_layout::header_slots(geom.outer.left(), geom.time_left, row);
     x >= slots.name_left && x < slots.name_right
 }
 
 /// Starts, updates, paints, and commits vertical lane-header drag-to-reorder.
 /// Returns `true` when an active reorder drag owns the pointer this frame.
-#[expect(clippy::too_many_arguments, reason = "plain inputs from the timeline frame")]
 pub fn handle_lane_reorder(
     ui: &egui::Ui,
     geom: &LaneDropGeometry,
@@ -263,7 +262,6 @@ pub fn handle_lane_reorder(
     drag_state: &mut Option<LaneReorderDrag>,
     enabled: bool,
     drums: bool,
-    step_pads_mode: bool,
     actions: &mut Vec<Action>,
 ) -> bool {
     if !enabled {
@@ -288,7 +286,7 @@ pub fn handle_lane_reorder(
     }
 
     // Begin pending reorder when primary-pressing on a movable lane header's drag zone
-    // (number/tile strip left of M/S, or the lane name zone clear of M/S, fold arrow, VST, pads, +/-).
+    // (number/tile strip left of M/S, or the lane name zone clear of M/S, fold arrow, VST, +/-).
     // Alt+click is reserved for opening the Track Color popover and never starts a reorder drag.
     if drag_state.is_none()
         && pressed
@@ -307,7 +305,7 @@ pub fn handle_lane_reorder(
                 && let Some(&HeaderRow::Lane(lane_idx)) = lanes.header.get(slot)
             {
                 let row = &lanes.rows[lane_idx];
-                if in_lane_reorder_zone(geom, row, p.x, step_pads_mode) {
+                if in_lane_reorder_zone(geom, row, p.x) {
                     *drag_state =
                         Some(LaneReorderDrag { lane_idx, colour_key: row.colour_key.clone(), group: row.group, origin_y: p.y, dragging: false, target: None });
                 }
@@ -502,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn reorder_zone_excludes_family_arrow_vst_tag_and_step_pads() {
+    fn reorder_zone_excludes_family_arrow_vst_tag_and_plus_minus() {
         let geom = LaneDropGeometry {
             timeline: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(800.0, 600.0)),
             outer: Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(800.0, 400.0)),
@@ -516,22 +514,19 @@ mod tests {
         row.family_head = true;
         row.vst = Some(true);
         // Left handle strip (< 60) is draggable; M/S (62..114) is not.
-        assert!(in_lane_reorder_zone(&geom, &row, 20.0, false));
-        assert!(!in_lane_reorder_zone(&geom, &row, 70.0, false));
+        assert!(in_lane_reorder_zone(&geom, &row, 20.0));
+        assert!(!in_lane_reorder_zone(&geom, &row, 70.0));
         // Family fold arrow (120..134) must not start a reorder drag.
-        assert!(!in_lane_reorder_zone(&geom, &row, 126.0, false));
-        // Name zone (134..right-2) is draggable when step pads are off (right = 250-4-22-18-30 = 176).
-        assert!(in_lane_reorder_zone(&geom, &row, 150.0, false));
+        assert!(!in_lane_reorder_zone(&geom, &row, 126.0));
+        // Name zone (134..right-2) is draggable (right = 250-4-22-18-30 = 176).
+        assert!(in_lane_reorder_zone(&geom, &row, 150.0));
         // VST tag (176..206) must not start a reorder drag.
-        assert!(!in_lane_reorder_zone(&geom, &row, 185.0, false));
-        // A VST row at 250 px has no room for the pads beside the tag: they give way (UX review
-        // M1), the name zone stays and the tag stays excluded.
-        assert!(in_lane_reorder_zone(&geom, &row, 150.0, true));
-        assert!(!in_lane_reorder_zone(&geom, &row, 185.0, true));
-        // Without the VST tag the pads fit (right = 250-4-22-18-68 = 138): the step-pad region
-        // must not start a reorder drag.
+        assert!(!in_lane_reorder_zone(&geom, &row, 185.0));
+        // Without the VST tag the name zone grows to the + button (right = 250-4-22-18 = 206):
+        // the name is draggable, + (206..224) and − (224..246) are not.
         row.vst = None;
-        assert!(!in_lane_reorder_zone(&geom, &row, 150.0, true));
-        assert!(in_lane_reorder_zone(&geom, &row, 135.0, true));
+        assert!(in_lane_reorder_zone(&geom, &row, 185.0));
+        assert!(!in_lane_reorder_zone(&geom, &row, 210.0));
+        assert!(!in_lane_reorder_zone(&geom, &row, 230.0));
     }
 }

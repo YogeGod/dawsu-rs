@@ -358,9 +358,6 @@ impl Native {
                             self.stem_window.show();
                         }
                     }
-                    timeline::Action::StepHit { row, ms } => {
-                        self.app.toggle_step_hit(row, ms);
-                    }
                     timeline::Action::DropSample { row, drag } => {
                         let lane = self.scene.as_ref().and_then(|s| s.lanes.get(row)).map(|l| (l.source_key.clone(), l.can_replace));
                         let map = self.app.document().map(|d| d.path.clone());

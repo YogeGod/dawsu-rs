@@ -725,11 +725,6 @@ pub enum Action {
     RampShape(dawsu_editor::volume_ramp::RampShape),
     /// A sample-set folder's fold button.
     ToggleFolder(String),
-    /// A beat step pad clicked: toggle the lane's hit at that time.
-    StepHit {
-        row: usize,
-        ms: f64,
-    },
     /// A Browser sample let go on a lane row (its scene row).
     DropSample {
         row: usize,
@@ -836,30 +831,6 @@ pub enum Action {
         rows: Vec<usize>,
         additive: bool,
     },
-}
-
-/// The volume (5 to 100) at `y` in a volume lane from `top` to `top + height`: 100 at the top.
-/// `StepPadsRow`'s steps: eight steps of 1/divisor beat from the start of the 4/4 bar under the
-/// playhead (in the last tempo section starting by then, 500 ms beats before any), each with its
-/// time, whether the lane has a hit within 4 ms of it, and whether it starts a beat.
-pub fn step_pads(sections: &[(f64, f64)], position: f64, divisor: u32, hits: &[f64]) -> Vec<(f64, bool, bool)> {
-    let (mut red, mut beat) = (0.0, 500.0);
-    for &(start, length) in sections {
-        if start <= position + 1.0 {
-            red = start;
-            beat = if length > 0.0 { length } else { 500.0 };
-        }
-    }
-    let divisor = divisor.max(1);
-    let step = beat / f64::from(divisor);
-    let bar = beat * 4.0;
-    let bar_start = red + ((position - red).max(0.0) / bar).floor() * bar;
-    (0..8u32)
-        .map(|i| {
-            let t = (bar_start + f64::from(i) * step + 0.5).floor();
-            (t, hits.iter().any(|h| (h - t).abs() <= 4.0), i % divisor == 0)
-        })
-        .collect()
 }
 
 /// Minimum row height (logical px) at which lane headers show a two-line sample subtitle
@@ -1410,7 +1381,6 @@ pub fn show(
             &mut view.lane_reorder,
             !song_splitter_active && !app.is_busy() && !view.pressing,
             app.drum_row_groups().is_some(),
-            app.preferences().step_pads_mode,
             &mut actions,
         );
         let folders_on = !song_splitter_active && !app.is_busy() && app.drum_row_groups().is_none() && !view.pressing && view.lane_reorder.is_none();
@@ -1835,8 +1805,8 @@ pub fn show(
             actions.push(Action::Colour { keys: colour_keys.clone(), colour: crate::colour::cycle_lane_colour(row.colour.as_deref(), step) });
         }
         // Mute (lit in the accent) and Solo (in the warning yellow), as Tauri's; one layout places
-        // them and the header's end (−, +, step pads, fold arrow, VST), so nothing covers M or S.
-        let slots = header_layout::header_slots(rect.left(), time_left, row, app.preferences().step_pads_mode);
+        // them and the header's end (−, +, fold arrow, VST), so nothing covers M or S.
+        let slots = header_layout::header_slots(rect.left(), time_left, row);
         let side = header_layout::mute_solo_side(ROW_H);
         if header_layout::mute_solo(ui, Pos2::new(slots.mute, mid), side, "M", row.muted, p.accent, &format!("Mute {}", row.name), row.scene_row) {
             actions.push(if row.members.len() == 1 {
@@ -1853,7 +1823,7 @@ pub fn show(
             });
         }
         let collapsed = row.family.as_ref().is_some_and(|family| !lanes_data.rows.iter().any(|r| r.layer && r.family.as_ref() == Some(family)));
-        let end = header_layout::EndControls { row, slots, mid, playhead_ms, bulk: row_picked && picked_rows.len() > 1, collapsed };
+        let end = header_layout::EndControls { row, slots, mid, bulk: row_picked && picked_rows.len() > 1, collapsed };
         header_layout::paint_end_controls(ui, &painter, app, &end, &mut actions);
         let name_left = slots.name_left;
         let name_rect = Rect::from_min_max(Pos2::new(name_left, top), Pos2::new(slots.name_right, top + ROW_H));
@@ -2848,17 +2818,5 @@ Version:Hard
         assert_eq!(volume_rows(&lanes, 0), vec![0, 1]);
         // Tauri's pointer scale, `(height - y) / (height - 3)`: 3 px from the top is 100, the bottom the floor of 5.
         assert_eq!((volume_at(3.0, 0.0, 103.0), volume_at(53.0, 0.0, 103.0), volume_at(103.0, 0.0, 103.0)), (100, 50, 5));
-    }
-
-    /// Tauri's hitsounds-parity test: eight pads at 1/4 of a 400 ms beat, steps 1 and 3 lit for
-    /// the lane's hits at 0 and 200 ms (another lane's hit at 300 ms is not its own).
-    #[test]
-    fn the_step_pads_follow_the_bar_under_the_playhead() {
-        let pads = step_pads(&[(0.0, 400.0)], 0.0, 4, &[0.0, 200.0]);
-        assert_eq!(pads.iter().map(|p| p.0).collect::<Vec<_>>(), [0.0, 100.0, 200.0, 300.0, 400.0, 500.0, 600.0, 700.0]);
-        assert_eq!(pads.iter().filter(|p| p.1).map(|p| p.0).collect::<Vec<_>>(), [0.0, 200.0]);
-        assert_eq!(pads.iter().filter(|p| p.2).count(), 2);
-        // The second bar, once the playhead is in it.
-        assert_eq!(step_pads(&[(0.0, 400.0)], 1700.0, 4, &[])[0].0, 1600.0);
     }
 }

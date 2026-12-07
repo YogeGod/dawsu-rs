@@ -814,7 +814,6 @@ Version: Normal
         }
 
         assert_token_bumps!("save_preferences(!persist)", app.save_preferences());
-        assert_token_bumps!("set_step_pads_mode", app.set_step_pads_mode(true));
         assert_token_bumps!("set_normal_protection", app.set_normal_protection(true));
         assert_token_bumps!("set_reload_osu_after_save", app.set_reload_osu_after_save(true));
         assert_token_bumps!("set_auto_check_updates", app.set_auto_check_updates(false));

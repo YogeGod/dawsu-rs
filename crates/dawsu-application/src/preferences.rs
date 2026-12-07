@@ -60,9 +60,6 @@ pub struct Preferences {
     /// Automatically check GitHub Releases for newer builds when the app launches (default true).
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
-    /// Compact beat-step pad toggle mode on lane rows (default false).
-    #[serde(default)]
-    pub step_pads_mode: bool,
     /// Opt-in: after Save, send Ctrl+L to a matching osu!stable editor window on Windows (default false).
     #[serde(default)]
     pub reload_osu_after_save: bool,
@@ -210,7 +207,6 @@ impl Default for Preferences {
             clean_redundant_greenlines: false,
             keep_pitch: true,
             auto_check_updates: true,
-            step_pads_mode: false,
             reload_osu_after_save: false,
             preview_window: None,
             ui_scale_pct: 100,
@@ -592,6 +588,27 @@ mod tests {
         assert!(!saved.contains("show_mapset_overview") && !saved.contains("mapset_overview_height"), "{saved}");
         let reloaded = crate::Application::headless_persistent(root);
         assert!(!reloaded.preferences().show_browser);
+        assert_eq!(reloaded.preferences().right_zone_tab, "bookmarks");
+    }
+
+    #[test]
+    fn a_file_with_the_removed_step_pads_switch_still_loads() {
+        // The beat step pads are gone (R-UX-REMOVE-STEP-PADS); a file that still carries
+        // `step_pads_mode: true` loads with every other key kept, and the next save drops it.
+        let fixture = Scratch::new("prefs_old_step_pads");
+        let root = fixture.path("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("preferences.json");
+        std::fs::write(&file, r#"{"show_browser":true,"right_zone_tab":"bookmarks","step_pads_mode":true}"#).unwrap();
+        let mut app = crate::Application::headless_persistent(root.clone());
+        assert!(app.preferences().show_browser, "the other keys load, not the defaults");
+        assert_eq!(app.preferences().right_zone_tab, "bookmarks");
+        app.update_preferences(|p| p.lane_names = !p.lane_names);
+        app.save_preferences();
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(!saved.contains("step_pads_mode"), "{saved}");
+        let reloaded = crate::Application::headless_persistent(root);
+        assert!(reloaded.preferences().show_browser);
         assert_eq!(reloaded.preferences().right_zone_tab, "bookmarks");
     }
 

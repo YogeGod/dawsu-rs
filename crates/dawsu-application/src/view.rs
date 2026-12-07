@@ -526,7 +526,6 @@ pub struct ViewSnapshot {
     pub stem_loading: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stem_name: Option<String>,
-    pub step_pads_mode: bool,
     pub tab_routes: Vec<(bool, bool, bool, bool)>,
     pub tap_recorded_count: usize,
     pub tap_recording_armed: bool,
@@ -869,7 +868,6 @@ pub fn snapshot_with_static(app: &Application, include_scene: bool, include_stat
         keep_pitch: prefs.keep_pitch,
         auto_check_updates: prefs.auto_check_updates,
         autosave_interval_secs: prefs.autosave_interval_secs,
-        step_pads_mode: prefs.step_pads_mode,
         tap_recorded_count: app.tap_recorded_count(),
         tap_recording_armed: app.tap_recording_armed(),
         revert: app.revert_requested(),

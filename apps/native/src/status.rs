@@ -4,7 +4,8 @@
 //! warnings, Cancel job; on the right the hit and lane counts, Fit, the zoom slider and the audio
 //! device.
 //!
-//! Not here: Tauri's Pads toggle (beat step pads on the lane rows, which native does not draw).
+//! Not here: Tauri's Pads toggle (beat step pads on the lane rows, removed by owner decision
+//! 2026-12-07).
 
 use dawsu_application::Application;
 use dawsu_application::view::SceneSnapshot;
@@ -147,17 +148,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         .corner_radius(4)
                         .min_size(egui::vec2(0.0, 22.0))
                 };
-                // Beat step pads on the lane headers (Tauri's Pads toggle, kept in the preferences).
-                let pads = app.preferences().step_pads_mode;
-                let pads_tip = if pads && crate::timeline::header_layout::pads_hidden_for_room(ui.ctx()) {
-                    // The header width follows the window, so widening the window is the fix.
-                    "Step pads need a wider lane header: make the window wider to show them"
-                } else {
-                    "Show compact beat step pads on lane rows"
-                };
-                if ui.add_enabled(!busy, bar_button("Pads", pads)).on_hover_text(pads_tip).clicked() {
-                    app.set_step_pads_mode(!pads);
-                }
                 if *musical_typing
                     && ui
                         .add(bar_button("Typing", true).selected(true))

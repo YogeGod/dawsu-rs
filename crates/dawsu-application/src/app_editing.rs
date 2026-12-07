@@ -199,14 +199,6 @@ impl Application {
         Ok(())
     }
 
-    pub fn set_step_pads_mode(&mut self, enabled: bool) {
-        if self.preferences.step_pads_mode == enabled {
-            return;
-        }
-        self.preferences.step_pads_mode = enabled;
-        self.save_preferences();
-    }
-
     pub fn set_tool(&mut self, tool: ToolKind) {
         self.drum_move_stroke = None;
         self.cancel_controller_stroke();
@@ -470,7 +462,7 @@ impl Application {
         placed
     }
 
-    /// Toggles a hit on `row` at `ms` for beat step-sequencer pads regardless of active tool.
+    /// Toggles a hit on `row` at `ms` regardless of active tool.
     pub fn toggle_step_hit(&mut self, row: usize, ms: f64) -> bool {
         if self.busy || self.is_stroke_open() {
             return false;

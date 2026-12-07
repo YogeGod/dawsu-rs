@@ -875,12 +875,6 @@ fn editor_view(ui: &mut egui::Ui, app: &mut Application) {
         app.update_preferences(|p| p.lane_names = lane_names);
         app.save_preferences();
     }
-    let mut step_pads = app.preferences().step_pads_mode;
-    let was_step_pads = step_pads;
-    crate::chrome::switch_row(ui, &mut step_pads, "Show beat step-sequencer pads on lane rows", true);
-    if step_pads != was_step_pads {
-        app.set_step_pads_mode(step_pads);
-    }
     let mut object_lines = app.preferences().object_lines;
     let was_object_lines = object_lines;
     crate::chrome::switch_row(ui, &mut object_lines, "Show object lines", true);
