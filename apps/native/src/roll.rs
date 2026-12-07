@@ -8,6 +8,8 @@ use dawsu_application::Application;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Stroke};
 use serde_json::{Value, json};
 
+mod chord_check;
+
 const OBJECT_LINE: Color32 = Color32::from_rgba_premultiplied(0x43, 0x36, 0x1e, 0x47);
 const BAR_REACH_PX: f32 = 6.0;
 /// Height of the band along the roll's bottom edge that shows where the sustain pedal is held.
@@ -60,6 +62,8 @@ pub struct Roll {
     sustain: Vec<(f64, f64)>,
     /// The active track's 'Use sustain pedal' switch is off (the band is drawn faint).
     sustain_off: bool,
+    /// The chord check's findings for the chord resolver (report only).
+    checks: chord_check::Checks,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -80,7 +84,7 @@ impl Ramp {
 
 impl Default for Roll {
     fn default() -> Self {
-        Roll { summary: None, selected: None, selected_notes: Default::default(), clipboard: Vec::new(), ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, vel_paint: None, ramp: None, vel_handles: Default::default(), last_track_id: None, scanning: false, loading_vst3: false, generating: false, typing: ks::Typing::default(), held: Vec::new(), chords_open: false, policy: "flatten_polyphonic", bounce: false, sustain: Vec::new(), sustain_off: false }
+        Roll { summary: None, selected: None, selected_notes: Default::default(), clipboard: Vec::new(), ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, vel_paint: None, ramp: None, vel_handles: Default::default(), last_track_id: None, scanning: false, loading_vst3: false, generating: false, typing: ks::Typing::default(), held: Vec::new(), chords_open: false, policy: "flatten_polyphonic", bounce: false, sustain: Vec::new(), sustain_off: false, checks: Default::default() }
     }
 }
 
@@ -932,6 +936,8 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
     let Some(summary) = roll.summary.clone() else { return };
     let any_notes = summary.tracks.iter().any(|t| t.note_count > 0);
     let (chords, disabled) = ks::generate_footer(summary.chord_conflicts.len(), any_notes, roll.generating);
+    roll.checks.update(app, summary.revision);
+    let chords = chord_check::banner(&chords, roll.checks.rows.len());
     let mut generate = false;
 
     let top_rect = ui.available_rect_before_wrap();
@@ -1019,12 +1025,16 @@ pub fn sync_text(result: &Value) -> String {
 /// The chord resolver (Tauri `ChordResolverPopover`): 340 px popover, `#151517` + `1 px #2b2b30`,
 /// `10 px` radius, `#1c1c1f` `8 px`-radius option cards (`#5ac8fa` border when picked), and primary CTAs.
 pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
-    let Some(summary) = roll.summary.clone().filter(|s| roll.chords_open && !s.chord_conflicts.is_empty()) else {
+    if let Some(summary) = roll.summary.as_ref() {
+        roll.checks.update(app, summary.revision);
+    }
+    let Some(summary) = roll.summary.clone().filter(|s| roll.chords_open && !(s.chord_conflicts.is_empty() && roll.checks.rows.is_empty())) else {
         roll.chords_open = false;
         return;
     };
     let p = crate::theme::palette();
-    let chord = summary.chord_conflicts[0].clone();
+    let rows = roll.checks.rows.clone();
+    let chord = summary.chord_conflicts.first().cloned();
     let total = summary.chord_conflicts.len();
     let mut open = true;
     let mut asks = Vec::new();
@@ -1044,13 +1054,18 @@ pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll)
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Chord: {}", ks::format_chord_pitches(&chord.pitches))).size(13.5).family(crate::theme::semi_family()).color(p.text));
+                let title = chord.as_ref().map_or_else(|| format!("Chord check ({})", rows.len()), |c| format!("Chord: {}", ks::format_chord_pitches(&c.pitches)));
+                ui.label(RichText::new(title).size(13.5).family(crate::theme::semi_family()).color(p.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if crate::chrome::close_button(ui).clicked() {
                         open = false;
                     }
                 });
             });
+            let Some(chord) = chord.as_ref() else {
+                chord_check::list(ui, app, &rows);
+                return;
+            };
             ui.label(RichText::new("osu!standard plays one sample per hit circle (storyboard samples are not used so notes never go silent when storyboards are off).").size(11.5).color(p.secondary));
             for (id, label, about) in ks::CHORD_STRATEGIES {
                 let picked = roll.policy == id;
@@ -1085,6 +1100,7 @@ pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll)
                     open = false;
                 }
             });
+            chord_check::list(ui, app, &rows);
         });
     if !open {
         roll.chords_open = false;

@@ -12,6 +12,9 @@ use dawsu_osu_format::OsuFile;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub mod check;
+pub use check::{check_chords, ChordCheck, ChordCheckKind};
+
 /// Deterministic chord resolution policy for osu!standard hit circles.
 /// Intentionally omits any storyboard `.osb` policy (`tdd-keysounding.md:42`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
