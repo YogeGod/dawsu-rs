@@ -34,7 +34,7 @@ Pick the **Rule**, the **Lane**, and its settings, then click **Add rule**:
 
 Switch to the **Volume** tab to shape loudness across your song without creating extra mixed `.wav` files:
 
-- Until you click a difficulty tab at the top of the window, the curve is shared by the whole mapset. Click a difficulty tab to give that difficulty its own curve.
+- Until you click a difficulty tab at the top of the Shared Base window, the curve is shared by the whole mapset. Click a difficulty tab to give that difficulty its own curve.
 - Click the graph (or set **Volume %** and click **Add point at the playhead**) to add a point. Each point either holds its volume until the next one (**Step**) or ramps to it (**Ramp**). **Delete** removes a point and **Clear curve** removes them all.
 - On export, dawsu! writes only `[TimingPoints]` green lines — zero extra sample files are generated for section volume changes.
 
@@ -65,7 +65,7 @@ Click **Export…** in the top bar (or **File → Export…**) to preview and ru
 - Inspect the 36-bin coverage strip (`N matched`, `N unmatched`, `N% covered`) and click **Diff +N / -M** to expand a section-by-section line diff of the exact `.osu` changes (cards with no text edits show **No .osu changes** or **Line endings only**).
 - Expand **Unused files dry-run** at the bottom to preview which stale dawsu!-created sample files can be cleaned up safely.
 - **Before you upload:** If you hitsounded in a temporary `[Hitsounds]` difficulty, keep it out of the upload. Move its `.osu` out of the mapset folder (keep a copy if you want to edit hitsounds later) before you submit. Mapset Verifier flags a leftover hitsound difficulty.
-- **Pre-write read-back check (`✓ Verified` / `✕ Check failed`):** Before any write runs, dawsu! re-parses the compiled output, checks structure, verifies envelope preservation, and confirms sample resolution. If any check fails, the sidebar displays **Read-back check failed — Export blocked** and refuses to write broken output to disk.
+- **Pre-write read-back check (`✓ Verified` / `✕ Check failed`):** Before any write runs, dawsu! reads the compiled output back and runs four checks: **Valid .osu file**, **Hit objects & red lines**, **Hitsounds & volumes**, and **Sample files**. If any check fails, the sidebar displays **Read-back check failed — Export blocked** and refuses to write broken output to disk.
 
 ---
 

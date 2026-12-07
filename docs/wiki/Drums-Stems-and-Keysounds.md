@@ -41,7 +41,7 @@ Click **Keysounds** on the ribbon (or **Map → Keysounds & VST3…**) to swap t
   - Connect a hardware MIDI keyboard or drum pad in **Preferences → MIDI Input & VST3** and arm **MIDI Record** in the transport bar to record live against the playhead.
   - Import or export standard `.mid` files via **File → Import MIDI…** / **File → Export MIDI…** (or **Import .mid…** in the track list), or import keysounds from an osu!mania difficulty via **File → Import mania hitsounds…**.
   - Save and reopen keysound sessions as `.dawsuks` projects.
-- **Track tools & Chord Resolver:**
+- **Track tools & Chord resolver:**
   - Mute (**M**) or Solo (**S**) tracks, toggle **Ghosts** (notes from audible sibling tracks) and **Object lines**, and use the Inspector's note tools: **Snap to grid**, **Trim overlaps**, **Strum**, **Humanize**, **Sync to objects**, and transpose (`+12`, `+1`, `−1`, `−12`).
   - When multiple notes land on the same osu!standard hit object, click the **N chords to resolve** banner at the bottom of the Inspector to open the **Chord resolver** (**Flatten Chord to 1 Polyphonic Sample (Recommended)** or **Top Note Only** — no storyboard `.osb` samples required).
 - **Bounce & Deduplicate… / Generate `[Keysounds]`:**
