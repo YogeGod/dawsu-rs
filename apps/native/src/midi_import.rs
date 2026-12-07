@@ -115,7 +115,10 @@ impl MidiImport {
                                                 RichText::new("Drums (Ch 10)")
                                                     .size(11.0)
                                                     .family(crate::theme::semi_family())
-                                                    .color(p.accent_text_on(p.panel.blend(tint))),
+                                                    // The chip sits on the row frame over the panel.
+                                                    .color(
+                                                        p.accent_text_on(p.panel.blend(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 6)).blend(tint)),
+                                                    ),
                                             );
                                         });
                                     } else {

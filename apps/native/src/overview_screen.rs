@@ -203,7 +203,8 @@ impl Native {
                 body: "Wait for the current job to finish, then open the difficulty again.".into(),
                 ..Default::default()
             });
-            self.overview.pending = None;
+            // An open already under way keeps its pending entry, so it still goes on to the
+            // editor when it lands (a stale one is dropped after IDLE_FRAMES).
             return;
         }
         self.overview.pending = Some(PendingOpen { path: path.clone(), ms });
