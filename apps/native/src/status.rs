@@ -150,7 +150,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 // Beat step pads on the lane headers (Tauri's Pads toggle, kept in the preferences).
                 let pads = app.preferences().step_pads_mode;
                 let pads_tip = if pads && crate::timeline::header_layout::pads_hidden_for_room(ui.ctx()) {
-                    "Step pads need a wider lane header"
+                    // The header width follows the window, so widening the window is the fix.
+                    "Step pads need a wider lane header: make the window wider to show them"
                 } else {
                     "Show compact beat step pads on lane rows"
                 };

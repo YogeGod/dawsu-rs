@@ -645,6 +645,26 @@ fn write_button_disabled_when_no_curve() {
     assert!(write_disabled(&harness), "a cleared curve disables the Write again");
 }
 
+/// R-P3-05-S7 review: the Write's reason order is busy, then loading, then no point, and an
+/// already selected Absolute or Relative sends no second change.
+#[test]
+fn write_reasons_come_in_order_and_a_selected_mode_click_changes_nothing() {
+    let scratch = Scratch::new("vol-write-reasons");
+    let (mut harness, hard) = open(&scratch, 4);
+    unfold(&mut harness, "Hard");
+    assert_eq!(volume_header::write_blocked(&harness.state().app), Some(volume_header::POINT_FIRST));
+    harness.state_mut().app.set_busy_for_test(true);
+    assert_eq!(volume_header::write_blocked(&harness.state().app), Some(volume_header::BUSY_FIRST), "busy comes before no point");
+    harness.state_mut().app.set_busy_for_test(false);
+    add_point(&mut harness, &hard);
+    assert_eq!(volume_header::write_blocked(&harness.state().app), None, "a point enables the Write");
+    click_label(&mut harness, "Group");
+    click_label(&mut harness, "Absolute");
+    assert_eq!(group(&harness), Some(GroupMode::Absolute));
+    click_label(&mut harness, "Absolute");
+    assert_eq!(group(&harness), Some(GroupMode::Absolute), "a click on the selected mode keeps it");
+}
+
 #[test]
 fn g_still_zooms_out() {
     let scratch = Scratch::new("vol-group-g");

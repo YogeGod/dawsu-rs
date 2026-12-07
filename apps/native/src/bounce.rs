@@ -139,7 +139,10 @@ fn footer(
         ui.spinner();
         ui.label(if *cancelling { "Cancelling…" } else { "Rendering…" });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if crate::chrome::secondary_button(ui, "Cancel", !*cancelling).clicked() {
+            // Escape cancels too: the dialog does not close while a render runs, so Escape
+            // stops the render instead of doing nothing.
+            let escape = !*cancelling && ui.input(|i| i.key_pressed(egui::Key::Escape));
+            if crate::chrome::secondary_button(ui, "Cancel", !*cancelling).clicked() || escape {
                 app.bounce_cancel.cancel();
                 *cancelling = true;
             }
@@ -808,5 +811,22 @@ mod tests {
         assert!(harness.state().key_bounce.cancelling, "Cancel was clicked");
         assert!(harness.state().app.bounce_cancel.is_cancelled(), "Cancel stops the running bounce");
         assert!(harness.query_by_label_contains("Cancelling").is_some());
+    }
+
+    #[test]
+    fn kittest_escape_cancels_a_running_render() {
+        let scratch = Scratch::new("bounce-keys-escape");
+        let mut harness = harness_with_keysounds_diff(&scratch);
+        {
+            let state = &mut harness.state_mut().key_bounce;
+            state.open = true;
+            state.job = Some((Job::Render, true));
+        }
+        harness.run_steps(4);
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        assert!(harness.state().key_bounce.open, "the dialog stays open while the render stops");
+        assert!(harness.state().key_bounce.cancelling, "Escape starts Cancel");
+        assert!(harness.state().app.bounce_cancel.is_cancelled(), "Escape stops the running bounce");
     }
 }

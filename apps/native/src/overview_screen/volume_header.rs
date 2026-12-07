@@ -46,7 +46,8 @@ pub(crate) fn write_blocked(app: &Application) -> Option<&'static str> {
     let curves = app.volume_curves();
     if app.is_busy() {
         Some(BUSY_FIRST)
-    } else if curves.load_state() == CurveLoad::Loading {
+    } else if curves.load_state() == CurveLoad::Loading || app.document().is_some_and(|d| d.path.parent() != Some(curves.folder())) {
+        // The same check as the write itself: curves of another folder count as still loading.
         Some(LOADING_FIRST)
     } else if curves.curves().values().all(|c| c.is_empty()) {
         Some(POINT_FIRST)

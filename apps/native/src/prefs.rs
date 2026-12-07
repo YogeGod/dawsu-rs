@@ -42,7 +42,8 @@ fn save_result(failing: &std::sync::atomic::AtomicBool, what: &str, result: Resu
     if failing.swap(failed, std::sync::atomic::Ordering::Relaxed) != failed
         && let Err(error) = result
     {
-        toast("error", &format!("{what} not saved"), error);
+        // What the user keeps: the change still applies now, it is only not kept for next time.
+        toast("error", &format!("{what} not saved"), format!("{error}\nThe change applies now but is lost when dawsu! restarts."));
     }
 }
 
@@ -438,6 +439,10 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
             let reset = match (state.map_scope, state.tab) {
                 (false, "general") => Some(("Reset scale to 100%", None)),
                 (false, "shortcuts") => Some(("Reset all", Some(("Reset every shortcut to its preset keys?", "Reset all shortcuts")))),
+                // Only a user with custom color rows loses them; the others only leave their scheme.
+                (false, "colours") if state.colours.rows.is_empty() => {
+                    Some(("Defaults", Some(("Switch back to the Obsidian scheme?", "Restore default colors"))))
+                }
                 (false, "colours") => Some(("Defaults", Some(("Discard your custom colors and restore Obsidian?", "Restore default colors")))),
                 _ => None,
             };
@@ -1239,6 +1244,23 @@ mod tests {
             click(&mut harness, "Restore default colors");
             assert_eq!(harness.state().prefs.colours, crate::schemes::ColorConfig::default());
             assert_eq!(crate::schemes::read_in(harness.state().app.data_root()), crate::schemes::ColorConfig::default(), "the defaults are saved");
+        }
+
+        /// R-UX-PREFS-COLORS review: a user with only a built-in scheme is asked about the
+        /// scheme, not about custom colors they do not have.
+        #[test]
+        fn defaults_without_custom_rows_asks_about_the_scheme() {
+            let _palette = palette_lock();
+            let scratch = Scratch::new("prefs-defaults-scheme-only");
+            let mut harness = build_harness(&scratch);
+            let slate = crate::schemes::ColorConfig { scheme: "slate".into(), ..Default::default() };
+            crate::schemes::write_in(harness.state().app.data_root(), &slate).expect("save the scheme");
+            harness.state_mut().prefs.show_tab("colours");
+            harness.run_steps(3);
+            click(&mut harness, "Defaults");
+            assert!(harness.query_by_label("Switch back to the Obsidian scheme?").is_some());
+            assert!(harness.query_by_label_contains("custom colors").is_none(), "no custom colors to discard");
+            click(&mut harness, "Cancel");
         }
 
         #[test]

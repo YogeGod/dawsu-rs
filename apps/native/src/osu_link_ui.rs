@@ -62,7 +62,9 @@ impl Native {
 
     pub(crate) fn poll_osu_link(&mut self, ctx: &egui::Context) {
         // The start screen's Open from osu! card asks here, so both entry points share one worker.
-        if self.osu_link_rx.is_none() && self.start.take_open_from_osu() {
+        // A click while a search runs is dropped, not kept: else it would start a second search
+        // as soon as the first one answers.
+        if self.start.take_open_from_osu() && self.osu_link_rx.is_none() {
             self.spawn_open_from_osu();
             ctx.request_repaint_after(Duration::from_millis(50));
             return;
@@ -137,5 +139,21 @@ mod tests {
         assert!(harness.state().osu_link_rx.is_none(), "the card's frame only asks");
         harness.step();
         assert!(harness.state().osu_link_rx.is_some(), "the next frame starts the worker");
+    }
+
+    /// R-UX-START review: a click on the card while a search runs starts no second search later.
+    #[test]
+    fn a_click_during_a_search_is_dropped() {
+        let scratch = Scratch::new("native-osu-link-double-click");
+        let mut harness = build_harness(&scratch);
+        harness.run();
+        // A search is running: its answer has not come back yet.
+        let (tx, rx) = std::sync::mpsc::channel::<super::OsuLinkDone>();
+        harness.state_mut().osu_link_rx = Some(rx);
+        harness.get_by_label("Open from osu!").click();
+        harness.step();
+        harness.step();
+        assert!(!harness.state_mut().start.take_open_from_osu(), "the second click is not kept for later");
+        drop(tx);
     }
 }
